@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { mkdtemp, readFile, readdir, rm } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { createPrivacyMode } = require('./privacyMode.cjs');
 const { createUsageAnalytics } = require('./usageAnalytics.cjs');
 
 async function installation(t) {
@@ -15,6 +16,7 @@ async function installation(t) {
   const launch = (overrides = {}) => {
     const analytics = createUsageAnalytics({
       app: { getPath: () => userData, getVersion: () => '1.8.0' },
+      privacyMode: { isEnabled: () => false, subscribe: () => {} },
       projectKey: 'phc_test',
       host: 'https://us.i.posthog.com',
       env: {},
@@ -89,4 +91,46 @@ test('turning it off stops a report on its way and deletes the id', async (t) =>
   assert.equal(sent[0].properties.new_install, false);
   const stored = JSON.parse(await readFile(path.join(userData, 'usage-analytics.json'), 'utf8'));
   assert.equal(stored.installationId, sent[0].distinct_id);
+});
+
+test('Privacy Mode starts on, cancels queued reports and preserves the separate choice across runs', async (t) => {
+  const { userData, sent, launch, network } = await installation(t);
+  const restart = () => createPrivacyMode({ userDataPath: userData });
+  const privacyMode = restart();
+  const analytics = launch({ privacyMode });
+  await analytics.reportActive();
+  assert.deepEqual(await readdir(userData), []);
+  await analytics.setEnabled(true);
+  await analytics.reportActive();
+  assert.equal(sent.length, 0);
+
+  let started;
+  const sending = new Promise((resolve) => (started = resolve));
+  let attempts = 0;
+  network.answer = ({ signal }) => {
+    attempts++;
+    return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+      started();
+    });
+  };
+  await privacyMode.setEnabled(false);
+  assert.equal(restart().isEnabled(), false);
+  await sending;
+  const retry = analytics.reportActive();
+  await privacyMode.setEnabled(true);
+  await retry;
+  await launch({ privacyMode: restart() }).reportActive();
+  assert.equal(attempts, 1);
+  assert.deepEqual(await analytics.preference(), { enabled: true });
+
+  network.answer = async () => ({ ok: true });
+  await privacyMode.setEnabled(false);
+  await analytics.reportActive();
+  assert.equal(sent.length, 1);
+  await privacyMode.setEnabled(true);
+  await analytics.setEnabled(false);
+  await privacyMode.setEnabled(false);
+  await launch({ privacyMode: restart() }).reportActive();
+  assert.equal(sent.length, 1);
 });

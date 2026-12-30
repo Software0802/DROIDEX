@@ -1,31 +1,24 @@
 import { useEffect, useState } from 'react';
+import type { Autonomy, PermissionOutcome } from '@droidex/protocol';
 import { AnimatePresence } from 'framer-motion';
 import { useStoreDispatch, useStoreSelector } from '../hooks/useStore';
 import { respondPermission, sendToSession } from '../lib/commands';
-import { AUTONOMY_LABELS } from '../lib/autonomy';
+import { AUTONOMY_LABELS, AUTONOMY_LEVELS } from '../lib/autonomy';
 import { SHORT_LABELS } from './AutonomySelector';
 import { isAppUpdateInstalling, useAppUpdateInstalling } from '../lib/appUpdate';
 import { isProjectWorker } from '../lib/listedChats';
 import { DockedCard } from './DockedCard';
 import { useViewportLayout } from '../hooks/useViewportLayout';
 import { Button } from './ui/Button';
+import { Kbd } from './ui/Kbd';
 import { SegmentedControl } from './ui/SegmentedControl';
 
-// The same three modes the composer's permission menu names, as the choice
-// that starts implementation.
-type PlanAutonomy = 'low' | 'medium' | 'high';
-const PLAN_AUTONOMIES: PlanAutonomy[] = ['low', 'medium', 'high'];
-const AUTONOMY_SEGMENTS = PLAN_AUTONOMIES.map((value) => ({
-  value,
-  label: `Implement with ${AUTONOMY_LABELS[value]}`,
-  text: AUTONOMY_LABELS[value],
-}));
-// A phone's segments have room for a word each.
-const SHORT_AUTONOMY_SEGMENTS = PLAN_AUTONOMIES.map((value) => ({
-  value,
-  label: `Implement with ${AUTONOMY_LABELS[value]}`,
-  text: SHORT_LABELS[value],
-}));
+// The levels a plan can start on, besides the one its chat already has.
+const RUN_OUTCOMES: Partial<Record<Autonomy, PermissionOutcome>> = {
+  low: 'proceed_auto_run_low',
+  medium: 'proceed_auto_run_medium',
+  high: 'proceed_auto_run_high',
+};
 
 // Bottom approval bar shown when a spec (exit_spec_mode) is ready. The plan
 // itself lives in the inline chat card / wiki reader, this only drives the
@@ -41,15 +34,22 @@ export default function PlanApprovalInline({ appSessionId }: { appSessionId: str
   // A Project worker's plan runs at the autonomy its Project set, so there is
   // no level to choose.
   const isWorker = useStoreSelector((current) => isProjectWorker(current.sessions[appSessionId]));
-  const [autonomy, setAutonomy] = useState<PlanAutonomy>('high');
+  const ownAutonomy = useStoreSelector((current) => {
+    const sessions: Partial<typeof current.sessions> = current.sessions;
+    return sessions[appSessionId]?.autonomy;
+  });
+  // Until another level is picked, the plan runs as the chat does.
+  const [picked, setPicked] = useState<Autonomy | null>(null);
+  const autonomy = picked ?? ownAutonomy;
   const [comment, setComment] = useState('');
 
   const requestId = req?.requestId;
   useEffect(() => {
     setComment('');
+    setPicked(null);
   }, [requestId]);
 
-  if (req?.kind !== 'spec') return null;
+  if (req?.kind !== 'spec' || !autonomy) return null;
 
   const text = comment.trim();
 
@@ -64,7 +64,8 @@ export default function PlanApprovalInline({ appSessionId }: { appSessionId: str
   // Implement: approve at the chosen autonomy, then steer the comment into the turn the model is about to start.
   const implement = () => {
     if (isAppUpdateInstalling()) return;
-    const outcome = `proceed_auto_run_${autonomy}` as const;
+    const outcome =
+      autonomy === ownAutonomy ? 'proceed_once' : (RUN_OUTCOMES[autonomy] ?? 'proceed_once');
     if (!respondPermission(req.appSessionId, req.requestId, outcome)) return;
     dispatch({
       type: 'SESSION_SET_INTERACTION_MODE',
@@ -107,14 +108,12 @@ export default function PlanApprovalInline({ appSessionId }: { appSessionId: str
               setComment(e.target.value);
             }}
             onKeyDown={(e) => {
-              // During IME composition Enter confirms the composed text;
-              // only trigger implement once composition has ended.
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 implement();
               }
             }}
-            rows={1}
+            rows={Math.min(comment.split('\n').length, 4)}
             placeholder="Add a comment (optional)…"
             className="w-full resize-none rounded-lg bg-bg/50 px-3.5 py-2.5 text-body text-primary placeholder:text-muted outline-none transition-colors focus:bg-bg/80"
           />
@@ -126,12 +125,20 @@ export default function PlanApprovalInline({ appSessionId }: { appSessionId: str
               fill={phone}
               size="md"
               label="Implementation autonomy"
-              options={phone ? SHORT_AUTONOMY_SEGMENTS : AUTONOMY_SEGMENTS}
+              options={AUTONOMY_LEVELS.filter(
+                (value) => value in RUN_OUTCOMES || value === ownAutonomy,
+              ).map((value) => ({
+                value,
+                label: `Implement with ${AUTONOMY_LABELS[value]}`,
+                // A phone's segments have room for a word each.
+                text: phone ? SHORT_LABELS[value] : AUTONOMY_LABELS[value],
+              }))}
               value={autonomy}
-              onChange={setAutonomy}
+              onChange={setPicked}
             />
           )}
           <div className="ml-auto flex items-center gap-2 phone:ml-0 phone:flex-col phone:items-stretch">
+            <Kbd className="phone:hidden">⌘↵</Kbd>
             <Button
               variant="ghost"
               onClick={iterate}

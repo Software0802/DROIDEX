@@ -45,7 +45,11 @@ export type QuestionOutcome = QuestionAnswer[] | 'dismissed' | 'unsent';
 // adapters translate their own callbacks into these calls and nothing else.
 export interface ProviderInteractions {
   /** Turn policy can veto a provider's local autonomy shortcut. */
-  requiresApprovalReview?(kind: PermissionRequest['kind'], raw: unknown): boolean;
+  requiresApprovalReview?(
+    kind: PermissionRequest['kind'],
+    raw: unknown,
+    source?: 'observation',
+  ): boolean;
   isBlockedDuringAutoFix?(kind: PermissionRequest['kind'], raw: unknown): boolean;
   /** A tool that needs no one's yes, so a request that bundles it with others is about the others. */
   runsUnasked?(tool: { serverName: string; toolName: string }): boolean;

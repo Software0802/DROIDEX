@@ -256,7 +256,7 @@ export class SessionInteractions {
         const role = botToolRole(this.dependencies.getLiveSession(ref.id)?.summary.botTools);
         return role !== undefined && shouldAutoApproveBotTool(serverName, toolName, role);
       },
-      requiresApprovalReview: (kind, raw) => {
+      requiresApprovalReview: (kind, raw, source) => {
         const live = this.dependencies.getLiveSession(ref.id);
         // An interrupting gated agent must still reach decideApproval's Stop gate.
         if (live && isGatedAgent(live.summary) && live.turn?.interrupting) return true;
@@ -264,8 +264,9 @@ export class SessionInteractions {
         if (live?.summary.botTools) return !botStepRunsUnreviewed(kind, raw);
         if (requestsSandboxAccess(kind, raw) || isBlockedDuringAutoFix(kind, raw)) return true;
         if (!live || !isGatedAgent(live.summary)) return false;
-        // A provider's local autonomy shortcut must not answer for the lead.
-        if (this.projectGate?.delegates(live.summary.appSessionId)) return true;
+        // PreToolUse observes every step. Only an actual request needs the lead's decision.
+        if (source !== 'observation' && this.projectGate?.delegates(live.summary.appSessionId))
+          return true;
         return (
           classifyApproval(
             { request: { kind, raw }, confirmationType: kind },

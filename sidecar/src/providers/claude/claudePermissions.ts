@@ -80,7 +80,7 @@ export function claudeAutoFixHook(
           // Full access and bypass otherwise skip canUseTool entirely.
           if (
             !requiresOwnedAutomationReview(toolName) &&
-            !interactions.requiresApprovalReview?.(kind, raw)
+            !interactions.requiresApprovalReview?.(kind, raw, 'observation')
           )
             return Promise.resolve({});
           return Promise.resolve({

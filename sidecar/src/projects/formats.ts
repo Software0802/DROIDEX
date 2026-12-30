@@ -108,7 +108,15 @@ function field(key: string, value: string): string {
 
 // PLAN.md
 
-const PLAN_KEYS = ['owner', 'harness', 'order', 'reviews', 'done when', 'assumptions'] as const;
+const PLAN_KEYS = [
+  'owner',
+  'harness',
+  'order',
+  'depends on',
+  'reviews',
+  'done when',
+  'assumptions',
+] as const;
 
 export function renderPlan(plan: ProjectPlan): string {
   return [
@@ -120,6 +128,7 @@ export function renderPlan(plan: ProjectPlan): string {
       field('owner', task.owner),
       `harness: ${task.harness}`,
       `order: ${String(task.order)}`,
+      ...(task.dependsOn ? [`depends on: ${task.dependsOn.join(', ') || 'none'}`] : []),
       ...(task.reviews ? [`reviews: ${task.reviews}`] : []),
       field('done when', task.doneWhen),
       ...(task.assumptions.length
@@ -152,6 +161,7 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
     const owner = values.get('owner');
     const taskHarness = harness(values.get('harness'));
     const order = values.get('order');
+    const dependencies = values.get('depends on');
     const reviews = values.get('reviews');
     const doneWhen = values.get('done when');
     const assumptions = list(values.get('assumptions') ?? '');
@@ -175,12 +185,41 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
         owner,
         harness: taskHarness,
         order: Number(order),
+        ...(dependencies !== undefined && {
+          dependsOn: dependencies === 'none' ? [] : dependencies.split(',').map((id) => id.trim()),
+        }),
         ...(reviews ? { reviews } : {}),
         doneWhen,
         assumptions,
       });
   }
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  function visit(task: ProjectPlanTask) {
+    if (visited.has(task.id)) return;
+    if (visiting.has(task.id)) {
+      problems.push(`Circular dependency at ${task.id}.`);
+      return;
+    }
+    visiting.add(task.id);
+    for (const id of task.dependsOn ?? []) {
+      const dependency = byId.get(id);
+      if (dependency) visit(dependency);
+      else problems.push(`${task.id} depends on "${id}", which is not in the plan.`);
+    }
+    visiting.delete(task.id);
+    visited.add(task.id);
+  }
+  // Older plans used order as a barrier. Preserve those dependencies on the next edit.
   for (const task of tasks) {
+    if (task.dependsOn === undefined) {
+      const earlier = tasks.filter((other) => other.order < task.order);
+      if (earlier.length) task.dependsOn = earlier.map((other) => other.id);
+    }
+  }
+  for (const task of tasks) {
+    visit(task);
     if (!task.reviews) continue;
     const reviewed = tasks.find((other) => other.id === task.reviews);
     if (task.reviews === task.id) problems.push(`${task.id} cannot review itself.`);

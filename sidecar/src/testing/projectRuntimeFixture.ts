@@ -223,7 +223,15 @@ export async function queuedWorker(t: TestContext, missingLaunch: boolean, limit
         id: `T${String(i + 1)}`,
         title: plan.tasks[i].title,
         state,
-        workers: [{ id: `W${String(i + 1)}`, label: 'builder', harness: 'droid', state }],
+        workers: [
+          {
+            id: `W${String(i + 1)}`,
+            label: 'builder',
+            harness: 'droid',
+            state,
+            started: i === 0 ? true : undefined,
+          },
+        ],
       };
     }),
     limits,
@@ -246,7 +254,11 @@ export async function queuedWorker(t: TestContext, missingLaunch: boolean, limit
   await call('update_plan', {
     ...plan,
     tasks: [...plan.tasks, { ...plan.tasks[0], id: 'T5' }, { ...plan.tasks[0], id: 'T6' }].map(
-      (task) => ({ ...task, harness: task.id === 'T6' ? 'devin' : 'droid' }),
+      (task) => ({
+        ...task,
+        harness: task.id === 'T6' ? 'devin' : 'droid',
+        depends_on: ['T5', 'T6'].includes(task.id) ? ['T1'] : [],
+      }),
     ),
   });
   const worker = new FakeFactorySession('worker', {}, h.calls);
@@ -254,5 +266,10 @@ export async function queuedWorker(t: TestContext, missingLaunch: boolean, limit
   assert.match(await call('start_agent', { ...start, task: 'T5' }), /"state":"queued"/);
   const task = (taskId: string) =>
     projects.find(id)?.tasks.find(({ id }) => id === taskId)?.workers[0];
-  return { ...fixture, call, task, worker };
+  async function finishDependency() {
+    await projects.releaseWorker(id, 'W1', 'done');
+    assert.equal(task('T5')?.state, 'queued');
+    await call('resolve_task', { task: 'T1', summary: 'Verified' });
+  }
+  return { ...fixture, call, task, worker, finishDependency };
 }

@@ -23,9 +23,8 @@ import { failureOffer, moveChoices } from './failureOffers.js';
 import { routeTask } from './routing.js';
 import { effortFor } from './sessions.js';
 import {
-  checkTaskOrder,
+  isBlocked,
   checkReview,
-  nextWorkerId,
   MAX_WAKE_MINUTES,
   unsettledStartText,
   type ProjectService,
@@ -70,8 +69,8 @@ interface WorktreeChanges {
 }
 
 interface Assignment {
-  worktree: string;
-  branch: string;
+  worktree?: string;
+  branch?: string;
   baseCommit?: string;
   ports: string | null;
   appSessionId?: string;
@@ -205,7 +204,18 @@ const planInput = z.object({
           ),
           owner: text(WORKER_LABEL_LIMIT),
           harness,
-          order: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+          order: z
+            .number()
+            .int()
+            .min(1)
+            .max(Number.MAX_SAFE_INTEGER)
+            .describe('Display order only.'),
+          depends_on: z
+            .array(task)
+            .optional()
+            .describe(
+              'Only tasks whose verified results this task needs. Omit to keep existing dependencies, or use [] for independent work.',
+            ),
           reviews: task.optional(),
           done_when: text(300),
           assumptions: z.array(line(200)).max(10),
@@ -271,15 +281,16 @@ export function leadTools(
     return record;
   }
 
-  async function planFor(record: RecordSnapshot) {
+  async function planFor(record?: RecordSnapshot) {
     const file = await projects.readPlan(projectId);
     current(record);
     if (!file) return undefined;
     return { version: file.version, parsed: parsePlan(file.content) };
   }
 
-  async function taskFor(record: RecordSnapshot, id: string) {
+  async function taskFor(record: RecordSnapshot | undefined, id: string) {
     const file = await planFor(record);
+    record ??= current();
     if (!file) throw new Error('There is no PLAN.md yet. Write it with update_plan first.');
     if (!file.parsed.ok) throw new Error(file.parsed.problems.join('\n'));
     const plan = { ...file.parsed.value, version: file.version };
@@ -347,13 +358,12 @@ export function leadTools(
       )
         await projects.retryWorkerStartSettlement(projectId, id, worker.id, current);
     }
+    const { plan, task, spec } = await taskFor(undefined, id);
     const record = current();
-    const { plan, task, spec } = await taskFor(record, id);
     if (task.state === 'done')
       throw new Error(`${id} is done. Add a new task with update_plan to do more.`);
     if (task.pendingQuestion)
       throw new Error(`${id} is waiting on your question to the user. Start it after the answer.`);
-    if (!task.workers.some((w) => w.started)) checkTaskOrder(record.tasks, plan, spec);
     const previous = input.worker ? select(task, input.worker)?.worker : undefined;
     const provider = input.harness ?? previous?.harness ?? spec.harness;
     const label =
@@ -379,7 +389,6 @@ export function leadTools(
         );
     }
     checkStart();
-    const workerId = previous?.id ?? nextWorkerId(record.tasks);
     let reviewBase: string | undefined;
     let reviewNote: string | undefined;
     if (input.review_of) {
@@ -411,68 +420,71 @@ export function leadTools(
       provider === 'claude' && input.effort === 'ultra'
         ? { effort: 'xhigh' as const, ultracode: true }
         : input;
-    const effort = workerEffort(info, model, level);
-    if (ultracode && !(info.available && catalogModel(info.models, model)?.supportsUltracode))
-      throw new Error(`${model} cannot run Ultracode here. Leave ultracode out.`);
-    const path = `${workerFolder(id, workerId)}/BRIEF.md`;
-    const baseVersion = await projects.briefVersion(projectId, id, workerId);
-    const queue =
-      projects.workerSlots(projectId, current().tasks).admission(workerId).state === 'queued';
-    const started = await launchWorker(projects, projectId, port.startWorker, {
-      settings: {
-        taskId: id,
-        workerId,
-        label,
+    const effort = workerEffort(info, model, level, ultracode);
+    const reservation = previous ?? projects.reserveWorkerId(projectId);
+    const workerId = reservation.id;
+    try {
+      const path = `${workerFolder(id, workerId)}/BRIEF.md`;
+      const baseVersion = await projects.briefVersion(projectId, id, workerId);
+      const queue = isBlocked(current().tasks, spec);
+      const started = await launchWorker(projects, projectId, port.startWorker, {
+        settings: {
+          taskId: id,
+          workerId,
+          label,
+          harness: provider,
+          model,
+          profile,
+          queue,
+          restart: !!previous,
+          effort,
+          ultracode,
+        },
+        reviewBase,
+        title: input.title?.trim(),
+        previous,
+        planVersion: plan.version,
+        baseVersion,
+        checkCurrent: checkStart,
+        brief: {
+          taskId: id,
+          title: spec.title,
+          fields: {
+            goal: record.goal,
+            'your words': words,
+            task: input.task_text,
+            'done when': spec.doneWhen,
+            context:
+              [reviewNote, pullRequestNote, input.context?.trim()].filter(Boolean).join('\n') ||
+              'none',
+            'already decided': input.already_decided?.trim() ? input.already_decided : 'none',
+            'may touch': input.may_touch.map((glob) => `- ${glob}`).join('\n') || 'none',
+            'needs a yes': 'merge to main, deploy, delete, spend, send outside, change goal',
+            'when done': WORKER_REPORT_GUIDE,
+          },
+        },
+      });
+      if (!started) throw new Error(`${id} was not admitted. Try starting it again.`);
+      const { result, queuePosition } = started;
+      return {
+        task: id,
+        worker: workerId,
+        state: queuePosition === undefined ? 'working' : 'queued',
         harness: provider,
         model,
-        profile,
-        queue,
-        restart: !!previous,
         effort,
-        ultracode,
-      },
-      reviewBase,
-      title: input.title?.trim(),
-      previous,
-      planVersion: plan.version,
-      baseVersion,
-      checkCurrent: checkStart,
-      brief: {
-        taskId: id,
-        title: spec.title,
-        fields: {
-          goal: record.goal,
-          'your words': words,
-          task: input.task_text,
-          'done when': spec.doneWhen,
-          context:
-            [reviewNote, pullRequestNote, input.context?.trim()].filter(Boolean).join('\n') ||
-            'none',
-          'already decided': input.already_decided?.trim() ? input.already_decided : 'none',
-          'may touch': input.may_touch.map((glob) => `- ${glob}`).join('\n') || 'none',
-          'needs a yes': 'merge to main, deploy, delete, spend, send outside, change goal',
-          'when done': WORKER_REPORT_GUIDE,
-        },
-      },
-    });
-    if (!started) throw new Error(`${id} was not admitted. Try starting it again.`);
-    const { result, queuePosition } = started;
-    return {
-      task: id,
-      worker: workerId,
-      state: queuePosition === undefined ? 'working' : 'queued',
-      harness: provider,
-      model,
-      effort,
-      ...(ultracode ? { ultracode: true } : {}),
-      worktree: result.worktree,
-      branch: result.branch,
-      ports: result.ports,
-      brief_path: path,
-      ...(queuePosition === undefined
-        ? { app_session_id: result.appSessionId }
-        : { queue_position: queuePosition }),
-    };
+        ...(ultracode ? { ultracode: true } : {}),
+        worktree: result.worktree,
+        branch: result.branch,
+        ports: result.ports,
+        brief_path: path,
+        ...(queuePosition === undefined
+          ? { app_session_id: result.appSessionId }
+          : { queue_position: queuePosition }),
+      };
+    } finally {
+      if ('release' in reservation) reservation.release();
+    }
   }
 
   async function modelLevels(provider: ProviderKind, profile: DroidProfile | 'main' | null) {
@@ -666,7 +678,7 @@ export function leadTools(
     ),
     define(
       'start_agent',
-      `Start a worker in a fresh checkout, review another worker’s branch, or restart a paused or done worker. Queues after three running workers. ${PROJECT_PROSE_GUIDE}`,
+      `Start a worker in a fresh checkout, review another worker’s branch, or restart a paused or done worker. Start independent work in parallel. A task with unresolved dependencies queues until resolve_task completes them. ${PROJECT_PROSE_GUIDE}`,
       startInput,
       start,
     ),
@@ -734,7 +746,7 @@ export function leadTools(
           task.workers.some((w) => (!workerId || workerId === w.id) && w.state === 'queued')
         )
           throw new Error(
-            `${id} is queued behind 3 running workers. Change its brief by starting it later.`,
+            `${id} is queued. Wait for it to start or cancel it with interrupt_agent.`,
           );
         if (!target?.worker.appSessionId)
           throw new Error(`${id} has no running worker. Start it with start_agent.`);
@@ -899,7 +911,7 @@ export function leadTools(
       z.object({}),
       async (_, record) => {
         const plan = await planFor(record);
-        const { running, limit, queued } = projects.workerSlots(projectId, record.tasks);
+        const { running, queued } = projects.workerCounts(projectId, record.tasks);
         const tasks = await Promise.all(
           (plan?.parsed.ok ? plan.parsed.value.tasks : []).map(async ({ id, title }) => {
             const task = record.tasks.find((t) => t.id === id);
@@ -944,10 +956,16 @@ export function leadTools(
                 };
               }),
             );
-            return { task: id, title, state: task?.state ?? 'planned', workers };
+            return {
+              task: id,
+              title,
+              state: task?.state ?? 'planned',
+              depends_on: task?.dependsOn ?? [],
+              workers,
+            };
           }),
         );
-        return { plan_version: plan?.version ?? null, running, limit, tasks };
+        return { plan_version: plan?.version ?? null, running, limit: null, tasks };
       },
     ),
     define(
@@ -991,7 +1009,11 @@ export function leadTools(
           projectId,
           input.base_version,
           current,
-          input.tasks.map(({ done_when: doneWhen, ...task }) => ({ ...task, doneWhen })),
+          input.tasks.map(({ done_when: doneWhen, depends_on: dependsOn, ...task }) => ({
+            ...task,
+            doneWhen,
+            dependsOn,
+          })),
         );
         return {
           version: result.version,
@@ -1106,7 +1128,6 @@ export async function launchWorker(
     reviewBase,
     title,
     previous,
-    skipped,
     planVersion,
     baseVersion,
     checkCurrent,
@@ -1117,7 +1138,6 @@ export async function launchWorker(
     reviewBase?: string;
     title?: string;
     previous?: ProjectWorker;
-    skipped?: ReadonlySet<string>;
     planVersion: string;
     baseVersion?: string;
     checkCurrent: () => void;
@@ -1135,7 +1155,6 @@ export async function launchWorker(
       checkCurrent();
       const admission = await projects.admitWorker(projectId, taskId, {
         appSessionId: assignment.appSessionId,
-        skipped,
         ports: assignment.ports ?? undefined,
         queuedLaunch: queue ? queuedLaunch : undefined,
         brief,
@@ -1237,12 +1256,15 @@ export function workerModel(
 }
 
 /** The level a worker runs at. One its model does not list is refused, never swapped. */
-function workerEffort(
+export function workerEffort(
   info: Awaited<ReturnType<LeadToolPort['harness']>>,
   model: string,
   asked: ReasoningEffort | undefined,
+  ultracode?: boolean,
 ) {
   const row = info.available ? catalogModel(info.models, model) : undefined;
+  if (ultracode && !row?.supportsUltracode)
+    throw new Error(`${model} cannot run Ultracode here. Leave ultracode out.`);
   const levels = row?.supportedReasoningEfforts;
   if (asked && levels && !levels.includes(asked))
     throw new Error(

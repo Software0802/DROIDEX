@@ -16,6 +16,7 @@ import {
   testLimits,
   user,
 } from '../testing/leadToolFixture.js';
+import { deferred } from '../testing/deferred.js';
 import { parseBrief, parseTeam } from './formats.js';
 import type { LeadToolPort } from './leadTools.js';
 import { ProjectFolder } from './projectFolder.js';
@@ -194,20 +195,22 @@ test('TEAM edits are atomic, exact and idempotent, with grammar failures leaving
   assert.deepEqual(team.value.rules, ['No push', 'Test twice']);
 });
 
-test('a start respects order, model, provenance and the three-worker limit even for concurrent calls', async (t) => {
-  const { call, read, service, id } = await project(t);
-  await call('update_plan', { ...plan, tasks: [...tasks, { ...tasks[0], id: 'T5', order: 2 }] });
-  await call(
-    'start_agent',
-    { ...start, task: 'T5' },
-    /T5 has order 2, and T1 \(order 1\) is not done yet/,
-  );
+test('five independent starts respect model and provenance across display orders', async (t) => {
+  const { call, read, service, id, port } = await project(t);
+  const independent = [...tasks, { ...tasks[0], id: 'T5', order: 2 }];
+  await call('update_plan', { ...plan, tasks: independent });
   await call('start_agent', { ...start, model: 'other' }, /not a Codex model/);
   await call('start_agent', { ...start, your_words: 'invented' }, /user's own words/);
   await call('start_agent', { ...start, may_touch: Array(21).fill('*') }, /^may_touch:/);
   await call('start_agent', { ...start, may_touch: ['../file'] }, /^may_touch:/);
-  const results = await Promise.all(
-    tasks.map(({ id }) =>
+  const launch = port.startWorker;
+  const resume = deferred();
+  port.startWorker = async (input, bind) => {
+    if (input.taskId === 'T1') await resume.promise;
+    return launch(input, bind);
+  };
+  const running = Promise.all(
+    independent.map(({ id }) =>
       // A family name from before exact versions still starts, as its exact version.
       call('start_agent', {
         ...start,
@@ -217,23 +220,30 @@ test('a start respects order, model, provenance and the three-worker limit even 
       }),
     ),
   );
+  try {
+    await t.waitFor(() =>
+      assert.equal(service.read(id).tasks.filter((task) => task.state === 'working').length, 4),
+    );
+  } finally {
+    resume.resolve();
+  }
+  const results = await running;
   assert.equal(service.read(id).tasks[0].workers[0].modelId, 'test');
-  assert.match(results[3], /"state":"queued"/);
+  for (const result of results) assert.match(result, /"state":"working"/);
   assert.equal(
     service
       .read(id)
       .tasks.flatMap((t) => t.workers)
       .filter((w) => w.appSessionId).length,
-    3,
+    5,
   );
-  assert.match(await call('list_agents', {}), /"running":3,"limit":3/);
+  assert.match(await call('list_agents', {}), /"running":5,"limit":null/);
   const brief = parseBrief((await read('tasks/T1/BRIEF.md')).content, 'T1');
   assert.ok(brief.ok);
   assert.equal(brief.value.fields.goal, goal);
   assert.equal(brief.value.fields['your words'], 'Keep the examples.');
   assert.equal(brief.value.fields['done when'], 'Tests pass');
-  assert.match(await call('start_agent', start), /"queue_position":2/);
-  await call('message_agent', { task: 'T4', sender: 'lead', text: 'Hi' }, /queued behind 3/);
+  assert.match(await call('start_agent', start), /"state":"working"/);
 });
 
 test('a worker runs at the level it was asked for, and only at one its model lists', async (t) => {
@@ -243,7 +253,10 @@ test('a worker runs at the level it was asked for, and only at one its model lis
   const supportedReasoningEfforts: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh'];
   const models = [{ ...info.models[0], supportedReasoningEfforts }];
   port.harness = () => Promise.resolve({ ...info, models });
-  await call('update_plan', plan);
+  await call('update_plan', {
+    ...plan,
+    tasks: tasks.map((task) => (task.id === 'T4' ? { ...task, depends_on: ['T1'] } : task)),
+  });
   await call(
     'start_agent',
     { ...start, effort: 'max' },
@@ -255,6 +268,7 @@ test('a worker runs at the level it was asked for, and only at one its model lis
   assert.match(queued, /"state":"queued".*"effort":"xhigh"/);
   const [worker] = (await open()).leadRecord(id).tasks[3].workers;
   assert.equal(worker.queuedLaunch?.effort, 'xhigh');
+  await call('message_agent', { task: 'T4', sender: 'lead', text: 'Hi' }, /is queued/);
 });
 
 test('only a whole original message is forwarded as the user; ending pauses without discarding the brief', async (t) => {
@@ -287,19 +301,19 @@ test('only a whole original message is forwarded as the user; ending pauses with
   await call('start_agent', { ...start, worker: 'W1', harness: 'claude' }, /Restart W1.*Codex/);
 });
 
-test('neither plan writer can put a queued worker behind unfinished work', async (t) => {
+test('neither plan writer can put a running worker behind unfinished work', async (t) => {
   const { call, service, id, read } = await project(t);
   await call('update_plan', plan);
   for (const task of ['T1', 'T2', 'T3']) await call('start_agent', { ...start, task });
-  assert.match(await call('start_agent', { ...start, task: 'T4' }), /"state":"queued"/);
+  assert.match(await call('start_agent', { ...start, task: 'T4' }), /"state":"working"/);
   const file = await read('PLAN.md');
-  const blocked = /T4 has order 2, and T1 \(order 1\) is not done yet/;
+  const blocked = /T4 has already started/;
   await call(
     'update_plan',
     {
       ...plan,
       base_version: file.version,
-      tasks: tasks.map((task) => (task.id === 'T4' ? { ...task, order: 2 } : task)),
+      tasks: tasks.map((task) => (task.id === 'T4' ? { ...task, depends_on: ['T1'] } : task)),
     },
     blocked,
   );
@@ -307,14 +321,14 @@ test('neither plan writer can put a queued worker behind unfinished work', async
     service.writeFile(
       id,
       'PLAN.md',
-      file.content.replace(/(## T4:[\s\S]*?)order: 1/, '$1order: 2'),
+      file.content.replace(/(## T4:[\s\S]*?)depends on: none/, '$1depends on: T1'),
       file.version,
     ),
     blocked,
   );
   assert.deepEqual(await read('PLAN.md'), file);
   await call('interrupt_agent', end);
-  assert.deepEqual(service.readyQueuedWorkers(id), ['W4']);
+  assert.equal(service.read(id).tasks[3].state, 'working');
 });
 
 test('ask_user refuses to ask the user for a secret', async (t) => {

@@ -158,6 +158,7 @@ const recordSchema = z
         .object({
           id: z.string().regex(/^T[1-9]\d*$/),
           title: text.optional(),
+          dependsOn: z.array(text).optional(),
           state: z.enum(PROJECT_TASK_STATES),
           workers: z.array(worker),
           briefFrom: workerId.optional(),

@@ -31,6 +31,7 @@ export interface ProjectCommandGrant {
 
 export interface ProjectTask {
   id: string;
+  dependsOn?: string[];
   title?: string;
   state: ProjectTaskState;
   workers: ProjectWorker[];

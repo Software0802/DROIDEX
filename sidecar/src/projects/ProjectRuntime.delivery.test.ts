@@ -36,7 +36,7 @@ test('a refused or failed Auto-fix leaves the slot and range available for retry
   assert.deepEqual(await wake(), { status: 'busy', retryOn: 'target' });
   deliver.mock.mockImplementation(() => Promise.reject(new Error('delivery failed')));
   await assert.rejects(wake(), /delivery failed/);
-  assert.equal(projects.workerSlots(id, projects.leadRecord(id).tasks).running, 0);
+  assert.equal(projects.workerCounts(id, projects.leadRecord(id).tasks).running, 0);
   assert.deepEqual([...runtime['portRanges'].keys()], []);
 });
 
@@ -81,7 +81,7 @@ test('done Auto-fix refuses an in-flight history resume and retries with ports',
   assert.equal(h.manager.isSessionLive(appSessionId), false);
 });
 
-test('done Auto-fix and start_agent share three slots and release ports to the queue', async (t) => {
+test('done Auto-fix and independent starts run together on distinct ports', async (t) => {
   const { h, worker, runtime, server, call, appSessionId } = await runningWorker(t);
   writeProviderConversation(h.home, worker.sessionId, 'Ship it');
   const closing = worker.deferNextClose();
@@ -120,7 +120,16 @@ test('done Auto-fix and start_agent share three slots and release ports to the q
     assert.match(listing, /"running":3/);
     assert.ok(listing.includes(env.DROIDEX_PORT_RANGE));
     h.runtime.createQueue.push(next);
-    assert.match(await call('start_agent', start), /"state":"queued"/);
+    assert.match(await call('start_agent', start), /"state":"working"/);
+    await next.waitForPrompts(1);
+    assert.match(await call('list_agents', {}), /"running":4/);
+    assert.notEqual(
+      h.runtime.createCalls.at(-1)?.extraEnv?.DROIDEX_PORT_RANGE,
+      env.DROIDEX_PORT_RANGE,
+    );
+    const loads = h.runtime.loadCalls.length;
+    assert.deepEqual(await wake(), { status: 'busy', retryOn: 'capacity' });
+    assert.equal(h.runtime.loadCalls.length, loads);
   } finally {
     turn.resolve();
   }
@@ -128,11 +137,7 @@ test('done Auto-fix and start_agent share three slots and release ports to the q
   assert.equal(receipt.status, 'accepted');
   await receipt.settled;
   assert.equal(h.manager.isSessionLive(appSessionId), false);
-  await next.waitForPrompts(1);
-  assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, env);
-  const loads = h.runtime.loadCalls.length;
-  assert.deepEqual(await wake(), { status: 'busy', retryOn: 'capacity' });
-  assert.equal(h.runtime.loadCalls.length, loads);
+  assert.match(await call('list_agents', {}), /"running":3/);
   assert.equal(resumed.prompts.length, 1);
 });
 
@@ -281,7 +286,7 @@ test('a replacement worker leaves the old chat readable but unable to reopen', a
   await flush();
 });
 
-test('paused and queued workers cannot bypass three occupied slots with a manual turn', async (t) => {
+test('paused and queued workers cannot bypass dependencies with a manual turn', async (t) => {
   const { h, runtime, call, projects, id, appSessionId } = await runningWorker(t);
   await call('interrupt_agent', end);
   writeProviderConversation(h.home, appSessionId, 'Implement the change');
@@ -290,7 +295,11 @@ test('paused and queued workers cannot bypass three occupied slots with a manual
   await call('update_plan', {
     ...plan,
     base_version: (await projects.readPlan(id))?.version,
-    tasks: plan.tasks.map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks.map((task) => ({
+      ...task,
+      harness: 'droid',
+      depends_on: task.id === 'T1' ? ['T2'] : [],
+    })),
   });
   const workers = ['T2', 'T3', 'T4'].map((task) => new FakeFactorySession(task, {}, h.calls));
   h.runtime.createQueue.push(...workers);

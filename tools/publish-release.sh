@@ -1,84 +1,52 @@
 #!/usr/bin/env bash
-# Publishes the verified files in release/ as an immutable GitHub release.
-# Safe to run again: a release that is already public is only verified.
+# Only promote the bytes accepted from the signed candidate, never rebuild.
 set -euo pipefail
+OPERATION=publish
+source tools/check-release-source.sh
 
-if [[ $# -ne 1 ]]; then
-  echo "Usage: bash tools/publish-release.sh <owner/repository>" >&2
-  exit 1
-fi
-repository="$1"
-tag="v$(node -p "require('./package.json').version")"
+: "${IMMUTABILITY_TOKEN:?Missing IMMUTABILITY_TOKEN}"
+test "$(GH_TOKEN="$IMMUTABILITY_TOKEN" gh api "repos/$repo/immutable-releases" --jq .enabled)" = true
+unset IMMUTABILITY_TOKEN
 
-# A release can have no deltas.
-shopt -s nullglob
-assets=(
-  release/droidex-arm64.dmg
-  release/droidex-arm64.zip
-  release/droidex-x64.dmg
-  release/droidex-x64.zip
-  release/appcast-arm64.xml
-  release/appcast-x64.xml
-  release/*.delta
-  release/SHA256SUMS
+assets=(droidex-{arm64,x64}.{dmg,zip} SOURCE SHA256SUMS)
+(
+  cd release
+  test "$(cat SOURCE)" = "Software0802/DROIDEX $SOURCE_SHA $version $version $CANDIDATE_RUN"
+  sha256sum --check --strict SHA256SUMS
 )
-
-release_field() {
-  gh release view "$tag" --repo "$repository" --json "$1" --jq "$2"
-}
-
-draft_created=false
-remove_own_draft() {
-  if [[ "$draft_created" == true && "$(release_field isDraft .isDraft)" == true ]]; then
-    # Never --cleanup-tag: in the main repository the tag is the source tag.
-    gh release delete "$tag" --repo "$repository" --yes
-  fi
-}
-trap remove_own_draft EXIT
-
 gh release verify-asset --help >/dev/null
-existing="$(gh release list --repo "$repository" --limit 100 --json tagName,isDraft \
-  --jq '.[] | select(.tagName == "'"$tag"'") | if .isDraft then "draft" else "public" end')"
 
-if [[ "$existing" == *draft* ]]; then
-  echo "::error::$repository has a leftover draft of $tag. Delete the draft, then run this again."
-  exit 1
-fi
-
-if [[ -z "$existing" ]]; then
-  gh release create "$tag" --draft --repo "$repository" \
+if ! grep -Fxq "$tag" <<<"$tags"; then
+  # Reserve a lightweight tag at the approved SHA. A failed attempt can leave
+  # this tag behind. Never overwrite, move or delete an existing reference.
+  refs="$(gh api "repos/$repo/git/matching-refs/tags/$tag" --jq '.[].ref')"
+  if ! grep -Fxq "refs/tags/$tag" <<<"$refs"; then
+    gh api --method POST "repos/$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE_SHA" >/dev/null
+  fi
+  test "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
+  gh release create "$tag" --draft --verify-tag --target "$SOURCE_SHA" --repo "$repo" \
     --title "DROIDEX $tag" --notes-file "docs/releases/$tag.md"
-  draft_created=true
-  gh release upload "$tag" "${assets[@]}" --repo "$repository"
-
+  gh release upload "$tag" "${assets[@]/#/release/}" --repo "$repo"
+  remote="$(gh release view "$tag" --repo "$repo" --json assets,isDraft)"
+  jq -e --argjson count "${#assets[@]}" '.isDraft and (.assets | length == $count)' <<<"$remote"
   for asset in "${assets[@]}"; do
-    local_digest="$(shasum -a 256 "$asset" | awk '{print $1}')"
-    remote_digest="$(release_field assets '.assets[] | select(.name == "'"${asset##*/}"'") | .digest')"
-    if [[ "sha256:$local_digest" != "$remote_digest" ]]; then
-      echo "::error::${asset##*/} in $repository does not match the local file."
-      exit 1
-    fi
+    digest="$(sha256sum "release/$asset" | cut -d' ' -f1)"
+    test "$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .digest' <<<"$remote")" = "sha256:$digest"
   done
-
-  gh release edit "$tag" --repo "$repository" --draft=false
+  test "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
+  gh release edit "$tag" --repo "$repo" --draft=false
 fi
 
-# GitHub attests an immutable release shortly after it is published.
+# Pre-existing drafts are never published by a retry.
+OPERATION=appcast bash tools/check-release-source.sh
 for attempt in {1..13}; do
-  if gh release verify "$tag" --repo "$repository"; then
-    break
-  fi
-  if [[ "$attempt" -eq 13 ]]; then
-    if [[ "$draft_created" == true && "$(release_field isImmutable .isImmutable)" == false ]]; then
-      gh release edit "$tag" --repo "$repository" --draft
-      echo "::error::Withdrew $tag from $repository: immutable releases are off there. Turn them on in the repository's settings, then run this again."
-    else
-      echo "::error::GitHub did not attest $tag in $repository within 60 seconds. Run this again."
-    fi
-    exit 1
-  fi
+  if gh release verify "$tag" --repo "$repo"; then break; fi
+  if [[ "$attempt" == 13 ]]; then exit 1; fi
   sleep 5
 done
 for asset in "${assets[@]}"; do
-  gh release verify-asset "$tag" "$asset" --repo "$repository"
+  gh release verify-asset "$tag" "release/$asset" --repo "$repo"
+  curl --proto '=https' --fail --location --silent --show-error --retry 3 \
+    "https://github.com/$repo/releases/download/$tag/$asset" -o "$RUNNER_TEMP/$asset"
+  cmp "release/$asset" "$RUNNER_TEMP/$asset"
 done

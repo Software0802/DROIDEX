@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceScope } from '../../lib/workspaces';
 import { useDocumentVisible } from '../../hooks/useDocumentVisible';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
-import { toast } from '../../lib/toast';
+import { dismissToast, pushToast, toast } from '../../lib/toast';
 import { promptAsDraft } from '../composer-drafts/composerDrafts';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -16,6 +16,7 @@ import type {
   ReasoningEffort,
   SessionSummary,
   Automation,
+  AutomationRun,
   AutomationSnapshot,
 } from '@droidex/protocol';
 import { AutomationEditor } from './AutomationEditor';
@@ -40,6 +41,13 @@ import {
   resolveAutomationModelDefaults,
   validateAutomationDraft,
 } from './schedule';
+import {
+  isManualRunSettled,
+  MANUAL_RUN_READY_TOAST_TTL_MS,
+  resolvePendingManualRuns,
+  trackManualRun,
+  type PendingManualRun,
+} from './manualRunFollow';
 import type { AutomationDraft, AutomationEditorState } from './types';
 import { Card } from '../../components/ui/Card';
 import { SectionHeader } from '../../components/ui/SectionHeader';
@@ -85,12 +93,16 @@ export function AutomationsView({
   const [editor, setEditor] = useState<AutomationEditorState | null>(null);
   const [saving, setSaving] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [followManualRunId, setFollowManualRunId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const reduceMotion = useReducedMotion();
   const pageScrollRef = useRef<HTMLDivElement>(null);
   const { phone } = useViewportLayout();
   const documentVisible = useDocumentVisible();
+  const runManualAutomation = useManualRunFollow({
+    runs: snapshot.runs,
+    editorOpen: editor !== null,
+    onOpenSession,
+  });
 
   useEffect(() => {
     requestAutomationSnapshot();
@@ -149,21 +161,6 @@ export function AutomationsView({
     setEditor(editAutomationState(automation, modelDefaults));
     onEditorRequestHandled(editorRequest.requestId);
   }, [editorRequest, modelDefaults, onEditorRequestHandled, snapshot.automations]);
-
-  useEffect(() => {
-    if (!followManualRunId) return;
-    const run = snapshot.runs.find((candidate) => candidate.id === followManualRunId);
-    if (!run) return;
-    if (run.appSessionId) {
-      setFollowManualRunId(null);
-      onOpenSession(run.appSessionId);
-      return;
-    }
-    if (run.status === 'failed') {
-      setFollowManualRunId(null);
-      toast.error(run.error ?? 'The automation could not start.');
-    }
-  }, [followManualRunId, onOpenSession, snapshot.runs]);
 
   const visible = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -394,17 +391,7 @@ export function AutomationsView({
                 onToggle={(automation, enabled) =>
                   void setAutomationEnabled(automation.id, enabled).catch(showError)
                 }
-                onRun={(automation) => {
-                  void runAutomationNow(automation.id)
-                    .then((runId) => {
-                      setFollowManualRunId(runId);
-                      toast.success('Starting automation…');
-                    })
-                    .catch((error: unknown) => {
-                      setFollowManualRunId(null);
-                      showError(error);
-                    });
-                }}
+                onRun={runManualAutomation}
                 onOpenSession={onOpenSession}
                 onDelete={(automation) => void deleteRow(automation)}
               />
@@ -544,6 +531,96 @@ function schedulerStatus(nextWakeAt: number | null, ready: boolean): string {
     month: 'short',
     day: 'numeric',
   }).format(nextWakeAt)}`;
+}
+
+function useManualRunFollow({
+  runs,
+  editorOpen,
+  onOpenSession,
+}: {
+  runs: readonly AutomationRun[];
+  editorOpen: boolean;
+  onOpenSession: (appSessionId: string) => void;
+}) {
+  const [pendingManualRuns, setPendingManualRuns] = useState<readonly PendingManualRun[]>([]);
+  const settledManualRunIdsRef = useRef(new Set<string>());
+  const startingToastIdRef = useRef<number | null>(null);
+  const readyToastIdsRef = useRef(new Map<string, number>());
+  const snapshotRunsRef = useRef(runs);
+  const onOpenSessionRef = useRef(onOpenSession);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    snapshotRunsRef.current = runs;
+  }, [runs]);
+
+  useEffect(() => {
+    onOpenSessionRef.current = onOpenSession;
+  }, [onOpenSession]);
+
+  useEffect(() => {
+    if (pendingManualRuns.length === 0) return;
+    const resolution = resolvePendingManualRuns(pendingManualRuns, runs, {
+      editorOpen,
+      settledRunIds: settledManualRunIdsRef.current,
+    });
+    if (resolution.settledRunIds.length === 0 && resolution.remaining === pendingManualRuns) {
+      return;
+    }
+    for (const runId of resolution.settledRunIds) {
+      settledManualRunIdsRef.current.add(runId);
+    }
+    setPendingManualRuns(resolution.remaining);
+    if (resolution.remaining.length === 0 && startingToastIdRef.current !== null) {
+      dismissToast(startingToastIdRef.current);
+      startingToastIdRef.current = null;
+    }
+    for (const outcome of resolution.outcomes) {
+      if (outcome.kind === 'open') {
+        onOpenSessionRef.current(outcome.appSessionId);
+      } else if (outcome.kind === 'notify-ready') {
+        const previousId = readyToastIdsRef.current.get(outcome.message);
+        if (previousId !== undefined) dismissToast(previousId);
+        const toastId = pushToast(outcome.message, 'success', MANUAL_RUN_READY_TOAST_TTL_MS, {
+          label: 'Open',
+          run: () => {
+            onOpenSessionRef.current(outcome.appSessionId);
+          },
+        });
+        readyToastIdsRef.current.set(outcome.message, toastId);
+      } else {
+        toast.error(outcome.message);
+      }
+    }
+  }, [editorOpen, pendingManualRuns, runs]);
+
+  return (automation: Automation) => {
+    void runAutomationNow(automation.id)
+      .then((runId) => {
+        if (!mountedRef.current || settledManualRunIdsRef.current.has(runId)) return;
+        const currentRun = snapshotRunsRef.current.find((candidate) => candidate.id === runId);
+        setPendingManualRuns((current) =>
+          trackManualRun(
+            current,
+            { runId, fallbackTitle: automation.title },
+            settledManualRunIdsRef.current,
+          ),
+        );
+        if (!isManualRunSettled(currentRun)) {
+          startingToastIdRef.current = toast.success('Starting automation…');
+        }
+      })
+      .catch((error: unknown) => {
+        showError(error);
+      });
+  };
 }
 
 function showError(error: unknown) {

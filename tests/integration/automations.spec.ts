@@ -1,6 +1,14 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import type {
+  Automation,
+  AutomationRun,
+  AutomationSnapshot,
+  ServerEvent,
+  SessionSummary,
+} from '@droidex/protocol';
 import { automationCommandSchema } from '@droidex/protocol/wire';
+import { defaultAutomationDraft } from '../../src/features/automations/schedule';
 import { automationBridge, scheduledPrompt, session } from '../fixtures/automationFixtures';
 import { pasteAttachment } from './pasteAttachment';
 
@@ -253,3 +261,398 @@ test('the unified list bounds mounted rows and edits scheduled prompts without m
   }).toPass();
   expect(await list.getByRole('listitem').count()).toBeLessThan(25);
 });
+
+function scheduledAutomation(id: string, title: string, now = Date.now()): Automation {
+  return {
+    ...defaultAutomationDraft(null, 'default-model', 'high'),
+    id,
+    title,
+    prompt: `Run task for ${title}`,
+    target: { kind: 'new-session' },
+    schedule: { kind: 'daily', time: '09:00' },
+    timezone: 'UTC',
+    nextRunAt: now + 3_600_000,
+    lastRunAt: null,
+    lastRunStatus: null,
+    lastRunError: null,
+    lastRunDurationMs: null,
+    lastAppSessionId: null,
+    completedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+async function manualRunBridge(page: Page, automations: Automation[]) {
+  const now = Date.now();
+  const sessions: SessionSummary[] = [session];
+  const snapshot: AutomationSnapshot = {
+    automations,
+    runs: [],
+    proposals: [],
+    sessionOrigins: {},
+    activeRunCount: 0,
+    queuedRunCount: 0,
+    scheduler: { ready: true, nextWakeAt: null, activeRunId: null },
+  };
+  const pendingRunRequests: { requestId: string; automationId: string }[] = [];
+  const loadedSessionIds: string[] = [];
+  let emitEvent: (event: ServerEvent) => void = () => {
+    throw new Error('Bridge is not connected.');
+  };
+
+  await page.routeWebSocket(
+    (url) => url.searchParams.has('bridgeProtocol'),
+    (socket) => {
+      let sequence = 0;
+      const emit = (event: ServerEvent) => {
+        sequence += 1;
+        socket.send(
+          JSON.stringify({
+            type: 'events.batch',
+            generation: 'manual-run-test',
+            firstSeq: sequence,
+            lastSeq: sequence,
+            events: [{ seq: sequence, event }],
+          }),
+        );
+      };
+      emitEvent = emit;
+      socket.onMessage((message) => {
+        if (typeof message !== 'string') return;
+        const command: unknown = JSON.parse(message);
+        if (typeof command !== 'object' || command === null || !('type' in command)) return;
+        if (command.type === 'connect') {
+          emit({ type: 'connection', status: 'connected' });
+        }
+        if (command.type === 'sessions.list') {
+          emit({ type: 'sessions.list', sessions });
+        }
+        if (
+          command.type === 'session.loadHistory' &&
+          'appSessionId' in command &&
+          typeof command.appSessionId === 'string'
+        ) {
+          loadedSessionIds.push(command.appSessionId);
+          emit({ type: 'session.history', appSessionId: command.appSessionId, transcripts: [] });
+        }
+        if (command.type === 'automations.list') {
+          emit({ type: 'automations.snapshot', snapshot });
+        }
+        if (command.type === 'catalog.models') {
+          emit({
+            type: 'catalog.updated',
+            catalog: 'models',
+            items: [
+              {
+                id: 'default-model',
+                displayName: 'Default model',
+                isCustom: false,
+                isDefault: true,
+                supportedReasoningEfforts: ['high'],
+                defaultReasoningEffort: 'high',
+              },
+            ],
+          });
+        }
+        const parsed = automationCommandSchema.safeParse(command);
+        if (!parsed.success) return;
+        if (parsed.data.type === 'automations.runNow') {
+          pendingRunRequests.push({
+            requestId: parsed.data.requestId,
+            automationId: parsed.data.id,
+          });
+        }
+      });
+    },
+  );
+
+  function takeRequest(automationId: string) {
+    const index = pendingRunRequests.findIndex((entry) => entry.automationId === automationId);
+    if (index === -1) throw new Error(`No pending runNow request for ${automationId}.`);
+    const [request] = pendingRunRequests.splice(index, 1);
+    return request;
+  }
+
+  function refreshCounts() {
+    snapshot.queuedRunCount = snapshot.runs.filter((run) => run.status === 'queued').length;
+    snapshot.activeRunCount = snapshot.runs.filter(
+      (run) => run.status === 'starting' || run.status === 'running',
+    ).length;
+    snapshot.scheduler.activeRunId =
+      snapshot.runs.find((run) => run.status === 'starting' || run.status === 'running')?.id ??
+      null;
+  }
+
+  return {
+    loadedSessionIds,
+    async waitForRunNow(automationId: string) {
+      await expect
+        .poll(() => pendingRunRequests.some((entry) => entry.automationId === automationId))
+        .toBe(true);
+    },
+    acceptRunNow(automationId: string, runId: string) {
+      const request = takeRequest(automationId);
+      const automation = snapshot.automations.find((entry) => entry.id === automationId);
+      if (!automation) throw new Error(`Unknown automation ${automationId}.`);
+      const run: AutomationRun = {
+        id: runId,
+        automationId: automation.id,
+        automation: {
+          id: automation.id,
+          title: automation.title,
+          prompt: automation.prompt,
+          target: automation.target,
+          files: automation.files,
+          workspaceCwd: automation.workspaceCwd,
+          executionMode: automation.executionMode,
+          timezone: automation.timezone,
+          modelId: automation.modelId,
+          reasoningEffort: automation.reasoningEffort,
+          autonomy: automation.autonomy,
+        },
+        scheduledAt: now,
+        requestedAt: now,
+        trigger: 'manual',
+        status: 'queued',
+        startedAt: null,
+        finishedAt: null,
+        clientRef: null,
+        appSessionId: null,
+        resolvedCwd: null,
+        error: null,
+        effectiveModelId: automation.modelId,
+        effectiveReasoningEffort: automation.reasoningEffort,
+        selectionVerified: null,
+      };
+      snapshot.runs.push(run);
+      refreshCounts();
+      emitEvent({ type: 'automations.snapshot', snapshot });
+      emitEvent({ type: 'automations.result', requestId: request.requestId, ok: true, runId });
+    },
+    rejectRunNow(automationId: string, error: string) {
+      const request = takeRequest(automationId);
+      emitEvent({ type: 'automations.result', requestId: request.requestId, ok: false, error });
+    },
+    startRun(runId: string, appSessionId: string) {
+      const run = snapshot.runs.find((entry) => entry.id === runId);
+      if (!run) throw new Error(`Unknown run ${runId}.`);
+      const created: SessionSummary = {
+        ...session,
+        appSessionId,
+        providerSessionId: `provider-${appSessionId}`,
+        title: run.automation.title,
+        goal: run.automation.prompt,
+      };
+      sessions.push(created);
+      run.status = 'running';
+      run.startedAt = now;
+      run.appSessionId = appSessionId;
+      snapshot.sessionOrigins[appSessionId] = {
+        automationId: run.automationId,
+        automationTitle: run.automation.title,
+        runId: run.id,
+        trigger: 'manual',
+      };
+      refreshCounts();
+      emitEvent({
+        type: 'session.created',
+        clientRef: `automation-run:${run.id}`,
+        session: created,
+      });
+      emitEvent({ type: 'automations.snapshot', snapshot });
+    },
+    failRun(runId: string, error: string | null) {
+      const run = snapshot.runs.find((entry) => entry.id === runId);
+      if (!run) throw new Error(`Unknown run ${runId}.`);
+      run.status = 'failed';
+      run.finishedAt = now;
+      run.error = error;
+      refreshCounts();
+      emitEvent({ type: 'automations.snapshot', snapshot });
+    },
+  };
+}
+
+async function clickRunNowOnRow(page: Page, title: string) {
+  const row = page
+    .getByRole('list', { name: 'Automations', exact: true })
+    .getByRole('listitem')
+    .filter({ hasText: title })
+    .first();
+  await row.hover();
+  await row.getByRole('button', { name: 'Run now and open its chat', exact: true }).click();
+}
+
+test('manual Run now keeps an open editor intact and offers Open toasts for multiple queued runs', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const pageErrors: Error[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (error) => {
+    pageErrors.push(error);
+  });
+  page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(message.text());
+  });
+  const backend = await manualRunBridge(page, [
+    scheduledAutomation('auto-a', 'Daily review'),
+    scheduledAutomation('auto-b', 'Nightly checks'),
+  ]);
+
+  await page.goto('/');
+  await page.getByTestId('automations-nav').click();
+  await expect(page.getByTestId('automations-workspace')).toBeVisible();
+  await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
+
+  // Trigger Run now while idle, then open Create automation before the run starts.
+  await clickRunNowOnRow(page, 'Daily review');
+  await backend.waitForRunNow('auto-a');
+  backend.acceptRunNow('auto-a', 'run-a');
+
+  await page.getByRole('button', { name: 'Create automation', exact: true }).click();
+  const titleInput = page.getByRole('textbox', { name: 'Automation title', exact: true });
+  const promptInput = page.getByRole('textbox', { name: 'Automation prompt', exact: true });
+  await titleInput.fill('Release notes draft');
+  await promptInput.click();
+  await page.keyboard.type('Summarize merged pull requests');
+
+  // Trigger a second Run now while the editor is already open.
+  await clickRunNowOnRow(page, 'Nightly checks');
+  await backend.waitForRunNow('auto-b');
+  backend.acceptRunNow('auto-b', 'run-b');
+
+  // Both runs become ready; neither should navigate away or touch the editor draft.
+  backend.startRun('run-a', 'session-a');
+  const firstToast = page.getByRole('status').filter({ hasText: 'Started Daily review' });
+  await expect(firstToast).toBeVisible();
+  await expect(page.getByTestId('automations-workspace')).toBeVisible();
+  await expect(titleInput).toHaveValue('Release notes draft');
+  await expect(promptInput).toContainText('Summarize merged pull requests');
+
+  backend.startRun('run-b', 'session-b');
+  const secondToast = page.getByRole('status').filter({ hasText: 'Started Nightly checks' });
+  await expect(secondToast).toBeVisible();
+  await expect(firstToast).toBeVisible();
+  await expect(titleInput).toHaveValue('Release notes draft');
+  await expect(promptInput).toContainText('Summarize merged pull requests');
+
+  // Clicking Open navigates to the exact session for that toast.
+  await secondToast.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.getByTestId('automations-workspace')).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('main').getByRole('button', { name: 'Nightly checks', exact: true }),
+  ).toBeVisible();
+  await expect.poll(() => backend.loadedSessionIds).toContain('session-b');
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('manual Run now auto-opens the session when no editor is open', async ({ page }) => {
+  const backend = await manualRunBridge(page, [scheduledAutomation('auto-a', 'Daily review')]);
+
+  await page.goto('/');
+  await page.getByTestId('automations-nav').click();
+  await clickRunNowOnRow(page, 'Daily review');
+  await backend.waitForRunNow('auto-a');
+  backend.acceptRunNow('auto-a', 'run-a');
+  backend.startRun('run-a', 'session-auto-open');
+
+  await expect(page.getByTestId('automations-workspace')).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('main').getByRole('button', { name: 'Daily review', exact: true }),
+  ).toBeVisible();
+  await expect.poll(() => backend.loadedSessionIds).toContain('session-auto-open');
+});
+
+test('manual Run now failures keep editor untouched and Alt+T opens ready toast by keyboard', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const backend = await manualRunBridge(page, [
+    scheduledAutomation('auto-edit', 'Editable task'),
+    scheduledAutomation('auto-fail', 'Failing task'),
+    scheduledAutomation('auto-reject', 'Rejected task'),
+    scheduledAutomation('auto-ready', 'Keyboard task'),
+  ]);
+
+  await page.goto('/');
+  await page.getByTestId('automations-nav').click();
+  await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
+  await page.getByText('Editable task', { exact: true }).click();
+
+  const titleInput = page.getByRole('textbox', { name: 'Automation title', exact: true });
+  await titleInput.fill('Unsaved edit in progress');
+
+  await clickRunNowOnRow(page, 'Failing task');
+  await backend.waitForRunNow('auto-fail');
+  backend.acceptRunNow('auto-fail', 'run-fail');
+  backend.failRun('run-fail', 'Model unavailable.');
+  await expect(page.getByRole('alert').filter({ hasText: 'Model unavailable.' })).toBeVisible();
+  await expect(titleInput).toHaveValue('Unsaved edit in progress');
+
+  await clickRunNowOnRow(page, 'Rejected task');
+  await backend.waitForRunNow('auto-reject');
+  backend.rejectRunNow('auto-reject', 'Scheduler busy.');
+  await expect(page.getByRole('alert').filter({ hasText: 'Scheduler busy.' })).toBeVisible();
+  await expect(titleInput).toHaveValue('Unsaved edit in progress');
+
+  await clickRunNowOnRow(page, 'Keyboard task');
+  await backend.waitForRunNow('auto-ready');
+  backend.acceptRunNow('auto-ready', 'run-ready');
+  backend.startRun('run-ready', 'session-keyboard');
+
+  const readyToast = page.getByRole('status').filter({ hasText: 'Started Keyboard task' });
+  await expect(readyToast).toBeVisible();
+  await expect(titleInput).toHaveValue('Unsaved edit in progress');
+
+  await page.keyboard.press('Alt+KeyT');
+  await expect(readyToast).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(readyToast.getByRole('button', { name: 'Open', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByTestId('automations-workspace')).toHaveCount(0);
+  await expect(
+    page.getByRole('main').getByRole('button', { name: 'Keyboard task', exact: true }),
+  ).toBeVisible();
+  await expect.poll(() => backend.loadedSessionIds).toContain('session-keyboard');
+});
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`manual Run now preserves editor in narrow viewport (${colorScheme} theme)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 680, height: 600 });
+    await page.emulateMedia({ colorScheme });
+    await page.addInitScript((mode) => {
+      window.localStorage.setItem('droid-theme', JSON.stringify({ mode, presetId: 'pitch-black' }));
+    }, colorScheme);
+    const backend = await manualRunBridge(page, [scheduledAutomation('auto-narrow', 'Narrow run')]);
+
+    await page.goto('/');
+    await page.getByTestId('automations-nav').click();
+    await clickRunNowOnRow(page, 'Narrow run');
+    await backend.waitForRunNow('auto-narrow');
+    backend.acceptRunNow('auto-narrow', 'run-narrow');
+
+    await page.getByRole('button', { name: 'Create automation', exact: true }).click();
+    const titleInput = page.getByRole('textbox', { name: 'Automation title', exact: true });
+    await titleInput.fill('Narrow draft');
+
+    backend.startRun('run-narrow', 'session-narrow');
+    const readyToast = page.getByRole('status').filter({ hasText: 'Started Narrow run' });
+    await expect(readyToast).toBeVisible();
+    await expect(titleInput).toHaveValue('Narrow draft');
+
+    await readyToast.getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(page.getByTestId('automations-workspace')).toHaveCount(0);
+    await expect(
+      page.getByRole('main').getByRole('button', { name: 'Narrow run', exact: true }),
+    ).toBeVisible();
+    await expect.poll(() => backend.loadedSessionIds).toContain('session-narrow');
+  });
+}

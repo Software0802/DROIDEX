@@ -1,12 +1,10 @@
-import { appUpdateLabel, useAppUpdate } from '../lib/appUpdate';
+import { appUpdateLabel, type AppUpdate } from '../lib/appUpdate';
 import { AppUpdateButton } from './AppUpdateButton';
 import { cn } from './ui/cn';
 import { Tooltip } from './ui/Tooltip';
 
 /** A new release, from being offered to the restart, on its own line above the profile. */
-export function SidebarAppUpdate() {
-  const update = useAppUpdate();
-  if (!update || update.status === 'idle' || update.status === 'disabled') return null;
+export default function SidebarAppUpdate({ update }: { update: AppUpdate }) {
   const isWorking = ['downloading', 'preparing', 'restarting'].includes(update.status);
   const error = update.status === 'failed' ? update.error : '';
   return (

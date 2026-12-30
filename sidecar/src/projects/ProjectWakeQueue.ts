@@ -3,7 +3,7 @@ import { wakePrompt } from './projectMessages.js';
 import type { ProjectService } from './ProjectService.js';
 import { errorMessage } from './projectTools.js';
 import type { PullRequestPort, PullRequestReading } from './pullRequests.js';
-import type { ProjectWake, PullRequestSeen } from './types.js';
+import type { LeadWake, ProjectWake, PullRequestSeen } from './types.js';
 
 /** Wakes that arrive within this time of each other go to the lead in one turn. */
 const COALESCE_MS = 500;
@@ -24,7 +24,10 @@ export interface LeadPort {
     prompt: string,
     isCurrent: () => boolean,
     autoFix?: boolean,
+    wakes?: readonly LeadWake[],
   ): Promise<AutomationDeliveryReceipt>;
+  /** Only the callbacks in this batch belong to the turn that took it. */
+  delivered?(wakes: readonly LeadWake[], receipt: AutomationDeliveryReceipt): void;
   /** A failure's reset wake came due: the chat it names carries on. */
   resume(projectId: string, appSessionId: string): void;
 }
@@ -231,7 +234,7 @@ export class ProjectWakeQueue {
     let receipt: AutomationDeliveryReceipt = { status: 'cancelled' };
     if (record && wakes.length && isCurrent()) {
       try {
-        receipt = await this.lead.deliver(projectId, wakePrompt(wakes), isCurrent);
+        receipt = await this.lead.deliver(projectId, wakePrompt(wakes), isCurrent, false, wakes);
       } catch (error) {
         receipt = { status: 'unavailable', error: errorMessage(error) };
       }
@@ -260,6 +263,8 @@ export class ProjectWakeQueue {
       // The lead may have taken these wakes, so they are settled and never sent again.
       this.failed(projectId, receipt.error);
     }
+    if (currentBatch || receipt.status === 'accepted' || receipt.status === 'unknown')
+      this.lead.delivered?.(wakes, receipt);
     await this.projects.settleLeadWake(
       projectId,
       claimed.map((wake) => wake.id),

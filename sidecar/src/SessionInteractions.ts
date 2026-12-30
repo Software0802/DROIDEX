@@ -91,6 +91,9 @@ export interface SecretCard {
 interface InteractionScope {
   generation: number;
   pendingPermissions: Map<string, PendingPermission>;
+  /** Lead reviews hold the worker's turn, but are never requests to a window. */
+  reviewing: Map<string, AbortController>;
+  reviewed: Set<string>;
   pendingQuestions: Map<
     string,
     {
@@ -111,6 +114,10 @@ export interface InteractionLiveSession {
   session: Pick<ProviderSession, 'autonomy' | 'isClosed'>;
   closePromise?: Promise<void>;
 }
+
+export type ProjectReview = (
+  signal: AbortSignal,
+) => Promise<'proceed_once' | 'refuse' | 'cancel' | 'user'>;
 
 type InteractionError = Omit<Extract<ServerEvent, { type: 'error' }>, 'type'>;
 
@@ -168,11 +175,13 @@ export class SessionInteractions {
     appSessionId: string,
     approval: ProviderApprovalRequest,
   ) => Promise<boolean> | undefined;
-  /** What holds a Project worker's step, or 'none' when it runs without the user. */
-  projectGate?: (
-    appSessionId: string,
-    approval: ProviderApprovalRequest,
-  ) => ApprovalGate | undefined;
+  projectGate?: {
+    delegates(appSessionId: string): boolean;
+    route(
+      appSessionId: string,
+      approval: ProviderApprovalRequest,
+    ): ApprovalGate | ProjectReview | undefined;
+  };
   /** The user's answer to a request, from a window, as it settles. */
   onPermissionAnswered?: (request: PermissionRequest, outcome: PermissionOutcome) => void;
 
@@ -255,6 +264,8 @@ export class SessionInteractions {
         if (live?.summary.botTools) return !botStepRunsUnreviewed(kind, raw);
         if (requestsSandboxAccess(kind, raw) || isBlockedDuringAutoFix(kind, raw)) return true;
         if (!live || !isGatedAgent(live.summary)) return false;
+        // A provider's local autonomy shortcut must not answer for the lead.
+        if (this.projectGate?.delegates(live.summary.appSessionId)) return true;
         return (
           classifyApproval(
             { request: { kind, raw }, confirmationType: kind },
@@ -290,6 +301,8 @@ export class SessionInteractions {
     const scope = liveSession ? this.scopes.get(liveSession.summary.appSessionId) : undefined;
     if (!scope) return;
     scope.generation++;
+    for (const review of scope.reviewing.values()) review.abort();
+    scope.reviewing.clear();
     const appSessionId = liveSession?.summary.appSessionId ?? sessionId;
     for (const [requestId, pending] of [...scope.pendingPermissions]) {
       scope.pendingPermissions.delete(requestId);
@@ -404,12 +417,20 @@ export class SessionInteractions {
       });
       return 'refuse';
     }
-    // A Project worker's step runs unless a Project gate holds it. Auto-fix at
-    // full access runs whatever blockedDuringAutoFix let through, apart from
-    // using an app or the simulator, which is always the user's to allow.
+    // Only Project workers can delegate. Auto-fix still has its own checks above.
+    const requestId = approval.request.requestId;
+    const scope = this.scope(appSessionId);
+    const generation = scope.generation;
+    if (
+      projectRole === 'worker' &&
+      (scope.reviewed.has(requestId) || scope.pendingPermissions.has(requestId))
+    )
+      return 'cancel';
+    const gate =
+      projectRole === 'worker' ? this.projectGate?.route(appSessionId, approval) : undefined;
     const runs =
       projectRole === 'worker'
-        ? this.projectGate?.(appSessionId, approval) === 'none'
+        ? gate === 'none'
         : !botRole &&
           liveSession.turn?.typedTurn?.autoFix &&
           (providerSession.autonomy === 'high' || providerSession.autonomy === 'bypass') &&
@@ -419,10 +440,10 @@ export class SessionInteractions {
     if (runs)
       return liveSession.closePromise || approval.signal?.aborted ? 'cancel' : 'proceed_once';
     const tools = approval.mcpTools ?? [];
-    const isCurrent = () =>
-      !approval.signal?.aborted &&
+    const sameSession = () =>
       this.dependencies.getLiveSession(sessionId) === liveSession &&
       liveSession.session === providerSession;
+    const isCurrent = () => !approval.signal?.aborted && sameSession();
     const autoApproved = (unattended: boolean) => {
       if (!isCurrent() || liveSession.closePromise) return false;
       const autonomy = liveSession.session.autonomy;
@@ -486,13 +507,12 @@ export class SessionInteractions {
       this.allowBotStep?.(appSessionId, approval)
     )
       return 'proceed_once';
-    const scope = this.scope(appSessionId);
-    const generation = scope.generation;
-    const scopeCurrent = () =>
-      isCurrent() &&
+    const ownsScope = () =>
+      sameSession() &&
       !liveSession.closePromise &&
       scope.generation === generation &&
       this.scopes.get(appSessionId) === scope;
+    const scopeCurrent = () => ownsScope() && !approval.signal?.aborted;
     const grantCurrent = () => scopeCurrent() && isGatedAgent(liveSession.summary);
     if (!isBotAppCard && grantCurrent()) {
       const consume = botRole ? this.consumeBotGrant : this.consumeProjectGrant;
@@ -512,6 +532,26 @@ export class SessionInteractions {
         }
         if (!grantCurrent()) return 'cancel';
         if (spent) return 'proceed_once';
+      }
+    }
+    if (typeof gate === 'function') {
+      if (!scopeCurrent() || scope.reviewed.has(requestId)) return 'cancel';
+      // Retain only the identity. No decision applies to another callback.
+      scope.reviewed.add(requestId);
+      const stop = new AbortController();
+      scope.reviewing.set(requestId, stop);
+      const signal = approval.signal
+        ? AbortSignal.any([approval.signal, stop.signal])
+        : stop.signal;
+      const result = await gate(signal).finally(() => {
+        scope.reviewing.delete(requestId);
+      });
+      if (!ownsScope() || providerSession.isClosed || liveSession.turn?.interrupting)
+        return 'cancel';
+      const outcome = signal.aborted ? 'cancel' : result;
+      if (outcome !== 'user') {
+        if (!this.hasPending(appSessionId)) this.dependencies.onSessionAvailable?.(appSessionId);
+        return outcome;
       }
     }
     return await new Promise<PermissionOutcome>((resolve) => {
@@ -841,6 +881,10 @@ export class SessionInteractions {
       .map((pending) => pending.approval);
   }
 
+  wasReviewed(appSessionId: string, requestId: string): boolean {
+    return this.scopes.get(appSessionId)?.reviewed.has(requestId) === true;
+  }
+
   /** Every approval, question and secret card the user has not answered yet, in the chats `shows` lets through. */
   waiting(
     shows: (appSessionId: string) => boolean,
@@ -875,6 +919,7 @@ export class SessionInteractions {
     if (!scope) return false;
     const isBots = this.dependencies.getLiveSession(appSessionId)?.summary.botTools !== undefined;
     return (
+      scope.reviewing.size > 0 ||
       [...scope.pendingQuestions.values()].some((asked) => !asked.whileWorking) ||
       scope.pendingSecrets.size > 0 ||
       [...scope.pendingPermissions.values()].some(
@@ -888,6 +933,7 @@ export class SessionInteractions {
     this.cancelSecrets(appSessionId, false);
     const scope = this.scopes.get(appSessionId);
     this.scopes.delete(appSessionId);
+    for (const review of scope?.reviewing.values() ?? []) review.abort();
     for (const requestId of [
       ...(scope?.pendingPermissions.keys() ?? []),
       ...(scope?.pendingQuestions.keys() ?? []),
@@ -901,6 +947,8 @@ export class SessionInteractions {
     const created: InteractionScope = {
       generation: 0,
       pendingPermissions: new Map(),
+      reviewing: new Map(),
+      reviewed: new Set(),
       pendingQuestions: new Map(),
       pendingSecrets: new Map(),
       permissionGrants: new Set(),
@@ -960,6 +1008,7 @@ export class SessionInteractions {
 export type OwnerInteractions = Pick<
   SessionInteractions,
   | 'pendingApprovals'
+  | 'wasReviewed'
   | 'respondToApproval'
   | 'isQuestionPending'
   | 'allowBotStep'

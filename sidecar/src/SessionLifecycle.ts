@@ -206,6 +206,7 @@ export type AutomaticSessionLaunch = (
 };
 export interface ScheduledTurnOptions {
   wakingProjectLead?: boolean;
+  permissionReview?: true;
   autoFix?: boolean;
   deliveryId?: string;
   /** Runs once the chat is open and idle, before the prompt. Resolves to why nothing may be sent. */
@@ -230,6 +231,7 @@ export interface SessionPrompt {
   // Nobody typed it (a scheduled delivery, a message from another chat), so
   // the chat has not shown it and the turn draws it.
   announce?: true;
+  permissionReview?: true;
   autoFix?: boolean;
   // The chat already shows it, on the row of the question it answers, which has
   // to say so when Stop takes the answer back.
@@ -1509,7 +1511,13 @@ export class SessionLifecycle {
     appSessionId: string,
     prompt: string,
     isCurrent: () => boolean,
-    { wakingProjectLead, autoFix, deliveryId, prepare }: ScheduledTurnOptions = {},
+    {
+      wakingProjectLead,
+      permissionReview,
+      autoFix,
+      deliveryId,
+      prepare,
+    }: ScheduledTurnOptions = {},
   ): Promise<AutomationDeliveryReceipt> {
     // Lead wakes bypass the soft cap so workers waiting on the lead cannot deadlock.
     const automatic = !wakingProjectLead;
@@ -1529,6 +1537,7 @@ export class SessionLifecycle {
               {
                 ...sessionPrompt(text),
                 announce: true,
+                permissionReview,
                 autoFix,
                 ...(idForDelivery ? { deliveryId: idForDelivery } : {}),
               },
@@ -1744,6 +1753,8 @@ export class SessionLifecycle {
       liveSession.session === session &&
       liveSession.canvasTurn === canvasTurn
     ) {
+      if (outcome === true && prompt.onUserDelivery && liveSession.summary.permissionReview)
+        this.dependencies.registry.updateSummary(appSessionId, { permissionReview: undefined });
       canvasTurn?.addSteer(prompt.canvasContext);
     }
     if (outcome !== 'withdrawn' && !prompt.onQuestionRow) {
@@ -3074,6 +3085,7 @@ export class SessionLifecycle {
       d.registry.updateSummary(stableAppSessionId, {
         phase: 'running',
         interruptReason: undefined,
+        permissionReview: prompt.permissionReview,
         ...liveSession.turn.summaryFields(!!liveSession.session.withdrawSteer),
       });
       turn = d.runPrimaryTurn(liveSession, {

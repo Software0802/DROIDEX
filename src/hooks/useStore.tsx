@@ -174,6 +174,7 @@ import {
 } from './storeSessionInteractions';
 import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideSecrets';
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
+import { createPromptPreparations } from './promptPreparations';
 import { reduceQueue, type QueueAction } from './storeQueue';
 import { reduceUtilityPanels, type UtilityPanelsAction } from './storeUtilityPanels';
 import { persistStoreChanges } from './storePersistence';
@@ -1889,6 +1890,7 @@ function reduceAction(state: AppState, action: Action): AppState {
 }
 
 interface StoreContextValue {
+  preparations: ReturnType<typeof createPromptPreparations>;
   getState: () => AppState;
   subscribe: (listener: () => void) => () => void;
   dispatch: React.Dispatch<Action>;
@@ -1916,14 +1918,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef(state);
   const listenersRef = useRef(new Set<() => void>());
   const bridgeActionBatcherRef = useRef<StreamingPublicationBatcher<Action> | null>(null);
-  const dispatch = useCallback<React.Dispatch<Action>>((action) => {
-    // A bridge event received before this local action must reduce first even
-    // when it is waiting in the current frame's follower batch.
-    const batcher = bridgeActionBatcherRef.current;
-    if (batcher) batcher.dispatchLocal(action);
-    else reduceDispatch(action);
-  }, []);
+  const [preparations] = useState(createPromptPreparations);
+  const dispatch = useCallback<React.Dispatch<Action>>(
+    (action) => {
+      preparations.observe(action, stateRef.current);
+      // A bridge event received before this local action must reduce first even
+      // when it is waiting in the current frame's follower batch.
+      const batcher = bridgeActionBatcherRef.current;
+      if (batcher) batcher.dispatchLocal(action);
+      else reduceDispatch(action);
+    },
+    [preparations],
+  );
   const [store] = useState<StoreContextValue>(() => ({
+    preparations,
     getState: () => stateRef.current,
     subscribe: (listener) => {
       listenersRef.current.add(listener);
@@ -2065,17 +2073,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           discardPendingBridgeEvent(ev);
           continue;
         }
+        preparations.observe(action, stateRef.current);
         actions.push(action);
       }
       batcher.pushBridgeBatch(actions);
     });
     // Queued ahead of the snapshot's own events, through the same batcher.
     const unsubReplaced = bridge.subscribeRuntimeReplaced((liveAppSessionIds, resentRequestIds) => {
+      preparations.cancel();
       batcher.pushBridgeBatch([
         { type: 'SETTINGS_UPDATES_UNANSWERED', liveAppSessionIds, resentRequestIds },
       ]);
     });
     return () => {
+      preparations.cancel();
       unsub();
       unsubReplaced();
       // StrictMode remounts this effect in dev; deliver anything in flight so
@@ -2083,7 +2094,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       batcher.dispose();
       if (bridgeActionBatcherRef.current === batcher) bridgeActionBatcherRef.current = null;
     };
-  }, []);
+  }, [preparations]);
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
 }
@@ -2101,6 +2112,7 @@ export function StaticStoreProvider({
   stateRef.current = state;
   const [store] = useState<StoreContextValue>(() => ({
     getState: () => stateRef.current,
+    preparations: createPromptPreparations(),
     subscribe: () => () => undefined,
     dispatch,
   }));
@@ -2113,7 +2125,7 @@ function useStoreContext(): StoreContextValue {
   return context;
 }
 
-export function useStoreApi(): Pick<StoreContextValue, 'getState' | 'subscribe'> {
+export function useStoreApi(): Pick<StoreContextValue, 'getState' | 'subscribe' | 'preparations'> {
   return useStoreContext();
 }
 

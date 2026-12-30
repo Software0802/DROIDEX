@@ -75,6 +75,7 @@ type PromptDestination =
 
 interface ComposerPromptSubmission {
   mode: SubmitMode;
+  signal: AbortSignal | undefined;
   runtimeReady: boolean;
   provider: ProviderKind;
   harnessCommands: readonly Pick<SkillInfo, 'name' | 'aliases'>[];
@@ -134,6 +135,7 @@ interface ComposerPromptSubmission {
 
 export async function submitComposerPrompt({
   mode,
+  signal,
   runtimeReady,
   provider,
   harnessCommands,
@@ -171,7 +173,7 @@ export async function submitComposerPrompt({
     }
     return false;
   };
-  if (updateInterruptedSubmit()) return;
+  if (signal?.aborted || updateInterruptedSubmit()) return;
   // The app owns fast mode, so a typed /fast runs here instead of reaching
   // the harness, whose own switch the app would never see.
   if (commands.runFastCommand(text)) {
@@ -202,9 +204,10 @@ export async function submitComposerPrompt({
     readyFilesPromise,
     marksPromise,
   ]);
+  if (signal?.aborted) return;
   const sentImageSequences = readyImages.map((image) => image.sequence);
   const imageAssetIds = await canvasImages.assetIdsFor(sentImageSequences);
-  if (updateInterruptedSubmit()) return;
+  if (signal?.aborted || updateInterruptedSubmit()) return;
   const ownedAttachmentPaths = pathsInSequence([...readyFiles, ...readyImages]);
   const stagedArtifacts = attachments.libraryArtifacts?.items ?? [];
   const allFiles = pathsInSequence([...attachments.stagedFiles(), ...readyFiles, ...readyImages]);
@@ -284,7 +287,9 @@ export async function submitComposerPrompt({
     try {
       const { verifyLibraryAttachmentsForSubmit } =
         await import('../../features/library/libraryClient');
+      if (signal?.aborted) return;
       const verification = await verifyLibraryAttachmentsForSubmit(libraryAttachments);
+      if (signal?.aborted) return;
       attachments.libraryArtifacts?.markMissing(
         verification.ok ? new Map() : verification.missingById,
       );
@@ -292,6 +297,7 @@ export async function submitComposerPrompt({
     } catch (cause) {
       problem = cause instanceof Error ? cause.message : 'Could not verify attached Library files.';
     }
+    if (signal?.aborted) return;
     if (problem !== undefined) {
       toast.error(problem);
       return;
@@ -367,6 +373,10 @@ export async function submitComposerPrompt({
   const notSent = () => {
     if (isWithoutSimulator) leaveSimulatorOut(appSessionId);
   };
+  signal?.addEventListener('abort', () => {
+    notSent();
+    if (!isLive) turnStarting.stop();
+  });
   const localPrompt = () => ({
     text: displayText,
     skills: skillNames,
@@ -377,10 +387,12 @@ export async function submitComposerPrompt({
     ...simulator,
   });
   const pinOwnedAttachments = () => commitOwnedAttachments(ownedAttachmentPaths);
-  const queuePrompt = async (design?: QueuedPrompt['design']) => {
-    if (!(await pinOwnedAttachments())) {
+  const queuePrompt = async (clear: () => void, design?: QueuedPrompt['design']) => {
+    const pinned = await pinOwnedAttachments();
+    if (signal?.aborted) return;
+    if (!pinned) {
       notSent();
-      return false;
+      return;
     }
     dispatch({
       type: 'QUEUE_PROMPT',
@@ -395,7 +407,7 @@ export async function submitComposerPrompt({
       },
     });
     references.detach();
-    return true;
+    clear();
   };
 
   // A design prompt goes with its marks' reference pack, built by the sidecar
@@ -415,14 +427,14 @@ export async function submitComposerPrompt({
       dispatch({ type: 'SET_DESIGN_MODE', appSessionId, open: false });
     };
     if (isLive) {
-      if (await queuePrompt(design)) clearDesign();
+      await queuePrompt(clearDesign, design);
       return;
     }
     turnStarting.start();
     const committed = await commitPrimaryPromptAfterBaseline({
       waitForBaseline: () =>
         workingDirectory ? markGitTurnStart(workingDirectory, appSessionId) : Promise.resolve(),
-      canCommit: () => !updateInterruptedSubmit(),
+      canCommit: () => !signal?.aborted && !updateInterruptedSubmit(),
       pin: pinOwnedAttachments,
       appendTranscript: () => {
         dispatch({
@@ -460,7 +472,7 @@ export async function submitComposerPrompt({
         }
       },
     });
-    if (!committed) {
+    if (!committed && !signal?.aborted) {
       turnStarting.stop();
       notSent();
     }
@@ -470,7 +482,7 @@ export async function submitComposerPrompt({
   // Model is working and the user chose to queue: stage the prompt locally.
   // It is held client-side and delivered automatically when the turn finishes.
   if (isLive && mode === 'queue') {
-    if (await queuePrompt()) clearAfterSubmit();
+    await queuePrompt(clearAfterSubmit);
     return;
   }
 
@@ -536,13 +548,13 @@ export async function submitComposerPrompt({
     // baseline; the pending bubble is appended only after that baseline commits.
     waitForBaseline: () =>
       workingDirectory ? markGitTurnStart(workingDirectory, appSessionId) : Promise.resolve(),
-    canCommit: () => !updateInterruptedSubmit(),
+    canCommit: () => !signal?.aborted && !updateInterruptedSubmit(),
     pin: pinOwnedAttachments,
     appendTranscript,
     resetComposer: clearAfterSubmit,
     sendCommand,
   });
-  if (committed) return;
+  if (committed || signal?.aborted) return;
   notSent();
   if (steerId) dropLocalSteers(appSessionId, new Set([steerId]));
   if (showTurnStarting) turnStarting.stop();

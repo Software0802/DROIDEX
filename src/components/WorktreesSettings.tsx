@@ -6,6 +6,7 @@ import { reanchorSessionsForWorktreeRemoval } from '../lib/worktreeCommands';
 import {
   getGitBranches,
   getGitDiffStat,
+  getGitWorktreeLosses,
   getGitWorktrees,
   isWorktreeInUse,
   removeGitWorktree,
@@ -54,6 +55,7 @@ interface RemovalConfirmation {
   repository: RepositoryWorktrees;
   details: WorktreeDetails;
   changedFileCount: number | null;
+  losses: string[];
   linkedSessionCount: number;
   isMerged: boolean;
 }
@@ -233,11 +235,15 @@ export function WorktreesSettings() {
       repository,
       details,
       changedFileCount: null,
+      losses: [],
       linkedSessionCount,
       isMerged,
     });
     try {
-      const status = await getGitDiffStat(path, 'uncommitted');
+      const [status, losses] = await Promise.all([
+        getGitDiffStat(path, 'uncommitted'),
+        getGitWorktreeLosses(details.worktree),
+      ]);
       if (requestId !== removalCheckRequest.current) return;
       if (!status) {
         setConfirmation(null);
@@ -246,7 +252,7 @@ export function WorktreesSettings() {
       }
       setConfirmation((current) =>
         current?.details.worktree.path === path
-          ? { ...current, changedFileCount: status.files }
+          ? { ...current, changedFileCount: status.files, losses }
           : current,
       );
     } finally {
@@ -495,6 +501,7 @@ export function WorktreesSettings() {
             key={confirmation.details.worktree.path}
             worktree={confirmation.details.worktree}
             changedFileCount={confirmation.changedFileCount}
+            losses={confirmation.losses}
             linkedSessionCount={confirmation.linkedSessionCount}
             isMerged={confirmation.isMerged}
             isChecking={confirmation.changedFileCount === null}

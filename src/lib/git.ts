@@ -77,6 +77,21 @@ export async function getGitWorktreeCleanupSafety(dir: string): Promise<GitWorkt
   }
 }
 
+/** What deleting a worktree loses beside its uncommitted changes, one sentence each. */
+export async function getGitWorktreeLosses(
+  worktree: Pick<GitWorktree, 'path' | 'branch'>,
+): Promise<string[]> {
+  const { integrated, ignoredFiles } = await getGitWorktreeCleanupSafety(worktree.path ?? '');
+  if (ignoredFiles === 'unknown')
+    return ['Git could not check it for commits and ignored files that would be lost.'];
+  const losses: string[] = [];
+  if (!worktree.branch && !integrated)
+    losses.push('Its commits are not on the default branch, and it has no branch to keep them.');
+  if (ignoredFiles === 'unsafe')
+    losses.push('Files that Git ignores, such as a .env, will be deleted.');
+  return losses;
+}
+
 export async function getGitDiffStat(dir: string, mode: DiffStatMode): Promise<GitDiffStat | null> {
   if (!isDesktop() || !dir) return null;
   try {

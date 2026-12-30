@@ -16,11 +16,17 @@ const WORKTREE: GitWorktree = {
   isCurrent: false,
 };
 
-function renderDialog({ changedFileCount = 0, isChecking = false } = {}): string {
+function renderDialog({
+  changedFileCount = 0,
+  isChecking = false,
+  branch = 'feature' as string | null,
+  losses = [] as string[],
+} = {}): string {
   return renderToStaticMarkup(
     createElement(WorktreeRemovalDialog, {
-      worktree: WORKTREE,
+      worktree: { ...WORKTREE, branch },
       changedFileCount,
+      losses,
       linkedSessionCount: 0,
       isMerged: false,
       isChecking,
@@ -33,7 +39,7 @@ function renderDialog({ changedFileCount = 0, isChecking = false } = {}): string
 
 test('dialog opens in a responsive checking state', () => {
   const html = renderDialog({ isChecking: true });
-  assert.match(html, /Checking for unsaved changes/);
+  assert.match(html, /Checking for work that would be lost/);
   assert.match(html, />Checking…</);
   assert.match(html, /disabled=""/);
 });
@@ -49,4 +55,12 @@ test('only a dirty worktree warns that removal discards its changes', () => {
   assert.match(clean, /role="dialog"/);
   assert.match(clean, />Delete worktree</);
   assert.doesNotMatch(clean, /permanently discarded/);
+});
+
+test('a worktree on no branch warns about its commits and promises no branch', () => {
+  const html = renderDialog({ branch: null, losses: ['Its commits have no branch.'] });
+  assert.match(html, /role="alertdialog"/);
+  assert.match(html, /Its commits have no branch\./);
+  assert.match(html, />Delete anyway</);
+  assert.doesNotMatch(html, /local branch/);
 });

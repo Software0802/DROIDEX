@@ -1,5 +1,6 @@
 import { promptInterrupted } from './promptPreparations';
 import { withoutKey } from '../lib/records';
+import { sessionIsLive } from '../lib/sessions';
 import type { QueuedPrompt } from '../lib/promptQueue';
 import type { Action, AppState } from './useStore';
 
@@ -24,12 +25,18 @@ export function holdInterruptedQueues(
 ): AppState {
   const before: Partial<AppState['sessions']> = previous.sessions;
   switch (action.type) {
-    case 'SESSION_ERROR':
-      return action.appSessionId && !before[action.appSessionId]?.usageLimit
-        ? heldQueue(state, action.appSessionId)
-        : state;
-    case 'SESSION_CLOSED':
-      return heldQueue(state, action.appSessionId);
+    case 'SESSION_ERROR': {
+      if (!action.appSessionId) return state;
+      const session = before[action.appSessionId];
+      // A running retry can still carry the previous refusal's limit.
+      return session?.phase === 'failed' && session.usageLimit
+        ? state
+        : heldQueue(state, action.appSessionId);
+    }
+    case 'SESSION_CLOSED': {
+      const session = before[action.appSessionId];
+      return session && sessionIsLive(session) ? heldQueue(state, action.appSessionId) : state;
+    }
     case 'SESSION_CREATED':
     case 'SESSION_FORKED':
     case 'SESSION_UPDATED': {

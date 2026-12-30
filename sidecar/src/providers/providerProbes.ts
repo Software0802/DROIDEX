@@ -6,6 +6,10 @@ import {
   type ProviderKind,
 } from '@droidex/protocol';
 
+export interface ProbeStatus extends ProviderStatus {
+  timedOut?: true;
+}
+
 // Readiness comes back as soon as the CLI answers. A catalog that takes longer
 // follows through `publishItems` from the same process, each call carrying
 // every row known so far.
@@ -13,7 +17,7 @@ export type ProviderProbe = (
   signal: AbortSignal,
   publishItems: (items: SkillInfo[]) => void,
   publishModels?: (models: ModelInfo[]) => void,
-) => Promise<ProviderStatus>;
+) => Promise<ProbeStatus>;
 export type ProviderProbeMap = ReadonlyMap<ProviderKind, ProviderProbe>;
 
 // A harness that pins $HOME to a temp directory probes nothing: a real probe
@@ -71,7 +75,7 @@ export class DeferredStartupWork {
 // every provider again. One round runs at a time, a refresh during it queues
 // one fresh round, and each answer is announced as it lands.
 export class ProviderProbes {
-  private readonly latest = new Map<ProviderKind, ProviderStatus>();
+  private readonly latest = new Map<ProviderKind, ProbeStatus>();
   private readonly startupWork = new DeferredStartupWork(() => {
     void this.requestRound(true);
   });
@@ -92,7 +96,7 @@ export class ProviderProbes {
 
   // The last answer, or undefined while a provider has not been probed yet —
   // which the picker reads as "still checking".
-  status(provider: ProviderKind): ProviderStatus | undefined {
+  status(provider: ProviderKind): ProbeStatus | undefined {
     return this.latest.get(provider);
   }
 
@@ -179,7 +183,7 @@ export class ProviderProbes {
     probe: ProviderProbe,
     signal: AbortSignal,
   ): Promise<void> {
-    let status: ProviderStatus | undefined;
+    let status: ProbeStatus | undefined;
     let items: SkillInfo[] | undefined;
     let models: ModelInfo[] | undefined;
     const publishItems = (rows: SkillInfo[]): void => {

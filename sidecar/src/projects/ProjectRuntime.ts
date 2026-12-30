@@ -1593,7 +1593,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const { harnesses } = await this.manager.harnessLimits.read(provider);
     const login = provider === 'droid' ? (profile ?? 'main') : null;
     const row = harnesses.find((entry) => entry.profile === login);
-    return { overLimit: row?.state === 'over', resetAt: row && limitReset(row) };
+    return {
+      unknownLogin: row?.signed_in === null,
+      overLimit: row?.state === 'over',
+      resetAt: row && limitReset(row),
+    };
   }
 
   private async harness(provider: ProviderKind, profile?: DroidProfile) {
@@ -1602,6 +1606,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.limit(provider, profile),
     ]);
     const status = catalog.find((entry) => entry.provider === provider);
+    if (limit.unknownLogin || status?.readiness === 'error' || status?.readiness === 'unsupported')
+      return { available: false as const, reason: 'Could not check its sign-in.', ...limit };
     // A CLI login can renew an expired token on launch even when usage is unreadable.
     if (status?.readiness !== 'ready' || (profile && !enabledDroidProfiles().includes(profile)))
       return { available: false as const, ...limit };

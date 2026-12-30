@@ -3,6 +3,7 @@ import {
   PROVIDER_KINDS,
   type DroidProfile,
   type ProviderKind,
+  type ProviderReadiness,
   type SessionSummary,
   type ModelSwitch,
 } from '@droidex/protocol';
@@ -11,6 +12,7 @@ import type { AccountUsage } from './accountUsage.js';
 import { ExpiredDroidLoginError, type DroidLogin } from './droid/droidLogin.js';
 import { readFactoryAccount, STANDARD_POOL, type AfterStandard } from './droid/factoryUsage.js';
 import { harnessNames } from './harnessNames.js';
+import type { ProbeStatus } from './providerProbes.js';
 import type { ReportedMeter, UsageReading } from './session.js';
 
 const afterStandard: Record<AfterStandard, string> = {
@@ -22,6 +24,14 @@ const afterStandard: Record<AfterStandard, string> = {
 type Profile = 'main' | DroidProfile;
 type LimitMeter = ReportedMeter & { updatedAt?: number };
 type LimitReading = Omit<UsageReading, 'meters'> & { meters: LimitMeter[] };
+
+type AccountReading =
+  | { signedIn: boolean; reading?: LimitReading | undefined; unavailable?: 'no_plan_limits' }
+  | {
+      signedIn: null;
+      reading?: never;
+      unavailable: Exclude<ProviderReadiness, 'ready' | 'unauthenticated'> | 'timeout' | 'loading';
+    };
 
 export interface HarnessLimitsReadOptions {
   immediate?: boolean;
@@ -114,7 +124,9 @@ export class HarnessLimits {
   constructor(
     private readonly accounts: Pick<AccountUsage, 'limits'> &
       Partial<Pick<AccountUsage, 'refresh'>>,
-    private readonly ready: (provider: ProviderKind) => boolean,
+    private readonly status: (
+      provider: ProviderKind,
+    ) => Pick<ProbeStatus, 'readiness' | 'timedOut'> | undefined,
     private readonly hasFactoryKey: () => boolean,
     private readonly readLogin: (profile?: DroidProfile) => Promise<DroidLogin>,
   ) {}
@@ -144,7 +156,7 @@ export class HarnessLimits {
     harness: ProviderKind,
     profile: Profile | null,
     immediate: boolean,
-  ): Promise<{ signedIn: boolean; reading?: LimitReading }> {
+  ): Promise<AccountReading> {
     if (profile === 'main' && this.hasFactoryKey()) {
       return { signedIn: true, reading: await this.readUsage('droid', immediate) };
     }
@@ -152,8 +164,14 @@ export class HarnessLimits {
       const reading = await this.login(profile, immediate);
       return { signedIn: reading !== undefined, reading };
     }
-    const signedIn = this.ready(harness);
-    if (!signedIn || !HARNESSES[harness].usage.planLimits) return { signedIn };
+    const status = this.status(harness);
+    if (!status) return { signedIn: null, unavailable: 'loading' };
+    const { readiness } = status;
+    if (readiness === 'unauthenticated') return { signedIn: false };
+    if (readiness !== 'ready')
+      return { signedIn: null, unavailable: status.timedOut ? 'timeout' : readiness };
+    if (!HARNESSES[harness].usage.planLimits)
+      return { signedIn: true, unavailable: 'no_plan_limits' };
     return { signedIn: true, reading: await this.readUsage(harness, immediate) };
   }
 
@@ -172,10 +190,9 @@ export class HarnessLimits {
 
   private async row(harness: ProviderKind, profile: Profile | null, immediate: boolean) {
     const label = this.rowLabel(harness, profile);
-    const { signedIn, reading } = await this.readAccount(harness, profile, immediate);
-    const unavailable =
-      reading?.unavailable ??
-      (signedIn && !HARNESSES[harness].usage.planLimits ? 'no_plan_limits' : undefined);
+    const account = await this.readAccount(harness, profile, immediate);
+    const { signedIn, reading } = account;
+    const unavailable = account.unavailable ?? reading?.unavailable;
     const note = [
       this.moves.get(profile ?? harness),
       reading?.afterStandard && afterStandard[reading.afterStandard],

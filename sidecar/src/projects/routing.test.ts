@@ -302,6 +302,7 @@ test('a pending probe is not a failed sign-in, and renewal is specific to the Dr
   const result = route(
     [
       row('codex', { signed_in: false }),
+      row('opencode', { signed_in: null, unavailable: 'error' }),
       row('droid', { signed_in: false }),
       row('droid', { profile: 'alt', label: 'Alt', signed_in: false }),
       room('claude', 30),
@@ -316,6 +317,7 @@ test('a pending probe is not a failed sign-in, and renewal is specific to the Dr
   );
   assert.deepEqual(result.skipped, [
     { harness: 'codex', reason: 'Codex (status still loading)' },
+    { harness: 'opencode', reason: 'OpenCode (unavailable)' },
     { harness: 'droid', reason: 'Droid Main (not signed in)' },
   ]);
   assert.deepEqual(

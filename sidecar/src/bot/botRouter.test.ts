@@ -691,7 +691,7 @@ test('admitRouteCandidate integrates with BotService admission, rechecks policy,
 
   const limits = new HarnessLimits(
     usage,
-    (p) => p === 'codex' || p === 'claude',
+    (p) => ({ readiness: p === 'codex' || p === 'claude' ? 'ready' : 'unauthenticated' }),
     () => false,
     storedDroidLogin,
   );

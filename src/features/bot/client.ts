@@ -725,14 +725,15 @@ export class BotClient {
   async sendHomeMessage(
     text: string,
     task?: CommandInput<'bot.home.send'>['task'],
+    files?: readonly string[],
   ): Promise<BotCommandOutcome<{ messageId: string }>> {
-    const input = { text, ...(task && { task }) };
+    const input = { text, ...(task && { task }), ...(files && { files: [...files] }) };
     const id = newRequestId();
     this.publish({
       ...this.state,
       homeSending: [
         ...this.state.homeSending,
-        { kind: 'user', id, at: Date.now(), text, delivery: 'queued' },
+        { kind: 'user', id, at: Date.now(), text, files: input.files, delivery: 'queued' },
       ],
     });
     let messageId: string | undefined;

@@ -237,6 +237,7 @@ test('a queued follow-up sends when its attachment finishes after the current tu
         type: 'session.send',
         appSessionId: 'composer-test-chat',
         text: 'Read my notes\n\n@/tmp/notes.txt',
+        fileBlock: { paths: ['/tmp/notes.txt'], after: 0 },
       },
     ]);
   await expect(page.getByText('Queued · sends after the current turn')).not.toBeVisible();

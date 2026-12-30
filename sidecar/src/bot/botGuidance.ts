@@ -1,4 +1,9 @@
-import { BOT_QUIET_REPLY, type BotToolRole } from '@droidex/protocol';
+import {
+  BOT_QUIET_REPLY,
+  fileMentions,
+  type PromptFileBlock,
+  type BotToolRole,
+} from '@droidex/protocol';
 import { childRole, hasSandbox, usesAgentTools } from './botRoles.js';
 import {
   botName,
@@ -255,8 +260,18 @@ export const FIRST_MEETING = fromDroidex(
 );
 
 /** The user's queued messages, in their own words and order. */
-export function userTurn(messages: readonly { text: string }[]): string {
-  return messages.map(({ text }) => text).join('\n\n');
+export function userTurn(messages: readonly { text: string; files?: string[] }[]) {
+  const separator = '\n\n';
+  const text = messages.map((message) => message.text).join(separator);
+  const fileBlocks: PromptFileBlock[] = [];
+  let end = 0;
+  for (const message of messages) {
+    end += message.text.length;
+    if (message.files?.length && message.text.endsWith(fileMentions(message.files)))
+      fileBlocks.push({ paths: message.files, after: text.length - end });
+    end += separator.length;
+  }
+  return { text, fileBlocks };
 }
 
 /** One wake's background items, grouped by commitment, oldest first. */

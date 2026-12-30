@@ -1,3 +1,4 @@
+import { fileMentions } from '@droidex/protocol';
 import { open, stat } from 'node:fs/promises';
 import { extname, isAbsolute } from 'node:path';
 
@@ -54,5 +55,5 @@ async function firstBytes(path: string): Promise<Buffer> {
  * (src/lib/composePrompt.ts), which is how the window finds them again.
  */
 export function messageBody(text: string, images: readonly string[]): string {
-  return [text, images.map((path) => `@${path}`).join(' ')].filter(Boolean).join('\n\n');
+  return [text, fileMentions(images)].filter(Boolean).join('\n\n');
 }

@@ -162,7 +162,9 @@ function Steer({ job, botName }: { job: BotActivityRow; botName: string }) {
         placeholder="About this job"
         field={field}
         onSend={async (said) =>
-          (await attempt(bot.steerCommitment({ ...target, text: writeMessage(said) }))) !== null
+          (await attempt(
+            bot.steerCommitment({ ...target, text: writeMessage(said), files: [...said.files] }),
+          )) !== null
         }
       />
       <p className="mt-2 select-none text-center text-caption text-muted">Goes to {botName}.</p>

@@ -26,6 +26,31 @@ function promptText(line = ''): string | undefined {
   return text && promptWithoutTurnAttachments((JSON.parse(text) as string).trim());
 }
 
+// Only compare the quotes Claude Code saved around paths. Rewriting the
+// imported text itself would also edit anything the user put in quotes.
+function matchesPrompt(
+  sent: string,
+  saved: string | undefined,
+  { provider, sessionPurpose }: SessionSummary,
+): boolean {
+  if (sent === saved) return true;
+  if (provider !== 'claude' || !saved) return false;
+  const quotedPath = /(?<=^| )@"([^"\s]*\s[^"]*)"(?= @|$)/g;
+  const lines = sent.split('\n');
+  const copy = saved.split('\n');
+  return (
+    lines.length === copy.length &&
+    copy.every((line, i) => {
+      if (line === lines[i]) return true;
+      // Bot puts the job title on the same line as a file-only message.
+      const prefix =
+        sessionPurpose === 'bot' ? (/^About ".+" \(c_[\w-]+\): /.exec(line)?.[0] ?? '') : '';
+      const files = line.slice(prefix.length);
+      return files.startsWith('@') && prefix + files.replace(quotedPath, '@$1') === lines[i];
+    })
+  );
+}
+
 function timeOf(line = ''): string | undefined {
   return /"timestamp":"([^"]*)"/.exec(line)?.[1];
 }
@@ -71,7 +96,7 @@ export async function readOutsideTurns(
   const read = await buildImportedProviderTranscript(native, undefined, after);
   const lines = read.lines.slice(1);
   const { openPrompt } = stored;
-  if (openPrompt && promptText(lines[0]) === openPrompt.text) {
+  if (openPrompt && matchesPrompt(openPrompt.text, promptText(lines[0]), summary)) {
     // The first prompt since the chat's own was sent is that one. A later one was sent outside.
     const since = await buildImportedProviderTranscript(native, undefined, openPrompt.sentAt);
     if (timeOf(since.lines[1]) === timeOf(lines[0])) lines.shift();

@@ -2,12 +2,14 @@
 // path, and the renderer loads it through the app's local image scheme. Codex
 // either saved the file itself (`savedPath`) or handed back the bytes encoded in
 // `result`, so this settles on one copy inside the profile either way.
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { promptFileRange, type PromptFileBlock } from '@droidex/protocol';
+import { accessSync, constants, copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, extname, join, resolve } from 'node:path';
 
 import { providerSessionsDir } from '../../droidexPaths.js';
 import { errMsg } from '../../errors.js';
 import { imageExtension } from '../../imageSignature.js';
+import { buildCodexImageInputs, type TurnAttachment } from '../turnAttachments.js';
 import { resetAtMillis, UsageLimitError } from '../usageLimit.js';
 
 export interface GeneratedImage {
@@ -18,6 +20,47 @@ export interface GeneratedImage {
 }
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+
+export type TurnMedia = ReturnType<typeof turnMedia>;
+
+// A Project lead cannot open files through its tools. Only the composer
+// knows which paths were attached and which were typed as part of the prompt.
+export function turnMedia(
+  prompt: string,
+  cwd: string,
+  attachments?: readonly TurnAttachment[],
+  fileBlocks?: readonly PromptFileBlock[],
+) {
+  const { inputs, notices } = buildCodexImageInputs(attachments);
+  if (!fileBlocks?.length) return { attachments, inputs, notices };
+  let cursor = 0;
+  for (const block of fileBlocks) {
+    const range = promptFileRange(prompt, block);
+    if (!range || range.start < cursor) continue;
+    cursor = range.end;
+    for (const path of block.paths) {
+      if (IMAGE_EXTENSIONS.has(extname(path).toLowerCase()))
+        inputs.push({ type: 'localImage', path: resolve(cwd, path) });
+    }
+  }
+  const seen = new Set<string>();
+  const images = inputs.filter((image) => {
+    if (image.type === 'image') return true;
+    const path = image.path;
+    if (seen.has(path)) return false;
+    seen.add(path);
+    try {
+      accessSync(path, constants.R_OK);
+      if (statSync(path).isFile()) return true;
+    } catch {
+      // A file can disappear between attachment and delivery.
+    }
+    notices.push(`Could not read "${basename(path)}". Check the file and attach it again.`);
+    return false;
+  });
+  return { attachments, inputs: images, notices };
+}
+
 // The saved file's path, or the line to show in its place when there is no
 // image to show.
 export function generatedImage(appSessionId: string, item: GeneratedImage): string {

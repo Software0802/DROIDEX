@@ -186,15 +186,13 @@ export function queuedSend(head: QueuedPrompt): {
   // Rows queued as mentions kept their place in the chip list for the
   // preview; the text they are sent with must still leave them out.
   const mentioned = new Set(head.mentions?.map((mention) => mention.name));
+  const body = composePrompt(
+    head.text,
+    head.skills.filter((name) => !mentioned.has(name)),
+    head.files,
+  );
   const text = promptWithCanvasPins(
-    promptWithSideChatReplies(
-      composePrompt(
-        head.text,
-        head.skills.filter((name) => !mentioned.has(name)),
-        head.files,
-      ),
-      head.sideChatReplies ?? [],
-    ),
+    promptWithSideChatReplies(body, head.sideChatReplies ?? []),
     head.framePins,
     head.elementPins,
     head.componentPins,
@@ -205,6 +203,9 @@ export function queuedSend(head: QueuedPrompt): {
       typed: head.typed,
       responseFormat: responseFormatForPrompt(head.text),
       mentions: head.mentions,
+      ...(head.files.length && {
+        fileBlock: { paths: head.files, after: text.length - body.length },
+      }),
       canvasContext: head.canvasContext,
       libraryAttachments: toLibraryAttachmentRefs(head.libraryArtifacts ?? []),
       withoutSimulator: head.withoutSimulator,

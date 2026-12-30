@@ -15,7 +15,7 @@ import { composePrompt } from '../../../lib/composePrompt';
 import { isImagePath } from '../../../lib/localImage';
 import { markdownToPlainText } from '../../../lib/markdownText';
 import { splitPastedTexts, withPastedTexts } from '../../../lib/pastedText';
-import { userMessageAttachments } from '../../../lib/promptMentions';
+import { separatePromptFiles, userMessageAttachments } from '../../../lib/promptMentions';
 import { loginKey } from '../accounts';
 import { isOpen, type Doing } from './doing';
 import type { Said } from './draft';
@@ -148,7 +148,7 @@ export function wordsOf(message: string): string {
 }
 
 /**
- * Home's messages are text alone: a reply quotes what it answers first, and
+ * A reply quotes what it answers first, and
  * what comes along goes last: what you pasted, library items as tags and then
  * files by path.
  */
@@ -164,7 +164,10 @@ const QUOTED = /^> (.+)\n\n([\s\S]+)$/;
 /** How Home words what you said about one job. */
 const ABOUT_A_JOB = /^About "(.+?)" \(c_[\w-]+\): ([\s\S]+)$/;
 
-export function readMessage(message: string): {
+export function readMessage(
+  message: string,
+  paths?: string[],
+): {
   quote: string | null;
   text: string;
   pasted: string[];
@@ -173,8 +176,10 @@ export function readMessage(message: string): {
 } {
   const [, quote, said] = QUOTED.exec(message) ?? ABOUT_A_JOB.exec(message) ?? [];
   const quoted = quote && said;
-  const { text: words, pastedTexts } = splitPastedTexts(quoted ? said : message);
-  const { text, files } = userMessageAttachments(words, undefined);
+  const body = quoted ? said : message;
+  const attached = paths && separatePromptFiles(body, { paths, after: 0 });
+  const { text: words, pastedTexts } = splitPastedTexts(attached?.text ?? body);
+  const { text, files } = userMessageAttachments(words, attached?.files);
   const { artifacts, cleanText } = extractLibraryArtifactTags(text);
   return {
     quote: quoted ? markdownToPlainText(quote) : null,

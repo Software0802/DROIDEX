@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import type { NormalizedEvent } from '../../normalize.js';
+import { createInteractionsHarness } from '../../testing/sessionInteractionsSupport.js';
+import { CodexSession } from './codexSession.js';
 import { codexSession, fakeClient } from './codexTestSupport.js';
 
 // Records every request and resolves `waitFor(method)` when it first arrives.
@@ -20,7 +25,7 @@ function rig() {
       waiting.filter((waiter) => waiter.count > 0),
     );
     if (method === 'thread/resume') return { thread: { id: 'thread-1' }, model: 'model' };
-    if (method === 'turn/start') return { turn: { id: 'turn-1' } };
+    if (method === 'turn/start' || method === 'review/start') return { turn: { id: 'turn-1' } };
     return undefined;
   });
   const waitFor = (method: string, count = 1) =>
@@ -37,6 +42,81 @@ async function collect(stream: AsyncGenerator<NormalizedEvent, void, undefined>)
   for await (const event of stream) events.push(event);
   return events;
 }
+
+test('only a Project lead gets the exact attached images on start and steer', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'codex lead '));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const path = join(cwd, 'icon @2x.png');
+  writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  writeFileSync(join(cwd, '2x.png'), 'unrelated');
+  writeFileSync(join(cwd, 'data.csv'), 'a,b');
+  const paths = [path, 'data.csv', 'gone.png', 'icon @2x.png'];
+  const suffix = '\n\nMore context';
+  const text = `Look at @2x.png\n\n@${paths.join(' @')}${suffix}`;
+  const fileBlocks = [
+    { paths: ['2x.png'], after: 0 }, // Mismatched range.
+    { paths, after: suffix.length },
+    { paths: ['2x.png'], after: suffix.length }, // Inside the last filename.
+  ];
+  const threadId = 'thread-1';
+  const turn = { id: 'turn-1', status: 'completed' };
+  for (const projectRole of ['lead', undefined] as const) {
+    const { client, calls, notifications, waitFor } = rig();
+    const session = new CodexSession({
+      appSessionId: 'app',
+      client,
+      cwd,
+      projectRole,
+      autonomy: 'low',
+      model: {},
+      interactions: createInteractionsHarness().interactions.interactionsFor({ id: 'app' }),
+    });
+    t.after(() => session.close());
+    await session.open(threadId);
+    const started = waitFor('turn/start');
+    const events = collect(
+      session.stream(text, undefined, false, undefined, undefined, fileBlocks),
+    );
+    await started;
+    notifications.get('turn/started')?.({ threadId, turn: { id: turn.id } });
+    const sent = waitFor('turn/steer');
+    const delivered = session.steer(text, undefined, 'follow', undefined, fileBlocks);
+    await sent;
+    notifications.get('item/started')?.({
+      threadId,
+      turnId: turn.id,
+      item: { type: 'userMessage', clientId: 'follow' },
+    });
+    assert.equal(await delivered, true);
+    notifications.get('turn/completed')?.({ threadId, turn });
+    const notices = (await events).filter((e) => e.transcript?.text?.includes('gone.png'));
+    assert.equal(notices.length, projectRole === 'lead' ? 2 : 0);
+    const input = [
+      { type: 'text', text },
+      ...(projectRole === 'lead' ? [{ type: 'localImage', path }] : []),
+    ];
+    assert.deepEqual(
+      calls
+        .filter(([method]) => method === 'turn/start' || method === 'turn/steer')
+        .map(([method, params]) => [method, params.input]),
+      [
+        ['turn/start', input],
+        ['turn/steer', input],
+      ],
+    );
+
+    const review = waitFor('review/start');
+    const instructions = 'Check this\n\n@alice see @2x.png';
+    const reviewing = collect(session.stream(`/review ${instructions}`));
+    await review;
+    notifications.get('turn/completed')?.({ threadId, turn });
+    await reviewing;
+    assert.deepEqual(calls.find(([method]) => method === 'review/start')?.[1].target, {
+      type: 'custom',
+      instructions,
+    });
+  }
+});
 
 test('a spoken turn during typed setup keeps its reply and Stop target', async (t) => {
   const { calls, client, notifications } = rig();

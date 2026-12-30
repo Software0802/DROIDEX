@@ -31,7 +31,7 @@ function promptText(line = ''): string | undefined {
 function matchesPrompt(
   sent: string,
   saved: string | undefined,
-  provider: SessionSummary['provider'],
+  { provider, sessionPurpose }: SessionSummary,
 ): boolean {
   if (sent === saved) return true;
   if (provider !== 'claude' || !saved) return false;
@@ -40,10 +40,14 @@ function matchesPrompt(
   const copy = saved.split('\n');
   return (
     lines.length === copy.length &&
-    copy.every(
-      (line, i) =>
-        line === lines[i] || (line.startsWith('@') && line.replace(quotedPath, '@$1') === lines[i]),
-    )
+    copy.every((line, i) => {
+      if (line === lines[i]) return true;
+      // Bot puts the job title on the same line as a file-only message.
+      const prefix =
+        sessionPurpose === 'bot' ? (/^About ".+" \(c_[\w-]+\): /.exec(line)?.[0] ?? '') : '';
+      const files = line.slice(prefix.length);
+      return files.startsWith('@') && prefix + files.replace(quotedPath, '@$1') === lines[i];
+    })
   );
 }
 
@@ -92,7 +96,7 @@ export async function readOutsideTurns(
   const read = await buildImportedProviderTranscript(native, undefined, after);
   const lines = read.lines.slice(1);
   const { openPrompt } = stored;
-  if (openPrompt && matchesPrompt(openPrompt.text, promptText(lines[0]), native.provider)) {
+  if (openPrompt && matchesPrompt(openPrompt.text, promptText(lines[0]), summary)) {
     // The first prompt since the chat's own was sent is that one. A later one was sent outside.
     const since = await buildImportedProviderTranscript(native, undefined, openPrompt.sentAt);
     if (timeOf(since.lines[1]) === timeOf(lines[0])) lines.shift();

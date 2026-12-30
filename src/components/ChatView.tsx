@@ -494,6 +494,7 @@ export default function ChatView({
   const forkedFrom = forkLineage
     ? {
         forkedAt: forkLineage.forkedAt,
+        atStart: !(hasTurnOutline ? hasUnloadedOutlineTurns : olderCursor),
         onOpenSource: () => {
           openForkSource(forkLineage.sourceAppSessionId);
         },

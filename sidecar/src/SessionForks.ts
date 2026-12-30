@@ -268,6 +268,12 @@ export class SessionForks {
   ): Promise<void> {
     const request = command.prompt?.trim();
     if (!request) throw new Error('A chat branched from a transcript needs a first message.');
+    const live = this.d.registry.getLive(source.appSessionId);
+    const conversation = await this.sourceConversation(source);
+    // A side chat can follow a running turn. A fork must still be the settled
+    // conversation the user agreed to share with another harness.
+    if (command.lineage === 'fork') this.requireUnchanged(source, live);
+    if (!conversation.trim()) throw new Error('This chat has no stored messages to fork.');
     await this.d.create(
       {
         type: 'session.create',
@@ -288,10 +294,7 @@ export class SessionForks {
       },
       {
         lineage,
-        prompt: formatBranchPrompt(
-          firstMessage(command.lineage, request),
-          await this.sourceConversation(source),
-        ),
+        prompt: formatBranchPrompt(firstMessage(command.lineage, request), conversation),
       },
     );
   }
@@ -327,7 +330,6 @@ export class SessionForks {
       await this.d.indexSessionFiles(null);
       events = await storedEvents(source);
     }
-    if (events.length === 0) throw new Error('This chat has no stored messages to fork.');
     return branchConversation(events);
   }
 }

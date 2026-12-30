@@ -365,8 +365,24 @@ export function reduceSessions(
   reducer: (state: AppState, action: Action) => AppState,
 ): AppState | undefined {
   switch (action.type) {
-    case 'SESSION_CREATED':
-      return reduceSessionCreated(state, action);
+    case 'SESSION_CREATED': {
+      const next = reduceSessionCreated(state, action);
+      // A fork across harnesses arrives as a create. Only the window still
+      // looking at the source of its own request follows it.
+      const fork = state.pendingForks[action.clientRef];
+      if (
+        fork?.kind === 'fork' &&
+        action.session.lineage?.kind === 'fork' &&
+        action.session.lineage.sourceAppSessionId === fork.sourceAppSessionId &&
+        state.mainView === 'session' &&
+        state.activeAppSessionId === fork.sourceAppSessionId
+      )
+        return reduceSetActiveSession(next, {
+          type: 'SET_ACTIVE_SESSION',
+          id: action.session.appSessionId,
+        });
+      return next;
+    }
     case 'SESSION_FORKED':
       return reduceSessionForked(state, action, reducer);
     case 'SESSION_UPDATED':

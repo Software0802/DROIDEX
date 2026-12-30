@@ -2180,14 +2180,9 @@ export default function PromptInput({
               onClosePanel={() => {
                 setUsageOpen(false);
               }}
-              chat={
-                activeSession
-                  ? {
-                      usageLimit,
-                      droidProfile: activeSession.droidProfile,
-                    }
-                  : undefined
-              }
+              chat={activeSession}
+              usageLimit={usageLimit}
+              draft={input}
               onSwitchModel={() => {
                 showModels(true);
               }}

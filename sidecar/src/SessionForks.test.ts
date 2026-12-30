@@ -722,6 +722,45 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   assert.deepEqual(turn.input, [{ type: 'text', text: formatSideChatPrompt('Is step one safe?') }]);
 });
 
+test('a cross-harness fork sends only the settled source history and the confirmed request', async (t) => {
+  storeTranscript('source', 'Keep the first change.', 'codex');
+  const command = {
+    type: 'session.fork',
+    clientRef: 'continue',
+    appSessionId: 'source',
+    lineage: 'fork',
+    provider: 'claude',
+    modelId: 'chosen-model',
+    title: 'Source chat',
+    prompt: 'Finish the second change.',
+  } as const;
+  const h = harness(t, { provider: 'codex' });
+  await h.forks.fork(command);
+  assert.deepEqual(h.errors, []);
+  const [copy] = h.created;
+  assert.equal(copy.branch.lineage.kind, 'fork');
+  assert.equal(copy.branch.lineage.sourceAppSessionId, 'source');
+  assert.equal(copy.command.provider, 'claude');
+  assert.equal(copy.command.modelId, command.modelId);
+  assert.equal(copy.command.goal, command.prompt);
+  assert.equal(copy.command.cwd, '/repo');
+  assert.equal(copy.command.autonomy, 'medium');
+  assert.match(copy.branch.prompt, /Keep the first change\./);
+  assert.ok(copy.branch.prompt.includes(command.prompt));
+
+  const replaced = harness(t, {
+    provider: 'codex',
+    readTranscript: async () => {
+      replaced.stored.delete('source');
+      return '';
+    },
+  });
+  await replaced.forks.fork(command);
+  assert.deepEqual(replaced.created, []);
+  assert.equal(replaced.errors[0]?.clientRef, command.clientRef);
+  assert.match(replaced.errors[0]?.message, /changed/);
+});
+
 test('a copy taken while the source was replaced is not kept', async (t) => {
   const h = harness(t, {
     provider: 'claude',

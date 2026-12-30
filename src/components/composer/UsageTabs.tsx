@@ -5,7 +5,9 @@ import { DROID_PROFILE_LOGINS, PROVIDER_LABELS } from '../../features/providers/
 import { paceWarning } from '../../features/usage/usagePace';
 import { useProviderUsage, type UsageWatch } from '../../features/usage/useProviderUsage';
 import { useRuntimeHealth } from '../../hooks/useRuntimeHealth';
-import type { DroidProfile, ProviderKind, ProviderUsage, UsageLimit } from '@droidex/protocol';
+import type { ProviderKind, ProviderUsage, SessionSummary, UsageLimit } from '@droidex/protocol';
+import { isListedChat } from '../../lib/listedChats';
+import { ContinueChat } from './ContinueChat';
 import { UsageLimitTab, UsageWarningTab } from './UsageLimitTab';
 
 // /usage opens on demand, so its panel loads with the first open.
@@ -22,6 +24,8 @@ export function UsageTabs({
   panelOpen,
   onClosePanel,
   chat,
+  usageLimit,
+  draft,
   onSwitchModel,
 }: {
   provider: ProviderKind;
@@ -29,11 +33,13 @@ export function UsageTabs({
   panelOpen: boolean;
   onClosePanel: () => void;
   // The top-level chat in the composer, and the limit it is held on.
-  chat: { usageLimit: UsageLimit | undefined; droidProfile?: DroidProfile } | undefined;
+  chat: SessionSummary | null | undefined;
+  usageLimit: UsageLimit | undefined;
+  draft: string;
   onSwitchModel: () => void;
 }) {
   const altLogin = chat?.droidProfile && DROID_PROFILE_LOGINS[chat.droidProfile];
-  const warns = !altLogin && chat !== undefined && provider !== 'droid';
+  const warns = !altLogin && !!chat && provider !== 'droid';
   let watch: UsageWatch | null = null;
   if (panelOpen && !altLogin) watch = 'panel';
   else if (warns) watch = 'chat';
@@ -61,14 +67,18 @@ export function UsageTabs({
         />
       </Suspense>
     );
-  else if (chat?.usageLimit)
+  else if (chat && usageLimit)
     tab = (
       <UsageLimitTab
         key="usage-limit"
-        limit={chat.usageLimit}
+        limit={usageLimit}
         provider={provider}
         onSwitchModel={onSwitchModel}
-      />
+      >
+        {chat.sessionPurpose === 'chat' && isListedChat(chat) && (
+          <ContinueChat key={chat.appSessionId} source={chat} draft={draft} reachable={reachable} />
+        )}
+      </UsageLimitTab>
     );
   else if (warning)
     tab = <UsageWarningTab key="usage-warning" warning={warning} provider={provider} now={now} />;

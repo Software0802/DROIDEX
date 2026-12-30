@@ -47,8 +47,11 @@ function imageItems(params, options) {
 
 function linkItems(params, options) {
   if (!params.linkURL) return [];
-  return [
-    { label: 'Open Link', click: () => options.openExternal(params.linkURL) },
+  const items = [];
+  if (!options.canOpenExternal || options.canOpenExternal(params.linkURL)) {
+    items.push({ label: 'Open Link', click: () => options.openExternal(params.linkURL) });
+  }
+  items.push(
     {
       label: 'Copy Link Address',
       click: () => {
@@ -56,7 +59,8 @@ function linkItems(params, options) {
       },
     },
     { type: 'separator' },
-  ];
+  );
+  return items;
 }
 
 function editItems(params) {
@@ -113,8 +117,9 @@ function installContextMenu(options) {
           sessionFetch: (target, init) => webContents.session.fetch(target, init),
         });
       },
+      canOpenExternal: options.canOpenExternal,
       openExternal: (url) => {
-        // The same http(s)-only rule the renderer's links go through.
+        // The same external-link rule the renderer's links go through.
         Promise.resolve()
           .then(() => options.openExternal(url))
           .catch((error) => options.logError(error.message));

@@ -6,7 +6,7 @@ const { appRoot } = require('./appPaths.cjs');
 const { installRendererNavigationGuard, isTrustedRendererUrl } = require('./rendererSecurity.cjs');
 const { installContextMenu } = require('./contextMenu.cjs');
 const { createRendererOomRecovery, isRendererMemoryExit } = require('./rendererOomRecovery.cjs');
-const { openExternal } = require('./externalLinks.cjs');
+const { canOpenExternal, openExternal } = require('./externalLinks.cjs');
 const {
   applyWindowAppearance,
   defaultWindowAppearance,
@@ -119,6 +119,7 @@ function createMainWindowController({
     installContextMenu({
       Menu,
       clipboard,
+      canOpenExternal,
       openExternal,
       window: mainWindow,
       webContents: mainWindow.webContents,

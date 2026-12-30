@@ -46,6 +46,7 @@ import { MermaidBlock, SvgCodeBlock } from './MarkdownDiagrams';
 import { isVideoPath, localImageFilePath } from '../lib/localImage';
 import { headingSlug } from '../lib/markdownHeadings';
 import {
+  isLocalHtmlFilePath,
   markdownFileLinkPath,
   markdownImageReference,
   schemelessSiteUrl,
@@ -261,15 +262,22 @@ function MarkdownAnchor({
   const onOpenReviewFile = useProseFileOpen();
   const workspaceRoot = useProseWorkspaceRoot();
   const anchorRef = useRef<HTMLAnchorElement>(null);
-  // The link menu opens from a right-click and, on touch, from a long press.
-  const linkMenuPress = useLongPress((point) => {
-    if (href === undefined || !linkActions || !anchorRef.current) return;
-    linkActions.openMenu(anchorRef.current, { x: point.clientX, y: point.clientY }, href);
-  });
   // Agent file citations are links whose target is a local path or file URL.
   // They are workspace files, not browser pages, so the click uses the same
   // Review opening path as an inline file mention.
   const localFilePath = href === undefined ? null : markdownFileLinkPath(href, workspaceRoot);
+  const localHtmlPath =
+    localFilePath !== null && isLocalHtmlFilePath(localFilePath) ? localFilePath : null;
+  const externalTarget = localHtmlPath ?? href;
+  // The link menu opens from a right-click and, on touch, from a long press.
+  const linkMenuPress = useLongPress((point) => {
+    if (externalTarget === undefined || !linkActions || !anchorRef.current) return;
+    linkActions.openMenu(
+      anchorRef.current,
+      { x: point.clientX, y: point.clientY },
+      externalTarget,
+    );
+  });
   // A linked markdown image would otherwise produce invalid nested
   // interactive HTML (<a><button>), so the image viewer wins and the
   // redundant outer link is omitted. Inspect the parsed markdown node
@@ -314,12 +322,12 @@ function MarkdownAnchor({
       target="_blank"
       rel="noreferrer"
       // A web link's hover card names its page; a native title would cover it.
-      title={link ? undefined : href}
+      title={link ? undefined : (localFilePath ?? href)}
       className="group/link text-link"
       onClick={(event) => {
-        if (href !== undefined) interceptLinkClick(event, href, linkActions);
+        if (externalTarget !== undefined) interceptLinkClick(event, externalTarget, linkActions);
       }}
-      {...(href !== undefined && linkActions ? linkMenuPress : {})}
+      {...(externalTarget !== undefined && linkActions ? linkMenuPress : {})}
     >
       {link ? <LinkBadge key={link.host} link={link} /> : null}
       <span

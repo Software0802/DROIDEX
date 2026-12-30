@@ -3,6 +3,7 @@ const { setAppIcon } = require('./appIcon.cjs');
 const { setApiKey } = require('./apiKeyStore.cjs');
 const { getOnboarding, setOnboarding } = require('./onboardingStore.cjs');
 const { openExternal } = require('./externalLinks.cjs');
+const { isRemoteSender } = require('./remoteDesktop.cjs');
 const {
   loadHardwareAccelerationPreference,
   saveHardwareAccelerationPreference,
@@ -47,8 +48,8 @@ function registerAppPreferencesIpc({
     return setAppIcon(payload?.mode);
   });
   desktopIpc.handle('window-appearance-set', (payload) => updateWindowAppearance(payload));
-  desktopIpc.handle('open-external', ({ url }) => {
-    return openExternal(url);
+  desktopIpc.handle('open-external', ({ url }, sender) => {
+    return openExternal(url, { allowLocalHtml: !isRemoteSender(sender) });
   });
 }
 

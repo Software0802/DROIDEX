@@ -41,3 +41,13 @@ export function schemelessSiteUrl(href: string): string | null {
   const host = href.split(/[/?#]/, 1)[0];
   return namesASiteHost(host) ? `https://${href}` : null;
 }
+
+const LOCAL_HTML_FILE = /\.html?$/i;
+
+// A local HTML page on this computer, excluding UNC/network paths (`//host/...`
+// or `\\host\...`), which must never be handed to the OS opener.
+export function isLocalHtmlFilePath(path: string): boolean {
+  if (!LOCAL_HTML_FILE.test(path)) return false;
+  if (path.startsWith('//') || path.startsWith('\\\\')) return false;
+  return path.startsWith('/') || path.startsWith('~/') || /^[a-z]:[\\/]/i.test(path);
+}

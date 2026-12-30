@@ -48,7 +48,7 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
 
   const disabled = update?.status === 'disabled';
   const hasUpdate = update !== null && !disabled && update.status !== 'idle';
-  const checkLabel = checkResult === 'failed' ? 'Try again' : 'Check for updates';
+  const checkLabel = !hasUpdate && checkResult === 'failed' ? 'Try again' : 'Check for updates';
   let updateStatus = `Installed v${appVersion}`;
   if (hasUpdate) {
     updateStatus = appUpdateLabel(update);
@@ -140,7 +140,7 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
         >
           {hasUpdate && <AppUpdateButton update={update} />}
           {/* A phone shows the laptop's version, and only the laptop can update it. */}
-          {!hasUpdate && !isRemoteClient() && (
+          {(!hasUpdate || update.status === 'failed') && !isRemoteClient() && (
             <Button
               size="sm"
               onClick={() => {

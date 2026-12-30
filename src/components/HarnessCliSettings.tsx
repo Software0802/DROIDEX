@@ -1,6 +1,7 @@
 import {
   PROVIDER_LABELS,
   PROVIDER_MARKS,
+  providerUnavailableReason,
   readyProviderSignIn,
 } from '../features/providers/providerIdentity';
 import { useHarnessClis } from '../hooks/useHarnessClis';
@@ -94,6 +95,7 @@ function HarnessCliRow({ cli, status }: { cli: HarnessCliState; status?: Provide
     );
   }
 
+  const unavailable = status && providerUnavailableReason(status);
   return (
     <SettingRow
       label={label}
@@ -102,6 +104,11 @@ function HarnessCliRow({ cli, status }: { cli: HarnessCliState; status?: Provide
           <span className="block truncate" title={cli.path}>
             {SOURCE_LABELS[cli.source]} · {cli.path}
           </span>
+          {unavailable && (
+            <span className="block truncate" title={unavailable}>
+              {unavailable}
+            </span>
+          )}
           {cli.updateError && (
             <span className="block truncate text-danger" title={cli.updateError}>
               Update failed: {cli.updateError}

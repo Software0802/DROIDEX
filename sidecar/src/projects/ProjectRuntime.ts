@@ -1603,7 +1603,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const status = catalog.find((entry) => entry.provider === provider);
     // A CLI login can renew an expired token on launch even when usage is unreadable.
     if (status?.readiness !== 'ready' || (profile && !enabledDroidProfiles().includes(profile)))
-      return { available: false as const, ...limit };
+      return {
+        available: false as const,
+        ...(status?.message ? { reason: status.message } : {}),
+        ...limit,
+      };
     let selection: Pick<ProviderStatus, 'models' | 'defaultModelId'> = status;
     if (provider === 'droid' && profile) {
       try {

@@ -3,6 +3,8 @@ import {
   PROVIDER_KINDS,
   type DroidProfile,
   type ProviderKind,
+  type ProviderReadiness,
+  type ProviderStatus,
   type SessionSummary,
   type ModelSwitch,
 } from '@droidex/protocol';
@@ -22,6 +24,14 @@ const afterStandard: Record<AfterStandard, string> = {
 type Profile = 'main' | DroidProfile;
 type LimitMeter = ReportedMeter & { updatedAt?: number };
 type LimitReading = Omit<UsageReading, 'meters'> & { meters: LimitMeter[] };
+
+interface AccountReading {
+  /** Null when the harness could not say, as when its CLI did not answer. */
+  signedIn: boolean | null;
+  reading?: LimitReading;
+  unavailable?: UsageReading['unavailable'] | Exclude<ProviderReadiness, 'ready'>;
+  note?: string;
+}
 
 export interface HarnessLimitsReadOptions {
   immediate?: boolean;
@@ -114,7 +124,9 @@ export class HarnessLimits {
   constructor(
     private readonly accounts: Pick<AccountUsage, 'limits'> &
       Partial<Pick<AccountUsage, 'refresh'>>,
-    private readonly ready: (provider: ProviderKind) => boolean,
+    private readonly status: (
+      provider: ProviderKind,
+    ) => Pick<ProviderStatus, 'readiness' | 'message'> | undefined,
     private readonly hasFactoryKey: () => boolean,
     private readonly readLogin: (profile?: DroidProfile) => Promise<DroidLogin>,
   ) {}
@@ -144,7 +156,7 @@ export class HarnessLimits {
     harness: ProviderKind,
     profile: Profile | null,
     immediate: boolean,
-  ): Promise<{ signedIn: boolean; reading?: LimitReading }> {
+  ): Promise<AccountReading> {
     if (profile === 'main' && this.hasFactoryKey()) {
       return { signedIn: true, reading: await this.readUsage('droid', immediate) };
     }
@@ -152,8 +164,14 @@ export class HarnessLimits {
       const reading = await this.login(profile, immediate);
       return { signedIn: reading !== undefined, reading };
     }
-    const signedIn = this.ready(harness);
-    if (!signedIn || !HARNESSES[harness].usage.planLimits) return { signedIn };
+    const status = this.status(harness);
+    if (!status) return { signedIn: null, note: 'Its status is still loading.' };
+    const { readiness, message } = status;
+    if (readiness === 'unauthenticated') return { signedIn: false };
+    if (readiness !== 'ready')
+      return { signedIn: null, unavailable: readiness, ...(message ? { note: message } : {}) };
+    if (!HARNESSES[harness].usage.planLimits)
+      return { signedIn: true, unavailable: 'no_plan_limits' };
     return { signedIn: true, reading: await this.readUsage(harness, immediate) };
   }
 
@@ -172,11 +190,11 @@ export class HarnessLimits {
 
   private async row(harness: ProviderKind, profile: Profile | null, immediate: boolean) {
     const label = this.rowLabel(harness, profile);
-    const { signedIn, reading } = await this.readAccount(harness, profile, immediate);
-    const unavailable =
-      reading?.unavailable ??
-      (signedIn && !HARNESSES[harness].usage.planLimits ? 'no_plan_limits' : undefined);
+    const account = await this.readAccount(harness, profile, immediate);
+    const { signedIn, reading } = account;
+    const unavailable = account.unavailable ?? reading?.unavailable;
     const note = [
+      account.note,
       this.moves.get(profile ?? harness),
       reading?.afterStandard && afterStandard[reading.afterStandard],
     ];

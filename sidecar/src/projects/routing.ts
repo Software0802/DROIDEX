@@ -159,7 +159,7 @@ export function rankHarnesses(
     else if (provider.readiness === 'missing') skip = 'not installed';
     else if (provider.readiness === 'unauthenticated') skip = 'not signed in';
     else if (provider.readiness !== 'ready') skip = 'unavailable';
-    else if (!row.signed_in && !(profile && provider.renewableLogins?.has(profile)))
+    else if (row.signed_in === false && !(profile && provider.renewableLogins?.has(profile)))
       skip = 'not signed in';
     else if (conflicting) skip = conflicting;
     else if (binding?.blocked) {

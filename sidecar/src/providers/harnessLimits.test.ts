@@ -64,7 +64,7 @@ test('check_limits shares cached windows and reads each Droid login with its own
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    () => true,
+    () => ({ readiness: 'ready' }),
     () => true,
     storedDroidLogin,
   );
@@ -126,7 +126,7 @@ test('check_limits refreshes after one minute and names a harness switch at the 
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    () => true,
+    () => ({ readiness: 'ready' }),
     () => false,
     storedDroidLogin,
   );
@@ -175,7 +175,11 @@ test('HarnessLimits exposes observedAt, afterStandard, unmetered status and supp
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    (provider) => provider === 'codex' || provider === 'opencode',
+    (provider) => {
+      if (provider === 'devin') return { readiness: 'unauthenticated' };
+      if (provider === 'antigravity') return { readiness: 'error', message: 'No answer.' };
+      return { readiness: 'ready' };
+    },
     () => true,
     storedDroidLogin,
   );
@@ -207,6 +211,11 @@ test('HarnessLimits exposes observedAt, afterStandard, unmetered status and supp
   const devin = (await limits.read('devin')).harnesses[0];
   assert.equal(devin.signed_in, false);
   assert.equal(devin.unavailable, undefined);
+  // A CLI that did not answer has not said whether it is signed in.
+  const antigravity = (await limits.read('antigravity')).harnesses[0];
+  assert.equal(antigravity.signed_in, null);
+  assert.equal(antigravity.unavailable, 'error');
+  assert.equal(antigravity.note, 'No answer.');
 });
 
 test('HarnessLimits omits observedAt on cached Claude readings and preserves shared Droid meters as pool null', async (t) => {
@@ -236,7 +245,7 @@ test('HarnessLimits omits observedAt on cached Claude readings and preserves sha
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    (provider) => provider === 'claude',
+    (provider) => ({ readiness: provider === 'claude' ? 'ready' : 'unauthenticated' }),
     () => true,
     storedDroidLogin,
   );

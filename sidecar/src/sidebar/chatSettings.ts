@@ -73,7 +73,9 @@ export async function chatSettings(
   const cwd = await chatFolder(starter, requested);
   const status = (await catalogs.catalog()).find((item) => item.provider === provider);
   if (status?.readiness !== 'ready' && !(droidProfile && status?.readiness === 'unauthenticated'))
-    throw new Error(`${harnessNames[provider]} is not installed or not signed in here.`);
+    throw new Error(
+      `${harnessNames[provider]} is ${status?.message ? `unavailable: ${status.message}` : 'not installed or not signed in here.'}`,
+    );
   const login = droidProfile ? await catalogs.altCatalog(droidProfile) : status;
   // Another account of the same harness may not offer the starter's model. Its effort stays with it.
   const inherits =

@@ -123,7 +123,8 @@ export class AcpHarnessProvider implements ProbedProvider {
   ): Promise<ProviderStatus> {
     const executable = resolveHarnessCli(this.definition.cli);
     if (!executable) return unavailableStatus(this.kind, 'missing', this.installHint());
-    const abort = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    const deadline = AbortSignal.timeout(30_000);
+    const abort = AbortSignal.any([signal, deadline]);
     let session: AcpHarnessSession | undefined;
     let stopCatalogUpdates: (() => void) | undefined;
     try {
@@ -151,7 +152,7 @@ export class AcpHarnessProvider implements ProbedProvider {
       return unavailableStatus(
         this.kind,
         error instanceof HarnessSignInError ? 'unauthenticated' : 'error',
-        message,
+        deadline.aborted ? 'Its CLI did not answer in time.' : message,
         session?.agentVersion,
       );
     } finally {

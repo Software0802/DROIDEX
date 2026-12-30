@@ -22,7 +22,9 @@ function mergeHydratedComposerDrafts(
     const fields = marks.edited[key] ?? {};
     const pick = <Field extends keyof ComposerDraftPatch>(field: Field): ComposerDraft[Field] =>
       Object.hasOwn(fields, field) ? existing[field] : draft[field];
+    const scope = pick('scope');
     merged[key] = {
+      ...(scope === undefined ? {} : { scope }),
       text: pick('text'),
       pastedTexts: pick('pastedTexts'),
       attachedFiles: pick('attachedFiles'),

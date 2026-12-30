@@ -64,7 +64,7 @@ function initialDefaults(onboarding: OnboardingState | null, draftAgent: Provide
     draftAgent,
     cliAutoUpdate: onboarding?.cliAutoUpdate ?? true,
     harnessCliAutoUpdate: onboarding?.harnessCliAutoUpdate ?? true,
-    appAutoUpdate: onboarding?.appAutoUpdate ?? true,
+    localAppAutoUpdate: onboarding?.localAppAutoUpdate ?? false,
   };
 }
 
@@ -200,12 +200,12 @@ export default function OnboardingWizard({
   }
 
   async function finish(openRemote: boolean) {
-    const { editor, cliAutoUpdate, harnessCliAutoUpdate, appAutoUpdate } = defaults;
+    const { editor, cliAutoUpdate, harnessCliAutoUpdate, localAppAutoUpdate } = defaults;
     const saved = await complete({
       defaultEditor: editor,
       cliAutoUpdate,
       harnessCliAutoUpdate,
-      appAutoUpdate,
+      localAppAutoUpdate,
     });
     if (!saved) return;
     setDefaultEditor(editor);

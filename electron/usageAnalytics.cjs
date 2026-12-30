@@ -26,6 +26,7 @@ const EXISTING_INSTALL_MARKERS = ['diagnostics.json', 'onboarding.json', 'chats'
 
 function createUsageAnalytics({
   app,
+  privacyMode,
   projectKey,
   host,
   logError,
@@ -40,6 +41,13 @@ function createUsageAnalytics({
   let hadEarlierRun = false;
   let reportedDay = null;
   let optOut = new AbortController();
+  privacyMode.subscribe((enabled) => {
+    if (enabled) optOut.abort();
+    else {
+      optOut = new AbortController();
+      void reportActive();
+    }
+  });
   // Reports and preference changes touch the same files, so they take turns.
   let work = Promise.resolve();
 
@@ -67,8 +75,8 @@ function createUsageAnalytics({
     if (typeof enabled !== 'boolean')
       throw new Error('Usage analytics preference must be boolean.');
     // Applies at once: cuts off a report that is on its way or waiting its turn.
-    if (enabled) optOut = new AbortController();
-    else optOut.abort();
+    if (!enabled) optOut.abort();
+    else if (optOut.signal.aborted) optOut = new AbortController();
     await inTurn(async () => {
       await saveBooleanPreference({
         filePath: userDataFile(PREFERENCE_FILENAME),
@@ -93,20 +101,24 @@ function createUsageAnalytics({
    * report that fails is tried again at the next focus. Never rejects.
    */
   async function reportActive() {
-    if (!isConfigured || reportedDay === localDay(now())) return;
+    if (!isConfigured || privacyMode.isEnabled() || reportedDay === localDay(now())) return;
+    const { signal } = optOut;
     try {
-      await inTurn(sendToday);
+      await inTurn(() => sendToday(signal));
     } catch (error) {
       if (error?.name !== 'AbortError') logError('Daily usage report skipped', error);
     }
   }
 
-  async function sendToday() {
+  async function sendToday(signal) {
+    signal.throwIfAborted();
     const day = localDay(now());
     if (reportedDay === day || !(await preference()).enabled) return;
+    signal.throwIfAborted();
     const installation = await loadInstallation();
+    signal.throwIfAborted();
     if (installation.lastActiveDay !== day) {
-      await post(installation);
+      await post(installation, signal);
       const sent = {
         ...installation,
         firstLaunchReportedAt: installation.firstLaunchReportedAt ?? now().toISOString(),
@@ -136,11 +148,11 @@ function createUsageAnalytics({
     return created;
   }
 
-  async function post(installation) {
+  async function post(installation, signal) {
     const response = await send(new URL('/i/v0/e/', host), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.any([optOut.signal, AbortSignal.timeout(SEND_TIMEOUT_MS)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SEND_TIMEOUT_MS)]),
       body: JSON.stringify({
         api_key: projectKey,
         event: 'app_active',

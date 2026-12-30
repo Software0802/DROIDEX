@@ -290,6 +290,7 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   ]),
 
   // ── Privacy & diagnostics ────────────────────────────────────────────────
+  e('Privacy & diagnostics', 'Privacy Mode', ['automatic updates']),
   e('Privacy & diagnostics', 'Automatic diagnostics', [
     'sentry',
     'telemetry',

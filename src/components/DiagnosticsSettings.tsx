@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getAutomaticDiagnostics, setAutomaticDiagnostics } from '../lib/rendererDiagnostics';
+import { SettingRow } from './settingsKit';
 import { PageHeader } from './ui/Page';
 import { Switch } from './Switch';
 import { Card } from './ui/Card';
@@ -16,8 +17,9 @@ function usePreference(
   load: () => Promise<{ enabled: boolean }>,
   save: (enabled: boolean) => Promise<{ enabled: boolean }>,
   subject: string,
+  initial = false,
 ): Preference {
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState(initial);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -58,6 +60,10 @@ function usePreference(
   return { enabled, isLoading, error, update };
 }
 
+const getPrivacyMode = async () => (await window.droidex?.getPrivacyMode?.()) ?? { enabled: true };
+const setPrivacyMode = async (enabled: boolean) =>
+  (await window.droidex?.setPrivacyMode?.(enabled)) ?? { enabled: true };
+
 // Outside the desktop app nothing is counted, so the switch reads as off.
 const getUsageAnalytics = async () =>
   (await window.droidex?.getUsageAnalytics()) ?? { enabled: false };
@@ -65,6 +71,7 @@ const setUsageAnalytics = async (enabled: boolean) =>
   (await window.droidex?.setUsageAnalytics(enabled)) ?? { enabled: false };
 
 export function DiagnosticsSettings() {
+  const privacy = usePreference(getPrivacyMode, setPrivacyMode, 'Privacy Mode', true);
   const diagnostics = usePreference(
     getAutomaticDiagnostics,
     setAutomaticDiagnostics,
@@ -76,8 +83,36 @@ export function DiagnosticsSettings() {
     <div>
       <PageHeader
         title="Privacy & diagnostics"
-        description="Control what DROIDEX sends about itself: crash reports and a daily count of who uses it."
+        description="Choose what DROIDEX sends about itself and when it checks for updates."
       />
+
+      {window.droidex?.setPrivacyMode && (
+        <div className="mb-8">
+          <Card>
+            <SettingRow
+              switchControl
+              label="Privacy Mode"
+              description="Stops PostHog usage reports and prevents DROIDEX from starting automatic app and CLI updates. Turn it off to resume your saved preferences."
+            >
+              <Switch
+                label="Privacy Mode"
+                checked={privacy.enabled}
+                disabled={privacy.isLoading}
+                onChange={privacy.update}
+              />
+            </SettingRow>
+          </Card>
+          <p className="mt-3 text-body text-muted">
+            You can still update manually. Models and tools can still go online. Sentry crash
+            reports have their own switch below.
+          </p>
+          {privacy.error && (
+            <p role="alert" className="mt-3 text-body text-danger">
+              {privacy.error}
+            </p>
+          )}
+        </div>
+      )}
 
       <SectionHeader title="Automatic diagnostics" />
       <Card>
@@ -117,7 +152,13 @@ export function DiagnosticsSettings() {
       <Card>
         <div className="flex items-start justify-between gap-6 px-4 py-4">
           <div className="min-w-0">
-            <div className="text-body text-primary">Count this installation</div>
+            <div className="text-body text-primary">
+              Count this installation
+              {window.droidex?.setPrivacyMode &&
+                privacy.enabled &&
+                analytics.enabled &&
+                ' (paused by Privacy Mode)'}
+            </div>
             <p className="mt-1 max-w-xl text-body text-muted">
               Tells DROIDEX once a day that the app was used, so it knows how many people use it. It
               sends a random installation ID, the app version, your platform and architecture, and

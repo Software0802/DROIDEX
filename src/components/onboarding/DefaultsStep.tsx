@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from '@droidex/icons';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../../features/providers/providerIdentity';
+import { usePrivacyMode } from '../../lib/privacyMode';
 import { EDITOR_OPTIONS, type EditorId } from '../../lib/editorOpen';
 import type { ProviderKind } from '@droidex/protocol';
 import { EditorIcon } from '../EditorIcon';
@@ -18,7 +19,7 @@ export interface Defaults {
   draftAgent: ProviderKind;
   cliAutoUpdate: boolean;
   harnessCliAutoUpdate: boolean;
-  appAutoUpdate: boolean;
+  localAppAutoUpdate: boolean;
 }
 
 const OPEN_FILES_IN = 'Open files in';
@@ -126,12 +127,17 @@ export function DefaultsStep({
   installedEditors: readonly EditorId[];
   onChange: (patch: Partial<Defaults>) => void;
 }) {
+  const privacyMode = usePrivacyMode();
   const updatesLabel = harnessUpdatesLabel(chosen);
   return (
     <div className="flex flex-col">
       <StepHeader
         title="Make it yours"
-        sub="A few defaults to start with. Change any of them later in Settings."
+        sub={
+          privacyMode
+            ? 'Automatic updates stay paused until you turn off Privacy Mode in Settings.'
+            : 'A few defaults to start with. Change any of them later in Settings.'
+        }
       />
       <div
         className="droid-rise ob-well mt-7 flex flex-col py-1"
@@ -204,13 +210,13 @@ export function DefaultsStep({
         <SettingRow
           switchControl
           label="Keep DROIDEX up to date"
-          description="New versions install when you restart or quit."
+          description="Off by default in this local version. An official release replaces it when you restart or quit."
         >
           <Switch
             label="Keep DROIDEX up to date"
-            checked={values.appAutoUpdate}
-            onChange={(appAutoUpdate) => {
-              onChange({ appAutoUpdate });
+            checked={values.localAppAutoUpdate}
+            onChange={(localAppAutoUpdate) => {
+              onChange({ localAppAutoUpdate });
             }}
           />
         </SettingRow>

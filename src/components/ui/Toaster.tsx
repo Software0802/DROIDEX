@@ -38,10 +38,11 @@ const GLYPH: Record<ToastVariant, ReactNode> = {
 };
 
 // Over a design board, the board places the stack. Elsewhere it rests just above
-// the docked composer (PromptInput), so a notice that stays never covers the
-// send button. A pending Remote approval lifts it either way.
+// the docked composer (PromptInput) or an open automation editor footer, so a
+// notice that stays never covers the primary action or why it is disabled. A
+// pending Remote approval lifts it either way.
 const BOTTOM =
-  'max(var(--board-toasts-bottom, max(2.75rem, calc(anchor(--docked-composer top, 0px) + 0.5rem))), calc(var(--approval-panel-offset, 0px) + 1rem))';
+  'max(var(--board-toasts-bottom, max(2.75rem, calc(anchor(--docked-composer top, 0px) + 0.5rem), calc(var(--automation-editor-footer-offset, 0px) + 0.5rem))), calc(var(--approval-panel-offset, 0px) + 1rem))';
 
 function pauseAll(toasts: ToastItem[]) {
   for (const t of toasts) pauseToast(t.id);

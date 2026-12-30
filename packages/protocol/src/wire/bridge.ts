@@ -629,6 +629,7 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     exitCode: finiteNum,
   }),
   'harness.cli.update.done': z.object({
+    requestId: z.string().optional(),
     provider: harnessCliProviderSchema,
     ok: z.boolean(),
     previousVersion: z.string().optional(),

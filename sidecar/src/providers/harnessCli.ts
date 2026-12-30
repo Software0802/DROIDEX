@@ -204,7 +204,7 @@ export class HarnessCliInstaller {
         await this.install(cmd.provider, cmd.channel);
         return;
       case 'harness.cli.update':
-        await this.update(cmd.provider);
+        await this.update(cmd.provider, cmd.requestId);
         return;
     }
     cmd satisfies never;
@@ -235,7 +235,7 @@ export class HarnessCliInstaller {
     if (ok) await this.afterChange();
   }
 
-  private async update(provider: HarnessCliProvider): Promise<void> {
+  private async update(provider: HarnessCliProvider, requestId?: string): Promise<void> {
     if (!HARNESS_CLI_PROVIDERS.includes(provider)) {
       throw new Error(`No updatable CLI for provider: ${provider}`);
     }
@@ -269,6 +269,7 @@ export class HarnessCliInstaller {
     }
     this.emit({
       type: 'harness.cli.update.done',
+      requestId,
       provider,
       ok,
       ...(previousVersion ? { previousVersion } : {}),

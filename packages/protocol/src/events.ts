@@ -138,6 +138,7 @@ export type ServerEvent =
     }
   | {
       type: 'harness.cli.update.done';
+      requestId?: string;
       provider: HarnessCliProvider;
       ok: boolean;
       previousVersion?: string;

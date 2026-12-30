@@ -200,15 +200,20 @@ echo 1.0.0
     (event) => events.push(event),
     () => Promise.resolve(),
   );
-  const update = () => installer.handle({ type: 'harness.cli.update', provider: 'devin' });
-  const first = update();
+  const update = (requestId: string) =>
+    installer.handle({ type: 'harness.cli.update', provider: 'devin', requestId });
+  const first = update('first');
   try {
     await readFile(join(dir, 'ready'));
-    await update();
+    await update('second');
   } finally {
     await writeFile(join(dir, 'resume'), '');
     await first;
   }
   assert.equal(await readFile(join(dir, 'runs'), 'utf8'), 'update\n');
-  assert.equal(events.filter((event) => event.type === 'harness.cli.update.done').length, 1);
+  const completed = events.filter((event) => event.type === 'harness.cli.update.done');
+  assert.deepEqual(
+    completed.map((event) => event.requestId),
+    ['first'],
+  );
 });

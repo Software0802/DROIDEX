@@ -105,7 +105,10 @@ export type LivePageSource = Pick<
 export type ProductSource = LivePageSource & Pick<AppState, 'chatMetadata'>;
 export type TabStripSource = ProductSource & Pick<AppState, 'sessions'>;
 type TabActionSource = TabStripSource &
-  Pick<AppState, 'composerDrafts' | 'pendingCompose' | 'heldComposeOrigins'>;
+  Pick<
+    AppState,
+    'composerDrafts' | 'returnedAttachments' | 'pendingCompose' | 'heldComposeOrigins'
+  >;
 
 const MAX_CLOSED_TABS = 20;
 
@@ -412,7 +415,7 @@ function closeTab(state: TabActionSource, tabId: string, live: TabPage): TabStri
   const tab = { ...strip.tabs[index], page };
   const closedTabs =
     page.kind === 'new-chat' &&
-    !hasDraftContent(state.composerDrafts, tab.tileId) &&
+    !hasDraftContent(state, tab.tileId) &&
     !draftIsHeld(state, tab.tileId) &&
     !Object.values(state.pendingCompose).some((pending) => pending?.recovery?.tileId === tab.tileId)
       ? strip.closedTabs

@@ -60,7 +60,7 @@ function leaveDraft(state: AppState, id: string, scope: string): AppState {
   const key = `draft:${id}` as const;
   const promoted = state.composerDraftAliases[key];
   const composerDrafts =
-    !promoted && hasDraftContent(state.composerDrafts, id)
+    !promoted && hasDraftContent(state, id)
       ? writeComposerDraft(state.composerDrafts, key, () => ({ scope }))
       : pruneComposerDrafts(state.composerDrafts, (candidate) => candidate === key);
   return {
@@ -77,7 +77,7 @@ function leaveDraft(state: AppState, id: string, scope: string): AppState {
 
 function enterDraft(state: AppState, scope: string, initialPrompt?: string): AppState {
   const tileId = composeOrigin(state.tabStrip)?.tileId;
-  if (!tileId || hasDraftContent(state.composerDrafts, tileId)) return state;
+  if (!tileId || hasDraftContent(state, tileId)) return state;
   if (initialPrompt !== undefined) {
     return reduceComposerDraftWrite(state, {
       type: 'COMPOSER_EDIT',
@@ -92,8 +92,7 @@ function enterDraft(state: AppState, scope: string, initialPrompt?: string): App
   for (const [key, draft] of Object.entries(state.composerDrafts).reverse()) {
     if (!key.startsWith('draft:') || draft?.scope !== scope) continue;
     const id = key.slice('draft:'.length);
-    if (unavailable.has(id) || draftIsHeld(state, id) || !hasDraftContent(state.composerDrafts, id))
-      continue;
+    if (unavailable.has(id) || draftIsHeld(state, id) || !hasDraftContent(state, id)) continue;
     return { ...state, tabStrip: withFocusedTileId(state.tabStrip, id) };
   }
   return state;
@@ -147,7 +146,7 @@ export function restoreFirstPrompt(state: AppState, recovery: FirstPromptDraft):
   const occupied =
     state.composerDraftAliases[`draft:${tileId}`] !== undefined ||
     Object.values(state.pendingCompose).some((send) => send?.origin?.tileId === tileId) ||
-    hasDraftContent(state.composerDrafts, tileId) ||
+    hasDraftContent(state, tileId) ||
     state.composerSeeds.some((seed) => seed.draftTileId === tileId);
   const key = `draft:${occupied ? crypto.randomUUID() : tileId}` as const;
   const paths = [...draft.images, ...draft.pastedFiles].map((item) => item.path);

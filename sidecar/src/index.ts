@@ -425,6 +425,10 @@ async function startTidySession(prompt: string, model: TidyModel): Promise<void>
     type: 'session.create',
     clientRef: `${TIDY_CLIENT_REF_PREFIX}${Date.now().toString(36)}`,
     title: TIDY_SESSION_TITLE,
+    allowPrompt: ({ appSessionId }) =>
+      library.memory.sharesGlobal(
+        manager.memoryTargetKnown(appSessionId) ? manager.sessionSummary(appSessionId) : undefined,
+      ),
     goal: prompt,
     cwd: '',
     sessionPurpose: 'chat',

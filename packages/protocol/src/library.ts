@@ -126,7 +126,20 @@ export interface PersonalAccessEntry {
   accessedAt: number;
 }
 
+/** null allows all, an empty list allows none. A Project and its folder are distinct. */
+export interface MemorySharing {
+  projects: string[] | null;
+  models: string[] | null;
+}
+
+export type LibraryProfilePatch = Partial<
+  Omit<LibraryUserProfile, 'updatedAt' | 'memorySharing'>
+> & {
+  memorySharing?: Partial<MemorySharing>;
+};
+
 export interface LibraryUserProfile {
+  memorySharing?: MemorySharing;
   preferredName: string;
   howToAddress: string;
   timezone: string;
@@ -468,7 +481,7 @@ export type LibraryCommand =
   | {
       type: 'library.profile.update';
       requestId?: string;
-      patch: Partial<Omit<LibraryUserProfile, 'updatedAt'>>;
+      patch: LibraryProfilePatch;
     }
   | {
       type: 'library.import.scan';

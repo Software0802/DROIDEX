@@ -87,6 +87,7 @@ export interface SessionToolServersDependencies {
   serveBot: () => ServeBotSession | undefined;
   projectFolder: (id: string) => string | null;
   summary: (id: string) => SessionSummary | undefined;
+  memoryTargetKnown: (id: string) => boolean;
 }
 
 const ignoreError = (): undefined => undefined;
@@ -244,7 +245,7 @@ export class SessionToolServers {
     botServer: SdkMcpServer,
     role: BotToolRole,
     kind: ProviderKind,
-    ref: { id: string },
+    ref: ProjectSessionRef,
     home: BotSessionServe['home'],
   ): Promise<StartedLocalMcpResources> {
     const appSessionId = () => ref.id;
@@ -263,7 +264,7 @@ export class SessionToolServers {
   }
 
   /** The user's chats, secrets, Library and automations, for Bot to see and manage. */
-  private async homeAppServers(ref: { id: string }, home: NonNullable<BotSessionServe['home']>) {
+  private async homeAppServers(ref: ProjectSessionRef, home: NonNullable<BotSessionServe['home']>) {
     const [{ createAutomationMcpServer }, { createBotSessionsMcpServer }, library, projectsKnown] =
       await Promise.all([
         import('./automations/automationMcpServer.js'),
@@ -297,7 +298,7 @@ export class SessionToolServers {
     ];
   }
 
-  private async libraryMcpServer(ref: Pick<ProjectSessionRef, 'id' | 'clientRef'>) {
+  private async libraryMcpServer(ref: ProjectSessionRef) {
     if (!this.d.library) return undefined;
     const { createLibraryMcpServer } = await import('./library/libraryMcpServer.js');
     return createLibraryMcpServer(
@@ -312,6 +313,7 @@ export class SessionToolServers {
               provider: summary.provider,
               modelId: summary.modelId,
               everywhere: this.d.isBotSession(sessionId),
+              unknownTarget: !ref.isCurrent() || !this.d.memoryTargetKnown(sessionId),
             }
           : undefined;
       },

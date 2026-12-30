@@ -373,6 +373,17 @@ export class SessionManager {
     return live && !live.turn.closeMode && !this.shutdownPromise ? live.session : undefined;
   }
 
+  // A native child can share its parent's MCP transport without identifying itself.
+  memoryTargetKnown(id: string): boolean {
+    const live = this.registry.getLive(id);
+    return (
+      !!live &&
+      !live.restartBeforeNextTurn &&
+      !this.modelSettings.hasPending(id) &&
+      !this.childSessions.hasUnsettledChildren(id)
+    );
+  }
+
   private isChatWorking(id: string): boolean {
     const live = this.registry.getLive(id);
     return (
@@ -958,6 +969,16 @@ export class SessionManager {
       },
     });
     this.compaction = new SessionCompaction({
+      refreshMemoryHeader: (summary, previous) => {
+        const { appSessionId, provider } = summary;
+        const cwd = this.projectFolder(appSessionId) ?? undefined;
+        const target = this.memoryTargetKnown(appSessionId) ? { ...summary, cwd } : undefined;
+        if (!this.library || this.library.memory.sharesGlobal(target)) return previous;
+        return (
+          this.library.restoreLaunch({ appSessionId, provider, cwd, unknownTarget: true })
+            .systemPromptAppend ?? ''
+        );
+      },
       registry: this.registry,
       context: this.context,
       timeline: this.timeline,
@@ -1499,6 +1520,7 @@ export class SessionManager {
       isOwnedSession: (id) => this.isOwnedSession(id),
       isBotSession: (id) => this.isBotSession(id),
       serveBot: () => this.serveBot,
+      memoryTargetKnown: (id) => this.memoryTargetKnown(id),
       projectFolder: (id) => this.projectFolder(id),
       summary: (id) => this.sessionSummary(id),
     });

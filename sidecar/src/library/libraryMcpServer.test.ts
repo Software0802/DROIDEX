@@ -205,3 +205,68 @@ describe('Library MCP security boundaries', () => {
     }
   });
 });
+
+it('checks the current target on every global read, including id and replacement lookups', async () => {
+  const cwd = createTempDir('memory-sharing-');
+  const service = new LibraryService(cwd);
+  try {
+    const fact = { kind: 'fact', workspaceKey: cwd, sourceKind: 'agent' } as const;
+    const { entry } = service.memory.remember({
+      ...fact,
+      scope: 'preference',
+      text: 'Private marker',
+    });
+    service.memory.remember({ ...fact, scope: 'workspace', text: 'Local marker' });
+    service.memory.remember({
+      ...fact,
+      scope: 'workspace',
+      workspaceKey: undefined,
+      text: 'Unbound marker',
+    });
+    const target = { cwd, provider: 'codex', modelId: 'blue' } as const;
+    let current:
+      | { cwd?: string; provider?: 'codex' | 'claude'; modelId?: string; unknownTarget?: boolean }
+      | undefined = target;
+    const server = createLibraryMcpServer(
+      service,
+      () => 'chat',
+      () => current,
+    );
+    const search = async () =>
+      (await callMcpTool(server, 'memory_search', { query: 'marker' })).text;
+    assert.match(await search(), /Private marker/);
+    service.updateProfile({
+      memorySharing: { projects: [`folder:${cwd}`], models: ['codex:blue'] },
+    });
+    assert.match(await search(), /Private marker/);
+    for (current of [
+      undefined,
+      { cwd },
+      { ...target, unknownTarget: true },
+      { ...target, cwd: '/other' },
+      { ...target, provider: 'claude' },
+      { ...target, modelId: 'red' },
+    ] as const)
+      assert.doesNotMatch(await search(), /Private marker|Unbound marker/);
+    assert.match(await search(), /Local marker/);
+    const id = entry.id.slice(0, 8);
+    assert.equal((await callMcpTool(server, 'memory_get', { id })).isError, true);
+    assert.equal(
+      (
+        await callMcpTool(server, 'memory_remember', {
+          scope: 'workspace',
+          text: 'New marker',
+          quote: 'Example request',
+          replaces: id,
+        })
+      ).isError,
+      true,
+    );
+    assert.equal(service.memory.find(id)?.status, 'active');
+    assert.equal(service.memory.find(id)?.readCount, 2);
+    current = target;
+    assert.match((await callMcpTool(server, 'memory_get', { id })).text, /Private marker/);
+  } finally {
+    service.close();
+  }
+});

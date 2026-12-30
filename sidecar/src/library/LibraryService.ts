@@ -19,6 +19,7 @@ import {
   type LibraryHarnessKey,
   type LibrarySnapshot,
   type LibraryUserProfile,
+  type LibraryProfilePatch,
   type MemoryEntry,
   type MemoryHeaderPreview,
   type ProviderKind,
@@ -35,6 +36,7 @@ import {
   isTextReadableArtifact,
   LibraryObjectStore,
 } from './libraryObjects.js';
+import { readSharing, saveSharing, type MemoryTarget } from './memorySharing.js';
 import { buildMemoryHeader } from './memoryHeader.js';
 import { MemoryLearning } from './memoryLearning.js';
 import { MemoryTidy } from './memoryTidy.js';
@@ -576,10 +578,11 @@ export interface TurnAttachmentResolution {
   missing: Extract<LibraryAttachmentCheckResult, { ok: false }>[];
 }
 
-interface SessionLaunch {
+interface SessionLaunch extends MemoryTarget {
+  runtimeCwd?: string;
+  unknownTarget?: boolean;
   appSessionId?: string;
   provider: ProviderKind;
-  cwd?: string;
 }
 
 interface SearchArtifactsInput {
@@ -1158,37 +1161,41 @@ export class LibraryService {
   }
 
   /** What a new chat outside any Project launches with. Its id may not be known yet. */
-  prepareLaunch({ appSessionId, provider, cwd }: SessionLaunch) {
+  prepareLaunch(target: SessionLaunch) {
+    const { appSessionId } = target;
     const contextId = appSessionId ?? randomUUID();
     const ctx = this.prepareSessionContext({
       appSessionId: contextId,
-      workspaceKey: cwd?.trim() ? cwd.trim() : undefined,
+      workspaceKey: target.cwd?.trim() ? target.cwd.trim() : target.runtimeCwd,
     });
     return {
       bindSession: (id: string) => {
         this.bindSessionContext(contextId, id);
       },
-      ...this.launchOptions(provider, ctx),
+      ...this.launchOptions(target, ctx),
     };
   }
 
   /** The same for a chat that opens again, in the folder and scope it had. */
-  restoreLaunch({ appSessionId, provider, cwd }: SessionLaunch & { appSessionId: string }) {
+  restoreLaunch(target: SessionLaunch & { appSessionId: string }) {
+    const { appSessionId } = target;
     const ctx =
       this.getSessionContext(appSessionId) ??
       this.prepareSessionContext({
         appSessionId,
-        workspaceKey: cwd?.trim() ? cwd.trim() : undefined,
+        workspaceKey: target.cwd?.trim() ? target.cwd.trim() : target.runtimeCwd,
       });
-    return this.launchOptions(provider, ctx);
+    return this.launchOptions(target, ctx);
   }
 
   /** Library options for a provider launch; the memory header is built fresh each time. */
-  private launchOptions(provider: ProviderKind, ctx: SessionContextRecord) {
+  private launchOptions(target: SessionLaunch, ctx: SessionContextRecord) {
+    const { provider } = target;
     // "No slot, no header": a harness without a native system prompt slot must never receive memory headers in user messages.
     const systemPromptAppend = takesHeader(provider)
       ? this.previewHeader({
           provider,
+          shareGlobal: this.memory.sharesGlobal(target.unknownTarget ? undefined : target),
           projectId: ctx.projectId,
           workspaceKey: ctx.workspaceKey,
         }).text
@@ -1212,8 +1219,10 @@ export class LibraryService {
     const row = this.store.stmt('SELECT * FROM user_profile WHERE id = 1').get() as
       | UserProfileRow
       | undefined;
+    const memorySharing = readSharing(this.store);
     if (!row) {
       this.cachedProfile = {
+        memorySharing,
         preferredName: '',
         howToAddress: '',
         timezone: '',
@@ -1229,6 +1238,7 @@ export class LibraryService {
       {},
     );
     this.cachedProfile = {
+      memorySharing,
       preferredName: row.preferred_name,
       howToAddress: row.how_to_address,
       timezone: row.timezone,
@@ -1241,9 +1251,10 @@ export class LibraryService {
     return this.cachedProfile;
   }
 
-  updateProfile(patch: Partial<Omit<LibraryUserProfile, 'updatedAt'>>): LibraryUserProfile {
+  updateProfile(patch: LibraryProfilePatch): LibraryUserProfile {
     const current = this.getProfile();
     const next: LibraryUserProfile = {
+      memorySharing: current.memorySharing,
       preferredName:
         patch.preferredName !== undefined
           ? patch.preferredName.trim().slice(0, 80)
@@ -1270,9 +1281,12 @@ export class LibraryService {
           : {}),
       updatedAt: Date.now(),
     };
-    this.store
-      .stmt(
-        `INSERT INTO user_profile
+    this.store.transaction(() => {
+      if (patch.memorySharing !== undefined)
+        next.memorySharing = saveSharing(this.store, patch.memorySharing);
+      this.store
+        .stmt(
+          `INSERT INTO user_profile
           (id, preferred_name, how_to_address, timezone, role_title, working_style, library_only_harnesses_json, import_completed_at, updated_at)
          VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
@@ -1284,19 +1298,21 @@ export class LibraryService {
           library_only_harnesses_json = excluded.library_only_harnesses_json,
           import_completed_at = excluded.import_completed_at,
           updated_at = excluded.updated_at`,
-      )
-      .run(
-        next.preferredName,
-        next.howToAddress,
-        next.timezone,
-        next.roleTitle,
-        next.workingStyle,
-        JSON.stringify(next.libraryOnlyHarnesses),
-        next.importCompletedAt ?? null,
-        next.updatedAt,
-      );
+        )
+        .run(
+          next.preferredName,
+          next.howToAddress,
+          next.timezone,
+          next.roleTitle,
+          next.workingStyle,
+          JSON.stringify(next.libraryOnlyHarnesses),
+          next.importCompletedAt ?? null,
+          next.updatedAt,
+        );
+    });
+    if (patch.memorySharing) this.learning.interrupt();
     this.cachedProfile = next;
-    this.notifyChanged();
+    this.notifyChanged(patch.memorySharing ? { skipAutoTidy: true } : undefined);
     return next;
   }
 
@@ -2968,12 +2984,14 @@ export class LibraryService {
   // ── Memory header & import ──
 
   previewHeader(opts?: {
+    shareGlobal?: boolean;
     provider?: ProviderKind;
     projectId?: string;
     workspaceKey?: string;
   }): MemoryHeaderPreview {
     return buildMemoryHeader({
       profile: this.getProfile(),
+      shareGlobal: opts?.shareGlobal,
       memories: this.memory.list('active'),
       provider: opts?.provider,
       projectId: opts?.projectId,

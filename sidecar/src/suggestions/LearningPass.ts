@@ -114,7 +114,9 @@ export class LearningPass {
         unreadable.push(appSessionId);
         continue;
       }
-      const key = workspaceKeyOf(chat.workspaceKind === 'none' ? null : chat.cwd);
+      const cwd = chat.workspaceKind === 'none' ? undefined : chat.cwd;
+      if (!learning.mayLearnIn(cwd)) continue;
+      const key = workspaceKeyOf(cwd);
       workspaces.set(key, [...(workspaces.get(key) ?? []), chat]);
     }
     if (unreadable.length > 0) learning.caughtUp(unreadable);

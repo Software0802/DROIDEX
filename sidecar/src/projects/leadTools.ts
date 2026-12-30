@@ -88,8 +88,9 @@ interface HarnessLimit {
 /** Bound to the launching Project and lead generation, never to a model-supplied session. */
 export interface LeadToolPort {
   prWatch?: PrWatchPort;
+  memoryTarget?: () => { provider: ProviderKind; modelId?: string } | undefined;
   library?: Pick<LibraryService, 'searchArtifacts'> & {
-    memory: Pick<LibraryService['memory'], 'search'>;
+    memory: Pick<LibraryService['memory'], 'search' | 'sharesGlobal'>;
   };
   isCurrent(): boolean;
   userMessages(): readonly { id: string; text: string }[];
@@ -641,6 +642,7 @@ export function leadTools(
                   source: [provider && names[provider], threadTitle].filter(Boolean).join(' · '),
                   snippet: previewText.slice(0, 300),
                 }));
+        const target = port.memoryTarget?.();
         const memory =
           scope === 'artifacts'
             ? []
@@ -649,6 +651,9 @@ export function leadTools(
                   {
                     ...search,
                     personal: false,
+                    shareGlobal: library.memory.sharesGlobal(
+                      target && { ...target, projectId: record.id },
+                    ),
                     workspaceKey: record.cwd,
                     appSessionId: record.lead.appSessionId,
                     sessionTitle: record.name,

@@ -75,11 +75,19 @@ export class MemoryTidy {
   /** True when the user turned scheduling on and enough new entries have piled up. */
   due(): boolean {
     const stored = this.read();
-    return stored.enabled && this.pendingCount(stored.tidiedThroughRow) >= SCHEDULED_TIDY_THRESHOLD;
+    return (
+      stored.enabled &&
+      this.memory.sharesGlobal(stored) &&
+      this.pendingCount(stored.tidiedThroughRow) >= SCHEDULED_TIDY_THRESHOLD
+    );
   }
 
   /** Starts a tidy-up chat on the configured model and returns how many entries it was given. */
   async run(startSession: (prompt: string, model: TidyModel) => Promise<void>): Promise<number> {
+    if (!this.memory.sharesGlobal(this.model))
+      throw new Error(
+        'Global memory sharing does not allow this tidy-up. Tidying runs outside any project.',
+      );
     const entries = this.candidates();
     if (entries.length < 2) {
       throw new Error('There is nothing to tidy yet: agents have written fewer than two memories.');

@@ -106,6 +106,8 @@ const MAX_RECENT_STEER_OUTCOMES = 64;
 const SEND_NOW_INTERRUPT_WAIT_MS = 5_000;
 
 export type SessionCreateCommand = Extract<ClientCommand, { type: 'session.create' }> & {
+  /** Background material may no longer be shareable when the first turn starts. */
+  allowPrompt?: (summary: SessionSummary) => boolean;
   /** Set when the user typed the first prompt. */
   onUserDelivery?: SessionPrompt['onUserDelivery'];
   /** The Library files the first prompt carries, already resolved to exact versions. */
@@ -281,7 +283,10 @@ export interface LiveSession {
   // Running MCP handles reused when compaction swaps the provider session.
   mcpConfigs: McpServerConfig[];
   /** What its harness was told when it opened, which a compaction's replacement needs again. */
-  readonly told?: Pick<ProviderOpenInput, 'appDesignSystem' | 'systemPromptAppend'>;
+  readonly told?: Pick<
+    ProviderOpenInput,
+    'appDesignSystem' | 'systemPromptAppend' | 'memoryHeader'
+  >;
   todoDisabled?: boolean;
   compacting?: boolean; // Manual-compaction overlap guard; auto-compaction is separate.
   unsubscribe?: () => void; // Primary provider notification subscription, replaced on swap.
@@ -316,7 +321,9 @@ export interface SessionLifecycleDependencies {
   prepareSessionLaunch?: (input: {
     appSessionId?: string;
     provider: ProviderKind;
+    modelId?: string;
     cwd?: string;
+    runtimeCwd?: string;
   }) => {
     bindSession?: (appSessionId: string) => void;
     systemPromptAppend?: string;
@@ -326,7 +333,10 @@ export interface SessionLifecycleDependencies {
   restoreSessionLaunch?: (input: {
     appSessionId: string;
     provider: ProviderKind;
+    modelId?: string;
+    unknownTarget?: boolean;
     cwd?: string;
+    runtimeCwd?: string;
   }) => {
     systemPromptAppend?: string;
     extraEnv?: Record<string, string>;
@@ -822,7 +832,9 @@ export class SessionLifecycle {
               d.prepareSessionLaunch?.({
                 appSessionId: requestedAppSessionId,
                 provider: launch.kind,
-                cwd: appCwd || runtimeCwd,
+                modelId: launch.primary.modelId,
+                cwd: appCwd,
+                runtimeCwd,
               }),
             );
       const openInput = this.buildProviderCreateOptions({
@@ -937,6 +949,7 @@ export class SessionLifecycle {
       // A chat can open with nothing to say: voice mode creates the session so
       // the conversation has a thread to attach to, and the first request
       // arrives spoken. Driving an empty prompt would run a turn about nothing.
+      const { allowPrompt } = command;
       const prompt = branch
         ? sessionPrompt(branch.prompt)
         : {
@@ -948,6 +961,7 @@ export class SessionLifecycle {
               command.attachments,
             ),
             onUserDelivery: command.onUserDelivery,
+            ...(allowPrompt && { isCurrent: () => allowPrompt(liveSession.summary) }),
           };
       if (startedBy) {
         // The starter's access is read again when the provider takes the prompt.
@@ -1368,7 +1382,13 @@ export class SessionLifecycle {
               d.restoreSessionLaunch?.({
                 appSessionId,
                 provider: kind,
-                cwd: historical?.cwd && historical.cwd.length > 0 ? historical.cwd : runtimeCwd,
+                modelId: historical?.modelId,
+                unknownTarget:
+                  !historical ||
+                  d.hasActiveSettingsChanges(appSessionId) ||
+                  d.registry.resolveSummary(appSessionId)?.modelId !== historical.modelId,
+                cwd: historical?.workspaceKind === 'none' ? undefined : historical?.cwd,
+                runtimeCwd,
               }),
             );
       const openInput = this.buildProviderResumeOptions({
@@ -3432,7 +3452,7 @@ function createLiveSession(
   session: ProviderSession,
   droid: FactorySession | undefined,
   mcp: StartedLocalMcpResources,
-  { appDesignSystem, systemPromptAppend }: NonNullable<LiveSession['told']>,
+  { appDesignSystem, systemPromptAppend, memoryHeader }: NonNullable<LiveSession['told']>,
   workerPorts?: WorkerPortUse,
 ): LiveSession {
   if (mcp.connectors?.missing.length) summary.failedMcpServers = [...mcp.connectors.missing];
@@ -3446,7 +3466,7 @@ function createLiveSession(
     turn: new PrimaryTurnState(),
     mcpServers: mcp.servers,
     mcpConfigs: mcp.configs,
-    told: { appDesignSystem, systemPromptAppend },
+    told: { appDesignSystem, systemPromptAppend, memoryHeader },
     ...(mcp.mcpChange === undefined ? {} : { mcpChange: mcp.mcpChange }),
     ...(mcp.connectors ? { connectors: mcp.connectors } : {}),
     autoCompacting: false,

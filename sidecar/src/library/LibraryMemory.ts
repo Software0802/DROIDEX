@@ -20,6 +20,7 @@ import {
   searchWords,
   type LibraryDatabase,
 } from './libraryDatabase.js';
+import { readSharing, sharesGlobal, type MemoryTarget } from './memorySharing.js';
 import { MemoryRefusals } from './memoryRefusals.js';
 
 const MAX_MEMORY_TEXT_CHARS = 300;
@@ -66,6 +67,7 @@ interface RememberResult {
 }
 
 interface SearchMemoriesInput {
+  shareGlobal?: boolean;
   query?: string;
   scope?: MemoryScope;
   topic?: string;
@@ -224,6 +226,10 @@ export class LibraryMemory {
     private readonly onRead?: () => void,
   ) {
     this.refusals = new MemoryRefusals(store);
+  }
+
+  sharesGlobal(target: MemoryTarget | undefined): boolean {
+    return sharesGlobal(readSharing(this.store), target);
   }
 
   remember(input: RememberInput): RememberResult {
@@ -560,6 +566,11 @@ export class LibraryMemory {
     // An entry with no workspace or project recorded applies everywhere.
     const clauses = ["m.status = 'active'"];
     const params: (string | number)[] = [];
+    if (input.shareGlobal === false) {
+      clauses.push(
+        "((m.scope = 'workspace' AND m.workspace_key IS NOT NULL) OR (m.scope = 'team' AND m.project_id IS NOT NULL))",
+      );
+    }
     if (!input.everywhere) {
       clauses.push(
         "(m.scope != 'workspace' OR m.workspace_key IS NULL OR m.workspace_key = ?)",

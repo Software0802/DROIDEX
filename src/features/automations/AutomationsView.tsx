@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Automation as AutomationMark, Chat, Plus, Search } from '@droidex/icons';
 import { Spinner } from '../../components/ui/Spinner';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceScope } from '../../lib/workspaces';
 import { useDocumentVisible } from '../../hooks/useDocumentVisible';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
@@ -9,6 +9,7 @@ import { toast } from '../../lib/toast';
 import { promptAsDraft } from '../composer-drafts/composerDrafts';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Dialog, DialogActions, DialogTitle } from '../../components/ui/Dialog';
 import { Input } from '../../components/ui/Field';
 import { Page, PageHeader } from '../../components/ui/Page';
 import type {
@@ -20,7 +21,11 @@ import type {
 } from '@droidex/protocol';
 import { AutomationEditor } from './AutomationEditor';
 import { AutomationList } from './AutomationList';
-import type { AutomationEditorRequest } from '../../hooks/useStore';
+import {
+  useStoreDispatch,
+  useStoreSelector,
+  type AutomationEditorRequest,
+} from '../../hooks/useStore';
 import { AUTOMATION_SUGGESTIONS, type AutomationSuggestion } from './suggestions';
 import {
   createAutomation,
@@ -82,7 +87,16 @@ export function AutomationsView({
   const snapshot = useAutomationSnapshot();
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
-  const [editor, setEditor] = useState<AutomationEditorState | null>(null);
+  const dispatch = useStoreDispatch();
+  const editor = useStoreSelector((state) => state.automationEditor);
+  const updateEditor = useCallback(
+    (update: (current: AutomationEditorState | null) => AutomationEditorState | null) => {
+      dispatch({ type: 'UPDATE_AUTOMATION_EDITOR', update });
+    },
+    [dispatch],
+  );
+  // What the panel shows once the user agrees to drop what they wrote; null closes it.
+  const [replacing, setReplacing] = useState<{ next: AutomationEditorState | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [followManualRunId, setFollowManualRunId] = useState<string | null>(null);
@@ -137,6 +151,18 @@ export function AutomationsView({
   );
   const latestRuns = useMemo(() => latestRunsByAutomation(snapshot.runs), [snapshot.runs]);
 
+  const replaceEditor = useCallback(
+    (next: AutomationEditorState | null) => {
+      const isSame =
+        next?.mode === 'edit' &&
+        editor?.mode === 'edit' &&
+        next.automation.id === editor.automation.id;
+      if (!editor?.changed) updateEditor(() => next);
+      else if (!isSame) setReplacing({ next });
+    },
+    [editor, updateEditor],
+  );
+
   // A proposal card can send the user here to edit one automation; the snapshot
   // may still be in flight when this mounts, so the request stays pending until
   // its automation appears (route changes clear it).
@@ -146,9 +172,9 @@ export function AutomationsView({
       (candidate) => candidate.id === editorRequest.automationId,
     );
     if (!automation) return;
-    setEditor(editAutomationState(automation, modelDefaults));
+    replaceEditor(editAutomationState(automation, modelDefaults));
     onEditorRequestHandled(editorRequest.requestId);
-  }, [editorRequest, modelDefaults, onEditorRequestHandled, snapshot.automations]);
+  }, [editorRequest, modelDefaults, onEditorRequestHandled, replaceEditor, snapshot.automations]);
 
   useEffect(() => {
     if (!followManualRunId) return;
@@ -181,7 +207,7 @@ export function AutomationsView({
   const loadingSnapshot = isSnapshotLoading(snapshot);
 
   const createDraft = (patch?: Partial<AutomationDraft>) => {
-    setEditor({
+    replaceEditor({
       mode: 'create',
       draft: {
         ...defaultAutomationDraft(
@@ -196,7 +222,7 @@ export function AutomationsView({
   };
 
   const editAutomation = (automation: Automation) => {
-    setEditor(editAutomationState(automation, modelDefaults));
+    replaceEditor(editAutomationState(automation, modelDefaults));
   };
 
   const saveEditor = async () => {
@@ -217,7 +243,7 @@ export function AutomationsView({
       else {
         await updateAutomation(editor.automation.id, draft);
       }
-      setEditor((current) => (current === editor ? null : current));
+      updateEditor((current) => (current === editor ? null : current));
       toast.success(editor.mode === 'create' ? 'Automation created.' : 'Automation updated.');
     } catch (error) {
       showError(error);
@@ -234,7 +260,8 @@ export function AutomationsView({
     try {
       await deleteAutomation(automation.id);
       setPendingDeleteId(null);
-      if (editor?.mode === 'edit' && editor.automation.id === automation.id) setEditor(null);
+      if (editor?.mode === 'edit' && editor.automation.id === automation.id)
+        updateEditor(() => null);
       toast.success('Automation deleted.');
     } catch (error) {
       showError(error);
@@ -456,11 +483,13 @@ export function AutomationsView({
                   : undefined
               }
               onChange={(patch) => {
-                setEditor((current) => (current ? { ...current, ...patch } : current));
+                updateEditor((current) =>
+                  current ? { ...current, ...patch, changed: true } : current,
+                );
               }}
               onSave={() => void saveEditor()}
               onClose={() => {
-                setEditor(null);
+                replaceEditor(null);
               }}
             />
             {saving && (
@@ -471,7 +500,56 @@ export function AutomationsView({
           </motion.div>
         )}
       </AnimatePresence>
+      {replacing && editor && (
+        <DiscardAutomationDialog
+          title={
+            editor.mode === 'create'
+              ? 'Discard this new automation?'
+              : `Discard your changes to “${editor.automation.title}”?`
+          }
+          onCancel={() => {
+            setReplacing(null);
+          }}
+          onConfirm={() => {
+            updateEditor(() => replacing.next);
+            setReplacing(null);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function DiscardAutomationDialog({
+  title,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      role="alertdialog"
+      onClose={onCancel}
+      initialFocusRef={cancelRef}
+      aria-describedby="discard-automation-description"
+    >
+      <DialogTitle>{title}</DialogTitle>
+      <p id="discard-automation-description" className="mt-3 text-pretty text-body text-secondary">
+        What you wrote is not saved and cannot be brought back.
+      </p>
+      <DialogActions>
+        <Button ref={cancelRef} variant="ghost" onClick={onCancel}>
+          Keep editing
+        </Button>
+        <Button variant="danger" onClick={onConfirm}>
+          Discard
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 

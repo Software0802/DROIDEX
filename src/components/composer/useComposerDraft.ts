@@ -190,7 +190,7 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
     entry.revision += 1;
     const seq = reserveSequence(targetKey, sequence);
     const stamp = entry.additions.stamp();
-    void import('./composerDraftPaste')
+    const loading = import('./composerDraftPaste')
       .then((module) => {
         module.stageDraftBlob({
           kind,
@@ -206,6 +206,7 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
         });
       })
       .catch(() => toast.error('Could not attach that ' + kind));
+    entry.additions.track(loading);
   };
 
   const removeOwned = (imageKind: boolean, id: string) => {

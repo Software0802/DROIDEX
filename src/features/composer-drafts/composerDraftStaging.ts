@@ -1,5 +1,11 @@
 import { createCropMutations, createPendingAdditions } from '../../hooks/attachmentStaging';
-import type { ComposerDraftImage, ComposerDraftPastedFile } from './composerDrafts';
+import { stagedLibraryArtifacts } from '../library/stagedLibraryArtifacts';
+import {
+  composerDraftIsEmpty,
+  type ComposerDrafts,
+  type ComposerDraftImage,
+  type ComposerDraftPastedFile,
+} from './composerDrafts';
 
 export interface ComposerDraftStagingEntry {
   additions: ReturnType<typeof createPendingAdditions>;
@@ -13,6 +19,13 @@ export interface ComposerDraftStagingEntry {
 // In-flight encodes and crops are promises, so they cannot live in the serializable
 // draft record. This keyed owner is what lets them settle into the chat they began in.
 const entries = new Map<string, ComposerDraftStagingEntry>();
+
+export function hasDraftContent(drafts: ComposerDrafts, tileId: string): boolean {
+  const key = `draft:${tileId}`;
+  const draft = drafts[key];
+  if (draft && !composerDraftIsEmpty(draft)) return true;
+  return entries.get(key)?.additions.pending() === true || stagedLibraryArtifacts(key).length > 0;
+}
 
 export function composerDraftStagingEntry(
   key: string,

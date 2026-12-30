@@ -1,6 +1,6 @@
 import type { AppState } from '../../hooks/useStore';
 import { saveImageUnlessStale } from '../../hooks/attachmentStaging';
-import { draftTileIds } from '../../features/tabs/tabNavigation';
+import { draftTiles } from '../../features/tabs/tabNavigation';
 import type {
   ComposerDraft,
   ComposerDraftImage,
@@ -49,7 +49,11 @@ function composerDraftKeyActive(state: AppState, key: ComposerDraftKey): boolean
     return state.chatMetadata[sessionId].deletedAt === undefined;
   }
   const tileId = composerDraftKeyTileId(key);
-  return tileId !== null && draftTileIds(state).includes(tileId);
+  return (
+    tileId !== null &&
+    (state.composerDrafts[key]?.scope !== undefined ||
+      draftTiles(state).some(({ id }) => id === tileId))
+  );
 }
 
 function insertOrdered<T extends { sequence: number }>(items: readonly T[], item: T): T[] {

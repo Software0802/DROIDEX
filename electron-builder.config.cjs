@@ -1,6 +1,6 @@
 // electron-builder config for DROIDEX.
 //
-// Produces website DMGs plus the ZIP/update metadata consumed by electron-updater.
+// Produces website DMGs plus the ZIP/update metadata consumed by Sparkle.
 // Free releases use a stable self-signed identity when configured. Developer ID
 // releases fail closed unless signing and notarization credentials are present.
 
@@ -11,10 +11,9 @@ const { URL } = require('node:url');
 
 const isReleaseBuild = process.env.DROIDEX_RELEASE_BUILD === '1';
 const isUnsignedReleaseBuild = process.env.DROIDEX_UNSIGNED_RELEASE_BUILD === '1';
-const sparklePublicKey = 'czgsBI/YO7amJbwhZidZSO0j7LU5A4NsU0No9fDemWU=';
-const sparkleFeedUrl =
-  process.env.SPARKLE_FEED_URL ||
-  'https://github.com/droidex-anas/DROIDEX/releases/latest/download/appcast.xml';
+const { bundleId, validChannel } = require('./electron/updateChannel.cjs');
+const sparkleFeedUrl = isReleaseBuild ? process.env.SPARKLE_FEED_URL : '';
+const sparklePublicKey = isReleaseBuild ? process.env.SPARKLE_PUBLIC_KEY : '';
 const sentryDsn = process.env.SENTRY_DSN_FILE
   ? fs.readFileSync(process.env.SENTRY_DSN_FILE, 'utf8').trim()
   : process.env.SENTRY_DSN || '';
@@ -46,15 +45,15 @@ const canNotarize = Boolean(
   ((process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID) ||
     hasApiKeyCredentials),
 );
-if (isReleaseBuild && !canNotarize) {
+if (isReleaseBuild && (!canNotarize || identity === '-')) {
   throw new Error(
     'DROIDEX release builds require Developer ID signing and Apple notarization credentials (APPLE_API_KEY must be an absolute .p8 path).',
   );
 }
-if ((isReleaseBuild || isUnsignedReleaseBuild) && !sentryDsn) {
+if (isUnsignedReleaseBuild && !sentryDsn) {
   throw new Error('DROIDEX release builds require SENTRY_DSN for crash and bug reporting.');
 }
-if (isReleaseBuild || isUnsignedReleaseBuild) {
+if ((isReleaseBuild && sentryDsn) || isUnsignedReleaseBuild) {
   let isCanonicalSentryProject = false;
   try {
     const parsedSentryDsn = new URL(sentryDsn);
@@ -77,16 +76,25 @@ if (isReleaseChannel && !(posthog.projectKey.startsWith('phc_') && posthog.host)
   );
 }
 
+if (
+  isReleaseBuild &&
+  !['arm64', 'x64'].some((arch) => validChannel(sparkleFeedUrl, sparklePublicKey, arch))
+) {
+  throw new Error('Release builds require the fork SPARKLE_FEED_URL and SPARKLE_PUBLIC_KEY.');
+}
+
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
-  appId: 'app.droidex',
+  appId: bundleId,
+  buildVersion: require('./package.json').version,
   productName: 'DROIDEX',
   forceCodeSigning: isReleaseBuild || Boolean(selfSignedIdentity),
   extraMetadata: {
     sentryDsn,
     posthog,
     sparkleFeedUrl,
-    updateInstallMode: isReleaseBuild ? 'automatic' : 'sparkle',
+    sparklePublicKey,
+    updateInstallMode: 'sparkle',
     // Only these may remove the macOS permission entries of older releases (see
     // electron/macPermissions.cjs).
     isSignedRelease: (isReleaseBuild || isUnsignedReleaseBuild) && identity !== '-',
@@ -176,7 +184,7 @@ module.exports = {
         'DROIDEX uses the microphone only while you hold a voice conversation with an agent.',
       SUFeedURL: sparkleFeedUrl,
       SUPublicEDKey: sparklePublicKey,
-      SUEnableAutomaticChecks: true,
+      SUEnableAutomaticChecks: false,
       SUAllowsAutomaticUpdates: false,
       SUAutomaticallyUpdate: false,
       SUEnableSystemProfiling: false,
@@ -219,7 +227,7 @@ module.exports = {
   },
   publish: {
     provider: 'github',
-    owner: 'droidex-anas',
+    owner: 'Software0802',
     repo: 'DROIDEX',
     releaseType: 'release',
   },

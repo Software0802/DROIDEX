@@ -89,7 +89,12 @@ const USER_ONLY = new Set([
 
 export function isUserOnlyApp(bundleId: string): boolean {
   const id = bundleId.toLowerCase();
-  return id === 'app.droidex' || id.startsWith('app.droidex.') || USER_ONLY.has(id);
+  return (
+    USER_ONLY.has(id) ||
+    ['app.droidex', 'com.github.software0802.droidex'].some(
+      (app) => id === app || id.startsWith(`${app}.`),
+    )
+  );
 }
 
 /** Whether an app is a part of macOS that asks unless a card or Settings says otherwise. */

@@ -250,8 +250,7 @@ sidecarSupervisor.subscribe((status) => {
 const appUpdater = createAppUpdater({
   isPrivacyModeEnabled: () => privacyMode.isEnabled(),
   app,
-  loadAutoUpdater: () => require('electron-updater').autoUpdater,
-  installMode: buildMetadata.updateInstallMode,
+  sparklePublicKey: buildMetadata.sparklePublicKey,
   sparkleFeedUrl: buildMetadata.sparkleFeedUrl,
   sparkleUpdater: () => require('@droidex/sparkle-updater'),
   onState: (state) => {
@@ -668,7 +667,7 @@ async function askAboutUpdate({ message, detail, action }) {
     type: 'info',
     message,
     detail,
-    buttons: action ? [action, 'Not Now'] : ['OK'],
+    buttons: action ? [action, 'Later'] : ['OK'],
     defaultId: 0,
     cancelId: action ? 1 : 0,
   };

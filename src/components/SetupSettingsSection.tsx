@@ -7,6 +7,7 @@ import {
   appUpdateLabel,
   checkForAppUpdate,
   useAppUpdate,
+  type AppUpdate,
   type AppUpdateCheckResult,
 } from '../lib/appUpdate';
 import { AppUpdateButton } from './AppUpdateButton';
@@ -23,7 +24,10 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
   const { env, onboarding, installing } = onboard;
   const [appVersion, setAppVersion] = useState('');
   const update = useAppUpdate();
-  const [checkResult, setCheckResult] = useState<AppUpdateCheckResult | null>(null);
+  const [lastCheck, setLastCheck] = useState<{
+    result: AppUpdateCheckResult | null;
+    update: AppUpdate | null;
+  }>({ result: null, update: null });
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
@@ -37,19 +41,29 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
 
   const runCheck = async () => {
     setChecking(true);
-    setCheckResult(await checkForAppUpdate(!privacyMode && appAuto));
-    setChecking(false);
+    try {
+      setLastCheck({ result: await checkForAppUpdate(false), update });
+    } catch {
+      setLastCheck({ result: 'failed', update });
+    } finally {
+      setChecking(false);
+    }
   };
 
-  const hasUpdate = update !== null && update.status !== 'idle';
+  const disabled = update?.status === 'disabled';
+  const hasUpdate = update !== null && !disabled && update.status !== 'idle';
+  const checkFailed = lastCheck.result === 'failed' && lastCheck.update === update;
+  const checkLabel = !hasUpdate && checkFailed ? 'Try again' : 'Check for updates';
   let updateStatus = `Installed v${appVersion}`;
-  if (hasUpdate) {
+  if (checkFailed) updateStatus = "Couldn't check for updates";
+  else if (hasUpdate) {
     updateStatus = appUpdateLabel(update);
     if (update.status === 'available') updateStatus = `${update.version} is available`;
     else if (update.status === 'downloading') updateStatus += `, ${String(update.percent)}%`;
     else if (update.status === 'failed') updateStatus += `. ${update.error}`;
-  } else if (checkResult === 'failed') updateStatus = "Couldn't check for updates";
-  else if (checkResult === 'current') updateStatus = `v${appVersion} is up to date`;
+  } else if (disabled) updateStatus += '. Updates are not configured for this build.';
+  else if (lastCheck.result === 'unpublished') updateStatus += '. No update feed is published yet.';
+  else if (lastCheck.result === 'current') updateStatus = `v${appVersion} is up to date`;
 
   return (
     <div>
@@ -127,30 +141,31 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
       <Card className="mb-8">
         <SettingRow
           label={hasUpdate ? 'New version' : 'Current version'}
-          description={updateStatus}
+          description={<span role="status">{updateStatus}</span>}
         >
           {hasUpdate && <AppUpdateButton update={update} />}
           {/* A phone shows the laptop's version, and only the laptop can update it. */}
-          {!hasUpdate && !isRemoteClient() && (
+          {(!hasUpdate || update.status === 'failed') && !isRemoteClient() && (
             <Button
               size="sm"
               onClick={() => {
                 void runCheck();
               }}
-              disabled={checking}
+              disabled={checking || disabled}
             >
-              {checking ? 'Checking…' : 'Check for updates'}
+              {checking ? 'Checking…' : checkLabel}
             </Button>
           )}
         </SettingRow>
         <SettingRow
           switchControl
           label="Keep DROIDEX up to date"
-          description="Off by default in this local version. An official release replaces it when you restart or quit."
+          description="Check for Software0802/DROIDEX updates automatically. You choose when to download."
         >
           <Switch
             label="Keep DROIDEX up to date"
             checked={appAuto}
+            disabled={disabled}
             onChange={(v) => void onboard.patch({ localAppAutoUpdate: v })}
           />
         </SettingRow>

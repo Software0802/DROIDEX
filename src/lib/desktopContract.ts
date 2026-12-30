@@ -605,8 +605,8 @@ export interface DroidexApi {
   appVersion: () => Promise<string>;
   getAppUpdate: () => Promise<AppUpdate>;
   onAppUpdate: (handler: (update: AppUpdate) => void) => () => void;
-  checkAppUpdate: (shouldDownload: boolean) => Promise<AppUpdateCheckResult>;
-  downloadAppUpdate: () => Promise<void>;
+  checkAppUpdate: (automatic: boolean) => Promise<AppUpdateCheckResult>;
+  downloadAppUpdate: (version: string) => Promise<void>;
   restartToUpdate: () => Promise<void>;
   previewFeedbackAttachments: (
     data: Omit<FeedbackAttachmentData, 'screenshot'>,

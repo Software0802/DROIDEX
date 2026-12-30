@@ -13,7 +13,7 @@ const { promisify } = require('node:util');
 const { writeJsonFile } = require('./preferenceFile.cjs');
 
 const execFileAsync = promisify(execFile);
-const BUNDLE_ID = 'app.droidex';
+const { bundleId: BUNDLE_ID } = require('./updateChannel.cjs');
 // Every Mac has this file and only Full Disk Access opens it. Never read.
 const PROTECTED_FILE = '/Library/Application Support/com.apple.TCC/TCC.db';
 const SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?';

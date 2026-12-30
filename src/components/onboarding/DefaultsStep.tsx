@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from '@droidex/icons';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../../features/providers/providerIdentity';
+import { useAppUpdate } from '../../lib/appUpdate';
 import { isRemoteClient } from '../../lib/desktop';
 import { usePrivacyMode } from '../../lib/privacyMode';
 import { EDITOR_OPTIONS, type EditorId } from '../../lib/editorOpen';
@@ -129,6 +130,7 @@ export function DefaultsStep({
   onChange: (patch: Partial<Defaults>) => void;
 }) {
   const privacyMode = usePrivacyMode();
+  const disabled = useAppUpdate()?.status === 'disabled';
   const updatesLabel = harnessUpdatesLabel(chosen);
   return (
     <div className="flex flex-col">
@@ -211,11 +213,16 @@ export function DefaultsStep({
         <SettingRow
           switchControl
           label="Keep DROIDEX up to date"
-          description="Off by default in this local version. An official release replaces it when you restart or quit."
+          description={
+            disabled
+              ? 'Updates are not configured for this build.'
+              : 'Check for Software0802/DROIDEX updates automatically. You choose when to download.'
+          }
         >
           <Switch
             label="Keep DROIDEX up to date"
             checked={values.localAppAutoUpdate}
+            disabled={disabled}
             onChange={(localAppAutoUpdate) => {
               onChange({ localAppAutoUpdate });
             }}

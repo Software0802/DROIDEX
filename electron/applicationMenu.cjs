@@ -1,5 +1,6 @@
-const HELP_URL = 'https://github.com/droidex-anas/DROIDEX#readme';
-const LATEST_RELEASE_URL = 'https://github.com/droidex-anas/DROIDEX/releases/latest';
+const { releases } = require('./updateChannel.cjs');
+const HELP_URL = 'https://github.com/Software0802/DROIDEX#readme';
+const LATEST_RELEASE_URL = `${releases}/latest`;
 const PRIVACY_SECURITY_PANE = '/System/Library/PreferencePanes/Security.prefPane';
 
 function createApplicationMenuTemplate(options) {

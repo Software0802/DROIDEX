@@ -89,6 +89,8 @@ export type ClientCommand =
       typed?: true;
       // Exact versioned Library files attached to this first turn only.
       libraryAttachments?: LibraryAttachmentRef[];
+      // The @file paragraph in the composed prompt, before paths were joined.
+      attachmentPaths?: string[];
       sessionPurpose: SessionPurpose;
       // Omitted means the default provider.
       provider?: ProviderKind;
@@ -124,6 +126,8 @@ export type ClientCommand =
       canvasContext?: CanvasTurnContext;
       // Exact versioned Library files attached to this turn only.
       libraryAttachments?: LibraryAttachmentRef[];
+      // The @file paragraph in the composed prompt, before paths were joined.
+      attachmentPaths?: string[];
       // The user took the simulator's picture out of this prompt. Otherwise one
       // goes along while the chat's simulator is showing.
       withoutSimulator?: true;
@@ -357,6 +361,8 @@ export type ClientCommand =
       // What the prompt pinned, as `session.send` carries it.
       canvasContext?: CanvasTurnContext;
       libraryAttachments?: LibraryAttachmentRef[];
+      // The @file paragraph in the composed prompt, before paths were joined.
+      attachmentPaths?: string[];
       withoutSimulator?: true;
     }
   | { type: 'chats.organize'; appSessionId: string; change: ChatOrganizationChange }

@@ -136,6 +136,7 @@ export const sendToSession = (
     steerId?: string;
     canvasContext?: CanvasTurnContext;
     libraryAttachments?: LibraryAttachmentRef[];
+    attachmentPaths?: string[];
     withoutSimulator?: true;
   } = {},
 ) => {
@@ -146,6 +147,7 @@ export const sendToSession = (
     steerId,
     canvasContext,
     libraryAttachments,
+    attachmentPaths,
     withoutSimulator,
   } = options;
   requireAgentWorkAvailable();
@@ -159,6 +161,7 @@ export const sendToSession = (
     ...(steerId ? { steerId } : {}),
     ...(canvasContext ? { canvasContext } : {}),
     ...(libraryAttachments?.length ? { libraryAttachments } : {}),
+    ...(attachmentPaths?.length ? { attachmentPaths } : {}),
     ...(withoutSimulator ? { withoutSimulator } : {}),
   });
 };
@@ -474,10 +477,18 @@ export const sendDesignPrompt = (
     mentions?: ProviderMention[];
     canvasContext?: CanvasTurnContext;
     libraryAttachments?: LibraryAttachmentRef[];
+    attachmentPaths?: string[];
     withoutSimulator?: true;
   } = {},
 ) => {
-  const { responseFormat, mentions, canvasContext, libraryAttachments, withoutSimulator } = options;
+  const {
+    responseFormat,
+    mentions,
+    canvasContext,
+    libraryAttachments,
+    attachmentPaths,
+    withoutSimulator,
+  } = options;
   requireAgentWorkAvailable();
   bridge.send({
     type: 'design.sendPrompt',
@@ -488,6 +499,7 @@ export const sendDesignPrompt = (
     ...(responseFormat ? { responseFormat } : {}),
     ...(canvasContext ? { canvasContext } : {}),
     ...(libraryAttachments?.length ? { libraryAttachments } : {}),
+    ...(attachmentPaths?.length ? { attachmentPaths } : {}),
     ...(withoutSimulator ? { withoutSimulator } : {}),
   });
 };

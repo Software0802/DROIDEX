@@ -39,6 +39,7 @@ export interface PrimaryTurnRequest {
   autoFix?: boolean;
   mentions?: ProviderMention[];
   attachments?: readonly TurnAttachment[];
+  attachmentPaths?: readonly string[];
   delivery?: ScheduledTurnDelivery;
   // Set when the app, not the user, started this turn, or an answer the chat
   // shows on its question's row did. The prompt is never drawn as a bubble; the
@@ -242,6 +243,7 @@ export async function runPrimaryTurn(
           return false;
         },
         request.attachments,
+        request.attachmentPaths,
       )) {
         // Only provider-backed events prove the runtime accepted the prompt;
         // local adapter status notices before native output must not. Droid can

@@ -137,6 +137,7 @@ export async function submitDraftPrompt({
     cwd: dir,
     title,
     goal: composed,
+    ...(allFiles.length ? { attachmentPaths: allFiles } : {}),
     ...(typed ? { typed } : {}),
     ...(mentions.length > 0 ? { mentions } : {}),
     ...(libraryAttachments && libraryAttachments.length > 0 ? { libraryAttachments } : {}),

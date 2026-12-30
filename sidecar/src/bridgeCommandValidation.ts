@@ -69,7 +69,7 @@ export async function assertValidBridgeCommand(command: unknown): Promise<void> 
   assertValidSearchCommand(command);
   assertValidFindCommand(command);
   assertValidNativeImportCommand(command);
-  assertValidLibraryAttachments(command);
+  assertValidAttachments(command);
 }
 
 function assertValidBotCommand(command: object): void {
@@ -282,16 +282,21 @@ function assertValidNativeImportCommand(command: object): void {
   }
 }
 
-const LIBRARY_ATTACHMENT_COMMANDS = new Set([
-  'session.create',
-  'session.send',
-  'design.sendPrompt',
-]);
+const ATTACHMENT_COMMANDS = new Set(['session.create', 'session.send', 'design.sendPrompt']);
 
-function assertValidLibraryAttachments(command: object): void {
-  if (!('libraryAttachments' in command) || command.libraryAttachments === undefined) return;
+function assertValidAttachments(command: object): void {
   const type = 'type' in command && typeof command.type === 'string' ? command.type : '';
-  if (!LIBRARY_ATTACHMENT_COMMANDS.has(type)) {
+  if ('attachmentPaths' in command && command.attachmentPaths !== undefined) {
+    const paths = command.attachmentPaths;
+    if (
+      !ATTACHMENT_COMMANDS.has(type) ||
+      !Array.isArray(paths) ||
+      paths.some((path) => typeof path !== 'string' || !path || path.includes('\0'))
+    )
+      throw new Error('Invalid prompt attachment paths.');
+  }
+  if (!('libraryAttachments' in command) || command.libraryAttachments === undefined) return;
+  if (!ATTACHMENT_COMMANDS.has(type)) {
     throw new Error('libraryAttachments is only valid on prompt-sending commands.');
   }
   const raw = command.libraryAttachments;

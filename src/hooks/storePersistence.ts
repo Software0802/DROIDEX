@@ -8,6 +8,7 @@ import { writeSharedStorage } from '../lib/desktop';
 import type { SharedStorageKey } from '../lib/desktopContract';
 import { isEmbedded } from '../lib/embed';
 import { saveToolActivity } from '../lib/toolActivity';
+import { savePromptQueue } from './promptQueueStorage';
 import { persistTheme } from './persistedThemePreferences';
 import {
   saveCompactionModel,
@@ -52,6 +53,7 @@ const FIELD_SAVERS = [
   saver('chatMetadata', sharedSave(CHAT_METADATA_STORAGE_KEY, saveChatMetadata)),
   saver('sessionLastSeen', saveSessionLastSeen),
   saver('composerDrafts', saveComposerDrafts),
+  saver('promptQueue', savePromptQueue),
   saver('suggestedTasks', saveFoundTasks),
   saver('workspaceCwds', sharedSave(WORKSPACES_STORAGE_KEY, saveWorkspaceCwds)),
   saver('reviewScope', saveReviewScope),

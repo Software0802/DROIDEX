@@ -1,30 +1,83 @@
+import { withoutKey } from '../lib/records';
 import type { QueuedPrompt } from '../lib/promptQueue';
-import type { AppState } from './useStore';
+import type { Action, AppState } from './useStore';
 
 export type QueueAction =
   | { type: 'QUEUE_PROMPT'; appSessionId: string; prompt: QueuedPrompt }
   | { type: 'REMOVE_QUEUED_PROMPT'; appSessionId: string; id: string }
   | { type: 'REORDER_QUEUE'; appSessionId: string; from: number; to: number }
-  | { type: 'MOVE_QUEUE'; fromAppSessionId: string; toAppSessionId: string };
+  | { type: 'MOVE_QUEUE'; fromAppSessionId: string; toAppSessionId: string }
+  | { type: 'HOLD_QUEUE'; appSessionId: string }
+  | { type: 'RELEASE_QUEUE'; appSessionId: string };
+
+function heldQueue(state: AppState, appSessionId: string): AppState {
+  if (!state.promptQueue[appSessionId]?.length) return state;
+  if (state.heldQueues[appSessionId] === 'held') return state;
+  return { ...state, heldQueues: { ...state.heldQueues, [appSessionId]: 'held' } };
+}
+
+// A full list can report the end of a turn just like a single session update.
+export function holdFailedQueues(state: AppState, previous: AppState, action: Action): AppState {
+  const sessions: Partial<AppState['sessions']> = state.sessions;
+  if (action.type === 'SESSION_ERROR' && action.appSessionId) {
+    return sessions[action.appSessionId]?.usageLimit
+      ? state
+      : heldQueue(state, action.appSessionId);
+  }
+  if (action.type !== 'SESSION_UPDATED' && action.type !== 'SESSION_LIST') return state;
+  const beforeSessions: Partial<AppState['sessions']> = previous.sessions;
+  let next = state;
+  for (const id of Object.keys(state.promptQueue)) {
+    const session = sessions[id];
+    const before = beforeSessions[id];
+    if (!session || before === session) continue;
+    if (
+      (session.phase === 'failed' && !session.usageLimit && before?.phase !== 'failed') ||
+      (before && before.createdAt !== session.createdAt)
+    )
+      next = heldQueue(next, id);
+  }
+  return next;
+}
+
+/** The queues left once the chats `isGone` names are dropped. */
+export function withoutQueues(
+  { promptQueue, heldQueues }: Pick<AppState, 'promptQueue' | 'heldQueues'>,
+  isGone: (appSessionId: string) => boolean,
+): Pick<AppState, 'promptQueue' | 'heldQueues'> {
+  const gone = Object.keys(promptQueue).filter(isGone);
+  if (gone.length === 0) return { promptQueue, heldQueues };
+  const left = { promptQueue: { ...promptQueue }, heldQueues: { ...heldQueues } };
+  for (const appSessionId of gone) {
+    Reflect.deleteProperty(left.promptQueue, appSessionId);
+    Reflect.deleteProperty(left.heldQueues, appSessionId);
+  }
+  return left;
+}
 
 export function reduceQueue(state: AppState, action: QueueAction): AppState {
   switch (action.type) {
     case 'QUEUE_PROMPT': {
       const prev = state.promptQueue[action.appSessionId] ?? [];
-      return {
+      const sessions: Partial<AppState['sessions']> = state.sessions;
+      const session = sessions[action.appSessionId];
+      const next = {
         ...state,
         promptQueue: { ...state.promptQueue, [action.appSessionId]: [...prev, action.prompt] },
       };
+      return session?.phase === 'failed' && !session.usageLimit
+        ? heldQueue(next, action.appSessionId)
+        : next;
     }
 
     case 'REMOVE_QUEUED_PROMPT': {
       const prev = state.promptQueue[action.appSessionId] ?? [];
+      const left = prev.filter((p) => p.id !== action.id);
       return {
         ...state,
-        promptQueue: {
-          ...state.promptQueue,
-          [action.appSessionId]: prev.filter((p) => p.id !== action.id),
-        },
+        promptQueue: { ...state.promptQueue, [action.appSessionId]: left },
+        heldQueues:
+          left.length > 0 ? state.heldQueues : withoutKey(state.heldQueues, action.appSessionId),
       };
     }
 
@@ -47,7 +100,8 @@ export function reduceQueue(state: AppState, action: QueueAction): AppState {
 
     case 'MOVE_QUEUE': {
       const moved = state.promptQueue[action.fromAppSessionId] ?? [];
-      if (moved.length === 0) return state;
+      if (moved.length === 0 || action.fromAppSessionId === action.toAppSessionId) return state;
+      const heldQueues = withoutKey(state.heldQueues, action.fromAppSessionId);
       const waiting = state.promptQueue[action.toAppSessionId] ?? [];
       return {
         ...state,
@@ -56,7 +110,20 @@ export function reduceQueue(state: AppState, action: QueueAction): AppState {
           [action.fromAppSessionId]: [],
           [action.toAppSessionId]: [...moved, ...waiting],
         },
+        heldQueues: state.heldQueues[action.fromAppSessionId]
+          ? { ...heldQueues, [action.toAppSessionId]: 'held' }
+          : heldQueues,
       };
     }
+
+    case 'HOLD_QUEUE':
+      return heldQueue(state, action.appSessionId);
+
+    case 'RELEASE_QUEUE':
+      if (!state.heldQueues[action.appSessionId]) return state;
+      return {
+        ...state,
+        heldQueues: withoutKey(state.heldQueues, action.appSessionId),
+      };
   }
 }

@@ -298,6 +298,29 @@ test('the menu shows authenticated notes and leaves a deferred release available
   assert.deepEqual(calls, ['fetch']);
 });
 
+test('the menu asks again before downloading a changed release in Privacy Mode', async () => {
+  for (const accept of [false, true]) {
+    const prompts = [];
+    const { updater, feed, calls } = harness({
+      isPrivacyModeEnabled: () => true,
+      ask: async (prompt) => {
+        prompts.push(prompt);
+        if (prompts.length > 1) return accept;
+        feed.latest = '1.3.1';
+        feed.text = signedFeed(feed.latest, 'arm64', 'New notes');
+        return true;
+      },
+    });
+    await updater.checkFromMenu();
+    await updater.restart();
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1].message, /1\.3\.1/);
+    assert.match(prompts[1].detail, /New notes/);
+    assert.equal(prompts[1].action, 'Download update');
+    assert.deepEqual(calls, accept ? ['fetch', 'fetch', 'fetch', 'download'] : ['fetch', 'fetch']);
+  }
+});
+
 test('an unpublished feed, old version and offline check never start a download', async () => {
   const { updater, feed, calls } = harness({ latest: '1.2.2' });
   assert.equal(await updater.check(), 'current');

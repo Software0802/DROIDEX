@@ -7,6 +7,7 @@ import {
   appUpdateLabel,
   checkForAppUpdate,
   useAppUpdate,
+  type AppUpdate,
   type AppUpdateCheckResult,
 } from '../lib/appUpdate';
 import { AppUpdateButton } from './AppUpdateButton';
@@ -23,7 +24,10 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
   const { env, onboarding, installing } = onboard;
   const [appVersion, setAppVersion] = useState('');
   const update = useAppUpdate();
-  const [checkResult, setCheckResult] = useState<AppUpdateCheckResult | null>(null);
+  const [lastCheck, setLastCheck] = useState<{
+    result: AppUpdateCheckResult | null;
+    update: AppUpdate | null;
+  }>({ result: null, update: null });
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
@@ -38,9 +42,9 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
   const runCheck = async () => {
     setChecking(true);
     try {
-      setCheckResult(await checkForAppUpdate(false));
+      setLastCheck({ result: await checkForAppUpdate(false), update });
     } catch {
-      setCheckResult('failed');
+      setLastCheck({ result: 'failed', update });
     } finally {
       setChecking(false);
     }
@@ -48,17 +52,18 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
 
   const disabled = update?.status === 'disabled';
   const hasUpdate = update !== null && !disabled && update.status !== 'idle';
-  const checkLabel = !hasUpdate && checkResult === 'failed' ? 'Try again' : 'Check for updates';
+  const checkFailed = lastCheck.result === 'failed' && lastCheck.update === update;
+  const checkLabel = !hasUpdate && checkFailed ? 'Try again' : 'Check for updates';
   let updateStatus = `Installed v${appVersion}`;
-  if (hasUpdate) {
+  if (checkFailed) updateStatus = "Couldn't check for updates";
+  else if (hasUpdate) {
     updateStatus = appUpdateLabel(update);
     if (update.status === 'available') updateStatus = `${update.version} is available`;
     else if (update.status === 'downloading') updateStatus += `, ${String(update.percent)}%`;
     else if (update.status === 'failed') updateStatus += `. ${update.error}`;
   } else if (disabled) updateStatus += '. Updates are not configured for this build.';
-  else if (checkResult === 'unpublished') updateStatus += '. No update feed is published yet.';
-  else if (checkResult === 'failed') updateStatus = "Couldn't check for updates";
-  else if (checkResult === 'current') updateStatus = `v${appVersion} is up to date`;
+  else if (lastCheck.result === 'unpublished') updateStatus += '. No update feed is published yet.';
+  else if (lastCheck.result === 'current') updateStatus = `v${appVersion} is up to date`;
 
   return (
     <div>

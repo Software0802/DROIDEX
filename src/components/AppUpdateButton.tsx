@@ -16,42 +16,48 @@ export function AppUpdateButton({ update }: { update: AppUpdate }) {
 }
 
 function ReviewUpdate({ update }: { update: AppUpdate }) {
-  const [open, setOpen] = useState(false);
+  const [review, setReview] = useState<'closed' | 'open' | 'checking' | 'failed'>('closed');
+  const checking = review === 'checking';
   function close() {
-    setOpen(false);
+    setReview('closed');
+  }
+  async function download() {
+    setReview('checking');
+    try {
+      await downloadAppUpdate(update.version);
+      setReview('open');
+    } catch {
+      setReview('failed');
+    }
   }
   const retry = update.status === 'failed';
+  const error = review === 'failed' ? "Couldn't check for updates" : retry && update.error;
   return (
     <>
       <Button
         size="sm"
         variant={retry ? 'secondary' : 'update'}
         onClick={() => {
-          setOpen(true);
+          setReview('open');
         }}
       >
         {retry ? 'Try again' : 'Update…'}
       </Button>
-      {open && (
-        <Dialog onClose={close}>
+      {review !== 'closed' && (
+        <Dialog onClose={close} dismissible={!checking}>
           <DialogTitle>DROIDEX {update.version}</DialogTitle>
           <DialogBody className="space-y-3 text-body text-secondary">
             <p>You have {update.current}. This update is from Software0802/DROIDEX.</p>
             {update.notes && <p className="whitespace-pre-wrap break-words">{update.notes}</p>}
-            {update.status === 'failed' && (
-              <p className="break-words text-danger">{update.error}</p>
-            )}
+            {error && <p className="break-words text-danger">{error}</p>}
             <p>Once ready, the update installs when you restart or quit.</p>
           </DialogBody>
           <DialogActions>
-            <Button onClick={close}>Later</Button>
-            <Button
-              variant="update"
-              onClick={() => {
-                downloadAppUpdate(update.version);
-              }}
-            >
-              Download update
+            <Button onClick={close} disabled={checking}>
+              Later
+            </Button>
+            <Button variant="update" busy={checking} onClick={() => void download()}>
+              {checking ? 'Checking…' : 'Download update'}
             </Button>
           </DialogActions>
         </Dialog>

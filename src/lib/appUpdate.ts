@@ -83,8 +83,8 @@ export async function checkForAppUpdate(automatic: boolean): Promise<AppUpdateCh
   return (await updater()?.checkAppUpdate(automatic)) ?? 'current';
 }
 
-export function downloadAppUpdate(version: string): void {
-  void updater()?.downloadAppUpdate(version);
+export async function downloadAppUpdate(version: string): Promise<void> {
+  await updater()?.downloadAppUpdate(version);
 }
 
 export function restartToUpdate(): void {

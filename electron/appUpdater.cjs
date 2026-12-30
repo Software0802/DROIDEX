@@ -75,8 +75,8 @@ function createAppUpdater(options) {
     if (result === 'failed' && state === offer) {
       setState({ status: 'failed', error: 'Could not reach or verify the update feed.' });
     }
-    if (result !== 'found' || state.status !== 'available') return;
-    if (state.version !== offer.version || state.notes !== offer.notes) return;
+    if (result !== 'found' || state.status !== 'available') return result;
+    if (state.version !== offer.version || state.notes !== offer.notes) return result;
     setState({ status: 'downloading', percent: 0 });
     try {
       options.sparkleUpdater().download(offer.version, archiveUrl(offer.version, arch), onProgress);
@@ -131,7 +131,10 @@ function createAppUpdater(options) {
 
   // The menu item answers in a dialog: the sidebar can be closed when it is used.
   async function checkFromMenu() {
-    const result = await check();
+    await showMenuResult(await check());
+  }
+
+  async function showMenuResult(result, changed = false) {
     const release = `${options.app.getName()} ${state.version}`;
     const offer = state;
     if (result === 'disabled') {
@@ -164,7 +167,7 @@ function createAppUpdater(options) {
       const isConfirmed = await options.ask({
         message: `${release} is available`,
         detail: [
-          `You have ${current}.`,
+          changed ? 'The update changed. Review it before downloading.' : `You have ${current}.`,
           state.notes,
           'The update will install when you restart or quit.',
         ]
@@ -172,15 +175,17 @@ function createAppUpdater(options) {
           .join('\n\n'),
         action: 'Download update',
       });
-      if (isConfirmed && offer === state) await download();
+      if (!isConfirmed || isInProgress()) return;
+      const recheck = offer === state ? await download() : await check();
+      if (recheck && !isInProgress()) await showMenuResult(recheck, true);
     }
   }
 
   function registerIpc(desktopIpc) {
     desktopIpc.handle('app-update-get', () => state);
     desktopIpc.handle('app-update-check', (automatic) => check(automatic === true));
-    desktopIpc.handle('app-update-download', (version) => {
-      if (version === state.version) return download();
+    desktopIpc.handle('app-update-download', async (version) => {
+      if (version === state.version) await download();
     });
     desktopIpc.handle('app-update-restart', restart);
   }

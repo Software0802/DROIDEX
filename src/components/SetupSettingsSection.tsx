@@ -37,18 +37,27 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
 
   const runCheck = async () => {
     setChecking(true);
-    setCheckResult(await checkForAppUpdate(!privacyMode && appAuto));
-    setChecking(false);
+    try {
+      setCheckResult(await checkForAppUpdate(false));
+    } catch {
+      setCheckResult('failed');
+    } finally {
+      setChecking(false);
+    }
   };
 
-  const hasUpdate = update !== null && update.status !== 'idle';
+  const disabled = update?.status === 'disabled';
+  const hasUpdate = update !== null && !disabled && update.status !== 'idle';
+  const checkLabel = checkResult === 'failed' ? 'Try again' : 'Check for updates';
   let updateStatus = `Installed v${appVersion}`;
   if (hasUpdate) {
     updateStatus = appUpdateLabel(update);
     if (update.status === 'available') updateStatus = `${update.version} is available`;
     else if (update.status === 'downloading') updateStatus += `, ${String(update.percent)}%`;
     else if (update.status === 'failed') updateStatus += `. ${update.error}`;
-  } else if (checkResult === 'failed') updateStatus = "Couldn't check for updates";
+  } else if (disabled) updateStatus += '. Updates are not configured for this build.';
+  else if (checkResult === 'unpublished') updateStatus += '. No update feed is published yet.';
+  else if (checkResult === 'failed') updateStatus = "Couldn't check for updates";
   else if (checkResult === 'current') updateStatus = `v${appVersion} is up to date`;
 
   return (
@@ -127,7 +136,7 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
       <Card className="mb-8">
         <SettingRow
           label={hasUpdate ? 'New version' : 'Current version'}
-          description={updateStatus}
+          description={<span role="status">{updateStatus}</span>}
         >
           {hasUpdate && <AppUpdateButton update={update} />}
           {/* A phone shows the laptop's version, and only the laptop can update it. */}
@@ -137,20 +146,21 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
               onClick={() => {
                 void runCheck();
               }}
-              disabled={checking}
+              disabled={checking || disabled}
             >
-              {checking ? 'Checking…' : 'Check for updates'}
+              {checking ? 'Checking…' : checkLabel}
             </Button>
           )}
         </SettingRow>
         <SettingRow
           switchControl
           label="Keep DROIDEX up to date"
-          description="Off by default in this local version. An official release replaces it when you restart or quit."
+          description="Check for Software0802/DROIDEX updates automatically. You choose when to download."
         >
           <Switch
             label="Keep DROIDEX up to date"
             checked={appAuto}
+            disabled={disabled}
             onChange={(v) => void onboard.patch({ localAppAutoUpdate: v })}
           />
         </SettingRow>

@@ -6,7 +6,7 @@ import { Tooltip } from './ui/Tooltip';
 /** A new release, from being offered to the restart, on its own line above the profile. */
 export function SidebarAppUpdate() {
   const update = useAppUpdate();
-  if (!update || update.status === 'idle') return null;
+  if (!update || update.status === 'idle' || update.status === 'disabled') return null;
   const isWorking = ['downloading', 'preparing', 'restarting'].includes(update.status);
   const error = update.status === 'failed' ? update.error : '';
   return (

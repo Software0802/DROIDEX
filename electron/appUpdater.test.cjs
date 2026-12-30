@@ -1,18 +1,35 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
-const {
-  createAppUpdater,
-  compareSemverParts,
-  parseSparkleVersion,
-  readBoundedText,
-} = require('./appUpdater.cjs');
+const { generateKeyPairSync, sign } = require('node:crypto');
+const { createAppUpdater, compareSemverParts, readBoundedText } = require('./appUpdater.cjs');
+const { feedUrl, readRelease } = require('./updateChannel.cjs');
 
-const settle = () => new Promise((resolve) => setImmediate(resolve));
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const key = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
+const notes = '启动更快 & better keyboard support';
+
+function signedFeed(version, arch = 'arm64') {
+  const url = `https://github.com/Software0802/DROIDEX/releases/download/v${version}/droidex-${arch}.zip`;
+  const archive = sign(null, Buffer.from('archive'), privateKey).toString('base64');
+  const xml = `<rss><channel><item>
+    <sparkle:version>${version}</sparkle:version>
+    <sparkle:shortVersionString>${version}</sparkle:shortVersionString>
+    <description sparkle:format="plain-text">${notes.replaceAll('&', '&amp;')}</description>
+    <enclosure url="${url}" sparkle:edSignature="${archive}"/>
+  </item></channel></rss>`;
+  const signature = sign(null, Buffer.from(xml), privateKey).toString('base64');
+  return `${xml}<!-- sparkle-signatures:
+edSignature: ${signature}
+length: ${Buffer.byteLength(xml)}
+-->`;
+}
 
 function harness({
   latest = '1.3.0',
   packaged = true,
+  sparkleFeedUrl = feedUrl('arm64'),
+  sparklePublicKey = key,
+  ask = async () => false,
   confirms = true,
   isPrivacyModeEnabled = () => false,
 } = {}) {
@@ -29,12 +46,15 @@ function harness({
     app: { getVersion: () => '1.2.3', getName: () => 'DROIDEX', isPackaged: packaged },
     isPrivacyModeEnabled,
     platform: 'darwin',
-    installMode: 'sparkle',
-    sparkleFeedUrl: 'https://updates.example/appcast.xml',
+    arch: 'arm64',
+    sparkleFeedUrl,
+    sparklePublicKey,
+    ask,
     fetchText: async () => {
       calls.push('fetch');
+      if (feed.latest === undefined) return null;
       if (!feed.latest) throw new Error('offline');
-      return `<sparkle:shortVersionString>${feed.latest}</sparkle:shortVersionString>`;
+      return feed.text ?? signedFeed(feed.latest);
     },
     sparkleUpdater: () => sparkle,
     onState: () => {},
@@ -57,7 +77,12 @@ test('a release goes from found to downloaded to a restart', async () => {
   const { updater, sparkle, calls, status } = harness();
 
   assert.equal(await updater.check(), 'found');
-  assert.deepEqual(updater.state(), { status: 'available', current: '1.2.3', version: '1.3.0' });
+  assert.deepEqual(updater.state(), {
+    status: 'available',
+    current: '1.2.3',
+    version: '1.3.0',
+    notes,
+  });
 
   updater.download();
   sparkle.report('found', '1.3.1');
@@ -66,6 +91,7 @@ test('a release goes from found to downloaded to a restart', async () => {
     status: 'downloading',
     current: '1.2.3',
     version: '1.3.1',
+    notes: undefined,
     percent: 42,
   });
   sparkle.report('preparing');
@@ -90,38 +116,30 @@ test('a check that fails keeps the release already found, and one that finds it 
   assert.equal(status(), 'idle');
 });
 
-test('automatic updates download a release by themselves, and give up on one that keeps failing', async () => {
-  const { updater, sparkle, feed, calls, status } = harness();
-  await Promise.all([updater.checkAndDownload(), updater.checkAndDownload()]);
-  assert.equal(status(), 'downloading');
-  assert.deepEqual(calls, ['fetch', 'download']);
-
-  sparkle.report('failed', 'The connection was lost.');
-  feed.latest = null;
-  await updater.checkAndDownload();
-  assert.equal(status(), 'failed', 'no try is spent while offline');
-  feed.latest = '1.3.0';
-
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    sparkle.report('failed', 'The signature does not match.');
-    await updater.checkAndDownload();
-  }
-  assert.equal(status(), 'failed');
-  assert.equal(calls.filter((call) => call === 'download').length, 3);
-
+test('automatic checks only offer an update and a stale request cannot start a newer one', async () => {
+  const { updater, feed, calls, status } = harness();
+  const ipc = new Map();
+  updater.registerIpc({ handle: (name, handler) => ipc.set(name, handler) });
+  const check = ipc.get('app-update-check');
+  await Promise.all([check(true), check(true)]);
+  assert.equal(status(), 'available');
+  assert.deepEqual(calls, ['fetch']);
   feed.latest = '1.3.1';
-  await updater.checkAndDownload();
+  await check(true);
+  ipc.get('app-update-download')('1.3.0');
+  assert.deepEqual(calls, ['fetch', 'fetch']);
+  ipc.get('app-update-download')('1.3.1');
   assert.equal(status(), 'downloading');
 });
 
 test('Privacy Mode blocks automatic checks and late downloads but allows manual updates', async () => {
   let privacy = true;
   const { updater, calls } = harness({ isPrivacyModeEnabled: () => privacy });
-  await updater.checkAndDownload();
+  await updater.check(true);
   assert.deepEqual(calls, []);
 
   privacy = false;
-  const pending = updater.checkAndDownload();
+  const pending = updater.check(true);
   privacy = true;
   await pending;
   assert.deepEqual(calls, ['fetch']);
@@ -164,6 +182,17 @@ test('a failed download can be tried again', async () => {
   assert.deepEqual(calls, ['fetch', 'download', 'download']);
 });
 
+test('a rejected archive cannot install or prompt a restart', async () => {
+  const { updater, sparkle, calls, status } = harness();
+  await updater.check();
+  updater.download();
+  sparkle.report('failed', 'The signature does not match.');
+  sparkle.report('dismissed');
+  await updater.restart();
+  assert.equal(status(), 'failed');
+  assert.deepEqual(calls, ['fetch', 'download']);
+});
+
 test('an install that fails or is refused is no longer restarting', async () => {
   for (const [event, status] of [
     ['failed', 'failed'],
@@ -176,57 +205,70 @@ test('an install that fails or is refused is no longer restarting', async () => 
   }
 });
 
-test('the electron-updater engine follows the same steps', async () => {
-  const calls = [];
-  const autoUpdater = Object.assign(new EventEmitter(), {
-    checkForUpdates: async () => ({ updateInfo: { version: '1.3.0' } }),
-    downloadUpdate: async () => autoUpdater.emit('download-progress', { percent: 42.9 }),
-    quitAndInstall: () => calls.push('install'),
-  });
-  const states = [];
-  const updater = createAppUpdater({
-    app: { getVersion: () => '1.2.3', isPackaged: true },
-    platform: 'darwin',
-    installMode: 'automatic',
-    loadAutoUpdater: () => autoUpdater,
-    onState: ({ status, percent }) => states.push(percent ? `${status} ${percent}` : status),
-    confirmRestart: async () => true,
-    logError: () => {},
-  });
-
-  await updater.check();
-  updater.download();
-  await settle();
-  await updater.restart();
-
-  assert.equal(autoUpdater.autoDownload, false);
-  assert.deepEqual(states, ['available', 'downloading', 'downloading 42', 'ready', 'restarting']);
-  assert.deepEqual(calls, ['install']);
-
-  autoUpdater.emit('error', new Error('The signature does not match.'));
-  assert.equal(updater.state().error, 'The signature does not match.');
+test('development, missing credentials and foreign feeds never contact an update service', async () => {
+  for (const configuration of [
+    { packaged: false },
+    { sparkleFeedUrl: '' },
+    { sparklePublicKey: '' },
+    { sparkleFeedUrl: feedUrl('x64') },
+    { sparkleFeedUrl: feedUrl('arm64').replace('software0802', 'droidex-anas') },
+  ]) {
+    const { updater, calls } = harness(configuration);
+    assert.equal(await updater.check(), 'disabled');
+    assert.equal(await updater.check(true), 'disabled');
+    await updater.checkFromMenu();
+    updater.download();
+    assert.deepEqual(calls, []);
+  }
 });
 
-test('development builds never contact the production update feed', async () => {
-  const { updater, calls } = harness({ packaged: false });
+test('the menu shows authenticated notes and leaves a deferred release available', async () => {
+  const { updater, calls, status } = harness({
+    ask: async ({ detail }) => {
+      assert.ok(detail.includes(notes));
+      return false;
+    },
+  });
+  await updater.checkFromMenu();
+  assert.equal(status(), 'available');
+  assert.deepEqual(calls, ['fetch']);
+});
+
+test('an unpublished feed, old version and offline check never start a download', async () => {
+  const { updater, feed, calls } = harness({ latest: '1.2.2' });
   assert.equal(await updater.check(), 'current');
-  assert.deepEqual(calls, []);
+  feed.latest = undefined;
+  assert.equal(await updater.check(), 'unpublished');
+  feed.latest = null;
+  assert.equal(await updater.check(), 'failed');
+  updater.download();
+  assert.deepEqual(calls, ['fetch', 'fetch', 'fetch']);
+});
+
+test('altered notes, unsigned trailing content and a different architecture never become offers', async () => {
+  const { updater, feed, calls } = harness();
+  const signed = signedFeed('1.3.0');
+  for (feed.text of [
+    signed.replace('启动', '退出'),
+    signed + '<item/>',
+    signedFeed('1.3.0', 'x64'),
+  ]) {
+    assert.equal(await updater.check(), 'failed');
+    updater.download();
+    assert.equal(updater.state().status, 'idle');
+  }
+  assert.deepEqual(calls, ['fetch', 'fetch', 'fetch']);
+  feed.text = signed;
+  assert.equal(await updater.check(), 'found');
 });
 
 test('versions compare numerically and Sparkle appcast versions are parsed explicitly', () => {
   assert.equal(compareSemverParts('1.10.0', '1.9.9') > 0, true);
   assert.equal(compareSemverParts('v2.0', '2.0.0'), 0);
-
-  assert.equal(
-    parseSparkleVersion(
-      '<item><sparkle:shortVersionString>\n  1.0.1\n</sparkle:shortVersionString></item>',
-    ),
-    '1.0.1',
-  );
-  assert.throws(() => parseSparkleVersion('<rss />'), /no valid release version/);
+  assert.equal(readRelease(signedFeed('1.0.1', 'x64'), key, 'x64').version, '1.0.1');
+  assert.throws(() => readRelease('<rss />', key, 'arm64'), /signature/);
   assert.throws(
-    () =>
-      parseSparkleVersion('<sparkle:shortVersionString>1.0.1-beta.1</sparkle:shortVersionString>'),
+    () => readRelease(signedFeed('1.0.1-beta.1'), key, 'arm64'),
     /no valid release version/,
   );
 });

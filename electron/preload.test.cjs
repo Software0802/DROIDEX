@@ -130,7 +130,7 @@ const invokeContract = [
   ],
   ['getAppUpdate', [], 'app-update-get', undefined],
   ['checkAppUpdate', [true], 'app-update-check', true],
-  ['downloadAppUpdate', [], 'app-update-download', undefined],
+  ['downloadAppUpdate', ['1.3.0'], 'app-update-download', '1.3.0'],
   ['restartToUpdate', [], 'app-update-restart', undefined],
   ['getAutomaticDiagnostics', [], 'diagnostics-preference-get', undefined],
   ['getHardwareAcceleration', [], 'hardware-acceleration-preference-get', undefined],

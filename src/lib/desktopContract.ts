@@ -602,8 +602,8 @@ export interface DroidexApi {
   appVersion: () => Promise<string>;
   getAppUpdate: () => Promise<AppUpdate>;
   onAppUpdate: (handler: (update: AppUpdate) => void) => () => void;
-  checkAppUpdate: (shouldDownload: boolean) => Promise<AppUpdateCheckResult>;
-  downloadAppUpdate: () => Promise<void>;
+  checkAppUpdate: (automatic: boolean) => Promise<AppUpdateCheckResult>;
+  downloadAppUpdate: (version: string) => Promise<void>;
   restartToUpdate: () => Promise<void>;
   submitFeedbackReport: (report: FeedbackReportRequest) => Promise<FeedbackReportReceipt>;
   // Only the local desktop can change Privacy Mode.

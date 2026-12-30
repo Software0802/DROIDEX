@@ -1,26 +1,25 @@
-// A release that keeps failing must not be downloaded again all day.
-const MAX_AUTOMATIC_DOWNLOADS = 3;
+const { validChannel, readRelease } = require('./updateChannel.cjs');
 
 // Owns the app update from finding a release to restarting into it. The renderer
 // only shows this state, so reloading the window never loses a download.
 //
-// status: idle | available | downloading | preparing | ready | restarting | failed
+// status: disabled | idle | available | downloading | preparing | ready | restarting | failed
 function createAppUpdater(options) {
   const platform = options.platform || process.platform;
   const fetchText = options.fetchText || defaultFetchText;
   const current = options.app.getVersion();
-  const isSupported = options.app.isPackaged && platform === 'darwin';
-  const engine =
-    options.installMode === 'sparkle'
-      ? createSparkleEngine(options, fetchText)
-      : createElectronUpdaterEngine(options);
-  let state = { status: 'idle', current, version: current };
+  const arch = options.arch || process.arch;
+  const { sparkleFeedUrl, sparklePublicKey } = options;
+  const enabled =
+    options.app.isPackaged &&
+    platform === 'darwin' &&
+    validChannel(sparkleFeedUrl, sparklePublicKey, arch);
+  let state = { status: enabled ? 'idle' : 'disabled', current, version: current };
   let checking = null;
   let restarting = null;
-  let automaticDownloads = 0;
 
   function setState(next) {
-    state = { current, version: state.version, ...next };
+    state = { current, version: state.version, notes: state.notes, ...next };
     options.onState(state);
   }
 
@@ -28,9 +27,10 @@ function createAppUpdater(options) {
     return ['downloading', 'preparing', 'ready', 'restarting'].includes(state.status);
   }
 
-  // Answers 'found', 'current' or 'failed'. Checks asked for together share one
-  // answer, so a slow older one cannot take back what a newer one found.
-  function check() {
+  // Manual and automatic requests share one result. Only the user starts a download.
+  function check(automatic = false) {
+    if (!enabled) return Promise.resolve('disabled');
+    if (automatic && options.isPrivacyModeEnabled()) return Promise.resolve('failed');
     checking ??= lookForRelease().finally(() => {
       checking = null;
     });
@@ -40,36 +40,26 @@ function createAppUpdater(options) {
   // A check that fails leaves the state alone: losing the network must not take
   // back a release already found.
   async function lookForRelease() {
-    if (!isSupported) return 'current';
     if (isInProgress()) return 'found';
     let latest;
     try {
-      latest = await engine.latestVersion();
+      const text = await fetchText(sparkleFeedUrl);
+      if (isInProgress()) return 'found';
+      if (text === null) {
+        setState({ status: 'idle', version: current, notes: undefined });
+        return 'unpublished';
+      }
+      latest = readRelease(text, sparklePublicKey, arch);
     } catch (error) {
       options.logError('Could not check for a new version', error);
       return 'failed';
     }
-    const isNewer = compareSemverParts(latest, current) > 0;
-    if (isInProgress()) return 'found';
-    if (!isNewer) setState({ status: 'idle', version: current });
-    else if (latest !== state.version) {
-      automaticDownloads = 0;
-      setState({ status: 'available', version: latest });
+    if (compareSemverParts(latest.version, current) <= 0) {
+      setState({ status: 'idle', version: current, notes: undefined });
+      return 'current';
     }
-    return isNewer ? 'found' : 'current';
-  }
-
-  // With automatic updates on, the first the user hears of a release is usually
-  // that it is ready.
-  async function checkAndDownload() {
-    if (options.isPrivacyModeEnabled()) return 'failed';
-    const result = await check();
-    if (options.isPrivacyModeEnabled()) return result;
-    if (result === 'found' && canDownload() && automaticDownloads < MAX_AUTOMATIC_DOWNLOADS) {
-      automaticDownloads += 1;
-      download();
-    }
-    return result;
+    if (latest.version !== state.version) setState({ status: 'available', ...latest });
+    return 'found';
   }
 
   function canDownload() {
@@ -80,7 +70,7 @@ function createAppUpdater(options) {
     if (!canDownload()) return;
     setState({ status: 'downloading', percent: 0 });
     try {
-      engine.download(onProgress);
+      options.sparkleUpdater().download(onProgress);
     } catch (error) {
       onProgress('failed', error.message);
     }
@@ -90,7 +80,7 @@ function createAppUpdater(options) {
     switch (event) {
       // A newer release can be out by the time the download starts.
       case 'found':
-        setState({ ...state, version: detail });
+        if (detail !== state.version) setState({ ...state, version: detail, notes: undefined });
         break;
       case 'downloading':
         setState({ status: 'downloading', percent: detail });
@@ -119,10 +109,11 @@ function createAppUpdater(options) {
 
   // Installing makes the app quit, and the quit saves and stops everything.
   async function confirmAndInstall() {
-    if (state.status !== 'ready' || !(await options.confirmRestart())) return;
+    const ready = state;
+    if (ready.status !== 'ready' || !(await options.confirmRestart()) || ready !== state) return;
     setState({ status: 'restarting' });
     try {
-      engine.install();
+      options.sparkleUpdater().install();
     } catch (error) {
       onProgress('failed', error.message);
     }
@@ -132,10 +123,15 @@ function createAppUpdater(options) {
   async function checkFromMenu() {
     const result = await check();
     const release = `${options.app.getName()} ${state.version}`;
-    if (result === 'failed') {
+    const offer = state;
+    if (result === 'disabled') {
+      await options.ask({ message: 'Updates are not configured for this build.' });
+    } else if (result === 'unpublished') {
+      await options.ask({ message: 'No update feed is published for this build yet.' });
+    } else if (result === 'failed') {
       await options.ask({
         message: 'Could not check for updates',
-        detail: 'Check your internet connection and try again.',
+        detail: 'Could not reach or verify the update feed. Try again later.',
       });
     } else if (result === 'current') {
       await options.ask({
@@ -148,7 +144,7 @@ function createAppUpdater(options) {
         detail: `Restart ${options.app.getName()} to start using it.`,
         action: 'Restart to Update',
       });
-      if (isConfirmed) await restart();
+      if (isConfirmed && offer === state) await restart();
     } else if (isInProgress()) {
       await options.ask({
         message: `${release} is on its way`,
@@ -157,26 +153,31 @@ function createAppUpdater(options) {
     } else {
       const isConfirmed = await options.ask({
         message: `${release} is available`,
-        detail: `You have ${current}.`,
-        action: 'Download',
+        detail: [
+          `You have ${current}.`,
+          state.notes,
+          'The update will install when you restart or quit.',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        action: 'Download update',
       });
-      if (isConfirmed) download();
+      if (isConfirmed && offer === state) download();
     }
   }
 
   function registerIpc(desktopIpc) {
     desktopIpc.handle('app-update-get', () => state);
-    desktopIpc.handle('app-update-check', (shouldDownload) =>
-      shouldDownload === true ? checkAndDownload() : check(),
-    );
-    desktopIpc.handle('app-update-download', download);
+    desktopIpc.handle('app-update-check', (automatic) => check(automatic === true));
+    desktopIpc.handle('app-update-download', (version) => {
+      if (version === state.version) download();
+    });
     desktopIpc.handle('app-update-restart', restart);
   }
 
   return {
     registerIpc,
     check,
-    checkAndDownload,
     checkFromMenu,
     download,
     restart,
@@ -184,56 +185,10 @@ function createAppUpdater(options) {
   };
 }
 
-function createSparkleEngine({ sparkleFeedUrl, sparkleUpdater }, fetchText) {
-  return {
-    // Only a hint that a release exists. Sparkle reads the feed again and checks
-    // its signature before it downloads anything.
-    latestVersion: async () => parseSparkleVersion(await fetchText(sparkleFeedUrl)),
-    download: (onProgress) => sparkleUpdater().download(onProgress),
-    install: () => sparkleUpdater().install(),
-  };
-}
-
-function createElectronUpdaterEngine({ loadAutoUpdater }) {
-  let updater = null;
-  let reportProgress = null;
-
-  // electron-updater is a large cold require, and Sparkle and dev builds never
-  // use it.
-  function load() {
-    if (updater) return updater;
-    updater = loadAutoUpdater();
-    updater.autoDownload = false;
-    updater.autoInstallOnAppQuit = true;
-    updater.allowDowngrade = false;
-    updater.allowPrerelease = false;
-    updater.on('download-progress', ({ percent }) =>
-      reportProgress('downloading', Math.floor(percent)),
-    );
-    return updater;
-  }
-
-  return {
-    latestVersion: async () => (await load().checkForUpdates()).updateInfo.version,
-    download: (onProgress) => {
-      reportProgress = onProgress;
-      load()
-        .downloadUpdate()
-        .then(
-          () => onProgress('ready'),
-          (error) => onProgress('failed', error.message),
-        );
-    },
-    install: () => {
-      load().once('error', (error) => reportProgress('failed', error.message));
-      load().quitAndInstall(false, true);
-    },
-  };
-}
-
 async function defaultFetchText(url) {
   if (!url) throw new Error('Sparkle feed URL is missing.');
-  const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const response = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' });
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Sparkle appcast returned HTTP ${response.status}.`);
   return readBoundedText(response);
 }
@@ -241,7 +196,7 @@ async function defaultFetchText(url) {
 async function readBoundedText(response, maxBytes = 256 * 1024) {
   if (!response.body) return '';
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let byteLength = 0;
   let text = '';
   for (;;) {
@@ -256,16 +211,6 @@ async function readBoundedText(response, maxBytes = 256 * 1024) {
   }
 }
 
-function parseSparkleVersion(appcast) {
-  const version = String(appcast).match(
-    /<sparkle:shortVersionString>\s*([^<]+?)\s*<\/sparkle:shortVersionString>/,
-  )?.[1];
-  if (!version || version.length > 64 || !/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error('Sparkle appcast has no valid release version.');
-  }
-  return version;
-}
-
 function compareSemverParts(a, b) {
   const left = String(a).match(/\d+/g)?.map(Number) ?? [];
   const right = String(b).match(/\d+/g)?.map(Number) ?? [];
@@ -276,4 +221,4 @@ function compareSemverParts(a, b) {
   return 0;
 }
 
-module.exports = { createAppUpdater, compareSemverParts, parseSparkleVersion, readBoundedText };
+module.exports = { createAppUpdater, compareSemverParts, readBoundedText };

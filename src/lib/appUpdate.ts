@@ -2,13 +2,13 @@ import { useSyncExternalStore } from 'react';
 import { desktopApi, isRemoteClient } from './desktop';
 
 /** The release being offered (`version`), beside the one that runs (`current`). */
-export type AppUpdate = { current: string; version: string } & (
-  | { status: 'idle' | 'available' | 'preparing' | 'ready' | 'restarting' }
+export type AppUpdate = { current: string; version: string; notes?: string } & (
+  | { status: 'disabled' | 'idle' | 'available' | 'preparing' | 'ready' | 'restarting' }
   | { status: 'downloading'; percent: number }
   | { status: 'failed'; error: string }
 );
 
-export type AppUpdateCheckResult = 'found' | 'current' | 'failed';
+export type AppUpdateCheckResult = 'found' | 'current' | 'failed' | 'disabled' | 'unpublished';
 
 const CHECK_INTERVAL_MS = 15 * 60_000;
 // Coming back to the window looks again unless the last answer is this fresh.
@@ -35,7 +35,9 @@ function subscribe(listener: () => void): () => void {
   if (api && !isConnected) {
     isConnected = true;
     api.onAppUpdate(publish);
-    void api.getAppUpdate().then(publish);
+    void api.getAppUpdate().then((initial) => {
+      if (!update) publish(initial);
+    });
   }
   return () => {
     listeners.delete(listener);
@@ -49,6 +51,8 @@ export function useAppUpdate(): AppUpdate | null {
 /** What the update is doing, in a few words. */
 export function appUpdateLabel(state: AppUpdate): string {
   switch (state.status) {
+    case 'disabled':
+      return 'Updates are not configured for this build.';
     case 'idle':
     case 'available':
       return `DROIDEX ${state.version}`;
@@ -75,12 +79,12 @@ export function useAppUpdateInstalling(): boolean {
   return useSyncExternalStore(subscribe, isAppUpdateInstalling);
 }
 
-export async function checkForAppUpdate(shouldDownload: boolean): Promise<AppUpdateCheckResult> {
-  return (await updater()?.checkAppUpdate(shouldDownload)) ?? 'current';
+export async function checkForAppUpdate(automatic: boolean): Promise<AppUpdateCheckResult> {
+  return (await updater()?.checkAppUpdate(automatic)) ?? 'current';
 }
 
-export function downloadAppUpdate(): void {
-  void updater()?.downloadAppUpdate();
+export function downloadAppUpdate(version: string): void {
+  void updater()?.downloadAppUpdate(version);
 }
 
 export function restartToUpdate(): void {

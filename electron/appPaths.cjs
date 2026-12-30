@@ -50,8 +50,8 @@ function readBuildMetadata() {
   if (!app.isPackaged) {
     return {
       sentryDsn: process.env.SENTRY_DSN || '',
-      sparkleFeedUrl: process.env.SPARKLE_FEED_URL || '',
-      updateInstallMode: 'sparkle',
+      sparkleFeedUrl: '',
+      sparklePublicKey: '',
       isSignedRelease: false,
       posthog: {},
     };
@@ -61,7 +61,7 @@ function readBuildMetadata() {
     return {
       sentryDsn: typeof metadata.sentryDsn === 'string' ? metadata.sentryDsn : '',
       sparkleFeedUrl: typeof metadata.sparkleFeedUrl === 'string' ? metadata.sparkleFeedUrl : '',
-      updateInstallMode: metadata.updateInstallMode === 'automatic' ? 'automatic' : 'sparkle',
+      sparklePublicKey: metadata.sparklePublicKey,
       isSignedRelease: metadata.isSignedRelease === true,
       posthog: metadata.posthog || {},
     };
@@ -69,7 +69,7 @@ function readBuildMetadata() {
     return {
       sentryDsn: '',
       sparkleFeedUrl: '',
-      updateInstallMode: 'sparkle',
+      sparklePublicKey: '',
       isSignedRelease: false,
       posthog: {},
     };

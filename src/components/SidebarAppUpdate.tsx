@@ -1,7 +1,14 @@
 import { appUpdateLabel, type AppUpdate } from '../lib/appUpdate';
-import { AppUpdateButton } from './AppUpdateButton';
+import type * as UpdateButtonModule from './AppUpdateButton';
 import { cn } from './ui/cn';
 import { Tooltip } from './ui/Tooltip';
+
+// Chromium caches failed imports. Bundle the button with the row so Settings
+// can still check for updates if the row fails to load.
+const { AppUpdateButton } = import.meta.glob<typeof UpdateButtonModule>('./AppUpdateButton.tsx', {
+  eager: true,
+  query: '?sidebar',
+})['./AppUpdateButton.tsx'];
 
 /** A new release, from being offered to the restart, on its own line above the profile. */
 export default function SidebarAppUpdate({ update }: { update: AppUpdate }) {

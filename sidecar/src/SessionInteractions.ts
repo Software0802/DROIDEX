@@ -595,6 +595,13 @@ export class SessionInteractions {
     if (!this.hasPending(appSessionId)) this.dependencies.onSessionAvailable?.(appSessionId);
   }
 
+  /** This review also had a reply for the user. A late tool or answer belongs to its own turn. */
+  announceTurn(appSessionId: string, identity: symbol): void {
+    const live = this.dependencies.getLiveSession(appSessionId);
+    if (live?.summary.permissionReview && live.turn?.typedTurn?.identity === identity)
+      this.dependencies.updateSummary(appSessionId, { permissionReview: undefined });
+  }
+
   private askQuestion(
     sessionId: string,
     questions: SessionQuestion['questions'],
@@ -624,11 +631,13 @@ export class SessionInteractions {
         this.dismiss(appSessionId, requestId);
       };
       signal?.addEventListener('abort', cancel, { once: true });
+      const review = liveSession.summary.permissionReview && liveSession.turn?.typedTurn?.identity;
       const pending = {
         questions,
         resolve: (result: ProviderQuestionAnswers) => {
           signal?.removeEventListener('abort', cancel);
           resolve(result);
+          if (review && !result.cancelled) this.announceTurn(appSessionId, review);
         },
         validateTyped,
         ...(whileWorking ? { whileWorking } : {}),

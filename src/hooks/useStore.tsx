@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { bridge } from '../lib/bridge';
+import { isProjectLead } from '../lib/listedChats';
 import type { ChatExecutionMode } from '../lib/chatWorkspace';
 import { updateCompactionSettings } from '../lib/commands';
 import { reducePrInbox, type PrInboxAction } from '../features/pull-requests/lib/prInboxState';
@@ -2043,6 +2044,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       delayMs: 240,
     });
     bridgeActionBatcherRef.current = batcher;
+    // A hidden window can otherwise batch a whole review, or a reply and the
+    // next quiet review, into one idle snapshot before notifications see it.
+    const needsLeadNotification = (action: Action) => {
+      const { sessions } = stateRef.current;
+      if (action.type === 'SESSION_QUESTION') {
+        const session = sessions[action.question.appSessionId];
+        return session && isProjectLead(session);
+      }
+      if (action.type !== 'SESSION_UPDATED' || !isProjectLead(action.session)) return false;
+      return sessions[action.session.appSessionId]?.streaming !== action.session.streaming;
+    };
     const unsub = bridge.subscribeBatch((events, fromSnapshot) => {
       const actions: Action[] = fromSnapshot ? [{ type: 'BRIDGE_SNAPSHOT' }] : [];
       for (const ev of events) {
@@ -2077,6 +2089,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         actions.push(action);
       }
       batcher.pushBridgeBatch(actions);
+      if (!fromSnapshot && actions.some(needsLeadNotification)) fastLane.flushBridge();
     });
     // Queued ahead of the snapshot's own events, through the same batcher.
     const unsubReplaced = bridge.subscribeRuntimeReplaced((liveAppSessionIds, resentRequestIds) => {

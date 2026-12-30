@@ -88,11 +88,17 @@ export function notificationSnippet(text: string, max = NOTIFICATION_SNIPPET_MAX
 export function latestAssistantSnippet(
   events: readonly TranscriptEvent[] | undefined,
   max = NOTIFICATION_SNIPPET_MAX,
+  beforeReview = false,
 ): string {
   if (!events || events.length === 0) return '';
-  for (let i = events.length - 1; i >= 0; i -= 1) {
+  // When a review overtook a reply, skip the wake and its acknowledgement.
+  const end = beforeReview
+    ? events.findLastIndex((event) => event.role === 'primary' && event.author === 'user')
+    : events.length;
+  for (let i = end - 1; i >= 0; i -= 1) {
     const ev = events[i];
     if (ev.role !== 'primary') continue;
+    if (beforeReview && ev.author === 'user') break;
     if (classifyEvent(ev) !== 'assistant_chat') continue;
     const text = typeof ev.text === 'string' ? ev.text : '';
     const snippet = notificationSnippet(text, max);
@@ -140,26 +146,31 @@ export function decideFinishNotification(input: {
   return { kind, title: session.title.trim() || 'Chat', body, silent: !settings.playSound };
 }
 
+export type WorkingTurn = 'reply' | 'review';
+
 /** Working→idle edges only (never cold history that was idle on first scan). */
 export function collectFinishedSessions(input: {
   sessions: Record<string, SessionSummary>;
-  previouslyWorking: ReadonlySet<string>;
-}): { finished: SessionSummary[]; stillWorking: Set<string> } {
-  const stillWorking = new Set<string>();
+  previouslyWorking: ReadonlyMap<string, WorkingTurn>;
+}) {
+  const stillWorking = new Map<string, WorkingTurn>();
   const finished: SessionSummary[] = [];
   for (const session of Object.values(input.sessions)) {
     // A banner opens its chat as a tab, or a lead's Project, so it is only for
     // chats the sidebar lists and Project leads; workers report to their lead.
     if (!session.appSessionId) continue;
     if (!isListedChat(session) && !isProjectLead(session)) continue;
+    const previous = input.previouslyWorking.get(session.appSessionId);
+    // A hidden window can miss the idle update between a reply and a quiet review.
+    const quiet = isProjectLead(session) && session.permissionReview && previous !== 'reply';
     // Same generating rule as the rest of the app (streaming + phase).
     if (sessionIsLive(session)) {
-      stillWorking.add(session.appSessionId);
+      stillWorking.set(session.appSessionId, quiet ? 'review' : 'reply');
       continue;
     }
-    // A routine decision for a worker has no reply for the user. Failures still need attention.
-    if (session.permissionReview && isProjectLead(session) && session.phase !== 'failed') continue;
-    if (input.previouslyWorking.has(session.appSessionId)) {
+    const success =
+      (session.phase === 'running' || session.phase === 'completed') && !session.interruptReason;
+    if (previous && (!quiet || !success)) {
       finished.push(session);
     }
   }

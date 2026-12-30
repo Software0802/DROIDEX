@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from '@droidex/icons';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../../features/providers/providerIdentity';
+import { isRemoteClient } from '../../lib/desktop';
 import { usePrivacyMode } from '../../lib/privacyMode';
 import { EDITOR_OPTIONS, type EditorId } from '../../lib/editorOpen';
 import type { ProviderKind } from '@droidex/protocol';
@@ -134,7 +135,7 @@ export function DefaultsStep({
       <StepHeader
         title="Make it yours"
         sub={
-          privacyMode
+          privacyMode && !isRemoteClient()
             ? 'Automatic updates stay paused until you turn off Privacy Mode in Settings.'
             : 'A few defaults to start with. Change any of them later in Settings.'
         }

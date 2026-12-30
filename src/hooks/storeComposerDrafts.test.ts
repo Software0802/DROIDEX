@@ -326,6 +326,62 @@ test('a failed first prompt only restores its own draft, including after closing
   }
 });
 
+test('a Library-only return keeps its own draft through other actions in the same batch', () => {
+  const original = reducer(initialState, start);
+  const tileId = activeDraftTileId(original);
+  assert.ok(tileId);
+  const key = draftKey(original);
+  const scope = draftScope(original.draftChat);
+  const library: FirstPromptDraft = {
+    tileId,
+    draft: draft({ scope }),
+    artifacts: [
+      {
+        artifact: {
+          id: 'doc',
+          title: 'Notes',
+          kind: 'doc',
+          mimeType: 'text/plain',
+          ext: '.txt',
+          sizeBytes: 1,
+          authorKind: 'user',
+          tags: [],
+          previewText: 'x',
+          versionCount: 1,
+          currentVersion: 1,
+          pinned: false,
+          archived: false,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ],
+  };
+  const sent = sendCompose('one', library).reduce(reducer, original);
+  const fail = (clientRef: string): Action => ({
+    type: 'SESSION_CREATE_FAILED',
+    clientRef,
+    message: 'Offline',
+  });
+  const away = { ...start, cwd: '/other' };
+  const second = { tileId, draft: draft({ scope, text: 'second' }), artifacts: [] };
+  const both = sendCompose('two', second).reduce(reducer, sent);
+  const failed = reducer(both, { type: 'BATCH', actions: [away, fail('one'), fail('two')] });
+  assert.deepEqual(failed.returnedAttachments, [{ key, paths: [], artifacts: library.artifacts }]);
+  assert.deepEqual(failed.composerDrafts[key], library.draft);
+  const back = reducer(failed, start);
+  assert.deepEqual(back.composerDrafts[draftKey(back)], second.draft);
+  assert.equal(draftKey(reducer(back, newTab)), key);
+
+  const left = reducer(sent, { type: 'BATCH', actions: [fail('one'), away] });
+  assert.equal(draftKey(reducer(left, start)), key);
+  const closed = reducer(reducer(sent, newTab), {
+    type: 'BATCH',
+    actions: [fail('one'), { type: 'CLOSE_TAB', tabId: original.tabStrip.activeTabId }],
+  });
+  assert.equal(draftKey(reducer(closed, { type: 'REOPEN_CLOSED_TAB' })), key);
+});
+
 test('scoped session lists never prune drafts; complete catalogs prune confirmed-gone chats', () => {
   const withDraft: AppState = {
     ...initialState,

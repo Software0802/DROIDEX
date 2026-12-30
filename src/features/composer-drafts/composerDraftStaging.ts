@@ -1,8 +1,8 @@
 import { createCropMutations, createPendingAdditions } from '../../hooks/attachmentStaging';
+import type { AppState } from '../../hooks/useStore';
 import { stagedLibraryArtifacts } from '../library/stagedLibraryArtifacts';
 import {
   composerDraftIsEmpty,
-  type ComposerDrafts,
   type ComposerDraftImage,
   type ComposerDraftPastedFile,
 } from './composerDrafts';
@@ -20,11 +20,19 @@ export interface ComposerDraftStagingEntry {
 // draft record. This keyed owner is what lets them settle into the chat they began in.
 const entries = new Map<string, ComposerDraftStagingEntry>();
 
-export function hasDraftContent(drafts: ComposerDrafts, tileId: string): boolean {
+export function hasDraftContent(
+  state: Pick<AppState, 'composerDrafts' | 'returnedAttachments'>,
+  tileId: string,
+): boolean {
   const key = `draft:${tileId}`;
-  const draft = drafts[key];
+  const draft = state.composerDrafts[key];
   if (draft && !composerDraftIsEmpty(draft)) return true;
-  return entries.get(key)?.additions.pending() === true || stagedLibraryArtifacts(key).length > 0;
+  // A failed send's Library items reach staging only after the batch commits.
+  return (
+    entries.get(key)?.additions.pending() === true ||
+    stagedLibraryArtifacts(key).length > 0 ||
+    state.returnedAttachments.some((item) => item.key === key && item.artifacts.length > 0)
+  );
 }
 
 export function composerDraftStagingEntry(

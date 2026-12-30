@@ -1920,6 +1920,8 @@ interface StoreContextValue {
   dispatch: React.Dispatch<Action>;
 }
 
+export type { StoreContextValue };
+
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 // Usage and context readings rewrite the sessions map on streaming frames,
@@ -1983,7 +1985,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     persistedStateRef.current = state;
   }, [state]);
 
-  useComposerDraftStoreEffects(stateRef, dispatch);
+  useComposerDraftStoreEffects(store);
 
   // Keep the sidecar's compaction-limit snapshot in sync so live sessions,
   // resumes, and model changes all follow these limits. The bridge queues

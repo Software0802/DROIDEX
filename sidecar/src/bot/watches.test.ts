@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { deferred } from '../testing/deferred.js';
 import { BotRuntime } from './BotRuntime.js';
@@ -97,6 +99,33 @@ async function setup(t: TestContext) {
   };
   return { ...h, github, watch, events, fixes, home, report, opened, restart };
 }
+
+test('Bot recovers its PR even when the chat watch cannot yet save the handover', async (t) => {
+  const h = await setup(t);
+  h.github.checks();
+  await h.opened();
+  h.runtime.stop();
+  await h.prWatch.set({ appSessionId: 'chat', mode: 'fix', prUrl: h.prUrl });
+  const db = new DatabaseSync(join(h.dir, 'pr-watches.sqlite'));
+  try {
+    db.exec(
+      "CREATE TRIGGER refuse_save BEFORE INSERT ON pr_watches BEGIN SELECT RAISE(ABORT, 'full'); END",
+    );
+    const next = await h.restart('not-delivered');
+    assert.equal(h.prWatch.autoFixes('chat'), false);
+    h.github.push('bbbb2222', check('ci', 'FAILURE'));
+    await h.prWatch.check();
+    await next.waitFor(() => next.fixes().length === 1);
+    db.exec('DROP TRIGGER refuse_save');
+    await h.prWatch.check();
+    assert.equal(
+      db.prepare("SELECT json_extract(watch, '$.autoFix') AS fix FROM pr_watches").get()?.fix,
+      null,
+    );
+  } finally {
+    db.close();
+  }
+});
 
 test('a PR a writer opens is watched, and each failure goes to the writer once', async (t) => {
   const h = await setup(t);

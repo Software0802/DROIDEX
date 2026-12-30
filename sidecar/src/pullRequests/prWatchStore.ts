@@ -35,6 +35,7 @@ export type StoredPrWatch = z.infer<typeof storedPrWatchSchema>;
 /** Every watched pull request, one row each. */
 export class PrWatchStore {
   private readonly db: DatabaseSync | undefined;
+  private readonly repairs = new Map<string, Set<string>>();
 
   constructor(directory: string) {
     const path = join(directory, 'pr-watches.sqlite');
@@ -70,7 +71,7 @@ export class PrWatchStore {
         console.error(`Cannot read the watch on ${String(key)}: ${errMsg(error)}`);
       }
     }
-    return [...groups].map(([url, group]) => {
+    return [...groups].flatMap(([url, group]) => {
       // The switch reads the canonical link. An older spelling must never re-arm it.
       const rows = [...group.values()];
       const saved = group.get(url) ?? rows[rows.length - 1];
@@ -78,49 +79,68 @@ export class PrWatchStore {
       const orphan =
         fix &&
         (!saved.chats.includes(fix.appSessionId) || (saved.prState && saved.prState !== 'OPEN'));
-      if (group.size === 1 && group.has(url) && saved.prUrl === url && !orphan) return saved;
+      if (
+        group.size === 1 &&
+        group.has(url) &&
+        saved.prUrl === url &&
+        saved.chats.length > 0 &&
+        !orphan
+      )
+        return [saved];
       const chats = new Set([...saved.chats, ...rows.flatMap((row) => row.chats)]);
       const merged = { ...saved, prUrl: url, chats: [...chats], autoFix: orphan ? undefined : fix };
-      this.repair(group.keys(), merged);
-      return merged;
+      // A failed repair must be retried with the next change, even a delete.
+      this.repairs.set(url, new Set([...group.keys(), url]));
+      try {
+        this.save(merged);
+      } catch (error) {
+        console.error(`Could not repair the watch on ${url}: ${errMsg(error)}`);
+      }
+      return chats.size ? [merged] : [];
     });
   }
 
-  private repair(keys: Iterable<string>, merged: StoredPrWatch): void {
-    const db = this.opened();
+  /** A single command can stop every watch in a chat. Commit them together. */
+  save(...watches: StoredPrWatch[]): void {
+    if (watches.length === 0) return;
+    const db = this.db;
+    if (!db) throw new Error('DROIDEX cannot open its saved PR watches.');
+    if (watches.length === 1 && !this.repairs.has(watches[0].prUrl)) {
+      this.write(db, watches[0]);
+      return;
+    }
     try {
       db.exec('BEGIN IMMEDIATE');
+      for (const watch of watches) this.write(db, watch);
+      db.exec('COMMIT');
+      for (const watch of watches) this.repairs.delete(watch.prUrl);
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  private write(db: DatabaseSync, watch: StoredPrWatch): void {
+    const urls = this.repairs.get(watch.prUrl);
+    if (urls) {
       db.exec('CREATE TABLE IF NOT EXISTS pr_watches_backup (pr_url TEXT, watch TEXT)');
       const backup = db.prepare(
         'INSERT INTO pr_watches_backup SELECT pr_url, watch FROM pr_watches WHERE pr_url = ?',
       );
-      const urls = new Set([...keys, merged.prUrl]);
       for (const url of urls) backup.run(url);
-      for (const url of urls) this.delete(url);
-      this.save(merged);
-      db.exec('COMMIT');
-    } catch (error) {
-      if (db.isTransaction) db.exec('ROLLBACK');
-      console.error(`Could not repair the watch on ${merged.prUrl}: ${errMsg(error)}`);
     }
-  }
-
-  save(watch: StoredPrWatch): void {
-    this.opened()
-      .prepare('INSERT OR REPLACE INTO pr_watches (pr_url, watch) VALUES (?, ?)')
-      .run(watch.prUrl, JSON.stringify(watch));
-  }
-
-  delete(prUrl: string): void {
-    this.opened().prepare('DELETE FROM pr_watches WHERE pr_url = ?').run(prUrl);
+    if (urls || !watch.chats.length) {
+      const remove = db.prepare('DELETE FROM pr_watches WHERE pr_url = ?');
+      for (const url of urls ?? [watch.prUrl]) remove.run(url);
+    }
+    if (!watch.chats.length) return;
+    db.prepare('INSERT OR REPLACE INTO pr_watches (pr_url, watch) VALUES (?, ?)').run(
+      watch.prUrl,
+      JSON.stringify(watch),
+    );
   }
 
   close(): void {
     this.db?.close();
-  }
-
-  private opened(): DatabaseSync {
-    if (!this.db) throw new Error('DROIDEX cannot open its saved PR watches.');
-    return this.db;
   }
 }

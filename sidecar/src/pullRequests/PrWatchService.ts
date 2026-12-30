@@ -166,9 +166,9 @@ export class PrWatchService {
     const known = isNamed && followed.length === 1 ? followed[0].saved.prUrl : undefined;
     // Turning off a known watch needs neither GitHub nor a chat still in history.
     if (mode === 'off' || (mode === 'notify' && (known || (!isNamed && followed.length > 0)))) {
-      for (const watch of followed)
-        if (mode === 'off') this.unfollow(watch, appSessionId);
-        else this.disarm(watch, appSessionId);
+      const changes = followed.map(({ saved }) => stopWatch(saved, appSessionId, mode));
+      this.store.save(...changes);
+      for (const saved of changes) this.apply(saved);
       return this.status(appSessionId);
     }
     if (input.maxWakes !== undefined && !(input.maxWakes >= 1 && input.maxWakes <= 10))
@@ -185,17 +185,15 @@ export class PrWatchService {
       throw new Error('The chat closed or moved while its pull request was looked up.');
     if (mode !== 'notify' && this.observed.has(prUrl))
       throw new Error('Bot already fixes this pull request.');
-    const watch = this.watches.get(prUrl) ?? newWatch(newRecord(prUrl));
-    const holder = watch.saved.autoFix?.appSessionId;
+    const saved = { ...(this.watches.get(prUrl)?.saved ?? newRecord(prUrl)) };
+    const holder = saved.autoFix?.appSessionId;
     if (mode !== 'notify' && caller !== undefined && holder && holder !== appSessionId)
       throw new Error(`Another chat has Auto-fix on for this PR. ${BY_USER}`);
-    if (!watch.saved.chats.includes(appSessionId)) watch.saved.chats.push(appSessionId);
-    if (mode === 'notify') this.disarm(watch, appSessionId);
-    else arm(watch, input, caller);
-    // The caller hears when it cannot be saved, rather than losing it at the next restart.
-    this.store.save(watch.saved);
-    this.watches.set(prUrl, watch);
-    this.publish(watch);
+    if (!saved.chats.includes(appSessionId)) saved.chats = [...saved.chats, appSessionId];
+    if (mode !== 'notify') arm(saved, input, caller);
+    else if (holder === appSessionId) saved.autoFix = undefined;
+    this.store.save(saved);
+    this.apply(saved);
     await this.check();
     return this.status(appSessionId);
   }
@@ -206,9 +204,12 @@ export class PrWatchService {
    */
   observe(prUrl: string, observer: PrObserver): () => void {
     const entry: Observed = { observer };
-    const watch = this.watches.get(prUrl);
-    if (watch?.saved.autoFix) this.disarm(watch, watch.saved.autoFix.appSessionId);
     this.observed.set(prUrl, entry);
+    const watch = this.watches.get(prUrl);
+    if (watch?.saved.autoFix) {
+      watch.saved.autoFix = undefined;
+      this.changed(watch);
+    }
     void this.check();
     return () => {
       if (this.observed.get(prUrl) === entry) this.observed.delete(prUrl);
@@ -245,7 +246,11 @@ export class PrWatchService {
   }
 
   remove(appSessionId: string): void {
-    for (const watch of this.followed(appSessionId)) this.unfollow(watch, appSessionId);
+    for (const watch of this.followed(appSessionId)) {
+      const saved = stopWatch(watch.saved, appSessionId, 'off');
+      this.saveInBackground(saved);
+      this.apply(saved);
+    }
   }
 
   private followed(appSessionId: string): Watch[] {
@@ -264,26 +269,18 @@ export class PrWatchService {
     throw new Error('DROIDEX can only watch pull requests on github.com.');
   }
 
-  private unfollow(watch: Watch, appSessionId: string): void {
-    const { saved } = watch;
-    saved.chats = saved.chats.filter((id) => id !== appSessionId);
-    if (saved.autoFix?.appSessionId === appSessionId) saved.autoFix = undefined;
-    if (saved.chats.length > 0) {
-      this.changed(watch);
-      return;
+  private apply(saved: StoredPrWatch): void {
+    if (saved.chats.length === 0) {
+      this.watches.delete(saved.prUrl);
+      this.host.emit({ type: 'pr_watch.updated', prUrl: saved.prUrl, watch: null });
+    } else {
+      const watch = this.watches.get(saved.prUrl) ?? newWatch(saved);
+      if (watch.saved.autoFix !== saved.autoFix) watch.heldUntil = 0;
+      // Reads and wakes in flight hold the same record.
+      Object.assign(watch.saved, saved);
+      this.watches.set(saved.prUrl, watch);
+      this.publish(watch);
     }
-    this.watches.delete(saved.prUrl);
-    this.write(() => {
-      this.store.delete(saved.prUrl);
-    });
-    this.host.emit({ type: 'pr_watch.updated', prUrl: saved.prUrl, watch: null });
-  }
-
-  private disarm(watch: Watch, appSessionId: string): void {
-    if (watch.saved.autoFix?.appSessionId !== appSessionId) return;
-    this.store.save({ ...watch.saved, autoFix: undefined });
-    watch.saved.autoFix = undefined;
-    this.publish(watch);
   }
 
   private poll(): Promise<void> {
@@ -522,16 +519,14 @@ export class PrWatchService {
 
   private changed(watch: Watch): void {
     if (!this.isCurrent(watch)) return;
-    this.write(() => {
-      this.store.save(watch.saved);
-    });
+    this.saveInBackground(watch.saved);
     this.publish(watch);
   }
 
   // A watch that cannot be saved still runs; it only starts from its last save after a restart.
-  private write(change: () => void): void {
+  private saveInBackground(saved: StoredPrWatch): void {
     try {
-      change();
+      this.store.save(saved);
     } catch (error) {
       console.error(`Could not save a PR watch: ${errMsg(error)}`);
     }
@@ -551,17 +546,28 @@ function newWatch(saved: StoredPrWatch): Watch {
   return { saved, settling: false, heldUntil: 0 };
 }
 
+function stopWatch(
+  saved: StoredPrWatch,
+  appSessionId: string,
+  mode: 'off' | 'notify',
+): StoredPrWatch {
+  return {
+    ...saved,
+    chats: mode === 'off' ? saved.chats.filter((id) => id !== appSessionId) : saved.chats,
+    autoFix: saved.autoFix?.appSessionId === appSessionId ? undefined : saved.autoFix,
+  };
+}
+
 function isOpen({ saved }: Watch): boolean {
   return saved.prState === undefined || saved.prState === 'OPEN';
 }
 
 /** Turns Auto-fix on for the chat. An agent cannot start its own spent wakes over by asking again. */
 function arm(
-  watch: Watch,
+  saved: StoredPrWatch,
   { appSessionId, mode, maxWakes, resetCap }: Omit<PrWatchSet, 'type'>,
   caller: SessionCaller | undefined,
 ): void {
-  const { saved } = watch;
   const prior = saved.autoFix;
   const own = prior?.appSessionId === appSessionId ? prior : undefined;
   const byAgent = typeof caller === 'string';
@@ -578,8 +584,7 @@ function arm(
     userManaged: caller === undefined || (byAgent && !!own?.userManaged),
   };
   // A PR that ended may have been reopened, which only a read can say.
-  if (!isOpen(watch)) saved.prState = undefined;
-  watch.heldUntil = 0;
+  if (saved.prState !== 'OPEN') saved.prState = undefined;
 }
 
 /**

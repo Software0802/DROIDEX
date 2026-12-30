@@ -374,9 +374,13 @@ async function watchedWorker(t: Parameters<typeof runningWorker>[0]) {
     new PrWatchStore(h.home),
     {
       cwd: (target) => {
-        if (!fixture.projects.hasSession(target) && !h.manager.sessionSummary(target))
-          return undefined;
-        return runtime.autoFixTarget(target) ? h.manager.projectFolder(target) : null;
+        const summary = h.manager.sessionSummary(target);
+        if (
+          (fixture.projects.hasSession(target) || summary?.projectTools) &&
+          !runtime.autoFixTarget(target)
+        )
+          return null;
+        return summary ? h.manager.projectFolder(target) : undefined;
       },
       canRunOutsideWatch: () => true,
       isAutoFixTurn: (target) => h.manager.isAutoFixTurn(target),
@@ -398,6 +402,21 @@ async function watchedWorker(t: Parameters<typeof runningWorker>[0]) {
   assert.equal(watches.status(appSessionId)[0]?.prState, 'OPEN');
   return { ...fixture, watches, github, view, enable };
 }
+
+test('a replaced lead leaves a shared watch even when its chat is missing from history', async (t) => {
+  const { h, projects, watches, view, id, appSessionId, record } = await watchedWorker(t);
+  const { lead } = record();
+  assert.ok(lead.appSessionId);
+  await watches.set({ mode: 'notify', appSessionId: lead.appSessionId, prUrl: view.url });
+  const summary = h.manager.sessionSummary.bind(h.manager);
+  t.mock.method(h.manager, 'sessionSummary', (target: string) =>
+    target === lead.appSessionId ? undefined : summary(target),
+  );
+  projects.onChange(() => watches.reconcile());
+  await projects.bindLead(id, 'replacement-lead', lead);
+  assert.deepEqual(watches.status(lead.appSessionId), []);
+  assert.ok(watches.autoFixes(appSessionId));
+});
 
 test('the PR switch lets a finished worker restart even while its chat is missing from history', async (t) => {
   const { h, runtime, projects, watches, view, appSessionId } = await watchedWorker(t);

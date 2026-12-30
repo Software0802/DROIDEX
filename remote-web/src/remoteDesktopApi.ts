@@ -191,6 +191,7 @@ export function createRemoteDesktopApi(
     setWindowAppearance: (appearance) => Promise.resolve(appearance),
     getHardwareAcceleration: laptopOnly('Hardware acceleration'),
     setHardwareAcceleration: laptopOnly('Hardware acceleration'),
+    previewFeedbackAttachments: laptopOnly('Previewing feedback'),
     submitFeedbackReport: laptopOnly('Sending feedback'),
 
     nativeBrowserReserve: laptopOnly('The built-in browser'),

@@ -370,19 +370,22 @@ export interface FilePreviewPayload {
 export type FeedbackCategory = 'bug' | 'bad_result' | 'good_result' | 'safety' | 'other';
 
 export interface FeedbackAttachments {
-  sessionLog?: boolean;
-  screenshot?: boolean;
-  appState?: boolean;
+  sessionLog: boolean;
+  screenshot: boolean;
+  appState: boolean;
+}
+
+export interface FeedbackAttachmentData {
+  sessionLog?: { category: string; message: string; level?: string; timestamp: number }[];
+  appState?: Record<string, unknown>;
+  /** The fitted PNG, encoded as base64. */
+  screenshot?: string;
 }
 
 export interface FeedbackReportRequest {
   category: FeedbackCategory;
   description: string;
-  attachments?: FeedbackAttachments;
-  attachmentData?: {
-    sessionLog?: { category: string; message: string; level?: string; timestamp: number }[];
-    appState?: Record<string, unknown>;
-  };
+  attachmentData?: FeedbackAttachmentData;
 }
 
 export interface FeedbackReportReceipt {
@@ -605,6 +608,10 @@ export interface DroidexApi {
   checkAppUpdate: (shouldDownload: boolean) => Promise<AppUpdateCheckResult>;
   downloadAppUpdate: () => Promise<void>;
   restartToUpdate: () => Promise<void>;
+  previewFeedbackAttachments: (
+    data: Omit<FeedbackAttachmentData, 'screenshot'>,
+    screenshot: boolean,
+  ) => Promise<FeedbackAttachmentData>;
   submitFeedbackReport: (report: FeedbackReportRequest) => Promise<FeedbackReportReceipt>;
   getUsageAnalytics: () => Promise<{ enabled: boolean }>;
   setUsageAnalytics: (enabled: boolean) => Promise<{ enabled: boolean }>;

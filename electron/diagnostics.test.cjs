@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createDiagnostics, normalizeAttachmentData, scrubEvent } = require('./diagnostics.cjs');
+const { createDesktopApi } = require('./desktopApi.cjs');
+const { createDesktopIpc } = require('./desktopIpc.cjs');
+const { registerDiagnosticsIpc } = require('./diagnosticsIpc.cjs');
 
 function missingFile(name) {
   return Object.assign(new Error(`missing ${name}`), { code: 'ENOENT' });
@@ -358,6 +361,52 @@ test('attached app state is cut to its allowlisted fields', () => {
     activeSessionCount: 3,
     view: 'chat',
   });
+});
+
+test('feedback previews locally and sends the filtered data and fitted PNG without recapture', async () => {
+  const { diagnostics, requests } = recordingDiagnostics();
+  const desktopIpc = createDesktopIpc({ ipcMain: { handle() {} } });
+  registerDiagnosticsIpc({ desktopIpc, diagnostics });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  let captures = 0;
+  const sender = {
+    async capturePage() {
+      captures++;
+      return {
+        isEmpty: () => false,
+        getSize: () => ({ width: 800 }),
+        toPNG: () => Buffer.alloc(500_001),
+        resize: () => ({ toPNG: () => png }),
+      };
+    },
+  };
+  const api = createDesktopApi({
+    invoke: (channel, data) => desktopIpc.invoke(channel, data, sender),
+  });
+  const data = {
+    appState: { view: 'chat', cwd: '/private' },
+    sessionLog: [{ category: 'session', message: 'x'.repeat(600), timestamp: 100 }],
+  };
+  const withoutImage = await api.previewFeedbackAttachments(data, false);
+  assert.equal(captures, 0);
+  assert.deepEqual(withoutImage.appState, { view: 'chat' });
+  assert.equal(withoutImage.sessionLog[0].message.length, 500);
+  const preview = await api.previewFeedbackAttachments(data, true);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(preview, { ...withoutImage, screenshot: png.toString('base64') });
+
+  await api.submitFeedbackReport({
+    category: 'bug',
+    description: 'visual glitch',
+    attachmentData: preview,
+  });
+  assert.equal(captures, 1);
+  assert.equal(requests.length, 1);
+  const { lines, attachment } = envelopeParts(requests[0].request, png.length);
+  const event = JSON.parse(lines[2]);
+  assert.deepEqual(event.extra.session_log, preview.sessionLog);
+  assert.deepEqual(event.contexts.app_state, preview.appState);
+  assert.equal(attachment.toString('base64'), preview.screenshot);
 });
 
 test('manual feedback attachments deliver the session log, app state, and raw screenshot bytes', async () => {

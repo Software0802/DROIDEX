@@ -1,54 +1,53 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { submitFeedbackReport } from './feedbackReport';
+import type { FeedbackAttachmentData, FeedbackReportRequest } from './desktopContract';
+import { previewFeedbackAttachments, submitFeedbackReport } from './feedbackReport';
 import {
   addDiagnosticsBreadcrumb,
   setDiagnosticsContext,
   __resetDiagnosticsForTest,
 } from './rendererDiagnostics';
 
-/** Submits through a fake desktop bridge and returns the report it received. */
-async function submitCaptured(input: Parameters<typeof submitFeedbackReport>[0]) {
+test('feedback sends only the checked parts of the preview even if the session changes', async (t) => {
+  __resetDiagnosticsForTest();
+  const reports: FeedbackReportRequest[] = [];
   const originalWindow = globalThis.window;
-  let captured: {
-    attachmentData?: { sessionLog?: Array<{ message?: string }>; appState?: unknown };
-  } = {};
-  globalThis.window = {
-    ...globalThis.window,
-    droidex: {
-      submitFeedbackReport: async (report: typeof captured) => {
-        captured = report;
-        return { reportId: 'RPT-1', userId: 'USR-1', eventId: 'EVT-1' };
+  Object.assign(globalThis, {
+    window: {
+      droidex: {
+        previewFeedbackAttachments: async (data: FeedbackAttachmentData, screenshot: boolean) =>
+          screenshot ? { ...data, screenshot: 'png' } : data,
+        submitFeedbackReport: async (report: FeedbackReportRequest) => {
+          reports.push(report);
+          return { reportId: 'RPT-1', userId: 'USR-1', eventId: 'EVT-1' };
+        },
       },
     },
-  } as unknown as typeof globalThis.window;
-  try {
-    await submitFeedbackReport(input);
-  } finally {
+  });
+  t.after(() => {
     globalThis.window = originalWindow;
-  }
-  return captured;
-}
+    __resetDiagnosticsForTest();
+  });
 
-test('submitFeedbackReport attaches the session log and app state only when asked', async () => {
-  __resetDiagnosticsForTest();
+  const draft: FeedbackReportRequest = { category: 'bug', description: 'crashed on switch' };
+  const all = { sessionLog: true, appState: true, screenshot: true };
+  const none = { sessionLog: false, appState: false, screenshot: false };
   addDiagnosticsBreadcrumb('session', 'mode changed to spec');
   setDiagnosticsContext({ interactionMode: 'spec', view: 'chat' });
+  assert.deepEqual(await previewFeedbackAttachments(none), {});
+  const preview = await previewFeedbackAttachments(all);
+  assert.equal(reports.length, 0);
+  assert.equal(preview.sessionLog?.length, 1);
+  assert.equal(preview.sessionLog?.[0]?.message, 'mode changed to spec');
+  assert.deepEqual(preview.appState, { interactionMode: 'spec', view: 'chat' });
+  assert.equal(preview.screenshot, 'png');
 
-  const report = await submitCaptured({
-    category: 'bug',
-    description: 'crashed on switch',
-    attachments: { sessionLog: true, appState: true, screenshot: false },
-  });
-  assert.ok(report.attachmentData, 'attachmentData should be present');
-  assert.equal(report.attachmentData.sessionLog?.length, 1);
-  assert.equal(report.attachmentData.sessionLog?.[0]?.message, 'mode changed to spec');
-  assert.deepEqual(report.attachmentData.appState, { interactionMode: 'spec', view: 'chat' });
-
-  const textOnly = await submitCaptured({
-    category: 'other',
-    description: 'just text report',
-    attachments: { sessionLog: false, appState: false, screenshot: false },
-  });
-  assert.equal(textOnly.attachmentData, undefined);
+  addDiagnosticsBreadcrumb('session', 'later event');
+  setDiagnosticsContext({ view: 'later view' });
+  await submitFeedbackReport(draft, preview, all);
+  await submitFeedbackReport(draft, preview, { ...none, appState: true });
+  await submitFeedbackReport(draft, preview, none);
+  assert.deepEqual(reports[0], { ...draft, attachmentData: preview });
+  assert.deepEqual(reports[1].attachmentData, { appState: preview.appState });
+  assert.equal(reports[2].attachmentData, undefined);
 });

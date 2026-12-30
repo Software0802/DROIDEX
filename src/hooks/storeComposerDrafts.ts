@@ -1,4 +1,5 @@
 import {
+  isComposerDraftHydrationPending,
   markComposerDraftRemoved,
   takeComposerDraftHydrationMarks,
   writeComposerDraft,
@@ -60,7 +61,7 @@ function leaveDraft(state: AppState, id: string, scope: string): AppState {
   const key = `draft:${id}` as const;
   const promoted = state.composerDraftAliases[key];
   const composerDrafts =
-    !promoted && hasDraftContent(state, id)
+    !promoted && (isComposerDraftHydrationPending() || hasDraftContent(state, id))
       ? writeComposerDraft(state.composerDrafts, key, () => ({ scope }))
       : pruneComposerDrafts(state.composerDrafts, (candidate) => candidate === key);
   return {

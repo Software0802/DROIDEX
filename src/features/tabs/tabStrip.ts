@@ -24,6 +24,7 @@ import {
   moveTile,
   newChatTile,
   removeTile,
+  renameTile,
   singleTileGrid,
   splitTile,
   withColumnSplit,
@@ -103,6 +104,8 @@ export type LivePageSource = Pick<
 >;
 export type ProductSource = LivePageSource & Pick<AppState, 'chatMetadata'>;
 export type TabStripSource = ProductSource & Pick<AppState, 'sessions'>;
+type TabActionSource = TabStripSource &
+  Pick<AppState, 'composerDrafts' | 'pendingCompose' | 'heldComposeOrigins'>;
 
 const MAX_CLOSED_TABS = 20;
 
@@ -395,12 +398,12 @@ export function openTab(strip: TabStrip, page: FocusedPage, live: TabPage): TabS
   return insertTab(strip, newTab(page), live, activeIndex + 1);
 }
 
+export function draftIsHeld(state: Pick<AppState, 'heldComposeOrigins'>, tileId: string) {
+  return Object.values(state.heldComposeOrigins).some((origin) => origin?.tileId === tileId);
+}
+
 // Closing the last tab leaves a fresh new-chat tab, unless it already is one.
-function closeTab(
-  state: TabStripSource & Pick<AppState, 'composerDrafts' | 'pendingCompose'>,
-  tabId: string,
-  live: TabPage,
-): TabStrip {
+function closeTab(state: TabActionSource, tabId: string, live: TabPage): TabStrip {
   const strip = state.tabStrip;
   const index = strip.tabs.findIndex((tab) => tab.id === tabId);
   if (index === -1) return strip;
@@ -410,6 +413,7 @@ function closeTab(
   const closedTabs =
     page.kind === 'new-chat' &&
     !hasDraftContent(state.composerDrafts, tab.tileId) &&
+    !draftIsHeld(state, tab.tileId) &&
     !Object.values(state.pendingCompose).some((pending) => pending?.recovery?.tileId === tab.tileId)
       ? strip.closedTabs
       : [...strip.closedTabs, { tab, index }].slice(-MAX_CLOSED_TABS);
@@ -457,15 +461,24 @@ export function tabWithoutChats(
 
 // The tab returns where it was, or at the end if the strip has since shrunk. A
 // split tab comes back without the chats opened elsewhere since it closed.
-function reopenClosedTab(strip: TabStrip, live: TabPage): TabStrip {
+function reopenClosedTab(state: TabActionSource, live: TabPage): TabStrip {
+  const strip = state.tabStrip;
   const closed = strip.closedTabs.at(-1);
   if (!closed) return strip;
   const remaining = { ...strip, closedTabs: strip.closedTabs.slice(0, -1) };
   const isOpen = (appSessionId: string) =>
     strip.tabs.some((tab) => pageShowsChat(tabPage(strip, tab, live), appSessionId));
-  const tab =
+  let tab =
     closed.tab.page.kind === 'tiles' ? tabWithoutChats(closed.tab, isOpen, false) : closed.tab;
   if (!tab) return remaining;
+  if (tab.page.kind === 'new-chat' && draftIsHeld(state, tab.tileId)) {
+    tab = { ...tab, tileId: crypto.randomUUID() };
+  } else if (tab.page.kind === 'tiles') {
+    const draft = newChatTile(tab.page.grid);
+    if (draft && draftIsHeld(state, draft.id)) {
+      tab = withGrid(tab, renameTile(tab.page.grid, draft.id, crypto.randomUUID()));
+    }
+  }
   return insertTab(remaining, tab, live, Math.min(closed.index, strip.tabs.length));
 }
 
@@ -541,10 +554,7 @@ function withLiveGrid(
   return grid === live.grid ? strip : withActiveGrid(strip, grid);
 }
 
-export function reduceTabStrip(
-  state: TabStripSource & Pick<AppState, 'composerDrafts' | 'pendingCompose'>,
-  action: TabAction,
-): TabStrip {
+export function reduceTabStrip(state: TabActionSource, action: TabAction): TabStrip {
   const strip = state.tabStrip;
   const live = livePage(state);
   switch (action.type) {
@@ -557,7 +567,7 @@ export function reduceTabStrip(
     case 'CLOSE_TAB':
       return closeTab(state, action.tabId, live);
     case 'REOPEN_CLOSED_TAB':
-      return reopenClosedTab(strip, live);
+      return reopenClosedTab(state, live);
     case 'REORDER_TABS':
       return reorderTabs(strip, action.tabIds);
     case 'SPLIT_TILE':

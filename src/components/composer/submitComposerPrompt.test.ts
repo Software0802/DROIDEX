@@ -162,6 +162,8 @@ test('a first message keeps the Canvas its draft was on when it was sent', async
     actions.push(action);
     state = reducer(state, action);
   };
+  const key = `draft:${tileId}` as const;
+  dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text: snapshot.text }) });
   dispatch({ type: 'HOLD_COMPOSE_ORIGIN', holdId: 'send' });
   const file = { id: 'first', name: 'first.txt', path: '/objects/first.txt', sequence: 0 };
   const pendingFiles = Promise.withResolvers<(typeof file)[]>();
@@ -182,7 +184,7 @@ test('a first message keeps the Canvas its draft was on when it was sent', async
       clearTextAndHistory: noop,
       clearPastedTexts: noop,
       resetHistory: noop,
-      reset: noop,
+      reset: () => dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text: '' }) }),
     },
     attachments: {
       intakeSequence: () => 1,
@@ -233,8 +235,12 @@ test('a first message keeps the Canvas its draft was on when it was sent', async
   dispatch({ ...start, canvas: { canvasId: 'canvas-opened-later' } });
   const other = `draft:${activeDraftTileId(state)}` as const;
   dispatch({ type: 'COMPOSER_EDIT', key: other, update: () => ({ text: 'different board' }) });
+  dispatch(start);
+  const back = `draft:${activeDraftTileId(state)}` as const;
+  dispatch({ type: 'COMPOSER_EDIT', key: back, update: () => ({ text: 'new work' }) });
   pendingFiles.resolve([file]);
   await submit;
+  assert.equal(state.composerDrafts[back]?.text, 'new work');
   const pending = actions.find((action) => action.type === 'SET_PENDING_COMPOSE');
   assert.equal(pending?.canvas?.canvasId, 'canvas-sent');
   assert.ok(pending);

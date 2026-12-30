@@ -10,6 +10,7 @@ import {
 } from '../features/composer-drafts/composerDrafts';
 import type { Action, AppState } from './useStore';
 import { hasDraftContent } from '../features/composer-drafts/composerDraftStaging';
+import { draftIsHeld } from '../features/tabs/tabStrip';
 import {
   closedDraftTileIds,
   composeOrigin,
@@ -91,7 +92,8 @@ function enterDraft(state: AppState, scope: string, initialPrompt?: string): App
   for (const [key, draft] of Object.entries(state.composerDrafts).reverse()) {
     if (!key.startsWith('draft:') || draft?.scope !== scope) continue;
     const id = key.slice('draft:'.length);
-    if (unavailable.has(id) || !hasDraftContent(state.composerDrafts, id)) continue;
+    if (unavailable.has(id) || draftIsHeld(state, id) || !hasDraftContent(state.composerDrafts, id))
+      continue;
     return { ...state, tabStrip: withFocusedTileId(state.tabStrip, id) };
   }
   return state;

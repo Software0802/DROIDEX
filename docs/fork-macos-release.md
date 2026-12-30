@@ -46,9 +46,9 @@ flowchart TD
 
 | 环境 | 仅在受保护设置中配置 |
 | --- | --- |
-| fork-macos-sign | Variables 为 `APPLE_TEAM_ID`、`SPARKLE_PUBLIC_KEY`。Secrets 为 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`、`APPLE_API_KEY_P8_BASE64`、`SPARKLE_PRIVATE_KEY`、`CANDIDATE_PASSWORD` |
-| fork-macos-publish | Secrets 为 `CANDIDATE_PASSWORD`、`IMMUTABILITY_TOKEN`。与签名环境使用同一高熵单行候选口令 |
-| github-pages | 无签名密钥。仅此部署任务可写 Pages、获取 OIDC 令牌 |
+| fork-macos-sign | Variables 为 `APPLE_TEAM_ID`、`SPARKLE_PUBLIC_KEY`。Secrets 为 `REVIEW_TOKEN`、`CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`、`APPLE_API_KEY_P8_BASE64`、`SPARKLE_PRIVATE_KEY`、`CANDIDATE_PASSWORD` |
+| fork-macos-publish | Secrets 为 `REVIEW_TOKEN`、`CANDIDATE_PASSWORD`、`IMMUTABILITY_TOKEN`。与签名环境使用同一高熵单行候选口令 |
+| github-pages | Secret 为 `REVIEW_TOKEN`。无签名密钥。仅此部署任务可写 Pages、获取 OIDC 令牌 |
 
 证书用 base64 P12，公证密钥用 base64 P8。工作流使用短期 GitHub 令牌操作本库。[公开仓库的 Actions 产物可被登录读者下载](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)，因此候选仅保留加密归档七天。摘要和构建日志仍可见。不要把秘密、个人信息或私有路径写入说明、日志、Issue 或命令行参数。
 

@@ -1341,15 +1341,15 @@ Anchoring `require` is not a boundary on its own: node resolution also walks anc
 
 ## Update path
 
-Free macOS builds (self-signed when configured, otherwise ad-hoc) use Sparkle against architecture-specific,
-EdDSA-signed appcasts and ZIPs attached to this repository's GitHub releases.
-Installs up to 1.8.3 read the same feed from the `droidex-anas/droidex-releases`
-mirror. With automatic updates on
-(the default), DROIDEX checks for a new version and downloads it in the
-background, at most three times for one release; with them off, it does both only
-when the user asks. Either way it installs when they restart into it or next
-quit. The future Developer ID path uses `electron-updater` and
-`latest-mac.yml`. The source archives GitHub adds to a release are never an update.
+The [Software0802 macOS release](fork-macos-release.md) reads a signed,
+architecture-specific appcast from the fork's GitHub Pages site. Local builds
+have no update channel. Automatic checks are off by default. Privacy Mode pauses
+them and leaves manual checks available in Settings and the application menu.
+
+Checking shows the version and release notes. Only **Download update** starts
+a download. Electron rechecks the signed feed and requires fresh confirmation
+if the version or notes changed. The native bridge checks the version, build
+and ZIP URL against the confirmed release before accepting it from Sparkle.
 
 `electron/appUpdater.cjs` owns the update from a found release to the restart
 and sends each state to the renderer, which shows it above the profile in the

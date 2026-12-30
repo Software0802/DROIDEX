@@ -1,7 +1,8 @@
 # Deployment Observability
 
-Start with the human release checklist in [`releasing.md`](releasing.md). This
-document records the deeper controls, trust boundaries, and operational checks.
+For Software0802/DROIDEX, use the [fork macOS release checklist](fork-macos-release.md).
+The website release, tag trigger, mirror and preflight instructions below describe
+upstream. This fork uses a manually dispatched workflow on `integration/droiedx`.
 
 This project observes release readiness through GitHub Actions, verified build
 artifacts, updater configuration, private crash intake, and local runtime logs.
@@ -98,9 +99,15 @@ Sparkle 2.9.5 is downloaded from its pinned official release and verified by
 SHA-256 during the build. Each architecture reads only its matching HTTPS
 appcast. The appcast and enclosed ZIP are signed with DROIDEX's EdDSA key;
 release verification checks both signatures against the public key embedded in
-the app. DROIDEX downloads updates in the background unless the user turns
-automatic updates off, and installs one only when they restart into it or next
-quit.
+the app.
+
+For the fork, verify that an automatic check, when enabled, only offers a
+release. Privacy Mode pauses automatic checks. Manual checks still work on a
+configured build. Confirm that **Later** leaves the ZIP untouched and that
+**Download update** rechecks the version and notes before fetching it. A ready
+update installs on restart or quit. Local builds have updates disabled.
+
+For the upstream website release, follow its key management and publishing steps.
 Keep the private key only in the macOS Keychain and the protected
 `macos-release` GitHub environment.
 

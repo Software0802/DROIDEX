@@ -6,10 +6,12 @@ import { activeDraftTileId } from '../features/tabs/tabNavigation';
 import type { ComposerDraft, ComposerDraftPatch } from '../features/composer-drafts/composerDrafts';
 import { settleComposerDraftLifecycle } from '../features/composer-drafts/composerDraftLifecycle';
 import { bootComposerDrafts } from '../features/composer-drafts/composerDraftBoot';
+import { loadComposerDrafts } from '../features/composer-drafts/composerDraftStorage';
 import { saveComposerDraftsNow } from '../features/composer-drafts/composerDraftWriter';
 import { withLocalStorageMap } from '../test/localStorage';
 import { sessionSummary } from '../test/sessionSummary';
 import { draftScope, type FirstPromptDraft } from './storeComposerDrafts';
+import { persistStoreChanges } from './storePersistence';
 import { initialState, reducer, type Action, type AppState } from './useStore';
 
 const skill: SkillInfo = {
@@ -223,15 +225,30 @@ function draftKey(state: AppState) {
 const newTab: Action = { type: 'OPEN_NEW_TAB', product: 'chat' };
 const start: Action = { type: 'START_CHAT', cwd: '/a', executionMode: 'local' };
 
-test('opening a notification before drafts load leaves the original workspace draft reachable', () => {
+test('opening a notification before drafts load leaves the original workspace draft reachable', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   withLocalStorageMap({}, () => {
     let state = reducer({ ...initialState, sessions: { b: sessionSummary('b') } }, start);
     const key = draftKey(state);
-    saveComposerDraftsNow({ [key]: draft({ text: 'saved', images: [image('one')] }) });
+    const saved = {
+      [key]: draft({ text: 'saved', images: [image('one')] }),
+      'chat:b': draft({ text: 'old', images: [image('two')] }),
+    };
+    saveComposerDraftsNow(saved);
+    const previous = state;
     state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: 'b' });
+    persistStoreChanges(previous, state);
+    t.mock.timers.tick(500);
+    assert.deepEqual(loadComposerDrafts(), saved);
+
+    state = reducer(state, write('chat:b', { text: 'new' }));
+    const edited = state;
     bootComposerDrafts(state, (merge) => {
       state = reducer(state, { type: 'COMPOSER_HYDRATE', merge });
     });
+    persistStoreChanges(edited, state);
+    t.mock.timers.tick(500);
+    assert.deepEqual(loadComposerDrafts()['chat:b'], { ...saved['chat:b'], text: 'new' });
 
     state = reducer(state, start);
     assert.equal(draftKey(state), key);

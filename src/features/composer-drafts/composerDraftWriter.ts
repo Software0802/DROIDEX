@@ -2,6 +2,7 @@ import { getLocalStorage } from '../../lib/localStorage';
 import {
   composerDraftIsEmpty,
   composerDraftTextChars,
+  isComposerDraftHydrationPending,
   MAX_PERSISTED_DRAFT_ITEMS,
   MAX_PERSISTED_DRAFT_TEXT_CHARS,
   type ComposerDraft,
@@ -60,6 +61,7 @@ export function flushComposerDrafts(drafts: ComposerDrafts | null = pending): vo
 }
 
 export function saveComposerDrafts(drafts: ComposerDrafts): void {
+  if (isComposerDraftHydrationPending()) return;
   pending = drafts;
   if (timer !== null) return;
   timer = setTimeout(flushComposerDrafts, SAVE_DELAY_MS);

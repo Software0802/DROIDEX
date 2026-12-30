@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
+import { claudeAutoFixHook, claudeCanUseTool } from '../providers/claude/claudePermissions.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { start, toolCaller } from '../testing/leadToolFixture.js';
 import { runningWorker } from '../testing/projectRuntimeFixture.js';
@@ -92,6 +93,50 @@ test('Bypass asks the lead once per request, with no approval to click or replay
     false,
   );
   assert.equal(h.manager.interactions.hasPending(appSessionId), false);
+});
+
+test('Claude observes ordinary tools without asking, but a permission request still needs a decision', async (t) => {
+  const { h, interactions, appSessionId, flush, ticket, decide, record } = await reviewingLead(t);
+  const hook = claudeAutoFixHook(interactions).hooks[0];
+  const cwd = interactions.sessionFolder?.();
+  assert.ok(cwd);
+  const options = { signal: new AbortController().signal, toolUseID: 'Edit', requestId: 'edit' };
+  const observe = (tool_name: string, tool_input: Record<string, string>) =>
+    hook(
+      {
+        hook_event_name: 'PreToolUse',
+        tool_name,
+        tool_input,
+        tool_use_id: tool_name,
+        session_id: 'chat',
+        cwd,
+        transcript_path: '/unused',
+        permission_mode: 'bypassPermissions',
+      },
+      tool_name,
+      options,
+    );
+  const file = { file_path: 'file.ts' };
+  assert.deepEqual(await observe('Read', file), {});
+  assert.deepEqual(await observe('Edit', file), {});
+  assert.deepEqual(await observe('Bash', { command: 'git status' }), {});
+  for (const command of ['npm publish', 'gh pr merge 7'])
+    assert.deepEqual(await observe('Bash', { command }), {
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' },
+    });
+  assert.deepEqual(record().inbox, []);
+  const canUse = claudeCanUseTool(
+    appSessionId,
+    interactions,
+    () => false,
+    () => 'high',
+  );
+  const decision = canUse('Edit', file, options);
+  await flush();
+  assert.equal(record().inbox.length, 1);
+  await decide(ticket(), 'deny');
+  assert.equal((await decision)?.behavior, 'deny');
+  assert.ok(!h.events.some((event) => event.type === 'approval.requested'));
 });
 
 test('only Bypass on the lead vetoes a provider shortcut for an ordinary worker edit', async (t) => {

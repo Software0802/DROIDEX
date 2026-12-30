@@ -28,19 +28,19 @@ export function useQueuedPromptDelivery({
 }): void {
   const store = useStoreApi();
   const dispatch = useStoreDispatch();
-  const guard = useMemo(createPromptQueueDeliveryGuard, []);
-  const generation = useRef(0);
-  const wasReady = useRef(false);
+  // Send now must not wait behind a cancelled file check.
+  const guard = useMemo(() => (ready ? createPromptQueueDeliveryGuard() : null), [ready]);
+  const active = useRef<ReturnType<typeof store.preparations.start> | null>(null);
   useLayoutEffect(
     () => () => {
-      generation.current += 1;
-      wasReady.current = false;
+      active.current?.finish();
+      active.current = null;
     },
     [ready],
   );
 
   const deliverPrompt = useCallback(async () => {
-    if (isAppUpdateInstalling()) return;
+    if (!guard || isAppUpdateInstalling()) return;
     // A chat that is gone from the store has nothing left to deliver to.
     const isSessionIdle = () => {
       const sessions: Partial<AppState['sessions']> = store.getState().sessions;
@@ -53,9 +53,14 @@ export function useQueuedPromptDelivery({
     };
     if (!queueHead()) return;
     if (!isSessionIdle()) return;
-    const capturedGeneration = generation.current;
     const preparation = store.preparations.start(store.getState().sessions[appSessionId]);
-    const cancelled = () => preparation.signal.aborted || generation.current !== capturedGeneration;
+    active.current = preparation;
+    const cancelled = () => preparation.signal.aborted || active.current !== preparation;
+    // A cancellation can leave readiness unchanged (for example a runtime
+    // restart). Hold this head now so the user can explicitly retry it.
+    preparation.signal.addEventListener('abort', () => {
+      if (active.current === preparation) dispatch({ type: 'HOLD_QUEUE', appSessionId });
+    });
     try {
       await guard.run(async () => {
         if (cancelled()) return;
@@ -130,8 +135,7 @@ export function useQueuedPromptDelivery({
 
   useEffect(() => {
     // Removing a sent head must not send the next one before its turn starts.
-    if (ready && !wasReady.current) void deliverPrompt();
-    wasReady.current = ready;
+    if (ready && !active.current) void deliverPrompt();
   }, [deliverPrompt, ready]);
 }
 

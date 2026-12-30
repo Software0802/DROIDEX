@@ -4,6 +4,7 @@ import { sameEntries } from '../../features/tabs/tabStrip';
 import { useSessionWorkingDirectory } from '../../hooks/useSessionWorkingDirectory';
 import { useStoreDispatch, useStoreSelector, type AppState } from '../../hooks/useStore';
 import { useAppUpdateInstalling } from '../../lib/appUpdate';
+import { isChatHidden } from '../../lib/chatMetadata';
 import { sessionIsLive } from '../../lib/sessions';
 import { useActiveUsageLimit } from './useActiveUsageLimit';
 import { useQueuedPromptDelivery } from './useQueuedPromptDelivery';
@@ -11,7 +12,10 @@ import { useQueuedPromptDelivery } from './useQueuedPromptDelivery';
 // One owner for each queue, even when its composer is hidden or open twice.
 export default function QueuedPromptDeliveries() {
   const chats = useStoreSelector(
-    (state) => Object.keys(state.promptQueue).filter((id) => state.promptQueue[id].length > 0),
+    (state) =>
+      Object.keys(state.promptQueue).filter(
+        (id) => state.promptQueue[id].length > 0 && !isChatHidden(state.chatMetadata[id]),
+      ),
     sameEntries,
   );
   const { projects, loaded } = useProjects();
@@ -37,7 +41,9 @@ export default function QueuedPromptDeliveries() {
 
 function QueueMove({ from, to }: { from: string; to: string }) {
   const dispatch = useStoreDispatch();
-  const isOpen = useStoreSelector((state) => to in state.sessions);
+  const isOpen = useStoreSelector(
+    (state) => to in state.sessions && !isChatHidden(state.chatMetadata[to]),
+  );
   useEffect(() => {
     if (isOpen) dispatch({ type: 'MOVE_QUEUE', fromAppSessionId: from, toAppSessionId: to });
   }, [dispatch, from, isOpen, to]);

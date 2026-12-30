@@ -5,7 +5,7 @@ import type { Action, AppState } from './useStore';
 
 // Resume publishes a create for the same chat. Stop publishes a paused
 // summary, whereas an ordinary turn can finish with phase still running.
-function promptInterrupted(
+export function promptInterrupted(
   previous: SessionSummary | undefined,
   next: SessionSummary,
   action: Action,

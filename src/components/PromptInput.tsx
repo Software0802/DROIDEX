@@ -161,19 +161,9 @@ import { toast } from '../lib/toast';
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
 const ComposerEditor = lazy(() => import('./composer/ComposerEditor'));
-// Chromium remembers a rejected module URL until reload. The next attachment
-// change can request the same previews at a fresh URL once.
-const previewLoaders = [
-  () => import('./composer/ComposerAttachments'),
-  ...Object.values(
-    import.meta.glob<typeof AttachmentModule>('./composer/ComposerAttachments.tsx', {
-      query: '?retry',
-    }),
-  ),
-];
 const attachmentError = (
   <p role="alert" className="px-3 pt-2 text-caption text-danger">
-    Can’t show attachments. Reloading may clear queued messages and Library attachments.
+    Can’t preview attachments. You can still send your draft.
   </p>
 );
 const loadingAttachments = (
@@ -1913,30 +1903,24 @@ export default function PromptInput({
   const hasTiles = chipCount > pastedTexts.filter((pasted) => pasted.quoted).length;
   const showTiles = !questionCoversField && hasTiles;
   // The cards and viewer load together, but the viewer stays outside the drop target.
-  // Undefined while loading, null on failure until the next attachment change.
+  // Undefined while loading, null on failure.
   const [preview, setPreview] = useState<typeof AttachmentModule | null>();
   const needsPreview = showTiles && !preview;
-  const previewAttempt = useRef(0);
   useLayoutEffect(() => {
     if (!needsPreview) return;
-    const load = previewLoaders.at(previewAttempt.current);
-    if (!load) return;
-    setPreview(undefined);
     let cancelled = false;
-    void load().then(
+    void import('./composer/ComposerAttachments').then(
       (module) => {
         if (!cancelled) setPreview(module);
       },
       () => {
-        if (cancelled) return;
-        previewAttempt.current++;
-        setPreview(null);
+        if (!cancelled) setPreview(null);
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [needsPreview, draftKey, chipCount]);
+  }, [needsPreview, chipCount]);
   // On touch a running turn's Stop stays beside a draft's Send.
   const stopBesideSend = touch && isLive && hasContent && !turnStarting && !voiceHere;
   // Two actions at the send's end leave the phone's chips less of the row.

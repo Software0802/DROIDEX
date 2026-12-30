@@ -660,7 +660,6 @@ export default function PromptInput({
   const editorCardRef = useRef<HTMLDivElement>(null);
   // Flips once the lazy editor mounts, so a caret queued for it is applied.
   const [editorReady, setEditorReady] = useState(false);
-  const submittingRef = useRef(false);
   const turnStartingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const turnStartingTargetKeyRef = useRef<string | null>(null);
   const turnStartingPendingRegisteredRef = useRef(false);
@@ -668,11 +667,15 @@ export default function PromptInput({
   const consumedComposerSeedId = useRef<number | null>(null);
   // The draft a seed that goes out at once makes, sent once it is the draft.
   const seedToSend = useRef<string | null>(null);
-  // A seed that came while a submit was going out, or a seed was about to be
-  // sent, waits for it to settle, so it is not added to that prompt's text.
-  // The count moves as it settles.
-  const seedWaiting = useRef(false);
-  const [submitSettled, setSubmitSettled] = useState(0);
+  // The store publishes the draft reset in its layout effect. Until the composer
+  // reads it back, both Enter and a waiting browser prompt see the previous draft.
+  const { current: submitting } = useRef(new Set<typeof draftKey>());
+  const [settledDrafts, setSettledDrafts] = useState<(typeof draftKey)[]>([]);
+  useLayoutEffect(() => {
+    if (!settledDrafts.length) return;
+    for (const key of settledDrafts) submitting.delete(key);
+    setSettledDrafts((keys) => keys.filter((key) => !settledDrafts.includes(key)));
+  }, [submitting, settledDrafts]);
 
   const activeSession = state.activeSession;
   const sharesSimulator = useSimulatorShared(activeSession?.appSessionId);
@@ -1006,16 +1009,15 @@ export default function PromptInput({
   const restoreRef = useRef<((prompt: QueuedPrompt) => void) | null>(null);
   useEffect(() => {
     if (!composerSeed || consumedComposerSeedId.current === composerSeed.id) return;
-    if (submittingRef.current || seedToSend.current !== null) {
-      seedWaiting.current = true;
+    if (submitting.has(draftKey) || settledDrafts.includes(draftKey) || seedToSend.current !== null)
       return;
-    }
+    // Claim this seed once, even if the effect runs again before the store publishes the change.
     consumedComposerSeedId.current = composerSeed.id;
+    dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
     setRecalled();
     // A prompt taken back comes back whole: its chips and replies too.
     if (composerSeed.prompt) {
       restoreRef.current?.(composerSeed.prompt);
-      dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
       return;
     }
     // Notes and suggestion cards append to an in-progress draft. A surface
@@ -1033,11 +1035,17 @@ export default function PromptInput({
     }
     seedToSend.current = composerSeed.send ? text : null;
     setVisualizeSelected(false);
-    // Consume the seed so a later remount does not re-apply stale text over the
-    // user's edits, and guard by seed id so a double-invoked effect cannot
-    // duplicate the text.
-    dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
-  }, [composerSeed, input, dispatch, setRecalled, setVisualizeSelected, submitSettled]);
+  }, [
+    composerSeed,
+    draftKey,
+    input,
+    dispatch,
+    setInput,
+    setRecalled,
+    setVisualizeSelected,
+    submitting,
+    settledDrafts,
+  ]);
 
   // Restore the caret after a programmatic replacement. The editor syncs the
   // new text in its own effect (child effects run first), so by the time this
@@ -1253,18 +1261,17 @@ export default function PromptInput({
     return result;
   };
 
+  const beginSubmit = () => {
+    if (submitting.has(draftKey)) return false;
+    submitting.add(draftKey);
+    return true;
+  };
   const settleSubmit = () => {
-    submittingRef.current = false;
-    if (!seedWaiting.current) return;
-    seedWaiting.current = false;
-    setSubmitSettled((count) => count + 1);
+    setSettledDrafts((keys) => [...keys, draftKey]);
   };
 
-  // Re-entry guard: submit still awaits in-flight image encodes before the
-  // input is cleared, so a second Enter during that window would resend.
   const handleSubmit = async (mode: SubmitMode = 'queue') => {
-    if (submittingRef.current) return;
-    submittingRef.current = true;
+    if (!beginSubmit()) return;
     // Only a send without a chat creates one, so only it needs a place held.
     const originHoldId = activeSession ? null : holdComposeOrigin();
     try {
@@ -1384,11 +1391,10 @@ export default function PromptInput({
     visibleTargetKey,
     visibleTargetKeyRef,
     beginSave: () => {
-      if (submittingRef.current) throw new Error('A prompt is already being saved or sent.');
+      if (!beginSubmit()) throw new Error('A prompt is already being saved or sent.');
       const revision = composerDraft.revision();
       const intakeCutoff = composerDraft.intakeSequence();
       const attachedPaths = stagedFilesInIntakeOrder();
-      submittingRef.current = true;
       return {
         draft: {
           input,

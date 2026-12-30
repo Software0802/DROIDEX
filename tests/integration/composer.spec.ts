@@ -213,6 +213,45 @@ test('the first prompt opens a chat and a queued follow-up waits for its turn', 
   await expect(queue).not.toBeVisible();
 });
 
+test('pressing Enter twice sends one draft and retyping the same words sends another', async ({
+  page,
+}) => {
+  const { composer, submissions, finishFirstTurn } = await startComposerTurn(page);
+  finishFirstTurn();
+  await expect(page.getByRole('button', { name: 'Stop turn' })).toHaveCount(0);
+
+  await composer.fill('Keep going');
+  await composer.evaluate(async (editor) => {
+    const sent = Promise.withResolvers<void>();
+    const send = WebSocket.prototype.send;
+    const enter = () =>
+      editor.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    try {
+      WebSocket.prototype.send = function (data) {
+        send.call(this, data);
+        if (typeof data === 'string' && JSON.parse(data).type === 'session.send') sent.resolve();
+      };
+      enter();
+      await sent.promise;
+    } finally {
+      WebSocket.prototype.send = send;
+    }
+    // Let the send promises settle without yielding to the render that clears the draft.
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    enter();
+  });
+  await expect(composer).not.toContainText('Keep going');
+  const message = { type: 'session.send', appSessionId: 'composer-test-chat', text: 'Keep going' };
+  await expect.poll(() => submissions.slice(1)).toMatchObject([message]);
+
+  await composer.fill('Keep going');
+  await composer.press('Enter');
+  await expect(composer).not.toContainText('Keep going');
+  await expect.poll(() => submissions.slice(1)).toMatchObject([message, message]);
+});
+
 test('a queued follow-up sends when its attachment finishes after the current turn', async ({
   page,
 }) => {

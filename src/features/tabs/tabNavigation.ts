@@ -135,12 +135,7 @@ export function showNewChat(
     // new chat on it needs a fresh identity, never the old chat's alias.
     const tab = activeTab(strip);
     if (!tab || !state.composerDraftAliases[`draft:${tab.tileId}`]) return strip;
-    return {
-      ...strip,
-      tabs: strip.tabs.map((entry) =>
-        entry.id === tab.id ? { ...entry, tileId: crypto.randomUUID() } : entry,
-      ),
-    };
+    return withFocusedTileId(strip, crypto.randomUUID());
   }
   const page: FocusedPage = { kind: 'new-chat', draft };
   if (pageProduct(page, state) === 'design') return openTab(strip, page, live);
@@ -148,10 +143,7 @@ export function showNewChat(
   const focusedTileId = live.grid.focusedTileId;
   if (!tile) {
     if (!state.composerDraftAliases[`draft:${focusedTileId}`]) return strip;
-    return withTabPage(strip, strip.activeTabId, {
-      kind: 'tiles',
-      grid: renameFocusedTile(live.grid, crypto.randomUUID()),
-    });
+    return withFocusedTileId(strip, crypto.randomUUID());
   }
   if (tile.id === focusedTileId) return strip;
   return withTabPage(strip, strip.activeTabId, {
@@ -181,24 +173,36 @@ export function composeOrigin(strip: TabStrip): ComposeOrigin | null {
   return { tabId: tab.id, tileId };
 }
 
-// A grid holds at most one new chat, so its tile names the draft.
-function pageDraftTileId(tab: Tab, page: TabPage): string | null {
-  if (page.kind === 'tiles') return newChatTile(page.grid)?.id ?? null;
-  return page.kind === 'new-chat' ? tab.tileId : null;
+// A grid holds at most one new chat, even when another tile has focus.
+function pageDraft(tab: Tab, page: TabPage) {
+  if (page.kind === 'new-chat') return { id: tab.tileId, draft: page.draft };
+  const tile = page.kind === 'tiles' ? newChatTile(page.grid) : undefined;
+  return tile?.page.kind === 'new-chat' ? { id: tile.id, draft: tile.page.draft } : null;
 }
 
-/** The tile of the new chat the active tab shows, if it shows one. */
 export function activeDraftTileId(state: LivePageSource): string | null {
   const tab = activeTab(state.tabStrip);
-  return tab ? pageDraftTileId(tab, livePage(state)) : null;
+  return tab ? (pageDraft(tab, livePage(state))?.id ?? null) : null;
 }
 
-/** The tiles of every new chat the tabs show. */
-export function draftTileIds(state: LivePageSource): string[] {
+export function draftTiles(state: LivePageSource) {
   const live = livePage(state);
   return state.tabStrip.tabs.flatMap(
-    (tab) => pageDraftTileId(tab, tabPage(state.tabStrip, tab, live)) ?? [],
+    (tab) => pageDraft(tab, tabPage(state.tabStrip, tab, live)) ?? [],
   );
+}
+
+export function closedDraftTileIds(strip: TabStrip): string[] {
+  return strip.closedTabs.flatMap(({ tab }) => pageDraft(tab, tab.page)?.id ?? []);
+}
+
+export function withFocusedTileId(strip: TabStrip, tileId: string): TabStrip {
+  const tabs = strip.tabs.map((tab): Tab => {
+    if (tab.id !== strip.activeTabId) return tab;
+    if (tab.page.kind !== 'tiles') return { ...tab, tileId };
+    return { ...tab, page: { kind: 'tiles', grid: renameFocusedTile(tab.page.grid, tileId) } };
+  });
+  return { ...strip, tabs };
 }
 
 type ComposeOrigins = Pick<AppState, 'pendingCompose' | 'heldComposeOrigins'>;

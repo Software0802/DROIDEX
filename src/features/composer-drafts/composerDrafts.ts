@@ -23,6 +23,8 @@ export interface ComposerDraftPastedText extends PastedText {
 }
 
 export interface ComposerDraft {
+  /** Workspace and optional canvas of a new chat left for another page. */
+  scope?: string;
   text: string;
   pastedTexts: ComposerDraftPastedText[];
   attachedFiles: ComposerDraftPath[];

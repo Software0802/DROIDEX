@@ -183,7 +183,7 @@ import {
   reduceComposerDraftsHydrate,
   withoutChatComposerDrafts,
   useComposerDraftStoreEffects,
-  withoutLeftDrafts,
+  reconcileDraftTiles,
   type ComposerDraftWriteAction,
 } from './storeComposerDrafts';
 import {
@@ -673,6 +673,7 @@ export type Action =
   | VoiceAction
   | {
       type: 'START_CHAT';
+      initialPrompt?: string;
       cwd: string;
       executionMode: ChatExecutionMode;
       branch?: string;
@@ -910,7 +911,7 @@ function withoutCanvasRequests(
 }
 
 export function reducer(state: AppState, action: Action): AppState {
-  const next = withoutLeftDrafts(reduceAction(state, action), state);
+  const next = reconcileDraftTiles(reduceAction(state, action), state, action);
   if (
     next.utilityPanels === state.utilityPanels &&
     next.activeAppSessionId === state.activeAppSessionId
@@ -1607,7 +1608,7 @@ function reduceTabAction(state: AppState, action: TabAction): AppState {
           navigationSessionId,
         )
       : entered;
-  const navigated = navigation ? reducer(withVisits, navigation) : withVisits;
+  const navigated = navigation ? reduceAction(withVisits, navigation) : withVisits;
   return withTilesSeen({ ...navigated, tabStrip }, Date.now());
 }
 
@@ -1630,7 +1631,7 @@ function reducePrInboxAction(state: AppState, action: PrInboxAction): AppState {
 function reduceSetProductMode(state: AppState, mode: ProductMode): AppState {
   if (activeProduct(state) === mode) return state;
   if (mode === 'design') {
-    return reducer(
+    return reduceAction(
       { ...state, chatModeAppSessionId: state.activeAppSessionId },
       { type: 'START_CHAT', ...newDraft(state, 'design') },
     );
@@ -1638,15 +1639,14 @@ function reduceSetProductMode(state: AppState, mode: ProductMode): AppState {
   const target = state.chatModeAppSessionId;
   const chat: AppState = { ...state, chatModeAppSessionId: null };
   return target !== null && target in state.sessions
-    ? reducer(chat, { type: 'SET_ACTIVE_SESSION', id: target })
-    : reducer(chat, { type: 'START_CHAT', ...newDraft(state, 'chat') });
+    ? reduceAction(chat, { type: 'SET_ACTIVE_SESSION', id: target })
+    : reduceAction(chat, { type: 'START_CHAT', ...newDraft(state, 'chat') });
 }
 
-// The new-chat home's switch changes what its draft starts, in place: the
-// composer and what was typed stay put, and no earlier chat is returned to.
+// The new-chat home's switch changes products without reopening an earlier chat.
 function reduceSetDraftProduct(state: AppState, mode: ProductMode): AppState {
   if (state.activeAppSessionId !== null || activeProduct(state) === mode) return state;
-  return reducer(
+  return reduceAction(
     { ...state, chatModeAppSessionId: null },
     { type: 'START_CHAT', ...newDraft(state, mode) },
   );
@@ -1660,9 +1660,9 @@ function reduceDropChat(state: AppState, action: ActionOf<'DROP_CHAT'>): AppStat
     : withoutOtherTabsShowing(state.tabStrip, action.appSessionId);
   const moved: AppState = { ...state, tabStrip };
   const target = action.tileId
-    ? reducer(moved, { type: 'FOCUS_TILE', tileId: action.tileId })
+    ? reduceAction(moved, { type: 'FOCUS_TILE', tileId: action.tileId })
     : moved;
-  return reducer(target, { type: 'SET_ACTIVE_SESSION', id: action.appSessionId });
+  return reduceAction(target, { type: 'SET_ACTIVE_SESSION', id: action.appSessionId });
 }
 
 function reduceViewNavigation(state: AppState, action: Action): AppState | undefined {

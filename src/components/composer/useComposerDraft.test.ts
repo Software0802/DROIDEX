@@ -273,6 +273,43 @@ test('a paste settling after its chat is deleted discards the new uncommitted ob
   assert.deepEqual(discarded, ['/objects/note.txt']);
 });
 
+test('a file saved after switching workspace belongs only to its original new chat', async (t) => {
+  const save = deferred<string>();
+  const saving = deferred<void>();
+  const discarded: string[] = [];
+  const document = installDom(
+    t,
+    () => {
+      saving.resolve();
+      return save.promise;
+    },
+    discarded,
+  );
+  const start = { type: 'START_CHAT', cwd: '/a', executionMode: 'local' } satisfies Action;
+  const base = reducer(initialState, start);
+  const first = `draft:${activeDraftTileId(base)}` as const;
+  const harness = mountDraftHarness(t, first, base, document);
+  await harness.render(first);
+  await act(async () => {
+    harness.draft().fileAttachments.addBlob(new File(['x'], 'note.txt'));
+    await saving.promise;
+  });
+  await act(async () => harness.dispatch({ ...start, cwd: '/b' }));
+  const second = `draft:${activeDraftTileId(harness.state())}` as const;
+  await harness.render(second);
+  await act(async () => {
+    harness.draft().setInput('new words');
+    save.resolve('/objects/note.txt');
+    await tick();
+  });
+  assert.equal(harness.draft().input, 'new words');
+  assert.deepEqual(harness.state().composerDrafts[second]?.pastedFiles, []);
+  await act(async () => harness.dispatch(start));
+  assert.equal(activeDraftTileId(harness.state()), activeDraftTileId(base));
+  assert.equal(harness.state().composerDrafts[first]?.pastedFiles[0]?.path, '/objects/note.txt');
+  assert.deepEqual(discarded, []);
+});
+
 test('a paste in flight across draft promotion settles into the created chat', async (t) => {
   const save = deferred<string>();
   const saveRequested = deferred<void>();

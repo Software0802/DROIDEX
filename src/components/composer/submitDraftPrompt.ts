@@ -11,6 +11,7 @@ import type {
 } from '@droidex/protocol';
 import type { Action, AppState, CanvasDraft } from '../../hooks/useStore';
 import { draftChatTitle } from '../../lib/chatMetadata';
+import type { QueuedPrompt } from '../../lib/promptQueue';
 import { promptWords } from '../../lib/promptContents';
 import type { ChatWorkingDirectoryResult } from '../../lib/chatWorkspace';
 import { createSession, newClientRef } from '../../lib/commands';
@@ -45,6 +46,8 @@ export interface DraftPromptTarget {
 }
 
 interface DraftPrompt {
+  /** The prompt as the composer takes it back when no chat could be created. */
+  returned: QueuedPrompt;
   displayText: string;
   skillNames: string[];
   allFiles: string[];
@@ -73,6 +76,7 @@ interface SubmitDraftPrompt {
 
 export async function submitDraftPrompt({
   prompt: {
+    returned,
     displayText,
     skillNames,
     allFiles,
@@ -126,6 +130,7 @@ export async function submitDraftPrompt({
       text: displayText,
       skills: skillNames,
       files: allFiles,
+      prompt: returned,
       originHoldId,
       canvas: draftCanvas,
     });

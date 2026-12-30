@@ -51,6 +51,13 @@ function leftDraftTileIds(state: AppState, shown: readonly string[]): string[] {
     .filter((tileId) => !shown.includes(tileId));
 }
 
+// A prompt whose chat could not be created waits as a seed, not a draft yet.
+function returnedPromptTileIds(state: AppState, shown: readonly string[]): string[] {
+  return state.composerSeeds.flatMap(({ prompt, draftTileId }) =>
+    prompt && draftTileId !== null && !shown.includes(draftTileId) ? [draftTileId] : [],
+  );
+}
+
 // A new chat opened on nothing picks up the draft last left in one, unless
 // that one's closed tab can still be reopened.
 function withLeftDraftOpened(state: AppState, previouslyShown: readonly string[]): AppState {
@@ -59,7 +66,10 @@ function withLeftDraftOpened(state: AppState, previouslyShown: readonly string[]
   const draft = state.composerDrafts[`draft:${tileId}`];
   if (draft && !composerDraftIsEmpty(draft)) return state;
   const unavailable = [...draftTileIds(state), ...closedDraftTileIds(state.tabStrip)];
-  const leftId = leftDraftTileIds(state, unavailable).at(-1);
+  const leftId = [
+    ...leftDraftTileIds(state, unavailable),
+    ...returnedPromptTileIds(state, unavailable),
+  ].at(-1);
   if (!leftId) return state;
   return { ...state, tabStrip: withTileRenamed(state.tabStrip, tileId, leftId) };
 }

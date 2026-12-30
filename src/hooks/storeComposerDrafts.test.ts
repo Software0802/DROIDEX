@@ -239,6 +239,32 @@ test('a new chat opened elsewhere picks up a left draft once, and a closed tab k
   assert.equal(shownDraft(run(closed, { type: 'REOPEN_CLOSED_TAB' })), 'left behind');
 });
 
+test('a first prompt whose chat was not created goes back to its place or the next new chat', () => {
+  const run = (from: AppState, ...actions: Action[]) => actions.reduce(reducer, from);
+  const prompt = { id: 'q', text: 'hi', skills: [], files: [] };
+  const failed: Action = { type: 'SESSION_CREATE_FAILED', clientRef: 'c1', message: 'Sign in' };
+  const start: AppState = {
+    ...initialState,
+    mainView: 'session',
+    sessions: { a: sessionSummary('a') },
+  };
+  const sent = run(
+    start,
+    ...sendCompose('c1').map((action) =>
+      action.type === 'SET_PENDING_COMPOSE' ? { ...action, prompt } : action,
+    ),
+  );
+  const returnedTo = (state: AppState) =>
+    state.composerSeeds.find((seed) => seed.prompt === prompt)?.draftTileId;
+
+  assert.equal(returnedTo(run(sent, failed)), activeDraftTileId(start));
+
+  const elsewhere = run(sent, { type: 'SET_ACTIVE_SESSION', id: 'a' }, failed);
+  const next = run(elsewhere, { type: 'SET_ACTIVE_SESSION', id: null });
+  assert.ok(activeDraftTileId(next));
+  assert.equal(returnedTo(next), activeDraftTileId(next));
+});
+
 test('scoped session lists never prune drafts; complete catalogs prune confirmed-gone chats', () => {
   const withDraft: AppState = {
     ...initialState,

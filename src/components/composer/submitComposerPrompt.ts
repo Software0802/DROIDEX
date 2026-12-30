@@ -334,9 +334,18 @@ export async function submitComposerPrompt({
   // Nothing the prompt carries beside the user's own words came from them.
   const typed = draft.isTyped && composed === text ? ({ typed: true } as const) : {};
   const canvasContext = references.canvasContext(imageAssetIds);
+  const composerPrompt = {
+    text: displayText,
+    skills: skillNames,
+    files: allFiles,
+    ...(mentions.length > 0 ? { mentions } : {}),
+    ...(stagedArtifacts.length > 0 ? { libraryArtifacts: stagedArtifacts } : {}),
+    ...(activeSkills.length > 0 ? { rowKeys: activeSkills.map(catalogRowKey) } : {}),
+  };
   if (appSessionId === null) {
     await submitDraftPrompt({
       prompt: {
+        returned: { id: newQueueId(), ...composerPrompt },
         displayText,
         skillNames,
         allFiles,
@@ -367,15 +376,7 @@ export async function submitComposerPrompt({
   const notSent = () => {
     if (isWithoutSimulator) leaveSimulatorOut(appSessionId);
   };
-  const localPrompt = () => ({
-    text: displayText,
-    skills: skillNames,
-    files: allFiles,
-    ...(mentions.length > 0 ? { mentions } : {}),
-    ...(stagedArtifacts.length > 0 ? { libraryArtifacts: stagedArtifacts } : {}),
-    ...(activeSkills.length > 0 ? { rowKeys: activeSkills.map(catalogRowKey) } : {}),
-    ...simulator,
-  });
+  const localPrompt = () => ({ ...composerPrompt, ...simulator });
   const pinOwnedAttachments = () => commitOwnedAttachments(ownedAttachmentPaths);
   const queuePrompt = async (design?: QueuedPrompt['design']) => {
     if (!(await pinOwnedAttachments())) {

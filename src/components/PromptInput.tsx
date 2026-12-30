@@ -1474,7 +1474,16 @@ export default function PromptInput({
   // A prompt taken back, from the queue or as a steer, joins whatever the
   // composer holds instead of replacing it, so nothing being written is lost.
   const returnPromptToComposer = (p: QueuedPrompt) => {
-    if (!activeSession) return;
+    if (!activeSession) {
+      // Its chat was never created, so the files pinned for it are the draft's again.
+      const ownedPaths = p.files.filter(isDurableAttachmentPath);
+      if (ownedPaths.length > 0)
+        void desktopApi()
+          ?.restoreAttachments(ownedPaths)
+          .catch((error: unknown) => {
+            console.warn('[PromptInput] Could not restore the prompt attachments:', error);
+          });
+    }
     if (recalled) {
       setInput(recalled.draft.text);
       replacePastedTexts(recalled.draft.pastedTexts);
@@ -1508,8 +1517,10 @@ export default function PromptInput({
     setActiveSkills((current) => [
       ...new Map([...current, ...added].map((row) => [catalogRowKey(row), row])).values(),
     ]);
-    if (p.design) returnDesignMarks(activeSession.appSessionId, p.design.references);
-    if (p.withoutSimulator) leaveSimulatorOut(activeSession.appSessionId);
+    if (activeSession) {
+      if (p.design) returnDesignMarks(activeSession.appSessionId, p.design.references);
+      if (p.withoutSimulator) leaveSimulatorOut(activeSession.appSessionId);
+    }
     references.restore(p);
     requestAnimationFrame(() => editorRef.current?.focus());
   };

@@ -506,7 +506,14 @@ export interface AppState {
   pendingCompose: Partial<
     Record<
       string,
-      { text: string; skills: string[]; files: string[]; origin: ComposeOrigin | null }
+      {
+        text: string;
+        skills: string[];
+        files: string[];
+        origin: ComposeOrigin | null;
+        /** Given back to a new chat's composer if the chat cannot be created. */
+        prompt?: QueuedPrompt;
+      }
     >
   >;
   // Where each send was made from while it prepares, before it has a pending
@@ -551,6 +558,7 @@ export type Action =
       text: string;
       skills: string[];
       files: string[];
+      prompt?: QueuedPrompt;
       // The hold whose place the compose takes, read here rather than by the
       // caller so a tile closed in the meantime is already forgotten.
       originHoldId: string | null;
@@ -1274,7 +1282,13 @@ function reduceSetPendingCompose(
     ...state,
     pendingCompose: {
       ...state.pendingCompose,
-      [action.clientRef]: { text: action.text, skills: action.skills, files: action.files, origin },
+      [action.clientRef]: {
+        text: action.text,
+        skills: action.skills,
+        files: action.files,
+        origin,
+        ...(action.prompt ? { prompt: action.prompt } : {}),
+      },
     },
     canvasChatRequests: action.canvas
       ? { ...state.canvasChatRequests, [action.clientRef]: { appSessionId: null } }
@@ -1282,12 +1296,27 @@ function reduceSetPendingCompose(
   };
 }
 
+// The prompt goes back where it was written. Once the user has left that place
+// it waits in one of its own, which the next new chat opens on.
+function returnedPromptSeed(
+  state: AppState,
+  prompt: QueuedPrompt,
+  origin: ComposeOrigin | null,
+): AppState['composerSeeds'][number] {
+  const draftTileId = origin?.tileId ?? activeDraftTileId(state) ?? crypto.randomUUID();
+  return createComposerSeed(prompt.text, false, { draftTileId, prompt });
+}
+
 function reduceSessionCreateFailed(
   state: AppState,
   action: ActionOf<'SESSION_CREATE_FAILED'>,
 ): AppState {
+  const compose = state.pendingCompose[action.clientRef];
   return {
     ...withFailedSideChatStart(state, action.clientRef),
+    composerSeeds: compose?.prompt
+      ? [...state.composerSeeds, returnedPromptSeed(state, compose.prompt, compose.origin)]
+      : state.composerSeeds,
     // No chat was made, so the canvas this prompt asked for is cancelled.
     canvasChatRequests: withoutCanvasRequests(
       state.canvasChatRequests,

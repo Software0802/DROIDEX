@@ -283,6 +283,21 @@ test('a stopped, failed or replaced chat cannot send a late attachment or clear 
   const failed = submit('failed', Promise.resolve([image]), false);
   preparations.observe({ type: 'SESSION_ERROR', appSessionId: 'chat', message: 'failed' }, state);
   await failed;
+  const remote = submit('remote stop', Promise.resolve([image]), true);
+  preparations.observe({ type: 'SESSION_UPDATED', session: sessionSummary('chat') }, state);
+  await remote;
+  const archived = submit('archived', Promise.resolve([image]), false);
+  preparations.observe(
+    { type: 'chats.organization', imported: true, chats: { chat: { archivedAt: 2 } } },
+    state,
+  );
+  await archived;
+  const recreated = submit('recreated', Promise.resolve([image]), false);
+  preparations.observe(
+    { type: 'SESSION_CREATED', clientRef: 'resume:chat', session: { ...session, createdAt: 2 } },
+    state,
+  );
+  await recreated;
   const replaced = submit('replaced', files.promise, true);
   preparations.observe(
     {
@@ -293,6 +308,10 @@ test('a stopped, failed or replaced chat cannot send a late attachment or clear 
   );
   const retry = submit('retry', files.promise, false);
   preparations.observe({ type: 'SESSION_ERROR', appSessionId: 'other', message: 'failed' }, state);
+  preparations.observe(
+    { type: 'SESSION_CREATED', clientRef: 'resume:chat', session: sessionSummary('chat') },
+    state,
+  );
   files.resolve([image]);
   await Promise.all([replaced, retry]);
   assert.deepEqual(cleared, ['retry']);

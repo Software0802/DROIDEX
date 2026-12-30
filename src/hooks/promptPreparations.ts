@@ -1,5 +1,23 @@
 import type { SessionSummary } from '@droidex/protocol';
+import { isChatHidden } from '../lib/chatMetadata';
+import { localSessionsAwaitingCatalog } from '../lib/sessions';
 import type { Action, AppState } from './useStore';
+
+// Resume publishes a create for the same chat. Stop publishes a paused
+// summary, whereas an ordinary turn can finish with phase still running.
+export function promptInterrupted(
+  previous: SessionSummary | undefined,
+  next: SessionSummary,
+  action: Action,
+): boolean {
+  if (previous && next.createdAt !== previous.createdAt) return true;
+  if (action.type === 'SESSION_CREATED') return action.clientRef !== `resume:${next.appSessionId}`;
+  if (action.type === 'SESSION_FORKED') return true;
+  return (
+    (previous?.phase === 'running' && next.phase === 'paused') ||
+    (next.phase === 'failed' && !next.usageLimit && previous?.phase !== 'failed')
+  );
+}
 
 // Invalidate before React batches the action. Attachment promises can settle
 // in the same tick, while getState() still shows the previous turn.
@@ -33,27 +51,31 @@ export function createPromptPreparations() {
       case 'MOVE_QUEUE':
         cancel(action.fromAppSessionId);
         break;
+      case 'chats.organization':
+        if (action.imported) {
+          for (const { session } of pending) {
+            if (isChatHidden(action.chats[session.appSessionId])) cancel(session.appSessionId);
+          }
+        }
+        break;
       case 'SESSION_CREATED':
       case 'SESSION_FORKED':
-        cancel(action.session.appSessionId);
-        break;
       case 'SESSION_UPDATED':
       case 'SESSION_LIST':
-        for (const { session } of pending) {
-          const { appSessionId } = session;
+        for (const entry of pending) {
+          const { appSessionId } = entry.session;
           const next =
-            action.type === 'SESSION_UPDATED'
-              ? action.session
-              : action.sessions.find((s) => s.appSessionId === appSessionId);
+            action.type === 'SESSION_LIST'
+              ? action.sessions.find((s) => s.appSessionId === appSessionId)
+              : action.session;
           if (next?.appSessionId === appSessionId) {
-            if (
-              next.createdAt !== session.createdAt ||
-              (next.phase === 'failed' && !next.usageLimit && session.phase !== 'failed')
-            )
-              cancel(appSessionId);
+            if (promptInterrupted(entry.session, next, action)) cancel(appSessionId);
+            // Several updates can arrive before React commits any of them.
+            else entry.session = next;
           } else if (
             action.type === 'SESSION_LIST' &&
-            state.listConfirmedSessionIds?.includes(appSessionId)
+            (state.listConfirmedSessionIds?.includes(appSessionId) ||
+              (action.catalogComplete && !localSessionsAwaitingCatalog.has(appSessionId)))
           )
             cancel(appSessionId);
         }

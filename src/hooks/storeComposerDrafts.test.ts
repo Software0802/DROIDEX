@@ -7,11 +7,14 @@ import type { ComposerDraft, ComposerDraftPatch } from '../features/composer-dra
 import { settleComposerDraftLifecycle } from '../features/composer-drafts/composerDraftLifecycle';
 import { bootComposerDrafts } from '../features/composer-drafts/composerDraftBoot';
 import { loadComposerDrafts } from '../features/composer-drafts/composerDraftStorage';
-import { saveComposerDraftsNow } from '../features/composer-drafts/composerDraftWriter';
+import {
+  flushComposerDrafts,
+  saveComposerDrafts,
+  saveComposerDraftsNow,
+} from '../features/composer-drafts/composerDraftWriter';
 import { withLocalStorageMap } from '../test/localStorage';
 import { sessionSummary } from '../test/sessionSummary';
 import { draftScope, type FirstPromptDraft } from './storeComposerDrafts';
-import { persistStoreChanges } from './storePersistence';
 import { initialState, reducer, type Action, type AppState } from './useStore';
 
 const skill: SkillInfo = {
@@ -235,18 +238,17 @@ test('opening a notification before drafts load leaves the original workspace dr
       'chat:b': draft({ text: 'old', images: [image('two')] }),
     };
     saveComposerDraftsNow(saved);
-    const previous = state;
     state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: 'b' });
-    persistStoreChanges(previous, state);
+    saveComposerDrafts(state.composerDrafts);
     t.mock.timers.tick(500);
+    flushComposerDrafts(state.composerDrafts);
     assert.deepEqual(loadComposerDrafts(), saved);
 
     state = reducer(state, write('chat:b', { text: 'new' }));
-    const edited = state;
     bootComposerDrafts(state, (merge) => {
       state = reducer(state, { type: 'COMPOSER_HYDRATE', merge });
     });
-    persistStoreChanges(edited, state);
+    saveComposerDrafts(state.composerDrafts);
     t.mock.timers.tick(500);
     assert.deepEqual(loadComposerDrafts()['chat:b'], { ...saved['chat:b'], text: 'new' });
 

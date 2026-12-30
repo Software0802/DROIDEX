@@ -57,7 +57,7 @@ export function flushComposerDrafts(drafts: ComposerDrafts | null = pending): vo
   if (timer) clearTimeout(timer);
   timer = null;
   pending = null;
-  if (drafts) saveComposerDraftsNow(drafts);
+  if (drafts && !isComposerDraftHydrationPending()) saveComposerDraftsNow(drafts);
 }
 
 export function saveComposerDrafts(drafts: ComposerDrafts): void {

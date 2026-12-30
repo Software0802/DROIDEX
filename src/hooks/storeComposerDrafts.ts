@@ -9,7 +9,7 @@ import {
   type ComposerDraftPatch,
   type ComposerDrafts,
 } from '../features/composer-drafts/composerDrafts';
-import type { Action, AppState } from './useStore';
+import type { Action, AppState, StoreContextValue } from './useStore';
 import { hasDraftContent } from '../features/composer-drafts/composerDraftStaging';
 import { draftIsHeld } from '../features/tabs/tabStrip';
 import {
@@ -19,7 +19,6 @@ import {
   withComposeTileClosed,
   withFocusedTileId,
 } from '../features/tabs/tabNavigation';
-import { flushComposerDrafts } from '../features/composer-drafts/composerDraftWriter';
 import { useEffect } from 'react';
 import { desktopApi } from '../lib/desktop';
 import {
@@ -172,33 +171,18 @@ export function restoreDraftAttachments(returns: ReturnedAttachments[]) {
   }
 }
 
-// Owns the draft boot handoff and the last-chance persistence flush so the root
-// store does not accumulate composer-storage wiring.
-export function useComposerDraftStoreEffects(
-  stateRef: { current: AppState },
-  dispatch: React.Dispatch<Action>,
-): void {
+export function useComposerDraftStoreEffects(store: StoreContextValue): void {
   useEffect(() => {
     let cancelled = false;
-    let flush: (() => void) | undefined;
-    void import('../features/composer-drafts/composerDraftBoot').then(({ bootComposerDrafts }) => {
-      if (!cancelled) {
-        bootComposerDrafts(stateRef.current, (merge) => {
-          flush = () => {
-            flushComposerDrafts(stateRef.current.composerDrafts);
-          };
-          window.addEventListener('pagehide', flush);
-          dispatch({ type: 'COMPOSER_HYDRATE', merge });
-        });
-      }
-    });
+    let stop: (() => void) | undefined;
+    void import('../features/composer-drafts/composerDraftBoot').then(({ startComposerDrafts }) => {
+      if (!cancelled) stop = startComposerDrafts(store);
+    }, console.warn);
     return () => {
       cancelled = true;
-      if (!flush) return;
-      window.removeEventListener('pagehide', flush);
-      flush();
+      stop?.();
     };
-  }, [stateRef, dispatch]);
+  }, [store]);
 }
 
 function pruneComposerDrafts(

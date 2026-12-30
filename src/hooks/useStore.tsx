@@ -3,6 +3,8 @@ import { withPullRequestUpdates } from '../lib/pullRequestNews';
 import type { ReactNode } from 'react';
 import {
   createContext,
+  lazy,
+  Suspense,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -175,7 +177,8 @@ import {
 import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideSecrets';
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
 import { createPromptPreparations } from './promptPreparations';
-import { reduceQueue, type QueueAction } from './storeQueue';
+import { loadPromptQueue } from './promptQueueStorage';
+import { holdFailedQueues, reduceQueue, type QueueAction } from './storeQueue';
 import { reduceUtilityPanels, type UtilityPanelsAction } from './storeUtilityPanels';
 import { persistStoreChanges } from './storePersistence';
 import { loadFoundTasks, type FoundTasks } from '../features/suggestions/taskStorage';
@@ -340,6 +343,7 @@ export interface AppState {
   specWikiAppSessionId: string | null;
   // Held locally until the current turn finishes, then delivered one at a time.
   promptQueue: Record<string, QueuedPrompt[]>;
+  heldQueues: Partial<Record<string, 'held'>>;
   // Committed composer drafts keyed chat:<appSessionId> or draft:<tileId>.
   composerDrafts: ComposerDrafts;
   returnedAttachments: ReturnedAttachments[];
@@ -811,7 +815,7 @@ export const initialState: AppState = {
   specPlans: {},
   sessionSpecs: {},
   specWikiAppSessionId: null,
-  promptQueue: {},
+  ...loadPromptQueue(),
   composerDrafts: {},
   returnedAttachments: [],
   composerDraftAliases: {},
@@ -927,7 +931,8 @@ function withoutCanvasRequests(
 }
 
 export function reducer(state: AppState, action: Action): AppState {
-  const next = reconcileDraftTiles(reduceAction(state, action), state, action);
+  const reduced = reconcileDraftTiles(reduceAction(state, action), state, action);
+  const next = holdFailedQueues(reduced, state, action);
   if (
     next.utilityPanels === state.utilityPanels &&
     next.activeAppSessionId === state.activeAppSessionId
@@ -977,6 +982,8 @@ const QUEUE_ACTIONS = [
   'REMOVE_QUEUED_PROMPT',
   'REORDER_QUEUE',
   'MOVE_QUEUE',
+  'HOLD_QUEUE',
+  'RELEASE_QUEUE',
 ] as const satisfies readonly QueueAction['type'][];
 
 const UTILITY_PANEL_ACTIONS = [
@@ -1941,6 +1948,8 @@ function useSnapshotSessions(sessions: AppState['sessions']): AppState['sessions
   return snapshot;
 }
 
+const QueuedPromptDeliveries = lazy(() => import('../components/composer/QueuedPromptDeliveries'));
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, reduceDispatch] = useReducer(reducer, initialState);
   const stateRef = useRef(state);
@@ -2131,7 +2140,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [preparations]);
 
-  return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
+  const hasQueue = useMemo(
+    () => Object.values(state.promptQueue).some((queue) => queue.length > 0),
+    [state.promptQueue],
+  );
+  return (
+    <StoreContext.Provider value={store}>
+      {hasQueue && (
+        <Suspense fallback={null}>
+          <QueuedPromptDeliveries />
+        </Suspense>
+      )}
+      {children}
+    </StoreContext.Provider>
+  );
 }
 
 export function StaticStoreProvider({

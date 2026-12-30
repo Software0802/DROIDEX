@@ -108,7 +108,6 @@ import { createPromptHistorySelector } from './composer/promptHistory';
 import { Zap } from '@droidex/icons';
 import { ComposerSendButton, StopBesideSend } from './composer/ComposerSendButton';
 import { useActiveUsageLimit } from './composer/useActiveUsageLimit';
-import { useQueuedPromptDelivery } from './composer/useQueuedPromptDelivery';
 import { restoreQueuedPromptAttachments } from './composer/restoreQueuedPromptAttachments';
 import AddMenu from './composer/AddMenu';
 import { submitComposerPrompt, type SubmitMode } from './composer/submitComposerPrompt';
@@ -487,6 +486,7 @@ export default function PromptInput({
           ? current.pendingCompose
           : null,
       promptQueue: appSessionId ? current.promptQueue[appSessionId] : undefined,
+      queueHeld: Boolean(appSessionId && current.heldQueues[appSessionId]),
       openQuestions: appSessionId ? (current.pendingQuestions[appSessionId]?.length ?? 0) : 0,
       questionPending: Boolean(
         appSessionId &&
@@ -1436,15 +1436,6 @@ export default function PromptInput({
   const queue: QueuedPrompt[] = state.promptQueue ?? [];
   const queueEditInFlight = useRef(new Set<string>());
 
-  useQueuedPromptDelivery({
-    appSessionId: activeSession?.appSessionId ?? null,
-    cwd: workingDirectory,
-    isLive,
-    hasQueuedPrompt: queue.length > 0,
-    usageLimited: usageLimit !== undefined,
-    appUpdateInstalling,
-  });
-
   // A skill a returned prompt names mid-sentence comes back there, in its text,
   // rather than as a chip as well.
   const chipsBeside = (text: string, rows: SkillInfo[]) => {
@@ -1559,6 +1550,17 @@ export default function PromptInput({
   // The seed effect above runs before this declaration in source order, so it
   // reaches the restore through a ref.
   restoreRef.current = returnPromptToComposer;
+
+  const stopTurn = () => {
+    if (!activeSession) return;
+    store.preparations.cancel(activeSession.appSessionId);
+    dispatch({ type: 'HOLD_QUEUE', appSessionId: activeSession.appSessionId });
+    interruptSession(activeSession.appSessionId);
+  };
+  const sendHeldQueue = () => {
+    if (activeSession)
+      dispatch({ type: 'RELEASE_QUEUE', appSessionId: activeSession.appSessionId });
+  };
 
   const reorderQueue = (from: number, to: number) => {
     if (activeSession)
@@ -1881,9 +1883,8 @@ export default function PromptInput({
       onSubmitMode={(mode) => void handleSubmit(mode)}
       onStop={() => {
         if (!activeSession) return;
-        store.preparations.cancel(activeSession.appSessionId);
         returnSteersOnStop(dispatch, activeSession.appSessionId, activeSession.pendingSteers);
-        interruptSession(activeSession.appSessionId);
+        stopTurn();
       }}
     />
   );
@@ -2111,11 +2112,7 @@ export default function PromptInput({
       {stopBesideSend && (
         <StopBesideSend
           // The desktop Stop returns untaken steers to the draft; on touch the draft stays, so they drop.
-          onStop={() => {
-            if (!activeSession) return;
-            store.preparations.cancel(activeSession.appSessionId);
-            interruptSession(activeSession.appSessionId);
-          }}
+          onStop={stopTurn}
         />
       )}
       <div ref={scheduleAnchorRef}>{actionSlotContent}</div>
@@ -2176,6 +2173,12 @@ export default function PromptInput({
             <Suspense fallback={null}>
               <QueuedPrompts
                 queue={queue}
+                held={state.queueHeld}
+                onSendNow={
+                  state.queueHeld && !isLive && !usageLimit && !runtimeActionsBlocked
+                    ? sendHeldQueue
+                    : undefined
+                }
                 usageLimit={usageLimit}
                 workspaceRoot={cwd}
                 onReorder={reorderQueue}

@@ -2532,12 +2532,11 @@ export class SessionLifecycle {
           () => this.afterDelegatedFlush(liveSession, turn, isCurrent, end, usageLimit),
           (error: unknown) => {
             if (!isCurrent()) return;
-            this.dependencies.emitError({
-              appSessionId,
-              message: `Could not settle the session transcript: ${errMsg(error)}`,
+            const failed = new Error(`Could not settle the session transcript: ${errMsg(error)}`, {
+              cause: error,
             });
-            // A reply that was not written did not complete, as for a typed turn.
-            const failed = error instanceof Error ? error : new Error(errMsg(error));
+            // A reply that was not written fails below. Other outcomes keep their own cause.
+            if (end?.status !== 'completed') this.reportTurnError(appSessionId, failed);
             return this.afterDelegatedFlush(
               liveSession,
               turn,
@@ -2619,7 +2618,11 @@ export class SessionLifecycle {
     try {
       if (end?.status === 'failed') {
         if (end.error instanceof UsageLimitError) this.holdOnRefusal(liveSession, end.error);
-        else this.dependencies.registry.updateSummary(appSessionId, failedTurnSummary(end.error));
+        else {
+          // An older limit survives this failure. Stop the queue before it sees that reset.
+          this.reportTurnError(appSessionId, end.error);
+          this.dependencies.registry.updateSummary(appSessionId, failedTurnSummary(end.error));
+        }
       } else if (
         end?.status === 'completed' &&
         !stopped &&

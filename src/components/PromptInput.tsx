@@ -2256,7 +2256,8 @@ export default function PromptInput({
               loading={<p className="px-3 pt-2 text-caption text-muted">Loading attachments…</p>}
               error={
                 <p role="alert" className="px-3 pt-2 text-caption text-danger">
-                  Attachments could not be displayed. Reload DROIDEX to review them before sending.
+                  Can’t show attachments. Reloading may clear queued messages and Library
+                  attachments.
                 </p>
               }
             >

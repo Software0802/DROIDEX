@@ -87,6 +87,7 @@ interface HarnessLimit {
 
 /** Bound to the launching Project and lead generation, never to a model-supplied session. */
 export interface LeadToolPort {
+  readonly turn?: { readonly identity: symbol; readonly autoFix?: boolean };
   prWatch?: PrWatchPort;
   library?: Pick<LibraryService, 'searchArtifacts'> & {
     memory: Pick<LibraryService['memory'], 'search'>;
@@ -274,7 +275,7 @@ export function leadTools(
   port: LeadToolPort,
   pullRequests: PullRequestPort,
 ) {
-  const define = projectTool<LeadToolName, RecordSnapshot>(current);
+  const define = projectTool<LeadToolName, RecordSnapshot>(current, () => port.turn?.identity);
   function current(expected?: RecordSnapshot) {
     const record = projects.leadRecord(projectId);
     if (!port.isCurrent()) throw new Error('This lead session is no longer active.');
@@ -500,7 +501,7 @@ export function leadTools(
     }));
   }
 
-  async function answer(input: z.infer<typeof answerInput>, record: RecordSnapshot) {
+  async function answer(input: z.infer<typeof answerInput>, record: RecordSnapshot, turn?: symbol) {
     const { task: id, request_id: requestId } = input;
     const { task } = await taskFor(record, id);
     const target = select(
@@ -525,6 +526,8 @@ export function leadTools(
       throw new Error(`${id} has no request ${requestId}.`);
     }
     const reply = workerAnswer(input, request);
+    if ('decision' in reply && (port.turn?.autoFix || turn !== port.turn?.identity))
+      throw new Error('This turn cannot answer permissions. Answer on your next wake.');
     const result = { task: id, request_id: requestId, kind: request.kind, answered_by: 'lead' };
     if (record.waiting.some((item) => item.id === requestId))
       throw new Error(`${id} has no request ${requestId}.`);

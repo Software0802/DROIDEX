@@ -257,6 +257,11 @@ export class ProjectSessions implements ProjectPort {
     return this.host.registry.getLive(appSessionId) !== undefined;
   }
 
+  currentTurn(appSessionId: string) {
+    const turn = this.host.registry.getLive(appSessionId)?.turn;
+    return turn?.delegatedTurnOpen ? turn.delegatedTurn : turn?.typedTurn;
+  }
+
   canReviewPermission(appSessionId: string): boolean {
     const live = this.host.registry.getLive(appSessionId);
     return (

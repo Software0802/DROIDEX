@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
 import { claudeAutoFixHook, claudeCanUseTool } from '../providers/claude/claudePermissions.js';
+import { deferred } from '../testing/deferred.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { start, toolCaller } from '../testing/leadToolFixture.js';
 import { runningWorker } from '../testing/projectRuntimeFixture.js';
@@ -286,6 +287,56 @@ test('a busy lead gets one wake and an unanswered turn leaves no reusable approv
     busy.resolve();
     delivery.resolve();
     await turn;
+  }
+});
+
+test('Auto-fix cannot answer or consume a permission queued for the next lead turn', async (t) => {
+  const { h, lead, runtime, ask, call, decide, ticket, flush, record, projects } =
+    await reviewingLead(t);
+  const chat = h.provider.session('lead');
+  // Let the lead take the worker's initial report before scheduling Auto-fix.
+  await chat.waitForPrompts(2);
+  await h.waitForIdle();
+  await t.waitFor(() => assert.deepEqual(record().inbox, []));
+  const fixing = chat.deferNextStream();
+  const review = chat.deferNextStream();
+  const reading = deferred();
+  try {
+    const fix = runtime.autoFix(lead, 'Fix checks', () => true);
+    await chat.waitForPrompts(3);
+    assert.equal(h.manager.isAutoFixTurn(lead), true);
+    const pending = ask('edit', 'git status');
+    await flush();
+    const id = ticket();
+    await call('list_agents', {});
+    await decide(id, 'allow', /next wake/);
+    await decide(id, 'deny', /next wake/);
+    assert.equal(ticket(), id);
+    // An answer queued behind a slow tool must not inherit the next turn's authority.
+    const read = projects.readPlan.bind(projects);
+    t.mock.method(projects, 'readPlan').mock.mockImplementationOnce(async (projectId) => {
+      await reading.promise;
+      return read(projectId);
+    });
+    const listing = call('list_agents', {});
+    const late = decide(id, 'allow', /next wake/);
+    fixing.resolve();
+    const receipt = await fix;
+    assert.equal(receipt.status, 'accepted');
+    await receipt.settled;
+    await chat.waitForPrompts(4);
+    assert.equal(chat.prompts[3].split(id).length, 2);
+    reading.resolve();
+    await listing;
+    await late;
+    await call('list_agents', {});
+    await decide(id, 'allow');
+    assert.equal(await pending, 'proceed_once');
+    await decide(id, 'allow', /already answered/);
+  } finally {
+    reading.resolve();
+    fixing.resolve();
+    review.resolve();
   }
 });
 

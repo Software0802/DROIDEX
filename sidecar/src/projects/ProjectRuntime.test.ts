@@ -602,7 +602,11 @@ test('a queued task without launch settings does not reserve a slot or prevent a
 test('promotion refuses a newly exhausted harness once without opening a worker', async (t) => {
   let usedPercent = 50;
   const limits = testLimits(() => ({ meters: [{ id: 'five', window: 'five_hour', usedPercent }] }));
-  const { h, runtime, projects, id, problems, task, call } = await queuedWorker(t, false, limits);
+  const { h, runtime, projects, id, problems, task, call, lead } = await queuedWorker(
+    t,
+    false,
+    limits,
+  );
   const opened = h.runtime.createCalls.length;
   usedPercent = 100;
   await projects.releaseWorker(id, 'W1', 'done');
@@ -610,10 +614,9 @@ test('promotion refuses a newly exhausted harness once without opening a worker'
   assert.equal(problems.length, 1);
   assert.match(problems[0], /Could not start queued worker T5: .*Droid is past its usage limit/);
   assert.equal(h.runtime.createCalls.length, opened);
-  assert.equal(task('T5')?.state, 'queued');
-  await call('interrupt_agent', { ...end, task: 'T5' });
-  assert.equal(task('T5')?.state, 'stopped');
-  assert.equal(projects.find(id)?.tasks.find((entry) => entry.id === 'T5')?.state, 'paused');
+  assert.equal(task('T5')?.state, 'paused');
+  await lead.waitForPrompts(2);
+  assert.match(lead.prompts[1], /T5 \(W4, builder, Droid\).*could not start: Droid is past its/);
   await call('resolve_task', { task: 'T5', summary: 'Verified' }, /No worker has worked/);
 });
 
@@ -634,7 +637,7 @@ test('one free slot promotes T6 past an exhausted T5 without retrying T5', async
   await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 1500 });
   assert.equal(task('T6')?.state, 'working');
   assert.equal(task('T6')?.appSessionId, 'worker-devin');
-  assert.equal(task('T5')?.state, 'queued');
+  assert.equal(task('T5')?.state, 'paused');
   assert.equal(problems.length, 1);
   assert.match(problems[0], /Could not start queued worker T5: .*Droid is past its usage limit/);
 });

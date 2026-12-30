@@ -1039,8 +1039,25 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         if (!isCurrent()) return;
         skipped.add(workerId);
         this.failed(projectId, `Could not start queued worker ${id}: ${String(error)}`);
+        await this.pauseUnstarted(projectId, id, task, errorMessage(error));
       }
     }
+  }
+
+  /** Takes a worker that could not start out of the queue, and tells the lead why. */
+  private async pauseUnstarted(
+    projectId: string,
+    taskId: string,
+    worker: ProjectWorker,
+    reason: string,
+  ): Promise<void> {
+    await this.projects.releaseWorker(projectId, worker.id, 'paused', worker);
+    const released = this.pausedWorker(projectId, taskId, worker.id);
+    if (released?.assignmentId !== worker.assignmentId) return;
+    await this.projects.queueWake(projectId, {
+      kind: 'report',
+      text: `${taskId} (${worker.id}, ${worker.label}, ${names[worker.harness]}) waited in the queue and could not start: ${reason}\nIt is paused. Start it again with start_agent once that is settled, or tell the user.`,
+    });
   }
 
   private async pauseStaleWorker(projectId: string, task: ProjectWorker) {

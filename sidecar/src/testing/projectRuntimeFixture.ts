@@ -254,5 +254,5 @@ export async function queuedWorker(t: TestContext, missingLaunch: boolean, limit
   assert.match(await call('start_agent', { ...start, task: 'T5' }), /"state":"queued"/);
   const task = (taskId: string) =>
     projects.find(id)?.tasks.find(({ id }) => id === taskId)?.workers[0];
-  return { ...fixture, call, task, worker };
+  return { ...fixture, call, task, lead, worker };
 }

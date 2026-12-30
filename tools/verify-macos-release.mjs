@@ -15,18 +15,23 @@ import process from 'node:process';
 import { extractFile, listPackage } from '@electron/asar';
 import { flipFuses, FuseV1Options, FuseVersion, getCurrentFuseWire } from '@electron/fuses';
 import { parse as parseYaml } from 'yaml';
+import updateChannel from '../electron/updateChannel.cjs';
 import { readBridgeProtocolVersion } from './readBridgeProtocolVersion.mjs';
 import { probeCanvasCompiler, verifyCanvasRuntime } from './verifyCanvasRuntime.mjs';
 
 const releaseDirectory = resolve(process.argv[2] || 'release');
-const requireSignedArtifacts = process.argv.includes('--signed');
-const selfSignedIdentity = process.env.DROIDEX_SELF_SIGNED_IDENTITY;
-const signingCertificateSha256 = process.env.DROIDEX_SIGNING_CERT_SHA256;
 const previousReleasesDirectory = process.env.SPARKLE_PREVIOUS_RELEASES_DIR;
 const writeChecksums = process.argv.includes('--write-checksums');
 const packageJson = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
 const appName = 'DROIDEX.app';
-const sparklePublicKey = 'czgsBI/YO7amJbwhZidZSO0j7LU5A4NsU0No9fDemWU=';
+const { feedUrl, bundleId, readRelease, validChannel } = updateChannel;
+const sparklePublicKey = process.env.SPARKLE_PUBLIC_KEY;
+assert(process.argv.includes('--signed'), 'only signed, notarized fork builds can be released');
+assert(
+  validChannel(feedUrl('arm64'), sparklePublicKey, 'arm64'),
+  'invalid fork SPARKLE_PUBLIC_KEY',
+);
+assert(/^[A-Z0-9]{10}$/.test(process.env.APPLE_TEAM_ID ?? ''), 'invalid APPLE_TEAM_ID');
 const packagedRuntimeStartupTimeoutMs = 120_000;
 const bridgeProtocolVersion = readBridgeProtocolVersion();
 
@@ -50,31 +55,14 @@ const architectures = [
   },
 ];
 
-const applicationAssetNames = [
+const releaseAssetNames = [
   'droidex-x64.dmg',
   'droidex-x64.zip',
   'droidex-arm64.dmg',
   'droidex-arm64.zip',
+  'appcast-x64.xml',
+  'appcast-arm64.xml',
 ];
-const releaseAssetNames = requireSignedArtifacts
-  ? [
-      'droidex-x64.dmg',
-      'droidex-x64.dmg.blockmap',
-      'droidex-x64.zip',
-      'droidex-x64.zip.blockmap',
-      'droidex-arm64.dmg',
-      'droidex-arm64.dmg.blockmap',
-      'droidex-arm64.zip',
-      'droidex-arm64.zip.blockmap',
-      'latest-mac.yml',
-    ]
-  : [
-      ...applicationAssetNames,
-      'appcast-x64.xml',
-      'appcast-arm64.xml',
-      ...readdirSync(releaseDirectory).filter((name) => name.endsWith('.delta')),
-    ];
-const updateAssetNames = releaseAssetNames.filter((name) => /\.(?:dmg|zip)$/.test(name));
 
 function fail(message) {
   throw new Error(`Release verification failed: ${message}`);
@@ -139,14 +127,16 @@ function enclosureAttribute(enclosure, name) {
 function verifySparkleAppcast(architecture) {
   const appcastName = `appcast-${architecture}.xml`;
   const appcastPath = join(releaseDirectory, appcastName);
-  const appcast = readFileSync(appcastPath);
-  const text = appcast.toString('utf8');
+  const text = readFileSync(appcastPath, 'utf8');
+  run('/usr/bin/xmllint', ['--nonet', '--noout', appcastPath]);
+  const release = readRelease(text, sparklePublicKey, architecture);
+  assert(release.version === packageJson.version, `${appcastName} version is stale`);
+  const notes = readFileSync(`docs/releases/v${packageJson.version}.md`, 'utf8').trim();
+  assert(notes && release.notes === notes, `${appcastName} has stale release notes`);
+
   const enclosures = text.match(/<enclosure\b[^>]*>/g) ?? [];
-  const enclosure = enclosures.find(
-    (tag) => enclosureAttribute(tag, 'sparkle:deltaFrom') === undefined,
-  );
-  assert(enclosure, `${appcastName} is missing its signed enclosure`);
-  const url = enclosureAttribute(enclosure, 'url');
+  assert(enclosures.length === 1, `${appcastName} needs one archive`);
+  const [enclosure] = enclosures;
   const declaredLength = enclosureAttribute(enclosure, 'length');
   const archiveSignature = enclosureAttribute(enclosure, 'sparkle:edSignature');
   assert(
@@ -155,17 +145,7 @@ function verifySparkleAppcast(architecture) {
   );
   const archiveName = `droidex-${architecture}.zip`;
   const archivePath = join(releaseDirectory, archiveName);
-  assert(
-    url ===
-      `https://github.com/droidex-anas/DROIDEX/releases/download/v${packageJson.version}/${archiveName}`,
-    `${appcastName} URL is stale`,
-  );
   assert(Number(declaredLength) === statSync(archivePath).size, `${appcastName} size is stale`);
-  assert(
-    text.includes(`<sparkle:version>${packageJson.version}</sparkle:version>`),
-    `${appcastName} version is stale`,
-  );
-
   const rawPublicKey = Buffer.from(sparklePublicKey, 'base64');
   const publicKey = createPublicKey({
     key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), rawPublicKey]),
@@ -177,53 +157,6 @@ function verifySparkleAppcast(architecture) {
     `${archiveName} has an invalid EdDSA signature`,
   );
 
-  const feedSignature = text.match(
-    /sparkle-signatures:\nedSignature: ([^\n]+)\nlength: (\d+)\n/,
-  );
-  assert(feedSignature, `${appcastName} is missing its signed-feed signature`);
-  const signedLength = Number(feedSignature[2]);
-  assert(signedLength > 0 && signedLength < appcast.length, `${appcastName} signed length is invalid`);
-  assert(
-    verify(
-      null,
-      appcast.subarray(0, signedLength),
-      publicKey,
-      Buffer.from(feedSignature[1], 'base64'),
-    ),
-    `${appcastName} has an invalid signed-feed signature`,
-  );
-
-  const deltaPrefix = `https://github.com/droidex-anas/DROIDEX/releases/download/v${packageJson.version}/`;
-  const deltas = enclosures.filter(
-    (tag) => enclosureAttribute(tag, 'sparkle:deltaFrom') !== undefined,
-  );
-  assert(
-    deltas.length === (text.match(/sparkle:deltaFrom=/g)?.length ?? 0),
-    `${appcastName} has an unsigned or unrecognised delta enclosure`,
-  );
-  for (const delta of deltas) {
-    const deltaFrom = enclosureAttribute(delta, 'sparkle:deltaFrom');
-    const deltaUrl = enclosureAttribute(delta, 'url');
-    const deltaLength = enclosureAttribute(delta, 'length');
-    const deltaSignature = enclosureAttribute(delta, 'sparkle:edSignature');
-    assert(
-      deltaFrom && deltaUrl && deltaSignature && /^\d+$/.test(deltaLength ?? ''),
-      `${appcastName} has an unsigned or unrecognised delta enclosure`,
-    );
-    const deltaName = deltaUrl.slice(deltaPrefix.length);
-    assert(
-      deltaUrl.startsWith(deltaPrefix) &&
-        releaseAssetNames.includes(deltaName) &&
-        deltaName.endsWith(`-${architecture}.delta`),
-      `${appcastName} delta URL ${deltaUrl} is not a ${architecture} delta of this release`,
-    );
-    const deltaPath = join(releaseDirectory, deltaName);
-    assert(Number(deltaLength) === statSync(deltaPath).size, `${deltaName} size is stale`);
-    assert(
-      verify(null, readFileSync(deltaPath), publicKey, Buffer.from(deltaSignature, 'base64')),
-      `${deltaName} has an invalid EdDSA signature`,
-    );
-  }
   assertNoPrivateContent(text, appcastName);
 }
 
@@ -242,54 +175,42 @@ function verifyDeveloperIdApp(appPath, label) {
   const expectedTeamId = process.env.APPLE_TEAM_ID;
   assert(expectedTeamId, 'APPLE_TEAM_ID is required for signed verification');
   const signature = runWithDiagnostics('/usr/bin/codesign', ['-dvv', appPath]);
-  assert(signature.includes(`TeamIdentifier=${expectedTeamId}`), `${label} uses the wrong Apple team`);
+  assert(
+    signature.split('\n').includes(`TeamIdentifier=${expectedTeamId}`),
+    `${label} uses the wrong Apple team`,
+  );
   assert(
     signature.includes('Authority=Developer ID Application:'),
     `${label} is not signed for direct Developer ID distribution`,
   );
 }
 
-function verifyFreeReleaseApp(appPath, label) {
-  run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath]);
-  const signature = runWithDiagnostics('/usr/bin/codesign', ['-dvv', '-r-', appPath]);
-  assert(signature.includes('TeamIdentifier=not set'), `${label} unexpectedly has an Apple team`);
-  if (signature.includes('Signature=adhoc')) {
-    assert(!selfSignedIdentity, `${label} is ad-hoc signed despite a configured stable identity`);
-    assert(
-      process.env.DROIDEX_ALLOW_AD_HOC_RELEASE === 'true',
-      `${label} is ad-hoc signed without explicit DROIDEX_ALLOW_AD_HOC_RELEASE=true`,
-    );
-    return;
-  }
-  assert(
-    signature.split('\n').includes(`Authority=${selfSignedIdentity || 'DROIDEX Self-Signed'}`),
-    `${label} does not use the self-signed release identity`,
+function verifyForkMetadata(appPath, architecture, label) {
+  const plist = JSON.parse(
+    run('/usr/bin/plutil', [
+      '-convert',
+      'json',
+      '-o',
+      '-',
+      join(appPath, 'Contents', 'Info.plist'),
+    ]),
   );
-  assert(
-    /^[0-9a-f]{64}$/.test(signingCertificateSha256 ?? ''),
-    'DROIDEX_SIGNING_CERT_SHA256 must pin the existing release certificate with 64 lowercase hex digits',
-  );
-  const certificateDirectory = mkdtempSync(join(tmpdir(), 'droidex-signing-'));
-  try {
-    const certificatePrefix = join(certificateDirectory, 'certificate-');
-    // codesign takes the prefix only attached with '='; a separate argument is read as the path.
-    run('/usr/bin/codesign', ['-d', `--extract-certificates=${certificatePrefix}`, appPath]);
-    const leafPath = `${certificatePrefix}0`;
-    assert(
-      hashFile(leafPath, 'sha256', 'hex') === signingCertificateSha256,
-      `${label} signing leaf does not match DROIDEX_SIGNING_CERT_SHA256; restore the pinned certificate`,
-    );
-    const requirement = designatedRequirement(signature);
-    const requirementLeafSha1 = requirement?.match(
-      /^identifier "app\.droidex" and certificate leaf = H"([0-9a-fA-F]{40})"$/,
-    )?.[1];
-    // macOS requirements use SHA-1; derive it only from the leaf already checked against the SHA-256 pin.
-    assert(
-      requirementLeafSha1?.toLowerCase() === hashFile(leafPath, 'sha1', 'hex'),
-      `${label} designated requirement must bind app.droidex to the pinned signing leaf`,
-    );
-  } finally {
-    rmSync(certificateDirectory, { recursive: true, force: true });
+  const expected = {
+    CFBundleIdentifier: bundleId,
+    CFBundleVersion: packageJson.version,
+    CFBundleShortVersionString: packageJson.version,
+    SUFeedURL: feedUrl(architecture),
+    SUPublicEDKey: sparklePublicKey,
+    SUEnableAutomaticChecks: false,
+    SUAllowsAutomaticUpdates: false,
+    SUAutomaticallyUpdate: false,
+    SUEnableSystemProfiling: false,
+    SUVerifyUpdateBeforeExtraction: true,
+    SURequireSignedFeed: true,
+    SUSignedFeedFailureExpirationInterval: 0,
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    assert(plist[key] === value, `${label} has the wrong ${key}`);
   }
 }
 
@@ -305,16 +226,15 @@ function verifyPermissionsCarryOver(appPath, architecture) {
   const readRequirement = (path) =>
     designatedRequirement(runWithDiagnostics('/usr/bin/codesign', ['-d', '-r-', path]));
   const requirement = readRequirement(appPath);
-  // An ad-hoc release was allowed explicitly and can never keep them.
-  if (requirement?.startsWith('cdhash')) return;
+  assert(requirement, 'missing designated requirement');
   assert(
     previousReleasesDirectory,
     'SPARKLE_PREVIOUS_RELEASES_DIR is needed to compare the signature with earlier releases',
   );
-  let compared = 0;
-  for (const tag of readdirSync(previousReleasesDirectory)) {
+  const tags = readdirSync(previousReleasesDirectory);
+  for (const tag of tags) {
     const archive = join(previousReleasesDirectory, tag, `droidex-${architecture}.zip`);
-    if (!existsSync(archive)) continue;
+    assert(existsSync(archive), `missing previous archive ${tag} (${architecture})`);
     const directory = mkdtempSync(join(tmpdir(), 'droidex-previous-'));
     try {
       run('/usr/bin/ditto', ['-x', '-k', archive, directory]);
@@ -325,10 +245,8 @@ function verifyPermissionsCarryOver(appPath, architecture) {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
-    compared += 1;
     process.stdout.write(`${architecture}: macOS permissions carry over from ${tag}.\n`);
   }
-  assert(compared > 0, `no earlier ${architecture} release to compare the signature with`);
 }
 
 async function verifyLockedRuntime(appPath, label) {
@@ -375,8 +293,8 @@ async function verifyDistributedApp(appPath, architecture, label) {
   const asarPath = join(appPath, 'Contents', 'Resources', 'app.asar');
   const stagedAsarPath = join(architecture.appPath, 'Contents', 'Resources', 'app.asar');
 
-  if (requireSignedArtifacts) verifyDeveloperIdApp(appPath, label);
-  else verifyFreeReleaseApp(appPath, label);
+  verifyDeveloperIdApp(appPath, label);
+  verifyForkMetadata(appPath, architecture.name, label);
   await verifyLockedRuntime(appPath, label);
   assert(
     isBuiltFor(architecture.executableArch, executablePath),
@@ -560,33 +478,7 @@ for (const assetName of releaseAssetNames) {
   assert(statSync(join(releaseDirectory, assetName)).isFile(), `missing ${assetName}`);
 }
 assertNoPrivateBuildFiles(releaseAssetNames, 'release assets');
-if (!requireSignedArtifacts) {
-  for (const { name } of architectures) verifySparkleAppcast(name);
-}
-
-if (requireSignedArtifacts) {
-  const metadataPath = join(releaseDirectory, 'latest-mac.yml');
-  const metadataText = readFileSync(metadataPath, 'utf8');
-  const metadata = parseYaml(metadataText);
-  assert(metadata.version === packageJson.version, 'latest-mac.yml version is stale');
-  assert(Array.isArray(metadata.files), 'latest-mac.yml files must be an array');
-  assert(metadata.files.length === updateAssetNames.length, 'latest-mac.yml has unexpected files');
-  assert(
-    new Set(metadata.files.map(({ url }) => url)).size === updateAssetNames.length,
-    'latest-mac.yml contains duplicate URLs',
-  );
-  for (const assetName of updateAssetNames) {
-    const entry = metadata.files.find(({ url }) => url === assetName);
-    assert(entry, `latest-mac.yml omits ${assetName}`);
-    const assetPath = join(releaseDirectory, assetName);
-    assert(entry.size === statSync(assetPath).size, `${assetName} size is stale`);
-    assert(entry.sha512 === hashFile(assetPath, 'sha512', 'base64'), `${assetName} SHA-512 is stale`);
-  }
-  const primaryEntry = metadata.files.find(({ url }) => url === metadata.path);
-  assert(primaryEntry && metadata.path.endsWith('.zip'), 'latest-mac.yml primary path is not a ZIP');
-  assert(metadata.sha512 === primaryEntry.sha512, 'latest-mac.yml primary SHA-512 is stale');
-  assertNoPrivateContent(metadataText, 'latest-mac.yml');
-}
+for (const { name } of architectures) verifySparkleAppcast(name);
 
 for (const architecture of architectures) {
   const { appPath, executableArch, name } = architecture;
@@ -607,13 +499,14 @@ for (const architecture of architectures) {
     'Release',
     'sparkle_updater.node',
   );
-  const updateConfiguration = readFileSync(join(resourcesPath, 'app-update.yml'), 'utf8');
-  assert(updateConfiguration.includes('owner: droidex-anas'), `${name} updater owner is wrong`);
-  assert(updateConfiguration.includes('repo: DROIDEX'), `${name} updater repo is wrong`);
-  assert(
-    updateConfiguration.includes('updaterCacheDirName: droidex-updater'),
-    `${name} updater cache identity is stale`,
-  );
+  const updateConfig = join(resourcesPath, 'app-update.yml');
+  if (existsSync(updateConfig)) {
+    const config = parseYaml(readFileSync(updateConfig, 'utf8'));
+    assert(
+      config.provider === 'github' && config.owner === 'Software0802' && config.repo === 'DROIDEX',
+      `${name} updater repository is wrong`,
+    );
+  }
   assert(statSync(sidecarPath).isFile(), `${name} sidecar bundle is missing`);
   assert(
     isBuiltFor(executableArch, join(resourcesPath, 'agent-desktop', 'agent-desktop')),
@@ -638,21 +531,13 @@ for (const architecture of architectures) {
   const packagedMetadata = JSON.parse(extractFile(asarPath, 'package.json').toString('utf8'));
   assert(packagedMetadata.name === 'droidex', `${name} package identity is stale`);
   assert(packagedMetadata.version === packageJson.version, `${name} package version is stale`);
+  assert(packagedMetadata.updateInstallMode === 'sparkle', `${name} must use Sparkle`);
+  assert(packagedMetadata.sparklePublicKey === sparklePublicKey, `${name} has a stale update key`);
+  assert(packagedMetadata.sparkleFeedUrl === feedUrl(name), `${name} has a stale feed`);
   assert(
-    packagedMetadata.updateInstallMode === (requireSignedArtifacts ? 'automatic' : 'sparkle'),
-    `${name} package has the wrong update install mode`,
+    !packagedMetadata.sentryDsn && !packagedMetadata.posthog?.projectKey,
+    `${name} contains unexpected telemetry configuration`,
   );
-  if (!requireSignedArtifacts) {
-    assert(
-      typeof packagedMetadata.sentryDsn === 'string' && packagedMetadata.sentryDsn.length > 0,
-      `${name} package is missing Sentry reporting configuration`,
-    );
-    const { posthog } = packagedMetadata;
-    assert(
-      posthog?.projectKey?.startsWith('phc_') && posthog.host?.startsWith('https://'),
-      `${name} package is missing PostHog usage counting configuration`,
-    );
-  }
 
   assert(
     isBuiltFor(executableArch, executablePath),
@@ -674,38 +559,8 @@ for (const architecture of architectures) {
       `${name} is missing ${key}`,
     );
   }
-  assert(
-    run('/usr/libexec/PlistBuddy', ['-c', 'Print :SUPublicEDKey', infoPlist]).trim() ===
-      sparklePublicKey,
-    `${name} has the wrong Sparkle public key`,
-  );
-  if (!requireSignedArtifacts) {
-    assert(
-      run('/usr/libexec/PlistBuddy', ['-c', 'Print :SUFeedURL', infoPlist]).trim().endsWith(
-        `/DROIDEX/releases/latest/download/appcast-${name}.xml`,
-      ),
-      `${name} has the wrong Sparkle feed URL`,
-    );
-  }
-  for (const key of [
-    'SUEnableAutomaticChecks',
-    'SUVerifyUpdateBeforeExtraction',
-    'SURequireSignedFeed',
-  ]) {
-    assert(
-      run('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, infoPlist]).trim() === 'true',
-      `${name} is missing secure Sparkle setting ${key}`,
-    );
-  }
-  for (const key of ['SUAllowsAutomaticUpdates', 'SUAutomaticallyUpdate']) {
-    assert(
-      run('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, infoPlist]).trim() === 'false',
-      `${name} must require explicit approval before installing updates`,
-    );
-  }
-
-  if (requireSignedArtifacts) verifyDeveloperIdApp(appPath, `${name} staged app`);
-  else verifyFreeReleaseApp(appPath, `${name} staged app`);
+  verifyForkMetadata(appPath, name, `${name} staged app`);
+  verifyDeveloperIdApp(appPath, `${name} staged app`);
   await verifyLockedRuntime(appPath, `${name} staged app`);
   verifyPermissionsCarryOver(appPath, name);
 }
@@ -775,19 +630,25 @@ for (const architecture of architectures) {
   }
 }
 
-if (writeChecksums) {
-  const lines = releaseAssetNames.map((assetName) => {
-    const digest = hashFile(join(releaseDirectory, assetName), 'sha256', 'hex');
-    return `${digest}  ${assetName}`;
-  });
-  writeFileSync(join(releaseDirectory, 'SHA256SUMS'), `${lines.join('\n')}\n`, { mode: 0o644 });
-}
-
 const appFiles = architectures.flatMap(({ appPath }) =>
   listFiles(appPath).map((path) => relative(releaseDirectory, path)),
 );
 assertNoPrivateBuildFiles(appFiles, 'app bundles');
 
-console.log(
-  `Verified DROIDEX ${packageJson.version} macOS release (${requireSignedArtifacts ? 'signed' : 'local'}).`,
-);
+if (writeChecksums) {
+  const { GITHUB_SHA, GITHUB_RUN_ID } = process.env;
+  assert(
+    /^[0-9a-f]{40}$/.test(GITHUB_SHA ?? '') &&
+      run('git', ['rev-parse', 'HEAD']).trim() === GITHUB_SHA,
+    'wrong build SHA',
+  );
+  assert(/^[1-9][0-9]*$/.test(GITHUB_RUN_ID ?? ''), 'missing candidate run ID');
+  const source = `Software0802/DROIDEX ${GITHUB_SHA} ${packageJson.version} ${packageJson.version} ${GITHUB_RUN_ID}\n`;
+  writeFileSync(join(releaseDirectory, 'SOURCE'), source);
+  const lines = [...releaseAssetNames, 'SOURCE'].map(
+    (name) => `${hashFile(join(releaseDirectory, name), 'sha256', 'hex')}  ${name}`,
+  );
+  writeFileSync(join(releaseDirectory, 'SHA256SUMS'), `${lines.join('\n')}\n`);
+}
+
+console.log(`Verified DROIDEX ${packageJson.version} macOS release.`);

@@ -5,7 +5,7 @@ on:
     branches: [main, 'integration/**', '*/integration', ui/design-system]
   push:
     branches: [main]
-  # A release runs these checks on the tagged commit.
+  # A release runs all checks on the reviewed commit.
   workflow_call:
 
 concurrency:
@@ -43,7 +43,7 @@ jobs:
         run: |
           # Prints true when the change touches any of the given paths.
           touches() {
-            if [ "$GITHUB_EVENT_NAME" = push ] || ! git diff --quiet HEAD^1 HEAD -- "$@"; then
+            if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- "$@"; then
               echo true
             else
               echo false
@@ -283,11 +283,11 @@ jobs:
       - uses: ./.github/actions/setup
       - run: npm run docs:check
 
-  # Instrumented runs take about a third longer, so main measures the coverage
-  # floors after a merge instead of every push to a pull request waiting for them.
+  # Instrumented runs take about a third longer, so only main and releases
+  # measure coverage floors.
   coverage:
     name: Coverage floors
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -305,7 +305,7 @@ jobs:
 
   strict-typecheck:
     name: Strict typecheck (non-blocking)
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:

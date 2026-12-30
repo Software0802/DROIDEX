@@ -1,10 +1,11 @@
 #include <node_api.h>
+#include <string>
 
 #import <Foundation/Foundation.h>
 
 // The addon compiles before Sparkle is downloaded and loads the framework from
 // the app bundle at run time, so the few Sparkle names it uses are declared here.
-typedef NS_ENUM(NSInteger, UpdateChoice) { UpdateChoiceSkip, UpdateChoiceInstall };
+typedef NS_ENUM(NSInteger, UpdateChoice) { UpdateChoiceSkip, UpdateChoiceInstall, UpdateChoiceDismiss };
 typedef NS_ENUM(NSInteger, UpdateStage) {
   UpdateStageNotDownloaded,
   UpdateStageDownloaded,
@@ -16,7 +17,9 @@ typedef NS_ENUM(NSInteger, UpdateStage) {
 @end
 
 @protocol SparkleAppcastItem
+- (NSString *)versionString;
 - (NSString *)displayVersionString;
+- (NSURL *)fileURL;
 @end
 
 @protocol SparkleUpdater
@@ -52,6 +55,8 @@ void emit(const char *name, double percent = 0, NSString *message = nil) {
 // other apps. This driver shows nothing: it reports each step to Electron, whose
 // interface shows it, and holds the finished update until the user restarts.
 @interface DroidexUpdateDriver : NSObject
+@property(nonatomic, copy) NSString *confirmedVersion;
+@property(nonatomic, copy) NSString *confirmedURL;
 @property(nonatomic, copy) void (^installReply)(UpdateChoice);
 @end
 
@@ -69,7 +74,14 @@ void emit(const char *name, double percent = 0, NSString *message = nil) {
 - (void)showUpdateFoundWithAppcastItem:(id<SparkleAppcastItem>)item
                                  state:(id<SparkleUserUpdateState>)state
                                  reply:(void (^)(UpdateChoice))reply {
-  emit("found", 0, item.displayVersionString);
+  if (![self.confirmedVersion isEqualToString:item.versionString] ||
+      ![self.confirmedVersion isEqualToString:item.displayVersionString] ||
+      ![self.confirmedURL isEqualToString:item.fileURL.absoluteString]) {
+    emit("changed");
+    // Dismissing an installation in progress would still install it on quit.
+    reply(state.stage == UpdateStageInstalling ? UpdateChoiceSkip : UpdateChoiceDismiss);
+    return;
+  }
   // Already unpacked by an earlier run, so only the restart is left.
   if (state.stage == UpdateStageInstalling) {
     [self holdUntilRestart:reply];
@@ -196,18 +208,28 @@ void callListener(napi_env env, napi_value callback, void *, void *data) {
   delete event;
 }
 
-// download(listener): fetches, verifies and unpacks the newest release. The
-// listener hears "found" with the version, "downloading" with a percent, "preparing", "ready", "failed"
-// with a message, and "dismissed" once Sparkle has let go of the update.
+NSString *stringArgument(napi_env env, napi_value value) {
+  size_t length;
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok) return nil;
+  std::string bytes(length, '\0');
+  if (napi_get_value_string_utf8(env, value, bytes.data(), length + 1, nullptr) != napi_ok) return nil;
+  return [[NSString alloc] initWithBytes:bytes.data() length:length encoding:NSUTF8StringEncoding];
+}
+
+// Sparkle reads the feed again. Authorize only the item reviewed in Electron.
 napi_value download(napi_env env, napi_callback_info info) {
   @autoreleasepool {
-    size_t count = 1;
-    napi_value callback;
-    napi_get_cb_info(env, info, &count, &callback, nullptr, nullptr);
+    size_t count = 3;
+    napi_value args[3];
+    napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+    if (count != 3) return throwError(env, @"Expected a version, archive URL and listener.");
+    NSString *version = stringArgument(env, args[0]);
+    NSString *url = stringArgument(env, args[1]);
+    if (!version.length || !url.length) return throwError(env, @"Missing confirmed update.");
     if (listener == nullptr) {
       napi_value name;
       napi_create_string_utf8(env, "droidex-update", NAPI_AUTO_LENGTH, &name);
-      if (napi_create_threadsafe_function(env, callback, nullptr, name, 0, 1, nullptr, nullptr, nullptr,
+      if (napi_create_threadsafe_function(env, args[2], nullptr, name, 0, 1, nullptr, nullptr, nullptr,
                                           callListener, &listener) != napi_ok) {
         return throwError(env, @"The update listener must be a function.");
       }
@@ -216,6 +238,8 @@ napi_value download(napi_env env, napi_callback_info info) {
     NSString *failure = nil;
     if (!startUpdater(&failure)) return throwError(env, failure);
     if (!updater.canCheckForUpdates) return throwError(env, @"Sparkle is still busy with an update.");
+    driver.confirmedVersion = version;
+    driver.confirmedURL = url;
     [updater checkForUpdates];
     return nullptr;
   }

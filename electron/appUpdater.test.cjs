@@ -8,13 +8,13 @@ const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const key = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
 const notes = '启动更快 & better keyboard support';
 
-function signedFeed(version, arch = 'arm64') {
+function signedFeed(version, arch = 'arm64', description = notes) {
   const url = `https://github.com/Software0802/DROIDEX/releases/download/v${version}/droidex-${arch}.zip`;
   const archive = sign(null, Buffer.from('archive'), privateKey).toString('base64');
   const xml = `<rss><channel><item>
     <sparkle:version>${version}</sparkle:version>
     <sparkle:shortVersionString>${version}</sparkle:shortVersionString>
-    <description sparkle:format="plain-text">${notes.replaceAll('&', '&amp;')}</description>
+    <description sparkle:format="plain-text">${description.replaceAll('&', '&amp;')}</description>
     <enclosure url="${url}" sparkle:edSignature="${archive}"/>
   </item></channel></rss>`;
   const signature = sign(null, Buffer.from(xml), privateKey).toString('base64');
@@ -36,7 +36,12 @@ function harness({
   const calls = [];
   const feed = { latest };
   const sparkle = {
-    download: (listener) => {
+    download: (version, url, listener) => {
+      assert.equal(version, feed.latest);
+      assert.equal(
+        url,
+        `https://github.com/Software0802/DROIDEX/releases/download/v${version}/droidex-arm64.zip`,
+      );
       calls.push('download');
       sparkle.report = listener;
     },
@@ -67,7 +72,7 @@ function harness({
 async function readyHarness(options) {
   const app = harness(options);
   await app.updater.check();
-  app.updater.download();
+  await app.updater.download();
   app.sparkle.report('ready');
   app.calls.length = 0;
   return app;
@@ -84,14 +89,13 @@ test('a release goes from found to downloaded to a restart', async () => {
     notes,
   });
 
-  updater.download();
-  sparkle.report('found', '1.3.1');
+  await updater.download();
   sparkle.report('downloading', 42);
   assert.deepEqual(updater.state(), {
     status: 'downloading',
     current: '1.2.3',
-    version: '1.3.1',
-    notes: undefined,
+    version: '1.3.0',
+    notes,
     percent: 42,
   });
   sparkle.report('preparing');
@@ -100,7 +104,67 @@ test('a release goes from found to downloaded to a restart', async () => {
 
   await Promise.all([updater.restart(), updater.restart()]);
   assert.equal(status(), 'restarting');
-  assert.deepEqual(calls, ['fetch', 'download', 'install']);
+  assert.deepEqual(calls, ['fetch', 'fetch', 'download', 'install']);
+});
+
+test('a different release before download or at Sparkle selection needs fresh consent', async () => {
+  for (const changedAt of ['confirmation', 'selection']) {
+    const { updater, feed, sparkle, calls } = harness({ latest: '1.9.0' });
+    await updater.check();
+    if (changedAt === 'selection') await updater.download();
+    feed.latest = '1.9.1';
+    feed.text = signedFeed(feed.latest, 'arm64', 'New notes');
+    if (changedAt === 'selection') {
+      await sparkle.report('changed');
+      sparkle.report('dismissed');
+      sparkle.report('ready');
+    } else {
+      await updater.download();
+    }
+    await updater.restart();
+    assert.deepEqual(updater.state(), {
+      status: 'available',
+      current: '1.2.3',
+      version: '1.9.1',
+      notes: 'New notes',
+    });
+    assert.deepEqual(
+      calls,
+      changedAt === 'selection' ? ['fetch', 'fetch', 'download', 'fetch'] : ['fetch', 'fetch'],
+    );
+    await Promise.all([updater.download(), updater.download()]);
+    assert.deepEqual(calls.slice(-2), ['fetch', 'download']);
+  }
+});
+
+test('a withdrawn or unverifiable offer cannot start a download', async () => {
+  const { updater, feed, calls, status } = harness();
+  await updater.check();
+  feed.text = signedFeed(feed.latest).replace('启动', '退出');
+  await updater.download();
+  assert.equal(status(), 'failed');
+  feed.latest = undefined;
+  await updater.download();
+  assert.equal(status(), 'idle');
+  assert.deepEqual(calls, ['fetch', 'fetch', 'fetch']);
+});
+
+test('a failed or dismissed download can refresh its notes or clear a withdrawn release in Privacy Mode', async () => {
+  for (const event of ['failed', 'dismissed']) {
+    const { updater, feed, sparkle, status } = harness({ isPrivacyModeEnabled: () => true });
+    await updater.check();
+    await updater.download();
+    sparkle.report(event, 'interrupted');
+    feed.text = signedFeed(feed.latest, 'arm64', 'Updated notes');
+    assert.equal(await updater.check(), 'found');
+    assert.equal(status(), 'available');
+    assert.equal(updater.state().notes, 'Updated notes');
+    await updater.download();
+    sparkle.report('failed', 'interrupted');
+    feed.latest = undefined;
+    assert.equal(await updater.check(), 'unpublished');
+    assert.equal(status(), 'idle');
+  }
 });
 
 test('a check that fails keeps the release already found, and one that finds it withdrawn drops it', async () => {
@@ -126,9 +190,9 @@ test('automatic checks only offer an update and a stale request cannot start a n
   assert.deepEqual(calls, ['fetch']);
   feed.latest = '1.3.1';
   await check(true);
-  ipc.get('app-update-download')('1.3.0');
+  await ipc.get('app-update-download')('1.3.0');
   assert.deepEqual(calls, ['fetch', 'fetch']);
-  ipc.get('app-update-download')('1.3.1');
+  await ipc.get('app-update-download')('1.3.1');
   assert.equal(status(), 'downloading');
 });
 
@@ -145,8 +209,8 @@ test('Privacy Mode blocks automatic checks and late downloads but allows manual 
   assert.deepEqual(calls, ['fetch']);
 
   assert.equal(await updater.check(), 'found');
-  updater.download();
-  assert.deepEqual(calls, ['fetch', 'fetch', 'download']);
+  await updater.download();
+  assert.deepEqual(calls, ['fetch', 'fetch', 'fetch', 'download']);
 });
 
 test('checks asked for together share one answer', async () => {
@@ -172,25 +236,25 @@ test('declining the restart keeps the downloaded update ready', async () => {
 test('a failed download can be tried again', async () => {
   const { updater, sparkle, status, calls } = harness();
   await updater.check();
-  updater.download();
+  await updater.download();
   sparkle.report('failed', 'The network connection was lost.');
   sparkle.report('dismissed');
   assert.equal(updater.state().error, 'The network connection was lost.');
 
-  updater.download();
+  await updater.download();
   assert.equal(status(), 'downloading');
-  assert.deepEqual(calls, ['fetch', 'download', 'download']);
+  assert.deepEqual(calls, ['fetch', 'fetch', 'download', 'fetch', 'download']);
 });
 
 test('a rejected archive cannot install or prompt a restart', async () => {
   const { updater, sparkle, calls, status } = harness();
   await updater.check();
-  updater.download();
+  await updater.download();
   sparkle.report('failed', 'The signature does not match.');
   sparkle.report('dismissed');
   await updater.restart();
   assert.equal(status(), 'failed');
-  assert.deepEqual(calls, ['fetch', 'download']);
+  assert.deepEqual(calls, ['fetch', 'fetch', 'download']);
 });
 
 test('an install that fails or is refused is no longer restarting', async () => {
@@ -217,7 +281,7 @@ test('development, missing credentials and foreign feeds never contact an update
     assert.equal(await updater.check(), 'disabled');
     assert.equal(await updater.check(true), 'disabled');
     await updater.checkFromMenu();
-    updater.download();
+    await updater.download();
     assert.deepEqual(calls, []);
   }
 });
@@ -241,7 +305,7 @@ test('an unpublished feed, old version and offline check never start a download'
   assert.equal(await updater.check(), 'unpublished');
   feed.latest = null;
   assert.equal(await updater.check(), 'failed');
-  updater.download();
+  await updater.download();
   assert.deepEqual(calls, ['fetch', 'fetch', 'fetch']);
 });
 
@@ -254,7 +318,7 @@ test('altered notes, unsigned trailing content and a different architecture neve
     signedFeed('1.3.0', 'x64'),
   ]) {
     assert.equal(await updater.check(), 'failed');
-    updater.download();
+    await updater.download();
     assert.equal(updater.state().status, 'idle');
   }
   assert.deepEqual(calls, ['fetch', 'fetch', 'fetch']);

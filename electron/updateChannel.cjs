@@ -7,6 +7,10 @@ function feedUrl(arch) {
   return `https://software0802.github.io/DROIDEX/appcast-${arch}.xml`;
 }
 
+function archiveUrl(version, arch) {
+  return `${releases}/download/v${version}/droidex-${arch}.zip`;
+}
+
 function validChannel(url, key, arch) {
   return (
     ['arm64', 'x64'].includes(arch) &&
@@ -57,7 +61,7 @@ function readRelease(text, key, arch) {
   ) {
     throw new Error('Sparkle appcast has no valid release version.');
   }
-  const archive = `${releases}/download/v${version}/droidex-${arch}.zip`;
+  const archive = archiveUrl(version, arch);
   const enclosures = item.match(/<enclosure\s[^>]*>/g);
   if (
     enclosures?.length !== 1 ||
@@ -77,4 +81,4 @@ function readRelease(text, key, arch) {
   return { version, notes };
 }
 
-module.exports = { bundleId, releases, feedUrl, validChannel, readRelease };
+module.exports = { bundleId, releases, feedUrl, archiveUrl, validChannel, readRelease };

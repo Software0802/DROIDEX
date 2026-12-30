@@ -1,4 +1,4 @@
-const { validChannel, readRelease } = require('./updateChannel.cjs');
+const { archiveUrl, validChannel, readRelease } = require('./updateChannel.cjs');
 
 // Owns the app update from finding a release to restarting into it. The renderer
 // only shows this state, so reloading the window never loses a download.
@@ -58,30 +58,40 @@ function createAppUpdater(options) {
       setState({ status: 'idle', version: current, notes: undefined });
       return 'current';
     }
-    if (latest.version !== state.version) setState({ status: 'available', ...latest });
+    if (
+      state.status !== 'available' ||
+      latest.version !== state.version ||
+      latest.notes !== state.notes
+    ) {
+      setState({ status: 'available', ...latest });
+    }
     return 'found';
   }
 
-  function canDownload() {
-    return state.status === 'available' || state.status === 'failed';
-  }
-
-  function download() {
-    if (!canDownload()) return;
+  async function download() {
+    if (state.status !== 'available' && state.status !== 'failed') return;
+    const offer = state;
+    const result = await check();
+    if (result === 'failed' && state === offer) {
+      setState({ status: 'failed', error: 'Could not reach or verify the update feed.' });
+    }
+    if (result !== 'found' || state.status !== 'available') return;
+    if (state.version !== offer.version || state.notes !== offer.notes) return;
     setState({ status: 'downloading', percent: 0 });
     try {
-      options.sparkleUpdater().download(onProgress);
+      options.sparkleUpdater().download(offer.version, archiveUrl(offer.version, arch), onProgress);
     } catch (error) {
       onProgress('failed', error.message);
     }
   }
 
   function onProgress(event, detail) {
+    if (!isInProgress()) return;
     switch (event) {
-      // A newer release can be out by the time the download starts.
-      case 'found':
-        if (detail !== state.version) setState({ ...state, version: detail, notes: undefined });
-        break;
+      // Sparkle saw a different item. Only the signed feed can supply a new offer.
+      case 'changed':
+        setState({ status: 'failed', error: 'The update changed. Check for updates again.' });
+        return check();
       case 'downloading':
         setState({ status: 'downloading', percent: detail });
         break;
@@ -94,7 +104,7 @@ function createAppUpdater(options) {
         setState({ status: 'failed', error: detail });
         break;
       case 'dismissed':
-        if (isInProgress()) setState({ status: 'available' });
+        setState({ status: 'available' });
         break;
     }
   }
@@ -162,7 +172,7 @@ function createAppUpdater(options) {
           .join('\n\n'),
         action: 'Download update',
       });
-      if (isConfirmed && offer === state) download();
+      if (isConfirmed && offer === state) await download();
     }
   }
 
@@ -170,7 +180,7 @@ function createAppUpdater(options) {
     desktopIpc.handle('app-update-get', () => state);
     desktopIpc.handle('app-update-check', (automatic) => check(automatic === true));
     desktopIpc.handle('app-update-download', (version) => {
-      if (version === state.version) download();
+      if (version === state.version) return download();
     });
     desktopIpc.handle('app-update-restart', restart);
   }

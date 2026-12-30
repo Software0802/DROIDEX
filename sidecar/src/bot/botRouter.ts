@@ -406,7 +406,10 @@ export function evaluateLoginQuota(input: {
     return {
       eligible: false,
       blockReason: 'quota-unavailable',
-      reason: row ? 'Not signed in.' : 'No quota reading is available for this login.',
+      reason:
+        row?.signed_in === false
+          ? 'Not signed in.'
+          : 'No quota reading is available for this login.',
     };
   }
   if (row.unavailable !== undefined && row.unavailable !== 'no_plan_limits') {
@@ -732,7 +735,7 @@ function checkLoginEligibility(params: {
       skipped: skipEntry(login, label, 'provider-unavailable', `${label} status is still loading.`),
     };
   }
-  if (status.readiness === 'unauthenticated' || (row && !row.signed_in)) {
+  if (status.readiness === 'unauthenticated' || row?.signed_in === false) {
     return {
       ok: false,
       skipped: skipEntry(login, label, 'not-signed-in', `${label} is not signed in.`),

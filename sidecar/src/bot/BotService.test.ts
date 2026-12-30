@@ -240,7 +240,9 @@ test('wired quota admission shares one reading only while there is room, across 
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    (provider) => provider === 'codex' || provider === 'opencode',
+    (provider) => ({
+      readiness: provider === 'codex' || provider === 'opencode' ? 'ready' : 'unauthenticated',
+    }),
     () => true,
     storedDroidLogin,
   );
@@ -331,7 +333,7 @@ test('Claude cached readings admit no more than they have room for across immedi
     t.after(() => usage.close());
     const limits = new HarnessLimits(
       usage,
-      (provider) => provider === 'claude',
+      (provider) => ({ readiness: provider === 'claude' ? 'ready' : 'unauthenticated' }),
       () => false,
       storedDroidLogin,
     );
@@ -450,7 +452,7 @@ test('extra_usage still enforces unexhausted plan windows, shared Droid meters, 
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    (provider) => provider === 'claude',
+    (provider) => ({ readiness: provider === 'claude' ? 'ready' : 'unauthenticated' }),
     () => true,
     storedDroidLogin,
   );

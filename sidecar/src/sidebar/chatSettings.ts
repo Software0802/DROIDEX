@@ -72,6 +72,8 @@ export async function chatSettings(
   const droidProfile = profile ? resolveProfile(provider, profile) : undefined;
   const cwd = await chatFolder(starter, requested);
   const status = (await catalogs.catalog()).find((item) => item.provider === provider);
+  if (status?.readiness === 'error' || status?.readiness === 'unsupported')
+    throw new Error(`${harnessNames[provider]} is unavailable. Check its CLI in Settings.`);
   if (status?.readiness !== 'ready' && !(droidProfile && status?.readiness === 'unauthenticated'))
     throw new Error(`${harnessNames[provider]} is not installed or not signed in here.`);
   const login = droidProfile ? await catalogs.altCatalog(droidProfile) : status;

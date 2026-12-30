@@ -64,7 +64,7 @@ test('check_limits shares cached windows and reads each Droid login with its own
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    () => true,
+    () => ({ readiness: 'ready' }),
     () => true,
     storedDroidLogin,
   );
@@ -126,7 +126,7 @@ test('check_limits refreshes after one minute and names a harness switch at the 
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    () => true,
+    () => ({ readiness: 'ready' }),
     () => false,
     storedDroidLogin,
   );
@@ -175,7 +175,13 @@ test('HarnessLimits exposes observedAt, afterStandard, unmetered status and supp
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    (provider) => provider === 'codex' || provider === 'opencode',
+    (provider) => {
+      if (provider === 'devin') return { readiness: 'unauthenticated' };
+      if (provider === 'antigravity')
+        return { readiness: 'error', message: 'Private CLI diagnostics' };
+      if (provider === 'copilot') return { readiness: 'error', timedOut: true };
+      return { readiness: 'ready' };
+    },
     () => true,
     storedDroidLogin,
   );
@@ -203,10 +209,19 @@ test('HarnessLimits exposes observedAt, afterStandard, unmetered status and supp
   assert.equal(droid[0]?.observedAt, 15_000);
 
   const opencode = (await limits.read('opencode')).harnesses[0];
+  assert.equal(opencode.signed_in, true);
   assert.equal(opencode.unavailable, 'no_plan_limits');
   const devin = (await limits.read('devin')).harnesses[0];
   assert.equal(devin.signed_in, false);
   assert.equal(devin.unavailable, undefined);
+  // A failed probe cannot establish sign-in or pass CLI diagnostics to the caller.
+  const antigravity = (await limits.read('antigravity')).harnesses[0];
+  assert.equal(antigravity.signed_in, null);
+  assert.equal(antigravity.unavailable, 'error');
+  assert.equal(antigravity.note, null);
+  const copilot = (await limits.read('copilot')).harnesses[0];
+  assert.equal(copilot.signed_in, null);
+  assert.equal(copilot.unavailable, 'timeout');
 });
 
 test('HarnessLimits omits observedAt on cached Claude readings and preserves shared Droid meters as pool null', async (t) => {
@@ -236,7 +251,7 @@ test('HarnessLimits omits observedAt on cached Claude readings and preserves sha
   t.after(() => usage.close());
   const limits = new HarnessLimits(
     usage,
-    (provider) => provider === 'claude',
+    (provider) => ({ readiness: provider === 'claude' ? 'ready' : 'unauthenticated' }),
     () => true,
     storedDroidLogin,
   );

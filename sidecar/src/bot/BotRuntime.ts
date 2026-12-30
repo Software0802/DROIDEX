@@ -400,8 +400,10 @@ async function botCatalog(manager: SessionManager): Promise<ProviderStatus[]> {
 async function harnessStatuses(manager: SessionManager): Promise<ProviderStatus[]> {
   const catalog = await manager.chatProviderCatalog();
   const usable = catalog.filter(({ provider }) => harnessDefinition(provider).bot);
+  // Probe diagnostics can contain arbitrary CLI output. Keep them out of Bot's replies.
   return usable.map((status) => ({
     ...status,
+    ...(status.message && { message: 'Check its CLI in Settings.' }),
     ...(status.readiness === 'ready' && !isSignedIn(status) && { readiness: 'unauthenticated' }),
     ...(status.provider === 'droid' && { models: botDroidModels(status.models) }),
   }));
@@ -1269,7 +1271,8 @@ export class BotRuntime {
   }
 
   private async openHome(catalog: ReturnType<BotHomeHost['catalog']>): Promise<void> {
-    const ready = await this.isLoginReady(this.service.peek(({ home }) => home.settings));
+    const login = await this.readLogin(this.service.peek(({ home }) => home.settings));
+    const ready = login?.readiness === 'ready';
     await this.homeSwitch.prepareSegment();
     const active = this.activeSegment() ?? (await this.startSegment(await catalog));
     if (ready && active && this.host.exists(active) && !this.host.isLive(active)) {
@@ -1282,9 +1285,10 @@ export class BotRuntime {
   }
 
   /** A harness can open without an account, so Home's sign-in is checked before its runtime starts. */
-  private async isLoginReady(settings: BotHomeSettings | undefined): Promise<boolean> {
-    if (!settings) return false;
-    return (await this.host.loginStatus(settings.login))?.readiness === 'ready';
+  private async readLogin(
+    settings: BotHomeSettings | undefined,
+  ): Promise<HomeLoginStatus | undefined> {
+    return settings && this.host.loginStatus(settings.login);
   }
 
   /** Closes chats whose binding a committed stop already ended. One that will not close can no longer act. */
@@ -1567,8 +1571,13 @@ export class BotRuntime {
     isCurrent: () => boolean,
   ): Promise<AutomationDeliveryReceipt> {
     try {
-      if (!this.host.isLive(segment) && !(await this.isLoginReady(bot.home.settings)))
-        return { status: 'unavailable', error: 'Its account is not signed in.' };
+      if (!this.host.isLive(segment)) {
+        const login = await this.readLogin(bot.home.settings);
+        if (login?.readiness === 'unauthenticated')
+          return { status: 'unavailable', error: 'Its account is not signed in.' };
+        if (login?.readiness !== 'ready')
+          return { status: 'unavailable', error: 'Its agent is not ready.' };
+      }
       return this.host.exists(segment)
         ? await this.host.deliver(segment, prompt, isCurrent, deliveryId)
         : await this.createSegment(bot, segment, prompt, deliveryId, isCurrent);
@@ -1589,7 +1598,7 @@ export class BotRuntime {
       !pool &&
       this.host.exists(segment) &&
       !this.host.isLive(segment) &&
-      (await this.isLoginReady(settings))
+      (await this.readLogin(settings))?.readiness === 'ready'
     ) {
       // Opening Home lists its account's models, and spends nothing.
       await this.host.resume(segment).catch((error: unknown) => {

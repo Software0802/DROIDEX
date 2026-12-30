@@ -49,7 +49,7 @@ export function testLimits(
 ) {
   return new HarnessLimits(
     { limits: (provider) => Promise.resolve(usage(provider)) },
-    ready,
+    (provider) => ({ readiness: ready(provider) ? 'ready' : 'unauthenticated' }),
     () => true,
     storedDroidLogin,
   );

@@ -2914,8 +2914,24 @@ test('a delegated failure after a refusal stops the queue before publishing the 
   assert.deepEqual(live.summary.usageLimit, { resetsAt: 2 });
   failFlush = true;
   const unwritten = await finish({ status: 'completed' });
-  failFlush = false;
   assert.equal(unwritten.filter((event) => event.type === 'error').length, 1);
+
+  // The provider starts again before the rejected write settles.
+  const start = h.events.length;
+  notify(true);
+  notify(false, { status: 'completed' });
+  notify(true);
+  failFlush = false;
+  await new Promise((resolve) => setImmediate(resolve));
+  const errors = h.events.slice(start).filter((event) => event.type === 'error');
+  assert.deepEqual(
+    errors.map((event) => event.message),
+    ['Could not settle the session transcript: could not save'],
+  );
+  assert.equal(live.summary.phase, 'running');
+  assert.equal(live.turn.streaming, true);
+  notify(false, { status: 'completed' });
+  await live.turn.delegatedTurnSettled;
 });
 
 test("delegated notifications preserve a running typed turn's leases and interrupt state", async () => {

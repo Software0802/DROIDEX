@@ -5,6 +5,7 @@ import type { SkillInfo } from '@droidex/protocol';
 import { withLocalStorageMap } from '../../test/localStorage';
 import type { AppState } from '../../hooks/useStore';
 import { initialState, reducer } from '../../hooks/useStore';
+import { activeDraftTileId } from '../tabs/tabNavigation';
 import { writeComposerDraft, type ComposerDraft } from './composerDrafts';
 import { loadComposerDrafts } from './composerDraftStorage';
 import { saveComposerDraftsNow, serializeComposerDrafts } from './composerDraftWriter';
@@ -165,12 +166,19 @@ test('startup hydration keeps every valid draft and reconciles all persisted pat
 test('hydration honors edits and removals made before the reducer applies it', () => {
   const storage = new Map<string, string>();
   withLocalStorageMap(storage, () => {
+    const start = { type: 'START_CHAT', cwd: '/repo', executionMode: 'local' } as const;
+    let state = reducer(initialState, start);
+    const id = activeDraftTileId(state);
+    assert.ok(id);
+    const key = `draft:${id}` as const;
     saveComposerDraftsNow({
+      [key]: draft('from disk'),
       'chat:edit': draft('persisted text'),
       'chat:removed': draft('removed before reduce'),
     });
-    let state = initialState;
     bootComposerDrafts(state, (merge) => {
+      state = reducer(state, { type: 'COMPOSER_EDIT', key, update: () => ({ text: 'new' }) });
+      state = reducer(state, { ...start, cwd: '/other' });
       state = reducer(state, {
         type: 'COMPOSER_EDIT',
         key: 'chat:edit',
@@ -185,6 +193,10 @@ test('hydration honors edits and removals made before the reducer applies it', (
       { id: 'image', path: '/objects/image.png', sequence: 1 },
     ]);
     assert.equal(state.composerDrafts['chat:removed'], undefined);
+    state = reducer(state, start);
+    assert.equal(activeDraftTileId(state), id);
+    assert.equal(state.composerDrafts[key]?.text, 'new');
+    assert.deepEqual(state.composerDrafts[key]?.images, draft('from disk').images);
   });
 });
 

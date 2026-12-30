@@ -1,10 +1,12 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { canDefer, rememberIdle } = require('./credentialStartup.cjs');
 const { createKeepAwake } = require('./keepAwake.cjs');
 
 function createRemoteAccess(options) {
   let hostPromise = null;
+  let failed = false;
   const keepAwake = createKeepAwake(options.powerSaveBlocker);
   let enabled = false;
   let writes = Promise.resolve();
@@ -21,24 +23,28 @@ function createRemoteAccess(options) {
     }
   }
 
-  async function load() {
-    let bytes;
+  // A public profile can be kept current even with Remote switched off.
+  async function recordUsage(bytes, state) {
+    if (state.enabled === false) await rememberIdle(filename, bytes, !!state.pairingUrl);
+  }
+
+  async function readBytes() {
     try {
-      bytes = await fs.readFile(filename);
+      return await fs.readFile(filename);
     } catch (error) {
       if (error.code === 'ENOENT') return null;
       throw error;
     }
-    encryptionAvailable();
-    return options.safeStorage.decryptString(bytes);
   }
 
-  function save(value) {
+  function save(value, state) {
     const run = writes.then(async () => {
       encryptionAvailable();
       const temporary = `${filename}.tmp`;
-      await fs.writeFile(temporary, options.safeStorage.encryptString(value), { mode: 0o600 });
+      const bytes = options.safeStorage.encryptString(value);
+      await fs.writeFile(temporary, bytes, { mode: 0o600 });
       await fs.rename(temporary, filename);
+      await recordUsage(bytes, state);
     });
     writes = run.catch(() => {});
     return run;
@@ -47,10 +53,16 @@ function createRemoteAccess(options) {
   function host() {
     if (!hostPromise) {
       const pending = import(pathToFileURL(options.hostModule).href)
-        .then((module) =>
-          module.createRemoteHost({
-            load,
-            save,
+        .then(async (module) => {
+          let stored;
+          const remoteHost = await module.createRemoteHost({
+            async load() {
+              stored = await readBytes();
+              if (!stored) return null;
+              encryptionAvailable();
+              return options.safeStorage.decryptString(stored);
+            },
+            save: (value) => save(value, remoteHost.snapshot()),
             keepAwake,
             bridgeInfo: options.bridgeInfo,
             desktop: options.desktop,
@@ -64,9 +76,16 @@ function createRemoteAccess(options) {
                 'wss://droidex-relay.mdanas7869292.workers.dev',
               clientUrl: process.env.DROIDEX_REMOTE_CLIENT_URL || 'https://droidex.vercel.app',
             },
-          }),
-        )
+          });
+          if (stored) {
+            const state = remoteHost.snapshot();
+            await recordUsage(stored, state);
+            if (state.enabled === false) options.changed(state);
+          }
+          return remoteHost;
+        })
         .catch((error) => {
+          failed = true;
           if (hostPromise === pending) hostPromise = null;
           throw error;
         });
@@ -75,9 +94,26 @@ function createRemoteAccess(options) {
     return hostPromise;
   }
 
+  async function backgroundHost(forPublication = false) {
+    if (!hostPromise && options.isPrivacyModeEnabled()) {
+      const deferred = await canDefer(filename, forPublication);
+      if (!hostPromise && (failed || deferred)) return null;
+    }
+    return host();
+  }
+
   function registerIpc(desktopIpc) {
     const handlers = {
-      'remote-state': async () => (await host()).snapshot(),
+      'remote-state': async (reason) => {
+        const current = reason ? await backgroundHost(reason === 'publication') : await host();
+        if (!current) return null;
+        // An explicit retry can restore a connection missed at launch.
+        if (failed) {
+          failed = false;
+          current.resume();
+        }
+        return current.snapshot();
+      },
       'remote-configure': async (patch) => (await host()).configure(patch),
       'remote-setup': async () => (await host()).setup(),
       'remote-confirm': async (code) => (await host()).confirm(code),
@@ -109,7 +145,10 @@ function createRemoteAccess(options) {
         if (error.code === 'ENOENT') return;
         throw error;
       }
-      (await host()).resume();
+      const current = await backgroundHost();
+      if (!current) return;
+      failed = false;
+      current.resume();
     },
     async close() {
       const current = hostPromise;

@@ -21,12 +21,14 @@ function setup(t, { backend = 'keychain' } = {}) {
     decryptString: (bytes) => Buffer.from(bytes).reverse().toString(),
   };
   const toRenderer = [];
-  const agentSecrets = createAgentSecrets({
+  const options = {
     browserLogins: () => ({ revoke: () => undefined }),
     app: { getPath: () => userData },
     safeStorage,
+    isPrivacyModeEnabled: () => true,
     notifyChanged: () => toRenderer.push('secrets-changed'),
-  });
+  };
+  const agentSecrets = createAgentSecrets(options);
   const handlers = new Map();
   const mainWindow = { webContents: {} };
   registerAgentSecretsIpc({
@@ -57,7 +59,7 @@ function setup(t, { backend = 'keychain' } = {}) {
         () => run.ended,
       );
     });
-  return { userData, agentSecrets, renderer, sidecar, toRenderer, toSidecar, run };
+  return { userData, agentSecrets, options, renderer, sidecar, toRenderer, toSidecar, run };
 }
 
 async function saveSecret({ renderer, sidecar }, name, requestId = `paste-${name}`) {
@@ -420,4 +422,74 @@ test("an agent's chat access starts at none, is the user's to set, and survives 
   const second = await connect();
   assert.equal(await identify(first), null);
   assert.equal((await identify(second)).chatAccess, 'medium');
+});
+
+test('idle keys wait for a real read and an intervening save keeps the old keys', async (t) => {
+  const env = setup(t);
+  await saveSecret(env, 'FIRST_KEY');
+  const decrypt = t.mock.method(env.options.safeStorage, 'decryptString');
+  const restarted = createAgentSecrets(env.options);
+  await restarted.startConnections();
+  assert.equal(decrypt.mock.callCount(), 0);
+  await restarted.add({ name: 'SECOND_KEY', service: 'other', label: 'Second', value: CANARY });
+  assert.deepEqual(
+    (await restarted.list()).map((secret) => secret.name),
+    ['FIRST_KEY', 'SECOND_KEY'],
+  );
+  assert.equal(decrypt.mock.callCount(), 1);
+
+  await createAgentSecrets({
+    ...env.options,
+    isPrivacyModeEnabled: () => false,
+  }).startConnections();
+  assert.equal(decrypt.mock.callCount(), 2);
+});
+
+test('a replaced vault restores its port once after a declined unlock and a manual read', async (t) => {
+  const env = setup(t);
+  await saveSecret(env, 'ACME_KEY');
+  const { safeStorage } = env.options;
+  const filename = path.join(env.userData, 'agent-secrets.bin');
+  const records = JSON.parse(safeStorage.decryptString(fs.readFileSync(filename)));
+  records[0].connections = [{ port: 4101, origin: 'https://acme.test' }];
+  fs.writeFileSync(filename, safeStorage.encryptString(JSON.stringify(records)));
+  const listen = t.mock.method(http.Server.prototype, 'listen', function (port, _host, listening) {
+    this.address = () => ({ port });
+    listening();
+    return this;
+  });
+  const available = t.mock.method(safeStorage, 'isEncryptionAvailable', () => false);
+  const restarted = createAgentSecrets(env.options);
+  await restarted.startConnections();
+  await restarted.startConnections();
+  assert.equal(available.mock.callCount(), 1);
+  assert.equal(listen.mock.callCount(), 0);
+  available.mock.mockImplementation(() => true);
+  await Promise.all([restarted.list(), restarted.list()]);
+  assert.equal(available.mock.callCount(), 2);
+  assert.deepEqual(
+    listen.mock.calls.map(({ arguments: args }) => args[0]),
+    [4101],
+  );
+});
+
+test('declined outside access stays pending until saved access is restored before the port', async (t) => {
+  const env = setup(t);
+  const { safeStorage } = env.options;
+  const client = { id: 'c1', harness: 'codex', tokenHash: 'a'.repeat(64), chatAccess: 'low' };
+  fs.writeFileSync(
+    path.join(env.userData, 'agent-secret-clients.bin'),
+    safeStorage.encryptString(JSON.stringify({ clients: [client], port: 4102 })),
+  );
+  const available = t.mock.method(safeStorage, 'isEncryptionAvailable', () => false);
+  await env.sidecar({ kind: 'outside-watch' });
+  await env.sidecar({ kind: 'outside-watch' });
+  assert.equal(available.mock.callCount(), 1);
+  assert.ok(!env.toSidecar.some((message) => message.type === 'secrets.outside'));
+  available.mock.mockImplementation(() => true);
+  await env.renderer('secrets-clients-list');
+  assert.deepEqual(env.toSidecar.slice(-2), [
+    { type: 'secrets.client-chat-access', clientId: 'c1', chatAccess: 'low' },
+    { type: 'secrets.outside', port: 4102 },
+  ]);
 });

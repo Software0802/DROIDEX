@@ -443,7 +443,7 @@ export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
   remoteBrowser?: RemoteBrowserControls;
   openBridgeSocket?: (url: string) => BridgeSocket;
-  getRemoteState: () => Promise<RemoteState>;
+  getRemoteState: (reason?: 'background' | 'publication') => Promise<RemoteState | null>;
   configureRemote: (patch: Partial<RemoteSettings>) => Promise<RemoteState>;
   setupRemoteAuthenticator: () => Promise<RemoteSetup>;
   confirmRemoteAuthenticator: (code: string) => Promise<RemoteState>;

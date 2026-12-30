@@ -96,7 +96,7 @@ function createDesktopApi({ invoke, on }) {
     submitFeedbackReport: (report) => invoke('feedback-report', report),
     getAutomaticDiagnostics: () => invoke('diagnostics-preference-get'),
     setAutomaticDiagnostics: (enabled) => invoke('diagnostics-preference-set', { enabled }),
-    getRemoteState: () => invoke('remote-state'),
+    getRemoteState: (reason) => invoke('remote-state', reason),
     configureRemote: (patch) => invoke('remote-configure', patch),
     setupRemoteAuthenticator: () => invoke('remote-setup'),
     confirmRemoteAuthenticator: (code) => invoke('remote-confirm', code),

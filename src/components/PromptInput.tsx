@@ -482,6 +482,7 @@ export default function PromptInput({
           ? current.pendingCompose
           : null,
       promptQueue: appSessionId ? current.promptQueue[appSessionId] : undefined,
+      queueHeld: Boolean(appSessionId && current.heldQueues[appSessionId]),
       openQuestions: appSessionId ? (current.pendingQuestions[appSessionId]?.length ?? 0) : 0,
       questionPending: Boolean(
         appSessionId &&
@@ -1435,6 +1436,7 @@ export default function PromptInput({
     cwd: workingDirectory,
     isLive,
     hasQueuedPrompt: queue.length > 0,
+    held: state.queueHeld,
     usageLimited: usageLimit !== undefined,
     appUpdateInstalling,
   });
@@ -1553,6 +1555,16 @@ export default function PromptInput({
   // The seed effect above runs before this declaration in source order, so it
   // reaches the restore through a ref.
   restoreRef.current = returnPromptToComposer;
+
+  const stopTurn = () => {
+    if (!activeSession) return;
+    dispatch({ type: 'HOLD_QUEUE', appSessionId: activeSession.appSessionId });
+    interruptSession(activeSession.appSessionId);
+  };
+  const sendHeldQueue = () => {
+    if (activeSession)
+      dispatch({ type: 'RELEASE_QUEUE', appSessionId: activeSession.appSessionId });
+  };
 
   const reorderQueue = (from: number, to: number) => {
     if (activeSession)
@@ -1879,7 +1891,7 @@ export default function PromptInput({
       onStop={() => {
         if (!activeSession) return;
         returnSteersOnStop(dispatch, activeSession.appSessionId, activeSession.pendingSteers);
-        interruptSession(activeSession.appSessionId);
+        stopTurn();
       }}
     />
   );
@@ -2087,9 +2099,7 @@ export default function PromptInput({
       {stopBesideSend && (
         <StopBesideSend
           // The desktop Stop returns untaken steers to the draft; on touch the draft stays, so they drop.
-          onStop={() => {
-            if (activeSession) interruptSession(activeSession.appSessionId);
-          }}
+          onStop={stopTurn}
         />
       )}
       <div ref={scheduleAnchorRef}>{actionSlotContent}</div>
@@ -2151,6 +2161,8 @@ export default function PromptInput({
               <QueuedPrompts
                 queue={queue}
                 usageLimit={usageLimit}
+                onSendNow={state.queueHeld && !isLive ? sendHeldQueue : undefined}
+                held={state.queueHeld}
                 workspaceRoot={cwd}
                 onReorder={reorderQueue}
                 onEdit={editQueuedInComposer}

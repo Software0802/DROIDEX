@@ -22,28 +22,36 @@ import { Tooltip } from '../ui/Tooltip';
 import { PendingPromptPreview } from './PendingPromptPreview';
 import { RowChip } from './RowChip';
 
-function deliveryHint(usageLimit: UsageLimit | undefined): string {
+function deliveryHint(held: boolean, usageLimit: UsageLimit | undefined): string {
+  if (held) return 'held until you send it';
   if (!usageLimit) return 'sends after the current turn';
   if (usageLimit.resetsAt === undefined) return 'held while the usage limit is reached';
   return `sends when the limit resets ${resetsWhen(usageLimit.resetsAt, Date.now())}`;
 }
 
 // Prompts staged while the model is busy; they send one at a time after the
-// current turn, or once the usage limit the chat is held on lifts. Rows are
+// current turn, or once the usage limit the chat is held on lifts. After a Stop
+// or a failed turn they wait for Send now. Rows are
 // HTML5-draggable to reorder; the drag state lives here because nothing
 // outside the list cares about an in-flight reorder. Touch has no HTML5 drag,
 // so there each row's ⋯ menu moves, edits and deletes it; a phone also folds
 // the list into its count until tapped open.
 export function QueuedPrompts({
   queue,
+  held,
   usageLimit,
+  onSendNow,
   workspaceRoot,
   onReorder,
   onEdit,
   onRemove,
 }: {
   queue: QueuedPrompt[];
+  /** A turn was stopped or failed, so nothing here goes by itself. */
+  held: boolean;
   usageLimit: UsageLimit | undefined;
+  /** Sends the first held prompt; the rest follow it. Absent while it cannot go. */
+  onSendNow: (() => void) | undefined;
   workspaceRoot?: string | null;
   onReorder: (from: number, to: number) => void;
   onEdit: (prompt: QueuedPrompt) => void;
@@ -63,29 +71,39 @@ export function QueuedPrompts({
     setDragOverIndex(null);
   };
 
+  const sendNow = onSendNow && (
+    <Button size="sm" className="touch-target" onClick={onSendNow}>
+      Send now
+    </Button>
+  );
+
   return (
     <div className="mb-2 flex flex-col gap-2">
       {phone ? (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => {
-            setExpanded(!expanded);
-          }}
-          className="touch-target flex min-w-0 items-center gap-2 self-start px-1 text-label tabular-nums text-muted"
-        >
-          <ListPlus className="size-icon-sm shrink-0" />
-          <span className="truncate">
-            {queue.length} queued · {deliveryHint(usageLimit)}
-          </span>
-          <ChevronDown
-            className={`size-icon-sm shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
-          />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => {
+              setExpanded(!expanded);
+            }}
+            className="touch-target flex min-w-0 items-center gap-2 px-1 text-label tabular-nums text-muted"
+          >
+            <ListPlus className="size-icon-sm shrink-0" />
+            <span className="truncate">
+              {queue.length} queued · {deliveryHint(held, usageLimit)}
+            </span>
+            <ChevronDown
+              className={`size-icon-sm shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {sendNow}
+        </div>
       ) : (
         <div className="flex items-center gap-2 px-1 text-label tabular-nums text-muted">
           <ListPlus className="size-icon-sm" />
-          Queued · {deliveryHint(usageLimit)}
+          Queued · {deliveryHint(held, usageLimit)}
+          {sendNow}
         </div>
       )}
       {(!phone || expanded) &&

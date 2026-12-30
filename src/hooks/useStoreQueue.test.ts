@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { QueuedPrompt } from '../lib/promptQueue';
+import type { SessionSummary } from '@droidex/protocol';
 import { initialState, reducer } from './useStore';
 
 const prompt = (id: string): QueuedPrompt => ({ id, text: id, skills: [], files: [] });
@@ -48,6 +49,40 @@ test('queued prompts append, reorder, and remove only in their target chat', () 
   assert.deepEqual(start.promptQueue, {
     other: [{ id: 'other', text: 'other', skills: [], files: [] }],
   });
+});
+
+test('stopping or failing a turn holds what was queued, a usage limit does not', () => {
+  const session = (patch: object) =>
+    ({ appSessionId: 'chat', phase: 'running', streaming: true, ...patch }) as SessionSummary;
+  const live = {
+    ...initialState,
+    sessions: { chat: session({}) },
+    promptQueue: { chat: [prompt('first')] },
+  };
+  const hold = { type: 'HOLD_QUEUE', appSessionId: 'chat' } as const;
+  const failed = { type: 'SESSION_ERROR', appSessionId: 'chat', message: 'It broke' } as const;
+  const limited = {
+    ...live,
+    sessions: { chat: session({ usageLimit: { message: 'Limit reached' } }) },
+  };
+
+  assert.deepEqual(reducer(live, hold).heldQueues, { chat: 'held' });
+  assert.deepEqual(reducer(live, failed).heldQueues, { chat: 'held' });
+  assert.deepEqual(reducer(limited, failed).heldQueues, {});
+  assert.deepEqual(reducer({ ...live, promptQueue: {} }, hold).heldQueues, {});
+  const removed = reducer(reducer(live, hold), {
+    type: 'REMOVE_QUEUED_PROMPT',
+    appSessionId: 'chat',
+    id: 'first',
+  });
+  assert.deepEqual(removed.heldQueues, {}, 'a prompt queued later is not held by an old Stop');
+
+  // The user's own next message lets the queue follow it, once its turn has begun.
+  const idle = { ...reducer(live, hold), sessions: { chat: session({ streaming: false }) } };
+  const sent = reducer(idle, { type: 'RELEASE_QUEUE', appSessionId: 'chat', after: 'next-turn' });
+  assert.deepEqual(sent.heldQueues, { chat: 'next-turn' });
+  const begun = reducer(sent, { type: 'SESSION_UPDATED', session: session({}) });
+  assert.deepEqual(begun.heldQueues, {});
 });
 
 test('a moved queue goes ahead of what waits in its new chat, and only once', () => {

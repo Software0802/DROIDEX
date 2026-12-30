@@ -174,7 +174,7 @@ import {
 } from './storeSessionInteractions';
 import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideSecrets';
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
-import { reduceQueue, type QueueAction } from './storeQueue';
+import { reduceQueue, withQueuesFollowingTurns, type QueueAction } from './storeQueue';
 import { reduceUtilityPanels, type UtilityPanelsAction } from './storeUtilityPanels';
 import { persistStoreChanges } from './storePersistence';
 import { loadFoundTasks, type FoundTasks } from '../features/suggestions/taskStorage';
@@ -335,6 +335,9 @@ export interface AppState {
   specWikiAppSessionId: string | null;
   // Held locally until the current turn finishes, then delivered one at a time.
   promptQueue: Record<string, QueuedPrompt[]>;
+  // Chats whose queue waits for the user, since a turn there was stopped or
+  // failed, or for the turn the user is starting there.
+  heldQueues: Partial<Record<string, 'held' | 'next-turn'>>;
   // Committed composer drafts keyed chat:<appSessionId> or draft:<tileId>.
   composerDrafts: ComposerDrafts;
   // In-memory rekeys from an unsent draft tile to the chat it became. Async
@@ -796,6 +799,7 @@ export const initialState: AppState = {
   sessionSpecs: {},
   specWikiAppSessionId: null,
   promptQueue: {},
+  heldQueues: {},
   composerDrafts: {},
   composerDraftAliases: {},
   agentProcesses: {},
@@ -910,7 +914,10 @@ function withoutCanvasRequests(
 }
 
 export function reducer(state: AppState, action: Action): AppState {
-  const next = withoutLeftDrafts(reduceAction(state, action), state);
+  const next = withQueuesFollowingTurns(
+    withoutLeftDrafts(reduceAction(state, action), state),
+    state,
+  );
   if (
     next.utilityPanels === state.utilityPanels &&
     next.activeAppSessionId === state.activeAppSessionId
@@ -960,6 +967,8 @@ const QUEUE_ACTIONS = [
   'REMOVE_QUEUED_PROMPT',
   'REORDER_QUEUE',
   'MOVE_QUEUE',
+  'HOLD_QUEUE',
+  'RELEASE_QUEUE',
 ] as const satisfies readonly QueueAction['type'][];
 
 const UTILITY_PANEL_ACTIONS = [

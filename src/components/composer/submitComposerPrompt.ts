@@ -445,6 +445,7 @@ export async function submitComposerPrompt({
           restartDesignMarkNumbers(appSessionId);
       },
       sendCommand: () => {
+        dispatch({ type: 'RELEASE_QUEUE', appSessionId, after: 'next-turn' });
         try {
           sendDesignPrompt(appSessionId, composed, design.references, {
             responseFormat,
@@ -510,6 +511,8 @@ export async function submitComposerPrompt({
     references.detach();
   };
   const sendCommand = () => {
+    // Going on with the chat lets what was queued before a Stop follow this turn.
+    if (!steerId) dispatch({ type: 'RELEASE_QUEUE', appSessionId, after: 'next-turn' });
     try {
       sendToSession(appSessionId, composed, {
         ...typed,

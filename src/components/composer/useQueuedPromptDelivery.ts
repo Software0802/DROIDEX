@@ -22,6 +22,7 @@ export function useQueuedPromptDelivery({
   cwd,
   isLive,
   hasQueuedPrompt,
+  held,
   usageLimited,
   appUpdateInstalling,
 }: {
@@ -29,6 +30,8 @@ export function useQueuedPromptDelivery({
   cwd: string | null;
   isLive: boolean;
   hasQueuedPrompt: boolean;
+  // A stopped or failed turn holds the queue until the user sends it.
+  held: boolean;
   // The chat is held on a usage limit: its queue waits until the limit lifts.
   usageLimited: boolean;
   appUpdateInstalling: boolean;
@@ -41,6 +44,7 @@ export function useQueuedPromptDelivery({
     appSessionId,
     isLive,
     hasQueuedPrompt: false,
+    held,
     usageLimited,
     appUpdateInstalling,
   });
@@ -66,7 +70,10 @@ export function useQueuedPromptDelivery({
       const session = sessions[appSessionId];
       return session !== undefined && !sessionIsLive(session);
     };
-    const queueHead = () => (store.getState().promptQueue[appSessionId] ?? []).at(0);
+    const queueHead = () => {
+      const { heldQueues, promptQueue } = store.getState();
+      return heldQueues[appSessionId] ? undefined : promptQueue[appSessionId]?.at(0);
+    };
     if (!queueHead()) return;
     if (!isSessionIdle() || limited.current) return;
     const capturedGeneration = generation.current;
@@ -98,6 +105,7 @@ export function useQueuedPromptDelivery({
         if (!head) return;
         if (problem !== null) {
           toast.error(`Your queued prompt was not sent. ${problem}`);
+          dispatch({ type: 'HOLD_QUEUE', appSessionId });
           return;
         }
         const { text, options } = queuedSend(head);
@@ -146,6 +154,7 @@ export function useQueuedPromptDelivery({
       appSessionId,
       isLive,
       hasQueuedPrompt,
+      held,
       usageLimited,
       appUpdateInstalling,
     };
@@ -157,11 +166,20 @@ export function useQueuedPromptDelivery({
       queueBecameReady ||
       was.isLive ||
       was.appSessionId !== appSessionId ||
+      (was.held && !held) ||
       (was.usageLimited && !usageLimited) ||
       (was.appUpdateInstalling && !appUpdateInstalling)
     )
       void deliverPrompt();
-  }, [appSessionId, appUpdateInstalling, deliverPrompt, hasQueuedPrompt, isLive, usageLimited]);
+  }, [
+    appSessionId,
+    appUpdateInstalling,
+    deliverPrompt,
+    hasQueuedPrompt,
+    held,
+    isLive,
+    usageLimited,
+  ]);
 }
 
 /** Why a queued prompt's Library files cannot go with it now, or null when they can. */

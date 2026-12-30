@@ -6,11 +6,10 @@ import {
   ANNOTATION_LIMIT,
   addAnnotation,
   emptyPrReviewDraft,
-  formatAnnotationValidationError,
   updateAnnotationBody,
-  validateAnnotation,
   type PrReviewDraft,
 } from './prAnnotations';
+import { formatAnnotationValidationError, validateAnnotation } from './prAnnotationValidation';
 
 function fillDraft(count: number): PrReviewDraft {
   let draft = emptyPrReviewDraft;

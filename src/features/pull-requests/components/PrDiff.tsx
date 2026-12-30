@@ -22,13 +22,12 @@ import { usePrReviewDraft } from '../hooks/usePrReviewDraft';
 import {
   addAnnotation,
   findAnnotationAtLine,
-  formatAnnotationValidationError,
   removeAnnotation,
   updateAnnotationBody,
-  validateAnnotation,
   type PrLineAnnotation,
   type PrReviewDraft,
 } from '../lib/prAnnotations';
+import { formatAnnotationValidationError, validateAnnotation } from '../lib/prAnnotationValidation';
 import { splitPrPatch, type PrPatchFile } from '../lib/prPatch';
 import {
   PrAnchoredContent,

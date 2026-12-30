@@ -64,7 +64,7 @@ export type ClientCommand =
   | { type: 'droidproxy.install.cancel' }
   | { type: 'droidproxy.factoryModels.apply' }
   | { type: 'catalog.models'; passive?: boolean }
-  | { type: 'provider.refresh' }
+  | { type: 'provider.refresh'; requestId?: string }
   // Asks for a harness's account usage, answered by `usage.updated`. With
   // `panelOpen`, /usage shows it: the read may start a short-lived harness
   // process when no session of the harness is live. `immediate` skips the
@@ -180,6 +180,8 @@ export type ClientCommand =
       title: string;
       forkPointId?: string;
       prompt?: string;
+      // A continuation confirms the displayed account, or null if the CLI supplies no label.
+      expectedAccountLabel?: string | null;
       provider?: ProviderKind;
       modelId?: string;
       reasoningEffort?: ReasoningEffort;

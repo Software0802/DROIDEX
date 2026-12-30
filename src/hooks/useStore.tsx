@@ -1199,6 +1199,12 @@ function reduceChatOrg(state: AppState, action: Action): AppState | undefined {
   }
 }
 
+function abandonForks(state: AppState): AppState {
+  const refs = Object.keys(state.pendingForks);
+  if (!refs.length) return state;
+  return { ...refs.reduce(withFailedSideChatStart, state), pendingForks: {} };
+}
+
 function reduceSetConnection(state: AppState, action: ActionOf<'SET_CONNECTION'>): AppState {
   if (action.status === 'connected') {
     // A restarted sidecar cannot take back a guess the last one made.
@@ -1210,11 +1216,9 @@ function reduceSetConnection(state: AppState, action: ActionOf<'SET_CONNECTION'>
       connectionError: action.message,
     };
   }
-  // A lost bridge never answers a fork either.
-  const next = Object.keys(state.pendingForks).reduce(withFailedSideChatStart, state);
+  const next = abandonForks(state);
   return {
     ...next,
-    pendingForks: {},
     suggestionSettings: null,
     promptPredictions: {},
     connection: action.status,
@@ -1858,6 +1862,8 @@ function reduceWorkspaceAndPrefs(state: AppState, action: Action): AppState | un
 
 function reduceCoreDomainAction(state: AppState, action: Action): AppState | undefined {
   if (action.type === 'BATCH') return reduceStoreActionBatch(state, action.actions, reducer);
+  if (action.type === 'SETTINGS_UPDATES_UNANSWERED')
+    return reduceAgentSettings(abandonForks(state), action);
   if (isActionIn(action, SIDE_CHAT_ACTIONS)) return reduceSideChats(state, action);
   if (isActionIn(action, CHILD_SESSION_ACTIONS)) return reduceChildSession(state, action);
   if (isActionIn(action, QUEUE_ACTIONS)) return reduceQueue(state, action);

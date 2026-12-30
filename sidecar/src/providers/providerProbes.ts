@@ -199,7 +199,13 @@ export class ProviderProbes {
       this.latest.set(provider, status);
       this.onStatus(provider);
     };
-    const answered = await probe(signal, publishItems, publishModels);
+    // A rejected check must not leave a previous account ready.
+    let answered: ProviderStatus;
+    try {
+      answered = await probe(signal, publishItems, publishModels);
+    } catch {
+      answered = { provider, readiness: 'error', models: [] };
+    }
     if (signal.aborted) return;
     status = {
       ...answered,

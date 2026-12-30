@@ -1,6 +1,7 @@
 import { harnessNames, ULTRACODE_UNSUPPORTED } from './providers/harnessNames.js';
 import { branchConversation, BRANCH_CONTEXT_EVENTS, formatBranchPrompt } from './branchPrompt.js';
-import { loadSessionTranscriptWindow, resolveSessionChain } from './history.js';
+import { uniqueStrings } from './values.js';
+import { loadSessionTranscriptWindow, resolveSessionChain, sessionFilePath } from './history.js';
 import {
   HARNESSES,
   type ClientCommand,
@@ -9,6 +10,7 @@ import {
   type SessionSummary,
   type TranscriptEvent,
   type ProviderKind,
+  type ProviderStatus,
 } from '@droidex/protocol';
 import type { LiveSession, SessionBranch, SessionCreateCommand } from './SessionLifecycle.js';
 import type { SessionFileChange } from './sessionFileCache.js';
@@ -29,6 +31,7 @@ type SessionForkCommand = Extract<ClientCommand, { type: 'session.fork' }>;
 
 export interface SessionForksDependencies {
   provider: (kind: ProviderKind) => Provider;
+  providerStatus: (kind: ProviderKind) => ProviderStatus | undefined;
   registry: Pick<
     SessionRegistry<LiveSession>,
     'getLive' | 'resolveSummary' | 'updateStoredSummary'
@@ -269,10 +272,27 @@ export class SessionForks {
     const request = command.prompt?.trim();
     if (!request) throw new Error('A chat branched from a transcript needs a first message.');
     const live = this.d.registry.getLive(source.appSessionId);
-    const conversation = await this.sourceConversation(source);
+    if (command.lineage === 'fork') {
+      const { specMode, asksBeforeEdits } = HARNESSES[provider].autonomy;
+      if (source.interactionMode === 'spec' && !specMode)
+        throw new Error(`${harnessNames[provider]} does not support Spec mode.`);
+      if (source.autonomy === 'off' && !asksBeforeEdits)
+        throw new Error(`${harnessNames[provider]} cannot ask before editing files.`);
+    }
+    const conversation = await this.sourceConversation(source, command.lineage);
     // A side chat can follow a running turn. A fork must still be the settled
     // conversation the user agreed to share with another harness.
-    if (command.lineage === 'fork') this.requireUnchanged(source, live);
+    if (command.lineage === 'fork') {
+      this.requireUnchanged(source, live);
+      if (command.expectedAccountLabel !== undefined && provider !== 'droid') {
+        const status = this.d.providerStatus(provider);
+        if (
+          status?.readiness !== 'ready' ||
+          (status.accountLabel ?? null) !== command.expectedAccountLabel
+        )
+          throw new Error('The agent or account changed. Choose again.');
+      }
+    }
     if (!conversation.trim()) throw new Error('This chat has no stored messages to fork.');
     await this.d.create(
       {
@@ -286,7 +306,7 @@ export class SessionForks {
         ...(provider === 'droid' && source.provider === 'droid' && source.droidProfile
           ? { droidProfile: source.droidProfile }
           : {}),
-        interactionMode: source.interactionMode === 'spec' ? 'spec' : 'auto',
+        interactionMode: source.interactionMode,
         autonomy: source.autonomy,
         ...(provider === source.provider
           ? { ...modelSettings(command, source), ...chatPreferences(command, source) }
@@ -310,6 +330,8 @@ export class SessionForks {
       this.d.isShutdownStarted() ||
       current?.providerSessionId !== source.providerSessionId ||
       current?.updatedAt !== source.updatedAt ||
+      current.interactionMode !== source.interactionMode ||
+      current.autonomy !== source.autonomy ||
       this.d.registry.getLive(source.appSessionId) !== runtime ||
       this.isStreaming(source)
     ) {
@@ -319,18 +341,32 @@ export class SessionForks {
 
   // A chat opened this run is indexed only once it closes, so a missing
   // transcript is looked for on disk before the branch gives up.
-  private async sourceConversation(source: SessionSummary): Promise<string> {
+  private async sourceConversation(
+    source: SessionSummary,
+    lineage: SessionLineage['kind'],
+  ): Promise<string> {
     // Lines the source's writer still has queued are part of the conversation;
     // the read waits for them. A missing or unreadable file is found out by
     // the stored read below.
     if (source.provider !== 'droid')
       await this.d.readTranscript(source.appSessionId).catch(() => undefined);
-    let events = await storedEvents(source);
-    if (events.length === 0) {
+    // The stored chain can still end at the previous compaction. An older
+    // segment with messages does not mean the latest file has been indexed.
+    const current = source.providerSessionId ?? source.appSessionId;
+    const previous = source.compactedFromProviderSessionIds ?? [];
+    const missing = [...previous, current].some((id) => !sessionFilePath(id));
+    let events = missing ? [] : await storedEvents(source, current);
+    if (!events.length) {
       await this.d.indexSessionFiles(null);
-      events = await storedEvents(source);
+      if (lineage === 'fork' && previous.length && !sessionFilePath(current))
+        throw new Error('The latest part of this chat is not available yet. Try again.');
+      events = await storedEvents(source, current);
     }
-    return branchConversation(events);
+    return branchConversation(
+      lineage === 'fork'
+        ? events.filter((event) => event.kind === 'text' && !event.isError && !event.canvasActivity)
+        : events,
+    );
   }
 }
 
@@ -404,9 +440,13 @@ function newestLines(lines: string[], budgetChars: number): string[] {
   return lines.slice(Math.max(start, 0));
 }
 
-async function storedEvents(source: SessionSummary): Promise<TranscriptEvent[]> {
-  const providerSessionId = source.providerSessionId ?? source.appSessionId;
-  const chain = resolveSessionChain(source.appSessionId, providerSessionId);
+async function storedEvents(source: SessionSummary, current: string): Promise<TranscriptEvent[]> {
+  const stored = resolveSessionChain(source.appSessionId, current);
+  const chain = uniqueStrings([
+    ...stored.filter((id) => id !== current),
+    ...(source.compactedFromProviderSessionIds ?? []),
+    current,
+  ]);
   return (
     await loadSessionTranscriptWindow(source.appSessionId, chain, { limit: BRANCH_CONTEXT_EVENTS })
   ).events;

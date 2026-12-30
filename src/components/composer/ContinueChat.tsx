@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { useIsPresent } from 'framer-motion';
 import { ChevronDown } from '@droidex/icons';
-import { catalogModel, type ProviderStatus, type SessionSummary } from '@droidex/protocol';
+import {
+  HARNESSES,
+  catalogModel,
+  type ProviderStatus,
+  type SessionSummary,
+} from '@droidex/protocol';
 import {
   PROVIDER_LABELS,
   PROVIDER_MARKS,
   providerDefaultModel,
   providerModelCatalog,
+  readyProviderSignIn,
   supportsSpecMode,
 } from '../../features/providers/providerIdentity';
 import { useForkChat, useForkPending } from '../../hooks/useForkChat';
-import { shallowEqual, useStoreSelector } from '../../hooks/useStore';
-import { listModels, refreshProviders } from '../../lib/commands';
+import { useStoreSelector } from '../../hooks/useStore';
+import { bridge } from '../../lib/bridge';
 import { sideChatSettings, type SideChatHarness } from '../../lib/sideChats';
 import { ModelIcon } from '../ModelIcon';
 import ModelPicker from '../ModelPicker';
@@ -68,17 +74,73 @@ function ContinueDialog({
   const [modelsOpen, setModelsOpen] = useState(false);
   const [highlight, setHighlight] = useState<string>();
   const anchor = useRef<HTMLButtonElement>(null);
-  const state = useStoreSelector(
-    ({ models, providerStatuses, harnessModels }) => ({ models, providerStatuses, harnessModels }),
-    shallowEqual,
-  );
+  const harnessModels = useStoreSelector((state) => state.harnessModels);
+  const [statuses, setStatuses] = useState<ProviderStatus[] | null>();
+  const [attempt, setAttempt] = useState(0);
+  const verified = useRef<ProviderStatus[]>([]);
+  const sent = useRef(false);
+
   useEffect(() => {
-    if (!reachable) return;
-    refreshProviders();
-    listModels();
-  }, [reachable]);
-  const agents = state.providerStatuses.filter(
-    (status) => status.provider !== source.provider && status.readiness === 'ready',
+    let timer: number;
+    let requestId: string | undefined;
+    function check() {
+      closeModels();
+      setChoice(undefined);
+      verified.current = [];
+      setStatuses(undefined);
+      window.clearTimeout(timer);
+      if (!reachable) return;
+      requestId = crypto.randomUUID();
+      if (!bridge.sendIfConnected({ type: 'provider.refresh', requestId })) {
+        fail();
+        return;
+      }
+      bridge.sendIfConnected({ type: 'catalog.models' });
+      timer = window.setTimeout(fail, 30_000);
+    }
+    function fail() {
+      window.clearTimeout(timer);
+      requestId = undefined;
+      setStatuses(null);
+    }
+    const unsubscribe = bridge.subscribe((event) => {
+      if (event.type === 'error' && requestId && event.requestId === requestId) fail();
+      if (event.type !== 'provider.status') return;
+      if (event.requestId !== undefined) {
+        if (event.requestId !== requestId) return;
+        window.clearTimeout(timer);
+        requestId = undefined;
+        verified.current = event.statuses;
+      } else {
+        // Streaming catalogs may update a verified account, never authorize a new one.
+        if (!verified.current.length) return;
+        verified.current = event.statuses.filter((status) =>
+          verified.current.some(
+            (prior) =>
+              prior.readiness === 'ready' &&
+              prior.provider === status.provider &&
+              prior.accountLabel === status.accountLabel,
+          ),
+        );
+      }
+      setStatuses(verified.current);
+    });
+    const stopReconnect = bridge.onReconnected(check);
+    check();
+    return () => {
+      verified.current = [];
+      unsubscribe();
+      stopReconnect();
+      window.clearTimeout(timer);
+    };
+  }, [reachable, attempt]);
+  const providerStatuses = statuses ?? [];
+  const models = providerStatuses.find((status) => status.provider === 'droid')?.models ?? [];
+  const agents = providerStatuses.filter(
+    (status) =>
+      status.provider !== source.provider &&
+      status.readiness === 'ready' &&
+      readyProviderSignIn(status).state === 'ready',
   );
   const target = agents.find(
     (agent) =>
@@ -86,19 +148,24 @@ function ContinueDialog({
       agent.accountLabel === choice.status.accountLabel,
   );
   const provider = target?.provider;
-  const catalog = provider
-    ? providerModelCatalog(provider, state.models, state.providerStatuses)
-    : [];
+  const catalog = provider ? providerModelCatalog(provider, models, providerStatuses) : [];
   const modelId = choice?.settings.modelId;
   const model = modelId
     ? catalogModel(catalog, modelId)
-    : provider && providerDefaultModel(provider, catalog, state.providerStatuses);
-  const unavailable =
-    model?.unavailableReason ??
-    (modelId && !model && catalog.length > 0 ? 'Choose an available model.' : undefined);
+    : provider && providerDefaultModel(provider, catalog, providerStatuses);
+  let unavailable =
+    model?.unavailableReason ?? (modelId && !model ? 'Choose an available model.' : undefined);
+  if (provider && source.interactionMode === 'spec' && !supportsSpecMode(provider))
+    unavailable = 'This agent does not support Spec mode. Choose another agent.';
+  if (provider && source.autonomy === 'off' && !HARNESSES[provider].autonomy.asksBeforeEdits)
+    unavailable = 'This agent cannot ask before editing files. Choose another agent.';
+
   function pick(status: ProviderStatus, modelId?: string) {
     const harness = { provider: status.provider, ...(modelId && { modelId }) };
-    setChoice({ status, settings: sideChatSettings(source, harness, state) });
+    setChoice({
+      status,
+      settings: sideChatSettings(source, harness, { harnessModels, models, providerStatuses }),
+    });
     closeModels();
   }
 
@@ -109,17 +176,24 @@ function ContinueDialog({
 
   function hint() {
     if (!reachable) return 'Waiting for the runtime…';
-    if (state.providerStatuses.length === 0) return 'Checking agents…';
+    if (statuses === undefined) return 'Checking agents…';
+    if (statuses === null) return 'Could not check agents. Try again.';
+    if (choice) return 'The agent or account changed. Check again.';
     if (!agents.length) return 'No other agent is ready. Check your connections in Settings.';
-    if (choice) return 'The agent or account changed. Choose again.';
     return 'Choose an agent to start a new chat.';
   }
 
-  const canSend = target && reachable && message.trim() && !unavailable;
+  const canSend = !!target && reachable && !!message.trim() && !unavailable;
   const send = () => {
-    if (!choice || !canSend) return;
-    if (fork(source.appSessionId, source.title, { ...choice.settings, prompt: message.trim() }))
-      onClose();
+    if (sent.current || !choice || !canSend || !verified.current.includes(target)) return;
+    sent.current = true;
+    const continuation = {
+      ...choice.settings,
+      expectedAccountLabel: target.accountLabel ?? null,
+      prompt: message.trim(),
+    };
+    if (fork(source.appSessionId, source.title, continuation)) onClose();
+    else sent.current = false;
   };
   return (
     <Dialog size="form" onClose={onClose}>
@@ -170,7 +244,7 @@ function ContinueDialog({
             >
               <ModelPicker
                 provider={provider}
-                statuses={state.providerStatuses}
+                statuses={providerStatuses}
                 catalog={catalog}
                 selectedModelId={highlight ?? model?.id}
                 onHighlightModel={setHighlight}
@@ -180,12 +254,20 @@ function ContinueDialog({
               />
             </Popover>
             {unavailable && <p role="alert">{unavailable}</p>}
-            {source.interactionMode === 'spec' && !supportsSpecMode(provider) && (
-              <p className="text-warning">This agent does not support Spec mode.</p>
-            )}
           </div>
         ) : (
-          <p role="status">{hint()}</p>
+          <div className="flex items-center gap-2">
+            <p role="status">{hint()}</p>
+            {reachable && statuses !== undefined && (
+              <Button
+                onClick={() => {
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                Check again
+              </Button>
+            )}
+          </div>
         )}
         <label className="flex flex-col gap-2 text-label">
           First message
@@ -199,12 +281,12 @@ function ContinueDialog({
           />
         </label>
         <p>
-          Sending shares recent history with the agent’s current account and uses its quota.
-          Messages, tool inputs and results, thinking and errors may contain sensitive data.
+          Sending shares recent messages and replies with the agent’s current account and uses its
+          quota.
         </p>
         <p className="text-caption text-muted">
-          Up to 2,000 recent events and 60,000 characters. Tool inputs and results are limited to
-          2,000 characters each. The new chat uses the same folder and autonomy level. Your draft,
+          Only text from the last 2,000 events, up to 60,000 characters. Tool logs, thinking and
+          errors are excluded. The new chat keeps the folder, mode and autonomy level. Your draft,
           attachments and queue stay here.
         </p>
       </DialogBody>

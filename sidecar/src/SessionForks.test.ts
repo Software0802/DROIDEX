@@ -1,13 +1,5 @@
 import assert from 'node:assert/strict';
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -32,7 +24,8 @@ const originalHome = process.env.HOME;
 const home = mkdtempSync(join(tmpdir(), 'session-forks-home-'));
 process.env.HOME = home;
 
-const { HistoryIndex } = await import('./history.js');
+const { storeForkTranscript } = await import('./testing/forkTranscript.js');
+const storeTranscript = storeForkTranscript.bind(null, home);
 const { SessionForks } = await import('./SessionForks.js');
 
 test.after(() => {
@@ -40,61 +33,6 @@ test.after(() => {
   else process.env.HOME = originalHome;
   rmSync(home, { recursive: true, force: true });
 });
-
-function storeTranscript(
-  providerSessionId: string,
-  assistantText: string,
-  provider: 'droid' | 'codex' = 'droid',
-): void {
-  const dir =
-    provider === 'droid'
-      ? join(home, '.factory', 'sessions', '2026', '06')
-      : join(home, 'Library', 'Application Support', 'DROIDEX', 'provider-sessions');
-  mkdirSync(dir, { recursive: true });
-  const path = join(dir, `${providerSessionId}.jsonl`);
-  const lines = [
-    {
-      type: 'session_start',
-      id: providerSessionId,
-      provider,
-      cwd: home,
-      sessionTitle: 'Source chat',
-    },
-    {
-      type: 'message',
-      id: 'a1',
-      timestamp: '2026-06-12T00:00:00.000Z',
-      message: { role: 'assistant', content: [{ type: 'text', text: assistantText }] },
-    },
-  ];
-  writeFileSync(path, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
-  const stat = statSync(path);
-  const index = new HistoryIndex();
-  try {
-    assert.equal(
-      index.applySessionFileReconciliation({
-        previousRevision: 0,
-        revision: 1,
-        changed: 1,
-        upserts: [
-          {
-            providerSessionId,
-            path,
-            birthtimeMs: stat.birthtimeMs,
-            mtimeMs: stat.mtimeMs,
-            sizeBytes: stat.size,
-            settingsMtimeMs: null,
-            summary: null,
-          },
-        ],
-        removedProviderSessionIds: [],
-      }),
-      true,
-    );
-  } finally {
-    index.close();
-  }
-}
 
 function summary(overrides: Partial<SessionSummary> & { appSessionId: string }): SessionSummary {
   return sessionSummary({
@@ -113,6 +51,8 @@ function harness(
     streaming?: boolean;
     provider?: ProviderKind;
     readTranscript?: SessionForksDependencies['readTranscript'];
+    onScan?: () => void;
+    providerStatus?: SessionForksDependencies['providerStatus'];
     providerInstance?: Provider;
     send?: (appSessionId: string, text: string) => Promise<void>;
     admitForkOpen?: SessionForksDependencies['admitForkOpen'];
@@ -156,6 +96,7 @@ function harness(
   const forkOpens = new Set<string>();
 
   const forks = new SessionForks({
+    providerStatus: options.providerStatus ?? (() => undefined),
     provider: () =>
       options.providerInstance ?? {
         kind: options.provider ?? 'droid',
@@ -187,6 +128,7 @@ function harness(
     },
     lineage,
     indexSessionFiles: (change) => {
+      if (!change) options.onScan?.();
       order.push(lineage.project(summary({ appSessionId: 'copy' })).lineage ? 'lineage' : 'none');
       // Indexing the copied file is what makes the copy a stored row.
       const appSessionId = change?.providerSessionId ?? 'copy';
@@ -722,31 +664,72 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   assert.deepEqual(turn.input, [{ type: 'text', text: formatSideChatPrompt('Is step one safe?') }]);
 });
 
+const continuation = {
+  type: 'session.fork',
+  clientRef: 'continue',
+  appSessionId: 'source',
+  lineage: 'fork',
+  provider: 'claude',
+  modelId: 'chosen-model',
+  title: 'Source chat',
+  prompt: 'Finish the second change.',
+} as const;
+
 test('a cross-harness fork sends only the settled source history and the confirmed request', async (t) => {
-  storeTranscript('source', 'Keep the first change.', 'codex');
-  const command = {
-    type: 'session.fork',
-    clientRef: 'continue',
-    appSessionId: 'source',
-    lineage: 'fork',
-    provider: 'claude',
-    modelId: 'chosen-model',
-    title: 'Source chat',
-    prompt: 'Finish the second change.',
-  } as const;
+  storeTranscript('source', 'Keep the first change.', 'codex', [
+    {
+      type: 'message',
+      id: 'a2',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'Private thought' },
+          { type: 'tool_use', name: 'Private tool', input: { path: 'Private path' } },
+        ],
+      },
+    },
+    {
+      type: 'message',
+      id: 'u1',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'tool_result', content: 'Private result' },
+          { type: 'text', text: 'User message' },
+        ],
+      },
+    },
+    { type: 'error', id: 'e1', text: 'Private error', timestamp: '2026-06-12T00:00:00.000Z' },
+  ]);
   const h = harness(t, { provider: 'codex' });
-  await h.forks.fork(command);
+  await h.forks.fork(continuation);
   assert.deepEqual(h.errors, []);
   const [copy] = h.created;
   assert.equal(copy.branch.lineage.kind, 'fork');
   assert.equal(copy.branch.lineage.sourceAppSessionId, 'source');
   assert.equal(copy.command.provider, 'claude');
-  assert.equal(copy.command.modelId, command.modelId);
-  assert.equal(copy.command.goal, command.prompt);
+  assert.equal(copy.command.modelId, continuation.modelId);
+  assert.equal(copy.command.goal, continuation.prompt);
   assert.equal(copy.command.cwd, '/repo');
   assert.equal(copy.command.autonomy, 'medium');
   assert.match(copy.branch.prompt, /Keep the first change\./);
-  assert.ok(copy.branch.prompt.includes(command.prompt));
+  assert.match(copy.branch.prompt, /User message/);
+  assert.doesNotMatch(copy.branch.prompt, /Private/);
+  assert.equal(copy.command.interactionMode, 'spec');
+  assert.ok(copy.branch.prompt.includes(continuation.prompt));
+
+  let accountLabel = 'original';
+  const changed = harness(t, {
+    provider: 'codex',
+    providerStatus: () => ({ provider: 'claude', readiness: 'ready', models: [], accountLabel }),
+    readTranscript: async () => {
+      accountLabel = 'replacement';
+      return '';
+    },
+  });
+  await changed.forks.fork({ ...continuation, expectedAccountLabel: accountLabel });
+  assert.deepEqual(changed.created, []);
+  assert.match(changed.errors[0].message, /account changed/);
 
   const replaced = harness(t, {
     provider: 'codex',
@@ -755,9 +738,9 @@ test('a cross-harness fork sends only the settled source history and the confirm
       return '';
     },
   });
-  await replaced.forks.fork(command);
+  await replaced.forks.fork(continuation);
   assert.deepEqual(replaced.created, []);
-  assert.equal(replaced.errors[0]?.clientRef, command.clientRef);
+  assert.equal(replaced.errors[0]?.clientRef, continuation.clientRef);
   assert.match(replaced.errors[0]?.message, /changed/);
 });
 
@@ -798,4 +781,57 @@ test('an unreadable lineage file is moved aside instead of overwritten', (t) => 
   assert.equal(readFileSync(`${path}.unreadable`, 'utf8'), '{ not json');
   const reloaded = new SessionLineageStore(path);
   assert.deepEqual(reloaded.project(summary({ appSessionId: 'copy' })).lineage, lineage);
+});
+
+test('a continuation finds the unindexed live segment after compaction and includes each segment once', async (t) => {
+  storeTranscript('source', 'Old segment');
+  storeTranscript('middle', 'Middle segment');
+  const h = harness(t, { onScan: () => storeTranscript('newest', 'Newest segment') });
+  h.stored.set(
+    'source',
+    summary({
+      appSessionId: 'source',
+      providerSessionId: 'newest',
+      compactedFromProviderSessionIds: ['source', 'middle'],
+      interactionMode: 'auto',
+      autonomy: 'off',
+    }),
+  );
+  await h.forks.fork({ ...continuation, provider: 'codex' });
+  assert.deepEqual(h.errors, []);
+  const [copy] = h.created;
+  assert.deepEqual(copy.branch.prompt.match(/\w+ segment/g), [
+    'Old segment',
+    'Middle segment',
+    'Newest segment',
+  ]);
+  assert.equal(copy.command.interactionMode, 'auto');
+  assert.equal(copy.command.autonomy, 'off');
+
+  const missing = harness(t);
+  missing.stored.set(
+    'source',
+    summary({
+      appSessionId: 'source',
+      providerSessionId: 'unavailable',
+      compactedFromProviderSessionIds: ['source'],
+    }),
+  );
+  await missing.forks.fork(continuation);
+  assert.deepEqual(missing.created, []);
+  assert.match(missing.errors[0].message, /latest part/);
+});
+
+test('a continuation cannot drop planning or approval before edits', async (t) => {
+  storeTranscript('source', 'A settled turn.');
+  const h = harness(t);
+  await h.forks.fork({ ...continuation, provider: 'codex' });
+  h.stored.set(
+    'source',
+    summary({ appSessionId: 'source', interactionMode: 'auto', autonomy: 'off' }),
+  );
+  await h.forks.fork({ ...continuation, provider: 'devin' });
+  assert.deepEqual(h.created, []);
+  assert.match(h.errors[0].message, /Spec/);
+  assert.match(h.errors[1].message, /before edit/);
 });

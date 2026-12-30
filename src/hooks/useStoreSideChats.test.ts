@@ -41,6 +41,14 @@ test('a failed or abandoned start hands the question back to the side-chat compo
   const endings: Array<[string, Parameters<typeof reducer>[1]]> = [
     ['create failed', { type: 'SESSION_CREATE_FAILED', clientRef: 'ref-3', message: 'nope' }],
     ['bridge lost', { type: 'SET_CONNECTION', status: 'connecting' }],
+    [
+      'runtime replaced',
+      {
+        type: 'SETTINGS_UPDATES_UNANSWERED',
+        liveAppSessionIds: new Set(),
+        resentRequestIds: new Set(),
+      },
+    ],
   ];
   for (const [label, ending] of endings) {
     const state = reducer(startSideChat(withSource(), 'ref-3', 'Keep this question'), ending);

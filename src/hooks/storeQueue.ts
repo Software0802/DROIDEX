@@ -18,6 +18,21 @@ function heldQueue(state: AppState, appSessionId: string): AppState {
   return { ...state, heldQueues: { ...state.heldQueues, [appSessionId]: 'held' } };
 }
 
+/** The queues left once the chats `isGone` names are dropped. */
+export function withoutQueues(
+  { promptQueue, heldQueues }: Pick<AppState, 'promptQueue' | 'heldQueues'>,
+  isGone: (appSessionId: string) => boolean,
+): Pick<AppState, 'promptQueue' | 'heldQueues'> {
+  const gone = Object.keys(promptQueue).filter(isGone);
+  if (gone.length === 0) return { promptQueue, heldQueues };
+  const left = { promptQueue: { ...promptQueue }, heldQueues: { ...heldQueues } };
+  for (const appSessionId of gone) {
+    Reflect.deleteProperty(left.promptQueue, appSessionId);
+    Reflect.deleteProperty(left.heldQueues, appSessionId);
+  }
+  return left;
+}
+
 /**
  * Holds the queue of each chat whose turn just failed, and lets one go on with
  * the turn it waited for. A chat refused on a usage limit waits for that instead.

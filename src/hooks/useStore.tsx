@@ -175,6 +175,7 @@ import {
 } from './storeSessionInteractions';
 import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideSecrets';
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
+import { loadPromptQueue } from './promptQueueStorage';
 import { reduceQueue, withQueuesFollowingTurns, type QueueAction } from './storeQueue';
 import { reduceUtilityPanels, type UtilityPanelsAction } from './storeUtilityPanels';
 import { persistStoreChanges } from './storePersistence';
@@ -813,8 +814,7 @@ export const initialState: AppState = {
   specPlans: {},
   sessionSpecs: {},
   specWikiAppSessionId: null,
-  promptQueue: {},
-  heldQueues: {},
+  ...loadPromptQueue(),
   composerDrafts: {},
   composerDraftAliases: {},
   agentProcesses: {},

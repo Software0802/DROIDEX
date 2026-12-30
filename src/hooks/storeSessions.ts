@@ -13,6 +13,7 @@ import { pruneRemovedSessionState } from '../lib/transcriptStoreMemory';
 import { closeLiveChat, withTilesSeen } from './storeSessionNavigation';
 import { reduceSessionCreated, reduceSessionForked } from './storeSessionArrivals';
 import { withoutChatComposerDrafts } from './storeComposerDrafts';
+import { withoutQueues } from './storeQueue';
 import type { Action, AppState, UnreadMark } from './useStore';
 
 export type SessionsAction = Extract<
@@ -130,13 +131,11 @@ function reduceSessionList(
   const incoming = new Set(action.sessions.map((m) => m.appSessionId));
   incoming.forEach((id) => localSessionsAwaitingCatalog.delete(id));
   // A complete catalog is both an ordinary session-list update and the
-  // draft-pruning authority. Locally created chats survive catalogs that raced their create.
-  const composerDrafts = action.catalogComplete
-    ? withoutChatComposerDrafts(
-        state.composerDrafts,
-        (id) => !incoming.has(id) && !localSessionsAwaitingCatalog.has(id),
-      )
-    : state.composerDrafts;
+  // authority that prunes drafts and queued prompts. Locally created chats survive
+  // catalogs that raced their create.
+  const isGone = (id: string) =>
+    action.catalogComplete === true && !incoming.has(id) && !localSessionsAwaitingCatalog.has(id);
+  const composerDrafts = withoutChatComposerDrafts(state.composerDrafts, isGone);
   const confirmed = new Set(state.listConfirmedSessionIds);
   const isConfirmedGone = (id: string) => confirmed.has(id) && !incoming.has(id);
   const map: Record<string, SessionSummary> = {};
@@ -189,6 +188,7 @@ function reduceSessionList(
   const listed: AppState = {
     ...retainedState,
     composerDrafts,
+    ...withoutQueues(state, isGone),
     sessions: map,
     sessionOrder: order,
     sessionLastSeen: seededLastSeen,

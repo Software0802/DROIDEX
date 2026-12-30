@@ -410,8 +410,6 @@ export function pruneRemovedSessionState(
     specPlans: pruneSessionRecord(state.specPlans, retainedSessionIds),
     sessionSpecs: pruneSessionRecord(state.sessionSpecs, retainedSessionIds),
     specWikiAppSessionId,
-    promptQueue: pruneSessionRecord(state.promptQueue, retainedSessionIds),
-    heldQueues: pruneSessionRecord(state.heldQueues, retainedSessionIds),
     utilityPanels: pruneSessionRecord(state.utilityPanels, retainedSessionIds),
     canvasAttachments: pruneSessionRecord(state.canvasAttachments, retainedSessionIds),
     canvasChatRequests,

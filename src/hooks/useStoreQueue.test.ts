@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { QueuedPrompt } from '../lib/promptQueue';
 import type { SessionSummary } from '@droidex/protocol';
+import { withLocalStorageMap } from '../test/localStorage';
+import { loadPromptQueue, savePromptQueue } from './promptQueueStorage';
 import { initialState, reducer } from './useStore';
 
 const prompt = (id: string): QueuedPrompt => ({ id, text: id, skills: [], files: [] });
@@ -97,4 +99,29 @@ test('a moved queue goes ahead of what waits in its new chat, and only once', ()
     chat: [prompt('first'), prompt('second'), prompt('third')],
   });
   assert.equal(reducer(moved, move), moved);
+});
+
+test('queued prompts come back held after a restart, until their chat is deleted', (t) => {
+  t.after(() => Reflect.deleteProperty(globalThis, 'window'));
+  withLocalStorageMap(new Map(), () => {
+    // A top window of its own: an embedded one neither saves nor restores a queue.
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { localStorage: globalThis.localStorage },
+    });
+    savePromptQueue({ chat: [prompt('first')], empty: [] });
+    const restored = { ...initialState, ...loadPromptQueue() };
+    assert.deepEqual(restored.promptQueue, { chat: [prompt('first')] });
+    assert.deepEqual(restored.heldQueues, { chat: 'held' });
+
+    const partial = reducer(restored, { type: 'SESSION_LIST', sessions: [] });
+    assert.deepEqual(partial.promptQueue, restored.promptQueue);
+    const complete = reducer(restored, {
+      type: 'SESSION_LIST',
+      sessions: [],
+      catalogComplete: true,
+    });
+    assert.deepEqual(complete.promptQueue, {});
+    assert.deepEqual(complete.heldQueues, {});
+  });
 });

@@ -17,19 +17,18 @@ import {
   type QueuedPrompt,
 } from '../../lib/promptQueue';
 
+/** Sends the head of a chat's queue once it may go. Runs only while that chat has one. */
 export function useQueuedPromptDelivery({
   appSessionId,
   cwd,
   isLive,
-  hasQueuedPrompt,
   held,
   usageLimited,
   appUpdateInstalling,
 }: {
-  appSessionId: string | null;
+  appSessionId: string;
   cwd: string | null;
   isLive: boolean;
-  hasQueuedPrompt: boolean;
   // A stopped or failed turn holds the queue until the user sends it.
   held: boolean;
   // The chat is held on a usage limit: its queue waits until the limit lifts.
@@ -40,14 +39,12 @@ export function useQueuedPromptDelivery({
   const dispatch = useStoreDispatch();
   const guard = useMemo(createPromptQueueDeliveryGuard, []);
   const generation = useRef(0);
-  const previous = useRef({
-    appSessionId,
-    isLive,
-    hasQueuedPrompt: false,
-    held,
-    usageLimited,
-    appUpdateInstalling,
-  });
+  // Null until the queue has been seen: a first prompt can finish staging after
+  // the turn has already settled, and then goes at once.
+  const previous = useRef<Record<
+    'isLive' | 'held' | 'usageLimited' | 'appUpdateInstalling',
+    boolean
+  > | null>(null);
   // Committed limit state only: a render React drops must not open or shut
   // the gate a delivery in flight reads.
   const limited = useRef(usageLimited);
@@ -59,11 +56,11 @@ export function useQueuedPromptDelivery({
     () => () => {
       generation.current += 1;
     },
-    [appSessionId],
+    [],
   );
 
   const deliverPrompt = useCallback(async () => {
-    if (!appSessionId || isAppUpdateInstalling()) return;
+    if (isAppUpdateInstalling()) return;
     // A chat that is gone from the store has nothing left to deliver to.
     const isSessionIdle = () => {
       const sessions: Partial<AppState['sessions']> = store.getState().sessions;
@@ -94,7 +91,7 @@ export function useQueuedPromptDelivery({
         // The guard serialises queued deliveries, not interactive sends: the
         // user can start a turn while the git baseline is captured, and this
         // prompt must wait for that turn instead of joining it. The generation
-        // moves when this composer leaves the session.
+        // moves when the queue empties or its chat goes.
         if (
           isAppUpdateInstalling() ||
           !isSessionIdle() ||
@@ -144,42 +141,23 @@ export function useQueuedPromptDelivery({
         dispatch({ type: 'REMOVE_QUEUED_PROMPT', appSessionId, id: head.id });
       });
     } catch (error) {
-      console.error('[PromptInput] queued delivery failed:', error);
+      console.error('[QueuedPrompts] delivery failed:', error);
     }
   }, [appSessionId, cwd, dispatch, guard, store]);
 
   useEffect(() => {
     const was = previous.current;
-    previous.current = {
-      appSessionId,
-      isLive,
-      hasQueuedPrompt,
-      held,
-      usageLimited,
-      appUpdateInstalling,
-    };
-    if (isLive || !hasQueuedPrompt) return;
-    // A first prompt can finish staging after the turn has already settled.
-    // Watch the empty-to-nonempty edge, not edits or removal of a sent head.
-    const queueBecameReady = !was.hasQueuedPrompt;
+    previous.current = { isLive, held, usageLimited, appUpdateInstalling };
+    if (isLive) return;
     if (
-      queueBecameReady ||
+      !was ||
       was.isLive ||
-      was.appSessionId !== appSessionId ||
       (was.held && !held) ||
       (was.usageLimited && !usageLimited) ||
       (was.appUpdateInstalling && !appUpdateInstalling)
     )
       void deliverPrompt();
-  }, [
-    appSessionId,
-    appUpdateInstalling,
-    deliverPrompt,
-    hasQueuedPrompt,
-    held,
-    isLive,
-    usageLimited,
-  ]);
+  }, [appUpdateInstalling, deliverPrompt, held, isLive, usageLimited]);
 }
 
 /** Why a queued prompt's Library files cannot go with it now, or null when they can. */

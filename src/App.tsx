@@ -170,6 +170,9 @@ if (window.matchMedia(PHONE_QUERY).matches) {
   });
 }
 const LazyPhoneNavDrawer = lazy(() => import('./components/PhoneNavDrawer'));
+const LazyQueuedPromptDeliveries = lazy(
+  () => import('./components/composer/QueuedPromptDeliveries'),
+);
 const LazySimulatorOpener = lazy(() => import('./components/simulator/SimulatorOpener'));
 const LazyPublicProfileKeeper = lazy(() =>
   import('./features/profile/PublicProfileKeeper').then((module) => ({
@@ -380,6 +383,9 @@ function AppShell() {
   useFinishNotifications(!embedded && !showWizard);
   useAutomaticWorktreeCleanup(!embedded && !isRemoteClient() && !showWizard);
   useFirstArtifactPane(!embedded);
+  const hasQueuedPrompts = useStoreSelector((current) =>
+    Object.values(current.promptQueue).some((prompts) => prompts.length > 0),
+  );
   const activeSession = state.activeSession;
   const canvasAttachment = useStoreSelector((current) =>
     activeSession ? (current.canvasAttachments[activeSession.appSessionId] ?? null) : null,
@@ -1090,6 +1096,11 @@ function AppShell() {
         inert={showWizard}
         className="h-full w-full flex flex-col bg-bg text-primary overflow-hidden relative phone:pl-safe phone:pr-safe"
       >
+        {hasQueuedPrompts && (
+          <Suspense fallback={null}>
+            <LazyQueuedPromptDeliveries />
+          </Suspense>
+        )}
         <div ref={bannerStackRef} className="shrink-0">
           {showBanner && (
             <SetupBanner

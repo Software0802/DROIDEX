@@ -111,7 +111,6 @@ import { createPromptHistorySelector } from './composer/promptHistory';
 import { Zap } from '@droidex/icons';
 import { ComposerSendButton, StopBesideSend } from './composer/ComposerSendButton';
 import { useActiveUsageLimit } from './composer/useActiveUsageLimit';
-import { useQueuedPromptDelivery } from './composer/useQueuedPromptDelivery';
 import { restoreQueuedPromptAttachments } from './composer/restoreQueuedPromptAttachments';
 import AddMenu from './composer/AddMenu';
 import { submitComposerPrompt, type SubmitMode } from './composer/submitComposerPrompt';
@@ -1430,16 +1429,6 @@ export default function PromptInput({
 
   const queue: QueuedPrompt[] = state.promptQueue ?? [];
   const queueEditInFlight = useRef(new Set<string>());
-
-  useQueuedPromptDelivery({
-    appSessionId: activeSession?.appSessionId ?? null,
-    cwd: workingDirectory,
-    isLive,
-    hasQueuedPrompt: queue.length > 0,
-    held: state.queueHeld,
-    usageLimited: usageLimit !== undefined,
-    appUpdateInstalling,
-  });
 
   // A skill a returned prompt names mid-sentence comes back there, in its text,
   // rather than as a chip as well.

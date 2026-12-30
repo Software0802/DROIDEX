@@ -4,7 +4,6 @@ import {
   Suspense,
   lazy,
   startTransition,
-  useDeferredValue,
   useState,
   useRef,
   useEffect,
@@ -38,7 +37,6 @@ import { useVoiceControls } from '../features/voice/VoiceProvider';
 import { canUseVoice } from '../features/voice/voiceAvailability';
 import { useComposerFileDrop } from '../hooks/useComposerFileDrop';
 import type * as AttachmentModule from './composer/ComposerAttachments';
-import { ComposerImageViewer } from './composer/ComposerImageViewer';
 import { isDrawableImage } from '../lib/images';
 import { partitionImagePaths } from '../lib/localImage';
 import { isDurableAttachmentPath } from '../lib/fileKind';
@@ -163,28 +161,24 @@ import { toast } from '../lib/toast';
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
 const ComposerEditor = lazy(() => import('./composer/ComposerEditor'));
-const ComposerAttachments = lazy(() => import('./composer/ComposerAttachments'));
-// Chromium remembers a rejected module URL for the life of the window.
-// The next attachment change can request the same component at a fresh URL once.
-const RetryAttachments = lazy(async () => {
-  const retry = Object.values(
+// Chromium remembers a rejected module URL until reload. The next attachment
+// change can request the same previews at a fresh URL once.
+const previewLoaders = [
+  () => import('./composer/ComposerAttachments'),
+  ...Object.values(
     import.meta.glob<typeof AttachmentModule>('./composer/ComposerAttachments.tsx', {
       query: '?retry',
     }),
-  ).at(0);
-  if (!retry) throw new Error('Missing attachment previews');
-  return retry();
-});
+  ),
+];
 const attachmentError = (
   <p role="alert" className="px-3 pt-2 text-caption text-danger">
     Can’t show attachments. Reloading may clear queued messages and Library attachments.
   </p>
 );
-function LoadingAttachments() {
-  return (
-    <p className="skeleton-slow-note px-3 pt-2 text-caption text-muted">Loading attachments…</p>
-  );
-}
+const loadingAttachments = (
+  <p className="skeleton-slow-note px-3 pt-2 text-caption text-muted">Loading attachments…</p>
+);
 const ComposerQuotes = lazy(() => import('./composer/ComposerQuotes'));
 const loadSelectionMenu = () => import('./composer/SelectionMenu');
 const LazySelectionMenu = lazy(loadSelectionMenu);
@@ -638,14 +632,18 @@ export default function PromptInput({
     fileAttachments.files.length +
     designMarks.length +
     libraryArtifacts.length;
+  // Files attached as paths (the @ menu, the picker, or a queued prompt brought
+  // back for editing) show as thumbnails when they are displayable images, so a
+  // pasted image looks the same before queueing and after reopening it.
+  const { images: attachedImagePaths, files: attachedDocumentPaths } =
+    partitionImagePaths(attachedFiles);
   const removeLastAttachment = () => {
-    const { images, files: documents } = partitionImagePaths(attachedFiles);
     const removal = chipRemovedByBackspace({
       pastedTextIds: pastedTexts.map((pasted) => pasted.id),
       pastedImageIds: imageAttachments.images.map((image) => image.id),
       pastedFileIds: fileAttachments.files.map((file) => file.id),
-      imagePaths: images,
-      documentPaths: documents,
+      imagePaths: attachedImagePaths,
+      documentPaths: attachedDocumentPaths,
     });
     if (removal === null) {
       const lastMark = designMarks.at(-1);
@@ -1725,11 +1723,6 @@ export default function PromptInput({
     }
   };
 
-  // Files attached as paths (the @ menu, the picker, or a queued prompt brought
-  // back for editing) show as thumbnails when they are displayable images, so a
-  // pasted image looks the same before queueing and after reopening it.
-  const { images: attachedImagePaths, files: attachedDocumentPaths } =
-    partitionImagePaths(attachedFiles);
   // The "Start in" repo/worktree/branch row only applies while drafting a brand
   // new chat; it renders as the top section of the composer card.
   const showStartIn = !activeSession && (!!cwd || designComposer);
@@ -1918,15 +1911,32 @@ export default function PromptInput({
   // Quotes stand on their own line above a one-line draft; everything else
   // attached opens the field up.
   const hasTiles = chipCount > pastedTexts.filter((pasted) => pasted.quoted).length;
-  const previewFailed = useRef(false);
-  const [retryAttachments, setRetryAttachments] = useState(false);
+  const showTiles = !questionCoversField && hasTiles;
+  // The cards and viewer load together, but the viewer stays outside the drop target.
+  // Undefined while loading, null on failure until the next attachment change.
+  const [preview, setPreview] = useState<typeof AttachmentModule | null>();
+  const needsPreview = showTiles && !preview;
+  const previewAttempt = useRef(0);
   useLayoutEffect(() => {
-    if (previewFailed.current) setRetryAttachments(true);
-  }, [draftKey, chipCount]);
-  const Tiles = retryAttachments ? RetryAttachments : ComposerAttachments;
-  // A deferred render can reveal the first card as soon as its code arrives,
-  // without holding a Suspense fallback on screen for a fast import.
-  const AttachmentPreview = useDeferredValue(hasTiles, false) ? Tiles : LoadingAttachments;
+    if (!needsPreview) return;
+    const load = previewLoaders.at(previewAttempt.current);
+    if (!load) return;
+    setPreview(undefined);
+    let cancelled = false;
+    void load().then(
+      (module) => {
+        if (!cancelled) setPreview(module);
+      },
+      () => {
+        if (cancelled) return;
+        previewAttempt.current++;
+        setPreview(null);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [needsPreview, draftKey, chipCount]);
   // On touch a running turn's Stop stays beside a draft's Send.
   const stopBesideSend = touch && isLive && hasContent && !turnStarting && !voiceHere;
   // Two actions at the send's end leave the phone's chips less of the row.
@@ -2281,16 +2291,10 @@ export default function PromptInput({
               <SimulatorPictureChip appSessionId={activeSession.appSessionId} />
             </Suspense>
           )}
-          {!questionCoversField && hasTiles && (
-            <LazyBoundary
-              key={retryAttachments ? `retry:${draftKey}` : draftKey}
-              loading={<LoadingAttachments />}
-              error={attachmentError}
-              onError={() => {
-                previewFailed.current = true;
-              }}
-            >
-              <AttachmentPreview
+          {needsPreview && (preview === null ? attachmentError : loadingAttachments)}
+          {showTiles && preview && (
+            <LazyBoundary key={draftKey} error={attachmentError} loading={loadingAttachments}>
+              <preview.ComposerAttachments
                 libraryError={attachmentError}
                 draftKey={draftKey}
                 pastedTexts={pastedTexts}
@@ -2319,12 +2323,9 @@ export default function PromptInput({
                 onRemoveMark={(mark) => {
                   if (activeSession) removeDesignMark(activeSession.appSessionId, mark.anchor.id);
                 }}
-                onOpenImage={(image) => {
-                  setViewedImage(image.id);
-                }}
+                onOpenImage={setViewedImage}
                 onRemoveImage={removeImage}
                 onRemoveFile={fileAttachments.remove}
-                onOpenPath={setViewedImage}
                 onRemovePath={removeAttachedPath}
               />
             </LazyBoundary>
@@ -2465,14 +2466,16 @@ export default function PromptInput({
         )}
       </div>
 
-      <ComposerImageViewer
-        images={imageAttachments.images}
-        attachedPaths={attachedImagePaths}
-        workspaceRoot={cwd}
-        openKey={viewedImage}
-        onOpen={setViewedImage}
-        onCrop={imageAttachments.applyCrop}
-      />
+      {viewedImage !== null && preview && (
+        <preview.ComposerImageViewer
+          images={imageAttachments.images}
+          attachedPaths={attachedImagePaths}
+          workspaceRoot={cwd}
+          openKey={viewedImage}
+          onOpen={setViewedImage}
+          onCrop={imageAttachments.applyCrop}
+        />
+      )}
       {feedbackReport && (
         <Suspense fallback={null}>
           <LazyFeedbackModal

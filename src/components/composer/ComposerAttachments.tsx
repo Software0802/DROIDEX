@@ -17,6 +17,8 @@ import { ChipRow } from './ChipRow';
 import { PastedTextChip } from './PastedTextChip';
 import type { CanvasImageReference } from './useCanvasImageReferences';
 
+export { ComposerImageViewer } from './ComposerImageViewer';
+
 const StagedLibraryChips = lazy(() => import('./StagedLibraryChips'));
 
 interface ComposerAttachmentsProps {
@@ -36,14 +38,13 @@ interface ComposerAttachmentsProps {
   canvasReferenceOf: (sequence: number) => CanvasImageReference | undefined;
   onInsertMark: (mark: DesignReference) => void;
   onRemoveMark: (mark: DesignReference) => void;
-  onOpenImage: (image: ComposerDraftImage) => void;
+  onOpenImage: (key: string) => void;
   onRemoveImage: (image: ComposerDraftImage) => void;
   onRemoveFile: (id: string) => void;
-  onOpenPath: (path: string) => void;
   onRemovePath: (path: string) => void;
 }
 
-export default function ComposerAttachments({
+export function ComposerAttachments({
   libraryError,
   draftKey,
   pastedTexts,
@@ -63,7 +64,6 @@ export default function ComposerAttachments({
   onOpenImage,
   onRemoveImage,
   onRemoveFile,
-  onOpenPath,
   onRemovePath,
 }: ComposerAttachmentsProps) {
   const tileCount =
@@ -102,7 +102,7 @@ export default function ComposerAttachments({
               imageSrc(image.path, workspaceRoot) ??
               '';
             const open = () => {
-              onOpenImage(image);
+              onOpenImage(image.id);
             };
             const remove = () => {
               onRemoveImage(image);
@@ -149,7 +149,7 @@ export default function ComposerAttachments({
                 src={src}
                 name={pictureName(path)}
                 onOpen={() => {
-                  onOpenPath(path);
+                  onOpenImage(path);
                 }}
                 onRemove={remove}
               />

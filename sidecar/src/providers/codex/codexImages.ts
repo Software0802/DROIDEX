@@ -2,15 +2,13 @@
 // path, and the renderer loads it through the app's local image scheme. Codex
 // either saved the file itself (`savedPath`) or handed back the bytes encoded in
 // `result`, so this settles on one copy inside the profile either way.
-import { copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
-import { extname, join, resolve } from 'node:path';
+import { accessSync, constants, copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, extname, join, resolve } from 'node:path';
 
-import { appPromptDisplayFromText } from '../../appPrompt.js';
-import { canvasPinsFromPrompt } from '../../canvas/canvasPinsPrompt.js';
 import { providerSessionsDir } from '../../droidexPaths.js';
 import { errMsg } from '../../errors.js';
 import { imageExtension } from '../../imageSignature.js';
-import { sideChatRepliesFromPrompt } from '../../sideChatReplies.js';
+import { buildCodexImageInputs, type TurnAttachment } from '../turnAttachments.js';
 import { resetAtMillis, UsageLimitError } from '../usageLimit.js';
 
 export interface GeneratedImage {
@@ -22,23 +20,37 @@ export interface GeneratedImage {
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
-// A Project lead works only through Project tools, so it cannot open the
-// pictures composePrompt lists in the final "@path @path" paragraph.
-export function leadImages(prompt: string, cwd: string): string[] {
-  const request = appPromptDisplayFromText(prompt) ?? prompt;
-  const words = canvasPinsFromPrompt(request)?.text ?? request;
-  const files = /(?:^|\n\n)@([^\r\n]+)$/.exec(sideChatRepliesFromPrompt(words)?.text ?? words);
-  if (!files) return [];
-  return files[1].split(' @').flatMap((file) => {
-    if (!IMAGE_EXTENSIONS.has(extname(file).toLowerCase())) return [];
-    const path = resolve(cwd, file);
+export type TurnMedia = ReturnType<typeof turnMedia>;
+
+// A Project lead cannot open files through its tools. Only the composer
+// knows which paths were attached and which were typed as part of the prompt.
+export function turnMedia(
+  attachments: readonly TurnAttachment[] | undefined,
+  cwd: string,
+  leadPaths?: readonly string[],
+) {
+  const { inputs, notices } = buildCodexImageInputs(attachments);
+  if (!leadPaths?.length) return { attachments, inputs, notices };
+  for (const path of leadPaths) {
+    if (IMAGE_EXTENSIONS.has(extname(path).toLowerCase()))
+      inputs.push({ type: 'localImage', path: resolve(cwd, path) });
+  }
+  const seen = new Set<string>();
+  const images = inputs.filter((image) => {
+    if (image.type === 'image') return true;
+    const path = image.path;
+    if (seen.has(path)) return false;
+    seen.add(path);
     try {
-      return statSync(path).isFile() ? [path] : [];
+      accessSync(path, constants.R_OK);
+      if (statSync(path).isFile()) return true;
     } catch {
-      // A missing or inaccessible file stays in the text alone.
-      return [];
+      // A file can disappear between attachment and delivery.
     }
+    notices.push(`Could not read "${basename(path)}". Check the file and attach it again.`);
+    return false;
   });
+  return { attachments, inputs: images, notices };
 }
 
 // The saved file's path, or the line to show in its place when there is no

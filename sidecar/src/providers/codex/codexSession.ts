@@ -53,7 +53,7 @@ import {
 import { normalizeMcpServerName } from '../../automations/permissionPolicy.js';
 import { botServers, botToolRole, botToolSetOf } from '../../bot/botMcpServer.js';
 import { CodexCatalog } from './codexCatalog.js';
-import { leadImages } from './codexImages.js';
+import { turnMedia, type TurnMedia } from './codexImages.js';
 import { isCodexHarnessProcess } from './codexHarnessProcesses.js';
 import { sessionGuidance } from '../../sessionGuidance.js';
 import type { ProjectRole } from '../../projects/projectMcpPolicy.js';
@@ -72,7 +72,7 @@ import { CodexChildThreads } from './codexChildThreads.js';
 import { threadItem } from './codexItems.js';
 import { isAutonomyHigher, SessionAutonomy } from '../sessionAutonomy.js';
 import { CodexVoice } from './codexVoice.js';
-import { buildCodexImageInputs, type TurnAttachment } from '../turnAttachments.js';
+import type { TurnAttachment } from '../turnAttachments.js';
 import {
   harnessCommand,
   reviewStartParams,
@@ -209,7 +209,10 @@ export class CodexSession implements ProviderSession {
   >();
   // Steers waiting to send or held by the running turn, until Codex reports
   // delivery or the turn ends without them.
-  private readonly steers = new Map<string, (delivered: SteerOutcome) => void>();
+  private readonly steers = new Map<
+    string,
+    { resolve: (delivered: SteerOutcome) => void; notices: string[] }
+  >();
   // Echoes wait for queued output and acknowledge in send order, even after
   // turn completion releases this.turn.
   private readonly steerEchoes = new Map<
@@ -469,6 +472,7 @@ export class CodexSession implements ProviderSession {
     autoFix = false,
     canSend?: CanSend,
     attachments?: readonly TurnAttachment[],
+    attachmentPaths?: readonly string[],
   ): AsyncGenerator<NormalizedEvent, void, undefined> {
     if (this.startingTurn || this.turn)
       throw new Error('This Codex session is already running a turn.');
@@ -503,14 +507,14 @@ export class CodexSession implements ProviderSession {
       this.turnStarted = new Promise<void>((resolve) => {
         this.resolveTurnStarted = resolve;
       });
-      const { notices: attachmentNotices } = buildCodexImageInputs(attachments);
-      for (const attNotice of attachmentNotices) yield this.mapper.statusEvent(attNotice);
+      const media = this.media(attachments, attachmentPaths);
+      for (const notice of media.notices) turn.push([this.mapper.statusEvent(notice)]);
       const startedTurnId = await this.startTurn(
         threadId,
         prompt,
         mentions,
         this.turnAutonomy,
-        attachments,
+        media,
       );
       // Process death retains the stream's original failure and echoed deliveries.
       if (this.isClosed) yield* turn.drain();
@@ -538,8 +542,8 @@ export class CodexSession implements ProviderSession {
     }
   }
 
-  private composerImages(prompt: string): string[] {
-    return this.role === 'lead' ? leadImages(prompt, this.cwd) : [];
+  private media(attachments?: readonly TurnAttachment[], attachmentPaths?: readonly string[]) {
+    return turnMedia(attachments, this.cwd, this.role === 'lead' ? attachmentPaths : undefined);
   }
 
   // Codex resolves no slash text itself; the two commands with a real
@@ -551,10 +555,10 @@ export class CodexSession implements ProviderSession {
     prompt: string,
     mentions: ProviderMention[] | undefined,
     autonomy: Autonomy,
-    attachments?: readonly TurnAttachment[],
+    media: TurnMedia,
   ): Promise<string | undefined> {
-    const images = this.composerImages(prompt);
-    const command = attachments?.length || images.length ? undefined : harnessCommand(prompt);
+    const command =
+      media.attachments?.length || media.inputs.length ? undefined : harnessCommand(prompt);
     if (command?.kind === 'compact') {
       await this.client.request('thread/compact/start', { threadId });
       return undefined;
@@ -577,7 +581,7 @@ export class CodexSession implements ProviderSession {
                 model: this.model,
                 ...(this.threadModel ? { threadModel: this.threadModel } : {}),
               },
-              { attachments, images },
+              media,
             ),
           );
     return started.turn.id;
@@ -744,6 +748,7 @@ export class CodexSession implements ProviderSession {
     mentions: ProviderMention[] | undefined,
     steerId: string,
     attachments?: readonly TurnAttachment[],
+    attachmentPaths?: readonly string[],
   ): Promise<SteerOutcome> {
     // Harness commands steer nowhere: Codex would echo their text without
     // running them. Refusing queues them behind the turn, where stream()
@@ -763,10 +768,11 @@ export class CodexSession implements ProviderSession {
       return Promise.resolve(false);
     const clientUserMessageId = steerId;
     const delivered = new Promise<SteerOutcome>((resolve) => {
-      this.steers.set(clientUserMessageId, resolve);
+      this.steers.set(clientUserMessageId, { resolve, notices: [] });
     });
     this.steerTail = this.steerTail.then(async () => {
-      if (!this.steers.has(clientUserMessageId)) return;
+      const pending = this.steers.get(clientUserMessageId);
+      if (!pending) return;
       // A Stop can arrive while this steer waits. A sent steer can still be
       // delivered before the turn ends, but an unsent one stays withdrawn.
       if (turnId === this.interruption?.turnId) {
@@ -774,13 +780,15 @@ export class CodexSession implements ProviderSession {
         return;
       }
       try {
+        const media = this.media(attachments, attachmentPaths);
+        pending.notices = media.notices;
         // Delivery can beat the reply. Report it at once, but wait for both
         // before sending the next steer, even if the turn ends meanwhile.
         await this.client.request('turn/steer', {
           threadId,
           expectedTurnId: turnId,
           clientUserMessageId,
-          input: turnInput(text, mentions, attachments, this.composerImages(text)),
+          input: turnInput(text, mentions, media),
         });
         await delivered;
       } catch {
@@ -791,7 +799,7 @@ export class CodexSession implements ProviderSession {
   }
 
   private settleSteer(clientUserMessageId: string, delivered: SteerOutcome): void {
-    this.steers.get(clientUserMessageId)?.(delivered);
+    this.steers.get(clientUserMessageId)?.resolve(delivered);
     this.steers.delete(clientUserMessageId);
   }
 
@@ -1118,8 +1126,9 @@ export class CodexSession implements ProviderSession {
     if (!isRecord(params) || !isRecord(params.item)) return;
     const { type, clientId } = params.item;
     if (type !== 'userMessage' || typeof clientId !== 'string') return;
-    const resolve = this.steers.get(clientId);
-    if (!resolve) return;
+    const pending = this.steers.get(clientId);
+    if (!pending) return;
+    const { resolve, notices } = pending;
     // The echo survives turn settlement, but its row must follow queued output.
     this.steers.delete(clientId);
     const settle = (delivered: SteerOutcome) => {
@@ -1134,6 +1143,7 @@ export class CodexSession implements ProviderSession {
     this.steerEchoes.set(resolve, undefined);
     if (this.turn) this.turn.push([settle]);
     else settle(true);
+    if (notices.length) this.deliver(notices.map((notice) => this.mapper.statusEvent(notice)));
   }
 
   private settle(turn: CodexTurn): void {

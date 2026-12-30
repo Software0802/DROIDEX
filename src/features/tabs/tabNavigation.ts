@@ -32,7 +32,7 @@ import {
   gridTiles,
   newChatTile,
   removeTile,
-  renameFocusedTile,
+  renameTile,
   withTilePage,
   type TilePage,
 } from './tileGrid';
@@ -200,7 +200,8 @@ export function withFocusedTileId(strip: TabStrip, tileId: string): TabStrip {
   const tabs = strip.tabs.map((tab): Tab => {
     if (tab.id !== strip.activeTabId) return tab;
     if (tab.page.kind !== 'tiles') return { ...tab, tileId };
-    return { ...tab, page: { kind: 'tiles', grid: renameFocusedTile(tab.page.grid, tileId) } };
+    const { grid } = tab.page;
+    return { ...tab, page: { kind: 'tiles', grid: renameTile(grid, grid.focusedTileId, tileId) } };
   });
   return { ...strip, tabs };
 }
@@ -213,15 +214,14 @@ type ComposeOrigins = Pick<AppState, 'pendingCompose' | 'heldComposeOrigins'>;
  * new chat, but that is not the one it was sent from.
  */
 export function withComposeTileClosed(state: ComposeOrigins, tileId: string): ComposeOrigins {
-  const isClosed = (origin: ComposeOrigin | null | undefined) => origin?.tileId === tileId;
   const pendingCompose = { ...state.pendingCompose };
   for (const [clientRef, compose] of Object.entries(state.pendingCompose)) {
-    if (compose && isClosed(compose.origin))
+    if (compose?.origin?.tileId === tileId)
       pendingCompose[clientRef] = { ...compose, origin: null };
   }
   const heldComposeOrigins = { ...state.heldComposeOrigins };
   for (const [holdId, origin] of Object.entries(state.heldComposeOrigins)) {
-    if (isClosed(origin)) heldComposeOrigins[holdId] = null;
+    if (origin?.tileId === tileId) heldComposeOrigins[holdId] = { tileId, tabId: null };
   }
   return { pendingCompose, heldComposeOrigins };
 }

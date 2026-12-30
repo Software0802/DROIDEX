@@ -518,9 +518,10 @@ export interface AppState {
       }
     >
   >;
-  // Where each send was made from while it prepares, before it has a pending
-  // compose, keyed by hold id. Null once that tile has closed.
-  heldComposeOrigins: Partial<Record<string, ComposeOrigin | null>>;
+  // Closing a tile drops the destination, but preparation still owns the draft.
+  heldComposeOrigins: Partial<
+    Record<string, ComposeOrigin | { tileId: string; tabId: null } | null>
+  >;
   // Bounded settlement identity for the latest successful foreground create.
   // PromptInput uses it to distinguish that activation from a failure followed
   // by the user selecting an unrelated existing session.
@@ -1276,7 +1277,7 @@ function reduceSetPendingCompose(
   state: AppState,
   action: ActionOf<'SET_PENDING_COMPOSE'>,
 ): AppState {
-  const origin =
+  const held =
     action.originHoldId === null ? null : (state.heldComposeOrigins[action.originHoldId] ?? null);
   return {
     ...state,
@@ -1286,7 +1287,7 @@ function reduceSetPendingCompose(
         text: action.text,
         skills: action.skills,
         files: action.files,
-        origin,
+        origin: held?.tabId ? held : null,
         recovery: action.recovery,
       },
     },

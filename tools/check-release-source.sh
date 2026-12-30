@@ -8,6 +8,11 @@ branch=integration/droiedx
 [[ "$SOURCE_SHA" == "$GITHUB_SHA" && "$SOURCE_SHA" == "$REVIEWED_SHA" ]] || exit 1
 test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 test "$(gh api "repos/$repo/branches/integration%2Fdroiedx" --jq .commit.sha)" = "$SOURCE_SHA"
+if [[ "$GITHUB_JOB" != identity ]]; then
+  # Approval may have been revoked since the workflow read its variables.
+  : "${REVIEW_TOKEN:?Missing REVIEW_TOKEN}"
+  test "$(GH_TOKEN="$REVIEW_TOKEN" gh api "repos/$repo/actions/variables/MACOS_REVIEWED_SHA" --jq .value)" = "$SOURCE_SHA"
+fi
 test "$(gh api "repos/$repo" --jq .visibility)" = public
 
 version="$(node -p "require('./package.json').version")"

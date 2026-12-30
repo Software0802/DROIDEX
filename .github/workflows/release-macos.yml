@@ -79,6 +79,13 @@ jobs:
           npm run security:audit-report
           xcrun swift test --package-path native/simulator-trace --disable-experimental-prebuilts
 
+      - name: Recheck the approved source before signing
+        run: bash tools/check-release-source.sh
+        env:
+          OPERATION: candidate
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_TOKEN: ${{ secrets.REVIEW_TOKEN }}
+
       - name: Build signed macOS artifacts
         shell: bash
         env:
@@ -177,6 +184,7 @@ jobs:
         id: feed
         env:
           GH_TOKEN: ${{ github.token }}
+          REVIEW_TOKEN: ${{ secrets.REVIEW_TOKEN }}
           IMMUTABILITY_TOKEN: ${{ secrets.IMMUTABILITY_TOKEN }}
         run: |
           bash tools/publish-release.sh
@@ -207,6 +215,7 @@ jobs:
         env:
           OPERATION: appcast
           GH_TOKEN: ${{ github.token }}
+          REVIEW_TOKEN: ${{ secrets.REVIEW_TOKEN }}
       - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
         with:
           artifact_name: ${{ needs.publish.outputs.pages }}

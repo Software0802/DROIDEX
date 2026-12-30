@@ -324,13 +324,15 @@ export async function submitComposerPrompt({
   // it must not also be written into the prompt's words.
   const mentions = mentionsForRows(provider, harnessRows);
   const mentioned = new Set(mentions.map((mention) => mention.name));
-  const composed = references.compose(
-    composePrompt(
-      displayText,
-      skillNames.filter((name) => !mentioned.has(name)),
-      allFiles,
-    ),
+  const body = composePrompt(
+    displayText,
+    skillNames.filter((name) => !mentioned.has(name)),
+    allFiles,
   );
+  const composed = references.compose(body);
+  const fileBlock = allFiles.length
+    ? { paths: allFiles, after: composed.length - body.length }
+    : undefined;
   // Nothing the prompt carries beside the user's own words came from them.
   const typed = draft.isTyped && composed === text ? ({ typed: true } as const) : {};
   const canvasContext = references.canvasContext(imageAssetIds);
@@ -341,6 +343,7 @@ export async function submitComposerPrompt({
         skillNames,
         allFiles,
         composed,
+        fileBlock,
         ...typed,
         mentions,
         ...(libraryAttachments.length > 0 ? { libraryAttachments } : {}),
@@ -447,7 +450,7 @@ export async function submitComposerPrompt({
       sendCommand: () => {
         try {
           sendDesignPrompt(appSessionId, composed, design.references, {
-            attachmentPaths: allFiles,
+            fileBlock,
             responseFormat,
             mentions,
             canvasContext,
@@ -513,7 +516,7 @@ export async function submitComposerPrompt({
   const sendCommand = () => {
     try {
       sendToSession(appSessionId, composed, {
-        attachmentPaths: allFiles,
+        fileBlock,
         ...typed,
         responseFormat,
         mentions,

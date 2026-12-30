@@ -6,6 +6,7 @@ import type {
   Autonomy,
   LibraryAttachmentRef,
   ProviderKind,
+  PromptFileBlock,
   ProviderMention,
   ResponseFormat,
 } from '@droidex/protocol';
@@ -49,6 +50,7 @@ interface DraftPrompt {
   skillNames: string[];
   allFiles: string[];
   composed: string;
+  fileBlock?: PromptFileBlock;
   /** The user typed all of it. */
   typed?: true;
   mentions: ProviderMention[];
@@ -77,6 +79,7 @@ export async function submitDraftPrompt({
     skillNames,
     allFiles,
     composed,
+    fileBlock,
     typed,
     mentions,
     libraryAttachments,
@@ -137,7 +140,7 @@ export async function submitDraftPrompt({
     cwd: dir,
     title,
     goal: composed,
-    ...(allFiles.length ? { attachmentPaths: allFiles } : {}),
+    ...(fileBlock ? { fileBlock } : {}),
     ...(typed ? { typed } : {}),
     ...(mentions.length > 0 ? { mentions } : {}),
     ...(libraryAttachments && libraryAttachments.length > 0 ? { libraryAttachments } : {}),

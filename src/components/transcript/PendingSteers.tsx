@@ -12,7 +12,7 @@ import {
 import { getRuntimeHealth, subscribeRuntimeHealth } from '../../lib/runtimeHealth';
 import { sessionIsLive } from '../../lib/sessions';
 import { toast } from '../../lib/toast';
-import type { ProviderMention, TranscriptEvent } from '@droidex/protocol';
+import type { TranscriptEvent } from '@droidex/protocol';
 import { chatNotices } from './chatNoticeText';
 import { ChatNotices } from './ChatNotices';
 import { ProjectTranscript } from './projectTranscript';
@@ -60,10 +60,6 @@ export function PendingSteers({ appSessionId }: { appSessionId: string }) {
   const transcript = useStoreSelector((state) =>
     local.length > 0 ? state.transcripts[appSessionId] : undefined,
   );
-
-  const restore = (steerId: string, text?: string, mentions?: ProviderMention[]) => {
-    restoreSteer(dispatch, appSessionId, steerId, text, mentions);
-  };
 
   useEffect(() => {
     if (local.length === 0) return;
@@ -124,7 +120,10 @@ export function PendingSteers({ appSessionId }: { appSessionId: string }) {
         stopWatching();
         if (result.withdrawn) {
           // The sidecar's text is the whole prompt; the listed one is shortened.
-          restore(steer.id, result.text ?? steer.text, result.mentions);
+          restoreSteer(dispatch, appSessionId, steer.id, {
+            ...result,
+            text: result.text ?? steer.text,
+          });
           return;
         }
         endSteerWithdrawal(steer.id);

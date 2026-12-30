@@ -89,7 +89,9 @@ export function BotComposer({
     const sent =
       answering?.kind === 'decision'
         ? await settle(answering.decision, { kind: 'answer', text: said.text })
-        : await attempt(bot.sendHomeMessage(writeMessage(said, answering?.message.text)));
+        : await attempt(
+            bot.sendHomeMessage(writeMessage(said, answering?.message.text), undefined, said.files),
+          );
     // What you were answering comes back with the words.
     if (!sent) setBotUi({ replyTo });
     else reactBot(BOT_ID, { kind: 'attend' });

@@ -7,6 +7,7 @@ export type DeliverAutomationMessage = (
   appSessionId: string,
   prompt: string,
   isCurrent: () => boolean,
+  files: string[],
 ) => Promise<AutomationDeliveryReceipt>;
 
 interface DeliveryOptions {
@@ -148,6 +149,7 @@ export class AutomationDeliveries {
         appSessionId,
         automationExecutionPrompt(run.automation.prompt, run.automation.files),
         isCurrent,
+        run.automation.files,
       );
     } catch {
       // A thrown adapter error provides no acceptance guarantee. Never replay it.

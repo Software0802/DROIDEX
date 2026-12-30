@@ -20,6 +20,7 @@ import {
   type CanvasTurnContext,
   type ClientCommand,
   type FactoryDefaultSettings,
+  type PromptFileBlock,
   type ProviderMention,
   type ServerEvent,
   type SessionLineage,
@@ -175,6 +176,7 @@ function withGuidance(...parts: (string | undefined)[]): { systemPromptAppend?: 
  * beforeFirstTurn work decides it. Its receipt says whether the runtime took it.
  */
 interface FirstTurn {
+  fileBlocks?: PromptFileBlock[];
   prompt: () => string | undefined;
   isCurrent: () => boolean;
   dispatched: (receipt: Promise<AutomationDeliveryReceipt>) => void;
@@ -205,6 +207,7 @@ export type AutomaticSessionLaunch = (
   botTools?: BotToolSet;
 };
 export interface ScheduledTurnOptions {
+  fileBlocks?: PromptFileBlock[];
   wakingProjectLead?: boolean;
   autoFix?: boolean;
   deliveryId?: string;
@@ -218,7 +221,7 @@ export interface SessionPrompt {
   // Set only on what the user sends from a composer.
   onUserDelivery?: (id: string) => void;
   mentions?: ProviderMention[];
-  attachmentPaths?: readonly string[];
+  fileBlocks?: readonly PromptFileBlock[];
   // See PrimaryTurnRequest.appStarted: set for a turn the app owes the chat.
   appStarted?: { notice?: string };
   // A typed steer is listed as pending until the model
@@ -419,7 +422,7 @@ export class SessionLifecycle {
   private automaticCreates = 0;
   private readonly steerOutcomes = new WeakMap<
     LiveSession,
-    Map<string, Pick<SessionPrompt, 'text' | 'mentions'> | 'delivered'>
+    Map<string, Pick<SessionPrompt, 'text' | 'mentions' | 'fileBlocks'> | 'delivered'>
   >();
   private readonly resumeOperations = new Map<string, Promise<LiveSession | undefined>>();
   private readonly pendingOpenOperations = new Map<Promise<unknown>, { cwd: string | undefined }>();
@@ -914,6 +917,7 @@ export class SessionLifecycle {
                 appSessionId,
                 {
                   ...sessionPrompt(firstPrompt),
+                  fileBlocks: firstTurn.fileBlocks,
                   announce: true,
                   ...(deliveryId && { deliveryId }),
                 },
@@ -949,7 +953,7 @@ export class SessionLifecycle {
               command.attachments,
             ),
             onUserDelivery: command.onUserDelivery,
-            attachmentPaths: command.attachmentPaths,
+            fileBlocks: command.fileBlock && [command.fileBlock],
           };
       if (startedBy) {
         // The starter's access is read again when the provider takes the prompt.
@@ -1511,7 +1515,7 @@ export class SessionLifecycle {
     appSessionId: string,
     prompt: string,
     isCurrent: () => boolean,
-    { wakingProjectLead, autoFix, deliveryId, prepare }: ScheduledTurnOptions = {},
+    { wakingProjectLead, autoFix, deliveryId, prepare, fileBlocks }: ScheduledTurnOptions = {},
   ): Promise<AutomationDeliveryReceipt> {
     // Lead wakes bypass the soft cap so workers waiting on the lead cannot deadlock.
     const automatic = !wakingProjectLead;
@@ -1530,6 +1534,7 @@ export class SessionLifecycle {
               id,
               {
                 ...sessionPrompt(text),
+                fileBlocks,
                 announce: true,
                 autoFix,
                 ...(idForDelivery ? { deliveryId: idForDelivery } : {}),
@@ -1574,11 +1579,12 @@ export class SessionLifecycle {
     isCurrent: () => boolean,
     now = false,
     delivery?: SteeredReportDelivery,
+    fileBlocks?: PromptFileBlock[],
   ): Promise<boolean> {
     const liveSession = this.dependencies.registry.getLive(appSessionId);
     if (!this.canAdmitRunningSteer(liveSession, isCurrent, delivery)) return false;
     const steerId = randomUUID();
-    const prompt = { ...sessionPrompt(text, undefined, steerId), isCurrent, delivery };
+    const prompt = { ...sessionPrompt(text, undefined, steerId), isCurrent, delivery, fileBlocks };
     // Reports stay with their sender while the chat is unavailable; they never
     // resume a runtime or join a typed prompt's relaunch queue.
     const admitted = delivery
@@ -1624,7 +1630,7 @@ export class SessionLifecycle {
     mentions?: ProviderMention[],
     steerId?: string,
     canvasContext?: CanvasTurnContext,
-    sender?: Pick<SessionPrompt, 'onUserDelivery' | 'isCurrent' | 'attachmentPaths'>,
+    sender?: Pick<SessionPrompt, 'onUserDelivery' | 'isCurrent' | 'fileBlocks'>,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {
     await this.sendPrompt(requestedAppSessionId, {
@@ -1771,7 +1777,7 @@ export class SessionLifecycle {
         prompt.mentions,
         steerId,
         prompt.attachments,
-        prompt.attachmentPaths,
+        prompt.fileBlocks,
       );
     } catch {
       return prompt.delivery ? 'unconfirmed' : false;
@@ -1835,7 +1841,7 @@ export class SessionLifecycle {
   async withdrawSteer(
     appSessionId: string,
     steerId: string,
-  ): Promise<Pick<SessionPrompt, 'text' | 'mentions'> | undefined> {
+  ): Promise<Pick<SessionPrompt, 'text' | 'mentions' | 'fileBlocks'> | undefined> {
     const liveSession = this.dependencies.registry.getLive(appSessionId);
     if (!liveSession) return undefined;
     const prompt = liveSession.turn.untaken.find((pending) => pending.steerId === steerId);
@@ -1874,7 +1880,11 @@ export class SessionLifecycle {
     outcomes.set(
       prompt.steerId,
       outcome === 'withdrawn'
-        ? { text: prompt.text, ...(prompt.mentions ? { mentions: prompt.mentions } : {}) }
+        ? {
+            text: prompt.text,
+            ...(prompt.fileBlocks && { fileBlocks: prompt.fileBlocks }),
+            ...(prompt.mentions ? { mentions: prompt.mentions } : {}),
+          }
         : 'delivered',
     );
     if (outcomes.size > MAX_RECENT_STEER_OUTCOMES) {
@@ -3016,7 +3026,7 @@ export class SessionLifecycle {
       autoFix: prompt.autoFix,
       ...(prompt.mentions ? { mentions: prompt.mentions } : {}),
       ...(prompt.attachments?.length ? { attachments: prompt.attachments } : {}),
-      ...(prompt.attachmentPaths?.length ? { attachmentPaths: prompt.attachmentPaths } : {}),
+      ...(prompt.fileBlocks?.length ? { fileBlocks: prompt.fileBlocks } : {}),
       ...(delivery ? { delivery } : {}),
       ...(prompt.appStarted ? { appStarted: prompt.appStarted } : {}),
       ...(prompt.onQuestionRow ? { appStarted: {} } : {}),

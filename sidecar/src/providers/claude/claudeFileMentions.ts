@@ -1,3 +1,4 @@
+import { promptFileRange, type PromptFileBlock } from '@droidex/protocol';
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import type { ImageBlockParam } from '@anthropic-ai/sdk/resources/messages/messages.js';
@@ -9,45 +10,49 @@ import {
   type TurnAttachment,
 } from '../turnAttachments.js';
 
-// Only the composer knows which spaces (including " @") belong to a path.
-// Other clients send plain text, which Claude Code handles as written.
+// Only the sender knows which spaces (including " @") belong to a path.
 export function claudeUserContent(
   prompt: string,
   cwd: string,
   attachments?: readonly TurnAttachment[],
-  attachmentPaths?: readonly string[],
+  fileBlocks?: readonly PromptFileBlock[],
 ): ReturnType<typeof buildClaudeUserMessageContent> {
-  if (!attachmentPaths?.length) return buildClaudeUserMessageContent(prompt, attachments);
-  // The prompt may also carry design instructions before the list or Canvas pins after it.
-  const lines = prompt.split('\n');
-  const index = lines.lastIndexOf(`@${attachmentPaths.join(' @')}`);
-  if (index < 0) return buildClaudeUserMessageContent(prompt, attachments);
+  if (!fileBlocks?.length) return buildClaudeUserMessageContent(prompt, attachments);
   const images: ImageBlockParam[] = [];
   const unsent: string[] = [];
-  lines[index] = attachmentPaths
-    .map((path) => {
-      const mention = `@${path}`;
-      const file = resolve(cwd, path);
-      if (!isReadable(file)) {
-        unsent.push(
-          `Could not read "${basename(path)}", so it was not sent. Check that the file still exists and can be opened, then attach it again.`,
-        );
+  let text = '';
+  let cursor = 0;
+  for (const block of fileBlocks) {
+    const range = promptFileRange(prompt, block);
+    if (!range || range.start < cursor) continue;
+    const { start, end } = range;
+    text += prompt.slice(cursor, start);
+    cursor = end;
+    text += block.paths
+      .map((path) => {
+        const mention = `@${path}`;
+        const file = resolve(cwd, path);
+        if (!isReadable(file)) {
+          unsent.push(
+            `Could not read "${basename(path)}", so it was not sent. Check that the file still exists and can be opened, then attach it again.`,
+          );
+          return mention;
+        }
+        // Claude Code stops at a space outside quotes, and at "#" even inside them.
+        const hasSpace = /\s/.test(path);
+        if (!path.includes('#') && !(hasSpace && path.includes('"')))
+          return hasSpace ? `@"${path}"` : mention;
+        const image = imageBlock(file);
+        if (image.length === 0)
+          unsent.push(
+            `Only the path of "${basename(path)}" was sent, because Claude Code cannot open a path with # or a quote mark in it. Rename the file or its folder, then attach it again.`,
+          );
+        images.push(...image);
         return mention;
-      }
-      // Claude Code stops at a space outside quotes, and at "#" even inside them.
-      const hasSpace = /\s/.test(path);
-      if (!path.includes('#') && !(hasSpace && path.includes('"')))
-        return hasSpace ? `@"${path}"` : mention;
-      const image = imageBlock(file);
-      if (image.length === 0)
-        unsent.push(
-          `Only the path of "${basename(path)}" was sent, because Claude Code cannot open a path with # or a quote mark in it. Rename the file or its folder, then attach it again.`,
-        );
-      images.push(...image);
-      return mention;
-    })
-    .join(' ');
-  const text = lines.join('\n');
+      })
+      .join(' ');
+  }
+  text += prompt.slice(cursor);
   const built = buildClaudeUserMessageContent(text, attachments);
   const { content } = built;
   const notices = [...unsent, ...built.notices];

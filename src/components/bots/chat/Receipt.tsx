@@ -48,7 +48,7 @@ export function NotDelivered({ message }: { message: YourMessage }) {
       <Button
         size="sm"
         onClick={() => {
-          void attempt(bot.sendHomeMessage(message.text));
+          void attempt(bot.sendHomeMessage(message.text, undefined, message.files));
         }}
       >
         Send again

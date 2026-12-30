@@ -14,6 +14,7 @@ import type {
   NeedsYouAnswer,
   PermissionOutcome,
   QuestionAnswer,
+  PromptFileBlock,
   ProviderMention,
   ResponseFormat,
   ServerEvent,
@@ -136,7 +137,7 @@ export const sendToSession = (
     steerId?: string;
     canvasContext?: CanvasTurnContext;
     libraryAttachments?: LibraryAttachmentRef[];
-    attachmentPaths?: string[];
+    fileBlock?: PromptFileBlock;
     withoutSimulator?: true;
   } = {},
 ) => {
@@ -147,7 +148,7 @@ export const sendToSession = (
     steerId,
     canvasContext,
     libraryAttachments,
-    attachmentPaths,
+    fileBlock,
     withoutSimulator,
   } = options;
   requireAgentWorkAvailable();
@@ -161,7 +162,7 @@ export const sendToSession = (
     ...(steerId ? { steerId } : {}),
     ...(canvasContext ? { canvasContext } : {}),
     ...(libraryAttachments?.length ? { libraryAttachments } : {}),
-    ...(attachmentPaths?.length ? { attachmentPaths } : {}),
+    ...(fileBlock ? { fileBlock } : {}),
     ...(withoutSimulator ? { withoutSimulator } : {}),
   });
 };
@@ -183,7 +184,13 @@ export const sendSteerNow = (appSessionId: string, steerId: string) => {
 export const withdrawSteer = (
   appSessionId: string,
   steerId: string,
-): Promise<{ withdrawn: boolean; lost?: true; text?: string; mentions?: ProviderMention[] }> => {
+): Promise<{
+  withdrawn: boolean;
+  lost?: true;
+  text?: string;
+  mentions?: ProviderMention[];
+  fileBlock?: PromptFileBlock;
+}> => {
   const requestId = newClientRef();
   return new Promise((resolve) => {
     let stopWatchingHealth: () => void = () => undefined;
@@ -201,6 +208,7 @@ export const withdrawSteer = (
         withdrawn: event.withdrawn,
         ...(event.text !== undefined ? { text: event.text } : {}),
         ...(event.mentions ? { mentions: event.mentions } : {}),
+        ...(event.fileBlock ? { fileBlock: event.fileBlock } : {}),
       });
     });
     // A lost answer must be requested again once the bridge reconnects.
@@ -477,7 +485,7 @@ export const sendDesignPrompt = (
     mentions?: ProviderMention[];
     canvasContext?: CanvasTurnContext;
     libraryAttachments?: LibraryAttachmentRef[];
-    attachmentPaths?: string[];
+    fileBlock?: PromptFileBlock;
     withoutSimulator?: true;
   } = {},
 ) => {
@@ -486,7 +494,7 @@ export const sendDesignPrompt = (
     mentions,
     canvasContext,
     libraryAttachments,
-    attachmentPaths,
+    fileBlock,
     withoutSimulator,
   } = options;
   requireAgentWorkAvailable();
@@ -499,7 +507,7 @@ export const sendDesignPrompt = (
     ...(responseFormat ? { responseFormat } : {}),
     ...(canvasContext ? { canvasContext } : {}),
     ...(libraryAttachments?.length ? { libraryAttachments } : {}),
-    ...(attachmentPaths?.length ? { attachmentPaths } : {}),
+    ...(fileBlock ? { fileBlock } : {}),
     ...(withoutSimulator ? { withoutSimulator } : {}),
   });
 };

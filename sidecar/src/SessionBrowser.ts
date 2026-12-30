@@ -1,11 +1,11 @@
 import type {
   BrowserNativeRequest,
   ClientCommand,
-  ResponseFormat,
   ServerEvent,
   BrowserViewport,
 } from '@droidex/protocol';
 
+import type { FramedPrompt } from './sessionPrompt.js';
 import { errMsg } from './errors.js';
 import { NativeBrowserRuntime } from './browser/NativeBrowserRuntime.js';
 import type { RequestBrowser } from './browser/desktopBrowserChannel.js';
@@ -34,9 +34,9 @@ export interface SessionBrowserDependencies {
   references: DesignReferences;
   emit: Emit;
   /** Frames a prompt's text for its chat: an App request or a side-chat question. */
-  framePrompt: (appSessionId: string, text: string, responseFormat?: ResponseFormat) => string;
+  framePrompt: (cmd: DesignPromptCommand) => FramedPrompt;
   /** Sends the composed prompt with everything else its command carries. */
-  sendPrompt: (cmd: DesignPromptCommand, prompt: string) => Promise<void>;
+  sendPrompt: (cmd: DesignPromptCommand, prompt: FramedPrompt) => Promise<void>;
   /** Waits for any in-flight runtime close before opening a browser for this chat. */
   waitForPendingClose?: (appSessionId: string) => Promise<void> | undefined;
   /** Runs a request in the desktop app, which owns the pages. */
@@ -200,12 +200,13 @@ export class SessionBrowser {
       const appSessionId = this.requireBrowserAppSessionId(cmd.appSessionId);
       // Only the instruction is framed, so the pack stays first and the turn
       // is still known as a design turn.
+      const framed = this.d.framePrompt(cmd);
       const prompt = await this.d.references.prompt({
         ...cmd,
         appSessionId,
-        frame: (instruction) => this.d.framePrompt(appSessionId, instruction, cmd.responseFormat),
+        frame: () => framed.text,
       });
-      await this.d.sendPrompt(cmd, prompt);
+      await this.d.sendPrompt(cmd, { text: prompt, fileBlock: framed.fileBlock });
     });
   }
 

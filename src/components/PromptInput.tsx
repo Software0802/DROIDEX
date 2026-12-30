@@ -36,7 +36,6 @@ import { useComposerDraft } from './composer/useComposerDraft';
 import { useVoiceControls } from '../features/voice/VoiceProvider';
 import { canUseVoice } from '../features/voice/voiceAvailability';
 import { useComposerFileDrop } from '../hooks/useComposerFileDrop';
-import { ComposerAttachments } from './composer/ComposerAttachments';
 import { ComposerImageViewer } from './composer/ComposerImageViewer';
 import { isDrawableImage } from '../lib/images';
 import { partitionImagePaths } from '../lib/localImage';
@@ -162,6 +161,9 @@ import { toast } from '../lib/toast';
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
 const ComposerEditor = lazy(() => import('./composer/ComposerEditor'));
+const ComposerAttachments = lazy(() =>
+  import('./composer/ComposerAttachments').then((m) => ({ default: m.ComposerAttachments })),
+);
 const ComposerQuotes = lazy(() => import('./composer/ComposerQuotes'));
 const loadSelectionMenu = () => import('./composer/SelectionMenu');
 const LazySelectionMenu = lazy(loadSelectionMenu);
@@ -2250,42 +2252,51 @@ export default function PromptInput({
             </Suspense>
           )}
           {!questionCoversField && hasTiles && (
-            <ComposerAttachments
-              draftKey={draftKey}
-              pastedTexts={pastedTexts}
-              onChangePastedText={(id, text) => {
-                composerDraft.updatePastedText(id, { text });
+            <LazyBoundary
+              loading={<p className="px-3 pt-2 text-caption text-muted">Loading attachments…</p>}
+              error={
+                <p role="alert" className="px-3 pt-2 text-caption text-danger">
+                  Attachments could not be displayed. Reload DROIDEX to review them before sending.
+                </p>
+              }
+            >
+              <ComposerAttachments
+                draftKey={draftKey}
+                pastedTexts={pastedTexts}
+                onChangePastedText={(id, text) => {
+                  composerDraft.updatePastedText(id, { text });
 
-                setRecalled();
-              }}
-              onRemovePastedText={composerDraft.removePastedText}
-              onMovePastedText={(pasted) => {
-                addToDraft(pasted.text);
-                composerDraft.removePastedText(pasted.id);
-                setRecalled();
-              }}
-              libraryArtifacts={libraryArtifacts}
-              designMarks={designMarks}
-              images={imageAttachments.images}
-              files={fileAttachments.files}
-              attachedImagePaths={attachedImagePaths}
-              attachedDocumentPaths={attachedDocumentPaths}
-              workspaceRoot={cwd}
-              canvasReferenceOf={canvasImages.referenceOf}
-              onInsertMark={(mark) => {
-                insertMarkReference(mark.anchor.mark);
-              }}
-              onRemoveMark={(mark) => {
-                if (activeSession) removeDesignMark(activeSession.appSessionId, mark.anchor.id);
-              }}
-              onOpenImage={(image) => {
-                setViewedImage(image.id);
-              }}
-              onRemoveImage={removeImage}
-              onRemoveFile={fileAttachments.remove}
-              onOpenPath={setViewedImage}
-              onRemovePath={removeAttachedPath}
-            />
+                  setRecalled();
+                }}
+                onRemovePastedText={composerDraft.removePastedText}
+                onMovePastedText={(pasted) => {
+                  addToDraft(pasted.text);
+                  composerDraft.removePastedText(pasted.id);
+                  setRecalled();
+                }}
+                libraryArtifacts={libraryArtifacts}
+                designMarks={designMarks}
+                images={imageAttachments.images}
+                files={fileAttachments.files}
+                attachedImagePaths={attachedImagePaths}
+                attachedDocumentPaths={attachedDocumentPaths}
+                workspaceRoot={cwd}
+                canvasReferenceOf={canvasImages.referenceOf}
+                onInsertMark={(mark) => {
+                  insertMarkReference(mark.anchor.mark);
+                }}
+                onRemoveMark={(mark) => {
+                  if (activeSession) removeDesignMark(activeSession.appSessionId, mark.anchor.id);
+                }}
+                onOpenImage={(image) => {
+                  setViewedImage(image.id);
+                }}
+                onRemoveImage={removeImage}
+                onRemoveFile={fileAttachments.remove}
+                onOpenPath={setViewedImage}
+                onRemovePath={removeAttachedPath}
+              />
+            </LazyBoundary>
           )}
           {!questionCoversField && (
             <Suspense fallback={null}>

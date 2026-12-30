@@ -155,6 +155,8 @@ function CenteredDialog({
   // the panel hears no keys, so the next Tab is brought back into the top one.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
+      // Keep window shortcuts behind the dialog idle, even when focus fell on the body.
+      if (event.metaKey || event.ctrlKey || event.key === 'F3') event.stopPropagation();
       if (document.activeElement !== document.body) return;
       const top = Array.from(document.querySelectorAll('[aria-modal="true"]')).at(-1);
       if (top === panelRef.current) wrapTabFocus(event, panelRef.current);

@@ -159,6 +159,8 @@ export function useAppKeyboardShortcuts({
     const stopForwarding = embedded
       ? null
       : forwardNativeBrowserShortcuts(nativeBrowserChords(shortcutBindings), (press) => {
+          // Forwarded keys bypass the dialog's document listener.
+          if (document.querySelector('[aria-modal="true"]:not([inert] *)')) return;
           handler(new KeyboardEvent('keydown', press));
         });
     return () => {

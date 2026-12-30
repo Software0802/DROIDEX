@@ -97,11 +97,43 @@ test('a stop or failure holds the queue across lead changes until explicitly rel
     id: 'first',
   });
   assert.deepEqual(removed.heldQueues, {});
-  const limited = sessionSummary('old', {
-    phase: 'failed',
-    usageLimit: { window: 'daily' },
-  });
-  assert.deepEqual(reducer(live, { type: 'SESSION_UPDATED', session: limited }).heldQueues, {});
+});
+
+test('a refusal waits for reset without releasing a manual hold or excusing a later failure', () => {
+  const session = sessionSummary('chat', { phase: 'running', streaming: true });
+  const state = {
+    ...initialState,
+    sessions: { chat: session },
+    promptQueue: { chat: [prompt('wait')] },
+  };
+  const usageLimit = { resetsAt: 100 };
+  const refusal = {
+    type: 'SESSION_UPDATED',
+    session: { ...session, phase: 'failed', usageLimit },
+  } as const;
+  const error = { type: 'SESSION_ERROR', appSessionId: 'chat', message: 'error' } as const;
+  const limited = reducer(reducer(state, refusal), error);
+  assert.deepEqual(limited.heldQueues, {});
+  const held = reducer(state, { type: 'HOLD_QUEUE', appSessionId: 'chat' });
+  assert.deepEqual(reducer(reducer(held, refusal), error).heldQueues, { chat: 'held' });
+  const retry = reducer(limited, { type: 'SESSION_UPDATED', session: { ...session, usageLimit } });
+  assert.deepEqual(reducer(retry, error).heldQueues, { chat: 'held' });
+});
+
+test('closing an idle runtime for a settings restart or quota wait keeps the queue ready', () => {
+  for (const session of [
+    sessionSummary('chat', { phase: 'running', streaming: false }),
+    sessionSummary('chat', { phase: 'failed', usageLimit: { resetsAt: 100 } }),
+  ]) {
+    const state = {
+      ...initialState,
+      sessions: { chat: session },
+      promptQueue: { chat: [prompt('second')] },
+    };
+    const closed = reducer(state, { type: 'SESSION_CLOSED', appSessionId: 'chat' });
+    assert.deepEqual(closed.heldQueues, {});
+    assert.deepEqual(closed.promptQueue, state.promptQueue);
+  }
 });
 
 test('restored attachments stay held through a partial list and a move to the current lead', (t) => {

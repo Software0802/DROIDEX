@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import type { ArtifactRecord, ClientCommand, ServerEvent } from '@droidex/protocol';
 import type { Action, AppState } from '../../hooks/useStore';
+import { createPromptPreparations } from '../../hooks/promptPreparations';
+import { sessionSummary } from '../../test/sessionSummary';
 import { bridge } from '../../lib/bridge';
 import { submitComposerPrompt } from './submitComposerPrompt';
 
@@ -65,6 +67,7 @@ test('missing Library attachment aborts send, marks chip error, and preserves th
   try {
     await submitComposerPrompt({
       mode: 'queue',
+      signal: undefined,
       runtimeReady: true,
       provider: 'droid',
       harnessCommands: [],
@@ -145,6 +148,7 @@ test('a first message keeps the Canvas its draft was on when it was sent', async
   const settled = { whenReady: async () => [], clearReady: noop };
   await submitComposerPrompt({
     mode: 'queue',
+    signal: undefined,
     runtimeReady: true,
     provider: 'droid',
     harnessCommands: [],
@@ -210,4 +214,94 @@ test('a first message keeps the Canvas its draft was on when it was sent', async
   });
   const pending = actions.find((action) => action.type === 'SET_PENDING_COMPOSE');
   assert.equal(pending?.canvas?.canvasId, 'canvas-sent');
+});
+
+test('a stopped, failed or replaced chat cannot send a late attachment or clear a retry', async (t) => {
+  const commands: ClientCommand[] = [];
+  t.mock.method(bridge, 'send', (command: ClientCommand) => commands.push(command));
+  const actions: Action[] = [];
+  const preparations = createPromptPreparations();
+  const state = { listConfirmedSessionIds: ['chat'] };
+  const session = sessionSummary('chat', { phase: 'running', streaming: true });
+  const image = { id: 'image', path: '/tmp/icon @2x.png', sequence: 1 };
+  const cleared: string[] = [];
+  function submit(input: string, ready: Promise<(typeof image)[]>, isLive: boolean) {
+    const preparation = preparations.start(session);
+    return submitComposerPrompt({
+      mode: 'queue',
+      signal: preparation.signal,
+      runtimeReady: true,
+      provider: 'droid',
+      harnessCommands: [],
+      draft: {
+        input,
+        isTyped: true,
+        pastedTexts: [],
+        visualizeSelected: false,
+        activeSkills: [],
+        invocableSkills: [],
+        revision: () => 1,
+        clearTextAndHistory: noop,
+        clearPastedTexts: noop,
+        resetHistory: noop,
+        reset: () => cleared.push(input),
+      },
+      attachments: {
+        intakeSequence: () => 1,
+        stagedFiles: () => [],
+        images: { whenReady: () => ready, clearReady: noop },
+        documents: { whenReady: async () => [], clearReady: noop },
+        canvasImages: { assetIdsFor: async () => [], remove: noop },
+        closeViewers: noop,
+      },
+      references: {
+        sideChatReplies: [],
+        canvasKey: null,
+        canvasContext: () => undefined,
+        compose: (text) => text,
+        queued: {},
+        transcript: {},
+        detach: noop,
+      },
+      destination: { appSessionId: 'chat', workingDirectory: null, isLive },
+      turnStarting: { start: noop, stop: noop, armTimeout: noop, trackPending: noop },
+      commands: {
+        openUsage: noop,
+        runFastCommand: () => false,
+        openFeedback: noop,
+        openSideChat: () => false,
+      },
+      dispatch: (action) => actions.push(action),
+      getState: () => ({ draftChat: null, activeAppSessionId: 'chat', promptQueue: {} }),
+    }).finally(preparation.finish);
+  }
+
+  const files = Promise.withResolvers<(typeof image)[]>();
+  const stopped = submit('stopped', Promise.resolve([image]), true);
+  preparations.cancel('chat');
+  await stopped;
+  const failed = submit('failed', Promise.resolve([image]), false);
+  preparations.observe({ type: 'SESSION_ERROR', appSessionId: 'chat', message: 'failed' }, state);
+  await failed;
+  const replaced = submit('replaced', files.promise, true);
+  preparations.observe(
+    {
+      type: 'SESSION_UPDATED',
+      session: sessionSummary('chat', { createdAt: 2 }),
+    },
+    state,
+  );
+  const retry = submit('retry', files.promise, false);
+  preparations.observe({ type: 'SESSION_ERROR', appSessionId: 'other', message: 'failed' }, state);
+  files.resolve([image]);
+  await Promise.all([replaced, retry]);
+  assert.deepEqual(cleared, ['retry']);
+  assert.deepEqual(
+    actions.map((a) => a.type),
+    ['SESSION_TRANSCRIPT'],
+  );
+  assert.deepEqual(
+    commands.filter((c) => c.type === 'session.send').map((c) => c.text),
+    ['retry\n\n@/tmp/icon @2x.png'],
+  );
 });

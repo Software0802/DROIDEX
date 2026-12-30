@@ -1267,9 +1267,12 @@ export default function PromptInput({
     submittingRef.current = true;
     // Only a send without a chat creates one, so only it needs a place held.
     const originHoldId = activeSession ? null : holdComposeOrigin();
+    const preparation = activeSession ? store.preparations.start(activeSession) : null;
+    preparation?.signal.addEventListener('abort', settleSubmit);
     try {
       await submitComposerPrompt({
         mode,
+        signal: preparation?.signal,
         runtimeReady,
         provider: composerProvider,
         harnessCommands,
@@ -1358,7 +1361,7 @@ export default function PromptInput({
       });
     } finally {
       if (originHoldId) dispatch({ type: 'RELEASE_COMPOSE_ORIGIN', holdId: originHoldId });
-      settleSubmit();
+      if (!preparation || preparation.finish()) settleSubmit();
     }
   };
 
@@ -1878,6 +1881,7 @@ export default function PromptInput({
       onSubmitMode={(mode) => void handleSubmit(mode)}
       onStop={() => {
         if (!activeSession) return;
+        store.preparations.cancel(activeSession.appSessionId);
         returnSteersOnStop(dispatch, activeSession.appSessionId, activeSession.pendingSteers);
         interruptSession(activeSession.appSessionId);
       }}
@@ -2088,7 +2092,9 @@ export default function PromptInput({
         <StopBesideSend
           // The desktop Stop returns untaken steers to the draft; on touch the draft stays, so they drop.
           onStop={() => {
-            if (activeSession) interruptSession(activeSession.appSessionId);
+            if (!activeSession) return;
+            store.preparations.cancel(activeSession.appSessionId);
+            interruptSession(activeSession.appSessionId);
           }}
         />
       )}

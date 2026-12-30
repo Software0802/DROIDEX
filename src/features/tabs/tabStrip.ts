@@ -397,7 +397,7 @@ export function openTab(strip: TabStrip, page: FocusedPage, live: TabPage): TabS
 
 // Closing the last tab leaves a fresh new-chat tab, unless it already is one.
 function closeTab(
-  state: TabStripSource & Pick<AppState, 'composerDrafts'>,
+  state: TabStripSource & Pick<AppState, 'composerDrafts' | 'pendingCompose'>,
   tabId: string,
   live: TabPage,
 ): TabStrip {
@@ -408,7 +408,9 @@ function closeTab(
   const page = closingActive ? live : strip.tabs[index].page;
   const tab = { ...strip.tabs[index], page };
   const closedTabs =
-    page.kind === 'new-chat' && !hasDraftContent(state.composerDrafts, tab.tileId)
+    page.kind === 'new-chat' &&
+    !hasDraftContent(state.composerDrafts, tab.tileId) &&
+    !Object.values(state.pendingCompose).some((pending) => pending?.recovery?.tileId === tab.tileId)
       ? strip.closedTabs
       : [...strip.closedTabs, { tab, index }].slice(-MAX_CLOSED_TABS);
   const tabs = strip.tabs.filter((tab) => tab.id !== tabId);
@@ -540,7 +542,7 @@ function withLiveGrid(
 }
 
 export function reduceTabStrip(
-  state: TabStripSource & Pick<AppState, 'composerDrafts'>,
+  state: TabStripSource & Pick<AppState, 'composerDrafts' | 'pendingCompose'>,
   action: TabAction,
 ): TabStrip {
   const strip = state.tabStrip;

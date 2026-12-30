@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import type { NormalizedEvent } from '../../normalize.js';
+import { createInteractionsHarness } from '../../testing/sessionInteractionsSupport.js';
+import { CodexSession } from './codexSession.js';
 import { codexSession, fakeClient } from './codexTestSupport.js';
 
 // Records every request and resolves `waitFor(method)` when it first arrives.
@@ -37,6 +42,41 @@ async function collect(stream: AsyncGenerator<NormalizedEvent, void, undefined>)
   for await (const event of stream) events.push(event);
   return events;
 }
+
+test('only a Project lead gets composer images as native Codex inputs', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'codex lead '));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const path = join(cwd, 'screen shot.png');
+  writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  writeFileSync(join(cwd, 'data.csv'), 'a,b');
+  const text = `Look\n\n@${path} @data.csv`;
+  for (const projectRole of ['lead', undefined] as const) {
+    const { client, calls, notifications, waitFor } = rig();
+    const session = new CodexSession({
+      appSessionId: 'app',
+      client,
+      cwd,
+      projectRole,
+      autonomy: 'low',
+      model: {},
+      interactions: createInteractionsHarness().interactions.interactionsFor({ id: 'app' }),
+    });
+    t.after(() => session.close());
+    await session.open('thread-1');
+    const started = waitFor('turn/start');
+    const events = collect(session.stream(text));
+    await started;
+    notifications.get('turn/completed')?.({
+      threadId: 'thread-1',
+      turn: { id: 'turn-1', status: 'completed' },
+    });
+    await events;
+    assert.deepEqual(calls.find(([method]) => method === 'turn/start')?.[1].input, [
+      { type: 'text', text },
+      ...(projectRole === 'lead' ? [{ type: 'localImage', path }] : []),
+    ]);
+  }
+});
 
 test('a spoken turn during typed setup keeps its reply and Stop target', async (t) => {
   const { calls, client, notifications } = rig();

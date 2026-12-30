@@ -53,6 +53,7 @@ import {
 import { normalizeMcpServerName } from '../../automations/permissionPolicy.js';
 import { botServers, botToolRole, botToolSetOf } from '../../bot/botMcpServer.js';
 import { CodexCatalog } from './codexCatalog.js';
+import { leadImages } from './codexImages.js';
 import { isCodexHarnessProcess } from './codexHarnessProcesses.js';
 import { sessionGuidance } from '../../sessionGuidance.js';
 import type { ProjectRole } from '../../projects/projectMcpPolicy.js';
@@ -537,6 +538,10 @@ export class CodexSession implements ProviderSession {
     }
   }
 
+  private composerImages(prompt: string): string[] {
+    return this.role === 'lead' ? leadImages(prompt, this.cwd) : [];
+  }
+
   // Codex resolves no slash text itself; the two commands with a real
   // app-server operation route there instead of reaching the model. A
   // compaction answers no turn of its own: its `turn/started` notification is
@@ -548,7 +553,8 @@ export class CodexSession implements ProviderSession {
     autonomy: Autonomy,
     attachments?: readonly TurnAttachment[],
   ): Promise<string | undefined> {
-    const command = attachments?.length ? undefined : harnessCommand(prompt);
+    const images = this.composerImages(prompt);
+    const command = attachments?.length || images.length ? undefined : harnessCommand(prompt);
     if (command?.kind === 'compact') {
       await this.client.request('thread/compact/start', { threadId });
       return undefined;
@@ -571,7 +577,7 @@ export class CodexSession implements ProviderSession {
                 model: this.model,
                 ...(this.threadModel ? { threadModel: this.threadModel } : {}),
               },
-              attachments,
+              { attachments, images },
             ),
           );
     return started.turn.id;
@@ -774,7 +780,7 @@ export class CodexSession implements ProviderSession {
           threadId,
           expectedTurnId: turnId,
           clientUserMessageId,
-          input: turnInput(text, mentions, attachments),
+          input: turnInput(text, mentions, attachments, this.composerImages(text)),
         });
         await delivered;
       } catch {

@@ -2,12 +2,15 @@
 // path, and the renderer loads it through the app's local image scheme. Codex
 // either saved the file itself (`savedPath`) or handed back the bytes encoded in
 // `result`, so this settles on one copy inside the profile either way.
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
 
+import { appPromptDisplayFromText } from '../../appPrompt.js';
+import { canvasPinsFromPrompt } from '../../canvas/canvasPinsPrompt.js';
 import { providerSessionsDir } from '../../droidexPaths.js';
 import { errMsg } from '../../errors.js';
 import { imageExtension } from '../../imageSignature.js';
+import { sideChatRepliesFromPrompt } from '../../sideChatReplies.js';
 import { resetAtMillis, UsageLimitError } from '../usageLimit.js';
 
 export interface GeneratedImage {
@@ -18,6 +21,26 @@ export interface GeneratedImage {
 }
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+
+// A Project lead works only through Project tools, so it cannot open the
+// pictures composePrompt lists in the final "@path @path" paragraph.
+export function leadImages(prompt: string, cwd: string): string[] {
+  const request = appPromptDisplayFromText(prompt) ?? prompt;
+  const words = canvasPinsFromPrompt(request)?.text ?? request;
+  const files = /(?:^|\n\n)@([^\r\n]+)$/.exec(sideChatRepliesFromPrompt(words)?.text ?? words);
+  if (!files) return [];
+  return files[1].split(' @').flatMap((file) => {
+    if (!IMAGE_EXTENSIONS.has(extname(file).toLowerCase())) return [];
+    const path = resolve(cwd, file);
+    try {
+      return statSync(path).isFile() ? [path] : [];
+    } catch {
+      // A missing or inaccessible file stays in the text alone.
+      return [];
+    }
+  });
+}
+
 // The saved file's path, or the line to show in its place when there is no
 // image to show.
 export function generatedImage(appSessionId: string, item: GeneratedImage): string {

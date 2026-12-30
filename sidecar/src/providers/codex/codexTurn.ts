@@ -32,14 +32,14 @@ export function turnStartParams(
   prompt: string,
   mentions: ProviderMention[] | undefined,
   settings: TurnSettings,
-  attachments?: readonly TurnAttachment[],
+  media?: { attachments?: readonly TurnAttachment[]; images: string[] },
 ) {
   const { approvalPolicy, sandbox } = codexAutonomy(settings.autonomy, settings.role);
   const model = settings.model.modelId ?? settings.threadModel;
   return {
     threadId,
     serviceTier: settings.model.fastMode ? 'priority' : 'default',
-    input: turnInput(prompt, mentions, attachments),
+    input: turnInput(prompt, mentions, media?.attachments, media?.images),
     approvalPolicy,
     ...codexReviewer(settings.role),
     sandboxPolicy: codexSandboxPolicy(sandbox, settings.role),
@@ -56,11 +56,13 @@ export function turnInput(
   prompt: string,
   mentions: ProviderMention[] = [],
   attachments?: readonly TurnAttachment[],
+  images: string[] = [],
 ) {
   const { inputs: localImages } = buildCodexImageInputs(attachments);
   return [
     { type: 'text' as const, text: promptWithTurnAttachments(prompt, attachments) },
     ...localImages,
+    ...images.map((path) => ({ type: 'localImage' as const, path })),
     ...mentions.map((mention) => {
       const path = mention.path;
       if (!path) throw new Error(`${mention.kind} mention ${mention.name} has no invocation path.`);

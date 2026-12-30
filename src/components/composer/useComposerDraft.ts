@@ -13,6 +13,12 @@ import {
   type ComposerDraftStagingEntry,
 } from '../../features/composer-drafts/composerDraftStaging';
 import {
+  clearSentLibraryArtifacts,
+  setStagedLibraryArtifactErrors,
+  useStagedLibraryArtifacts,
+  type StagedLibraryArtifact,
+} from '../../features/library/stagedLibraryArtifacts';
+import {
   useStoreApi,
   useStoreDispatch,
   useStoreSelector,
@@ -55,6 +61,7 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
     (state) => state.composerDrafts[state.composerDraftAliases[key] ?? key],
   );
   const draft = selected ?? EMPTY_DRAFT;
+  const libraryArtifacts = useStagedLibraryArtifacts(key);
 
   const write = useCallback(
     (targetKey: ComposerDraftKey, update: (draft: ComposerDraft) => ComposerDraftPatch) => {
@@ -285,6 +292,15 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
     visualizeSelected: draft.visualizeSelected,
     setVisualizeSelected,
     resetSubmittedDraft,
+    libraryArtifacts: {
+      items: libraryArtifacts,
+      clearSent: (sent: readonly StagedLibraryArtifact[]) => {
+        clearSentLibraryArtifacts(readKey(key).key, sent);
+      },
+      markMissing: (errors: ReadonlyMap<string, string>) => {
+        setStagedLibraryArtifactErrors(readKey(key).key, errors);
+      },
+    },
     imageAttachments: {
       images: draft.images,
       addBlob: (blob: Blob, sequence?: number) => {

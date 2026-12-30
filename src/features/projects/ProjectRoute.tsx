@@ -26,7 +26,7 @@ import { useProjectOutputs } from './projectOutputs';
 import { CurrentProject } from './currentProject';
 import { projectTranscriptFor, projectTranscriptKey } from './projectTranscript';
 import { useProjectRead } from './useProjectRead';
-import { useWaitingAnswers, WaitingAnswersContext } from './waitingAnswers';
+import { useWaitingAnswers, WaitingAnswersContext, type WaitingAnswers } from './waitingAnswers';
 import { useWaitingEntries } from './waitingEntries';
 
 const CONTENT_EDGE_PX = 16;
@@ -116,7 +116,23 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   const archived = project.archivedAt !== undefined;
   const entries = useWaitingEntries(project);
   const waiting = entries.length;
-  const answers = useWaitingAnswers(project, reduceMotion ?? false);
+  const waitingAnswers = useWaitingAnswers(project, reduceMotion ?? false);
+  // On a phone the cards are in the lead's pane, so it is drawn before one is shown.
+  const { reveal } = waitingAnswers;
+  const [revealing, setRevealing] = useState<{ key: string } | null>(null);
+  useEffect(() => {
+    if (revealing) reveal(revealing.key);
+  }, [revealing, reveal]);
+  const answers = useMemo<WaitingAnswers>(
+    () => ({
+      ...waitingAnswers,
+      reveal: (key) => {
+        if (phone) setPhonePane('lead');
+        setRevealing({ key });
+      },
+    }),
+    [waitingAnswers, phone],
+  );
   const autoFixed = useStoreSelector((state) => autoFixedWorker(project, state.prWatches));
 
   const showPanel = () => {
@@ -137,7 +153,6 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
     const [first] = entries;
     if (first.kind === 'waiting' && !first.item.taskId) {
       answers.reveal(first.key);
-      if (phone) setPhonePane('lead');
       return;
     }
     setViews([]);

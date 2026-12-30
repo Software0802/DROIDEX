@@ -843,9 +843,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             if (!inspected)
               throw new Error('Inspect the action with list_agents before allowing it.');
             // The checkout or a pull request's base can change while the lead is busy.
+            const turn = this.sessions.currentTurn(leadId);
             const allowed = checkMerge
               ? await this.mergesIntoOtherBranch(approval)
               : this.gateOf(worker, approval) === 'none';
+            if (turn !== this.sessions.currentTurn(leadId))
+              throw new Error(
+                'The turn that answered this permission ended. Nothing was approved.',
+              );
             if (!valid() || !allowed) {
               finish(valid() ? 'user' : 'cancel');
               throw new Error('That step changed or the request ended. Nothing was approved.');
@@ -1746,6 +1751,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   }
 
   private leadToolPort(projectId: string, session: ProjectSessionRef): LeadToolPort {
+    const sessions = this.sessions;
     const isCurrent = () => {
       const record = this.projects.find(projectId);
       return (
@@ -1758,6 +1764,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     };
     return {
       isCurrent,
+      get turn() {
+        return sessions.currentTurn(session.id);
+      },
       library: this.library,
       prWatch: this.prWatch,
       userMessages: () => this.wakes.get(projectId)?.messages ?? [],

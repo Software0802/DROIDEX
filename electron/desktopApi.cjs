@@ -93,6 +93,8 @@ function createDesktopApi({ invoke, on }) {
     checkAppUpdate: (shouldDownload) => invoke('app-update-check', shouldDownload),
     downloadAppUpdate: () => invoke('app-update-download'),
     restartToUpdate: () => invoke('app-update-restart'),
+    previewFeedbackAttachments: (data, screenshot) =>
+      invoke('feedback-preview', { data, screenshot }),
     submitFeedbackReport: (report) => invoke('feedback-report', report),
     getAutomaticDiagnostics: () => invoke('diagnostics-preference-get'),
     setAutomaticDiagnostics: (enabled) => invoke('diagnostics-preference-set', { enabled }),

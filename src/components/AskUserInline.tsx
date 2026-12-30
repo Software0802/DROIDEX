@@ -115,6 +115,9 @@ export default function AskUserInline({
   );
 }
 
+// How long the keys must rest before they answer a question that took the composer's place.
+const TYPING_PAUSE_MS = 1000;
+
 // Inside the composer the surrounding field is already in place; only the
 // question's content fades in. Other hosts use the shared card entry motion.
 function composerFieldMotion(reduceMotion: boolean | null): InlineCardMotion {
@@ -179,6 +182,8 @@ export function QuestionCard({
   };
   const [folded, setFolded] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
+  // Until then, on the event clock, keys still belong to what was being typed in the composer.
+  const typingUntil = useRef(0);
 
   const step = stepper.current;
   const q = question.questions[step];
@@ -203,8 +208,9 @@ export function QuestionCard({
     if (!card || whileWorking || card.contains(focused)) return;
     if (!focused || focused === document.body || card.parentElement?.contains(focused)) {
       card.focus({ preventScroll: true });
+      if (inComposer) typingUntil.current = performance.now() + TYPING_PAUSE_MS;
     }
-  }, [requestId, whileWorking]);
+  }, [requestId, whileWorking, inComposer]);
 
   const pick = (option: string) => {
     dispatchStep({ type: 'pickOption', questionIndex: q.index, option, multiSelect });
@@ -250,6 +256,12 @@ export function QuestionCard({
       return;
     }
     if (folded || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key.startsWith('Arrow') || event.key === 'Tab') typingUntil.current = 0;
+    if (event.timeStamp < typingUntil.current) {
+      typingUntil.current = event.timeStamp + TYPING_PAUSE_MS;
+      event.preventDefault();
+      return;
+    }
     // A focused row or button takes Enter as its own click.
     if (event.key === 'Enter' && event.target === event.currentTarget) {
       event.preventDefault();

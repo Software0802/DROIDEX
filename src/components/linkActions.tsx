@@ -14,11 +14,14 @@ import { useGitEnvironment } from '../hooks/useGitEnvironment';
 import { useStoreDispatch, useStoreSelector } from '../hooks/useStore';
 import type { AppLink } from '../lib/appLinks';
 import { openBrowser } from '../lib/commands';
-import { isDesktop } from '../lib/desktop';
+import { isDesktop, isRemoteClient } from '../lib/desktop';
 import { getGitEnvironment } from '../lib/git';
+import { ipcErrorMessage } from '../lib/ipcError';
 import { describeLink } from '../lib/linkPresentation';
+import { isLocalHtmlFilePath } from '../lib/markdownFileLinks';
 import { openExternal } from '../lib/onboarding';
 import { comparablePath } from '../lib/pathComparison';
+import { toast } from '../lib/toast';
 import { Menu } from './ui/Menu';
 import type { AnchorPoint } from './ui/usePopoverPosition';
 import {
@@ -55,6 +58,20 @@ export const AppLinkContext = createContext<ComponentType<{
   children: ReactNode;
 }> | null>(null);
 
+function canOpenLocalHtml(target: string): boolean {
+  return isDesktop() && !isRemoteClient() && isLocalHtmlFilePath(target);
+}
+
+function canOpenExternally(target: string): boolean {
+  return /^https?:\/\//i.test(target) || canOpenLocalHtml(target);
+}
+
+function openExternalTarget(target: string): void {
+  void openExternal(target).catch((error: unknown) => {
+    toast.error(ipcErrorMessage(error));
+  });
+}
+
 // A link opens in the side-panel browser when it names something the app has
 // a real view of: GitHub pull requests, issues, and commits. Everything else
 // keeps the system browser.
@@ -90,6 +107,7 @@ export function LinkMenu({
   onClose: () => void;
 }) {
   const url = menu?.url ?? '';
+  const opensExternally = canOpenExternally(url);
   return (
     <Menu
       open={menu !== null}
@@ -119,14 +137,16 @@ export function LinkMenu({
           {parsePullRequestLink(url) ? 'Open in browser' : 'Open in app browser'}
         </Menu.Item>
       ) : null}
-      <Menu.Item
-        onSelect={() => {
-          void openExternal(url);
-        }}
-      >
-        Open in default browser
-      </Menu.Item>
-      <Menu.Divider />
+      {opensExternally ? (
+        <Menu.Item
+          onSelect={() => {
+            openExternalTarget(url);
+          }}
+        >
+          Open in default browser
+        </Menu.Item>
+      ) : null}
+      {onOpenInPullRequestPane !== undefined || inApp || opensExternally ? <Menu.Divider /> : null}
       <Menu.Item
         onSelect={() => {
           void navigator.clipboard.writeText(url);
@@ -256,12 +276,17 @@ export function LinkActionsProvider({ children }: { children: ReactNode }) {
 }
 
 // Called from the markdown anchor renderer; returns whether the click was
-// taken over, so plain links keep their native behavior untouched.
+// taken over, so plain web links keep their native behavior untouched.
 export function interceptLinkClick(
   event: ReactMouseEvent<HTMLAnchorElement>,
   href: string,
   actions: LinkActions | null,
 ): boolean {
+  if (canOpenLocalHtml(href)) {
+    event.preventDefault();
+    openExternalTarget(href);
+    return true;
+  }
   if (!actions?.opensInApp(href)) return false;
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
   event.preventDefault();

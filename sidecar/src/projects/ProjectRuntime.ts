@@ -843,11 +843,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             if (!inspected)
               throw new Error('Inspect the action with list_agents before allowing it.');
             // The checkout or a pull request's base can change while the lead is busy.
-            const turn = this.sessions.currentTurn(leadId);
+            const turn = this.sessions.currentTurn(leadId)?.identity;
             const allowed = checkMerge
               ? await this.mergesIntoOtherBranch(approval)
               : this.gateOf(worker, approval) === 'none';
-            if (turn !== this.sessions.currentTurn(leadId))
+            if (turn !== this.sessions.currentTurn(leadId)?.identity)
               throw new Error(
                 'The turn that answered this permission ended. Nothing was approved.',
               );

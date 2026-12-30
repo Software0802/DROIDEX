@@ -15,6 +15,7 @@ import {
   latestAssistantSnippet,
   loadFinishNotificationSettings,
   noticePlace,
+  type WorkingTurn,
 } from '../lib/finishNotifications';
 import { isAppInForeground } from '../lib/appFocus';
 import { dismissChatCards, pushChatCard } from '../lib/toast';
@@ -81,7 +82,7 @@ export function openChat(
 export function useFinishNotifications(enabled: boolean): void {
   const dispatch = useStoreDispatch();
   const store = useStoreApi();
-  const previouslyWorking = useRef<Set<string>>(new Set());
+  const previouslyWorking = useRef(new Map<string, WorkingTurn>());
   const seeded = useRef(false);
   const lastOpenedRef = useRef<{ id: string; at: number } | null>(null);
 
@@ -195,7 +196,11 @@ export function useFinishNotifications(enabled: boolean): void {
           settings,
           session,
           isActiveSession: isChatSeen(store.getState(), appSessionId),
-          assistantSnippet: latestAssistantSnippet(store.getState().transcripts[appSessionId]),
+          assistantSnippet: latestAssistantSnippet(
+            store.getState().transcripts[appSessionId],
+            undefined,
+            session.permissionReview,
+          ),
           appInForeground,
         });
         if (decision.kind === 'skip') continue;

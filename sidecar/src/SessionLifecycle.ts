@@ -2519,6 +2519,7 @@ export class SessionLifecycle {
         this.dependencies.registry.updateSummary(appSessionId, {
           phase: 'running',
           interruptReason: undefined,
+          permissionReview: undefined,
           ...liveSession.turn.summaryFields(!!liveSession.session.withdrawSteer),
         });
         return;

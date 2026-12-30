@@ -87,7 +87,7 @@ interface HarnessLimit {
 
 /** Bound to the launching Project and lead generation, never to a model-supplied session. */
 export interface LeadToolPort {
-  readonly turn?: { readonly identity: symbol; readonly autoFix?: boolean };
+  readonly turn?: { readonly identity: symbol; readonly autoFix: boolean; announce(): void };
   prWatch?: PrWatchPort;
   library?: Pick<LibraryService, 'searchArtifacts'> & {
     memory: Pick<LibraryService['memory'], 'search'>;
@@ -276,6 +276,12 @@ export function leadTools(
   pullRequests: PullRequestPort,
 ) {
   const define = projectTool<LeadToolName, RecordSnapshot>(current, () => port.turn?.identity);
+  function currentTurn(identity?: symbol) {
+    const turn = port.turn;
+    if (identity !== turn?.identity) throw new Error('This turn ended. Try on the next wake.');
+    return turn;
+  }
+
   function current(expected?: RecordSnapshot) {
     const record = projects.leadRecord(projectId);
     if (!port.isCurrent()) throw new Error('This lead session is no longer active.');
@@ -525,9 +531,7 @@ export function leadTools(
       }
       throw new Error(`${id} has no request ${requestId}.`);
     }
-    const reply = workerAnswer(input, request);
-    if ('decision' in reply && (port.turn?.autoFix || turn !== port.turn?.identity))
-      throw new Error('This turn cannot answer permissions. Answer on your next wake.');
+    const reply = workerAnswer(input, request, () => currentTurn(turn));
     const result = { task: id, request_id: requestId, kind: request.kind, answered_by: 'lead' };
     if (record.waiting.some((item) => item.id === requestId))
       throw new Error(`${id} has no request ${requestId}.`);
@@ -1092,14 +1096,25 @@ export function leadTools(
         options: z.array(text(60)).min(2).max(4),
         task: task.optional(),
       }),
-      async ({ question, options, task: id }) => {
+      async ({ question, options, task: id }, _, turn) => {
         const secretReminder =
           /\b(?:passwords?|passphrases?|secrets?|credentials?|api[ _-]?keys?|private keys?|(?:access |auth |bearer )tokens?|recovery codes?)\b/i;
         if ([question, ...options].some((line) => secretReminder.test(line)))
           throw new Error(
             'Do not ask for a secret in Project chat. Ask the user to configure it outside the chat.',
           );
-        const { waitingId } = await projects.askQuestion(projectId, question, options, id, current);
+        const owner = currentTurn(turn);
+        const { waitingId, item } = await projects.askQuestion(
+          projectId,
+          question,
+          options,
+          id,
+          () => {
+            current();
+            currentTurn(turn);
+          },
+        );
+        if (item) owner?.announce();
         return { waiting_id: waitingId };
       },
     ),
@@ -1122,11 +1137,14 @@ export function leadTools(
         text: text(1_200).describe(PROJECT_PROSE_GUIDE),
         task: task.optional(),
       }),
-      async ({ kind, text, task: id }, record) => {
+      async ({ kind, text, task: id }, record, turn) => {
         if (id) await taskFor(record, id);
         if (port.updatesThisWake() >= 3)
           throw new Error("You've posted 3 updates in this wake; put the rest in your summary.");
-        return { posted_at: new Date(port.postUpdate(kind, text, id)).toISOString() };
+        const owner = currentTurn(turn);
+        const posted = port.postUpdate(kind, text, id);
+        owner?.announce();
+        return { posted_at: new Date(posted).toISOString() };
       },
     ),
   ];
@@ -1288,7 +1306,11 @@ export function workerEffort(
   return effortFor(row, asked);
 }
 
-function workerAnswer(input: z.infer<typeof answerInput>, request: Pending): Answer {
+function workerAnswer(
+  input: z.infer<typeof answerInput>,
+  request: Pending,
+  currentTurn: () => LeadToolPort['turn'],
+): Answer {
   if (request.kind === 'question') {
     if (input.decision !== undefined) throw new Error('This is a question. Give option or text.');
     return questionAnswer(input, request.options);
@@ -1303,6 +1325,8 @@ function workerAnswer(input: z.infer<typeof answerInput>, request: Pending): Ans
       input.text !== undefined
     )
       throw new Error('Give only decision allow or deny for this permission.');
+    if (currentTurn()?.autoFix)
+      throw new Error('This turn cannot answer permissions. Answer on your next wake.');
     return { decision };
   }
   if (gate === 'unreadable')

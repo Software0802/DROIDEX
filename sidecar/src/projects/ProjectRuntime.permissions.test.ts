@@ -290,6 +290,36 @@ test('a busy lead gets one wake and an unanswered turn leaves no reusable approv
   }
 });
 
+test('only a new question or a successful update makes a review a reply to the user', async (t) => {
+  const { h, lead, ask, call, decide, ticket, record } = await reviewingLead(t);
+  const chat = h.provider.session('lead');
+  await chat.waitForPrompts(2);
+  const question = { question: 'Which build?', options: ['Local', 'Hosted'] };
+  const quiet = () => h.manager.sessionSummary(lead)?.permissionReview;
+  for (const id of ['first', 'next']) {
+    await h.waitForIdle();
+    await t.waitFor(() => assert.deepEqual(record().inbox, []));
+    const count = chat.prompts.length;
+    const review = chat.deferNextStream();
+    try {
+      const step = ask(id, 'git status');
+      await chat.waitForPrompts(count + 1);
+      await decide(ticket(), 'deny');
+      assert.equal(await step, 'refuse');
+      assert.equal(quiet(), true);
+      await call('ask_user', question);
+      if (id === 'next') {
+        assert.equal(quiet(), true);
+        await call('notify_user', { kind: 'blocker', text: 'Build blocked.' });
+      }
+      assert.equal(quiet(), undefined);
+      assert.equal(record().waiting.length, 1);
+    } finally {
+      review.resolve();
+    }
+  }
+});
+
 test('Auto-fix cannot answer or consume a permission queued for the next lead turn', async (t) => {
   const { h, lead, runtime, ask, call, decide, ticket, flush, record, projects } =
     await reviewingLead(t);

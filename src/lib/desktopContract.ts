@@ -613,6 +613,10 @@ export interface DroidexApi {
     screenshot: boolean,
   ) => Promise<FeedbackAttachmentData>;
   submitFeedbackReport: (report: FeedbackReportRequest) => Promise<FeedbackReportReceipt>;
+  // Only the local desktop can change Privacy Mode.
+  getPrivacyMode?: () => Promise<{ enabled: boolean }>;
+  setPrivacyMode?: (enabled: boolean) => Promise<{ enabled: boolean }>;
+  onPrivacyMode?: (handler: (enabled: boolean) => void) => () => void;
   getUsageAnalytics: () => Promise<{ enabled: boolean }>;
   setUsageAnalytics: (enabled: boolean) => Promise<{ enabled: boolean }>;
   getHardwareAcceleration: () => Promise<{ enabled: boolean }>;

@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import type { BotSuggestedTask, SessionSummary, SuggestedTask } from '@droidex/protocol';
 import { isServerEvent } from '@droidex/protocol/wire';
 import type { ProviderQuestion } from '../providers/session.js';
+import { SuggestionSettingsFile } from '../suggestions/suggestionSettings.js';
 import { Suggestions, type BotReply } from '../suggestions/Suggestions.js';
 import { newBotRecord } from './botStore.js';
 import { child } from './decisionsTestSupport.js';
@@ -83,6 +84,29 @@ function suggesting(t: TestContext) {
   };
   return { suggestions, asked, guesses, lists, folder };
 }
+
+test('Bot predictions require a saved choice, including on upgrade', async (t) => {
+  const profile = mkdtempSync(join(tmpdir(), 'droidex-bot-choice-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const file = join(profile, 'suggestions.json');
+  assert.equal(new SuggestionSettingsFile(file).current.botPredictions, false);
+  const legacy = {
+    predictions: true,
+    predictionModel: null,
+    tasks: true,
+    leftOut: [],
+    tasksForgottenAt: 0,
+  };
+  writeFileSync(file, JSON.stringify(legacy));
+  const settings = new SuggestionSettingsFile(file);
+  assert.equal(settings.current.botPredictions, false);
+  for (const botPredictions of [true, false]) {
+    await settings.change({ botPredictions });
+    const restored = new SuggestionSettingsFile(file).current;
+    assert.equal(restored.botPredictions, botPredictions);
+    assert.equal(restored.predictions, true);
+  }
+});
 
 test('what Bot said last has one guess, made with its work, until something follows it', async (t) => {
   const { suggestions, asked, guesses } = suggesting(t);

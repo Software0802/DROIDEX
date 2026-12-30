@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useOnboarding } from '../hooks/useOnboarding';
 import { isRemoteClient } from '../lib/desktop';
+import { usePrivacyMode } from '../lib/privacyMode';
 import { getAppVersion } from '../lib/onboarding';
 import {
   appUpdateLabel,
@@ -29,13 +30,14 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
     void getAppVersion().then(setAppVersion);
   }, []);
 
+  const privacyMode = usePrivacyMode();
   const cliAuto = onboarding?.cliAutoUpdate ?? true;
-  const appAuto = onboarding?.appAutoUpdate ?? true;
+  const appAuto = onboarding?.localAppAutoUpdate ?? false;
   const signedIn = Boolean(env?.auth.loginPresent) || Boolean(env?.auth.apiKeyConfigured);
 
   const runCheck = async () => {
     setChecking(true);
-    setCheckResult(await checkForAppUpdate(appAuto));
+    setCheckResult(await checkForAppUpdate(!privacyMode && appAuto));
     setChecking(false);
   };
 
@@ -53,7 +55,11 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
     <div>
       <PageHeader
         title="Setup & updates"
-        description="Manage your agent CLIs, your sign-in, and app updates."
+        description={
+          privacyMode && !isRemoteClient()
+            ? 'Privacy Mode pauses automatic app and CLI updates. Your choices below apply when you turn it off. You can still update manually.'
+            : 'Manage your agent CLIs, your sign-in, and app updates.'
+        }
       />
 
       <SectionHeader title="Droid CLI" />
@@ -140,12 +146,12 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
         <SettingRow
           switchControl
           label="Keep DROIDEX up to date"
-          description="Downloads new versions in the background. They install when you restart or quit."
+          description="Off by default in this local version. An official release replaces it when you restart or quit."
         >
           <Switch
             label="Keep DROIDEX up to date"
             checked={appAuto}
-            onChange={(v) => void onboard.patch({ appAutoUpdate: v })}
+            onChange={(v) => void onboard.patch({ localAppAutoUpdate: v })}
           />
         </SettingRow>
       </Card>

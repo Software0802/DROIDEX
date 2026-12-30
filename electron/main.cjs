@@ -67,6 +67,7 @@ const { installAppQuit } = require('./appQuit.cjs');
 const { installApplicationMenu } = require('./applicationMenu.cjs');
 const { createAppUpdater } = require('./appUpdater.cjs');
 const { createDiagnostics } = require('./diagnostics.cjs');
+const { createPrivacyMode } = require('./privacyMode.cjs');
 const { createUsageAnalytics } = require('./usageAnalytics.cjs');
 const { createRemoteAccess } = require('./remoteAccess.cjs');
 const { createAgentSecrets } = require('./agentSecrets.cjs');
@@ -164,11 +165,6 @@ const diagnostics = createDiagnostics({
   dsn: buildMetadata.sentryDsn,
   logError: (message, error) => console.error('[diagnostics] %s:', message, error),
 });
-const usageAnalytics = createUsageAnalytics({
-  app,
-  ...buildMetadata.posthog,
-  logError: (message, error) => console.error('[usage-analytics] %s:', message, error),
-});
 const agentSecrets = createAgentSecrets({
   app,
   safeStorage,
@@ -252,6 +248,7 @@ sidecarSupervisor.subscribe((status) => {
   remoteDesktop.broadcast('sidecar-status', status);
 });
 const appUpdater = createAppUpdater({
+  isPrivacyModeEnabled: () => privacyMode.isEnabled(),
   app,
   loadAutoUpdater: () => require('electron-updater').autoUpdater,
   installMode: buildMetadata.updateInstallMode,
@@ -346,6 +343,7 @@ try {
   );
 }
 app.setPath('userData', userDataPath);
+const privacyMode = createPrivacyMode({ userDataPath });
 if (!app.isPackaged) {
   // Electron turns SIGTERM, SIGINT and SIGHUP into the same clean exit 0 as a
   // Dock or menu Quit; this makes it log "Handling shutdown for signal N" first.
@@ -397,6 +395,12 @@ const remoteAccess = createRemoteAccess({
 });
 const profileUsage = createProfileUsage({ bridgeInfo: () => sidecarSupervisor.getBridgeInfo() });
 
+const usageAnalytics = createUsageAnalytics({
+  app,
+  privacyMode,
+  ...buildMetadata.posthog,
+  logError: (message, error) => console.error('[usage-analytics] %s:', message, error),
+});
 usageAnalytics.notePriorInstall();
 app.on('browser-window-focus', () => void usageAnalytics.reportActive());
 const diagnosticsInitialization = diagnostics.initialize();
@@ -496,6 +500,11 @@ app.whenReady().then(async () => {
   registerRendererStorageIpc({ desktopIpc, remoteDesktop });
   appUpdater.registerIpc(desktopIpc);
   registerDiagnosticsIpc({ desktopIpc, diagnostics });
+  privacyMode.registerIpc(desktopIpc);
+  privacyMode.subscribe((enabled) => {
+    const window = getMainWindow();
+    if (isWindowUsable(window)) window.webContents.send('privacy-mode-changed', enabled);
+  });
   usageAnalytics.registerIpc(desktopIpc);
   registerAppPreferencesIpc({
     desktopIpc,

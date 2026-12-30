@@ -14,7 +14,7 @@ export function promptInterrupted(
   if (action.type === 'SESSION_CREATED') return action.clientRef !== `resume:${next.appSessionId}`;
   if (action.type === 'SESSION_FORKED') return true;
   return (
-    (previous?.phase === 'running' && next.phase === 'paused') ||
+    ((previous?.phase === 'running' || previous?.phase === 'failed') && next.phase === 'paused') ||
     (next.phase === 'failed' && !next.usageLimit && previous?.phase !== 'failed')
   );
 }

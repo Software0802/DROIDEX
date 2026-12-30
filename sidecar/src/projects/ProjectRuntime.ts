@@ -798,7 +798,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       });
     };
     return new Promise((resolve) => {
-      const finish = (result: Awaited<ReturnType<ProjectReview>>) => {
+      const finish = (result: Awaited<ReturnType<ProjectReview>> | 'cancel') => {
         if (!this.reviews.delete(requestId)) return;
         signal.removeEventListener('abort', cancel);
         if (entry.pending) {
@@ -816,7 +816,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
                   : 'The permission review ended without approval.',
             );
         }
-        resolve(result);
+        // Withdrawing a review denies one step. Only the worker's own Stop ends its turn.
+        resolve(result === 'cancel' ? 'refuse' : result);
       };
       const cancel = () => {
         finish('cancel');

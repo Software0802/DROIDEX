@@ -212,16 +212,34 @@ test('a cancelled, downgraded or replaced review stays withdrawn across replay a
   const revoked = ticket();
   await h.manager.setAutonomy(lead, 'high');
   await h.manager.setAutonomy(lead, 'bypass');
-  assert.equal(await next, 'cancel');
+  assert.equal(await next, 'refuse');
   await decide(revoked, 'allow', /no request/);
   const last = ask('replace', 'git status');
   await flush();
   const previous = ticket();
   await projects.setLeadModel(id, lead, 'other-model');
-  assert.equal(await last, 'cancel');
+  assert.equal(await last, 'refuse');
   await decide(previous, 'allow', /no request/);
   await flush();
   assert.ok(!record().inbox.some((wake) => wake.nativeRequest));
+});
+
+test('a lead at its usage limit cannot approve old or new requests when it returns', async (t) => {
+  const { lead, ask, record, flush, projects, id, ticket, decide } = await reviewingLead(t);
+  const waiting = ask('pending', 'git status');
+  await flush();
+  const expired = ticket();
+  await projects.holdLead(id, lead);
+  assert.equal(await waiting, 'refuse');
+  assert.equal(await ask('held', 'git status'), 'refuse');
+  await projects.leadAnswered(id, lead);
+  assert.deepEqual(record().inbox, []);
+  await decide(expired, 'allow', /no request/);
+  const fresh = ask('fresh', 'git status');
+  await flush();
+  assert.notEqual(ticket(), expired);
+  await decide(ticket(), 'deny');
+  assert.equal(await fresh, 'refuse');
 });
 
 test('a busy lead gets one wake and an unanswered turn leaves no reusable approval', async (t) => {
@@ -256,7 +274,7 @@ test('a busy lead gets one wake and an unanswered turn leaves no reusable approv
     await decide(id, 'allow');
     assert.equal(await first, 'proceed_once');
     delivery.resolve();
-    assert.equal(await second, 'cancel');
+    assert.equal(await second, 'refuse');
     await h.waitForIdle();
     await flush();
     await decide(ignored.requestId, 'allow', /no request/);
@@ -284,7 +302,7 @@ test('aborting one provider callback leaves its sibling live, and closing the le
   await decide(firstId, 'allow', /no request/);
   assert.notEqual(ticket(), firstId);
   await h.manager.retireSession(lead);
-  assert.equal(await second, 'cancel');
+  assert.equal(await second, 'refuse');
   await flush();
   assert.ok(!record().inbox.some((wake) => wake.nativeRequest));
   assert.equal(h.manager.interactions.hasPending(appSessionId), false);
@@ -334,7 +352,7 @@ test('a failed delivery withdraws that request and does not stall a later one', 
   const failed = ask('offline', 'git status');
   await flush();
   const id = ticket();
-  assert.equal(await failed, 'cancel');
+  assert.equal(await failed, 'refuse');
   await flush();
   assert.ok(problems.includes('offline'));
   assert.ok(!record().inbox.some((wake) => wake.nativeRequest));

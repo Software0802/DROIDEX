@@ -115,9 +115,7 @@ export interface InteractionLiveSession {
   closePromise?: Promise<void>;
 }
 
-export type ProjectReview = (
-  signal: AbortSignal,
-) => Promise<'proceed_once' | 'refuse' | 'cancel' | 'user'>;
+export type ProjectReview = (signal: AbortSignal) => Promise<'proceed_once' | 'refuse' | 'user'>;
 
 type InteractionError = Omit<Extract<ServerEvent, { type: 'error' }>, 'type'>;
 

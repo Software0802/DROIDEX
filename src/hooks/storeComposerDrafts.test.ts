@@ -5,6 +5,9 @@ import type { SkillInfo } from '@droidex/protocol';
 import { activeDraftTileId } from '../features/tabs/tabNavigation';
 import type { ComposerDraft, ComposerDraftPatch } from '../features/composer-drafts/composerDrafts';
 import { settleComposerDraftLifecycle } from '../features/composer-drafts/composerDraftLifecycle';
+import { bootComposerDrafts } from '../features/composer-drafts/composerDraftBoot';
+import { saveComposerDraftsNow } from '../features/composer-drafts/composerDraftWriter';
+import { withLocalStorageMap } from '../test/localStorage';
 import { sessionSummary } from '../test/sessionSummary';
 import { draftScope, type FirstPromptDraft } from './storeComposerDrafts';
 import { initialState, reducer, type Action, type AppState } from './useStore';
@@ -219,6 +222,23 @@ function draftKey(state: AppState) {
 
 const newTab: Action = { type: 'OPEN_NEW_TAB', product: 'chat' };
 const start: Action = { type: 'START_CHAT', cwd: '/a', executionMode: 'local' };
+
+test('opening a notification before drafts load leaves the original workspace draft reachable', () => {
+  withLocalStorageMap({}, () => {
+    let state = reducer({ ...initialState, sessions: { b: sessionSummary('b') } }, start);
+    const key = draftKey(state);
+    saveComposerDraftsNow({ [key]: draft({ text: 'saved', images: [image('one')] }) });
+    state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: 'b' });
+    bootComposerDrafts(state, (merge) => {
+      state = reducer(state, { type: 'COMPOSER_HYDRATE', merge });
+    });
+
+    state = reducer(state, start);
+    assert.equal(draftKey(state), key);
+    assert.equal(state.composerDrafts[key]?.text, 'saved');
+    assert.deepEqual(state.composerDrafts[key]?.images, [image('one')]);
+  });
+});
 
 test('reopening a chat cannot reclaim the draft now being edited in another tab', () => {
   let state = reducer(

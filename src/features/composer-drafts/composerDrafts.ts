@@ -44,6 +44,10 @@ let hydrationPending = true;
 const editedDraftFields: Record<string, Record<string, true>> = {};
 const removedDraftKeys: Record<string, true> = {};
 
+export function isComposerDraftHydrationPending(): boolean {
+  return hydrationPending;
+}
+
 function markComposerDraftEdited(key: string, fields: readonly string[]): void {
   if (!hydrationPending) return;
   const marks = (editedDraftFields[key] ??= {});

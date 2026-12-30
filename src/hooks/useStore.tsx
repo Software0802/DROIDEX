@@ -1013,6 +1013,8 @@ const VOICE_ACTIONS = [
 ] as const satisfies readonly VoiceAction['type'][];
 
 const PR_REVIEW_ACTIONS = [
+  'PR_COMMENT_WRITE',
+  'PR_COMMENT_POSTED',
   'PR_REVIEW_NOTE_ADD',
   'PR_REVIEW_NOTE_UPDATE',
   'PR_REVIEW_NOTE_REMOVE',

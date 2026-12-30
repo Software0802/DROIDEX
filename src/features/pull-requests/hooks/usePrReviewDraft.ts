@@ -5,7 +5,7 @@ import type { DiffLineTarget } from '../../../components/environment/DiffBody';
 import { emptyPrReviewDraft } from '../lib/prAnnotations';
 import { prReviewKey } from '../lib/prReviewState';
 
-// The review draft (line annotations and viewed-file marks) for one pull
+// The review draft (comment, line annotations and viewed-file marks) for one pull
 // request, backed by the root store so it survives leaving the workspace and
 // the summary/code tab switch. Never persisted: it is reading state.
 export function usePrReviewDraft(cwd: string, number: number) {
@@ -55,5 +55,28 @@ export function usePrReviewDraft(cwd: string, number: number) {
     [dispatch, key],
   );
 
-  return { draft, addNote, updateNote, removeNote, clearNotes, toggleViewed };
+  const writeComment = useCallback(
+    (comment: string) => {
+      dispatch({ type: 'PR_COMMENT_WRITE', key, comment });
+    },
+    [dispatch, key],
+  );
+
+  const clearPostedComment = useCallback(
+    (comment: string) => {
+      dispatch({ type: 'PR_COMMENT_POSTED', key, comment });
+    },
+    [dispatch, key],
+  );
+
+  return {
+    writeComment,
+    clearPostedComment,
+    draft,
+    addNote,
+    updateNote,
+    removeNote,
+    clearNotes,
+    toggleViewed,
+  };
 }

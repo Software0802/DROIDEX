@@ -18,11 +18,13 @@ export interface PrLineAnnotation {
 }
 
 export interface PrReviewDraft {
+  /** The comment being written to the pull request itself, not to one line. */
+  comment: string;
   annotations: PrLineAnnotation[];
   viewedFiles: string[];
 }
 
-export const emptyPrReviewDraft: PrReviewDraft = { annotations: [], viewedFiles: [] };
+export const emptyPrReviewDraft: PrReviewDraft = { comment: '', annotations: [], viewedFiles: [] };
 
 const ANNOTATION_LIMIT = 100;
 const ANNOTATION_BODY_MAX = 4000;

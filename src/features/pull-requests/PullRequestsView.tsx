@@ -174,7 +174,6 @@ export function PullRequestsView() {
                 dispatch({
                   type: 'SEED_COMPOSER',
                   text: prChatSeed(item),
-                  replace: true,
                 });
               }}
               onReviewWithDroid={(item) => {
@@ -185,7 +184,6 @@ export function PullRequestsView() {
                 dispatch({
                   type: 'SEED_COMPOSER',
                   text: droidReviewSeed(item),
-                  replace: true,
                 });
               }}
               onSendReview={(item, annotations: PrLineAnnotation[]) => {
@@ -198,7 +196,6 @@ export function PullRequestsView() {
                 dispatch({
                   type: 'SEED_COMPOSER',
                   text: formatAnnotationsForPrompt(item, orderedAnnotations(annotations)),
-                  replace: true,
                 });
                 dispatch({ type: 'PR_REVIEW_NOTES_CLEAR', key });
               }}

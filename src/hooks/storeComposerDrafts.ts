@@ -1,4 +1,5 @@
 import {
+  composerDraftIsEmpty,
   markComposerDraftRemoved,
   takeComposerDraftHydrationMarks,
   writeComposerDraft,
@@ -9,7 +10,13 @@ import {
   type ComposerDrafts,
 } from '../features/composer-drafts/composerDrafts';
 import type { Action, AppState } from './useStore';
-import { draftTileIds, withComposeTileClosed } from '../features/tabs/tabNavigation';
+import {
+  activeDraftTileId,
+  closedDraftTileIds,
+  draftTileIds,
+  withComposeTileClosed,
+  withTileRenamed,
+} from '../features/tabs/tabNavigation';
 import { flushComposerDrafts } from '../features/composer-drafts/composerDraftWriter';
 import { useEffect } from 'react';
 
@@ -35,31 +42,54 @@ export function reduceComposerDraftsHydrate(
   };
 }
 
+const DRAFT_KEY = 'draft:';
+
+function leftDraftTileIds(state: AppState, shown: readonly string[]): string[] {
+  return Object.keys(state.composerDrafts)
+    .filter((key) => key.startsWith(DRAFT_KEY))
+    .map((key) => key.slice(DRAFT_KEY.length))
+    .filter((tileId) => !shown.includes(tileId));
+}
+
+// A new chat opened on nothing picks up the draft last left in one, unless
+// that one's closed tab can still be reopened.
+function withLeftDraftOpened(state: AppState, previouslyShown: readonly string[]): AppState {
+  const tileId = activeDraftTileId(state);
+  if (!tileId || previouslyShown.includes(tileId)) return state;
+  const draft = state.composerDrafts[`draft:${tileId}`];
+  if (draft && !composerDraftIsEmpty(draft)) return state;
+  const unavailable = [...draftTileIds(state), ...closedDraftTileIds(state.tabStrip)];
+  const leftId = leftDraftTileIds(state, unavailable).at(-1);
+  if (!leftId) return state;
+  return { ...state, tabStrip: withTileRenamed(state.tabStrip, tileId, leftId) };
+}
+
 // A draft's seeds and its sent compose wait in its tile. Once the tile closes or
-// shows something else, that draft is gone: its seeds are dropped and its
-// compose forgets the tile, so neither reaches a later draft there.
+// shows something else, its seeds are dropped and its compose forgets the tile,
+// so neither reaches a later draft there. What was written stays for the next new chat.
 export function withoutLeftDrafts(state: AppState, previous: AppState): AppState {
   const drafts = draftTileIds(state);
-  const left = new Set<string>();
-  for (const key of Object.keys(state.composerDrafts)) {
-    if (!key.startsWith('draft:')) continue;
-    const tileId = key.slice('draft:'.length);
-    if (!drafts.includes(tileId)) left.add(tileId);
-  }
-  for (const tileId of draftTileIds(previous)) {
-    if (!drafts.includes(tileId)) left.add(tileId);
-  }
-  if (left.size === 0) return state;
-  for (const tileId of left) markComposerDraftRemoved(`draft:${tileId}`);
-  const next: AppState = {
-    ...state,
-    composerSeeds: state.composerSeeds.filter(
-      (seed) => seed.draftTileId === null || !left.has(seed.draftTileId),
-    ),
-    composerDrafts: withoutTileComposerDrafts(state.composerDrafts, left),
-  };
+  const previouslyShown = draftTileIds(previous);
+  const left = new Set(previouslyShown.filter((tileId) => !drafts.includes(tileId)));
+  const emptied = leftDraftTileIds(state, drafts).filter((tileId) => {
+    const draft = state.composerDrafts[`draft:${tileId}`];
+    return !draft || composerDraftIsEmpty(draft);
+  });
+  const next: AppState =
+    left.size === 0 && emptied.length === 0
+      ? state
+      : {
+          ...state,
+          composerSeeds: state.composerSeeds.filter(
+            (seed) => seed.draftTileId === null || !left.has(seed.draftTileId),
+          ),
+          composerDrafts: pruneComposerDrafts(
+            state.composerDrafts,
+            (key) => key.startsWith(DRAFT_KEY) && emptied.includes(key.slice(DRAFT_KEY.length)),
+          ),
+        };
   for (const tileId of left) Object.assign(next, withComposeTileClosed(next, tileId));
-  return next;
+  return withLeftDraftOpened(next, previouslyShown);
 }
 
 // Owns the draft boot handoff and the last-chance persistence flush so the root
@@ -103,16 +133,6 @@ function pruneComposerDrafts(
     Reflect.deleteProperty(next, key);
   }
   return next ?? drafts;
-}
-
-function withoutTileComposerDrafts(
-  drafts: ComposerDrafts,
-  tileIds: ReadonlySet<string>,
-): ComposerDrafts {
-  return pruneComposerDrafts(drafts, (key) => {
-    if (!key.startsWith('draft:')) return false;
-    return tileIds.has(key.slice('draft:'.length));
-  });
 }
 
 export function withoutChatComposerDrafts(

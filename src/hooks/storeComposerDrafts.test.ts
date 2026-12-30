@@ -186,7 +186,7 @@ test('a chat promoted into its own tab does not alias the draft tile it leaves b
   assert.equal(state.composerDrafts['chat:design'], undefined);
 });
 
-test('closing a draft tile removes only its draft, while archive keeps a chat draft', () => {
+test('a draft waits for its new chat to come back, and archive keeps a chat draft', () => {
   const tileId = activeDraftTileId({ ...initialState, mainView: 'session' });
   assert.ok(tileId);
   let state: AppState = {
@@ -197,13 +197,46 @@ test('closing a draft tile removes only its draft, while archive keeps a chat dr
   state = reducer(state, write(`draft:${tileId}`, { text: 'tile draft' }));
   state = reducer(state, write('chat:a', { text: 'chat draft' }));
   state = reducer(state, { type: 'OPEN_AUTOMATIONS' });
-  assert.equal(state.composerDrafts[`draft:${tileId}`], undefined);
+  assert.equal(state.composerDrafts[`draft:${tileId}`]?.text, 'tile draft');
   assert.equal(state.composerDrafts['chat:a']?.text, 'chat draft');
+  const back = reducer(state, { type: 'START_CHAT', cwd: '', executionMode: 'local' });
+  assert.equal(activeDraftTileId(back), tileId);
 
   const archived = reducer(state, organized(state, 'a', { archivedAt: 1 }));
   assert.equal(archived.composerDrafts['chat:a']?.text, 'chat draft');
   const deleted = reducer(state, organized(state, 'a', { deletedAt: 1 }));
   assert.equal(deleted.composerDrafts['chat:a'], undefined);
+});
+
+test('a new chat opened elsewhere picks up a left draft once, and a closed tab keeps its own', () => {
+  const run = (from: AppState, ...actions: Action[]) => actions.reduce(reducer, from);
+  const shownDraft = (state: AppState) =>
+    state.composerDrafts[`draft:${String(activeDraftTileId(state))}`]?.text;
+  const written = (state: AppState, text: string) =>
+    run(state, write(`draft:${String(activeDraftTileId(state))}`, { text, pastedTexts: [] }));
+  const openNew: Action = { type: 'OPEN_NEW_TAB', product: 'chat' };
+
+  const start: AppState = {
+    ...initialState,
+    mainView: 'session',
+    sessions: { a: sessionSummary('a') },
+  };
+  const left = run(written(start, 'left behind'), { type: 'SET_ACTIVE_SESSION', id: 'a' });
+  const picked = run(left, openNew);
+  assert.equal(shownDraft(picked), 'left behind');
+  assert.equal(shownDraft(run(picked, openNew)), undefined);
+  // The tile it was left in opens empty now, so no two tabs edit one draft.
+  const [firstTab] = picked.tabStrip.tabs;
+  const firstAgain = run(
+    picked,
+    { type: 'ACTIVATE_TAB', tabId: firstTab.id },
+    { type: 'SET_ACTIVE_SESSION', id: null },
+  );
+  assert.equal(shownDraft(firstAgain), undefined);
+
+  const closed = run(picked, { type: 'CLOSE_TAB', tabId: picked.tabStrip.activeTabId });
+  assert.equal(shownDraft(run(closed, openNew)), undefined);
+  assert.equal(shownDraft(run(closed, { type: 'REOPEN_CLOSED_TAB' })), 'left behind');
 });
 
 test('scoped session lists never prune drafts; complete catalogs prune confirmed-gone chats', () => {

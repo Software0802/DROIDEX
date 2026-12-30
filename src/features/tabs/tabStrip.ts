@@ -9,6 +9,7 @@
 import type { WheelEvent } from 'react';
 import type { AppState } from '../../hooks/useStore';
 import { isDesignChat } from '../../lib/chatMetadata';
+import { composerDraftIsEmpty } from '../composer-drafts/composerDrafts';
 import { shownSideChat, sideChatPanel } from '../../lib/sideChats';
 import { utilityPanelForSession } from '../../lib/utilityPanel';
 import { isEmbedded } from '../../lib/embed';
@@ -65,6 +66,8 @@ export interface Tab {
 
 interface ClosedTab {
   page: TabPage;
+  // The unsplit page's tile, which a new chat's draft is kept under.
+  tileId: string;
   index: number;
 }
 
@@ -105,8 +108,8 @@ export type TabStripSource = ProductSource & Pick<AppState, 'sessions'>;
 
 const MAX_CLOSED_TABS = 20;
 
-function newTab(page: TabPage): Tab {
-  return { id: crypto.randomUUID(), page, tileId: crypto.randomUUID() };
+function newTab(page: TabPage, tileId: string = crypto.randomUUID()): Tab {
+  return { id: crypto.randomUUID(), page, tileId };
 }
 
 export function initialTabStrip(): TabStrip {
@@ -381,7 +384,13 @@ export function focusTabShowing(strip: TabStrip, place: FocusedPage, live: TabPa
 }
 
 // Shows `page` in a new tab at `index`, unless a tab or tile already shows it.
-function insertTab(strip: TabStrip, page: TabPage, live: TabPage, index: number): TabStrip {
+function insertTab(
+  strip: TabStrip,
+  page: TabPage,
+  live: TabPage,
+  index: number,
+  tileId?: string,
+): TabStrip {
   if (page.kind !== 'tiles') {
     if (showsPlace(live, page)) {
       return page.kind === 'chat' ? focusChatTile(strip, live, page.appSessionId) : strip;
@@ -389,7 +398,7 @@ function insertTab(strip: TabStrip, page: TabPage, live: TabPage, index: number)
     const focused = focusTabShowing(strip, page, live);
     if (focused !== strip) return focused;
   }
-  const tab = newTab(page);
+  const tab = newTab(page, tileId);
   const tabs = withActivePageStored(strip, live);
   tabs.splice(index, 0, tab);
   return { ...strip, tabs, activeTabId: tab.id };
@@ -400,23 +409,39 @@ export function openTab(strip: TabStrip, page: FocusedPage, live: TabPage): TabS
   return insertTab(strip, page, live, activeIndex + 1);
 }
 
-function rememberClosed(closedTabs: ClosedTab[], closed: ClosedTab): ClosedTab[] {
-  if (closed.page.kind === 'new-chat') return closedTabs;
+// A new chat is worth reopening only for what was written in it.
+function rememberClosed(
+  closedTabs: ClosedTab[],
+  closed: ClosedTab,
+  drafts: AppState['composerDrafts'],
+): ClosedTab[] {
+  const draft = drafts[`draft:${closed.tileId}`];
+  if (closed.page.kind === 'new-chat' && (!draft || composerDraftIsEmpty(draft))) return closedTabs;
   return [...closedTabs, closed].slice(-MAX_CLOSED_TABS);
 }
 
 // Closing the last tab leaves a fresh new-chat tab, unless it already is one.
-function closeTab(strip: TabStrip, tabId: string, live: TabPage, fallback: TabPage): TabStrip {
+function closeTab(
+  state: TabStripSource & Pick<AppState, 'composerDrafts'>,
+  tabId: string,
+  live: TabPage,
+): TabStrip {
+  const strip = state.tabStrip;
   const index = strip.tabs.findIndex((tab) => tab.id === tabId);
   if (index === -1) return strip;
   const closingActive = tabId === strip.activeTabId;
   const page = closingActive ? live : strip.tabs[index].page;
-  const closedTabs = rememberClosed(strip.closedTabs, { page, index });
+  const { tileId } = strip.tabs[index];
+  const closedTabs = rememberClosed(
+    strip.closedTabs,
+    { page, index, tileId },
+    state.composerDrafts,
+  );
   const tabs = strip.tabs.filter((tab) => tab.id !== tabId);
   if (!closingActive) return { ...strip, tabs, closedTabs };
   if (tabs.length === 0) {
     if (live.kind === 'new-chat') return strip;
-    const fresh = newTab(fallback);
+    const fresh = newTab(newPage(state, activeProduct(state)));
     return { tabs: [fresh], activeTabId: fresh.id, closedTabs };
   }
   const neighbor = strip.tabs[index + 1] ?? strip.tabs[index - 1];
@@ -477,7 +502,8 @@ function reopenClosedTab(strip: TabStrip, live: TabPage): TabStrip {
   const page =
     closed.page.kind === 'tiles' ? pageWithoutChats(closed.page, isOpen, false) : closed.page;
   if (!page) return remaining;
-  return insertTab(remaining, page, live, Math.min(closed.index, strip.tabs.length));
+  const index = Math.min(closed.index, strip.tabs.length);
+  return insertTab(remaining, page, live, index, closed.tileId);
 }
 
 function reorderTabs(strip: TabStrip, tabIds: string[]): TabStrip {
@@ -552,7 +578,10 @@ function withLiveGrid(
   return grid === live.grid ? strip : withActiveGrid(strip, grid);
 }
 
-export function reduceTabStrip(state: TabStripSource, action: TabAction): TabStrip {
+export function reduceTabStrip(
+  state: TabStripSource & Pick<AppState, 'composerDrafts'>,
+  action: TabAction,
+): TabStrip {
   const strip = state.tabStrip;
   const live = livePage(state);
   switch (action.type) {
@@ -563,7 +592,7 @@ export function reduceTabStrip(state: TabStripSource, action: TabAction): TabStr
     case 'ACTIVATE_TAB':
       return activateTab(strip, action.tabId, live);
     case 'CLOSE_TAB':
-      return closeTab(strip, action.tabId, live, newPage(state, activeProduct(state)));
+      return closeTab(state, action.tabId, live);
     case 'REOPEN_CLOSED_TAB':
       return reopenClosedTab(strip, live);
     case 'REORDER_TABS':

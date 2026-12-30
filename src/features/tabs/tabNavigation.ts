@@ -32,7 +32,7 @@ import {
   gridTiles,
   newChatTile,
   removeTile,
-  renameFocusedTile,
+  renameTile,
   withTilePage,
   type TilePage,
 } from './tileGrid';
@@ -150,7 +150,7 @@ export function showNewChat(
     if (!state.composerDraftAliases[`draft:${focusedTileId}`]) return strip;
     return withTabPage(strip, strip.activeTabId, {
       kind: 'tiles',
-      grid: renameFocusedTile(live.grid, crypto.randomUUID()),
+      grid: renameTile(live.grid, focusedTileId, crypto.randomUUID()),
     });
   }
   if (tile.id === focusedTileId) return strip;
@@ -182,7 +182,7 @@ export function composeOrigin(strip: TabStrip): ComposeOrigin | null {
 }
 
 // A grid holds at most one new chat, so its tile names the draft.
-function pageDraftTileId(tab: Tab, page: TabPage): string | null {
+function pageDraftTileId(tab: Pick<Tab, 'tileId'>, page: TabPage): string | null {
   if (page.kind === 'tiles') return newChatTile(page.grid)?.id ?? null;
   return page.kind === 'new-chat' ? tab.tileId : null;
 }
@@ -193,12 +193,34 @@ export function activeDraftTileId(state: LivePageSource): string | null {
   return tab ? pageDraftTileId(tab, livePage(state)) : null;
 }
 
+/** The tiles of the new chats whose closed tab Reopen closed tab still brings back. */
+export function closedDraftTileIds(strip: TabStrip): string[] {
+  return strip.closedTabs.flatMap((closed) => pageDraftTileId(closed, closed.page) ?? []);
+}
+
 /** The tiles of every new chat the tabs show. */
 export function draftTileIds(state: LivePageSource): string[] {
   const live = livePage(state);
   return state.tabStrip.tabs.flatMap(
     (tab) => pageDraftTileId(tab, tabPage(state.tabStrip, tab, live)) ?? [],
   );
+}
+
+/** Gives the new chat in `tileId` the id of a tile it left, and with it the draft kept under that id. */
+export function withTileRenamed(strip: TabStrip, tileId: string, leftId: string): TabStrip {
+  const moved = (id: string) => {
+    if (id === tileId) return leftId;
+    return id === leftId ? crypto.randomUUID() : id;
+  };
+  const tabs = strip.tabs.map((tab): Tab => {
+    if (tab.page.kind !== 'tiles') return { ...tab, tileId: moved(tab.tileId) };
+    const grid = gridTiles(tab.page.grid).reduce(
+      (renamed, tile) => renameTile(renamed, tile.id, moved(tile.id)),
+      tab.page.grid,
+    );
+    return { ...tab, page: { kind: 'tiles', grid } };
+  });
+  return { ...strip, tabs };
 }
 
 type ComposeOrigins = Pick<AppState, 'pendingCompose' | 'heldComposeOrigins'>;

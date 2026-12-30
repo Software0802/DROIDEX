@@ -2,11 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, createElement, useReducer } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { ArtifactRecord } from '@droidex/protocol';
 import type { ComposerDraftKey } from '../../features/composer-drafts/composerDrafts';
 import {
   composerDraftStagingEntry,
   rekeyComposerDraftStaging,
 } from '../../features/composer-drafts/composerDraftStaging';
+import {
+  stageLibraryArtifact,
+  stagedLibraryArtifacts,
+} from '../../features/library/stagedLibraryArtifacts';
 import { activeDraftTileId } from '../../features/tabs/tabNavigation';
 import {
   initialState,
@@ -310,7 +315,7 @@ test('a file saved after switching workspace belongs only to its original new ch
   assert.deepEqual(discarded, []);
 });
 
-test('a paste in flight across draft promotion settles into the created chat', async (t) => {
+test('a pending paste and a Library send settle in the created chat after promotion', async (t) => {
   const save = deferred<string>();
   const saveRequested = deferred<void>();
   const discarded: string[] = [];
@@ -326,8 +331,27 @@ test('a paste in flight across draft promotion settles into the created chat', a
   const tileId = activeDraftTileId(base);
   assert.ok(tileId);
   const draftKey = `draft:${tileId}` as const;
+  const spec: ArtifactRecord = {
+    id: 'spec',
+    title: 'Spec.txt',
+    kind: 'doc',
+    mimeType: 'text/plain',
+    ext: '.txt',
+    sizeBytes: 1,
+    authorKind: 'user',
+    tags: [],
+    previewText: 'x',
+    versionCount: 1,
+    currentVersion: 1,
+    pinned: false,
+    archived: false,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  stageLibraryArtifact(draftKey, { artifact: spec });
   const harness = mountDraftHarness(t, draftKey, base, document);
   await harness.render(draftKey);
+  const sending = harness.draft().libraryArtifacts;
 
   await act(async () => {
     harness.draft().fileAttachments.addBlob(new File(['x'], 'note.txt', { type: 'text/plain' }));
@@ -352,7 +376,13 @@ test('a paste in flight across draft promotion settles into the created chat', a
     });
   }
   assert.equal(harness.draft().input, 'promoted words');
-  rekeyComposerDraftStaging(draftKey, 'chat:created');
+  await act(async () => rekeyComposerDraftStaging(draftKey, 'chat:created'));
+  sending.markMissing(new Map([[spec.id, 'Missing from Library']]));
+  assert.equal(stagedLibraryArtifacts('chat:created')[0]?.missingReason, 'Missing from Library');
+  const later = { artifact: { ...spec, id: 'later', title: 'Later.txt' }, version: 1 };
+  stageLibraryArtifact('chat:created', later);
+  sending.clearSent(sending.items);
+  assert.deepEqual(stagedLibraryArtifacts('chat:created'), [later]);
   await act(async () => {
     save.resolve('/objects/note.txt');
     await tick();

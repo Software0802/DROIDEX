@@ -17,6 +17,7 @@ import type {
   MemoryScope,
 } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
+import { Dialog, DialogActions, DialogTitle } from '../../components/ui/Dialog';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Input } from '../../components/ui/Field';
 import { SectionHeader } from '../../components/ui/SectionHeader';
@@ -115,6 +116,7 @@ export function UnifiedMemoryView({
   const [query, setQuery] = useState('');
   const [showRetired, setShowRetired] = useState(false);
   const [deletingGroupKey, setDeletingGroupKey] = useState<string | null>(null);
+  const [groupToDelete, setGroupToDelete] = useState<GroupToDelete | null>(null);
 
   // Floating corner mini-composer state
   const [composerOpen, setComposerOpen] = useState(false);
@@ -325,7 +327,8 @@ export function UnifiedMemoryView({
     }
   };
 
-  const handleInlineDeleteGroup = async (key: string, target: MemoryGroupTarget, title: string) => {
+  const deleteGroup = async ({ key, target, title }: GroupToDelete) => {
+    setGroupToDelete(null);
     setDeletingGroupKey(key);
     try {
       await onDeleteGroup(target, title);
@@ -495,11 +498,11 @@ export function UnifiedMemoryView({
                         openComposerFor({ kind: 'topic', key: topic.key, title: topic.title });
                       }}
                       onDelete={() => {
-                        void handleInlineDeleteGroup(
-                          topic.key,
-                          { kind: 'topic', topicKey: topic.key },
-                          topic.title,
-                        );
+                        setGroupToDelete({
+                          key: topic.key,
+                          target: { kind: 'topic', topicKey: topic.key },
+                          title: topic.title,
+                        });
                       }}
                     />
                   ))}
@@ -531,9 +534,9 @@ export function UnifiedMemoryView({
                         });
                       }}
                       onDelete={() => {
-                        void handleInlineDeleteGroup(
-                          area.key,
-                          {
+                        setGroupToDelete({
+                          key: area.key,
+                          target: {
                             kind: 'area',
                             scope: area.kind,
                             workspaceKey: area.workspaceKey,
@@ -541,8 +544,8 @@ export function UnifiedMemoryView({
                             projectId: area.projectId,
                             projectTitle: area.projectTitle,
                           },
-                          area.title,
-                        );
+                          title: area.title,
+                        });
                       }}
                     />
                   ))}
@@ -719,7 +722,55 @@ export function UnifiedMemoryView({
           </Tooltip>
         )}
       </div>
+      {groupToDelete && (
+        <DeleteMemoriesDialog
+          title={groupToDelete.title}
+          onCancel={() => {
+            setGroupToDelete(null);
+          }}
+          onConfirm={() => void deleteGroup(groupToDelete)}
+        />
+      )}
     </div>
+  );
+}
+
+interface GroupToDelete {
+  key: string;
+  target: MemoryGroupTarget;
+  title: string;
+}
+
+function DeleteMemoriesDialog({
+  title,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      role="alertdialog"
+      onClose={onCancel}
+      initialFocusRef={cancelRef}
+      aria-describedby="delete-memories-description"
+    >
+      <DialogTitle>Delete all memories in “{title}”?</DialogTitle>
+      <p id="delete-memories-description" className="mt-3 text-pretty text-body text-secondary">
+        This includes its hidden and retired memories, and cannot be undone.
+      </p>
+      <DialogActions>
+        <Button ref={cancelRef} variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button variant="danger" onClick={onConfirm}>
+          Delete memories
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 

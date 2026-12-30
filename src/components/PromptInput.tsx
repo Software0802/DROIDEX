@@ -37,6 +37,7 @@ import { useComposerDraft } from './composer/useComposerDraft';
 import { useVoiceControls } from '../features/voice/VoiceProvider';
 import { canUseVoice } from '../features/voice/voiceAvailability';
 import { useComposerFileDrop } from '../hooks/useComposerFileDrop';
+import type * as AttachmentModule from './composer/ComposerAttachments';
 import { ComposerImageViewer } from './composer/ComposerImageViewer';
 import { isDrawableImage } from '../lib/images';
 import { partitionImagePaths } from '../lib/localImage';
@@ -162,8 +163,22 @@ import { toast } from '../lib/toast';
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
 const ComposerEditor = lazy(() => import('./composer/ComposerEditor'));
-const ComposerAttachments = lazy(() =>
-  import('./composer/ComposerAttachments').then((m) => ({ default: m.ComposerAttachments })),
+const ComposerAttachments = lazy(() => import('./composer/ComposerAttachments'));
+// Chromium remembers a rejected module URL for the life of the window.
+// The next attachment change can request the same component at a fresh URL once.
+const RetryAttachments = lazy(async () => {
+  const retry = Object.values(
+    import.meta.glob<typeof AttachmentModule>('./composer/ComposerAttachments.tsx', {
+      query: '?retry',
+    }),
+  ).at(0);
+  if (!retry) throw new Error('Missing attachment previews');
+  return retry();
+});
+const attachmentError = (
+  <p role="alert" className="px-3 pt-2 text-caption text-danger">
+    Can’t show attachments. Reloading may clear queued messages and Library attachments.
+  </p>
 );
 function LoadingAttachments() {
   return (
@@ -1903,11 +1918,15 @@ export default function PromptInput({
   // Quotes stand on their own line above a one-line draft; everything else
   // attached opens the field up.
   const hasTiles = chipCount > pastedTexts.filter((pasted) => pasted.quoted).length;
+  const previewFailed = useRef(false);
+  const [retryAttachments, setRetryAttachments] = useState(false);
+  useLayoutEffect(() => {
+    if (previewFailed.current) setRetryAttachments(true);
+  }, [draftKey, chipCount]);
+  const Tiles = retryAttachments ? RetryAttachments : ComposerAttachments;
   // A deferred render can reveal the first card as soon as its code arrives,
   // without holding a Suspense fallback on screen for a fast import.
-  const AttachmentPreview = useDeferredValue(hasTiles, false)
-    ? ComposerAttachments
-    : LoadingAttachments;
+  const AttachmentPreview = useDeferredValue(hasTiles, false) ? Tiles : LoadingAttachments;
   // On touch a running turn's Stop stays beside a draft's Send.
   const stopBesideSend = touch && isLive && hasContent && !turnStarting && !voiceHere;
   // Two actions at the send's end leave the phone's chips less of the row.
@@ -2264,16 +2283,15 @@ export default function PromptInput({
           )}
           {!questionCoversField && hasTiles && (
             <LazyBoundary
-              key={draftKey}
+              key={retryAttachments ? `retry:${draftKey}` : draftKey}
               loading={<LoadingAttachments />}
-              error={
-                <p role="alert" className="px-3 pt-2 text-caption text-danger">
-                  Can’t show attachments. Reloading may clear queued messages and Library
-                  attachments.
-                </p>
-              }
+              error={attachmentError}
+              onError={() => {
+                previewFailed.current = true;
+              }}
             >
               <AttachmentPreview
+                libraryError={attachmentError}
                 draftKey={draftKey}
                 pastedTexts={pastedTexts}
                 onChangePastedText={(id, text) => {

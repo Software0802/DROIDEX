@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, type ReactNode } from 'react';
 import type { DesignReference } from '@droidex/protocol';
 import type {
   ComposerDraftImage,
@@ -8,6 +8,7 @@ import type {
 import { pictureName } from '../../lib/fileKind';
 import { imageSrc, imageThumbSrc } from '../../lib/localImage';
 import type { StagedLibraryArtifact } from '../../features/library/stagedLibraryArtifacts';
+import { LazyBoundary } from '../ui/LazyBoundary';
 import { DesignMarkChip } from './DesignMarkChip';
 import { CanvasImageChip } from './CanvasImageChip';
 import { ImageChip } from './ImageChip';
@@ -19,6 +20,7 @@ import type { CanvasImageReference } from './useCanvasImageReferences';
 const StagedLibraryChips = lazy(() => import('./StagedLibraryChips'));
 
 interface ComposerAttachmentsProps {
+  libraryError: ReactNode;
   draftKey: string;
   pastedTexts: readonly ComposerDraftPastedText[];
   onChangePastedText: (id: string, text: string) => void;
@@ -41,7 +43,8 @@ interface ComposerAttachmentsProps {
   onRemovePath: (path: string) => void;
 }
 
-export function ComposerAttachments({
+export default function ComposerAttachments({
+  libraryError,
   draftKey,
   pastedTexts,
   onChangePastedText,
@@ -76,9 +79,9 @@ export function ComposerAttachments({
       {tileCount > 0 && (
         <ChipRow count={tileCount}>
           {libraryArtifacts.length > 0 && (
-            <Suspense fallback={null}>
+            <LazyBoundary error={libraryError}>
               <StagedLibraryChips draftKey={draftKey} items={libraryArtifacts} />
-            </Suspense>
+            </LazyBoundary>
           )}
           {designMarks.map((mark) => (
             <DesignMarkChip

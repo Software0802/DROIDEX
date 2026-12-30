@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ServerEvent } from '@droidex/protocol';
+import { HARNESSES, HARNESS_CLI_PROVIDERS, type ServerEvent } from '@droidex/protocol';
 import { buildInstallCommand } from '../CliInstaller.js';
 import { HarnessCliInstaller, locateInstall } from './harnessCli.js';
 
@@ -165,4 +166,49 @@ test('OpenCode status reads a bare dotted version', async (t) => {
   if (opencode?.installed !== true) return;
   assert.equal(opencode.path, executable);
   assert.equal(opencode.version, '1.18.30');
+});
+
+test('a second updater cannot start while the first reads its final version', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'harness-update-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cli = join(dir, 'cli');
+  execFileSync('mkfifo', ['ready', 'resume'], { cwd: dir });
+  await writeFile(
+    cli,
+    `#!/bin/sh
+cd "$(dirname "$0")"
+if [ "$1" != "--version" ]; then echo update >> runs; exit 0; fi
+if [ -f runs ] && mkdir probe 2>/dev/null; then
+  echo ready > ready
+  read reply < resume
+fi
+echo 1.0.0
+`,
+    { mode: 0o755 },
+  );
+  for (const provider of HARNESS_CLI_PROVIDERS) {
+    const key = HARNESSES[provider].cli.pathEnv;
+    const previous = process.env[key];
+    process.env[key] = cli;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const events: ServerEvent[] = [];
+  const installer = new HarnessCliInstaller(
+    (event) => events.push(event),
+    () => Promise.resolve(),
+  );
+  const update = () => installer.handle({ type: 'harness.cli.update', provider: 'devin' });
+  const first = update();
+  try {
+    await readFile(join(dir, 'ready'));
+    await update();
+  } finally {
+    await writeFile(join(dir, 'resume'), '');
+    await first;
+  }
+  assert.equal(await readFile(join(dir, 'runs'), 'utf8'), 'update\n');
+  assert.equal(events.filter((event) => event.type === 'harness.cli.update.done').length, 1);
 });

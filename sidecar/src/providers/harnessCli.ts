@@ -247,12 +247,16 @@ export class HarnessCliInstaller {
     }
     this.busy.add(provider);
     let previousVersion: string | undefined;
+    let version: string | undefined;
     let lastLine: string | undefined;
     let exitCode: number;
     try {
       previousVersion = await installedVersion(provider, install.path);
       await this.report();
       ({ exitCode, lastLine } = await runUpdater(install.update));
+      // An update can move the CLI. Keep the next updater out until we've
+      // read the version this one left behind.
+      version = await installedVersion(provider, resolveHarnessPath(provider) ?? install.path);
     } finally {
       this.busy.delete(provider);
     }
@@ -263,9 +267,6 @@ export class HarnessCliInstaller {
       // An updater's last output line usually names why it stopped.
       this.updateErrors.set(provider, lastLine ?? `Updater exited with code ${String(exitCode)}.`);
     }
-    // An update can move where the CLI resolves: one run through the version
-    // store writes the launcher back.
-    const version = await installedVersion(provider, resolveHarnessPath(provider) ?? install.path);
     this.emit({
       type: 'harness.cli.update.done',
       provider,

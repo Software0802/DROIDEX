@@ -34,6 +34,7 @@ import type {
   SessionSearchResult,
 } from './environment.js';
 import type { HarnessCliProvider, NativeImportProvider } from './harnessLists.js';
+import type { PromptFileBlock } from './commands.js';
 import type { ProviderMention } from './catalog.js';
 import type {
   AgentProcess,
@@ -195,6 +196,7 @@ export type ServerEvent =
       // The prompt's full text and catalog mentions, sent when it was withdrawn.
       text?: string;
       mentions?: ProviderMention[];
+      fileBlock?: PromptFileBlock;
     }
   | { type: 'session.closed'; appSessionId: string }
   | { type: 'session.processes'; appSessionId: string; processes: AgentProcess[] }

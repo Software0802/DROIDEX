@@ -17,6 +17,7 @@ import type {
   BotToolSet,
   ContextWindowTokens,
   DesignSystemRef,
+  PromptFileBlock,
   ProviderMention,
   ReasoningEffort,
   SessionInteractionMode,
@@ -278,7 +279,7 @@ export class ClaudeSession implements ProviderSession {
     _autoFix?: boolean,
     canSend?: CanSend,
     attachments?: readonly TurnAttachment[],
-    attachmentPaths?: readonly string[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): AsyncGenerator<NormalizedEvent, void, undefined> {
     if (this.startingTurnId || this.activeTurnId)
       throw new Error('This Claude session is already running a turn.');
@@ -297,7 +298,7 @@ export class ClaudeSession implements ProviderSession {
     let attachmentNotices: string[] = [];
     try {
       await this.waitUntilInitialized();
-      const built = claudeUserContent(prompt, this.input.cwd, attachments, attachmentPaths);
+      const built = claudeUserContent(prompt, this.input.cwd, attachments, fileBlocks);
       attachmentNotices = built.notices;
       const sent = await this.permissions.startTurn(() => {
         if (canSend && !canSend()) return false;
@@ -455,15 +456,10 @@ export class ClaudeSession implements ProviderSession {
     _mentions: ProviderMention[] | undefined,
     uuid: string,
     attachments?: readonly TurnAttachment[],
-    attachmentPaths?: readonly string[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): Promise<SteerOutcome> {
     if (!this.steerable || this.isClosed || isSlashCommand(text)) return Promise.resolve(false);
-    const { content, notices } = claudeUserContent(
-      text,
-      this.input.cwd,
-      attachments,
-      attachmentPaths,
-    );
+    const { content, notices } = claudeUserContent(text, this.input.cwd, attachments, fileBlocks);
     const delivery = new Promise<SteerOutcome>((resolve) => {
       this.steerDeliveries.set(uuid, { resolve, notices });
     });

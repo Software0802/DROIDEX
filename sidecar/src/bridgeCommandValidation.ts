@@ -286,14 +286,19 @@ const ATTACHMENT_COMMANDS = new Set(['session.create', 'session.send', 'design.s
 
 function assertValidAttachments(command: object): void {
   const type = 'type' in command && typeof command.type === 'string' ? command.type : '';
-  if ('attachmentPaths' in command && command.attachmentPaths !== undefined) {
-    const paths = command.attachmentPaths;
-    if (
-      !ATTACHMENT_COMMANDS.has(type) ||
-      !Array.isArray(paths) ||
-      paths.some((path) => typeof path !== 'string' || !path || path.includes('\0'))
-    )
-      throw new Error('Invalid prompt attachment paths.');
+  if ('fileBlock' in command && command.fileBlock !== undefined) {
+    if (!ATTACHMENT_COMMANDS.has(type)) throw new Error('Unexpected prompt files.');
+    z.object({
+      paths: z
+        .array(
+          z
+            .string()
+            .min(1)
+            .regex(/^[^\0]+$/),
+        )
+        .min(1),
+      after: z.number().int().nonnegative().safe(),
+    }).parse(command.fileBlock);
   }
   if (!('libraryAttachments' in command) || command.libraryAttachments === undefined) return;
   if (!ATTACHMENT_COMMANDS.has(type)) {

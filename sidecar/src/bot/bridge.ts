@@ -90,7 +90,7 @@ async function run({ runtime, service }: OpenBot, command: BotCommand): Promise<
       return {
         type: 'bot.home.queued',
         requestId,
-        messageId: await runtime.send(command.text, requestId, command.task),
+        messageId: await runtime.send(command.text, requestId, command.task, command.files),
       };
     case 'bot.home.withdraw':
       return committed(runtime.withdraw(command.messageId));
@@ -138,7 +138,13 @@ async function run({ runtime, service }: OpenBot, command: BotCommand): Promise<
       return committed(runtime.resumeCommitment(command.commitmentId, command.revision));
     case 'bot.commitment.steer':
       return committed(
-        runtime.steerCommitment(command.commitmentId, command.revision, command.text, requestId),
+        runtime.steerCommitment(
+          command.commitmentId,
+          command.revision,
+          command.text,
+          requestId,
+          command.files,
+        ),
       );
     case 'bot.chat.read':
       return {

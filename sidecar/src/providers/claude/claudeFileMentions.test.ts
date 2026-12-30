@@ -34,20 +34,25 @@ test('Claude quotes only the attached files, with one image block for each unquo
   mkdirSync(join(dir, 'src'));
   file('src/app.ts');
   const sent = `Look\n\n@${plain} @${second} @src/app.ts\n\n@anas please review`;
-  const { content } = claudeUserContent(sent, dir, undefined, [plain, second, 'src/app.ts']);
+  const { content } = claudeUserContent(sent, dir, undefined, [
+    { paths: [plain, second, 'src/app.ts'], after: '\n\n@anas please review'.length },
+  ]);
   assert.equal(content, `Look\n\n@"${plain}" @"${second}" @src/app.ts\n\n@anas please review`);
 
   for (const name of ['my "odd" pic.png', 'shot #1.png']) {
     const odd = file(name);
     const text = `Look\n\n@"${second}" @${odd}`;
     const prompt = `Look\n\n@${second} @${odd}`;
-    assert.deepEqual(claudeUserContent(prompt, dir, undefined, [second, odd]).content, [
-      { type: 'text', text },
-      {
-        type: 'image',
-        source: { type: 'base64', media_type: 'image/png', data: PNG.toString('base64') },
-      },
-    ]);
+    assert.deepEqual(
+      claudeUserContent(prompt, dir, undefined, [{ paths: [second, odd], after: 0 }]).content,
+      [
+        { type: 'text', text },
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/png', data: PNG.toString('base64') },
+        },
+      ],
+    );
   }
 });
 
@@ -63,7 +68,7 @@ test('one message reports each attached file that could not be sent, and only th
     `Look\n\n@${sent} @${deleted} @${locked} @${large} @src/gone.ts`,
     dir,
     undefined,
-    [sent, deleted, locked, large, 'src/gone.ts'],
+    [{ paths: [sent, deleted, locked, large, 'src/gone.ts'], after: 0 }],
   );
   assert.equal(content, `Look\n\n@"${sent}" @${deleted} @${locked} @${large} @src/gone.ts`);
   assert.deepEqual(
@@ -91,13 +96,15 @@ test('a moved folder and a space before @ do not change which files the user att
   const paths = ['images/icon @2x.png', 'images/plain.png', 'images/a b.png'];
   for (const path of paths) file(path);
   const text = `@/tmp/a.csv please review\n\n@${paths.join(' @')}`;
-  assert.deepEqual(claudeUserContent(text, dir, undefined, paths), {
+  assert.deepEqual(claudeUserContent(text, dir, undefined, [{ paths, after: 0 }]), {
     content:
       '@/tmp/a.csv please review\n\n@"images/icon @2x.png" @images/plain.png @"images/a b.png"',
     notices: [],
   });
   renameSync(join(dir, 'images'), join(dir, 'moved'));
-  const missing = claudeUserContent('@images/a b.png', dir, undefined, ['images/a b.png']);
+  const missing = claudeUserContent('@images/a b.png', dir, undefined, [
+    { paths: ['images/a b.png'], after: 0 },
+  ]);
   assert.match(missing.notices.join(''), /Could not read "a b.png"/);
 });
 
@@ -106,7 +113,7 @@ test('a mention alone cannot attach local bytes, even when a different path was 
   file('shot#1.png');
   const text = '@shot#1.png';
   for (const paths of [undefined, [], ['other.png']])
-    assert.deepEqual(claudeUserContent(text, dir, undefined, paths), {
+    assert.deepEqual(claudeUserContent(text, dir, undefined, paths && [{ paths, after: 0 }]), {
       content: text,
       notices: [],
     });

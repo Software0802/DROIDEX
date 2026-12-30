@@ -19,6 +19,7 @@ import type {
   ChatOrganizationChange,
   HistorySearchReply,
   NeedsYouItem,
+  PromptFileBlock,
   QuestionAnswer,
   SessionSummary,
   TranscriptEvent,
@@ -64,12 +65,14 @@ export interface SidebarHost extends SidebarRowsHost {
     appSessionId: string,
     prompt: string,
     isCurrent: () => boolean,
+    fileBlocks?: PromptFileBlock[],
   ): Promise<boolean>;
   /** Starts a turn; `isCurrent` turning false before dispatch cancels it. */
   deliver(
     appSessionId: string,
     prompt: string,
     isCurrent: () => boolean,
+    fileBlocks?: PromptFileBlock[],
   ): Promise<AutomationDeliveryReceipt>;
   /** False when the question was already settled. */
   answerQuestion(
@@ -359,15 +362,16 @@ export class SidebarSessions {
       typeof caller === 'string' && this.isBot(caller)
         ? botMessage({ name: callerTitle, chat: caller }, body, userSaid)
         : messagePrompt(caller, callerTitle, body);
+    const message = { prompt, images };
     if (!question)
       return {
         sessionId: target,
         title,
-        delivery: await this.deliver(caller, target, title, prompt, current),
+        delivery: await this.deliver(caller, target, title, message, current),
       };
     // Words sent with answers are instructions of their own. They go first,
     // because a delivery that fails must leave the question unanswered.
-    if (body) await this.deliver(caller, target, title, prompt, current);
+    if (body) await this.deliver(caller, target, title, message, current);
     if (!current()) throw new Error(NOT_IN_SIDEBAR);
     this.requireWithinAutonomy(caller, target, title);
     const landed = this.host.answerQuestion(
@@ -655,16 +659,18 @@ export class SidebarSessions {
     caller: SessionCaller,
     target: string,
     title: string,
-    prompt: string,
+    { prompt, images }: { prompt: string; images: readonly string[] },
     current: (resume?: boolean) => boolean,
   ) {
+    const fileBlocks = images.length ? [{ paths: [...images], after: 0 }] : undefined;
     const isAllowed = () => current() && this.autonomyRefusal(caller, target, title) === undefined;
-    if (await this.host.steerRunningTurn(target, prompt, isAllowed)) return 'steered';
+    if (await this.host.steerRunningTurn(target, prompt, isAllowed, fileBlocks)) return 'steered';
     if (!current()) throw new Error(NOT_IN_SIDEBAR);
     const receipt = await this.host.deliver(
       target,
       prompt,
       () => current(true) && this.autonomyRefusal(caller, target, title) === undefined,
+      fileBlocks,
     );
     if (receipt.status === 'accepted') return 'started';
     if (!current()) throw new Error(NOT_IN_SIDEBAR);
@@ -680,7 +686,7 @@ export class SidebarSessions {
         `${title} is not open, and DROIDEX already has as many chats open as it opens on its own. It can be reached once one is released, or when the user opens it.`,
       );
     this.requireWithinAutonomy(caller, target, title);
-    if (await this.host.steerRunningTurn(target, prompt, isAllowed)) return 'steered';
+    if (await this.host.steerRunningTurn(target, prompt, isAllowed, fileBlocks)) return 'steered';
     throw new Error(
       this.autonomyRefusal(caller, target, title) ?? `${title} is busy; try again in a moment.`,
     );

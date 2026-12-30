@@ -42,7 +42,6 @@ import type {
   ModelInfo,
   ModelSwitch,
   ReasoningEffort,
-  ResponseFormat,
   ServerEvent,
   SessionInteractionMode,
   TranscriptEvent,
@@ -162,9 +161,8 @@ import { DroidMcpConfiguration, type McpConfiguration } from './DroidMcpConfigur
 import { openChats } from './chatMcpServers.js';
 import { McpSettings } from './McpSettings.js';
 import { loadFactoryMcpServers } from './FactoryMcpConfig.js';
-import { assertValidResponseFormat, formatAppPrompt, formatAppRepairPrompt } from './appPrompt.js';
-import { formatSideChatPrompt } from './sideChatPrompt.js';
-import { harnessCommand } from './providers/codex/codexTurn.js';
+import { formatAppRepairPrompt } from './appPrompt.js';
+import { sessionPrompt, type FramedPrompt } from './sessionPrompt.js';
 import { AccountUsage } from './providers/accountUsage.js';
 import { HarnessLimits } from './providers/harnessLimits.js';
 import { droidCatalogItems, droidCommandItems, isSlashCommand } from './providers/catalog.js';
@@ -193,12 +191,6 @@ import { modelToRun, providerStatuses } from './providers/providerStatus.js';
 import type { Provider } from './providers/session.js';
 
 type Emit = (event: ServerEvent) => void;
-
-function formatResponsePrompt(text: string, responseFormat?: ResponseFormat): string {
-  assertValidResponseFormat(responseFormat);
-  if (!responseFormat) return text;
-  return formatAppPrompt(text);
-}
 
 type SessionHistoryBase = Pick<
   HistoryIndex,
@@ -570,10 +562,17 @@ export class SessionManager {
           .listSummaries()
           .sessions.flatMap(({ appSessionId }) => (shown.has(appSessionId) ? [] : [appSessionId])),
       ]),
-    steerRunningTurn: (appSessionId, prompt, isCurrent) =>
-      this.lifecycle.steerRunningTurn(appSessionId, prompt, isCurrent),
-    deliver: (appSessionId, prompt, isCurrent) =>
-      this.lifecycle.deliverScheduled(appSessionId, prompt, isCurrent),
+    steerRunningTurn: (appSessionId, prompt, isCurrent, fileBlocks) =>
+      this.lifecycle.steerRunningTurn(
+        appSessionId,
+        prompt,
+        isCurrent,
+        false,
+        undefined,
+        fileBlocks,
+      ),
+    deliver: (appSessionId, prompt, isCurrent, fileBlocks) =>
+      this.lifecycle.deliverScheduled(appSessionId, prompt, isCurrent, { fileBlocks }),
     answerQuestion: (appSessionId, requestId, answers) =>
       this.answerQuestion(appSessionId, requestId, answers),
     note: (appSessionId, text) => {
@@ -1409,8 +1408,8 @@ export class SessionManager {
       browsers: this.browsers,
       references: this.designReferences,
       emit,
-      framePrompt: (appSessionId, text, responseFormat) =>
-        this.sessionPrompt(appSessionId, text, responseFormat),
+      framePrompt: (cmd) =>
+        sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.instruction.trim(), cmd),
       sendPrompt: async (cmd, prompt) => {
         const resolved = resolveTurnAttachments(this.library, cmd.libraryAttachments);
         if (!resolved.ok) throw new Error(resolved.message);
@@ -1796,10 +1795,8 @@ export class SessionManager {
   /** Starts a chat. DROIDEX's own, such as an automation's, come straight here: nobody typed their prompt. */
   async startChat(command: SessionCreateCommand): Promise<void> {
     if (this.shutdownStarted) throw new Error('Session manager is shutting down.');
-    await this.lifecycle.create({
-      ...command,
-      goal: this.sessionPrompt('', command.goal, command.responseFormat),
-    });
+    const { text: goal, fileBlock } = sessionPrompt(undefined, command.goal, command);
+    await this.lifecycle.create({ ...command, goal, fileBlock });
   }
 
   async handle(cmd: ClientCommand): Promise<void> {
@@ -1917,7 +1914,7 @@ export class SessionManager {
         }
         return this.sendFromUser(
           cmd,
-          this.sessionPrompt(cmd.appSessionId, cmd.text, cmd.responseFormat),
+          sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd),
           {
             onUserDelivery: (appSessionId) => {
               this.projectTools?.heardUser(appSessionId, cmd.text);
@@ -1951,6 +1948,7 @@ export class SessionManager {
           requestId: cmd.requestId,
           withdrawn: prompt !== undefined,
           ...(prompt ? { text: prompt.text } : {}),
+          ...(prompt?.fileBlocks?.[0] ? { fileBlock: prompt.fileBlocks[0] } : {}),
           ...(prompt?.mentions ? { mentions: prompt.mentions } : {}),
         });
       },
@@ -2013,7 +2011,7 @@ export class SessionManager {
       'child.send': (cmd) =>
         this.childSessions.send(
           cmd,
-          this.sessionPrompt(cmd.parentAppSessionId, cmd.text, cmd.responseFormat),
+          sessionPrompt(this.registry.resolveSummary(cmd.parentAppSessionId), cmd.text, cmd).text,
         ),
       'child.interrupt': (cmd) => this.childSessions.interrupt(cmd),
       'child.loadHistory': async (cmd) => {
@@ -2271,7 +2269,7 @@ export class SessionManager {
   /** Sends what the user wrote with what their command carries, and the simulator they look at. */
   private sendFromUser(
     cmd: Extract<ClientCommand, { type: 'session.send' | 'design.sendPrompt' }>,
-    prompt: string,
+    { text: prompt, fileBlock }: FramedPrompt,
     sender: Parameters<SessionLifecycle['send']>[5],
     files: readonly TurnAttachment[] = [],
   ): Promise<void> {
@@ -2288,7 +2286,7 @@ export class SessionManager {
         mentions,
         'steerId' in cmd ? cmd.steerId : undefined,
         canvasContext,
-        { ...sender, attachmentPaths: cmd.attachmentPaths },
+        { ...sender, fileBlocks: fileBlock && [fileBlock] },
         picture ? [...files, picture] : files,
       );
     });
@@ -2455,23 +2453,6 @@ export class SessionManager {
         ? { ...item, readiness: 'unauthenticated' }
         : item,
     );
-  }
-
-  // Every path that turns composer text into a provider prompt — top-level
-  // sends, child sends, and the creation goal — shares the same formatting.
-  private sessionPrompt(
-    appSessionId: string,
-    text: string,
-    responseFormat?: ResponseFormat,
-  ): string {
-    const summary = this.registry.resolveSummary(appSessionId);
-    // Codex owns these operations in the sidecar, so they never depend on the
-    // renderer catalog or tolerate formatting prefixes.
-    if (summary?.provider === 'codex' && harnessCommand(text)) return text;
-    if (!responseFormat && summary?.lineage?.kind === 'side') {
-      return formatSideChatPrompt(text);
-    }
-    return formatResponsePrompt(text, responseFormat);
   }
 
   async getModels(): Promise<ModelInfo[]> {

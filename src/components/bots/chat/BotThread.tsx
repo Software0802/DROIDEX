@@ -423,7 +423,7 @@ function EntryView({
     }
     case 'yours': {
       const { message, id, at } = entry;
-      const { quote, text, pasted, files, library } = readMessage(message.text);
+      const { quote, text, pasted, files, library } = readMessage(message.text, message.files);
       const alone = pasted.length + files.length + library.length === 0;
       return (
         <>

@@ -32,6 +32,25 @@ import type {
 import type { QuestionAnswer, TranscriptTurnRange } from './transcript.js';
 import type { ChatOrganizationChange, ChatOrganizationMap, NeedsYouAnswer } from './sidebar.js';
 
+/** The @file list a message appended. Count from the end so instructions can be prepended. */
+export interface PromptFileBlock {
+  paths: string[];
+  after: number;
+}
+
+export function fileMentions(paths: readonly string[]): string {
+  return paths.map((path) => `@${path}`).join(' ');
+}
+
+/** An exact match only. Identical words elsewhere in the prompt are ordinary text. */
+export function promptFileRange(text: string, { paths, after }: PromptFileBlock) {
+  const mentions = fileMentions(paths);
+  const end = text.length - after;
+  const start = end - mentions.length;
+  if (!mentions || start < 0 || text.slice(start, end) !== mentions) return;
+  return { start, end };
+}
+
 // ── Frontend -> Sidecar ──────────────────────────────────────────────
 export type ClientCommand =
   | CanvasCommand
@@ -89,8 +108,7 @@ export type ClientCommand =
       typed?: true;
       // Exact versioned Library files attached to this first turn only.
       libraryAttachments?: LibraryAttachmentRef[];
-      // The @file paragraph in the composed prompt, before paths were joined.
-      attachmentPaths?: string[];
+      fileBlock?: PromptFileBlock;
       sessionPurpose: SessionPurpose;
       // Omitted means the default provider.
       provider?: ProviderKind;
@@ -126,8 +144,7 @@ export type ClientCommand =
       canvasContext?: CanvasTurnContext;
       // Exact versioned Library files attached to this turn only.
       libraryAttachments?: LibraryAttachmentRef[];
-      // The @file paragraph in the composed prompt, before paths were joined.
-      attachmentPaths?: string[];
+      fileBlock?: PromptFileBlock;
       // The user took the simulator's picture out of this prompt. Otherwise one
       // goes along while the chat's simulator is showing.
       withoutSimulator?: true;
@@ -361,8 +378,7 @@ export type ClientCommand =
       // What the prompt pinned, as `session.send` carries it.
       canvasContext?: CanvasTurnContext;
       libraryAttachments?: LibraryAttachmentRef[];
-      // The @file paragraph in the composed prompt, before paths were joined.
-      attachmentPaths?: string[];
+      fileBlock?: PromptFileBlock;
       withoutSimulator?: true;
     }
   | { type: 'chats.organize'; appSessionId: string; change: ChatOrganizationChange }

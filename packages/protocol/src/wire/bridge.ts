@@ -676,6 +676,9 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     withdrawn: z.boolean(),
     text: z.string().optional(),
     mentions: z.array(z.object({ name: z.string(), kind: z.string() })).optional(),
+    fileBlock: z
+      .object({ paths: z.array(z.string()), after: z.number().int().nonnegative() })
+      .optional(),
   }),
   'session.model_update_applied': appAndRequestId,
   'session.autonomy_update_applied': appAndRequestId,

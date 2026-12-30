@@ -74,10 +74,11 @@ test('lost withdrawal requests can be reasked and only the current receipt resto
       withdrawn: true,
     };
     fake.emit({ ...receipt, requestId: first.requestId, text: 'stale' });
-    const text = 'Full prompt\n'.repeat(300);
+    const text = 'Full prompt\n'.repeat(300) + '\n@a @2x.png';
     const mentions = [{ kind: 'skill' as const, name: 'review', path: '/skills/review' }];
-    fake.emit({ ...receipt, requestId: current.requestId, text, mentions });
-    assert.deepEqual(await retry, { withdrawn: true, text, mentions });
+    const fileBlock = { paths: ['a @2x.png'], after: 0 };
+    fake.emit({ ...receipt, requestId: current.requestId, text, mentions, fileBlock });
+    assert.deepEqual(await retry, { withdrawn: true, text, mentions, fileBlock });
   } finally {
     fake.restore();
     resetRuntimeHealthForTests();

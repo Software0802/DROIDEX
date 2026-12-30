@@ -437,7 +437,7 @@ test('ordinary and Project lead prompts send the same complete paths and report 
         false,
         undefined,
         undefined,
-        paths,
+        [{ paths, after: 0 }],
       ))
         if (event.transcript?.kind === 'status') notices.push(event.transcript.text);
       assert.equal(notices.length, 1);
@@ -459,16 +459,20 @@ test('only accepted steers report their attachments, once, on start or result', 
   const file = join(session['input'].cwd, 'shot#1.csv');
   writeFileSync(file, 'a,b');
   const id = randomUUID();
-  const held = session.steer(`@${file}`, undefined, id, undefined, [file]);
+  const held = session.steer(`@${file}`, undefined, id, undefined, [{ paths: [file], after: 0 }]);
   const withdrawing = session.withdrawSteer(id);
   await session.setModel({ modelId: 'wait-for-cancellation' });
   await session.setModel({ modelId: 'release-cancellation' });
   assert.equal(await withdrawing, true);
   assert.equal(await held, 'withdrawn');
-  const started = session.steer('@start.png', undefined, randomUUID(), undefined, ['start.png']);
+  const started = session.steer('@start.png', undefined, randomUUID(), undefined, [
+    { paths: ['start.png'], after: 0 },
+  ]);
   assert.match((await turn.next()).value?.transcript?.text ?? '', /"start\.png"/);
   assert.equal(await started, true);
-  const answered = session.steer('@result.png', undefined, randomUUID(), undefined, ['result.png']);
+  const answered = session.steer('@result.png', undefined, randomUUID(), undefined, [
+    { paths: ['result.png'], after: 0 },
+  ]);
   const notices = [];
   for await (const event of turn)
     if (event.transcript?.kind === 'status') notices.push(event.transcript.text);

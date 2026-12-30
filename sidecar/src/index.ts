@@ -601,8 +601,10 @@ function loadAutomationManager(): Promise<AutomationManager> {
             server.broadcast(event);
           },
           launchSession: (command) => manager.startChat(command),
-          deliverMessage: (id, prompt, isCurrent) =>
-            manager.lifecycle.deliverScheduled(id, prompt, isCurrent),
+          deliverMessage: (id, prompt, isCurrent, files) =>
+            manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
+              fileBlocks: files.length ? [{ paths: files, after: 0 }] : undefined,
+            }),
           closeSession: (appSessionId) => manager.handle({ type: 'session.close', appSessionId }),
           resolveSessionContext: (appSessionId) => manager.automationSessionContext(appSessionId),
           validateSelection: async (modelId, reasoningEffort) => {

@@ -205,6 +205,7 @@ export function queuedSend(head: QueuedPrompt): {
       typed: head.typed,
       responseFormat: responseFormatForPrompt(head.text),
       mentions: head.mentions,
+      attachmentPaths: head.files,
       canvasContext: head.canvasContext,
       libraryAttachments: toLibraryAttachmentRefs(head.libraryArtifacts ?? []),
       withoutSimulator: head.withoutSimulator,

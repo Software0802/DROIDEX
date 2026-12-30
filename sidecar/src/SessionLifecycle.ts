@@ -218,6 +218,7 @@ export interface SessionPrompt {
   // Set only on what the user sends from a composer.
   onUserDelivery?: (id: string) => void;
   mentions?: ProviderMention[];
+  attachmentPaths?: readonly string[];
   // See PrimaryTurnRequest.appStarted: set for a turn the app owes the chat.
   appStarted?: { notice?: string };
   // A typed steer is listed as pending until the model
@@ -948,6 +949,7 @@ export class SessionLifecycle {
               command.attachments,
             ),
             onUserDelivery: command.onUserDelivery,
+            attachmentPaths: command.attachmentPaths,
           };
       if (startedBy) {
         // The starter's access is read again when the provider takes the prompt.
@@ -1622,7 +1624,7 @@ export class SessionLifecycle {
     mentions?: ProviderMention[],
     steerId?: string,
     canvasContext?: CanvasTurnContext,
-    sender?: Pick<SessionPrompt, 'onUserDelivery' | 'isCurrent'>,
+    sender?: Pick<SessionPrompt, 'onUserDelivery' | 'isCurrent' | 'attachmentPaths'>,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {
     await this.sendPrompt(requestedAppSessionId, {
@@ -1764,7 +1766,13 @@ export class SessionLifecycle {
     steerId: string,
   ): Promise<SteerOutcome> {
     try {
-      return await session.steer(prompt.text, prompt.mentions, steerId, prompt.attachments);
+      return await session.steer(
+        prompt.text,
+        prompt.mentions,
+        steerId,
+        prompt.attachments,
+        prompt.attachmentPaths,
+      );
     } catch {
       return prompt.delivery ? 'unconfirmed' : false;
     }
@@ -3008,6 +3016,7 @@ export class SessionLifecycle {
       autoFix: prompt.autoFix,
       ...(prompt.mentions ? { mentions: prompt.mentions } : {}),
       ...(prompt.attachments?.length ? { attachments: prompt.attachments } : {}),
+      ...(prompt.attachmentPaths?.length ? { attachmentPaths: prompt.attachmentPaths } : {}),
       ...(delivery ? { delivery } : {}),
       ...(prompt.appStarted ? { appStarted: prompt.appStarted } : {}),
       ...(prompt.onQuestionRow ? { appStarted: {} } : {}),

@@ -447,6 +447,7 @@ export async function submitComposerPrompt({
       sendCommand: () => {
         try {
           sendDesignPrompt(appSessionId, composed, design.references, {
+            attachmentPaths: allFiles,
             responseFormat,
             mentions,
             canvasContext,
@@ -512,6 +513,7 @@ export async function submitComposerPrompt({
   const sendCommand = () => {
     try {
       sendToSession(appSessionId, composed, {
+        attachmentPaths: allFiles,
         ...typed,
         responseFormat,
         mentions,

@@ -2288,7 +2288,7 @@ export class SessionManager {
         mentions,
         'steerId' in cmd ? cmd.steerId : undefined,
         canvasContext,
-        sender,
+        { ...sender, attachmentPaths: cmd.attachmentPaths },
         picture ? [...files, picture] : files,
       );
     });

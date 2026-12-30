@@ -182,7 +182,7 @@ function PromptCard({
       className="flex w-full min-w-0 max-w-chat-card flex-col gap-2"
     >
       <PromptHeading from={from} approval={ask.approval} onOpenWorker={onOpenWorker} />
-      {/* The Needs you row and the bell put focus here; its label says who asks what. */}
+      {/* The Needs you row and the bell put focus here, or on its reply; its label says who asks what. */}
       <Card
         id={waitingCardId(entry.key)}
         tabIndex={-1}

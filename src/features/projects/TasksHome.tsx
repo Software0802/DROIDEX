@@ -9,6 +9,7 @@ import type {
   ProjectWorkerView,
 } from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
+import { useViewportLayout } from '../../hooks/useViewportLayout';
 import { digestTranscriptMemo } from '../../lib/activityDigest';
 import { ActivityStatusGlyph } from '../../components/ActivityStatusGlyph';
 import { Button } from '../../components/ui/Button';
@@ -182,8 +183,8 @@ function Group({
    started or is done says so by its group, so it takes one line. The row shows
    who has the task now, describes the newest of them and opens the newest with
    a chat; each face opens its own worker. Earlier runs open from the lead's
-   chat. A task that waits on the user shows its card in the lead's chat
-   instead. A task no worker has started opens nothing and only shows its card. */
+   chat. A task that waits on the user shows its card in the lead's chat. A
+   task no worker has started opens nothing and only shows its card. */
 function TaskRow({
   task,
   spec,
@@ -336,8 +337,10 @@ function rowWorkers(task: ProjectTaskView) {
 }
 
 /* What a row says and what it opens. A task that waits on the user shows its
-   card in the lead's chat, and says the same as the card while the answer is
-   on its way; any other opens the row's current worker. */
+   card in the lead's chat, and says the same as the card while the answer is on
+   its way. Only a desktop can open the worker beside an approval. A question
+   or decision keeps focus on its reply. Any other task opens the row's
+   current worker. */
 function useRowAction({
   task,
   need,
@@ -354,6 +357,7 @@ function useRowAction({
   onOpenWorker: (workerId: string) => void;
 }) {
   const answers = useAnswers();
+  const { phone } = useViewportLayout();
   const runner = useStoreSelector((state) =>
     task.workers.findLast((worker) => workerIsRunning(worker, state.sessions)),
   );
@@ -372,6 +376,7 @@ function useRowAction({
       status,
       open: () => {
         answers.reveal(need.key);
+        if (!phone && need.waited === 'approval' && need.workerId) onOpenWorker(need.workerId);
       },
       opens: sent ? 'Open' : 'Answer',
     };

@@ -1,3 +1,4 @@
+import { useContext } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { shallowEqual, useStoreDispatch, useStoreSelector, type AppState } from '../hooks/useStore';
 import { respondPermission } from '../lib/commands';
@@ -9,6 +10,9 @@ import {
   type ProviderKind,
 } from '@droidex/protocol';
 import { PROVIDER_LABELS } from '../features/providers/providerIdentity';
+import { CurrentProject } from '../features/projects/currentProject';
+import { WaitingAnswersContext } from '../features/projects/waitingAnswers';
+import { gatedRequests } from '../features/projects/workerPermissions';
 import { levelLabel, MEANING } from '../lib/computerUseLevels';
 import { loadedTool } from '../lib/tools';
 import {
@@ -175,6 +179,16 @@ export default function PermissionInline({ appSessionId }: { appSessionId: strin
       provider: sessions[appSessionId]?.provider,
     };
   }, shallowEqual);
+  // The worker must not offer a second answer while the lead holds or sends this request.
+  const project = useContext(CurrentProject);
+  const answers = useContext(WaitingAnswersContext);
+  if (
+    request &&
+    project &&
+    (gatedRequests(project).has(request.requestId) || answers?.answering(request.requestId).busy)
+  )
+    return null;
+
   // Spec plans use the dedicated approval bar (<PlanApprovalInline />).
   const plan = request?.kind === 'spec';
 

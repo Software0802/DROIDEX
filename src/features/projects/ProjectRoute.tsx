@@ -116,7 +116,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   const archived = project.archivedAt !== undefined;
   const entries = useWaitingEntries(project);
   const waiting = entries.length;
-  const answers = useWaitingAnswers(project, reduceMotion ?? false);
+  const answers = useWaitingAnswers(project, reduceMotion ?? false, setPhonePane);
   const autoFixed = useStoreSelector((state) => autoFixedWorker(project, state.prWatches));
 
   const showPanel = () => {
@@ -137,7 +137,6 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
     const [first] = entries;
     if (first.kind === 'waiting' && !first.item.taskId) {
       answers.reveal(first.key);
-      if (phone) setPhonePane('lead');
       return;
     }
     setViews([]);
@@ -277,9 +276,17 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
             id={PROJECT_PHONE_PANEL_ID}
             role="tabpanel"
             aria-labelledby={projectPhoneTabId(phonePane)}
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
-            {phonePane === 'lead' ? leadChat : tasksPanel}
+            {/* The chat keeps its layout under Tasks, so a card in it can be scrolled to at once. */}
+            <div
+              className={`flex min-h-0 flex-1 flex-col ${phonePane === 'lead' ? '' : 'invisible'}`}
+            >
+              {leadChat}
+            </div>
+            {phonePane === 'tasks' && (
+              <div className="absolute inset-0 flex flex-col">{tasksPanel}</div>
+            )}
           </div>
         </div>
       </WaitingAnswersContext.Provider>

@@ -4,7 +4,7 @@ import type { QueuedPrompt } from '../lib/promptQueue';
 import { sessionSummary } from '../test/sessionSummary';
 import { withLocalStorageMap } from '../test/localStorage';
 import { loadPromptQueue, savePromptQueue } from './promptQueueStorage';
-import { initialState, reducer } from './useStore';
+import { initialState, reducer, type Action } from './useStore';
 
 const prompt = (id: string): QueuedPrompt => ({ id, text: id, skills: [], files: [] });
 
@@ -135,4 +135,49 @@ test('restored attachments stay held through a partial list and a move to the cu
     assert.deepEqual(deleted.heldQueues, {});
     assert.equal(deleted.promptQueue.chat, undefined);
   });
+});
+
+test('only a warm resume or an ordinary finish may keep the queue running', () => {
+  const session = sessionSummary('live', { phase: 'running', streaming: true });
+  const state = {
+    ...initialState,
+    sessions: { live: session },
+    promptQueue: { live: [prompt('wait')], other: [prompt('other')] },
+  };
+  const resumed = { type: 'SESSION_CREATED', clientRef: 'resume:live', session } as const;
+  assert.deepEqual(reducer(state, resumed).heldQueues, {});
+  assert.deepEqual(
+    reducer(state, { type: 'SESSION_UPDATED', session: { ...session, streaming: false } })
+      .heldQueues,
+    {},
+  );
+  const paused = sessionSummary('live');
+  for (const action of [
+    { ...resumed, clientRef: 'new' },
+    { ...resumed, session: { ...session, createdAt: 2 } },
+    { type: 'SESSION_FORKED', clientRef: 'fork', session },
+    { type: 'SESSION_UPDATED', session: paused },
+    { type: 'SESSION_LIST', sessions: [paused, sessionSummary('other')] },
+    { type: 'SESSION_CLOSED', appSessionId: 'live' },
+  ] satisfies Action[]) {
+    const stopped = reducer(state, action);
+    assert.deepEqual(stopped.heldQueues, { live: 'held' });
+    assert.deepEqual(stopped.promptQueue.live, [prompt('wait')]);
+  }
+});
+
+test('archived prompts wait through restore and deleted chats lose their queue', () => {
+  const state = {
+    ...initialState,
+    sessions: { chat: sessionSummary('chat') },
+    promptQueue: { chat: [prompt('wait')] },
+  };
+  const organization = { type: 'chats.organization', imported: true } as const;
+  const archived = reducer(state, { ...organization, chats: { chat: { archivedAt: 2 } } });
+  const restored = reducer(archived, { ...organization, chats: {} });
+  assert.deepEqual(restored.heldQueues, { chat: 'held' });
+  assert.deepEqual(restored.promptQueue, state.promptQueue);
+  const deleted = reducer(restored, { ...organization, chats: { chat: { deletedAt: 3 } } });
+  assert.deepEqual(deleted.heldQueues, {});
+  assert.deepEqual(deleted.promptQueue, {});
 });

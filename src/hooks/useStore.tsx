@@ -178,7 +178,7 @@ import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideS
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
 import { createPromptPreparations } from './promptPreparations';
 import { loadPromptQueue } from './promptQueueStorage';
-import { holdFailedQueues, reduceQueue, type QueueAction } from './storeQueue';
+import { holdInterruptedQueues, reduceQueue, withoutQueues, type QueueAction } from './storeQueue';
 import { reduceUtilityPanels, type UtilityPanelsAction } from './storeUtilityPanels';
 import { persistStoreChanges } from './storePersistence';
 import { loadFoundTasks, type FoundTasks } from '../features/suggestions/taskStorage';
@@ -932,7 +932,7 @@ function withoutCanvasRequests(
 
 export function reducer(state: AppState, action: Action): AppState {
   const reduced = reconcileDraftTiles(reduceAction(state, action), state, action);
-  const next = holdFailedQueues(reduced, state, action);
+  const next = holdInterruptedQueues(reduced, state, action);
   if (
     next.utilityPanels === state.utilityPanels &&
     next.activeAppSessionId === state.activeAppSessionId
@@ -1162,7 +1162,7 @@ function retireChat(state: AppState, appSessionId: string, deleted: boolean): Ap
     utilityPanels === state.utilityPanels ? state : { ...state, utilityPanels },
     appSessionId,
   );
-  if (!deleted) return closed;
+  if (!deleted) return reduceQueue(closed, { type: 'HOLD_QUEUE', appSessionId });
   localSessionsAwaitingCatalog.delete(appSessionId);
   markComposerDraftRemoved(`chat:${appSessionId}`);
   markComposerDraftRemoved(`side:${appSessionId}`);
@@ -1170,7 +1170,7 @@ function retireChat(state: AppState, appSessionId: string, deleted: boolean): Ap
     closed.composerDrafts,
     (id) => id === appSessionId,
   );
-  return composerDrafts === closed.composerDrafts ? closed : { ...closed, composerDrafts };
+  return { ...closed, composerDrafts, ...withoutQueues(closed, (id) => id === appSessionId) };
 }
 
 function reduceChatOrganization(state: AppState, action: ActionOf<'chats.organization'>): AppState {

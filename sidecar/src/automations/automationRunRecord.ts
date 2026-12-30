@@ -79,6 +79,7 @@ export function sessionCommandForRun(run: AutomationRun): SessionCreateCommand {
     ...(run.resolvedCwd ? { cwd: run.resolvedCwd } : {}),
     title: run.automation.title,
     goal: automationExecutionPrompt(run.automation.prompt, run.automation.files),
+    ...(run.automation.files.length && { fileBlock: { paths: run.automation.files, after: 0 } }),
     sessionPurpose: 'chat',
     interactionMode: 'auto',
     modelId: run.automation.modelId,

@@ -2,6 +2,7 @@
 // path, and the renderer loads it through the app's local image scheme. Codex
 // either saved the file itself (`savedPath`) or handed back the bytes encoded in
 // `result`, so this settles on one copy inside the profile either way.
+import { promptFileRange, type PromptFileBlock } from '@droidex/protocol';
 import { accessSync, constants, copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 
@@ -25,15 +26,22 @@ export type TurnMedia = ReturnType<typeof turnMedia>;
 // A Project lead cannot open files through its tools. Only the composer
 // knows which paths were attached and which were typed as part of the prompt.
 export function turnMedia(
-  attachments: readonly TurnAttachment[] | undefined,
+  prompt: string,
   cwd: string,
-  leadPaths?: readonly string[],
+  attachments?: readonly TurnAttachment[],
+  fileBlocks?: readonly PromptFileBlock[],
 ) {
   const { inputs, notices } = buildCodexImageInputs(attachments);
-  if (!leadPaths?.length) return { attachments, inputs, notices };
-  for (const path of leadPaths) {
-    if (IMAGE_EXTENSIONS.has(extname(path).toLowerCase()))
-      inputs.push({ type: 'localImage', path: resolve(cwd, path) });
+  if (!fileBlocks?.length) return { attachments, inputs, notices };
+  let cursor = 0;
+  for (const block of fileBlocks) {
+    const range = promptFileRange(prompt, block);
+    if (!range || range.start < cursor) continue;
+    cursor = range.end;
+    for (const path of block.paths) {
+      if (IMAGE_EXTENSIONS.has(extname(path).toLowerCase()))
+        inputs.push({ type: 'localImage', path: resolve(cwd, path) });
+    }
   }
   const seen = new Set<string>();
   const images = inputs.filter((image) => {

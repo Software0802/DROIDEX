@@ -57,6 +57,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     },
   });
   if (message.type === 'user') {
+    writeFileSync('prompt.json', JSON.stringify(message.message.content));
     childText('before ');
     send({
       type: 'system', subtype: 'task_started', uuid: 'start', session_id: 'parent',
@@ -97,6 +98,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 const steerCli = String.raw`#!/usr/bin/env node
 import { createInterface } from 'node:readline';
 const cancellations = [];
+const prompts = [];
 let waitingForCancellation;
 let cancellationMode;
 const reply = (message, response = {}) => process.stdout.write(JSON.stringify({
@@ -111,6 +113,7 @@ const fail = (message, error) => process.stdout.write(JSON.stringify({
 }) + '\n');
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
+  if (message.type === 'user') prompts.push(message.uuid);
   if (message.type === 'user' && message.message.content === 'first') {
     process.stdout.write(JSON.stringify({
       type: 'assistant', uuid: 'answer', session_id: message.session_id,
@@ -118,6 +121,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       message: { id: 'answer', role: 'assistant', content: [{ type: 'text', text: 'Ready' }] },
     }) + '\n');
     return;
+  }
+  if (message.type === 'user' && message.message.content === '@start.png') {
+    process.stdout.write(JSON.stringify({
+      type: 'command_lifecycle', state: 'started', command_uuid: message.uuid,
+    }) + '\n');
+  }
+  if (message.type === 'user' && message.message.content === '@result.png') {
+    const accepted = prompts.filter((id) => !cancellations.some((c) => c.request.message_uuid === id));
+    process.stdout.write(JSON.stringify({
+      type: 'result', subtype: 'success', uuid: 'result', session_id: 'parent',
+      is_error: false, result: 'done', permission_denials: [], modelUsage: {},
+      usage: { input_tokens: 1, output_tokens: 1 }, user_message_uuids: accepted,
+    }) + '\n');
   }
   if (message.type !== 'control_request') return;
   const request = message.request;
@@ -403,6 +419,67 @@ function createSteerSession(t: TestContext, name: string): ClaudeSession {
   });
   return session;
 }
+
+test('ordinary and Project lead prompts send the same complete paths and report a missing file', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'claude-files-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const executable = join(directory, 'fake-cli.mjs');
+  writeFileSync(executable, fakeCli, { mode: 0o755 });
+  const paths = ['icon @2x.png', 'plain.png', 'gone/deleted.png'];
+  for (const name of paths.slice(0, 2)) writeFileSync(join(directory, name), 'image');
+  for (const projectRole of [undefined, 'lead'] as const) {
+    const session = claudeSession({ executable, cwd: directory, projectRole });
+    try {
+      const notices = [];
+      for await (const event of session.stream(
+        `Look\n\n@${paths.join(' @')}`,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        [{ paths, after: 0 }],
+      ))
+        if (event.transcript?.kind === 'status') notices.push(event.transcript.text);
+      assert.equal(notices.length, 1);
+      assert.match(notices[0] ?? '', /"deleted\.png"/);
+      assert.equal(
+        JSON.parse(readFileSync(join(directory, 'prompt.json'), 'utf8')),
+        'Look\n\n@"icon @2x.png" @plain.png @gone/deleted.png',
+      );
+    } finally {
+      await session.close();
+    }
+  }
+});
+
+test('only accepted steers report their attachments, once, on start or result', async (t) => {
+  const session = createSteerSession(t, 'steer-files');
+  const turn = session.stream('first');
+  assert.equal((await turn.next()).value?.transcript?.text, 'Ready');
+  const file = join(session['input'].cwd, 'shot#1.csv');
+  writeFileSync(file, 'a,b');
+  const id = randomUUID();
+  const held = session.steer(`@${file}`, undefined, id, undefined, [{ paths: [file], after: 0 }]);
+  const withdrawing = session.withdrawSteer(id);
+  await session.setModel({ modelId: 'wait-for-cancellation' });
+  await session.setModel({ modelId: 'release-cancellation' });
+  assert.equal(await withdrawing, true);
+  assert.equal(await held, 'withdrawn');
+  const started = session.steer('@start.png', undefined, randomUUID(), undefined, [
+    { paths: ['start.png'], after: 0 },
+  ]);
+  assert.match((await turn.next()).value?.transcript?.text ?? '', /"start\.png"/);
+  assert.equal(await started, true);
+  const answered = session.steer('@result.png', undefined, randomUUID(), undefined, [
+    { paths: ['result.png'], after: 0 },
+  ]);
+  const notices = [];
+  for await (const event of turn)
+    if (event.transcript?.kind === 'status') notices.push(event.transcript.text);
+  assert.equal(await answered, true);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0] ?? '', /"result\.png"/);
+});
 
 test('Claude forwards a delegated reply and result before deciding a typed prompt', async (t) => {
   const session = createSteerSession(t, 'delegated');

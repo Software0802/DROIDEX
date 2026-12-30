@@ -769,11 +769,12 @@ function requestKey(
 function queueUserMessage(
   draft: BotRecord,
   key: EffectKey,
-  { messageId, text, at }: BotRecord['home']['queued'][number],
+  message: BotRecord['home']['queued'][number],
 ): void {
+  const { messageId, ...content } = message;
   draft.intents.push({ ...key, state: 'delivered', result: messageId });
-  draft.home.queued.push({ messageId, text, at });
-  addHomeMessage(draft, { kind: 'user', id: messageId, at, text, delivery: 'queued' });
+  draft.home.queued.push(message);
+  addHomeMessage(draft, { kind: 'user', id: messageId, ...content, delivery: 'queued' });
   releaseHome(draft, 'all');
 }
 
@@ -1414,6 +1415,7 @@ export class BotService {
     revision: number,
     text: string,
     requestId: string = randomUUID(),
+    files?: string[],
   ): Promise<number> {
     const key = requestKey(requestId, 'steer', id, text);
     const { seq } = await this.mutate((draft) => {
@@ -1421,7 +1423,12 @@ export class BotService {
       const { title } = findControllable(draft, id, revision);
       const at = Date.now();
       const said = `About "${title}" (${id}): ${text}`;
-      queueUserMessage(draft, key, { messageId: requestId, text: said, at });
+      queueUserMessage(draft, key, {
+        messageId: requestId,
+        text: said,
+        at,
+        ...(files && { files }),
+      });
       showEvent(draft, { commitmentId: id, at, kind: 'message', text }, 'You sent a message.');
     });
     return seq;
@@ -2031,12 +2038,13 @@ export class BotService {
     text: string,
     messageId: string = randomUUID(),
     task?: Omit<BotHandedTask, 'messageId' | 'brief'> & { brief: string | undefined },
+    files?: string[],
   ): Promise<{ messageId: string; isNew: boolean }> {
     const key = requestKey(messageId, 'send', text);
     const { value } = await this.mutate((draft) => {
       const sent = findIntent(draft, key)?.result;
       if (typeof sent === 'string') return { messageId: sent, isNew: false };
-      queueUserMessage(draft, key, { messageId, text, at: Date.now() });
+      queueUserMessage(draft, key, { messageId, text, at: Date.now(), ...(files && { files }) });
       if (task) {
         const { brief } = task;
         if (brief === undefined)

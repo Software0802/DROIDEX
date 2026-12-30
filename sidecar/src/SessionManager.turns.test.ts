@@ -778,7 +778,9 @@ test('a message taken back while its simulator picture is taken is never sent', 
   await h.provider.waitForPrompts('provider-1', 2);
 
   const message = { appSessionId: 'provider-1', steerId: 'steer' };
-  const sending = h.handle({ type: 'session.send', ...message, text: 'taken back' });
+  const fileBlock = { paths: ['a @2x.png', 'a b.png'], after: 0 };
+  const text = 'taken back\n\n@a @2x.png @a b.png';
+  const sending = h.handle({ type: 'session.send', ...message, text, fileBlock });
   const takingBack = h.handle({ type: 'session.withdrawSteer', ...message, requestId: 'back' });
   picture.resolve();
   await Promise.all([sending, takingBack]);
@@ -788,6 +790,7 @@ test('a message taken back while its simulator picture is taken is never sent', 
 
   const answer = h.events.find((event) => event.type === 'session.steerWithdrawn');
   assert.equal(answer?.withdrawn, true);
-  assert.equal(answer.text, 'taken back');
+  assert.equal(answer.text, text);
+  assert.deepEqual(answer.fileBlock, fileBlock);
   assert.deepEqual(session.prompts, ['initial', 'running']);
 });

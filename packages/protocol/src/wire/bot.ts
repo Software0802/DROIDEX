@@ -57,6 +57,14 @@ export const decisionIdSchema = z.string().regex(BOT_DECISION_ID);
 const chat = appSessionIdSchema;
 const revision = nonNegInt;
 const at = nonNegInt;
+const messageFiles = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .regex(/^[^\0]+$/),
+  )
+  .optional();
 const absolutePath = z
   .string()
   .max(4_096)
@@ -123,7 +131,7 @@ const botHomeSchema = z.object({
   /** The user's messages the turn under way is for, until Bot's first words in it. */
   answering: z.array(wireId).optional(),
   /** The user's messages no turn has been given yet, which they can still take back. */
-  queued: z.array(z.object({ messageId: wireId, text: z.string(), at })),
+  queued: z.array(z.object({ messageId: wireId, text: z.string(), at, files: messageFiles })),
   /** Why Home takes nothing now, or only the user's messages, and when it tries again. */
   waiting: z
     .object({ what: z.enum(['all', 'updates']), reason: nonEmptyStr, until: at })
@@ -491,6 +499,7 @@ export const botHomeMessageSchema = z.discriminatedUnion('kind', [
     id: wireId,
     at,
     text: z.string(),
+    files: messageFiles,
     delivery: z.enum(BOT_RECEIPT_STATES),
     /** When Bot took it in. */
     readAt: at.optional(),
@@ -588,6 +597,7 @@ export const botCommandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('bot.home.send'),
+      files: messageFiles,
       ...request,
       text: text(BOT_MESSAGE_LIMIT),
       /** The suggested task this message hands to Bot, which reads its brief too. */
@@ -687,6 +697,7 @@ export const botCommandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('bot.commitment.steer'),
+      files: messageFiles,
       ...commitment,
       text: text(BOT_MESSAGE_LIMIT),
     })

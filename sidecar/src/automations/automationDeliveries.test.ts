@@ -376,8 +376,9 @@ test(
     await h.manager.shutdown();
 
     const restarted = h.restart({
-      deliverMessage: async (id, prompt) => {
+      deliverMessage: async (id, prompt, _isCurrent, files) => {
         assert.equal(id, 'files');
+        assert.deepEqual(files, saved);
         assert.equal(
           prompt,
           `${automation.prompt}\n\n${saved.map((path) => `@${path}`).join(' ')}`,

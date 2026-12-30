@@ -12,6 +12,7 @@ import {
   type BotToolRole,
   type BotToolSet,
   type DesignSystemRef,
+  type PromptFileBlock,
   type SessionPurpose,
   type SessionSummary,
   type ProviderMention,
@@ -472,7 +473,7 @@ export class CodexSession implements ProviderSession {
     autoFix = false,
     canSend?: CanSend,
     attachments?: readonly TurnAttachment[],
-    attachmentPaths?: readonly string[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): AsyncGenerator<NormalizedEvent, void, undefined> {
     if (this.startingTurn || this.turn)
       throw new Error('This Codex session is already running a turn.');
@@ -507,7 +508,7 @@ export class CodexSession implements ProviderSession {
       this.turnStarted = new Promise<void>((resolve) => {
         this.resolveTurnStarted = resolve;
       });
-      const media = this.media(attachments, attachmentPaths);
+      const media = this.media(prompt, attachments, fileBlocks);
       for (const notice of media.notices) turn.push([this.mapper.statusEvent(notice)]);
       const startedTurnId = await this.startTurn(
         threadId,
@@ -542,8 +543,12 @@ export class CodexSession implements ProviderSession {
     }
   }
 
-  private media(attachments?: readonly TurnAttachment[], attachmentPaths?: readonly string[]) {
-    return turnMedia(attachments, this.cwd, this.role === 'lead' ? attachmentPaths : undefined);
+  private media(
+    prompt: string,
+    attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
+  ) {
+    return turnMedia(prompt, this.cwd, attachments, this.role === 'lead' ? fileBlocks : undefined);
   }
 
   // Codex resolves no slash text itself; the two commands with a real
@@ -748,7 +753,7 @@ export class CodexSession implements ProviderSession {
     mentions: ProviderMention[] | undefined,
     steerId: string,
     attachments?: readonly TurnAttachment[],
-    attachmentPaths?: readonly string[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): Promise<SteerOutcome> {
     // Harness commands steer nowhere: Codex would echo their text without
     // running them. Refusing queues them behind the turn, where stream()
@@ -780,7 +785,7 @@ export class CodexSession implements ProviderSession {
         return;
       }
       try {
-        const media = this.media(attachments, attachmentPaths);
+        const media = this.media(text, attachments, fileBlocks);
         pending.notices = media.notices;
         // Delivery can beat the reply. Report it at once, but wait for both
         // before sending the next steer, even if the turn ends meanwhile.

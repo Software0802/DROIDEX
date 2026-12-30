@@ -17,6 +17,7 @@ import type {
   TranscriptEvent,
   UsageMeter,
   VoiceNarration,
+  PromptFileBlock,
   ProviderMention,
   SkillInfo,
   DroidProfile,
@@ -285,6 +286,7 @@ export interface ProviderSession {
     canSend?: CanSend,
     // Exact versioned Library files scoped to this single turn only.
     attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): AsyncGenerator<NormalizedEvent, void, undefined>;
   // Events delivered between turns, never duplicated by stream().
   onBackgroundEvent?(listener: (event: NormalizedEvent) => void): () => void;
@@ -308,6 +310,7 @@ export interface ProviderSession {
     mentions: ProviderMention[] | undefined,
     steerId: string,
     attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): Promise<SteerOutcome>;
   // True only after the harness confirms the model can no longer take it in.
   withdrawSteer?(steerId: string): Promise<boolean>;

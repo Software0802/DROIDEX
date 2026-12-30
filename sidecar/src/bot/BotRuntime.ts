@@ -19,6 +19,7 @@ import {
   type BotToolRole,
   type DroidProfile,
   type ModelInfo,
+  type PromptFileBlock,
   type ProviderKind,
   type ProviderStatus,
   type ServerEvent,
@@ -223,6 +224,7 @@ export interface BotHomeHost {
     isCurrent: () => boolean,
     deliveryId: string,
     prepare?: ScheduledTurnOptions['prepare'],
+    fileBlocks?: PromptFileBlock[],
   ) => Promise<AutomationDeliveryReceipt>;
   /**
    * Gives a prompt to the turn it is running. `taken` once the model has it;
@@ -232,6 +234,7 @@ export interface BotHomeHost {
     appSessionId: string,
     prompt: string,
     isCurrent: () => boolean,
+    fileBlocks?: PromptFileBlock[],
   ) => Promise<'taken' | 'declined' | 'unknown'>;
   /** Settles a delivery from what the chat's own harness, `provider`, keeps of it. */
   reconcile: (
@@ -350,23 +353,34 @@ export function sessionManagerHomeHost(
       process.send?.({ type: 'bot.keepAwake', isOn });
     },
     suggestions: manager.suggestions,
-    deliver: (id, prompt, isCurrent, deliveryId, prepare) =>
-      manager.lifecycle.deliverScheduled(id, prompt, isCurrent, { deliveryId, prepare }),
-    steer: (id, prompt, isCurrent) =>
+    deliver: (id, prompt, isCurrent, deliveryId, prepare, fileBlocks) =>
+      manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
+        deliveryId,
+        prepare,
+        fileBlocks,
+      }),
+    steer: (id, prompt, isCurrent, fileBlocks) =>
       new Promise((resolve, reject) => {
         let outcome: 'declined' | 'unknown' = 'declined';
         manager.lifecycle
-          .steerRunningTurn(id, prompt, isCurrent, false, {
-            accepted: () => {
-              outcome = 'unknown';
+          .steerRunningTurn(
+            id,
+            prompt,
+            isCurrent,
+            false,
+            {
+              accepted: () => {
+                outcome = 'unknown';
+              },
+              declined: () => {
+                outcome = 'declined';
+              },
+              acknowledged: () => {
+                resolve('taken');
+              },
             },
-            declined: () => {
-              outcome = 'declined';
-            },
-            acknowledged: () => {
-              resolve('taken');
-            },
-          })
+            fileBlocks,
+          )
           .then(() => {
             resolve(outcome);
           }, reject);
@@ -534,13 +548,14 @@ function nextHomeInput(bot: BotRecord, now: number) {
     const items = heldUp
       ? newsForHome(bot)
       : bot.inbox.filter((item) => item.to === undefined && isControlNotice(item));
-    const words = userTurn(
-      bot.home.queued.map(({ messageId, text }) => {
+    const { text: words, fileBlocks } = userTurn(
+      bot.home.queued.map(({ messageId, text, files }) => {
         const brief = briefOf(bot, messageId);
-        return { text: brief === undefined ? text : `${fromDroidex(brief)}\n\n${text}` };
+        return { files, text: brief === undefined ? text : `${fromDroidex(brief)}\n\n${text}` };
       }),
     );
     return {
+      fileBlocks,
       messageIds: bot.home.queued.map(({ messageId }) => messageId),
       itemIds: items.map(({ id }) => id),
       text: items.length > 0 ? `${inboxDigest(items, bot.commitments)}\n\n${words}` : words,
@@ -553,6 +568,11 @@ function nextHomeInput(bot: BotRecord, now: number) {
     itemIds: news.map(({ id }) => id),
     text: inboxDigest(news, bot.commitments),
   };
+}
+
+interface HomePrompt {
+  text: string;
+  fileBlocks?: PromptFileBlock[];
 }
 
 interface HomeTurn {
@@ -697,11 +717,21 @@ export class BotRuntime {
    * background item, even over the quota line. The user typed it, so what it says
    * about using an app from now on counts, once.
    */
-  async send(text: string, requestId?: string, task?: SuggestedTaskRef): Promise<string> {
+  async send(
+    text: string,
+    requestId?: string,
+    task?: SuggestedTaskRef,
+    files?: string[],
+  ): Promise<string> {
     const tasks = this.host.suggestions?.botTasks;
     const found = task && tasks?.find(task.workspace, task.key);
     const handed = task && { ...task, brief: found && handedOver(task.workspace, found) };
-    const { messageId, isNew } = await this.service.queueHomeMessage(text, requestId, handed);
+    const { messageId, isNew } = await this.service.queueHomeMessage(
+      text,
+      requestId,
+      handed,
+      files,
+    );
     if (isNew) {
       this.interactions?.followUser(text, (change) => this.service.recordNewSetting(change));
       if (task) tasks?.hide(task.workspace, task.key);
@@ -898,8 +928,9 @@ export class BotRuntime {
     revision: number,
     text: string,
     requestId?: string,
+    files?: string[],
   ): Promise<number> {
-    const seq = await this.service.steerCommitment(commitmentId, revision, text, requestId);
+    const seq = await this.service.steerCommitment(commitmentId, revision, text, requestId, files);
     this.wake();
     await this.decisions?.freeHome();
     return seq;
@@ -1489,7 +1520,10 @@ export class BotRuntime {
       ...(sourceMessageId && { sourceMessageId }),
     };
     const work = openWork(claim, this.host.isWorking);
-    const prompt = this.withContext(claim, segment, work, input.text);
+    const prompt = {
+      text: this.withContext(claim, segment, work, input.text),
+      fileBlocks: input.fileBlocks,
+    };
     const abandoned = new Promise<AutomationDeliveryReceipt>((resolve) => {
       this.abandonHandOver = () => {
         resolve({ status: 'cancelled' });
@@ -1518,7 +1552,7 @@ export class BotRuntime {
     // Not claimed as the turn ends or Home is about to move: the next turn takes it.
     if (!(await this.service.claimHomeDelivery(claim))) return;
     // Not awaited: the turn may work for long before it takes this, and Stop waits for the drain.
-    this.steered = this.steer(turn, claim, input.text)
+    this.steered = this.steer(turn, claim, input)
       .catch((error: unknown) => {
         console.error('Bot could not settle a message for its running turn', error);
       })
@@ -1530,17 +1564,19 @@ export class BotRuntime {
   private async steer(
     turn: HomeTurn,
     { deliveryId, segment, messageIds, itemIds }: BotHomeDelivery,
-    text: string,
+    { text, fileBlocks }: HomePrompt,
   ): Promise<void> {
     const isCurrent = () =>
       !this.stopped &&
       this.turn === turn &&
       // What the user took back meanwhile goes to Home no more.
       this.service.peek(({ inbox }) => itemIds.every((id) => inbox.some((item) => item.id === id)));
-    const outcome = await this.host.steer(segment, text, isCurrent).catch((error: unknown) => {
-      console.error('Bot could not hand its running turn a message', error);
-      return 'unknown' as const;
-    });
+    const outcome = await this.host
+      .steer(segment, text, isCurrent, fileBlocks)
+      .catch((error: unknown) => {
+        console.error('Bot could not hand its running turn a message', error);
+        return 'unknown' as const;
+      });
     if (outcome === 'declined') {
       turn.declinedSteer = true;
       await this.service.settleHomeDelivery(deliveryId, 'held');
@@ -1562,7 +1598,7 @@ export class BotRuntime {
   private async handOver(
     bot: BotRecord,
     segment: string,
-    prompt: string,
+    prompt: HomePrompt,
     deliveryId: string,
     isCurrent: () => boolean,
   ): Promise<AutomationDeliveryReceipt> {
@@ -1570,7 +1606,14 @@ export class BotRuntime {
       if (!this.host.isLive(segment) && !(await this.isLoginReady(bot.home.settings)))
         return { status: 'unavailable', error: 'Its account is not signed in.' };
       return this.host.exists(segment)
-        ? await this.host.deliver(segment, prompt, isCurrent, deliveryId)
+        ? await this.host.deliver(
+            segment,
+            prompt.text,
+            isCurrent,
+            deliveryId,
+            undefined,
+            prompt.fileBlocks,
+          )
         : await this.createSegment(bot, segment, prompt, deliveryId, isCurrent);
     } catch (error) {
       console.error('Bot could not hand Home its turn', error);
@@ -1645,7 +1688,7 @@ export class BotRuntime {
   private async createSegment(
     bot: BotRecord,
     segment: string,
-    prompt: string,
+    prompt: HomePrompt,
     deliveryId: string,
     isCurrent: () => boolean,
   ): Promise<AutomationDeliveryReceipt> {
@@ -1657,7 +1700,8 @@ export class BotRuntime {
       const started = await this.host.create(homeCommand(settings, bot), segment, {
         botTools: botToolSet('home'),
         firstTurn: {
-          prompt: () => prompt,
+          prompt: () => prompt.text,
+          fileBlocks: prompt.fileBlocks,
           isCurrent,
           deliveryId,
           dispatched: (receipt) => {

@@ -50,8 +50,14 @@ test('only a Project lead gets the exact attached images on start and steer', as
   writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   writeFileSync(join(cwd, '2x.png'), 'unrelated');
   writeFileSync(join(cwd, 'data.csv'), 'a,b');
-  const files = [path, 'icon @2x.png', 'data.csv', 'gone.png'];
-  const text = `Look\n\n@${files.join(' @')}`;
+  const paths = [path, 'data.csv', 'gone.png', 'icon @2x.png'];
+  const suffix = '\n\nMore context';
+  const text = `Look at @2x.png\n\n@${paths.join(' @')}${suffix}`;
+  const fileBlocks = [
+    { paths: ['2x.png'], after: 0 }, // Mismatched range.
+    { paths, after: suffix.length },
+    { paths: ['2x.png'], after: suffix.length }, // Inside the last filename.
+  ];
   const threadId = 'thread-1';
   const turn = { id: 'turn-1', status: 'completed' };
   for (const projectRole of ['lead', undefined] as const) {
@@ -68,11 +74,13 @@ test('only a Project lead gets the exact attached images on start and steer', as
     t.after(() => session.close());
     await session.open(threadId);
     const started = waitFor('turn/start');
-    const events = collect(session.stream(text, undefined, false, undefined, undefined, files));
+    const events = collect(
+      session.stream(text, undefined, false, undefined, undefined, fileBlocks),
+    );
     await started;
     notifications.get('turn/started')?.({ threadId, turn: { id: turn.id } });
     const sent = waitFor('turn/steer');
-    const delivered = session.steer(text, undefined, 'follow', undefined, files);
+    const delivered = session.steer(text, undefined, 'follow', undefined, fileBlocks);
     await sent;
     notifications.get('item/started')?.({
       threadId,
@@ -83,12 +91,19 @@ test('only a Project lead gets the exact attached images on start and steer', as
     notifications.get('turn/completed')?.({ threadId, turn });
     const notices = (await events).filter((e) => e.transcript?.text?.includes('gone.png'));
     assert.equal(notices.length, projectRole === 'lead' ? 2 : 0);
-    for (const op of ['turn/start', 'turn/steer']) {
-      assert.deepEqual(calls.find(([method]) => method === op)?.[1].input, [
-        { type: 'text', text },
-        ...(projectRole === 'lead' ? [{ type: 'localImage', path }] : []),
-      ]);
-    }
+    const input = [
+      { type: 'text', text },
+      ...(projectRole === 'lead' ? [{ type: 'localImage', path }] : []),
+    ];
+    assert.deepEqual(
+      calls
+        .filter(([method]) => method === 'turn/start' || method === 'turn/steer')
+        .map(([method, params]) => [method, params.input]),
+      [
+        ['turn/start', input],
+        ['turn/steer', input],
+      ],
+    );
 
     const review = waitFor('review/start');
     const instructions = 'Check this\n\n@alice see @2x.png';

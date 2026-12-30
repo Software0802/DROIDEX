@@ -222,6 +222,22 @@ for (const provider of ['claude', 'codex'] as const) {
 
   const whole = (name: string) => [name, undefined, `ran ${name}`, `did ${name}`];
 
+  if (provider === 'claude') {
+    test('a late Claude attachment is matched once without unquoting imported prose', async (t) => {
+      const { file, native, outside, sync } = chat(t);
+      const sent = 'Look\n\n@images/icon @2x.png @plain.png';
+      await file.appendPrompt(sent);
+      await file.flush();
+      t.mock.timers.tick(1000);
+      const saved = 'Look\n\n@"images/icon @2x.png" @plain.png';
+      appendFileSync(native, JSON.stringify(turn(saved, new Date().toISOString())[0]) + '\n');
+      const prose = '@user says @"hello"';
+      outside(prose);
+      assert.equal(await sync(), true);
+      assert.deepEqual(await savedTexts(file), [sent, ...whole(prose)]);
+    });
+  }
+
   test(`${provider} turns taken outside DROIDEX are added once, in order`, async (t) => {
     const { file, inside, outside, stopped, crashed, sync } = chat(t);
     await inside('one');

@@ -1,4 +1,14 @@
+import { promptFileRange, type PromptFileBlock } from '@droidex/protocol';
 import { composePrompt } from './composePrompt';
+
+/** Restore chips only from the block this message actually carried. */
+export function separatePromptFiles(text: string, block?: PromptFileBlock) {
+  const range = block && promptFileRange(text, block);
+  if (!block || !range) return { text, files: [] };
+  const before = text.slice(0, range.start).replace(/\n\n$/, '');
+  const tail = text.slice(range.end);
+  return { text: before + (before ? tail : tail.replace(/^\n\n/, '')), files: block.paths };
+}
 
 /**
  * Whether a recovered mention names a file rather than a person or a word. An

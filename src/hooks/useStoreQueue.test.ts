@@ -120,7 +120,7 @@ test('a refusal waits for reset without releasing a manual hold or excusing a la
   assert.deepEqual(reducer(retry, error).heldQueues, { chat: 'held' });
 });
 
-test('closing an idle runtime for a settings restart or quota wait keeps the queue ready', () => {
+test('closing an idle runtime alone does not hold the queue', () => {
   for (const session of [
     sessionSummary('chat', { phase: 'running', streaming: false }),
     sessionSummary('chat', { phase: 'failed', usageLimit: { resetsAt: 100 } }),
@@ -133,6 +133,25 @@ test('closing an idle runtime for a settings restart or quota wait keeps the que
     const closed = reducer(state, { type: 'SESSION_CLOSED', appSessionId: 'chat' });
     assert.deepEqual(closed.heldQueues, {});
     assert.deepEqual(closed.promptQueue, state.promptQueue);
+  }
+});
+
+test('a paused quota wait holds the queue with or without the original limit', () => {
+  const usageLimit = { resetsAt: 100 };
+  const waiting = {
+    ...initialState,
+    sessions: { chat: sessionSummary('chat', { phase: 'failed', usageLimit }) },
+    promptQueue: { chat: [prompt('wait')] },
+  };
+  const closed = reducer(waiting, { type: 'SESSION_CLOSED', appSessionId: 'chat' });
+  const listed = reducer(closed, { type: 'SESSION_LIST', sessions: [sessionSummary('chat')] });
+  const stopped = reducer(waiting, {
+    type: 'SESSION_UPDATED',
+    session: sessionSummary('chat', { usageLimit }),
+  });
+  for (const paused of [listed, stopped]) {
+    assert.deepEqual(paused.heldQueues, { chat: 'held' });
+    assert.deepEqual(paused.promptQueue, waiting.promptQueue);
   }
 });
 

@@ -859,17 +859,16 @@ test('Home stays closed while its account is signed out, and keeps the message u
 
 test('Home keeps separate attachments across a restart and a combined Claude turn', async (t) => {
   const { path, service } = await openService(t);
-  const segment = await withSegment(service);
+  const { host, turns } = fakeHost(new Set([await withSegment(service)]));
   const file = join(path, 'icon @2x.png');
   writeFileSync(file, 'image');
-  const line = '@' + file;
+  const [line, quoted] = [`@${file}`, `@"${file}"`];
   await service.queueHomeMessage(line, 'one', undefined, [file]);
   await service.queueHomeMessage(line, 'old');
   await service.queueHomeMessage(line, 'two', undefined, [file]);
   await service.queueHomeMessage(line, 'prose', undefined, []);
 
   const restarted = await openService(t, path);
-  const { host, turns } = fakeHost(new Set([segment]));
   const deliver = host.deliver;
   const sent: unknown[] = [];
   host.deliver = (id, prompt, current, deliveryId, prepare, blocks) => {
@@ -880,6 +879,5 @@ test('Home keeps separate attachments across a restart and a combined Claude tur
   await until(() => restarted.service.readRecord().home.queued.length === 0);
   turns[0].end();
   await until(() => !restarted.service.snapshot().home.busy);
-  const quoted = '@"' + file + '"';
   assert.deepEqual(sent, [[quoted, line, quoted, line].join('\n\n')]);
 });

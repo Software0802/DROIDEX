@@ -17,6 +17,7 @@ import {
 } from '@droidex/icons';
 import type { ArtifactContentResponse, ArtifactRecord } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
+import { Dialog, DialogActions, DialogTitle } from '../../components/ui/Dialog';
 import { Menu } from '../../components/ui/Menu';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useEscapeLayer } from '../../components/ui/useEscapeLayer';
@@ -88,6 +89,8 @@ export function SheetStudioView({
   };
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const cancelReplaceRef = useRef<HTMLButtonElement>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEscapeLayer(confirmDelete, () => {
     setConfirmDelete(false);
@@ -123,6 +126,12 @@ export function SheetStudioView({
 
   const addCol = () => {
     editGrid(grid.map((row) => [...row, '']));
+  };
+
+  // A sheet keeps no earlier version, so its cells are only replaced once the user agrees.
+  const chooseCsv = () => {
+    if (grid.some((row) => row.some(Boolean))) setConfirmReplace(true);
+    else fileInputRef.current?.click();
   };
 
   const importCsvFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -203,13 +212,8 @@ export function SheetStudioView({
               setMoreOpen(false);
             }}
           >
-            <Menu.Item
-              icon={Upload}
-              onSelect={() => {
-                fileInputRef.current?.click();
-              }}
-            >
-              Import CSV…
+            <Menu.Item icon={Upload} onSelect={chooseCsv}>
+              Replace with CSV…
             </Menu.Item>
             {downloadUrl && (
               <Menu.Item
@@ -273,6 +277,43 @@ export function SheetStudioView({
         showsTheirs={theirGrid !== null}
         onShowTheirs={setShowsTheirs}
       />
+
+      {confirmReplace && (
+        <Dialog
+          role="alertdialog"
+          onClose={() => {
+            setConfirmReplace(false);
+          }}
+          initialFocusRef={cancelReplaceRef}
+          aria-describedby="replace-sheet-description"
+        >
+          <DialogTitle>Replace this sheet?</DialogTitle>
+          <p id="replace-sheet-description" className="mt-3 text-pretty text-body text-secondary">
+            The CSV file you choose replaces every cell in “{namedAs(title)}”. This cannot be
+            undone.
+          </p>
+          <DialogActions>
+            <Button
+              ref={cancelReplaceRef}
+              variant="ghost"
+              onClick={() => {
+                setConfirmReplace(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirmReplace(false);
+                fileInputRef.current?.click();
+              }}
+            >
+              Choose CSV…
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
 
       {confirmDelete && (
         <div className="flex items-center justify-between gap-3 bg-danger-soft px-5 py-2.5 text-label text-danger">
@@ -342,13 +383,11 @@ export function SheetStudioView({
             <Tooltip label="Replace grid with a CSV file" placement="top">
               <button
                 type="button"
-                onClick={() => {
-                  fileInputRef.current?.click();
-                }}
+                onClick={chooseCsv}
                 className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-caption text-secondary transition-colors hover:bg-active/70 hover:text-primary"
               >
                 <Upload className="size-3" aria-hidden="true" />
-                <span>Import CSV</span>
+                <span>Replace with CSV…</span>
               </button>
             </Tooltip>
 

@@ -1,6 +1,10 @@
 import { createCropMutations, createPendingAdditions } from '../../hooks/attachmentStaging';
 import type { AppState } from '../../hooks/useStore';
-import { stagedLibraryArtifacts } from '../library/stagedLibraryArtifacts';
+import {
+  clearSentLibraryArtifacts,
+  stagedLibraryArtifacts,
+  stageLibraryArtifacts,
+} from '../library/stagedLibraryArtifacts';
 import {
   composerDraftIsEmpty,
   type ComposerDraftImage,
@@ -63,6 +67,11 @@ export function reserveComposerDraftSequence(entry: ComposerDraftStagingEntry): 
 }
 
 export function rekeyComposerDraftStaging(from: string, to: string): void {
+  // Submit already cleared the files it sent. What remains belongs to the next message.
+  const remaining = stagedLibraryArtifacts(from);
+  stageLibraryArtifacts(to, remaining);
+  clearSentLibraryArtifacts(from, remaining);
+
   const entry = entries.get(from);
   if (!entry) return;
   entries.delete(from);

@@ -216,6 +216,7 @@ export function QuestionCard({
 
   const next = () => {
     if (!advanceEnabled || busy) return;
+    typingUntil.current = 0;
     if (unanswered < 0) onAnswer(submissionAnswers(question.questions, stepper));
     else dispatchStep({ type: 'show', step: unanswered });
     // The next question starts on its options, where the letter keys pick.

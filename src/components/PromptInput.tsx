@@ -4,6 +4,7 @@ import {
   Suspense,
   lazy,
   startTransition,
+  useDeferredValue,
   useState,
   useRef,
   useEffect,
@@ -164,6 +165,11 @@ const ComposerEditor = lazy(() => import('./composer/ComposerEditor'));
 const ComposerAttachments = lazy(() =>
   import('./composer/ComposerAttachments').then((m) => ({ default: m.ComposerAttachments })),
 );
+function LoadingAttachments() {
+  return (
+    <p className="skeleton-slow-note px-3 pt-2 text-caption text-muted">Loading attachments…</p>
+  );
+}
 const ComposerQuotes = lazy(() => import('./composer/ComposerQuotes'));
 const loadSelectionMenu = () => import('./composer/SelectionMenu');
 const LazySelectionMenu = lazy(loadSelectionMenu);
@@ -1897,6 +1903,11 @@ export default function PromptInput({
   // Quotes stand on their own line above a one-line draft; everything else
   // attached opens the field up.
   const hasTiles = chipCount > pastedTexts.filter((pasted) => pasted.quoted).length;
+  // A deferred render can reveal the first card as soon as its code arrives,
+  // without holding a Suspense fallback on screen for a fast import.
+  const AttachmentPreview = useDeferredValue(hasTiles, false)
+    ? ComposerAttachments
+    : LoadingAttachments;
   // On touch a running turn's Stop stays beside a draft's Send.
   const stopBesideSend = touch && isLive && hasContent && !turnStarting && !voiceHere;
   // Two actions at the send's end leave the phone's chips less of the row.
@@ -2253,7 +2264,8 @@ export default function PromptInput({
           )}
           {!questionCoversField && hasTiles && (
             <LazyBoundary
-              loading={<p className="px-3 pt-2 text-caption text-muted">Loading attachments…</p>}
+              key={draftKey}
+              loading={<LoadingAttachments />}
               error={
                 <p role="alert" className="px-3 pt-2 text-caption text-danger">
                   Can’t show attachments. Reloading may clear queued messages and Library
@@ -2261,7 +2273,7 @@ export default function PromptInput({
                 </p>
               }
             >
-              <ComposerAttachments
+              <AttachmentPreview
                 draftKey={draftKey}
                 pastedTexts={pastedTexts}
                 onChangePastedText={(id, text) => {

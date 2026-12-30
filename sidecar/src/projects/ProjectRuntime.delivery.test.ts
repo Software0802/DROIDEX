@@ -373,7 +373,11 @@ async function watchedWorker(t: Parameters<typeof runningWorker>[0]) {
   const watches = new PrWatchService(
     new PrWatchStore(h.home),
     {
-      cwd: (target) => (runtime.autoFixTarget(target) ? h.manager.projectFolder(target) : null),
+      cwd: (target) => {
+        if (!fixture.projects.hasSession(target) && !h.manager.sessionSummary(target))
+          return undefined;
+        return runtime.autoFixTarget(target) ? h.manager.projectFolder(target) : null;
+      },
       canRunOutsideWatch: () => true,
       isAutoFixTurn: (target) => h.manager.isAutoFixTurn(target),
       emit: () => undefined,
@@ -394,6 +398,39 @@ async function watchedWorker(t: Parameters<typeof runningWorker>[0]) {
   assert.equal(watches.status(appSessionId)[0]?.prState, 'OPEN');
   return { ...fixture, watches, github, view, enable };
 }
+
+test('the PR switch lets a finished worker restart even while its chat is missing from history', async (t) => {
+  const { h, runtime, projects, watches, view, appSessionId } = await watchedWorker(t);
+  const lead = await runtime.serve({ id: 'lead', isCurrent: () => true });
+  assert.ok(lead);
+  const call = toolCaller(lead.server);
+  const restart = { ...start, worker: 'W1' };
+  const next = new FakeFactorySession('replacement', {}, h.calls);
+  projects.onChange(() => watches.reconcile());
+  await call('interrupt_agent', end);
+  h.runtime.createQueue.push(next);
+  await call('start_agent', restart);
+  await next.waitForPrompts(1);
+  await h.waitForIdle();
+  assert.deepEqual(watches.status(appSessionId), []);
+  const target = { appSessionId: next.sessionId, prUrl: view.url };
+  await h.handle({ type: 'pr_watch.set', mode: 'fix', ...target });
+  const worker = await runtime.serve({ id: next.sessionId, isCurrent: () => true });
+  assert.ok(worker);
+  const closing = next.deferNextClose();
+  await toolCaller(worker.server)('report', { status: 'done', message: 'Ready' });
+  await closing.entered;
+  closing.resolve();
+  await h.manager['lifecycle'].waitForPendingClose(next.sessionId);
+  assert.equal(h.manager.projectFolder(next.sessionId), null);
+  await call('start_agent', restart, /Auto-fix is on/);
+  await h.handle({ type: 'pr_watch.set', mode: 'notify', ...target });
+  assert.deepEqual(errorEvents(h.events), []);
+  assert.equal(watches.status(next.sessionId)[0]?.autoFix, undefined);
+  h.runtime.createQueue.push(new FakeFactorySession('restarted', {}, h.calls));
+  assert.match(await call('start_agent', restart), /"state":"working"/);
+  assert.deepEqual(watches.status(next.sessionId), []);
+});
 
 test('a working worker keeps its PR watch but cannot receive Auto-fix while awaiting approval', async (t) => {
   const { h, id, appSessionId, runtime, record, flush, watches } = await watchedWorker(t);

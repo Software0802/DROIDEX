@@ -399,6 +399,47 @@ test('one chat fixes a PR at a time, which only the user moves, and turning it o
   assert.deepEqual(p.watch?.chats, [id, 'other']);
 });
 
+test('turning off a shared PR in its card survives a restart while the chat is unavailable', async (t) => {
+  const p = await fixture(t);
+  await p.set('notify', { appSessionId: 'another' });
+  await p.set('fix');
+  p.chat.folder = undefined;
+  await p.set('notify');
+  assert.equal(p.service.autoFixes(id), false);
+  await p.restart();
+  assert.deepEqual(p.watch?.chats, ['another', id]);
+  assert.equal(p.watch?.autoFix, undefined);
+});
+
+test('older links to the same PR keep their followers without overriding the card after restart', async (t) => {
+  const p = await fixture(t);
+  await p.set('notify');
+  const store = new PrWatchStore(p.dir);
+  const [saved] = store.load();
+  store.save({
+    ...saved,
+    prUrl: 'https://github.com/O/R/pull/1#discussion',
+    chats: ['other', id],
+    autoFix: {
+      appSessionId: id,
+      once: false,
+      maxWakes: 5,
+      wakesUsed: 1,
+      fresh: false,
+      userManaged: true,
+    },
+  });
+  store.close();
+  await p.restart();
+  assert.equal(p.service.autoFixes(id), false);
+  assert.equal(p.service.snapshot().length, 1);
+  assert.deepEqual(p.watch?.chats, [id, 'other']);
+  await p.set('off');
+  await p.set('off', { appSessionId: 'other' });
+  await p.restart();
+  assert.deepEqual(p.service.snapshot(), []);
+});
+
 test('Auto-fix pauses after its tries until the user resumes it', async (t) => {
   const p = await fixture(t);
   await p.set('fix', { maxWakes: 2 });
@@ -438,6 +479,7 @@ test('a one-time report comes when the checks finish, and then only follows', as
   const p = await fixture(t);
   p.github.checks = [check('lint', 'FAILURE'), check('build', null)];
   await p.set('once');
+  assert.equal(p.service.autoFixes(id), false);
   p.github.comments = [said('comment')];
   await p.after(10);
   assert.deepEqual(p.chat.prompts, []);

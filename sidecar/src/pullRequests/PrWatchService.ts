@@ -134,10 +134,10 @@ export class PrWatchService {
     return this.followed(appSessionId).map((watch) => view(watch, this.waking));
   }
 
-  /** Whether Auto-fix is on for any PR in this chat. */
+  /** Like the switch on the PR card, a one-time report leaves Auto-fix off. */
   autoFixes(appSessionId: string): boolean {
-    return this.followed(appSessionId).some(
-      ({ saved }) => saved.autoFix?.appSessionId === appSessionId,
+    return this.status(appSessionId).some(
+      ({ autoFix }) => autoFix?.appSessionId === appSessionId && !autoFix.once,
     );
   }
 
@@ -163,7 +163,9 @@ export class PrWatchService {
         (!named || saved.prUrl === named) && (!prNumber || saved.prNumber === prNumber),
     );
     const isNamed = named !== undefined || prNumber !== undefined;
-    if (mode === 'off' || (mode === 'notify' && !isNamed && followed.length > 0)) {
+    const known = isNamed && followed.length === 1 ? followed[0].saved.prUrl : undefined;
+    // Turning off a known watch needs neither GitHub nor a chat still in history.
+    if (mode === 'off' || (mode === 'notify' && (known || (!isNamed && followed.length > 0)))) {
       for (const watch of followed)
         if (mode === 'off') this.unfollow(watch, appSessionId);
         else this.disarm(watch, appSessionId);
@@ -176,7 +178,6 @@ export class PrWatchService {
       throw new Error(`Auto-fix started this turn, so it cannot be turned on in it. ${BY_USER}`);
     const cwd = this.host.cwd(appSessionId);
     if (!cwd) throw new Error('Open the chat in its repository to watch a pull request.');
-    const known = isNamed && followed.length === 1 ? followed[0].saved.prUrl : undefined;
     const prUrl = named ?? known ?? (await this.find(cwd, prNumber));
     this.assertOpen();
     assertCurrent?.();
@@ -205,9 +206,9 @@ export class PrWatchService {
    */
   observe(prUrl: string, observer: PrObserver): () => void {
     const entry: Observed = { observer };
-    this.observed.set(prUrl, entry);
     const watch = this.watches.get(prUrl);
     if (watch?.saved.autoFix) this.disarm(watch, watch.saved.autoFix.appSessionId);
+    this.observed.set(prUrl, entry);
     void this.check();
     return () => {
       if (this.observed.get(prUrl) === entry) this.observed.delete(prUrl);
@@ -280,8 +281,9 @@ export class PrWatchService {
 
   private disarm(watch: Watch, appSessionId: string): void {
     if (watch.saved.autoFix?.appSessionId !== appSessionId) return;
+    this.store.save({ ...watch.saved, autoFix: undefined });
     watch.saved.autoFix = undefined;
-    this.changed(watch);
+    this.publish(watch);
   }
 
   private poll(): Promise<void> {

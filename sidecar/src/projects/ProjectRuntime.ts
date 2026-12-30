@@ -189,7 +189,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     private readonly failed: (projectId: string, message: string) => void,
     private readonly portRanges = new PortRanges(),
     private readonly library?: LibraryService,
-    private readonly prWatch?: PrWatchPort & Pick<PrWatchService, 'watching'>,
+    private readonly prWatch?: PrWatchPort & Pick<PrWatchService, 'watching' | 'remove'>,
   ) {
     this.queue = new ProjectWakeQueue(
       projects,
@@ -1737,6 +1737,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       };
       const opened = await this.openWorker(projectId, input, assignment, bindWorkspace, isCurrent);
       started = Boolean(opened);
+      // A retired chat can be absent from history when watch reconciliation runs.
+      if (started && existing?.appSessionId && !this.projects.hasSession(existing.appSessionId))
+        this.prWatch?.remove(existing.appSessionId);
       return opened;
     } finally {
       this.startingWorkers.delete(key);

@@ -227,14 +227,14 @@ function watchFolder(id: string): string | null | undefined {
   // Bot follows the pull requests of its own chats.
   if (manager.isBotSession(id)) return null;
   const summary = manager.sessionSummary(id);
-  if (summary?.appSessionId !== id) return undefined;
-  if (manager.isChatHidden(id)) return null;
   if (
     openProjects &&
-    (summary.projectTools || openProjects.hasSession(id)) &&
+    (openProjects.hasSession(id) || (summary?.appSessionId === id && summary.projectTools)) &&
     !openProjectRuntime?.autoFixTarget(id)
   )
     return null;
+  if (summary?.appSessionId !== id) return undefined;
+  if (manager.isChatHidden(id)) return null;
   return manager.projectFolder(id);
 }
 const prWatch = new PrWatchService(new PrWatchStore(droidexUserDataDir()), {

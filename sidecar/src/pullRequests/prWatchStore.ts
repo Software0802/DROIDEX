@@ -1,6 +1,7 @@
 import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { canonicalPrUrl } from '@droidex/protocol';
 import { prWatchSchema } from '@droidex/protocol/wire';
 import { z } from 'zod';
 import { errMsg } from '../errors.js';
@@ -55,17 +56,53 @@ export class PrWatchStore {
 
   load(): StoredPrWatch[] {
     if (!this.db) return [];
-    return this.db
-      .prepare('SELECT pr_url, watch FROM pr_watches')
-      .all()
-      .flatMap(({ pr_url: url, watch }) => {
-        try {
-          return [storedPrWatchSchema.parse(JSON.parse(String(watch)))];
-        } catch (error) {
-          console.error(`Cannot read the watch on ${String(url)}: ${errMsg(error)}`);
-          return [];
-        }
-      });
+    const groups = new Map<string, Map<string, StoredPrWatch>>();
+    for (const { pr_url: key, watch } of this.db
+      .prepare('SELECT pr_url, watch FROM pr_watches ORDER BY rowid')
+      .all()) {
+      try {
+        const saved = storedPrWatchSchema.parse(JSON.parse(String(watch)));
+        const url = canonicalPrUrl(saved.prUrl);
+        const group = groups.get(url) ?? new Map<string, StoredPrWatch>();
+        group.set(String(key), saved);
+        groups.set(url, group);
+      } catch (error) {
+        console.error(`Cannot read the watch on ${String(key)}: ${errMsg(error)}`);
+      }
+    }
+    return [...groups].map(([url, group]) => {
+      // The switch reads the canonical link. An older spelling must never re-arm it.
+      const rows = [...group.values()];
+      const saved = group.get(url) ?? rows[rows.length - 1];
+      const fix = saved.autoFix;
+      const orphan =
+        fix &&
+        (!saved.chats.includes(fix.appSessionId) || (saved.prState && saved.prState !== 'OPEN'));
+      if (group.size === 1 && group.has(url) && saved.prUrl === url && !orphan) return saved;
+      const chats = new Set([...saved.chats, ...rows.flatMap((row) => row.chats)]);
+      const merged = { ...saved, prUrl: url, chats: [...chats], autoFix: orphan ? undefined : fix };
+      this.repair(group.keys(), merged);
+      return merged;
+    });
+  }
+
+  private repair(keys: Iterable<string>, merged: StoredPrWatch): void {
+    const db = this.opened();
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.exec('CREATE TABLE IF NOT EXISTS pr_watches_backup (pr_url TEXT, watch TEXT)');
+      const backup = db.prepare(
+        'INSERT INTO pr_watches_backup SELECT pr_url, watch FROM pr_watches WHERE pr_url = ?',
+      );
+      const urls = new Set([...keys, merged.prUrl]);
+      for (const url of urls) backup.run(url);
+      for (const url of urls) this.delete(url);
+      this.save(merged);
+      db.exec('COMMIT');
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      console.error(`Could not repair the watch on ${merged.prUrl}: ${errMsg(error)}`);
+    }
   }
 
   save(watch: StoredPrWatch): void {

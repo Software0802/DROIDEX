@@ -95,6 +95,7 @@ const worker = z
       .optional(),
     pendingStart: z
       .object({
+        clearCheckout: z.literal(true).optional(),
         previous: z
           .object({
             ...assignment,

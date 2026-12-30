@@ -778,6 +778,7 @@ export class ProjectService {
     });
     const previous = launch.expectedWorker;
     bound.pendingStart = {
+      ...(previous && !previous.worktree && bound.worktree && { clearCheckout: true }),
       previous:
         previous &&
         (previous.state === 'paused' || previous.state === 'queued' || previous.state === 'done')
@@ -956,6 +957,11 @@ export class ProjectService {
       await restore(`${workerFolder(taskId, worker.id)}/BRIEF.md`, previousBrief);
       briefFromRestored = await restore(`tasks/${taskId}/BRIEF.md`, previousCanonical);
       if (previous) {
+        if (pendingStart.clearCheckout) {
+          delete settled.worktree;
+          delete settled.branch;
+          delete settled.baseCommit;
+        }
         delete settled.resumeState;
         delete settled.appSessionId;
         delete settled.assignmentId;

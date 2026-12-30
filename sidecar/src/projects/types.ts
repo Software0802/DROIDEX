@@ -81,6 +81,7 @@ export interface ProjectWorker extends Omit<ProjectWorkerView, 'title'> {
   ports?: string;
   queuedLaunch?: QueuedWorkerLaunch;
   pendingStart?: {
+    clearCheckout?: true;
     previous?: Pick<
       ProjectWorker,
       | 'assignmentId'

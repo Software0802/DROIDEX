@@ -9,6 +9,7 @@ import {
   initWorktreeRepo,
   mockWorkerChats,
   projectRuntime,
+  queuedWorker,
 } from '../testing/projectRuntimeFixture.js';
 import { sessionSummary } from '../testing/sessionSummaryFixture.js';
 import { PortRanges } from './portRanges.js';
@@ -89,6 +90,39 @@ test('a refused new checkout survives failed rollback and is removed after commi
     await assert.rejects(stat(checkout), { code: 'ENOENT' });
   } finally {
     restoreStorage();
+  }
+});
+
+test('a refused promotion releases its first checkout and leaves no branch to review', async (t) => {
+  const { h, runtime, id, call, task, finishDependency } = await queuedWorker(t, false);
+  const chats = h.manager.chatLaunches;
+  const attempts: { worktree: string; branch: string }[] = [];
+  t.mock.method(chats, 'open', async (...[, bind]: Parameters<typeof chats.open>) => {
+    const session = sessionSummary({ appSessionId: 'refused' });
+    await bind(session);
+    const bound = task('T5');
+    assert.ok(bound?.worktree && bound.branch);
+    attempts.push({ worktree: bound.worktree, branch: bound.branch });
+    return { session, receipt: { status: 'unavailable', error: 'Not admitted' } };
+  });
+  await finishDependency();
+  await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 10_000 });
+  assert.equal(attempts.length, 2);
+  const queued = task('T5');
+  assert.equal(queued?.state, 'queued');
+  assert.equal(queued.worktree, undefined);
+  assert.equal(queued.branch, undefined);
+  assert.equal(queued.baseCommit, undefined);
+  await call(
+    'start_agent',
+    { ...reviewer, task: 'T5', review_of: queued.id },
+    /no available branch/,
+  );
+  await call('interrupt_agent', { ...end, task: 'T5' });
+  assert.equal(task('T5')?.state, 'stopped');
+  for (const { worktree, branch } of attempts) {
+    await assert.rejects(stat(worktree), { code: 'ENOENT' });
+    assert.equal(await git(h.home, ['branch', '--list', branch]), '');
   }
 });
 

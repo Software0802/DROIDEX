@@ -157,6 +157,8 @@ export function collectFinishedSessions(input: {
       stillWorking.add(session.appSessionId);
       continue;
     }
+    // A routine decision for a worker has no reply for the user. Failures still need attention.
+    if (session.permissionReview && isProjectLead(session) && session.phase !== 'failed') continue;
     if (input.previouslyWorking.has(session.appSessionId)) {
       finished.push(session);
     }

@@ -6,6 +6,11 @@ import { createPromptPreparations } from '../../hooks/promptPreparations';
 import { initialState, reducer, type Action, type AppState } from '../../hooks/useStore';
 import { activeDraftTileId } from '../../features/tabs/tabNavigation';
 import { EMPTY_COMPOSER_DRAFT } from '../../features/composer-drafts/composerDrafts';
+import { settleComposerDraftLifecycle } from '../../features/composer-drafts/composerDraftLifecycle';
+import {
+  stageLibraryArtifact,
+  stagedLibraryArtifacts,
+} from '../../features/library/stagedLibraryArtifacts';
 import { draftScope } from '../../hooks/storeComposerDrafts';
 import { sessionSummary } from '../../test/sessionSummary';
 import { bridge } from '../../lib/bridge';
@@ -142,6 +147,32 @@ test('missing Library attachment aborts send, marks chip error, and preserves th
   assert.equal(cleared, false);
   assert.equal(resetCalled, false);
   assert.equal(markedErrors?.get(SAMPLE_ARTIFACT.id)?.includes('missing'), true);
+});
+
+test('a Library file added after sending follows the draft into the created chat', () => {
+  const draft = reducer(initialState, { type: 'START_CHAT', cwd: '/a', executionMode: 'local' });
+  const tileId = activeDraftTileId(draft);
+  assert.ok(tileId);
+  const key = `draft:${tileId}`;
+  const held = reducer(draft, { type: 'HOLD_COMPOSE_ORIGIN', holdId: 'send' });
+  const sent = reducer(held, {
+    type: 'SET_PENDING_COMPOSE',
+    originHoldId: 'send',
+    clientRef: 'first',
+    text: 'first message',
+    skills: [],
+    files: [],
+  });
+  const later = { artifact: SAMPLE_ARTIFACT, version: 2 };
+  stageLibraryArtifact(key, later);
+  const created = reducer(sent, {
+    type: 'SESSION_CREATED',
+    clientRef: 'first',
+    session: sessionSummary('created'),
+  });
+  settleComposerDraftLifecycle(sent, created);
+  assert.deepEqual(stagedLibraryArtifacts('chat:created'), [later]);
+  assert.deepEqual(stagedLibraryArtifacts(key), []);
 });
 
 test('a first message keeps the Canvas its draft was on when it was sent', async (t) => {

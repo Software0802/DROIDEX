@@ -61,23 +61,28 @@ export async function createRemoteHost({ load }) {
   }
 });
 
-test('disabled Remote waits for settings and a newer enabled file still resumes', async (t) => {
+test('disabled Remote keeps a published profile current but a pairing link alone stays idle', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-remote-access-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const hostModule = path.join(dir, 'host.mjs');
   await fs.writeFile(
     hostModule,
     `
+    let published = null;
     export async function createRemoteHost({ load, save, changed }) {
       let state = JSON.parse(await load());
       return {
         snapshot: () => state,
+        getPublishedProfile: async () => published,
+        publishPublicProfile: async (_, payload) => (published = { payload }),
+        revokePublicProfile: async () => { published = null; },
         resume() { if (state.enabled) changed(state); },
         async configure(next) {
-          state = next;
-          await save(JSON.stringify(next));
+          state = { ...state, ...next };
+          await save(JSON.stringify(state));
           return state;
-        }
+        },
+        reset() { return this.configure({ enabled: false }); },
       };
     }
   `,
@@ -101,22 +106,35 @@ test('disabled Remote waits for settings and a newer enabled file still resumes'
     return remote.resume();
   };
   const filename = path.join(dir, 'remote-access.bin');
-  const enabled = safeStorage.encryptString(JSON.stringify({ enabled: true }));
+  const pairingUrl = 'https://remote.example/alice#key=pin';
+  const enabled = safeStorage.encryptString(JSON.stringify({ enabled: true, pairingUrl }));
   await fs.writeFile(filename, enabled);
   await start();
   assert.equal(changed.mock.callCount(), 1);
+  assert.equal(await handlers.get('profile-public-get')(), null);
   await handlers.get('remote-configure')({ enabled: false });
   await start();
   const get = handlers.get('remote-state');
   assert.equal(await get('background'), null);
   assert.equal(await get('publication'), null);
   assert.equal(safeStorage.decryptString.mock.callCount(), 1);
-  assert.deepEqual(await get(), { enabled: false });
+  assert.deepEqual(await get(), { enabled: false, pairingUrl });
   assert.equal(safeStorage.decryptString.mock.callCount(), 2);
+  await handlers.get('profile-public-publish')({ payload: 'public' });
+  await handlers.get('remote-reset')();
+  await start();
+  assert.equal(await handlers.get('remote-state')('background'), null);
+  assert.equal((await handlers.get('remote-state')('publication')).pairingUrl, pairingUrl);
+  assert.deepEqual(await handlers.get('profile-public-get')(), { payload: 'public' });
+  assert.equal(safeStorage.decryptString.mock.callCount(), 3);
+  await handlers.get('profile-public-revoke')('public');
+  await start();
+  assert.equal(await handlers.get('remote-state')('publication'), null);
+  assert.equal(safeStorage.decryptString.mock.callCount(), 3);
   await fs.writeFile(filename, enabled);
   await start();
   assert.deepEqual(
     changed.mock.calls.map((call) => call.arguments[0].enabled),
-    [true, false, true],
+    [true, false, false, true],
   );
 });

@@ -23,9 +23,26 @@ function createRemoteAccess(options) {
     }
   }
 
-  // A public profile can be kept current even with Remote switched off.
+  // A reset keeps the pairing link. Only the relay knows whether the profile is public.
+  let idleBytes = null;
+  let needsProfileCheck = false;
+  let publicationRevision = 0;
+
   async function recordUsage(bytes, state) {
-    if (state.enabled === false) await rememberIdle(filename, bytes, !!state.pairingUrl);
+    idleBytes = state.enabled === false ? bytes : null;
+    if (!state.pairingUrl) needsProfileCheck = false;
+    if (idleBytes) await rememberIdle(filename, idleBytes, needsProfileCheck);
+  }
+
+  async function recordPublication(published) {
+    publicationRevision++;
+    if (needsProfileCheck === published) return;
+    needsProfileCheck = published;
+    // Publishing and revoking do not save the Remote settings.
+    writes = writes.then(() => {
+      if (idleBytes) return rememberIdle(filename, idleBytes, needsProfileCheck);
+    });
+    await writes;
   }
 
   async function readBytes() {
@@ -79,6 +96,9 @@ function createRemoteAccess(options) {
           });
           if (stored) {
             const state = remoteHost.snapshot();
+            // Older installs may already have a public profile. Keep checking
+            // until the relay confirms its absence for this saved identity.
+            needsProfileCheck = !!state.pairingUrl && !(await canDefer(filename, true));
             await recordUsage(stored, state);
             if (state.enabled === false) options.changed(state);
           }
@@ -120,10 +140,24 @@ function createRemoteAccess(options) {
       'remote-decide': async (value) => (await host()).decide(value?.id, value?.approved),
       'remote-revoke': async (id) => (await host()).revoke(id),
       'remote-reset': async () => (await host()).reset(),
-      'profile-public-get': async () => (await host()).getPublishedProfile(),
-      'profile-public-publish': async (value) =>
-        (await host()).publishPublicProfile(value?.currentPayload, value?.payload),
-      'profile-public-revoke': async (payload) => (await host()).revokePublicProfile(payload),
+      'profile-public-get': async () => {
+        const current = await host();
+        const revision = publicationRevision;
+        const profile = await current.getPublishedProfile();
+        if (revision === publicationRevision) await recordPublication(profile !== null);
+        return profile;
+      },
+      'profile-public-publish': async (value) => {
+        const current = await host();
+        const profile = await current.publishPublicProfile(value?.currentPayload, value?.payload);
+        await recordPublication(true);
+        return profile;
+      },
+      'profile-public-revoke': async (payload) => {
+        const current = await host();
+        await current.revokePublicProfile(payload);
+        await recordPublication(false);
+      },
       'remote-qr': qrDataUrl,
     };
     for (const [channel, handler] of Object.entries(handlers)) desktopIpc.handle(channel, handler);

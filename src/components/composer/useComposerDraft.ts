@@ -263,6 +263,7 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
   };
 
   return {
+    draft,
     input: draft.text,
     setInput,
     pastedTexts: draft.pastedTexts,

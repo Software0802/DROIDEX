@@ -39,6 +39,7 @@ test('an interruption while first-turn attachments pin prevents the pending turn
   let interrupted = false;
   const dispatched: Action['type'][] = [];
   const submitted = submitDraftPrompt({
+    recovery: undefined,
     prompt: {
       displayText: 'start a chat',
       skillNames: [],

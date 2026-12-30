@@ -184,6 +184,10 @@ import {
   withoutChatComposerDrafts,
   useComposerDraftStoreEffects,
   reconcileDraftTiles,
+  restoreDraftAttachments,
+  restoreFirstPrompt,
+  type FirstPromptDraft,
+  type ReturnedAttachments,
   type ComposerDraftWriteAction,
 } from './storeComposerDrafts';
 import {
@@ -337,6 +341,7 @@ export interface AppState {
   promptQueue: Record<string, QueuedPrompt[]>;
   // Committed composer drafts keyed chat:<appSessionId> or draft:<tileId>.
   composerDrafts: ComposerDrafts;
+  returnedAttachments: ReturnedAttachments[];
   // In-memory rekeys from an unsent draft tile to the chat it became. Async
   // paste work uses these to settle into the surviving key.
   composerDraftAliases: Partial<Record<string, ComposerDraftKey>>;
@@ -503,7 +508,13 @@ export interface AppState {
   pendingCompose: Partial<
     Record<
       string,
-      { text: string; skills: string[]; files: string[]; origin: ComposeOrigin | null }
+      {
+        text: string;
+        skills: string[];
+        files: string[];
+        origin: ComposeOrigin | null;
+        recovery?: FirstPromptDraft;
+      }
     >
   >;
   // Where each send was made from while it prepares, before it has a pending
@@ -544,6 +555,7 @@ export type Action =
   | SideChatAction
   | {
       type: 'SET_PENDING_COMPOSE';
+      recovery?: FirstPromptDraft;
       clientRef: string;
       text: string;
       skills: string[];
@@ -589,6 +601,7 @@ export type Action =
   | { type: 'TRANSCRIPT_VIEWPORT'; appSessionId: string; pinned: boolean }
   | { type: 'TRANSCRIPT_RELEASE_VIEWPORT'; appSessionId: string }
   | { type: 'MEMORY_PRESSURE' }
+  | { type: 'DRAFT_ATTACHMENTS_RESTORED'; count: number }
   | ComposerDraftWriteAction
   | {
       type: 'COMPOSER_HYDRATE';
@@ -798,6 +811,7 @@ export const initialState: AppState = {
   specWikiAppSessionId: null,
   promptQueue: {},
   composerDrafts: {},
+  returnedAttachments: [],
   composerDraftAliases: {},
   agentProcesses: {},
   rightPanelOpen: persistedUiState.rightPanelOpen ?? true,
@@ -1043,6 +1057,7 @@ type InlineReducerAction = ActionOf<
   | 'HOLD_COMPOSE_ORIGIN'
   | 'RELEASE_COMPOSE_ORIGIN'
   | 'SESSION_CREATE_FAILED'
+  | 'DRAFT_ATTACHMENTS_RESTORED'
   | 'COMPOSER_EDIT'
   | 'COMPOSER_HYDRATE'
   | 'SEED_COMPOSER'
@@ -1266,7 +1281,13 @@ function reduceSetPendingCompose(
     ...state,
     pendingCompose: {
       ...state.pendingCompose,
-      [action.clientRef]: { text: action.text, skills: action.skills, files: action.files, origin },
+      [action.clientRef]: {
+        text: action.text,
+        skills: action.skills,
+        files: action.files,
+        origin,
+        recovery: action.recovery,
+      },
     },
     canvasChatRequests: action.canvas
       ? { ...state.canvasChatRequests, [action.clientRef]: { appSessionId: null } }
@@ -1278,7 +1299,8 @@ function reduceSessionCreateFailed(
   state: AppState,
   action: ActionOf<'SESSION_CREATE_FAILED'>,
 ): AppState {
-  return {
+  const recovery = state.pendingCompose[action.clientRef]?.recovery;
+  const next = {
     ...withFailedSideChatStart(state, action.clientRef),
     // No chat was made, so the canvas this prompt asked for is cancelled.
     canvasChatRequests: withoutCanvasRequests(
@@ -1292,10 +1314,13 @@ function reduceSessionCreateFailed(
         ? null
         : state.lastCreatedSessionRequest,
   };
+  return recovery ? restoreFirstPrompt(next, recovery) : next;
 }
 
 function reduceConnectionAndCompose(state: AppState, action: Action): AppState | undefined {
   switch (action.type) {
+    case 'DRAFT_ATTACHMENTS_RESTORED':
+      return { ...state, returnedAttachments: state.returnedAttachments.slice(action.count) };
     case 'COMPOSER_EDIT':
       return reduceComposerDraftWrite(state, action);
     case 'COMPOSER_HYDRATE':
@@ -1939,6 +1964,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     stateRef.current = state;
     settleComposerDraftLifecycle(lifecycleStateRef.current, state);
     lifecycleStateRef.current = state;
+    if (state.returnedAttachments.length) {
+      restoreDraftAttachments(state.returnedAttachments);
+      reduceDispatch({
+        type: 'DRAFT_ATTACHMENTS_RESTORED',
+        count: state.returnedAttachments.length,
+      });
+    }
     // Closes the perf receive→commit leg for events reduced by this commit.
     noteStoreCommitted();
     for (const listener of listenersRef.current) listener();

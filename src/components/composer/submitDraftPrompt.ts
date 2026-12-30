@@ -10,6 +10,7 @@ import type {
   ResponseFormat,
 } from '@droidex/protocol';
 import type { Action, AppState, CanvasDraft } from '../../hooks/useStore';
+import type { FirstPromptDraft } from '../../hooks/storeComposerDrafts';
 import { draftChatTitle } from '../../lib/chatMetadata';
 import { promptWords } from '../../lib/promptContents';
 import type { ChatWorkingDirectoryResult } from '../../lib/chatWorkspace';
@@ -62,6 +63,7 @@ interface DraftPrompt {
 
 interface SubmitDraftPrompt {
   prompt: DraftPrompt;
+  recovery: FirstPromptDraft | undefined;
   ownedAttachmentPaths: string[];
   target: DraftPromptTarget;
   turnStarting: TurnStartingFeedback;
@@ -72,6 +74,7 @@ interface SubmitDraftPrompt {
 }
 
 export async function submitDraftPrompt({
+  recovery,
   prompt: {
     displayText,
     skillNames,
@@ -122,6 +125,7 @@ export async function submitDraftPrompt({
     turnStarting.trackPending(clientRef);
     dispatch({
       type: 'SET_PENDING_COMPOSE',
+      recovery,
       clientRef,
       text: displayText,
       skills: skillNames,
@@ -150,11 +154,14 @@ export async function submitDraftPrompt({
   const createFirstSession = (options: () => Parameters<typeof createSession>[0]) => {
     try {
       createSession(options());
-      turnStarting.armTimeout();
     } catch (error) {
       turnStarting.stop();
+      const message = error instanceof Error ? error.message : String(error);
+      dispatch({ type: 'SESSION_CREATE_FAILED', clientRef, message });
       console.error('[PromptInput] createSession failed:', error);
+      return;
     }
+    turnStarting.armTimeout();
   };
 
   const selectedDir = cwd ?? '';

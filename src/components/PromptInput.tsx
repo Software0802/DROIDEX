@@ -31,6 +31,7 @@ import { desktopApi, pickFiles, listFiles, isDesktop, pathForFile } from '../lib
 import type { FeedbackReportRequest } from '../lib/desktopContract';
 import { pathsInSequence } from '../hooks/attachmentStaging';
 import type { ComposerDraftImage } from '../features/composer-drafts/composerDrafts';
+import { draftScope } from '../hooks/storeComposerDrafts';
 import { composerDraftKey } from '../features/composer-drafts/composerDrafts';
 import { useComposerDraft } from './composer/useComposerDraft';
 import { useVoiceControls } from '../features/voice/VoiceProvider';
@@ -1320,6 +1321,8 @@ export default function PromptInput({
           : {
               appSessionId: null,
               originHoldId,
+              tileId: resolvedDraftTileId,
+              snapshot: { ...composerDraft.draft, scope: draftScope(state.draftChat) },
               options: {
                 cwd: state.draftChat?.cwd,
                 interactionMode: isSpecMode ? 'spec' : 'auto',

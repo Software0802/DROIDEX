@@ -3,6 +3,7 @@ import { isAppTool, promptTextWithTools } from '../../lib/appTools';
 import { pathsInSequence } from '../../hooks/attachmentStaging';
 import { commitOwnedAttachments } from './commitOwnedAttachments';
 import type {
+  ComposerDraft,
   ComposerDraftImage,
   ComposerDraftPastedFile,
   ComposerDraftPastedText,
@@ -70,6 +71,8 @@ type PromptDestination =
   | {
       appSessionId: null;
       options: DraftPromptTarget;
+      tileId: string | null;
+      snapshot: ComposerDraft;
       originHoldId: string | null;
     };
 
@@ -336,6 +339,18 @@ export async function submitComposerPrompt({
   const canvasContext = references.canvasContext(imageAssetIds);
   if (appSessionId === null) {
     await submitDraftPrompt({
+      recovery: destination.tileId
+        ? {
+            tileId: destination.tileId,
+            draft: {
+              ...destination.snapshot,
+              images: readyImages,
+              pastedFiles: readyFiles,
+              nextSequence: intakeCutoff,
+            },
+            artifacts: stagedArtifacts,
+          }
+        : undefined,
       prompt: {
         displayText,
         skillNames,

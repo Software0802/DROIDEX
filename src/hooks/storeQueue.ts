@@ -1,3 +1,4 @@
+import { promptInterrupted } from './promptPreparations';
 import { withoutKey } from '../lib/records';
 import type { QueuedPrompt } from '../lib/promptQueue';
 import type { Action, AppState } from './useStore';
@@ -16,28 +17,37 @@ function heldQueue(state: AppState, appSessionId: string): AppState {
   return { ...state, heldQueues: { ...state.heldQueues, [appSessionId]: 'held' } };
 }
 
-// A full list can report the end of a turn just like a single session update.
-export function holdFailedQueues(state: AppState, previous: AppState, action: Action): AppState {
-  const sessions: Partial<AppState['sessions']> = state.sessions;
-  if (action.type === 'SESSION_ERROR' && action.appSessionId) {
-    return sessions[action.appSessionId]?.usageLimit
-      ? state
-      : heldQueue(state, action.appSessionId);
+export function holdInterruptedQueues(
+  state: AppState,
+  previous: AppState,
+  action: Action,
+): AppState {
+  const before: Partial<AppState['sessions']> = previous.sessions;
+  switch (action.type) {
+    case 'SESSION_ERROR':
+      return action.appSessionId && !before[action.appSessionId]?.usageLimit
+        ? heldQueue(state, action.appSessionId)
+        : state;
+    case 'SESSION_CLOSED':
+      return heldQueue(state, action.appSessionId);
+    case 'SESSION_CREATED':
+    case 'SESSION_FORKED':
+    case 'SESSION_UPDATED': {
+      const id = action.session.appSessionId;
+      return promptInterrupted(before[id], action.session, action) ? heldQueue(state, id) : state;
+    }
+    case 'SESSION_LIST': {
+      const sessions: Partial<AppState['sessions']> = state.sessions;
+      let next = state;
+      for (const id of Object.keys(state.promptQueue)) {
+        const session = sessions[id];
+        if (!session || promptInterrupted(before[id], session, action)) next = heldQueue(next, id);
+      }
+      return next;
+    }
+    default:
+      return state;
   }
-  if (action.type !== 'SESSION_UPDATED' && action.type !== 'SESSION_LIST') return state;
-  const beforeSessions: Partial<AppState['sessions']> = previous.sessions;
-  let next = state;
-  for (const id of Object.keys(state.promptQueue)) {
-    const session = sessions[id];
-    const before = beforeSessions[id];
-    if (!session || before === session) continue;
-    if (
-      (session.phase === 'failed' && !session.usageLimit && before?.phase !== 'failed') ||
-      (before && before.createdAt !== session.createdAt)
-    )
-      next = heldQueue(next, id);
-  }
-  return next;
 }
 
 /** The queues left once the chats `isGone` names are dropped. */

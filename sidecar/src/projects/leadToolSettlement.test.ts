@@ -301,6 +301,11 @@ test("a queued restart left unconfirmed is not confirmed by the last worker's se
   for (const task of ['T1', 'T2', 'T3']) await call('start_agent', { ...start, task });
   await call('interrupt_agent', end);
   await call('start_agent', { ...start, task: 'T4' });
+  await call('update_plan', {
+    ...plan,
+    base_version: (await read('PLAN.md')).version,
+    tasks: tasks.map((task) => (task.id === 'T1' ? { ...task, depends_on: ['T2'] } : task)),
+  });
   const brief = await read(briefPath);
   const launch = port.startWorker;
   port.startWorker = async (input, bind) => {
@@ -366,7 +371,7 @@ test('a replacement lead can restart a task only after the first start settles',
   assert.match((await read(briefPath)).content, /Replacement/);
 });
 
-test('ending a bound start from a replacement lead cannot let a fourth worker run', async (t) => {
+test('a replacement lead cannot end a bound start but can run other workers', async (t) => {
   const { service, id, call, port, workers, pullRequests } = await project(t);
   await call('update_plan', plan);
   const bound = deferred();
@@ -403,9 +408,9 @@ test('ending a bound start from a replacement lead cannot let a fourth worker ru
     await first;
     assert.deepEqual(
       [...workers].filter(([, worker]) => worker.activity !== 'stopped').map(([task]) => task),
-      ['W2', 'W3', 'W1'],
+      ['W2', 'W3', 'W4', 'W1'],
     );
-    assert.equal(service.read(id).tasks[3].state, 'queued');
+    assert.equal(service.read(id).tasks[3].state, 'working');
   } finally {
     resume.resolve();
     await first;
@@ -414,7 +419,7 @@ test('ending a bound start from a replacement lead cannot let a fourth worker ru
 
 test('a refused queue admission withdraws its brief', async (t) => {
   const { service, id, call, port } = await project(t);
-  await call('update_plan', plan);
+  await call('update_plan', waitingPlan);
   for (const { id } of tasks.slice(0, 3)) await call('start_agent', { ...start, task: id });
   const launch = port.startWorker;
   port.startWorker = async (input, bind) => {
@@ -426,6 +431,7 @@ test('a refused queue admission withdraws its brief', async (t) => {
   assert.deepEqual(service.leadRecord(id).tasks[3], {
     id: 'T4',
     title: 'Build T4',
+    dependsOn: ['T1'],
     state: 'planned',
     workers: [],
   });
@@ -487,6 +493,11 @@ test('retrying an end after a failed save lets the lead restart the stopped work
   assert.equal(service.read(id).tasks[0].state, 'working');
 });
 
+const waitingPlan = {
+  ...plan,
+  tasks: [...tasks.slice(0, 3), { ...tasks[3], depends_on: ['T1'] }],
+};
+
 function promotionSettings(worker: ProjectWorker) {
   assert.ok(worker.worktree && worker.branch && worker.modelId);
   return {
@@ -500,11 +511,14 @@ function promotionSettings(worker: ProjectWorker) {
   };
 }
 
-test('queued workers keep their order without live sessions and a stop frees only the oldest place', async (t) => {
+test('queued workers keep their order and only verified results release dependents', async (t) => {
   const { call, workers, service, id, open } = await project(t);
-  await call('update_plan', { ...plan, tasks: [...tasks, { ...tasks[0], id: 'T5' }] });
+  await call('update_plan', {
+    ...plan,
+    tasks: [...waitingPlan.tasks, { ...tasks[0], id: 'T5', depends_on: ['T1'] }],
+  });
   for (const task of ['T1', 'T2', 'T3']) await call('start_agent', { ...start, task });
-  await call('ask_user', { task: 'T1', question: 'Proceed?', options: ['Yes', 'No'] });
+  await call('ask_user', { task: 'T2', question: 'Proceed?', options: ['Yes', 'No'] });
   assert.match(await call('start_agent', { ...start, task: 'T5' }), /"queue_position":1/);
   assert.match(await call('start_agent', { ...start, task: 'T4' }), /"queue_position":2/);
   workers.delete('W4');
@@ -528,7 +542,9 @@ test('queued workers keep their order without live sessions and a stop frees onl
   assert.match(list, /"task":"T5"[^}]*"state":"queued"[^}]*"queue_position":1/);
   await call('interrupt_agent', end);
   assert.match(await call('list_agents', {}), /"running":2/);
-  assert.deepEqual(service.readyQueuedWorkers(id), ['W4']);
+  assert.deepEqual(service.readyQueuedWorkers(id), []);
+  await call('resolve_task', { task: 'T1', summary: 'Verified' });
+  assert.deepEqual(service.readyQueuedWorkers(id), ['W4', 'W5']);
   const queued = service.leadRecord(id).tasks[4].workers[0];
   const file = await service.readFile(id, 'tasks/T5/workers/W4/BRIEF.md');
   const parsed = parseBrief(file.content, 'T5');
@@ -547,7 +563,7 @@ test('queued workers keep their order without live sessions and a stop frees onl
 
 test('a queued reservation becomes launchable only when its bind settles', async (t) => {
   const { call, service, id, read, port } = await project(t);
-  await call('update_plan', plan);
+  await call('update_plan', waitingPlan);
   for (const task of ['T1', 'T2', 'T3']) await call('start_agent', { ...start, task });
   const bound = deferred();
   const resume = deferred();
@@ -564,6 +580,8 @@ test('a queued reservation becomes launchable only when its bind settles', async
   try {
     assert.deepEqual(await service.releaseWorker(id, 'W1', 'paused'), []);
     const file = await read('PLAN.md');
+    await service.resolveTask(id, 'T1', 'Verified', file.version, () => {});
+    assert.deepEqual(service.readyQueuedWorkers(id), []);
     const edit = file.content.replace(/(## T4:[\s\S]*?harness: )codex/, '$1claude');
     await assert.rejects(
       service.writeFile(id, 'PLAN.md', edit, file.version),
@@ -609,10 +627,18 @@ test('a queued reservation becomes launchable only when its bind settles', async
 test('a refused promotion keeps its FIFO place ahead of a same-clock arrival', async (t) => {
   t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 13, 10));
   const { call, service, id, read } = await project(t);
-  await call('update_plan', { ...plan, tasks: [...tasks, { ...tasks[0], id: 'T5' }] });
+  await call('update_plan', {
+    ...plan,
+    tasks: [
+      ...tasks.slice(0, 3),
+      { ...tasks[3], depends_on: ['T2'] },
+      { ...tasks[0], id: 'T5', depends_on: ['T1'] },
+    ],
+  });
   for (const task of ['T1', 'T2', 'T3']) await call('start_agent', { ...start, task });
   assert.match(await call('start_agent', { ...start, task: 'T5' }), /"queue_position":1/);
   await call('interrupt_agent', end);
+  await call('resolve_task', { task: 'T1', summary: 'Verified' });
 
   const expectedTask = service.leadRecord(id).tasks.find((task) => task.id === 'T5');
   assert.ok(expectedTask);
@@ -632,6 +658,9 @@ test('a refused promotion keeps its FIFO place ahead of a same-clock arrival', a
   await promoted.settle('refused');
 
   assert.deepEqual(service.readyQueuedWorkers(id), ['W4']);
+  await call('interrupt_agent', { ...end, task: 'T2' });
+  await call('resolve_task', { task: 'T2', summary: 'Verified' });
+  assert.deepEqual(service.readyQueuedWorkers(id), ['W4', 'W5']);
 });
 
 test('a wake queued during a lead tool call does not refuse it, but a task change does', async (t) => {

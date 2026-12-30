@@ -27,7 +27,10 @@ const resolve = { task: 'T1', summary: 'Verified the tests and reviewed the diff
 
 async function lead(t: TestContext) {
   const p = await project(t);
-  await p.call('update_plan', { ...plan, tasks: [tasks[0], { ...tasks[1], order: 2 }] });
+  await p.call('update_plan', {
+    ...plan,
+    tasks: [tasks[0], { ...tasks[1], order: 2, depends_on: ['T1'] }],
+  });
   const record = () => p.service.leadRecord(p.id);
   const worker = (index: number) => {
     const { id: workerId, appSessionId, assignmentId, harness } = record().tasks[0].workers[index];
@@ -181,7 +184,7 @@ test('a done builder restarts in its own worktree and survives a refused restart
   assert.match(await worker(0)('read_team', { file: 'handoff' }), /Implemented the change/);
 });
 
-test('only lead verification resolves the task, unblocks later orders and persists without a wake', async (t) => {
+test('only lead verification resolves the task, unblocks dependent work and persists without a wake', async (t) => {
   const { call, worker, record, service, id, open, read } = await lead(t);
   await call('resolve_task', { ...resolve, task: 'T9' }, /not in PLAN/);
   await call('resolve_task', resolve, /No worker has worked on T1/);
@@ -196,7 +199,8 @@ test('only lead verification resolves the task, unblocks later orders and persis
   assert.equal(task.workers[0].ports, undefined);
   assert.match(record().inbox[0].text, /^T1 \(W1, builder, Codex\) reported done: T1 done/);
   const later = { ...start, task: 'T2' };
-  await call('start_agent', later, /T1 .*not done yet/);
+  assert.match(await call('start_agent', later), /"state":"queued"/);
+  assert.deepEqual(service.readyQueuedWorkers(id), []);
   await call('ask_user', { task: 'T1', question: 'Proceed?', options: ['Yes', 'No'] });
   await call('resolve_task', resolve, /waiting on you/);
   await service.answer(id, record().waiting[0].id, 'Yes');
@@ -210,7 +214,7 @@ test('only lead verification resolves the task, unblocks later orders and persis
   assert.equal(resolved.resolvedSummary, resolve.summary);
   assert.ok(resolved.resolvedAt);
   assert.ok((await read('LEAD.md')).content.includes(resolve.summary));
-  assert.match(await call('start_agent', later), /"worker":"W2"/);
+  assert.deepEqual((await open()).readyQueuedWorkers(id), ['W2']);
 });
 
 test('a long PLAN.md owner produces a bounded Unicode label that reloads', async (t) => {

@@ -50,10 +50,9 @@ export const MAX_WAKE_MINUTES = 24 * 60;
 export const WAKE_TOO_LATE =
   "Wakes can be at most 24 hours ahead. Set a later one when you're next woken.";
 const INBOX_LIMIT = 100;
-const WORKER_LIMIT = 3;
 const COMMAND_GRANT_LIMIT = 8;
 
-type WorkerAdmission = ReturnType<ReturnType<typeof workerSlots>['admission']>;
+type WorkerAdmission = { state: 'working' } | { state: 'queued'; position: number };
 type Gate = Extract<ProjectWaiting, { kind: 'gate' }>;
 type Failure = Extract<ProjectWaiting, { kind: 'failure' }>;
 type WorkerStep = Exclude<Gate['step'], WorkerRequest>;
@@ -79,15 +78,14 @@ type BoundWorkerAdmission = WorkerAdmission & {
 
 interface WorkerLaunch {
   appSessionId?: string;
-  skipped?: ReadonlySet<string>;
   ports?: string;
   workerId: string;
   title?: string;
   label: string;
   harness: ProviderKind;
   model: string;
-  worktree: string;
-  branch: string;
+  worktree?: string;
+  branch?: string;
   baseCommit?: string;
   removeUnstartedWorktree?: () => Promise<void>;
   queuedLaunch?: ProjectWorker['queuedLaunch'];
@@ -129,6 +127,7 @@ export class ProjectService {
   private changing: Promise<unknown> = Promise.resolve();
   private checkingOut: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<(projectId: string) => void>();
+  private readonly startingIds = new Map<string, Set<string>>();
   private readonly autoFixSlots = new Map<string, string>();
   /** This process's worker starts by assignment; a pending start missing here was left by an earlier run. */
   private readonly starting = new Map<
@@ -499,9 +498,14 @@ export class ProjectService {
         );
       }
       checkCurrent();
+      const specs = tasks.map((task) => ({
+        ...task,
+        dependsOn:
+          task.dependsOn ?? record.tasks.find((entry) => entry.id === task.id)?.dependsOn ?? [],
+      }));
       return this.writePlan(
         record,
-        renderPlan({ goal: record.goal, tasks }),
+        renderPlan({ goal: record.goal, tasks: specs }),
         current?.content,
         baseVersion,
         checkCurrent,
@@ -602,6 +606,7 @@ export class ProjectService {
         throw new Error(
           `${taskId} still has active worker ${active.id} (${active.state}). Wait for it to report or end it with interrupt_agent first.`,
         );
+      if (isBlocked(tasks, task)) throw new Error(`${taskId} still has unresolved dependencies.`);
       if (!task.workers.some((worker) => worker.started))
         throw new Error(
           `No worker has worked on ${taskId} yet. Delegate it with start_agent first.`,
@@ -620,6 +625,23 @@ export class ProjectService {
       );
       return { task: taskId, state: resolved.state, summary };
     });
+  }
+
+  reserveWorkerId(projectId: string) {
+    const reserved = this.startingIds.get(projectId) ?? new Set<string>();
+    const workers = workersOf(this.leadRecord(projectId).tasks);
+    let next = workers.reduce((max, w) => Math.max(max, Number(w.id.slice(1))), 0) + 1;
+    while (reserved.has(`W${String(next)}`)) next++;
+    const id = `W${String(next)}`;
+    reserved.add(id);
+    this.startingIds.set(projectId, reserved);
+    return {
+      id,
+      release: () => {
+        reserved.delete(id);
+        if (!reserved.size) this.startingIds.delete(projectId);
+      },
+    };
   }
 
   admitWorker(
@@ -644,22 +666,28 @@ export class ProjectService {
         t === task ? { ...t, workers: t.workers.filter((w) => w !== previous) } : t,
       );
       checkReview(others, plan, spec, { label, harness });
-      if (previous !== launch.expectedWorker || (!previous && nextWorkerId(tasks) !== workerId))
+      const workers = workersOf(tasks);
+      if (
+        previous !== launch.expectedWorker ||
+        (!previous && workers.some((worker) => worker.id === workerId))
+      )
         throw new Error('Worker availability changed. Try starting the task again.');
       if (previous) {
         if (previous.state !== 'paused' && previous.state !== 'queued' && previous.state !== 'done')
           throw new Error(`${workerId} is not ready to start.`);
+        const firstCheckout =
+          previous.state === 'queued' &&
+          !previous.worktree &&
+          previous.queuedLaunch?.restart === false;
         if (
           (previous.harness !== harness && !launch.moved) ||
-          previous.worktree !== worktree ||
-          previous.branch !== branch
+          (!firstCheckout && (previous.worktree !== worktree || previous.branch !== branch))
         )
           throw new Error(`${workerId} must restart on the same harness in its own worktree.`);
         // Auto-fix may run in a done worker's chat; reserving it shares this queue.
         if (previous.appSessionId && this.autoFixSlots.has(previous.appSessionId))
           throw new Error(`${workerId} is fixing its pull request. Restart it once that is done.`);
       }
-      const workers = workersOf(tasks);
       if (
         appSessionId &&
         (appSessionId === record.lead.appSessionId ||
@@ -670,6 +698,7 @@ export class ProjectService {
       const other = workers.find(
         (w) =>
           w !== previous &&
+          worktree !== undefined &&
           w.worktree === worktree &&
           (w.pendingStart !== undefined ||
             (w.state !== 'done' && w.state !== 'paused' && w.state !== 'stopped') ||
@@ -679,8 +708,16 @@ export class ProjectService {
         throw new Error(
           `${other.id} is still working in this checkout. Start ${workerId} once it is done.`,
         );
-      const admission = this.workerSlots(projectId, tasks, launch.skipped).admission(workerId);
-      if ((admission.state === 'working') !== (appSessionId !== undefined))
+      // A dependency may have resolved while the start was being prepared.
+      // Finish saving that queue entry so normal promotion can pick it up.
+      const admission: WorkerAdmission = launch.queuedLaunch
+        ? { state: 'queued', position: queuedWorkers(tasks).length + 1 }
+        : { state: 'working' };
+      if (
+        launch.queuedLaunch
+          ? appSessionId !== undefined
+          : !appSessionId || !worktree || !branch || isBlocked(tasks, spec)
+      )
         throw new Error('Worker availability changed. Try starting the task again.');
       const bound: ProjectWorker = {
         ...previous,
@@ -951,30 +988,32 @@ export class ProjectService {
     }
   }
 
-  workerSlots(projectId: string, tasks: readonly ProjectTask[], skipped?: ReadonlySet<string>) {
+  workerCounts(projectId: string, tasks: readonly ProjectTask[]) {
     const reserved = [...this.autoFixSlots.values()].filter((id) => id === projectId).length;
-    return workerSlots(tasks, reserved, skipped);
+    return {
+      running: workersOf(tasks).filter(holdsSlot).length + reserved,
+      queued: queuedWorkers(tasks),
+    };
   }
 
   reserveAutoFix(projectId: string, appSessionId: string, current: () => boolean) {
-    // Serialize with admitWorker, including the gap between its slot check and durable bind.
+    // Serialize the reservation with restarts of this worker.
     return this.change(() => {
       if (!current()) return 'cancelled' as const;
-      const record = this.leadRecord(projectId);
-      if (this.autoFixSlots.has(appSessionId) || !this.workerSlots(projectId, record.tasks).free)
-        return 'busy' as const;
+      this.leadRecord(projectId);
+      if (this.autoFixSlots.has(appSessionId)) return 'busy' as const;
       this.autoFixSlots.set(appSessionId, projectId);
       return () => this.autoFixSlots.delete(appSessionId);
     });
   }
 
-  readyQueuedWorkers(projectId: string, skipped?: ReadonlySet<string>): string[] {
+  readyQueuedWorkers(projectId: string): string[] {
     const record = this.find(projectId);
     if (!record || record.archivedAt !== undefined) return [];
-    const { queued, free } = this.workerSlots(projectId, record.tasks, skipped);
-    return queued
-      .slice(0, free)
-      .filter((id) => !workersOf(record.tasks).some((w) => w.id === id && w.pendingStart));
+    return queuedWorkers(
+      record.tasks.filter((task) => !task.pendingQuestion && !isBlocked(record.tasks, task)),
+      true,
+    );
   }
 
   releaseWorker(
@@ -2163,11 +2202,6 @@ export function workersOf(tasks: readonly ProjectTask[]) {
   return tasks.flatMap((task) => task.workers);
 }
 
-export function nextWorkerId(tasks: readonly ProjectTask[]) {
-  const last = workersOf(tasks).reduce((max, w) => Math.max(max, Number(w.id.slice(1))), 0);
-  return `W${String(last + 1)}`;
-}
-
 function mapWorkers(tasks: ProjectTask[], edit: (worker: ProjectWorker) => ProjectWorker) {
   return tasks.map((task) => {
     const workers = task.workers.map(edit);
@@ -2285,12 +2319,12 @@ function withLead(record: ProjectRecord, lead: ProjectLead): ProjectRecord {
 
 function interruptedStartText(taskId: string, { id, title }: ProjectWorker): string {
   const workerName = title ? `${title} (${taskId}/${id})` : `${taskId}'s worker ${id}`;
-  return `DROIDEX stopped while ${workerName} was starting, so it cannot tell whether the worker began. Its worktree, brief and slot are kept, and it will not be resumed or started again until you check it.`;
+  return `DROIDEX stopped while ${workerName} was starting, so it cannot tell whether the worker began. Its worktree and brief are kept, and it will not be resumed or started again until you check it.`;
 }
 
 export function unsettledStartText(taskId: string, workerId: string, title?: string): string {
   const workerName = title ? `${title} (${taskId}/${workerId})` : `${taskId}'s worker ${workerId}`;
-  return `${workerName} did not confirm its start, or could not be stopped after its start failed, so DROIDEX cannot tell whether it is running. Its worktree, brief and slot are kept, and it will not be resumed or started again until you check it.`;
+  return `${workerName} did not confirm its start, or could not be stopped after its start failed, so DROIDEX cannot tell whether it is running. Its worktree and brief are kept, and it will not be resumed or started again until you check it.`;
 }
 
 function startItemId(task: ProjectWorker): string {
@@ -2301,30 +2335,21 @@ function holdsSlot(task: ProjectWorker): boolean {
   return (task.resumeState ?? task.state) === 'working';
 }
 
-function workerSlots(
-  tasks: readonly ProjectTask[],
-  reserved: number,
-  skipped?: ReadonlySet<string>,
-) {
-  const running = workersOf(tasks).filter(holdsSlot).length + reserved;
-  const free = Math.max(0, WORKER_LIMIT - running);
-  const queued = workersOf(tasks.filter((t) => !t.pendingQuestion))
-    .filter((task) => task.state === 'queued' && task.queuedLaunch && !skipped?.has(task.id))
+function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false) {
+  return workersOf(tasks)
+    .filter(
+      (worker) =>
+        worker.state === 'queued' && worker.queuedLaunch && (!settledOnly || !worker.pendingStart),
+    )
     .sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0))
-    .map((task) => task.id);
-  return {
-    running,
-    limit: WORKER_LIMIT,
-    free,
-    queued,
-    admission(workerId: string) {
-      const index = queued.indexOf(workerId);
-      const position = (index < 0 ? queued.length : index) + 1;
-      return position <= free
-        ? { state: 'working' as const }
-        : { state: 'queued' as const, position };
-    },
-  };
+    .map((worker) => worker.id);
+}
+
+export function isBlocked(tasks: readonly ProjectTask[], spec: { dependsOn?: string[] }) {
+  return (
+    spec.dependsOn?.some((id) => !tasks.some((task) => task.id === id && task.state === 'done')) ??
+    false
+  );
 }
 
 function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): ProjectTask[] {
@@ -2337,31 +2362,24 @@ function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): ProjectTask[]
     if (protectsTask(task))
       throw new Error(`${task.id} has a worker or is done, so it stays in the plan.`);
   }
-  return plan.tasks.map(({ id, title }) => {
+  return plan.tasks.map(({ id, title, dependsOn }) => {
     const task = record.tasks.find((task) => task.id === id);
-    if (!task) return { id, title, state: 'planned', workers: [] };
-    return task.title === title ? task : { ...task, title };
+    const dependencies = dependsOn?.length ? dependsOn : undefined;
+    if (!task)
+      return {
+        id,
+        title,
+        ...(dependencies && { dependsOn: dependencies }),
+        state: 'planned',
+        workers: [],
+      };
+    if (task.title === title && task.dependsOn?.join() === dependencies?.join()) return task;
+    return { ...task, title, dependsOn: dependencies };
   });
 }
 
 function protectsTask(task: ProjectTask) {
   return task.workers.length > 0 || task.state === 'done';
-}
-
-export function checkTaskOrder(
-  tasks: readonly ProjectTask[],
-  plan: ProjectPlan,
-  spec: ProjectPlan['tasks'][number],
-): void {
-  const earlier = plan.tasks.find(
-    (other) =>
-      other.order < spec.order &&
-      !tasks.some((task) => task.id === other.id && task.state === 'done'),
-  );
-  if (earlier)
-    throw new Error(
-      `${spec.id} has order ${String(spec.order)}, and ${earlier.id} (order ${String(earlier.order)}) is not done yet.`,
-    );
 }
 
 export function checkReview(...args: Parameters<typeof reviewConflict>) {
@@ -2429,11 +2447,8 @@ function checkPlanEdits(
       );
     if (old && state === 'done' && next.doneWhen !== old.doneWhen)
       throw new Error(`${task.id} is done; its done-when stays as it was.`);
-    if (
-      !task.workers.some((w) => w.started) &&
-      task.workers.some((w) => w.state === 'queued' || w.pendingStart?.previous?.state === 'queued')
-    )
-      checkTaskOrder(record.tasks, plan, next);
+    if ((state === 'done' || task.workers.some(holdsSlot)) && isBlocked(record.tasks, next))
+      throw new Error(`${task.id} has already started and cannot wait for unfinished work.`);
   }
 }
 

@@ -52,9 +52,7 @@ export function WorkerDetail({
   });
   const takingTurn = useStoreSelector((state) => workerIsRunning(worker, state.sessions));
   // Only a running worker takes turns, a gated one included so its requests can
-  // be answered here: a paused or queued one waits for a slot under the worker
-  // cap, a finished one's checkout is the lead's to verify, and an archived
-  // Project's chats no longer carry its tools.
+  // be answered here. Archived Projects' chats no longer carry their tools.
   const running = !archived && (worker.state === 'working' || worker.state === 'waiting on you');
   // Auto-fix follows the sidecar's own targets: a running or done worker's PR.
   const watchable = running || (!archived && worker.state === 'done');

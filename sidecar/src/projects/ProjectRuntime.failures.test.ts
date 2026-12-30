@@ -158,30 +158,39 @@ async function twoHarnessProject(t: TestContext) {
   };
 }
 
-test('a capacity notification during a refused promotion is not lost', async (t) => {
-  const { h, runtime, projects, id, task, worker } = await queuedWorker(t, false);
-  const chats = h.manager.chatLaunches;
-  const entered = deferred();
-  const refusal = deferred<null>();
-  let attempts = 0;
-  const mock = t.mock.method(chats, 'open', () => {
-    // First refuse without a notification; the Project still has a slot.
-    if (++attempts === 1) return Promise.resolve(null);
-    mock.mock.restore();
-    entered.resolve();
-    return refusal.promise;
-  });
-  await projects.releaseWorker(id, 'W1', 'done');
-  await t.waitFor(() => assert.equal(attempts, 2), { timeout: 1500 });
-  await entered.promise;
-  runtime.capacityChanged();
-  refusal.resolve(null);
-  await t.waitFor(() => assert.equal(task('T5')?.state, 'working'), { timeout: 1500 });
-  await worker.waitForPrompts(1);
-});
+test(
+  'a capacity notification during a refused promotion is not lost',
+  { timeout: 15_000 },
+  async (t) => {
+    const { h, runtime, task, worker, finishDependency } = await queuedWorker(t, false);
+    const chats = h.manager.chatLaunches;
+    const entered = deferred();
+    const refusal = deferred<null>();
+    const open = chats.open.bind(chats);
+    let attempts = 0;
+    t.mock.method(chats, 'open', (...args: Parameters<typeof chats.open>) => {
+      attempts++;
+      if (attempts === 1) return Promise.resolve(null);
+      if (attempts === 2) {
+        entered.resolve();
+        return refusal.promise;
+      }
+      return open(...args);
+    });
+    await finishDependency();
+    await entered.promise;
+    assert.equal(attempts, 2);
+    runtime.capacityChanged();
+    refusal.resolve(null);
+    await worker.waitForPrompts(1);
+    assert.equal(task('T5')?.state, 'working');
+    assert.equal(attempts, 3);
+    assert.equal(worker.prompts.length, 1);
+  },
+);
 
 test('a failing queued worker launch does not spin on its own capacity notification', async (t) => {
-  const { h, runtime, projects, id, problems } = await queuedWorker(t, false);
+  const { h, runtime, projects, id, problems, finishDependency } = await queuedWorker(t, false);
   const chats = h.manager.chatLaunches;
   let attempts = 0;
   t.mock.method(chats, 'open', () => {
@@ -189,7 +198,7 @@ test('a failing queued worker launch does not spin on its own capacity notificat
     runtime.capacityChanged();
     return Promise.reject(new Error('Harness unavailable'));
   });
-  await projects.releaseWorker(id, 'W1', 'done');
+  await finishDependency();
   await t.waitFor(() => assert.equal(problems.length, 1), { timeout: 1500 });
   await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 1500 });
   await projects.readFile(id, 'TEAM.md');
@@ -601,7 +610,7 @@ test('a failed lead leaves its workers running, queues their reports, and one ta
   assert.match(prompt, /T2 done\nThe test for the entry passes\./);
   const restarted = record().lead.appSessionId;
   assert.ok(restarted && restarted !== 'lead');
-  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-6');
+  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-7');
   assert.deepEqual(record().waiting, []);
   assert.deepEqual(record().inbox, []);
   assert.equal(worker('T1').state, 'working');

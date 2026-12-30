@@ -57,6 +57,7 @@ export const projectPlanTaskSchema = z.object({
   owner: z.string(),
   harness: providerKindSchema,
   order: finiteNum,
+  dependsOn: z.array(nonEmptyStr).optional(),
   reviews: nonEmptyStr.optional(),
   doneWhen: z.string(),
   assumptions: z.array(z.string()),

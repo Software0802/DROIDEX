@@ -39,6 +39,7 @@ export function errorMessage(error: unknown) {
 
 export function projectTool<Name extends string, Context>(current: () => Context) {
   let pending = Promise.resolve();
+  const starts = new Map<string, Promise<void>>();
   return function define<S extends z.ZodRawShape>(
     name: Name,
     description: string,
@@ -51,7 +52,14 @@ export function projectTool<Name extends string, Context>(current: () => Context
       description,
       inputSchema: schema.shape,
       handler(raw) {
-        const call = pending.then(async () => {
+        // Start independent tasks together. Other commands still observe all earlier starts.
+        const task = name === 'start_agent' && typeof raw.task === 'string' ? raw.task : undefined;
+        if (!task && starts.size) {
+          pending = Promise.all(starts.values()).then(() => undefined);
+          starts.clear();
+        }
+        const before = task ? (starts.get(task) ?? pending) : pending;
+        const call = before.then(async () => {
           try {
             const context = current();
             const input = schema.strict().parse(raw);
@@ -65,7 +73,9 @@ export function projectTool<Name extends string, Context>(current: () => Context
             return { isError: true, content: [{ type: 'text' as const, text: message }] };
           }
         });
-        pending = call.then(() => undefined);
+        const settled = call.then(() => undefined);
+        if (task) starts.set(task, settled);
+        else pending = settled;
         return call;
       },
     };

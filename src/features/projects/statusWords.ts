@@ -28,7 +28,7 @@ const WAITED_GLYPH: Record<Waited, GlyphStatus> = {
   decision: 'input',
 };
 
-const QUEUED = 'Queued for a free slot';
+const QUEUED = 'Queued';
 
 const quiet = (text: string, glyph: GlyphStatus): StatusWords => ({
   text,

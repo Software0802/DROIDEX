@@ -89,6 +89,7 @@ function plan(count: number): string {
     'owner: writer',
     'harness: claude',
     `order: ${String(index + 1)}`,
+    'depends on: none',
     'done when: it is done',
     'assumptions: none',
   ]);

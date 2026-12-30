@@ -713,7 +713,9 @@ test('bot.open right after launch waits for the sign-in checks and passes over a
           ...catalog.find((item) => item.provider === provider),
           provider,
           readiness,
-          ...(readiness === 'ready' && { accountLabel: 'you@example.com' }),
+          ...(readiness === 'ready'
+            ? { accountLabel: 'you@example.com' }
+            : { message: 'Private CLI diagnostics' }),
         };
       },
     ] as [ProviderKind, ProviderProbe];
@@ -731,8 +733,10 @@ test('bot.open right after launch waits for the sign-in checks and passes over a
   const runtime = botRuntime(t, service, host);
   const opened = runtime.open();
   setImmediate(answered.resolve);
-  const { home } = await opened;
+  const { home, customize } = await opened;
   assert.equal(home.settings?.login.provider, 'claude');
+  const codex = customize.find(({ provider }) => provider === 'codex');
+  assert.equal(codex?.logins[0]?.reason, 'Not signed in.');
 });
 
 test('a tracked first prompt withdrawn before its turn leaves the chat ready for the next delivery', async (t) => {

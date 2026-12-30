@@ -96,6 +96,7 @@ import { isControlNotice } from './commitments.js';
 import {
   checkDelegation,
   harnessView,
+  probeMessage,
   readHarnessState,
   withKnownUsage,
   type HarnessReading,
@@ -400,10 +401,9 @@ async function botCatalog(manager: SessionManager): Promise<ProviderStatus[]> {
 async function harnessStatuses(manager: SessionManager): Promise<ProviderStatus[]> {
   const catalog = await manager.chatProviderCatalog();
   const usable = catalog.filter(({ provider }) => harnessDefinition(provider).bot);
-  // Probe diagnostics can contain arbitrary CLI output. Keep them out of Bot's replies.
   return usable.map((status) => ({
     ...status,
-    ...(status.message && { message: 'Check its CLI in Settings.' }),
+    message: probeMessage(status.readiness),
     ...(status.readiness === 'ready' && !isSignedIn(status) && { readiness: 'unauthenticated' }),
     ...(status.provider === 'droid' && { models: botDroidModels(status.models) }),
   }));

@@ -1593,7 +1593,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const login = provider === 'droid' ? (profile ?? 'main') : null;
     const row = harnesses.find((entry) => entry.profile === login);
     return {
-      unknownLogin: row?.signed_in === null,
+      loginIssue: row?.signed_in === null ? row.unavailable : undefined,
       overLimit: row?.state === 'over',
       resetAt: row && limitReset(row),
     };
@@ -1605,10 +1605,16 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.limit(provider, profile),
     ]);
     const status = catalog.find((entry) => entry.provider === provider);
-    if (limit.unknownLogin || status?.readiness === 'error' || status?.readiness === 'unsupported')
+    // The catalog can recover after the quota read skipped this login.
+    const issue = status?.readiness === 'ready' ? limit.loginIssue : status?.readiness;
+    if (issue === 'missing' || issue === 'unauthenticated')
+      return { available: false as const, ...limit };
+    if (issue === 'unsupported')
+      return { available: false as const, reason: 'This version is not supported.', ...limit };
+    if (!status || issue)
       return { available: false as const, reason: 'Could not check its sign-in.', ...limit };
     // A CLI login can renew an expired token on launch even when usage is unreadable.
-    if (status?.readiness !== 'ready' || (profile && !enabledDroidProfiles().includes(profile)))
+    if (profile && !enabledDroidProfiles().includes(profile))
       return { available: false as const, ...limit };
     let selection: Pick<ProviderStatus, 'models' | 'defaultModelId'> = status;
     if (provider === 'droid' && profile) {

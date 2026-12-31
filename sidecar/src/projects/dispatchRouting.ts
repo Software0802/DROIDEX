@@ -51,9 +51,19 @@ export interface Named {
   profile?: DroidProfile | 'main';
 }
 
+/** A TEAM.md routing line: where the user wants one kind of task to run. */
+export interface TeamRoute {
+  /** The kind of task, in the user's words. */
+  kind: string;
+  /** Preferred first. */
+  harnesses: ProviderKind[];
+}
+
 interface RouteInput {
   shape: WorkShape;
   named?: Named;
+  /** The user's saved lines for this work, when nothing is named. Only their harnesses take it, in order. */
+  preferred?: readonly TeamRoute[];
   settings: Pick<DispatchSettings, 'own' | 'levels'>;
   offerings: readonly Offering[];
   /** Why this work may not go to a model, when it may not. */
@@ -324,6 +334,25 @@ export function matchesName(offering: Offering, { model: name, harness, profile 
   return [bare, plain].some((id) => id === model.id || id === model.alias);
 }
 
+const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}+#]*/gu) ?? [];
+
+/** The lines a task falls under: one names its owner, or only words its title has. */
+export function matchingRoutes(
+  routing: readonly TeamRoute[],
+  { owner, title }: { owner: string; title: string },
+): TeamRoute[] {
+  const inTitle = new Set(words(title));
+  return routing.filter(({ kind }) => {
+    const terms = words(kind);
+    return (
+      kind.toLowerCase() === owner.toLowerCase() ||
+      (terms.length > 0 && terms.every((term) => inTitle.has(term)))
+    );
+  });
+}
+
+export const routeText = ({ kind, harnesses }: TeamRoute) => `"${kind}: ${harnesses.join(', ')}"`;
+
 /** Where each level's models come from: the user's levels, or what is signed in while they set none. */
 function placements({ settings, offerings }: Pick<RouteInput, 'settings' | 'offerings'>) {
   const at = (level: WorkLevel) =>
@@ -334,7 +363,7 @@ function placements({ settings, offerings }: Pick<RouteInput, 'settings' | 'offe
 }
 
 export function routeWork(input: RouteInput): RouteResult {
-  const { shape, named, settings, refuse, lastUsed } = input;
+  const { shape, named, preferred = [], settings, refuse, lastUsed } = input;
   const refused = new Map<Offering, string>();
   const offerings = input.offerings.filter((offering) => {
     const reason = refuse?.(offering);
@@ -344,15 +373,23 @@ export function routeWork(input: RouteInput): RouteResult {
   const inScope = named ? offerings.filter((offering) => matchesName(offering, named)) : offerings;
   const settled = named?.model ? namedLevel(settings.levels, inScope) : levelFor(shape);
   const { level } = settled;
-  const { at, fallback } = placements({ settings, offerings: inScope });
   // Asking for the strongest models, or for a redo, is never met with less.
   const holdsLevel = shape.asked === true || shape.redo !== undefined;
-  const rungs: { level?: WorkLevel; offerings: Offering[] }[] = named?.model
+  const ladder = (scope: Offering[]) => {
+    const { at, fallback } = placements({ settings, offerings: scope });
+    return (holdsLevel && !fallback ? [level] : LADDERS[level]).map((rung) => ({
+      level: rung,
+      fallback,
+      offerings: at(rung),
+    }));
+  };
+  const harnesses = [...new Set(preferred.flatMap((route) => route.harnesses))];
+  const scopes = preferred.length
+    ? harnesses.map((harness) => inScope.filter((offering) => offering.harness === harness))
+    : [inScope];
+  const rungs: { level?: WorkLevel; fallback?: boolean; offerings: Offering[] }[] = named?.model
     ? [{ offerings: inScope }]
-    : (holdsLevel && !fallback ? [level] : LADDERS[level]).map((rung) => ({
-        level: rung,
-        offerings: at(rung),
-      }));
+    : scopes.flatMap(ladder);
   // The On demand level never opens by itself, and neither does a level the ladder skips.
   const weighed: Offering[] = [];
   for (const rung of rungs) {
@@ -363,6 +400,7 @@ export function routeWork(input: RouteInput): RouteResult {
     );
     if (!picked) continue;
     const { chosen } = picked;
+    const saved = preferred.find((route) => route.harnesses.includes(chosen.harness));
     let modelBy: WorkerRoute['modelBy'] = 'level';
     let modelWhy = picked.why;
     if (named?.model) {
@@ -371,7 +409,10 @@ export function routeWork(input: RouteInput): RouteResult {
     } else if (named) {
       modelBy = 'named-harness';
       modelWhy = `You asked for ${names[chosen.harness]}. ${picked.why}`;
-    } else if (fallback) {
+    } else if (saved) {
+      modelBy = 'named-harness';
+      modelWhy = `By your saved preference ${routeText(saved)}. ${picked.why}`;
+    } else if (rung.fallback) {
       modelBy = 'unplaced';
       modelWhy = `No model you are signed in to is in a level yet. ${picked.why}`;
     } else if (rung.level && rung.level !== level) {
@@ -412,7 +453,7 @@ export function routeWork(input: RouteInput): RouteResult {
   const placed = rungs.some((rung) => rung.level && settings.levels[rung.level].length > 0);
   return {
     level,
-    cause: spent ? 'spent' : placed || named || !settings.own ? 'none-available' : 'none-placed',
+    cause: spent ? 'spent' : placed || named || preferred.length || !settings.own ? 'none-available' : 'none-placed',
     ...(spent && {
       spent: {
         harness: spent.harness,

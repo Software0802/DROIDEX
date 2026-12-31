@@ -50,7 +50,8 @@ export function placeWork(
   { taskId, ...request }: Request,
 ): RouteResult {
   const result = routeWork(request);
-  if (result.chosen || result.cause !== 'spent' || keepsRoute(request)) return result;
+  if (result.chosen || result.cause !== 'spent' || request.preferred?.length || keepsRoute(request))
+    return result;
   const held = stopsOf(record).find(
     (stop) => stop.level === result.level && !keepsRoute(stop) && typeof stop.answer === 'object',
   );

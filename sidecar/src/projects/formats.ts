@@ -6,6 +6,7 @@ import {
   type ProviderKind,
 } from '@droidex/protocol';
 
+import type { TeamRoute } from './dispatchRouting.js';
 import type { ProjectRecord, ProjectWake } from './types.js';
 
 export const PROJECT_PROSE_GUIDE =
@@ -229,13 +230,6 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
 
 // TEAM.md
 
-interface TeamRoute {
-  /** The kind of task, in the user's words. */
-  kind: string;
-  /** Preferred first. */
-  harnesses: ProviderKind[];
-}
-
 export interface Team {
   rules: string[];
   decisions: string[];
@@ -288,6 +282,12 @@ function teamRoute(entry: string): TeamRoute | undefined {
   if (!harnesses.every((kind) => kind !== undefined) || new Set(harnesses).size < harnesses.length)
     return undefined;
   return { kind: route[1].trim(), harnesses };
+}
+
+/** The routing lines that can be read, even while the rest of TEAM.md is a draft. */
+export function parseTeamRouting(text: string): TeamRoute[] {
+  const entries = teamEntries(text, []).get('Routing')?.entries ?? [];
+  return entries.flatMap((entry) => teamRoute(entry.text) ?? []);
 }
 
 export function parseTeam(text: string): Parsed<Team> {

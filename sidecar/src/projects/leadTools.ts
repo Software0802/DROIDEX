@@ -26,15 +26,18 @@ import type { HarnessLimits } from '../providers/harnessLimits.js';
 import type { LibraryService } from '../library/LibraryService.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
 import { workerFolder } from './projectFolder.js';
-import { parsePlan, PROJECT_PROSE_GUIDE, type Brief } from './formats.js';
+import { parsePlan, parseTeamRouting, PROJECT_PROSE_GUIDE, type Brief } from './formats.js';
 import {
   levelEffort,
   levelFor,
   matchesName,
+  matchingRoutes,
   nextLevelUp,
+  routeText,
   type Named,
   type Offering,
   type RouteResult,
+  type TeamRoute,
   type WorkShape,
 } from './dispatchRouting.js';
 import { addStop, placeWork, stopFor } from './dispatchStops.js';
@@ -347,6 +350,12 @@ function launchProfile(provider: ProviderKind, profile: z.infer<typeof profileIn
   return profile;
 }
 
+/** Whether this worker reviews what the task's owner builds, so what is set for the owner is not for it. */
+function reviewsOwner(label: string, owner: string) {
+  const isReviewer = (role: string) => role.toLowerCase() === 'reviewer';
+  return isReviewer(label) && !isReviewer(owner);
+}
+
 /** A start that names nothing itself runs where its task's plan entry says, as 1.8.4 set it up. */
 function withPlanned(
   input: z.infer<typeof startInput>,
@@ -359,9 +368,7 @@ function withPlanned(
 ): z.infer<typeof startInput> {
   const { harness } = spec;
   const named = input.model ?? input.profile ?? (input.harness !== harness && input.harness);
-  // A reviewer may not run where the builder does, so the plan's harness is not for it.
-  const isReviewer = (role: string) => role.toLowerCase() === 'reviewer';
-  if (!harness || named || (isReviewer(label) && !isReviewer(spec.owner))) return input;
+  if (!harness || named || reviewsOwner(label, spec.owner)) return input;
   if (!earlier || earlier.harness !== harness) return { ...input, harness };
   // A stronger model was asked for, so only the harness and its login stay.
   if (shape.asked || shape.redo) return { ...input, harness, profile: earlier.profile };
@@ -753,18 +760,26 @@ export function leadTools(
       throw new Error(
         `No signed-in harness offers ${model}. check_limits lists each one’s models.`,
       );
+    const team = named ? undefined : await projects.readFile(projectId, 'TEAM.md');
+    const preferred = matchingRoutes(
+      parseTeamRouting(team?.content ?? ''),
+      reviewsOwner(label, spec.owner) ? { owner: label, title: '' } : spec,
+    );
     const record = current();
     const placed = placeWork(record, {
       taskId: task.id,
       shape,
       named,
+      preferred,
       settings,
       offerings,
       lastUsed: projects.modelsLastUsed(),
       refuse: ({ harness, model }) =>
         reviewConflict(record.tasks, plan, spec, { label, harness, modelId: model.id }),
     });
-    return { ...placed, shape, named };
+    // A saved preference waits like a named harness: for the first of its harnesses to be back.
+    const waitsFor = preferred.length && !placed.chosen ? placed.spent : undefined;
+    return { ...placed, shape, preferred, named: waitsFor ? { harness: waitsFor.harness } : named };
   }
 
   /** What a finished step established, for the worker that builds on it. */
@@ -795,16 +810,23 @@ export function leadTools(
   /** A start with no model to run on: a spent allowance waits, and anything else is said at once. */
   async function stopStart(
     id: string,
-    stopped: Extract<RouteResult, { chosen?: undefined }> & { shape: WorkShape; named?: Named },
+    stopped: Extract<RouteResult, { chosen?: undefined }> & {
+      shape: WorkShape;
+      named?: Named;
+      preferred: readonly TeamRoute[];
+    },
   ) {
     const words = WORK_LEVEL_LABELS[stopped.level].toLowerCase();
+    const only = stopped.preferred.length
+      ? ` The user's saved preference ${stopped.preferred.map(routeText).join(' and ')} in TEAM.md keeps it to those harnesses.`
+      : '';
     if (stopped.cause === 'none-placed')
       throw new Error(
         `The user has no model in the level for ${words} work, and no reset changes that. Ask them to add one to their work levels, or start it at another level if they agree.`,
       );
     if (!stopped.spent)
       throw new Error(
-        `No model for ${words} work can take ${id} now: ${levelFor(stopped.shape).levelWhy} check_limits shows which harnesses are signed in. For a review, the builder’s own harness does not count.`,
+        `No model for ${words} work can take ${id} now: ${levelFor(stopped.shape).levelWhy}${only} check_limits shows which harnesses are signed in. For a review, the builder’s own harness does not count.`,
       );
     await projects.changeStops(
       projectId,
@@ -829,7 +851,7 @@ export function leadTools(
     return {
       task: id,
       state: 'waiting for allowance',
-      reason: `The ${names[by]} allowance for ${words} work is spent${resetsAt === undefined ? '' : ` until ${localTime(resetsAt)}`}.`,
+      reason: `The ${names[by]} allowance for ${words} work is spent${resetsAt === undefined ? '' : ` until ${localTime(resetsAt)}`}.${only}`,
       next,
     };
   }

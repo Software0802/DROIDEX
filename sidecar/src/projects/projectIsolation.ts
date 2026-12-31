@@ -97,15 +97,75 @@ export function recordFingerprint(record: Readonly<ProjectRecord>): string {
   return sha256Hex(JSON.stringify(canonicalValue(record))).slice(0, 24);
 }
 
-/** Whether a record currently carries v2-only rules/intents that a legacy v1 client must not overwrite or run. */
+/** Whether a record currently carries v2-only rules/conditions/proofs/intents that a legacy v1 client must not overwrite or run. */
 export function effectiveDowngradeProtection(
   record: Readonly<ProjectRecord>,
 ): ProjectDowngradeProtection | undefined {
-  const guard = record.downgradeProtection;
-  if (!guard) return undefined;
-  const active =
-    guard.minWriterVersion > 1 || guard.activeRestrictions > 0 || guard.pendingIntents > 0;
-  return active ? guard : undefined;
+  const reasons: string[] = [];
+  const activeRestrictions = (record.restrictions ?? []).filter(
+    (entry) => entry.status === 'active' || entry.status === 'pending-clarification',
+  );
+  if (activeRestrictions.length > 0) {
+    reasons.push(
+      ...activeRestrictions.map(
+        (entry) => `${entry.kind} (${entry.status}, rev ${String(entry.ruleRevision)})`,
+      ),
+    );
+  }
+  const conditionsCount = record.conditions?.length ?? 0;
+  if (conditionsCount > 0) {
+    reasons.push(`${String(conditionsCount)} acceptance condition(s)`);
+  }
+  const provenanceCount = record.copiedProvenance?.length ?? 0;
+  if (provenanceCount > 0) {
+    reasons.push(`${String(provenanceCount)} read-only provenance copy(ies)`);
+  }
+  if (
+    record.deliveryStages &&
+    (record.deliveryStages.check !== undefined ||
+      record.deliveryStages.merge !== undefined ||
+      record.deliveryStages.package !== undefined ||
+      record.deliveryStages.release !== undefined)
+  ) {
+    reasons.push('delivery stage proofs');
+  }
+  if (
+    record.tasks.some(
+      (task) =>
+        (task.authorChain?.length ?? 0) > 0 ||
+        (task.taskRevision !== undefined && task.taskRevision > 1) ||
+        (task.verificationStatus !== undefined && task.verificationStatus !== 'unverified') ||
+        task.verifiedAtTaskRevision !== undefined ||
+        task.verifiedAtSourceCommit !== undefined ||
+        task.newCommitsAfterVerification === true,
+    )
+  ) {
+    reasons.push('task verification/author-chain state');
+  }
+
+  const explicit = record.downgradeProtection;
+  const explicitActive =
+    explicit !== undefined &&
+    (explicit.minWriterVersion > 1 ||
+      explicit.activeRestrictions > 0 ||
+      explicit.pendingIntents > 0);
+  if (!explicitActive && reasons.length === 0) return undefined;
+
+  const mergedReasons = [...new Set([...(explicitActive ? explicit.reasons : []), ...reasons])];
+  return {
+    minWriterVersion: Math.max(
+      explicitActive ? explicit.minWriterVersion : 1,
+      PROJECT_STORAGE_FORMAT_VERSION,
+    ),
+    reasons: mergedReasons.length > 0 ? mergedReasons : ['v2 downgrade guard active'],
+    ruleRevision: Math.max(explicit?.ruleRevision ?? 0, record.ruleRevision ?? 0),
+    activeRestrictions: Math.max(
+      explicitActive ? explicit.activeRestrictions : 0,
+      activeRestrictions.length,
+    ),
+    pendingIntents: explicitActive ? explicit.pendingIntents : 0,
+    updatedAt: Math.max(explicit?.updatedAt ?? 0, record.updatedAt),
+  };
 }
 
 const PROVENANCE_PREFIX = '<!-- droidex-provenance:';

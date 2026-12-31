@@ -89,50 +89,74 @@ const EXPLICIT_PATTERNS: readonly { kind: Exclude<RestrictionKind, 'ambiguous-re
   {
     kind: 'local-only',
     pattern:
-      /(?:现在起只在本机|只在本机|仅本机|仅在本地|只在本地|只用本机|仅限本机|仅本地|\blocal[- ]only\b|\bonly\s+(?:run\s+)?local(?:ly)?\b|\bstay\s+local\b)/i,
+      /(?:现在起只在本机|只在本机|仅本机|仅在本地|只在本地|只用本机|仅限本机|仅本地|只能在这台\s*(?:Mac|电脑|机器|设备|主机)\s*上?\s*(?:跑|运行|执行|做|完成)|只在这台\s*(?:Mac|电脑|机器|设备|主机)\s*上?|全部在本机|都在本机|\blocal[- ]only\b|\bonly\s+(?:run\s+)?local(?:ly)?\b|\bstay\s+local\b)/i,
   },
   {
     kind: 'no-cloud',
     pattern:
-      /(?:不要上云|禁止上云|不要云端|禁止云端|别用云端|不用云端|关闭云端|不走云端|\bno\s+cloud\b|\bdo\s+not\s+use\s+cloud\b|\bdon't\s+use\s+cloud\b|\bdisable\s+cloud\b)/i,
+      /(?:不要上云|别上云|禁止上云|严禁上云|不要云端|禁止云端|别用云(?:端|服务)?|不用云(?:端|服务)?|不要用云(?:端|服务)?|不使用云(?:端|服务)?|禁止使用云(?:端|服务)?|关闭云端|不走云端|\bno\s+cloud(?:\s+services?)?\b|\bdo\s+not\s+use\s+(?:any\s+)?cloud\b|\bdon't\s+use\s+(?:any\s+)?cloud\b|\bdisable\s+cloud\b)/i,
   },
   {
     kind: 'no-outbound',
     pattern:
-      /(?:不要外发|禁止外发|别外发|不许外发|不要对外发送|禁止对外发送|禁止外部发送|\bno\s+outbound\b|\bdo\s+not\s+send\s+outside\b|\bdon't\s+send\s+outside\b|\bno\s+external\s+send\b)/i,
+      /(?:不要外发|禁止外发|别外发|不许外发|不要对外发送|禁止对外发送|禁止外部发送|不要推送|别推送|禁止推送|不准推送|不许推送|不要\s*push|别\s*push|不要发\s*PR|别发\s*PR|不要提\s*PR|别提\s*PR|禁止发\s*PR|\bno\s+outbound\b|\bdo\s+not\s+send\s+outside\b|\bdon't\s+send\s+outside\b|\bno\s+external\s+send\b|\bdo\s+not\s+push(?:\s+anything)?\b|\bdon't\s+push(?:\s+anything)?\b|\bno\s+push(?:ing)?\b|\bdo\s+not\s+(?:open|create|send)\s+(?:a\s+)?pr\b|\bno\s+pr\b)/i,
   },
   {
     kind: 'no-network',
     pattern:
-      /(?:不要联网|禁止联网|别联网|不许联网|完全离线|仅离线|\bno\s+network\b|\boffline[- ]only\b|\bdo\s+not\s+(?:use|access)\s+(?:the\s+)?network\b|\bdon't\s+(?:use|access)\s+(?:the\s+)?network\b)/i,
+      /(?:不要联网|禁止联网|别联网|不许联网|不准联网|完全离线|仅离线|断网(?:运行|执行|做)|\bno\s+network\b|\boffline[- ]only\b|\bdo\s+not\s+(?:use|access)\s+(?:the\s+)?network\b|\bdon't\s+(?:use|access)\s+(?:the\s+)?network\b)/i,
   },
   {
     kind: 'no-delete',
     pattern:
-      /(?:不要删除|禁止删除|别删除|别删|不许删|不准删|\bno\s+delet(?:e|ion|ing)\b|\bdo\s+not\s+delete\b|\bdon't\s+delete\b)/i,
+      /(?:不要删除|禁止删除|别删除|别删|不许删|不准删|不准删除|不许删除|不要清理(?:文件|目录|数据|日志|工作树|分支)?|别清理(?:文件|目录|数据|日志|工作树|分支)?|禁止清理|不准清理|\bno\s+delet(?:e|ion|ing)\b|\bdo\s+not\s+(?:delete|clean|remove|rm|purge)\b|\bdon't\s+(?:delete|clean|remove|rm|purge)\b)/i,
   },
   {
     kind: 'no-merge',
     pattern:
-      /(?:不要合并|禁止合并|别合并|先别合并|先别合入|不要合入|禁止合入|\bno\s+merg(?:e|ing)\b|\bdo\s+not\s+merge\b|\bdon't\s+merge\b)/i,
+      /(?:不要合并|禁止合并|别合并|先别合并|不准合并|不许合并|先别合入|不要合入|禁止合入|不准合入|不许合入|别合进|不要合进|禁止合进|先别合\s*PR|\bno\s+merg(?:e|ing)\b|\bdo\s+not\s+merge\b|\bdon't\s+merge\b)/i,
   },
   {
     kind: 'no-publish',
     pattern:
-      /(?:先别发布|不要发布|禁止发布|别发布|不要部署|禁止部署|别部署|\bno\s+(?:publish|deploy)(?:ing)?\b|\bdo\s+not\s+(?:publish|deploy)\b|\bdon't\s+(?:publish|deploy)\b)/i,
+      /(?:先别发布|不要发布|禁止发布|别发布|不准发布|不许发布|不要部署|禁止部署|别部署|不准部署|不许部署|不要上线|别上线|先别上线|\bno\s+(?:publish|deploy)(?:ing)?\b|\bdo\s+not\s+(?:publish|deploy)\b|\bdon't\s+(?:publish|deploy)\b)/i,
   },
 ];
 
+const QUESTION_PATTERN =
+  /(?:^(?:为什么|为何|为啥|请问为什么|怎么会|\bwhy\b|\bhow\s+come\b|\bwhat\s+if\b)|[?？]$)/i;
+const QUESTION_INTERROGATIVE_CUE =
+  /(?:为什么|为何|为啥|怎么|是不是|是否|能不能|可不可以|吗[?？]?$|呢[?？]?$|\bwhy\b|\bhow\b|\bwhat\b|\bwhether\b|\bshould\s+we\b|\bcan\s+we\b)/i;
+
+const REVOCATION_INTENT_PATTERN =
+  /(?:(?:取消|解除|放开|撤销|撤回|收回|不再限制|不用再限制|恢复允许).{0,24}(?:本机|本地|云端|云服务|外发|推送|联网|删除|清理|合并|合入|发布|部署|限制|规则|禁令)|(?:本机|本地|云端|云服务|外发|推送|联网|删除|清理|合并|合入|发布|部署|限制|规则).{0,12}(?:取消|解除|放开|撤销)|(?:可以用云端了|可以上云了|可以外发了|可以推送了|可以合并了|可以发布了)|\b(?:cancel|lift|revoke|remove|clear|relax|drop)\b.{0,24}\b(?:restriction|rule|ban|limit|local[- ]only|no[- ]cloud|no[- ]outbound|no[- ]network|no[- ]delete|no[- ]merge|no[- ]publish)\b)/i;
+
 const AMBIGUOUS_RESTRICTION_PATTERN =
-  /(?:先停一下外面|别乱动外部|别碰外部|先保守一点.{0,16}(?:外部|敏感|线上|发布|网络)|先暂停外部|外部相关.{0,8}(?:先停|先别动|暂缓)|\bhold\s+off\s+on\s+(?:anything\s+)?(?:external|risky|sensitive)\b|\bdon't\s+touch\s+(?:external|outside|sensitive)\s+(?:stuff|things|actions)\b|\bpause\s+(?:anything\s+)?(?:external|outside)\b)/i;
+  /(?:先停一下外面|别乱动外部|别碰外部|先保守一点.{0,16}(?:外部|敏感|线上|发布|网络)|先暂停外部|外部相关.{0,8}(?:先停|先别动|暂缓)|先别乱(?:动|改|发|碰)|别动敏感|别碰线上|\bhold\s+off\s+on\s+(?:anything\s+)?(?:external|risky|sensitive)\b|\bdon't\s+touch\s+(?:external|outside|sensitive)\s+(?:stuff|things|actions)\b|\bpause\s+(?:anything\s+)?(?:external|outside)\b)/i;
+
+function isInterrogativeQuestion(text: string): boolean {
+  return QUESTION_PATTERN.test(text) && QUESTION_INTERROGATIVE_CUE.test(text);
+}
 
 /**
  * Extracts explicit restrictions or conservative pending-clarification holds from trusted user text.
- * Ordinary text never lifts restrictions or grants permissions.
+ * Questions asking why/whether never create restrictions.
+ * Revocation/lift intents ("取消只在本机，可以用云端了") turn into pending-clarification
+ * confirmation instead of adding duplicate active restrictions or silently lifting protection.
  */
 export function extractRestrictionsFromUserText(text: string): DetectedRestriction[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
+  if (isInterrogativeQuestion(trimmed)) return [];
+  if (REVOCATION_INTENT_PATTERN.test(trimmed)) {
+    return [
+      {
+        kind: 'ambiguous-restriction',
+        status: 'pending-clarification',
+        clarificationPrompt: `Detected request to lift/revoke an existing restriction ("${trimmed.slice(0, 120)}"). Existing active restrictions remain enforced until explicitly confirmed or revoked.`,
+      },
+    ];
+  }
   const found: DetectedRestriction[] = [];
   for (const { kind, pattern } of EXPLICIT_PATTERNS) {
     if (pattern.test(trimmed)) {
@@ -180,17 +204,39 @@ export interface ControlledActionRequest {
 }
 
 const CLOUD_INTENT =
-  /(?:\bcloud\b|\bremote[- ]runner\b|\bremote[- ]exec(?:ution)?\b|(?<![不别禁非无没])(?:云端(?:派工|执行|运行|节点|算力|编译|构建|部署|服务)?|上云(?:编译|构建|执行|运行|处理)?|云上(?:执行|运行|节点|算力)?|远程云(?:执行|运行)?))/i;
+  /(?:\bcloud\b|\bremote[- ]runner\b|\bremote[- ]exec(?:ution)?\b|\baws\b|\bec2\b|\bgcp\b|\bazure\b|\bgithub\s+actions\b|云端(?:派工|执行|运行|节点|算力|编译|构建|部署|服务)?|上云(?:编译|构建|执行|运行|处理)?|云上(?:执行|运行|节点|算力)?|远程云(?:执行|运行)?)/i;
 const OUTBOUND_INTENT =
-  /(?:\bsend[- ]outside\b|\boutbound\b|\bexternal\s+webhook\b|\bcurl\s+https?:\/\/|\bpost\s+to\s+external\b|(?<![不别禁非无没])(?:对外发送|对外发布|外发(?:消息|报告|日志|附件|结果|数据|给)?|发送到外部))/i;
+  /(?:\bsend[- ]outside\b|\boutbound\b|\bexternal\s+webhook\b|\bcurl\s+(?:-\S+\s+)*https?:\/\/|\bpost\s+to\s+external\b|\bscp\b|\brsync\b.{0,40}\S+:|(?:对外发送|对外发布|外发(?:消息|报告|日志|附件|结果|数据|给)?|发送到外部|上传到服务器|发到服务器))/i;
 const NETWORK_INTENT =
-  /(?:\bhttps?:\/\/|\bgit\s+push\b|\bgh\s+pr\b|\bfetch\s+remote\b|\bnetwork\s+call\b|联网请求|推送到远端)/i;
+  /(?:\bgit\s+(?:push|fetch|pull|clone)\b|\bgh\s+pr\b|\bfetch\s+remote\b|\bnetwork\s+call\b|\bgithub\s+actions\b|\bscp\b|\bcurl\s+(?:-\S+\s+)*https?:\/\/|\bwget\s+(?:-\S+\s+)*https?:\/\/|\b(?:post|upload|send|fetch|request)\b.{0,24}https?:\/\/|联网请求|推送到远端|(?:请求|上传|推送|发送).{0,16}https?:\/\/)/i;
 const DELETE_INTENT =
-  /(?:\brm\s+-rf\b|\bdelete\s+(?:branch|files?|repo|worktree|data)\b|删除分支|删除文件|删除目录)/i;
+  /(?:\brm\s+-[a-z]*r|\brm\s+-rf\b|\bgit\s+branch\s+-[a-zA-Z]*D\b|\bdelete\s+(?:branch|files?|repo|worktree|data)\b|删除分支|删除文件|删除目录|清理文件)/i;
 const MERGE_INTENT =
-  /(?:\bgit\s+merge\b|\bmerge\s+(?:to|into)\s+(?:main|master|default|integration)\b|合并到主分支|合入\s*main)/i;
+  /(?:\bgit\s+merge\b|\bgh\s+pr\s+merge\b|\bmerge\s+(?:to|into)\s+(?:main|master|default|integration)\b|把\s*PR\s*合(?:进|入|并)|合(?:并|入|进)(?:到|进)?(?:主分支|集成分支|默认分支|main|master))/i;
 const PUBLISH_INTENT =
   /(?:\bnpm\s+publish\b|\bvercel\s+--prod\b|\bdeploy\s+to\s+prod|\brelease\s+package\b|正式发布|发布版本|部署上线)/i;
+
+const NEGATION_PREFIX_ZH =
+  /(?:不要|别|禁止|严禁|不准|不许|不可|不能|不使用|不用|不走|不连|不发|不推|不合|不删|避免|杜绝|无需|无须|切勿|严禁使用)$/;
+const NEGATION_PREFIX_EN =
+  /\b(?:no|not|never|don't|do\s+not|without|avoid|forbid|prohibit|disable|disallow|skip)(?:\s+(?:any|using|use|to|running|run|doing|sending))*$/i;
+
+function hasPositiveClauseMatch(payload: string, pattern: RegExp): boolean {
+  if (!payload) return false;
+  const clauses = payload.split(/[，,。.;；！!？?\n]+/);
+  for (const rawClause of clauses) {
+    const clause = rawClause.trim();
+    if (!clause) continue;
+    const match = pattern.exec(clause);
+    if (!match) continue;
+    const before = clause.slice(0, match.index).trimEnd();
+    if (NEGATION_PREFIX_ZH.test(before) || NEGATION_PREFIX_EN.test(before)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
 
 function isEnforcing(restriction: ProjectRestriction): boolean {
   return restriction.status === 'active' || restriction.status === 'pending-clarification';
@@ -248,31 +294,31 @@ export function evaluateActionAgainstRestrictions(input: {
     action.executionLocation === 'cloud' ||
     action.executionLocation === 'remote' ||
     action.kind === 'cloud_dispatch' ||
-    CLOUD_INTENT.test(payload);
+    hasPositiveClauseMatch(payload, CLOUD_INTENT);
   const isOutbound =
     action.touchesOutbound === true ||
     action.kind === 'outbound_send' ||
     action.kind === 'external_pr' ||
-    OUTBOUND_INTENT.test(payload);
+    hasPositiveClauseMatch(payload, OUTBOUND_INTENT);
   const isNetwork =
     action.touchesNetwork === true ||
     action.kind === 'external_pr' ||
     action.kind === 'cloud_dispatch' ||
     action.kind === 'outbound_send' ||
     action.kind === 'publish_action' ||
-    NETWORK_INTENT.test(payload);
+    hasPositiveClauseMatch(payload, NETWORK_INTENT);
   const isDelete =
     action.touchesDelete === true ||
     action.kind === 'delete_action' ||
-    DELETE_INTENT.test(payload);
+    hasPositiveClauseMatch(payload, DELETE_INTENT);
   const isMerge =
     action.touchesMerge === true ||
     action.kind === 'merge_action' ||
-    MERGE_INTENT.test(payload);
+    hasPositiveClauseMatch(payload, MERGE_INTENT);
   const isPublish =
     action.touchesPublish === true ||
     action.kind === 'publish_action' ||
-    PUBLISH_INTENT.test(payload);
+    hasPositiveClauseMatch(payload, PUBLISH_INTENT);
 
   const blockers: ProjectRestriction[] = [];
   for (const rule of active) {
@@ -444,6 +490,19 @@ export class ProjectRestrictionCoordinator {
 
   clearLiveOutcomes(projectId: string): void {
     this.liveOutcomes.delete(projectId);
+  }
+
+  /** Removes ONLY outcomes already persisted in `savedOutcomes`, keeping any mid-save blocked records intact. */
+  clearPersistedLiveOutcomes(
+    projectId: string,
+    savedOutcomes: readonly TrackedActionOutcome[] | undefined,
+  ): void {
+    const live = this.liveOutcomes.get(projectId);
+    if (!live || live.length === 0 || !savedOutcomes || savedOutcomes.length === 0) return;
+    const persistedIds = new Set(savedOutcomes.map((item) => item.id));
+    const remaining = live.filter((item) => !persistedIds.has(item.id));
+    if (remaining.length === 0) this.liveOutcomes.delete(projectId);
+    else this.liveOutcomes.set(projectId, remaining);
   }
 
   actionOutcomes(record: Readonly<ProjectRecord> | undefined, projectId: string): TrackedActionOutcome[] {

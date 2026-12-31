@@ -375,8 +375,14 @@ export class ProjectService {
    * Synchronously enforces current restrictions and delivery confirmation before/after async prep, claim, and dispatch.
    * Records a `blocked` audit entry and throws when refused.
    */
-  assertActionAllowed(projectId: string, action: ControlledActionRequest): ActionRuleEvaluation {
-    if (action.kind !== 'local_read') this.assertLeadStateConfirmed(projectId, action.kind);
+  assertActionAllowed(
+    projectId: string,
+    action: ControlledActionRequest,
+    options: { skipLeadConfirmation?: boolean } = {},
+  ): ActionRuleEvaluation {
+    if (action.kind !== 'local_read' && !options.skipLeadConfirmation) {
+      this.assertLeadStateConfirmed(projectId, action.kind);
+    }
     const evaluation = this.evaluateAction(projectId, action);
     if (!evaluation.allowed) {
       const reason = evaluation.reason ?? `Action "${action.kind}" blocked by active restriction.`;
@@ -428,8 +434,8 @@ export class ProjectService {
       const record = this.find(projectId);
       if (!record || this.restrictionCoordinator.unsavedHold(projectId)) return;
       const merged = this.restrictionCoordinator.mergeOutcomes(record, projectId);
-      await this.replace({ ...record, actionOutcomes: merged });
-      this.restrictionCoordinator.clearLiveOutcomes(projectId);
+      const saved = await this.replace({ ...record, actionOutcomes: merged });
+      this.restrictionCoordinator.clearPersistedLiveOutcomes(projectId, saved.actionOutcomes);
     }).catch(() => undefined);
     return entry;
   }
@@ -614,6 +620,27 @@ export class ProjectService {
     });
   }
 
+  /**
+   * Synchronously validates and stages a confirmed delivery overlay without waiting on disk I/O,
+   * so the immediately following `settleLeadWake` persists both inbox and confirmation in one save.
+   */
+  stageLeadDeliveryConfirmation(
+    projectId: string,
+    key: LeadDeliveryConfirmationKey,
+  ): LeadDeliveryConfirmationResult {
+    const record = this.find(projectId);
+    if (!record || record.archivedAt !== undefined)
+      return { accepted: false, reason: 'project-inactive' };
+    const outcome = this.recoveryCoordinator.validateAndBuildConfirmation({
+      record,
+      key,
+      effectiveRuleRevision: this.effectiveRuleRevision(projectId),
+      now: this.now(),
+    });
+    if (!outcome.ok) return outcome.result;
+    return { accepted: true, confirmed: outcome.nextState.confirmed };
+  }
+
   confirmLeadDelivery(
     projectId: string,
     key: LeadDeliveryConfirmationKey,
@@ -684,13 +711,9 @@ export class ProjectService {
         staged?.batch ? this.applyStagedBatchToRecord(record, staged.batch) : record,
       );
       if (staged?.batch) {
-        this.restrictionCoordinator.clearLiveOutcomes(projectId);
-        this.restrictionCoordinator.settleOverlay(
-          projectId,
-          staged.batch,
-          undefined,
-          this.find(projectId),
-        );
+        const latest = this.find(projectId);
+        this.restrictionCoordinator.clearPersistedLiveOutcomes(projectId, latest?.actionOutcomes);
+        this.restrictionCoordinator.settleOverlay(projectId, staged.batch, undefined, latest);
       }
       return result;
     } catch (error) {
@@ -743,7 +766,7 @@ export class ProjectService {
       if (!built) return { saved: true, ruleRevision: this.effectiveRuleRevision(projectId) };
       const saved = await this.replace(built.next);
       this.restrictionCoordinator.clearOverlay(projectId);
-      this.restrictionCoordinator.clearLiveOutcomes(projectId);
+      this.restrictionCoordinator.clearPersistedLiveOutcomes(projectId, saved.actionOutcomes);
       await this.writeLead(saved);
       return { saved: true, ruleRevision: saved.ruleRevision ?? built.ruleRevision };
     });
@@ -1531,12 +1554,16 @@ export class ProjectService {
       ].join('\n');
       const checkWithRules = () => {
         launch.checkCurrent();
-        this.assertActionAllowed(projectId, {
-          kind: 'start_agent',
-          taskId,
-          workerId: launch.workerId,
-          text: briefPayload,
-        });
+        this.assertActionAllowed(
+          projectId,
+          {
+            kind: 'start_agent',
+            taskId,
+            workerId: launch.workerId,
+            text: briefPayload,
+          },
+          { skipLeadConfirmation: launch.moved === true },
+        );
       };
       checkWithRules();
       const { plan, tasks } = await this.planAt(record, launch.planVersion);
@@ -2005,7 +2032,9 @@ export class ProjectService {
         if (delivery.signal.aborted || !record.waiting.includes(gate))
           throw new Error('That step was already answered or cancelled.');
         if (decision === 'Approve') {
-          this.assertActionAllowed(projectId, gateControlledAction(gate));
+          this.assertActionAllowed(projectId, gateControlledAction(gate), {
+            skipLeadConfirmation: true,
+          });
         }
         const worktree = deliveryWorktree?.(gate);
         if (deliveryWorktree && !worktree)
@@ -2486,18 +2515,23 @@ export class ProjectService {
     wake: WakeRequest & { id?: string },
     checkCurrent?: () => void,
     allowDue = false,
+    skipLeadConfirmation = false,
   ): Promise<ProjectWake> {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.leadRecord(projectId);
       if (wake.kind === 'pull-request') {
-        this.assertActionAllowed(projectId, {
-          kind: 'external_pr',
-          touchesNetwork: true,
-          touchesOutbound: true,
-          text: `${wake.url} ${wake.note}`,
-        });
-      } else {
+        this.assertActionAllowed(
+          projectId,
+          {
+            kind: 'external_pr',
+            touchesNetwork: true,
+            touchesOutbound: true,
+            text: `${wake.url} ${wake.note}`,
+          },
+          { skipLeadConfirmation },
+        );
+      } else if (!skipLeadConfirmation) {
         this.assertLeadStateConfirmed(projectId, 'set_wake');
       }
       const { wakes, stored } = buildNextWakesList({
@@ -2694,8 +2728,15 @@ export class ProjectService {
         );
         if (taken.length)
           this.leadBatches.set(projectId, { lead: record.lead.appSessionId, wakes: taken });
-        if (inbox.length !== record.inbox.length)
-          await this.writeLeadAfter(await this.replace({ ...record, inbox }));
+        const stagedDelivery = this.recoveryCoordinator.stateOf(record);
+        const deliveryChanged = stagedDelivery !== undefined && stagedDelivery !== record.leadDelivery;
+        if (inbox.length !== record.inbox.length || deliveryChanged) {
+          const next = deliveryChanged
+            ? { ...record, inbox, leadDelivery: stagedDelivery }
+            : { ...record, inbox };
+          await this.writeLeadAfter(await this.replace(next));
+          if (deliveryChanged) this.recoveryCoordinator.clearOverlay(projectId, stagedDelivery);
+        }
         for (const { id } of record.inbox)
           if (wasSent(id) && this.sentWakes.delete(id)) claimed?.delete(id);
       }

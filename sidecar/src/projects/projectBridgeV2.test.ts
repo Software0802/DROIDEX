@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -7,6 +7,7 @@ import { PROJECT_PROTOCOL_VERSION, type ServerEvent } from '@droidex/protocol';
 import { isServerEvent } from '@droidex/protocol/wire';
 
 import { createProjectCommandHandler } from './bridge.js';
+import { ProjectRequestLedger } from './projectRequestLedger.js';
 import { ProjectService } from './ProjectService.js';
 
 function stubRuntime(projects: ProjectService) {
@@ -186,7 +187,7 @@ test('5.8 bridge: persistent idempotency ledger survives >128 requests and resta
     (ev) => events2.push(ev),
   );
 
-  // Replay request #1 (older than 128!) -> returns original reply WITHOUT overwriting Name-135
+  // Replay request #1 (older than 128!) -> returns minimal hydrated reply WITHOUT overwriting Name-135
   const replay1 = await send(handler2, events2, {
     type: 'project.rename',
     requestId: 'ledger-rename-1',
@@ -196,7 +197,7 @@ test('5.8 bridge: persistent idempotency ledger survives >128 requests and resta
   });
   assert.equal(replay1.type, 'project.result');
   assert.equal(replay1.ok, true);
-  assert.equal(replay1.project?.name, 'Name-1');
+  assert.equal(replay1.project?.id, projectId);
   // Current persisted project name was NOT regressed back to Name-1!
   assert.equal(projects2.read(projectId).name, 'Name-135');
 
@@ -324,4 +325,105 @@ test('5.8 bridge: concurrent condition revision conflict rejected; revoked evide
   });
   assert.equal(detailAfterDelete.type, 'project.detail.result');
   assert.equal(detailAfterDelete.ok, false);
+});
+
+test('F10 & G6: request ledger omits goal/file plaintext and reports write failures; legacy client omitting clientProtocolVersion is blocked on project.message and writes when protected', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'droidex-bridge-f10-g6-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const workdir = join(dir, 'repo');
+  await mkdir(workdir, { recursive: true });
+  const projectsRoot = join(dir, 'projects');
+
+  const projects = await ProjectService.open(projectsRoot, () => undefined);
+  const events: ServerEvent[] = [];
+  const handler = createProjectCommandHandler(
+    async () => ({ projects, runtime: stubRuntime(projects) }),
+    (ev) => events.push(ev),
+  );
+
+  const secretGoal = 'SECRET_GOAL_PLAINTEXT_9999_现在起只在本机';
+  const secretFileBody = 'SECRET_FILE_BODY_PLAINTEXT_8888';
+
+  const created = await send(handler, events, {
+    type: 'project.create',
+    requestId: 'f10-create-1',
+    name: 'Secret Protected',
+    goal: secretGoal,
+    cwd: workdir,
+    lead: { provider: 'claude' },
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(created.type, 'project.result');
+  assert.equal(created.ok, true);
+  const projectId = created.project!.id;
+
+  const wrote = await send(handler, events, {
+    type: 'project.file.write',
+    requestId: 'f10-write-1',
+    projectId,
+    path: 'notes/secret.md',
+    content: secretFileBody,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(wrote.type, 'project.file.result');
+  assert.equal(wrote.ok, true);
+
+  // F10: request-ledger.json on disk contains ZERO goal plaintext and ZERO file plaintext.
+  const ledgerRaw = await readFile(projects.requestLedgerPath(), 'utf8');
+  assert.equal(ledgerRaw.includes(secretGoal), false);
+  assert.equal(ledgerRaw.includes(secretFileBody), false);
+
+  // F10: ledger write failure is reported (never silently ignored).
+  const blockerFile = join(dir, 'not-a-directory');
+  await writeFile(blockerFile, 'file-blocks-dir');
+  const failingLedger = new ProjectRequestLedger(join(blockerFile, 'ledger.json'));
+  await assert.rejects(() =>
+    failingLedger.resolve('fail-req-1', '{"type":"project.rename"}', async () => ({
+      type: 'project.result',
+      requestId: 'fail-req-1',
+      ok: true,
+    })),
+  );
+
+  // G6: legacy client OMITTING clientProtocolVersion OR passing v1 is blocked on project.message and writes while restricted!
+  const legacyMsgOmitted = await send(handler, events, {
+    type: 'project.message',
+    requestId: 'g6-msg-omitted',
+    projectId,
+    text: 'legacy message without protocol version',
+  });
+  assert.equal(legacyMsgOmitted.type, 'project.result');
+  assert.equal(legacyMsgOmitted.ok, false);
+  assert.match(legacyMsgOmitted.error, /LEGACY_CLIENT_BLOCKED_BY_ACTIVE_RESTRICTIONS/);
+
+  const legacyMsgV1 = await send(handler, events, {
+    type: 'project.message',
+    requestId: 'g6-msg-v1',
+    projectId,
+    text: 'legacy v1 message',
+    clientProtocolVersion: 1,
+  });
+  assert.equal(legacyMsgV1.type, 'project.result');
+  assert.equal(legacyMsgV1.ok, false);
+  assert.match(legacyMsgV1.error, /LEGACY_CLIENT_BLOCKED_BY_ACTIVE_RESTRICTIONS/);
+
+  // Unrestricted project with omitted clientProtocolVersion remains 100% compatible.
+  const plain = await send(handler, events, {
+    type: 'project.create',
+    requestId: 'g6-plain-create',
+    name: 'Plain Project',
+    goal: 'Normal local work',
+    cwd: workdir,
+    lead: { provider: 'claude' },
+  });
+  assert.equal(plain.type, 'project.result');
+  assert.equal(plain.ok, true);
+  const plainMsg = await send(handler, events, {
+    type: 'project.message',
+    requestId: 'g6-plain-msg',
+    projectId: plain.project!.id,
+    text: 'hello without version',
+  });
+  assert.equal(plainMsg.type, 'project.result');
+  assert.equal(plainMsg.ok, true);
 });

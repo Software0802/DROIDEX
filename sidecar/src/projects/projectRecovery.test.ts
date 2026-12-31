@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
+import { PROJECT_PROTOCOL_VERSION, type ServerEvent } from '@droidex/protocol';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { plan, start, toolCaller } from '../testing/leadToolFixture.js';
 import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
+import { createProjectCommandHandler } from './bridge.js';
 import { LeadStateUnconfirmedError, ProjectService } from './ProjectService.js';
 
 async function tempDir(t: TestContext): Promise<string> {
@@ -450,4 +452,157 @@ test('trailing hard ban is never truncated, opposite decisions are distinguished
     ]),
     LeadStateUnconfirmedError,
   );
+
+  // Truncated pending user messages / decisions MUST NOT be marked delivered (`fitsRequiredState: false`).
+  const hugePending = '未决原话内容-'.repeat(400);
+  const droppedPacket = await service.prepareLeadDeliveryPacket(created.id, {
+    recipientAppSessionId: 'lead-tight',
+    maxBytes: 1200,
+    pendingUserMessages: [
+      { id: 'u-drop-1', text: hugePending, at: 500 },
+      { id: 'u-drop-2', text: '紧随其后的第二条未决原话', at: 600 },
+    ],
+  });
+  assert.equal(droppedPacket.fitsRequiredState, false);
+  assert.equal(droppedPacket.includedUserMessageIds.includes('u-drop-1'), false);
+  assert.equal(
+    (await service.confirmLeadDelivery(created.id, droppedPacket.confirmationKey)).accepted,
+    false,
+  );
+  // Once budget is sufficient, dropped pending user messages are still present and deliverable!
+  const recoveredPacket = await service.prepareLeadDeliveryPacket(created.id, {
+    recipientAppSessionId: 'lead-tight',
+    pendingUserMessages: [
+      { id: 'u-drop-1', text: hugePending, at: 500 },
+      { id: 'u-drop-2', text: '紧随其后的第二条未决原话', at: 600 },
+    ],
+  });
+  assert.equal(recoveredPacket.fitsRequiredState, true);
+  assert.ok(recoveredPacket.includedUserMessageIds.includes('u-drop-1'));
+  assert.ok(recoveredPacket.includedUserMessageIds.includes('u-drop-2'));
+});
+
+test('B2: after compaction, user project.answer Approve/Deny is never blocked by lead unconfirmed state (Deny even under restrictions), and open-chat session.send attaches state packet & unlocks lead', async (t) => {
+  const { h, runtime, projects, id, historyLoaded, served } = await projectRuntime();
+  t.after(async () => {
+    runtime.close();
+    await h.dispose();
+  });
+  await initWorktreeRepo(h.home);
+  const lead = new FakeFactorySession('lead', {}, h.calls);
+  const worker = new FakeFactorySession('worker-b2', {}, h.calls);
+  h.runtime.createQueue.push(lead, worker);
+  historyLoaded.resolve();
+  await runtime.start();
+  await runtime.deliver(id, 'Start work', () => true);
+
+  const leadServer = served.get('lead')?.server;
+  assert.ok(leadServer);
+  const callLead = toolCaller(leadServer);
+  const localPlan = {
+    ...plan,
+    tasks: [{ ...plan.tasks[0], id: 'T1', harness: 'droid' as const, depends_on: [] }],
+  };
+  await callLead('update_plan', localPlan);
+  await callLead('start_agent', { ...start, task: 'T1', task_text: 'Local task' });
+  await worker.waitForPrompts(1);
+  await h.waitForIdle();
+
+  const workerServer = served.get('worker')?.server;
+  assert.ok(workerServer);
+  const callWorker = toolCaller(workerServer);
+
+  const events: ServerEvent[] = [];
+  const handle = createProjectCommandHandler(
+    async () => ({ projects, runtime }),
+    (ev) => events.push(ev),
+  );
+
+  // K1: Worker requests gate -> Droid lead compacts -> user clicks Approve (allowed action) -> succeeds!
+  await callWorker('request_gate', {
+    kind: 'spend',
+    what: 'run local benchmark',
+    why: 'verify perf',
+  });
+  await h.manager.lifecycle.settleAfterCompaction('lead');
+  assert.equal(projects.isLeadStateConfirmed(id).confirmed, false);
+  // Lead's own controlled write IS still blocked!
+  await callLead('update_plan', localPlan, /blocked until lead confirms complete state delivery/);
+
+  const gate1Id = projects.find(id)?.waiting.find((w) => w.kind === 'gate')?.id;
+  assert.ok(gate1Id);
+  const promptsBeforeApprove = worker.prompts.length;
+  await handle({
+    type: 'project.answer',
+    requestId: 'k1-approve',
+    projectId: id,
+    waitingId: gate1Id,
+    answer: 'Approve',
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  const k1Reply = events.at(-1);
+  assert.ok(k1Reply?.type === 'project.result' && k1Reply.ok === true);
+  await worker.waitForPrompts(promptsBeforeApprove + 1);
+  assert.match(worker.prompts.at(-1) ?? '', /Approved by the user/);
+  assert.equal(projects.find(id)?.waiting.length, 0);
+
+  // K2/K3: Add `no-publish` restriction + compact -> worker requests deploy gate:
+  // Approve is blocked by `no-publish`, while Deny succeeds and reaches the worker!
+  await projects.ingestTrustedUserMessage(id, {
+    text: '先别发布',
+    source: 'project.message',
+    messageId: 'b2-nopub',
+  });
+  await callWorker('request_gate', {
+    kind: 'deploy',
+    what: 'deploy to prod',
+    why: 'release',
+  });
+  await runtime.notifyCompaction('lead');
+  assert.equal(projects.isLeadStateConfirmed(id).confirmed, false);
+
+  const gate2Id = projects.find(id)?.waiting.find((w) => w.kind === 'gate')?.id;
+  assert.ok(gate2Id);
+  await handle({
+    type: 'project.answer',
+    requestId: 'k2-approve-blocked',
+    projectId: id,
+    waitingId: gate2Id,
+    answer: 'Approve',
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  const k2Approve = events.at(-1);
+  assert.ok(k2Approve?.type === 'project.result' && k2Approve.ok === false);
+  assert.match(k2Approve.error, /Blocked "approve_gate"/);
+
+  const promptsBeforeDeny = worker.prompts.length;
+  await handle({
+    type: 'project.answer',
+    requestId: 'k2-deny-ok',
+    projectId: id,
+    waitingId: gate2Id,
+    answer: 'Deny',
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  const k2Deny = events.at(-1);
+  assert.ok(k2Deny?.type === 'project.result' && k2Deny.ok === true);
+  await worker.waitForPrompts(promptsBeforeDeny + 1);
+  assert.match(worker.prompts.at(-1) ?? '', /Denied by the user/);
+  assert.equal(projects.find(id)?.waiting.length, 0);
+
+  // H1/H2: User types "继续" in already-open lead chat via session.send ->
+  // attaches full state packet (with active restrictions) AND immediately unlocks compliant lead writes!
+  const leadPromptsBefore = lead.prompts.length;
+  await h.handle({ type: 'session.send', appSessionId: 'lead', text: '继续' });
+  await lead.waitForPrompts(leadPromptsBefore + 1);
+  await h.waitForIdle();
+  assert.match(lead.prompts.at(-1) ?? '', /\[DROIDEX PROJECT STATE \(FULL\)\]/);
+  assert.match(lead.prompts.at(-1) ?? '', /先别发布/);
+  assert.equal(projects.isLeadStateConfirmed(id).confirmed, true);
+  const currentPlan = await projects.readPlan(id);
+  await callLead('update_plan', {
+    ...localPlan,
+    base_version: currentPlan?.version,
+    reason: 'Resume compliant local work after open-chat recovery',
+  });
 });

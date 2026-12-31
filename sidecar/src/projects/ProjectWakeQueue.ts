@@ -24,6 +24,7 @@ export interface LeadPort {
     prompt: string,
     isCurrent: () => boolean,
     autoFix?: boolean,
+    fromWakeQueue?: boolean,
   ): Promise<AutomationDeliveryReceipt>;
   /** A failure's reset wake came due: the chat it names carries on. */
   resume(projectId: string, appSessionId: string): void;
@@ -231,7 +232,7 @@ export class ProjectWakeQueue {
     let receipt: AutomationDeliveryReceipt = { status: 'cancelled' };
     if (record && wakes.length && isCurrent()) {
       try {
-        receipt = await this.lead.deliver(projectId, wakePrompt(wakes), isCurrent);
+        receipt = await this.lead.deliver(projectId, wakePrompt(wakes), isCurrent, false, true);
       } catch (error) {
         receipt = { status: 'unavailable', error: errorMessage(error) };
       }

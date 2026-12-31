@@ -7,16 +7,26 @@ import { writeFileAtomically } from './atomicWrite.js';
 
 export type ProjectBridgeReply = Exclude<ProjectEvent, { type: 'projects.snapshot' }>;
 
+/** Minimal persisted receipt: stores only status/ids/version, never project goals or file plaintext. */
+export interface PersistedLedgerReceipt {
+  type: ProjectBridgeReply['type'];
+  ok: boolean;
+  error?: string;
+  projectId?: string;
+  path?: string;
+  version?: string;
+}
+
 interface LedgerRecord {
   requestId: string;
   commandHash: string;
   projectId?: string;
-  reply: ProjectBridgeReply;
+  receipt: PersistedLedgerReceipt;
   settledAt: number;
 }
 
-interface LedgerFile {
-  version: 1;
+interface LedgerFileV2 {
+  version: 2;
   entries: LedgerRecord[];
 }
 
@@ -26,22 +36,134 @@ export function hashProjectCommand(serializedCommand: string): string {
   return createHash('sha256').update(serializedCommand).digest('hex');
 }
 
-function isLedgerRecord(value: unknown): value is LedgerRecord {
-  if (!value || typeof value !== 'object') return false;
+export function extractMinimalReceipt(
+  reply: ProjectBridgeReply,
+  projectId?: string,
+): PersistedLedgerReceipt {
+  if (!reply.ok) {
+    return {
+      type: reply.type,
+      ok: false,
+      error: reply.error,
+      ...(projectId ? { projectId } : {}),
+    };
+  }
+  switch (reply.type) {
+    case 'project.result': {
+      const id = reply.project?.id ?? projectId;
+      return {
+        type: 'project.result',
+        ok: true,
+        ...(id ? { projectId: id } : {}),
+      };
+    }
+    case 'project.file.result':
+      return {
+        type: 'project.file.result',
+        ok: true,
+        ...(projectId ? { projectId } : {}),
+        path: reply.path,
+        version: reply.version,
+      };
+    default:
+      return {
+        type: reply.type,
+        ok: true,
+        ...(projectId ? { projectId } : {}),
+      };
+  }
+}
+
+function defaultHydrateReceipt(
+  receipt: PersistedLedgerReceipt,
+  requestId: string,
+): ProjectBridgeReply {
+  if (!receipt.ok) {
+    return {
+      type: receipt.type,
+      requestId,
+      ok: false,
+      error: receipt.error ?? 'Projects command failed.',
+    };
+  }
+  if (receipt.type === 'project.file.result') {
+    return {
+      type: 'project.file.result',
+      requestId,
+      ok: true,
+      path: receipt.path ?? '',
+      content: '',
+      version: receipt.version ?? '',
+    };
+  }
+  return {
+    type: 'project.result',
+    requestId,
+    ok: true,
+  };
+}
+
+function parseReceipt(value: unknown): PersistedLedgerReceipt | undefined {
+  if (!value || typeof value !== 'object') return undefined;
   const candidate = value as Record<string, unknown>;
-  return (
-    typeof candidate.requestId === 'string' &&
-    typeof candidate.commandHash === 'string' &&
-    typeof candidate.settledAt === 'number' &&
-    candidate.reply !== null &&
-    typeof candidate.reply === 'object'
-  );
+  if (typeof candidate.type !== 'string' || typeof candidate.ok !== 'boolean') return undefined;
+  return {
+    type: candidate.type as ProjectBridgeReply['type'],
+    ok: candidate.ok,
+    ...(typeof candidate.error === 'string' ? { error: candidate.error } : {}),
+    ...(typeof candidate.projectId === 'string' ? { projectId: candidate.projectId } : {}),
+    ...(typeof candidate.path === 'string' ? { path: candidate.path } : {}),
+    ...(typeof candidate.version === 'string' ? { version: candidate.version } : {}),
+  };
+}
+
+function parseLedgerEntry(value: unknown): LedgerRecord | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (
+    typeof candidate.requestId !== 'string' ||
+    typeof candidate.commandHash !== 'string' ||
+    typeof candidate.settledAt !== 'number'
+  ) {
+    return undefined;
+  }
+  const projectId = typeof candidate.projectId === 'string' ? candidate.projectId : undefined;
+  const v2Receipt = parseReceipt(candidate.receipt);
+  if (v2Receipt) {
+    return {
+      requestId: candidate.requestId,
+      commandHash: candidate.commandHash,
+      ...(projectId ? { projectId } : {}),
+      receipt: v2Receipt,
+      settledAt: candidate.settledAt,
+    };
+  }
+  // Backward-compatible read of v1 ledger entries, stripping plaintext payloads into minimal receipts.
+  if (candidate.reply && typeof candidate.reply === 'object') {
+    const legacyReply = candidate.reply as ProjectBridgeReply;
+    const legacyReceipt = extractMinimalReceipt(legacyReply, projectId);
+    return {
+      requestId: candidate.requestId,
+      commandHash: candidate.commandHash,
+      ...(projectId ?? legacyReceipt.projectId
+        ? { projectId: projectId ?? legacyReceipt.projectId }
+        : {}),
+      receipt: legacyReceipt,
+      settledAt: candidate.settledAt,
+    };
+  }
+  return undefined;
+}
+
+function isEnoent(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
 /**
  * Persistent idempotency ledger for Project bridge commands.
- * Survives >128 requests and sidecar restarts, checks read/write cross-class
- * requestId collisions, and purges deleted-project entries on `project.delete`.
+ * Stores only SHA-256 request hashes and minimal receipts (never project goals or file plaintext),
+ * propagates write failures instead of ignoring them, checks read/write cross-class requestId
+ * collisions, and purges deleted-project entries on `project.delete`.
  */
 export class ProjectRequestLedger {
   private loaded = false;
@@ -65,18 +187,22 @@ export class ProjectRequestLedger {
       this.loaded = true;
       return;
     }
-    this.loading ??= readFile(this.filePath, 'utf8')
+    const filePath = this.filePath;
+    this.loading ??= readFile(filePath, 'utf8')
       .then((raw) => {
         const parsed = JSON.parse(raw) as { version?: unknown; entries?: unknown };
-        if (parsed.version === 1 && Array.isArray(parsed.entries)) {
-          for (const entry of parsed.entries) {
-            if (isLedgerRecord(entry)) {
-              this.settled.set(entry.requestId, entry);
-            }
+        if ((parsed.version === 1 || parsed.version === 2) && Array.isArray(parsed.entries)) {
+          for (const rawEntry of parsed.entries) {
+            const entry = parseLedgerEntry(rawEntry);
+            if (entry) this.settled.set(entry.requestId, entry);
           }
         }
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        if (!isEnoent(error)) {
+          console.error(`Failed to read project request ledger ${filePath}:`, error);
+        }
+      })
       .finally(() => {
         this.loaded = true;
       });
@@ -87,12 +213,12 @@ export class ProjectRequestLedger {
     if (!this.filePath) return Promise.resolve();
     const target = this.filePath;
     const entries = [...this.settled.values()].slice(-this.maxEntries);
-    const payload: LedgerFile = { version: 1, entries };
-    const next = this.writing.then(() =>
-      writeFileAtomically(target, JSON.stringify(payload, null, 2)).catch(() => undefined),
-    );
-    this.writing = next;
-    return next;
+    const payload: LedgerFileV2 = { version: 2, entries };
+    const run = this.writing
+      .catch(() => undefined)
+      .then(() => writeFileAtomically(target, JSON.stringify(payload)));
+    this.writing = run;
+    return run;
   }
 
   /**
@@ -116,7 +242,7 @@ export class ProjectRequestLedger {
     return true;
   }
 
-  /** Removes all cached write replies belonging to a deleted Project so plaintext content cannot leak via replay. */
+  /** Removes all cached write receipts belonging to a deleted Project. */
   async purgeProject(projectId: string): Promise<void> {
     await this.ensureLoaded();
     let removed = false;
@@ -134,6 +260,10 @@ export class ProjectRequestLedger {
     serializedCommand: string,
     execute: () => Promise<ProjectBridgeReply>,
     projectId?: string,
+    hydrateReply?: (
+      receipt: PersistedLedgerReceipt,
+      requestId: string,
+    ) => Promise<ProjectBridgeReply>,
   ): Promise<{ conflict: true } | { conflict: false; reply: ProjectBridgeReply; replayed: boolean }> {
     await this.ensureLoaded();
     const commandHash = hashProjectCommand(serializedCommand);
@@ -144,7 +274,10 @@ export class ProjectRequestLedger {
     const existing = this.settled.get(requestId);
     if (existing) {
       if (existing.commandHash !== commandHash) return { conflict: true };
-      return { conflict: false, reply: existing.reply, replayed: true };
+      const reply = hydrateReply
+        ? await hydrateReply(existing.receipt, requestId)
+        : defaultHydrateReceipt(existing.receipt, requestId);
+      return { conflict: false, reply, replayed: true };
     }
 
     const active = this.inflight.get(requestId);
@@ -157,14 +290,13 @@ export class ProjectRequestLedger {
     this.inflight.set(requestId, { commandHash, reply: replyPromise });
     try {
       const reply = await replyPromise;
-      const inferredProjectId =
-        projectId ??
-        (reply.type === 'project.result' && reply.ok && reply.project ? reply.project.id : undefined);
+      const receipt = extractMinimalReceipt(reply, projectId);
+      const inferredProjectId = projectId ?? receipt.projectId;
       this.settled.set(requestId, {
         requestId,
         commandHash,
         ...(inferredProjectId ? { projectId: inferredProjectId } : {}),
-        reply,
+        receipt,
         settledAt: Date.now(),
       });
       while (this.settled.size > this.maxEntries) {

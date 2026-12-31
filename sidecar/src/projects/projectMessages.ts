@@ -47,6 +47,8 @@ export interface LeadStatePacket {
   text: string;
   confirmationKey: LeadDeliveryConfirmationKey;
   fitsHardRestrictions: boolean;
+  /** True only when hard restrictions, required pending user messages, and decisions all fit without truncation/drop. */
+  fitsRequiredState: boolean;
   includedRestrictionIds: string[];
   includedUserMessageIds: string[];
   bytes: number;
@@ -223,6 +225,7 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
       text: mandatoryBlock,
       confirmationKey,
       fitsHardRestrictions: false,
+      fitsRequiredState: false,
       includedRestrictionIds: activeRestrictions.map((rule) => rule.id),
       includedUserMessageIds: [],
       bytes: mandatoryBytes,
@@ -236,43 +239,124 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
   const sections: string[] = [mandatoryBlock];
   const includedUserMessageIds: string[] = [];
   let remainingBytes = maxBytes - mandatoryBytes;
+  let fitsRequiredState = true;
+  let requiredStateRejection: string | undefined;
 
-  const appendSection = (name: string, body: string, preserveTail = false): void => {
+  const appendSection = (name: string, body: string, preserveTail = false): boolean => {
     if (!body || remainingBytes <= 16) {
       if (body) truncatedSections.push(name);
-      return;
+      return false;
     }
     const prefix = '\n\n';
     const fullBytes = utf8Bytes(prefix + body);
     if (fullBytes <= remainingBytes) {
       sections.push(body);
       remainingBytes -= fullBytes;
-      return;
+      return true;
     }
     if (preserveTail) {
       const trimmed = trimMiddlePreservingTail(body, remainingBytes - utf8Bytes(prefix));
       sections.push(trimmed.value);
       remainingBytes = Math.max(0, remainingBytes - utf8Bytes(prefix + trimmed.value));
       if (trimmed.trimmed) truncatedSections.push(name);
-      return;
+      return !trimmed.trimmed;
     }
     const trimmed = trimMiddlePreservingTail(body, remainingBytes - utf8Bytes(prefix));
     sections.push(trimmed.value);
     remainingBytes = Math.max(0, remainingBytes - utf8Bytes(prefix + trimmed.value));
     if (trimmed.trimmed) truncatedSections.push(name);
+    return !trimmed.trimmed;
   };
 
-  // Ordered pending user messages (presented once in order).
+  // Ordered pending user messages: ONLY messages that fit 100% verbatim enter `includedUserMessageIds`.
   if (pendingUserMessages.length > 0) {
-    const lines = ['## Pending User Messages (in order, once)'];
+    const header = '## Pending User Messages (in order, once)';
+    const prefixBytes = utf8Bytes('\n\n');
+    const headerBytes = utf8Bytes(header);
+    const fitLines: string[] = [];
+    let used = prefixBytes + headerBytes;
+    let allMessagesFit = true;
     for (const msg of pendingUserMessages) {
-      lines.push(`- (${msg.id}): ${msg.text}`);
-      includedUserMessageIds.push(msg.id);
+      const line = `- (${msg.id}): ${msg.text}`;
+      const lineBytes = utf8Bytes(`\n${line}`);
+      if (used + lineBytes <= remainingBytes) {
+        fitLines.push(line);
+        includedUserMessageIds.push(msg.id);
+        used += lineBytes;
+      } else {
+        allMessagesFit = false;
+        break;
+      }
     }
-    appendSection('pending-user-messages', lines.join('\n'), true);
+    if (fitLines.length > 0) {
+      sections.push([header, ...fitLines].join('\n'));
+      remainingBytes -= used;
+    }
+    if (!allMessagesFit) {
+      truncatedSections.push('pending-user-messages');
+      fitsRequiredState = false;
+      requiredStateRejection =
+        'Pending user messages exceeded packet budget and could not be delivered losslessly.';
+    }
   }
 
   if (mode === 'full') {
+    // Current & superseded/revoked decisions explicitly marked (required state: compact only filler lines).
+    const renderDecisionLine = (decision: UserDecision, verbatimText: string) => {
+      const supersedes = decision.supersedesId ? `, supersedes=${decision.supersedesId}` : '';
+      return `- [${decision.status.toUpperCase()}] (${decision.kind}, rev=${String(decision.ruleRevision)}, msg=${decision.messageId}${supersedes}): ${verbatimText}`;
+    };
+    const buildDecisionsBlock = (perDecisionLimit?: number) => {
+      let allLossless = true;
+      let anyFillerTrimmed = false;
+      const lines = [
+        '## Decisions (current and superseded/revoked)',
+        ...(decisions.length
+          ? decisions.map((decision) => {
+              if (perDecisionLimit === undefined) return renderDecisionLine(decision, decision.verbatim);
+              const compacted = compactRestrictionVerbatimLossless(decision.verbatim, perDecisionLimit);
+              allLossless &&= compacted.fits;
+              anyFillerTrimmed ||= compacted.trimmed;
+              return renderDecisionLine(decision, compacted.value);
+            })
+          : ['- none']),
+      ];
+      return { text: lines.join('\n'), allLossless, anyFillerTrimmed };
+    };
+    let decisionBlock = buildDecisionsBlock();
+    const prefixBytes = utf8Bytes('\n\n');
+    if (utf8Bytes(decisionBlock.text) + prefixBytes > remainingBytes && decisions.length > 0) {
+      const decisionOverhead = utf8Bytes(
+        [
+          '## Decisions (current and superseded/revoked)',
+          ...decisions.map((decision) => renderDecisionLine(decision, '')),
+        ].join('\n'),
+      );
+      const perDecisionBudget = Math.floor(
+        (remainingBytes - prefixBytes - decisionOverhead - 16) / decisions.length,
+      );
+      if (perDecisionBudget >= 64) {
+        const compacted = buildDecisionsBlock(perDecisionBudget);
+        if (compacted.allLossless && utf8Bytes(compacted.text) + prefixBytes <= remainingBytes) {
+          decisionBlock = compacted;
+          if (compacted.anyFillerTrimmed) truncatedSections.push('decisions-filler');
+        }
+      }
+    }
+    const decisionsFitComplete =
+      decisionBlock.allLossless &&
+      utf8Bytes(decisionBlock.text) + prefixBytes <= remainingBytes;
+    if (decisionsFitComplete) {
+      sections.push(decisionBlock.text);
+      remainingBytes -= utf8Bytes(decisionBlock.text) + prefixBytes;
+    } else {
+      appendSection('decisions', decisionBlock.text, true);
+      if (!truncatedSections.includes('decisions')) truncatedSections.push('decisions');
+      fitsRequiredState = false;
+      requiredStateRejection ??=
+        'Required user decisions exceeded packet budget and could not be delivered losslessly.';
+    }
+
     // Goal (preserve tail so any trailing hard ban in a long goal is never cut).
     appendSection(
       'goal',
@@ -283,18 +367,6 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
       ].join('\n'),
       true,
     );
-
-    // Current & superseded/revoked decisions explicitly marked.
-    const decisionLines = [
-      '## Decisions (current and superseded/revoked)',
-      ...(decisions.length
-        ? decisions.map((decision) => {
-            const supersedes = decision.supersedesId ? `, supersedes=${decision.supersedesId}` : '';
-            return `- [${decision.status.toUpperCase()}] (${decision.kind}, rev=${String(decision.ruleRevision)}, msg=${decision.messageId}${supersedes}): ${decision.verbatim}`;
-          })
-        : ['- none']),
-    ];
-    appendSection('decisions', decisionLines.join('\n'), true);
 
     // Conditions & task revision.
     const planSpecs = new Map((plan?.tasks ?? []).map((task) => [task.id, task]));
@@ -347,12 +419,14 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
     text: finalText,
     confirmationKey,
     fitsHardRestrictions: true,
+    fitsRequiredState,
     includedRestrictionIds: activeRestrictions.map((rule) => rule.id),
     includedUserMessageIds,
     bytes: utf8Bytes(finalText),
     chars: finalText.length,
     estimatedTokens: estimateTokens(finalText),
     truncatedSections,
+    ...(requiredStateRejection ? { rejectionReason: requiredStateRejection } : {}),
   };
 }
 

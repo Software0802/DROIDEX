@@ -352,6 +352,12 @@ manager = new SessionManager(
           runtime.onUserMessageSubmitted(appSessionId, text, messageId);
         });
       },
+      prepareLeadUserTurn: async (appSessionId, text, messageId) =>
+        (await loadProjectRuntime().catch(() => undefined))?.runtime.prepareLeadUserTurn(
+          appSessionId,
+          text,
+          messageId,
+        ),
       onSessionCompacted: (appSessionId) => {
         whenProjectsOpen((runtime) => {
           void runtime.notifyCompaction(appSessionId);

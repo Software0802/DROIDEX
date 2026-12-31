@@ -10,10 +10,12 @@ import { SIMULATOR_CONFIRMATION } from '../simulator/simulatorPolicy.js';
 import { objectValue, stringValue, trimmedString, uniqueStrings } from '../values.js';
 import {
   classifyGatePrompt,
+  classifyRestrictionCategories,
   type GateContext,
   type GateKind,
   type GatePrompt,
   type PullRequestMerge,
+  type RestrictionCommandCategories,
 } from './gateNet.js';
 
 function gitBranch(dir: string, ref: 'HEAD' | 'refs/remotes/origin/HEAD'): string | undefined {
@@ -338,6 +340,34 @@ export function classifyApproval(approval: GateApproval, context: GateContext): 
     return { kind: kind === 'git-risk' ? 'merge-to-main' : kind, detail };
   }
   return result;
+}
+
+export function approvalRestrictionCategories(
+  approval: GateApproval,
+  context: GateContext,
+): RestrictionCommandCategories {
+  const merged: RestrictionCommandCategories = {
+    touchesCloud: false,
+    touchesOutbound: false,
+    touchesNetwork: false,
+    touchesDelete: false,
+    touchesMerge: false,
+    touchesPublish: false,
+  };
+  for (const prompt of gatePrompts(approval)) {
+    const cats = classifyRestrictionCategories(prompt, {
+      ...context,
+      cwd: prompt.cwd ?? context.cwd,
+    });
+    merged.touchesCloud ||= cats.touchesCloud;
+    merged.touchesOutbound ||= cats.touchesOutbound;
+    merged.touchesNetwork ||= cats.touchesNetwork;
+    merged.touchesDelete ||= cats.touchesDelete;
+    merged.touchesMerge ||= cats.touchesMerge;
+    merged.touchesPublish ||= cats.touchesPublish;
+    if (!merged.detail && cats.detail) merged.detail = cats.detail;
+  }
+  return merged;
 }
 
 /**

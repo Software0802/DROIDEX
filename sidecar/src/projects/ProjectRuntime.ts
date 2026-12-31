@@ -39,12 +39,15 @@ import { failureOffer, moveChoices } from './failureOffers.js';
 import { parseBrief, parsePlan, parseTeamRouting, PROJECT_PROSE_GUIDE } from './formats.js';
 import {
   approvalMerges,
+  approvalRestrictionCategories,
   checkedOutBranch,
   classifyApproval,
   singleShellCommand,
   withoutOwnFolder,
   type ApprovalGate,
 } from './gateApproval.js';
+import type { GateKind, RestrictionCommandCategories } from './gateNet.js';
+import type { ControlledActionKind } from './projectRestrictions.js';
 import { classifyHarnessFailure, type HarnessFailure } from './harnessFailures.js';
 import {
   launchWorker,
@@ -679,6 +682,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private readonly consumeGrant = (appSessionId: string, approval: ProviderApprovalRequest) => {
     const worker = this.findWorker(appSessionId);
     if (!worker?.worker.commandGrants) return;
+    if (this.evaluateWorkerApprovalRestriction(worker, approval).blocked) return;
     const provider = this.sessions.get(appSessionId)?.provider;
     if (!provider) return;
     const command = singleShellCommand(approval, { worktree: worker.worktree, provider });
@@ -700,8 +704,58 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return worker && this.gateOf(worker, approval);
   };
 
-  private gateOf(worker: FoundWorker, approval: ProviderApprovalRequest) {
-    return classifyApproval(approval, this.gateContext(worker));
+  private gateOf(worker: FoundWorker, approval: ProviderApprovalRequest): ApprovalGate {
+    const base = classifyApproval(approval, this.gateContext(worker));
+    if (base !== 'none') return base;
+    const restriction = this.evaluateWorkerApprovalRestriction(worker, approval);
+    return restriction.blocked ? restriction.gate : 'none';
+  }
+
+  private evaluateWorkerApprovalRestriction(
+    worker: FoundWorker,
+    approval: ProviderApprovalRequest,
+  ):
+    | { blocked: false }
+    | {
+        blocked: true;
+        gate: { kind: GateKind; detail: string };
+        action: ControlledActionKind;
+        reason: string;
+      } {
+    if (
+      this.projects.activeRestrictions(worker.projectId).length === 0 &&
+      !this.projects.unsavedRestrictionHold(worker.projectId)
+    ) {
+      return { blocked: false };
+    }
+    const cats = approvalRestrictionCategories(approval, this.gateContext(worker));
+    const action = actionKindFromCategories(cats);
+    const evaluation = this.projects.evaluateAction(worker.projectId, {
+      kind: action,
+      taskId: worker.taskId,
+      workerId: worker.worker.id,
+      executionLocation: cats.touchesCloud ? 'cloud' : 'local',
+      touchesNetwork: cats.touchesNetwork,
+      touchesOutbound: cats.touchesOutbound,
+      touchesDelete: cats.touchesDelete,
+      touchesMerge: cats.touchesMerge,
+      touchesPublish: cats.touchesPublish,
+    });
+    if (evaluation.allowed) return { blocked: false };
+    const gateKind: GateKind = cats.touchesPublish
+      ? 'deploy'
+      : cats.touchesMerge
+        ? 'merge-to-main'
+        : cats.touchesDelete
+          ? 'delete'
+          : 'send-outside';
+    const detail = cats.detail ?? (approval.request.detail || approval.request.title);
+    return {
+      blocked: true,
+      gate: { kind: gateKind, detail },
+      action,
+      reason: evaluation.reason ?? `Blocked worker command "${detail}" by active restriction.`,
+    };
   }
 
   private gateContext({ worktree, branch, cwd }: FoundWorker) {
@@ -801,6 +855,21 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const pending = () =>
       this.currentAssignment(appSessionId, assignmentId, true) &&
       interactions.pendingApprovals(appSessionId).includes(approval);
+    const foundWorker = this.findWorker(appSessionId);
+    if (foundWorker) {
+      const restriction = this.evaluateWorkerApprovalRestriction(foundWorker, approval);
+      if (restriction.blocked) {
+        await this.projects.recordActionOutcome(projectId, {
+          action: restriction.action,
+          taskId,
+          workerId: task.id,
+          outcome: 'blocked',
+          reason: restriction.reason,
+        });
+        if (pending()) await interactions.respondToApproval(appSessionId, requestId, 'refuse');
+        return;
+      }
+    }
     const merge = gate !== 'unreadable' && gate.kind === 'merge-to-main';
     const otherBranch = merge ? this.mergesIntoOtherBranch(approval) : undefined;
     if (otherBranch && (await otherBranch)) {
@@ -1299,12 +1368,12 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       maxBytes: options.maxBytes,
       pendingUserMessages: options.pendingUserMessages,
     });
-    if (!packet.fitsHardRestrictions) {
+    if (!packet.fitsHardRestrictions || !packet.fitsRequiredState) {
       return {
         packet,
         receipt: {
           status: 'unavailable',
-          error: packet.rejectionReason ?? 'Hard restrictions exceed packet budget.',
+          error: packet.rejectionReason ?? 'Required project state exceeds packet budget.',
         },
         confirmed: false,
       };
@@ -1336,6 +1405,49 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       confirmed = confirmation.accepted;
     }
     return { packet, receipt, confirmed };
+  }
+
+  /**
+   * Attaches the full required state packet to an open-chat user turn when the Project lead
+   * is unconfirmed (e.g. after compaction or cold-start) or uses an unreliable compaction signal,
+   * and confirms delivery once the turn actually reaches the lead chat.
+   */
+  async prepareLeadUserTurn(
+    appSessionId: string,
+    text: string,
+    messageId: string,
+  ): Promise<{ packetText: string; confirmDelivery: () => Promise<void> } | undefined> {
+    const projectId = this.ledBy(appSessionId);
+    if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return undefined;
+    await this.flushRestrictionSaves();
+    await this.checkLeadSessionHealth(projectId);
+    const check = this.projects.isLeadStateConfirmed(projectId, appSessionId);
+    const deliveryState = this.projects.leadDeliveryState(projectId);
+    const needsPacket =
+      !check.confirmed ||
+      deliveryState?.signalReliability === 'unreliable' ||
+      (deliveryState === undefined && this.projects.activeRestrictions(projectId).length > 0);
+    if (!needsPacket) return undefined;
+    const packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
+      recipientAppSessionId: appSessionId,
+      messageId,
+      pendingUserMessages: [{ id: messageId, text, at: Date.now() }],
+    });
+    return {
+      packetText: packet.text,
+      confirmDelivery: async () => {
+        if (!packet.fitsHardRestrictions || !packet.fitsRequiredState) return;
+        const boundId = this.projects.find(projectId)?.lead.appSessionId ?? appSessionId;
+        this.observedLeadProviderSessions.set(projectId, {
+          appSessionId: boundId,
+          providerSessionId: this.sessions.get(boundId)?.providerSessionId,
+        });
+        await this.projects.confirmLeadDelivery(projectId, {
+          ...packet.confirmationKey,
+          recipientAppSessionId: boundId,
+        });
+      },
+    };
   }
 
   /** What the user types to the lead are their words too, as a wake's messages are. */
@@ -1375,6 +1487,31 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     } as const;
   }
 
+  private checkAutoFixAllowed(
+    projectId: string,
+    prompt: string,
+    workerId?: string,
+  ): { allowed: true } | { allowed: false; reason: string } {
+    if (
+      this.projects.activeRestrictions(projectId).length === 0 &&
+      !this.projects.unsavedRestrictionHold(projectId)
+    ) {
+      return { allowed: true };
+    }
+    const evaluation = this.projects.evaluateAction(projectId, {
+      kind: 'outbound_send',
+      ...(workerId ? { workerId } : {}),
+      touchesOutbound: true,
+      touchesNetwork: true,
+      text: prompt,
+    });
+    if (evaluation.allowed) return { allowed: true };
+    return {
+      allowed: false,
+      reason: evaluation.reason ?? 'Auto-fix blocked by active Project restriction.',
+    };
+  }
+
   async autoFix(
     appSessionId: string,
     prompt: string,
@@ -1382,6 +1519,20 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   ): Promise<AutomationDeliveryReceipt> {
     const role = this.autoFixTarget(appSessionId);
     if (!role || !current()) return { status: 'cancelled' };
+    const autoFixCheck = this.checkAutoFixAllowed(
+      role.projectId,
+      prompt,
+      role.role === 'worker' ? role.workerId : undefined,
+    );
+    if (!autoFixCheck.allowed) {
+      await this.projects.recordActionOutcome(role.projectId, {
+        action: 'auto_fix',
+        ...(role.role === 'worker' ? { workerId: role.workerId } : {}),
+        outcome: 'blocked',
+        reason: autoFixCheck.reason,
+      });
+      return { status: 'unavailable', error: autoFixCheck.reason };
+    }
     if (role.role === 'lead') {
       const prior = this.sessions.get(appSessionId);
       if (!prior || (prior.provider === 'codex' && prior.projectTools !== projectToolSet('lead')))
@@ -1457,6 +1608,16 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           return { status: 'busy', retryOn: 'target' };
         await this.manager.retireSession(appSessionId);
         if (!isCurrent()) return { status: 'cancelled' };
+      }
+      const recheck = this.checkAutoFixAllowed(projectId, prompt, workerId);
+      if (!recheck.allowed) {
+        await this.projects.recordActionOutcome(projectId, {
+          action: 'auto_fix',
+          workerId,
+          outcome: 'blocked',
+          reason: recheck.reason,
+        });
+        return { status: 'unavailable', error: recheck.reason };
       }
       const receipt = await this.sessions.deliver(appSessionId, prompt, canDeliver, {
         autoFix: true,
@@ -1590,6 +1751,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     prompt: string,
     isCurrent: () => boolean,
     autoFix = false,
+    fromWakeQueue = false,
   ): Promise<AutomationDeliveryReceipt> {
     await this.checkLeadSessionHealth(projectId);
     const record = this.projects.leadRecord(projectId);
@@ -1606,10 +1768,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         recipientAppSessionId: record.lead.appSessionId,
         excludeInboxWakes: true,
       });
-      if (!packet.fitsHardRestrictions) {
+      if (!packet.fitsHardRestrictions || !packet.fitsRequiredState) {
         return {
           status: 'unavailable',
-          error: packet.rejectionReason ?? 'Hard restrictions exceed packet budget.',
+          error: packet.rejectionReason ?? 'Required project state exceeds packet budget.',
         };
       }
       promptToSend = `${prompt}\n\n${packet.text}`;
@@ -1623,10 +1785,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       });
     }
     if (packet && receipt.status === 'accepted' && boundId) {
-      await this.projects.confirmLeadDelivery(projectId, {
-        ...packet.confirmationKey,
-        recipientAppSessionId: boundId,
-      });
+      const key = { ...packet.confirmationKey, recipientAppSessionId: boundId };
+      if (fromWakeQueue) this.projects.stageLeadDeliveryConfirmation(projectId, key);
+      else await this.projects.confirmLeadDelivery(projectId, key);
     }
     // A lead that may have taken the wake may quote its messages. A wake of
     // reports alone keeps the user's last words, typed in its chat or queued.
@@ -1897,13 +2058,17 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   ) {
     const isCurrent = () => !this.closed && current();
     const checkAllowed = () => {
-      this.projects.assertActionAllowed(projectId, {
-        kind: 'start_agent',
-        taskId: input.taskId,
-        workerId: input.workerId,
-        ...(input.executionLocation ? { executionLocation: input.executionLocation } : {}),
-        ...(input.actionText ? { text: input.actionText } : {}),
-      });
+      this.projects.assertActionAllowed(
+        projectId,
+        {
+          kind: 'start_agent',
+          taskId: input.taskId,
+          workerId: input.workerId,
+          ...(input.executionLocation ? { executionLocation: input.executionLocation } : {}),
+          ...(input.actionText ? { text: input.actionText } : {}),
+        },
+        { skipLeadConfirmation: input.moved === true },
+      );
     };
     if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
     checkAllowed();
@@ -1958,7 +2123,15 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           );
         workspace = { worktree: existing.worktree, branch: existing.branch };
       } else {
-        if (record.integrationBranch && !input.reviewBase) {
+        const skipRemoteFetch = this.projects
+          .activeRestrictions(projectId)
+          .some(
+            (rule) =>
+              rule.kind === 'no-network' ||
+              rule.kind === 'local-only' ||
+              rule.kind === 'ambiguous-restriction',
+          );
+        if (record.integrationBranch && !input.reviewBase && !skipRemoteFetch) {
           let update = this.updatingCheckouts.get(record.cwd);
           if (!update) {
             update = updateIntegrationCheckout(record.cwd, record.integrationBranch).finally(() =>
@@ -2023,13 +2196,17 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     isCurrent: () => boolean,
   ) {
     const checkAllowed = () => {
-      this.projects.assertActionAllowed(projectId, {
-        kind: 'start_agent',
-        taskId: input.taskId,
-        workerId: input.workerId,
-        ...(input.executionLocation ? { executionLocation: input.executionLocation } : {}),
-        ...(input.actionText ? { text: input.actionText } : {}),
-      });
+      this.projects.assertActionAllowed(
+        projectId,
+        {
+          kind: 'start_agent',
+          taskId: input.taskId,
+          workerId: input.workerId,
+          ...(input.executionLocation ? { executionLocation: input.executionLocation } : {}),
+          ...(input.actionText ? { text: input.actionText } : {}),
+        },
+        { skipLeadConfirmation: input.moved === true },
+      );
     };
     checkAllowed();
     const assignment = { worktree, branch, ports: portRangeEnv(ports).DROIDEX_PORT_RANGE };
@@ -2073,15 +2250,20 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     appSessionId: string,
     message: string,
     isCurrent: () => boolean,
+    fromUserDecision?: 'approve' | 'deny',
   ): Promise<'now' | 'next-turn' | 'unknown'> {
     const found = this.findWorker(appSessionId);
-    if (found) {
-      this.projects.assertActionAllowed(found.projectId, {
-        kind: 'message_worker',
-        taskId: found.taskId,
-        workerId: found.worker.id,
-        text: message,
-      });
+    if (found && fromUserDecision !== 'deny') {
+      this.projects.assertActionAllowed(
+        found.projectId,
+        {
+          kind: 'message_worker',
+          taskId: found.taskId,
+          workerId: found.worker.id,
+          text: message,
+        },
+        { skipLeadConfirmation: fromUserDecision === 'approve' },
+      );
     }
     const worker = this.sessions.get(appSessionId);
     if (worker?.streaming && (await this.sessions.steer(appSessionId, message, isCurrent, false)))
@@ -2175,6 +2357,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           appSessionId,
           `From DROIDEX, not the user:\n\n${message}`,
           isCurrent,
+          approved ? 'approve' : 'deny',
         );
         return true;
       },
@@ -2572,6 +2755,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             if (!this.projects.leadRecord(projectId).waiting.some(({ id }) => id === item.id))
               throw new Error('That is no longer waiting on you.');
           },
+          true,
           true,
         );
         await this.projects.settleWaiting(projectId, item.id);
@@ -3009,6 +3193,15 @@ function workspaceKey(projectId: string, workerId: string): string {
 
 function holdsPorts(task: ProjectWorker): boolean {
   return (task.resumeState ?? task.state) === 'working';
+}
+
+function actionKindFromCategories(cats: RestrictionCommandCategories): ControlledActionKind {
+  if (cats.touchesPublish) return 'publish_action';
+  if (cats.touchesMerge) return 'merge_action';
+  if (cats.touchesDelete) return 'delete_action';
+  if (cats.touchesCloud) return 'cloud_dispatch';
+  if (cats.touchesOutbound) return 'outbound_send';
+  return 'local_work';
 }
 
 /**

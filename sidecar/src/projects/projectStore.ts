@@ -883,6 +883,100 @@ function buildReconciliationRow(
   };
 }
 
+function toLegacyCompatibleWorker(entry: ProjectRecord['tasks'][number]['workers'][number]) {
+  return {
+    id: entry.id,
+    ...(entry.title !== undefined ? { title: entry.title } : {}),
+    label: entry.label,
+    ...(entry.started !== undefined ? { started: entry.started } : {}),
+    harness: entry.harness,
+    state: entry.state,
+    ...(entry.resumeState !== undefined ? { resumeState: entry.resumeState } : {}),
+    ...(entry.worktree !== undefined ? { worktree: entry.worktree } : {}),
+    ...(entry.branch !== undefined ? { branch: entry.branch } : {}),
+    ...(entry.baseCommit !== undefined ? { baseCommit: entry.baseCommit } : {}),
+    ...(entry.appSessionId !== undefined ? { appSessionId: entry.appSessionId } : {}),
+    ...(entry.modelId !== undefined ? { modelId: entry.modelId } : {}),
+    ...(entry.queuedAt !== undefined ? { queuedAt: entry.queuedAt } : {}),
+    ...(entry.assignmentId !== undefined ? { assignmentId: entry.assignmentId } : {}),
+    ...(entry.ports !== undefined ? { ports: entry.ports } : {}),
+    ...(entry.queuedLaunch !== undefined ? { queuedLaunch: entry.queuedLaunch } : {}),
+    ...(entry.commandGrants !== undefined ? { commandGrants: entry.commandGrants } : {}),
+    ...(entry.pendingStart !== undefined ? { pendingStart: entry.pendingStart } : {}),
+    ...(entry.handoffUpdatedAt !== undefined ? { handoffUpdatedAt: entry.handoffUpdatedAt } : {}),
+    ...(entry.lastReport !== undefined ? { lastReport: entry.lastReport } : {}),
+    ...(entry.reportedAt !== undefined ? { reportedAt: entry.reportedAt } : {}),
+    ...(entry.changedFiles !== undefined ? { changedFiles: entry.changedFiles } : {}),
+    ...(entry.pendingQuestion !== undefined ? { pendingQuestion: entry.pendingQuestion } : {}),
+    ...(entry.pullRequestUrl !== undefined ? { pullRequestUrl: entry.pullRequestUrl } : {}),
+  };
+}
+
+/**
+ * Projects a record strictly to the exact fields recognized by baseline `771d245a`'s
+ * `.strict()` schema so legacy versions can open `records.json` without failing on v2 keys.
+ */
+export function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<string, unknown> {
+  return {
+    id: record.id,
+    name: record.name,
+    goal: record.goal,
+    cwd: record.cwd,
+    ...(record.integrationBranch !== undefined
+      ? { integrationBranch: record.integrationBranch }
+      : {}),
+    lead: {
+      provider: record.lead.provider,
+      ...(record.lead.modelId !== undefined ? { modelId: record.lead.modelId } : {}),
+      ...(record.lead.appSessionId !== undefined ? { appSessionId: record.lead.appSessionId } : {}),
+    },
+    ...(record.earlierLeads !== undefined
+      ? {
+          earlierLeads: record.earlierLeads.map((lead) => ({
+            provider: lead.provider,
+            ...(lead.modelId !== undefined ? { modelId: lead.modelId } : {}),
+            appSessionId: lead.appSessionId,
+          })),
+        }
+      : {}),
+    tasks: record.tasks.map((task) => ({
+      id: task.id,
+      ...(task.title !== undefined ? { title: task.title } : {}),
+      ...(task.dependsOn !== undefined ? { dependsOn: task.dependsOn } : {}),
+      state: task.state,
+      workers: task.workers.map(toLegacyCompatibleWorker),
+      ...(task.briefFrom !== undefined ? { briefFrom: task.briefFrom } : {}),
+      ...(task.handoffFrom !== undefined ? { handoffFrom: task.handoffFrom } : {}),
+      ...(task.resolvedSummary !== undefined ? { resolvedSummary: task.resolvedSummary } : {}),
+      ...(task.resolvedAt !== undefined ? { resolvedAt: task.resolvedAt } : {}),
+      ...(task.pendingQuestion !== undefined ? { pendingQuestion: task.pendingQuestion } : {}),
+      ...(task.rescue !== undefined ? { rescue: task.rescue } : {}),
+    })),
+    wakes: record.wakes,
+    inbox: record.inbox,
+    ...(record.heldLead !== undefined ? { heldLead: record.heldLead } : {}),
+    waiting: record.waiting,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    ...(record.archivedAt !== undefined ? { archivedAt: record.archivedAt } : {}),
+  };
+}
+
+function envelopeWriteSignature(
+  recordHash: string,
+  guard: ProjectDowngradeProtection | undefined,
+  unknown: Record<string, unknown> | undefined,
+): string {
+  return sha256Hex(
+    JSON.stringify({
+      formatVersion: PROJECT_STORAGE_FORMAT_VERSION,
+      recordHash,
+      downgradeGuard: guard ?? null,
+      preservedUnknownFields: unknown && Object.keys(unknown).length > 0 ? unknown : null,
+    }),
+  );
+}
+
 function isEnoent(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
@@ -907,6 +1001,12 @@ export class ProjectStore {
   private readonly preservedUnknown = new Map<string, Record<string, unknown>>();
   private readonly knownHealthyIds = new Set<string>();
   private readonly quarantinedIds = new Set<string>();
+  private readonly persistedProjectState = new Map<
+    string,
+    { signature: string; savedAt: number }
+  >();
+  private persistedLegacyMirrorHash?: string;
+  private persistedDowngradeHeldHash?: string;
   private lastInspection?: ProjectStoreInspection;
 
   constructor(
@@ -1105,10 +1205,10 @@ export class ProjectStore {
       }
 
       const record = parsed.record;
-      const guard = envelopeGuardParsed?.data ?? effectiveDowngradeProtection(record);
-      if (guard && !record.downgradeProtection) {
-        record.downgradeProtection = guard;
+      if (envelopeGuardParsed?.data && !record.downgradeProtection) {
+        record.downgradeProtection = envelopeGuardParsed.data;
       }
+      const guard = effectiveDowngradeProtection(record) ?? envelopeGuardParsed?.data;
       const savedAt =
         isEnvelope && typeof parsedRaw.savedAt === 'number' && Number.isInteger(parsedRaw.savedAt)
           ? parsedRaw.savedAt
@@ -1273,16 +1373,29 @@ export class ProjectStore {
                   existing.preservedUnknownFields,
                   parsed.preservedUnknownFields,
                 );
+                // Preserve non-semantic v2 metadata stripped for legacy mirror when cwd matches.
+                const reconciledRecord: ProjectRecord = {
+                  ...record,
+                  ...(record.hasGit === undefined &&
+                  existing.record.hasGit !== undefined &&
+                  existing.record.cwd === record.cwd
+                    ? { hasGit: existing.record.hasGit }
+                    : {}),
+                  ...(record.worktreeRegistrations === undefined &&
+                  existing.record.worktreeRegistrations?.length
+                    ? { worktreeRegistrations: existing.record.worktreeRegistrations }
+                    : {}),
+                };
                 merged.set(record.id, {
                   source: 'legacy',
                   envelope: {
                     formatVersion: existing.formatVersion,
-                    projectId: record.id,
-                    savedAt: record.updatedAt,
-                    recordHash: recordFingerprint(record),
+                    projectId: reconciledRecord.id,
+                    savedAt: reconciledRecord.updatedAt,
+                    recordHash: recordFingerprint(reconciledRecord),
                     ...(preservedUnknownFields ? { preservedUnknownFields } : {}),
                     ...(guard ? { downgradeGuard: guard } : {}),
-                    record,
+                    record: reconciledRecord,
                   },
                 });
               }
@@ -1387,10 +1500,29 @@ export class ProjectStore {
     this.preservedUnknown.clear();
     this.knownHealthyIds.clear();
     this.quarantinedIds.clear();
+    this.persistedProjectState.clear();
+    this.persistedLegacyMirrorHash = undefined;
+    this.persistedDowngradeHeldHash = undefined;
+    const sourceById = new Map(inspection.reconciliation.map((row) => [row.projectId, row.source]));
     for (const envelope of inspection.envelopes) {
       this.knownHealthyIds.add(envelope.projectId);
       if (envelope.preservedUnknownFields) {
         this.preservedUnknown.set(envelope.projectId, envelope.preservedUnknownFields);
+      }
+      const source = sourceById.get(envelope.projectId);
+      if (
+        (source === 'per-project' || source === 'per-project-snapshot') &&
+        envelope.formatVersion === PROJECT_STORAGE_FORMAT_VERSION
+      ) {
+        const guard = envelope.downgradeGuard ?? effectiveDowngradeProtection(envelope.record);
+        this.persistedProjectState.set(envelope.projectId, {
+          signature: envelopeWriteSignature(
+            envelope.recordHash,
+            guard,
+            envelope.preservedUnknownFields,
+          ),
+          savedAt: envelope.savedAt,
+        });
       }
     }
     for (const item of inspection.quarantinedProjects) {
@@ -1427,27 +1559,27 @@ export class ProjectStore {
     let backupPath: string | undefined;
     let backupHash: string | undefined;
     try {
-      const rawLegacy = await readFile(this.path, 'utf8');
-      const expectedHash = sha256Hex(rawLegacy);
-      let existingBackupMatches = false;
+      // Never overwrite an already-existing initial migration backup (e.g. during corrupt index rebuild).
+      const existingBackup = await readFile(this.legacyBackupPath, 'utf8');
+      backupPath = this.legacyBackupPath;
+      backupHash = sha256Hex(existingBackup);
+      await options.onStage?.({ stage: 'after-backup', backupPath, backupHash });
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
       try {
-        const existingBackup = await readFile(this.legacyBackupPath, 'utf8');
-        existingBackupMatches = sha256Hex(existingBackup) === expectedHash;
-      } catch (error) {
-        if (!isEnoent(error)) throw error;
-      }
-      if (!existingBackupMatches) {
+        const rawLegacy = await readFile(this.path, 'utf8');
+        const expectedHash = sha256Hex(rawLegacy);
         await writeFileAtomically(this.legacyBackupPath, rawLegacy);
         const verified = await readFile(this.legacyBackupPath, 'utf8');
         if (sha256Hex(verified) !== expectedHash) {
           throw new Error('Legacy records.json backup verification failed; migration aborted.');
         }
+        backupPath = this.legacyBackupPath;
+        backupHash = expectedHash;
+        await options.onStage?.({ stage: 'after-backup', backupPath, backupHash });
+      } catch (legacyError) {
+        if (!isEnoent(legacyError)) throw legacyError;
       }
-      backupPath = this.legacyBackupPath;
-      backupHash = expectedHash;
-      await options.onStage?.({ stage: 'after-backup', backupPath, backupHash });
-    } catch (error) {
-      if (!isEnoent(error)) throw error;
     }
 
     const now = this.now();
@@ -1502,9 +1634,9 @@ export class ProjectStore {
 
     await options.onStage?.({ stage: 'before-switch', stagedIds });
 
-    const compatibleRecords = inspection.records.filter(
-      (record) => effectiveDowngradeProtection(record) === undefined,
-    );
+    const compatibleRecords = inspection.records
+      .filter((record) => effectiveDowngradeProtection(record) === undefined)
+      .map(toLegacyCompatibleRecord);
     const compatibleJson = JSON.stringify(compatibleRecords);
     await writeFileAtomically(this.path, compatibleJson);
 
@@ -1634,29 +1766,40 @@ export class ProjectStore {
     const indexProjects: ProjectStoreIndex['projects'] = {};
     const downgradeProtectedIds: string[] = [];
     const downgradeHeld: DowngradeHeldProject[] = [];
+    const nextPersistedState = new Map<string, { signature: string; savedAt: number }>();
 
     for (const record of records) {
       nextIds.add(record.id);
       const guard = effectiveDowngradeProtection(record);
       const unknown = this.preservedUnknown.get(record.id);
       const recordHash = recordFingerprint(record);
-      const envelope: StoredProjectEnvelope = {
-        formatVersion: PROJECT_STORAGE_FORMAT_VERSION,
-        projectId: record.id,
-        savedAt: now,
-        recordHash,
-        ...(unknown && Object.keys(unknown).length > 0 ? { preservedUnknownFields: unknown } : {}),
-        ...(guard ? { downgradeGuard: guard } : {}),
-        record,
-      };
-      await writeFileAtomically(
-        this.projectRecordPath(record.id),
-        JSON.stringify(envelope),
-        checkCurrent,
-      );
+      const signature = envelopeWriteSignature(recordHash, guard, unknown);
+      const previous = this.persistedProjectState.get(record.id);
+      let savedAt = now;
+      if (previous && previous.signature === signature) {
+        savedAt = previous.savedAt;
+      } else {
+        const envelope: StoredProjectEnvelope = {
+          formatVersion: PROJECT_STORAGE_FORMAT_VERSION,
+          projectId: record.id,
+          savedAt: now,
+          recordHash,
+          ...(unknown && Object.keys(unknown).length > 0
+            ? { preservedUnknownFields: unknown }
+            : {}),
+          ...(guard ? { downgradeGuard: guard } : {}),
+          record,
+        };
+        await writeFileAtomically(
+          this.projectRecordPath(record.id),
+          JSON.stringify(envelope),
+          checkCurrent,
+        );
+      }
+      nextPersistedState.set(record.id, { signature, savedAt });
       indexProjects[record.id] = {
         updatedAt: record.updatedAt,
-        savedAt: now,
+        savedAt,
         formatVersion: PROJECT_STORAGE_FORMAT_VERSION,
         recordHash,
         downgradeProtected: guard !== undefined,
@@ -1680,37 +1823,48 @@ export class ProjectStore {
     for (const oldId of previousHealthy) {
       if (!nextIds.has(oldId) && !this.quarantinedIds.has(oldId)) {
         this.preservedUnknown.delete(oldId);
+        this.persistedProjectState.delete(oldId);
         await rm(this.projectRecordPath(oldId), { force: true }).catch(() => undefined);
       }
     }
 
-    // Compatible legacy mirror contains ONLY projects safe for a legacy v1 reader.
-    const compatibleRecords = records.filter(
-      (record) => effectiveDowngradeProtection(record) === undefined,
-    );
+    // Compatible legacy mirror contains ONLY projects safe for a legacy v1 reader,
+    // strictly stripped to baseline 771d245a schema fields.
+    const compatibleRecords = records
+      .filter((record) => effectiveDowngradeProtection(record) === undefined)
+      .map(toLegacyCompatibleRecord);
     const compatibleJson = JSON.stringify(compatibleRecords);
-    await writeFileAtomically(this.path, compatibleJson, checkCurrent);
+    const compatibleHash = sha256Hex(compatibleJson);
+    if (this.persistedLegacyMirrorHash !== compatibleHash) {
+      await writeFileAtomically(this.path, compatibleJson, checkCurrent);
+      this.persistedLegacyMirrorHash = compatibleHash;
+    }
 
-    if (downgradeHeld.length > 0) {
-      await writeFileAtomically(
-        this.downgradeManifestPath,
-        JSON.stringify({
-          formatVersion: PROJECT_STORAGE_FORMAT_VERSION,
-          updatedAt: now,
-          canLegacyTakeOver: false,
-          heldReadOnlyProjects: downgradeHeld,
-        }),
-        checkCurrent,
-      );
-    } else {
-      await rm(this.downgradeManifestPath, { force: true }).catch(() => undefined);
+    const nextDowngradeHeldHash =
+      downgradeHeld.length > 0 ? sha256Hex(JSON.stringify(downgradeHeld)) : 'none';
+    if (this.persistedDowngradeHeldHash !== nextDowngradeHeldHash) {
+      if (downgradeHeld.length > 0) {
+        await writeFileAtomically(
+          this.downgradeManifestPath,
+          JSON.stringify({
+            formatVersion: PROJECT_STORAGE_FORMAT_VERSION,
+            updatedAt: now,
+            canLegacyTakeOver: false,
+            heldReadOnlyProjects: downgradeHeld,
+          }),
+          checkCurrent,
+        );
+      } else {
+        await rm(this.downgradeManifestPath, { force: true }).catch(() => undefined);
+      }
+      this.persistedDowngradeHeldHash = nextDowngradeHeldHash;
     }
 
     const index: ProjectStoreIndex = {
       formatVersion: PROJECT_STORAGE_FORMAT_VERSION,
       mode: 'per-project',
       switchedAt: now,
-      legacyMirrorHash: sha256Hex(compatibleJson),
+      legacyMirrorHash: compatibleHash,
       ...(previousBackupPath ? { legacyBackupPath: previousBackupPath } : {}),
       downgradeProtectedIds,
       order: records.map((record) => record.id),
@@ -1720,6 +1874,8 @@ export class ProjectStore {
 
     this.knownHealthyIds.clear();
     for (const id of nextIds) this.knownHealthyIds.add(id);
+    this.persistedProjectState.clear();
+    for (const [id, state] of nextPersistedState) this.persistedProjectState.set(id, state);
   }
 
   // ProjectService serializes all writes, so at most one handoff can be between renames.

@@ -297,19 +297,28 @@ export class ProjectRecoveryCoordinator {
       maxBytes: options.maxBytes,
     });
 
+    const fitsRequired = packet.fitsHardRestrictions && packet.fitsRequiredState;
     const nextState: LeadDeliveryState = {
       ...base,
       eventSeqHighWater,
       signalReliability,
       pendingKey: confirmationKey,
-      pendingFitHardRestrictions: packet.fitsHardRestrictions,
-      ...(!packet.fitsHardRestrictions ? { invalidatedReason: 'budget-exceeded' as const } : {}),
+      pendingFitHardRestrictions: fitsRequired,
+      ...(!fitsRequired ? { invalidatedReason: 'budget-exceeded' as const } : {}),
       updatedAt: now,
     };
     this.overlays.set(record.id, nextState);
-    this.pendingUserMessageIds.set(record.id, [
-      ...new Set([...packet.includedUserMessageIds, ...inboxMessageIds]),
-    ]);
+    // Record ONLY message IDs actually delivered losslessly (plus inbox wakes only when rendered
+    // separately by the caller via `excludeInboxWakes: true`).
+    const deliveredIdsForTurn = fitsRequired
+      ? [
+          ...new Set([
+            ...packet.includedUserMessageIds,
+            ...(options.excludeInboxWakes ? inboxMessageIds : []),
+          ]),
+        ]
+      : [];
+    this.pendingUserMessageIds.set(record.id, deliveredIdsForTurn);
     return { packet, nextState };
   }
 
@@ -330,7 +339,11 @@ export class ProjectRecoveryCoordinator {
       return { ok: false, result: { accepted: false, reason: 'stale-lead-generation' } };
     if (key.compactionSeq !== state.compactionSeq)
       return { ok: false, result: { accepted: false, reason: 'stale-compaction-seq' } };
-    if (key.recipientAppSessionId !== state.pendingKey.recipientAppSessionId)
+    const pendingRecipientMatches =
+      key.recipientAppSessionId === state.pendingKey.recipientAppSessionId ||
+      (state.pendingKey.recipientAppSessionId === 'pending-lead' &&
+        record.lead.appSessionId === key.recipientAppSessionId);
+    if (!pendingRecipientMatches)
       return { ok: false, result: { accepted: false, reason: 'recipient-mismatch' } };
     if (record.lead.appSessionId && key.recipientAppSessionId !== record.lead.appSessionId)
       return { ok: false, result: { accepted: false, reason: 'stale-recipient' } };

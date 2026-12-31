@@ -65,6 +65,22 @@ export interface ProjectSessionTools {
    * immediately freezes and persists any new restriction before delivery/wake.
    */
   onUserMessageSubmitted?(appSessionId: string, text: string, messageId?: string): void;
+  /**
+   * Prepares an optional required state recovery packet to attach to an open-chat user turn
+   * when the Project lead is unconfirmed (e.g. after compaction/cold-start) or uses an
+   * unreliable compaction signal, returning a confirmation callback invoked once delivered.
+   */
+  prepareLeadUserTurn?(
+    appSessionId: string,
+    text: string,
+    messageId: string,
+  ): Promise<
+    | {
+        packetText: string;
+        confirmDelivery: () => Promise<void>;
+      }
+    | undefined
+  >;
   /** The lead's session compacted; invalidate its delivery cursor before any further controlled write. */
   onSessionCompacted?(appSessionId: string): void;
   /** The user typed into a chat; a lead may pass these words on as the user's. */

@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
+import { PROJECT_PROTOCOL_VERSION } from '@droidex/protocol';
+import { git } from '../gitWorktrees.js';
 import { deferred } from '../testing/deferred.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { plan, start, toolCaller } from '../testing/leadToolFixture.js';
 import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
 import { createProjectCommandHandler } from './bridge.js';
 import {
+  evaluateActionAgainstRestrictions,
+  extractRestrictionsFromUserText,
   RestrictionPersistenceError,
   RestrictionViolationError,
   UntrustedAuthorizationError,
@@ -65,6 +69,7 @@ test('all 4 trusted user entry points persist restrictions with verbatim origin 
     type: 'project.message',
     projectId: created.id,
     text: '现在起只在本机',
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   });
   assert.equal(service.effectiveRuleRevision(created.id), 2);
   assert.ok(
@@ -87,6 +92,7 @@ test('all 4 trusted user entry points persist restrictions with verbatim origin 
     projectId: created.id,
     waitingId,
     answer: '保留文件，不要删除',
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   });
   assert.equal(service.effectiveRuleRevision(created.id), 3);
   assert.ok(
@@ -535,5 +541,257 @@ test('replacing the lead keeps active restrictions and blocks stale lead and new
       ],
     },
     /Blocked "update_plan"/,
+  );
+});
+
+test('B4: active restrictions immediately refuse worker shell commands via SessionInteractions + ProjectRuntime and skip remote git fetch when no-network', async (t) => {
+  const { h, runtime, projects, id, historyLoaded, served } = await projectRuntime();
+  t.after(async () => {
+    runtime.close();
+    await h.dispose();
+  });
+  await initWorktreeRepo(h.home);
+  const worker = new FakeFactorySession('worker-b4', {}, h.calls);
+  h.runtime.createQueue.push(new FakeFactorySession('lead', {}, h.calls), worker);
+  historyLoaded.resolve();
+  await runtime.start();
+  await runtime.deliver(id, 'Start local work', () => true);
+  const lead = served.get('lead')?.server;
+  assert.ok(lead);
+  const call = toolCaller(lead);
+
+  await call('update_plan', {
+    ...plan,
+    tasks: [{ ...plan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] }],
+  });
+  await call('start_agent', { ...start, task: 'T1', task_text: 'Local build' });
+  await worker.waitForPrompts(1);
+  await h.waitForIdle();
+
+  // Stub gh PR base lookup so `gh pr merge 7 --squash` targets a non-default integration branch.
+  (runtime as unknown as { gh: (args: readonly string[]) => Promise<string> }).gh = async (args) =>
+    args[0] === 'pr' ? 'https://github.com/org/repo/pull/7' : '["integration","main"]';
+
+  const workerSessionId = projects.find(id)?.tasks[0].workers[0].appSessionId;
+  assert.ok(workerSessionId);
+  const interactions = h.manager['interactions'].interactionsFor({ id: workerSessionId });
+  const askShell = (requestId: string, command: string) =>
+    interactions.requestApproval({
+      confirmationType: 'exec',
+      request: {
+        appSessionId: workerSessionId,
+        requestId,
+        kind: 'exec',
+        title: 'Run shell command',
+        detail: command,
+        raw: { command },
+        canAlwaysAllow: false,
+      },
+    });
+
+  // 1. Unrestricted baseline: gh pr merge (integration branch), git push, gh pr create, aws s3 cp all auto-pass.
+  assert.equal(await askShell('un-1', 'gh pr merge 7 --squash'), 'proceed_once');
+  assert.equal(await askShell('un-2', 'git push origin feature'), 'proceed_once');
+  assert.equal(await askShell('un-3', 'gh pr create --fill'), 'proceed_once');
+  assert.equal(await askShell('un-4', 'aws s3 cp a.txt s3://bucket/a.txt'), 'proceed_once');
+
+  // 2. Active "先别合并" (no-merge): gh pr merge 7 --squash is immediately REFUSED and recorded as blocked,
+  // while unrelated git push still passes.
+  await h.handle({ type: 'session.send', appSessionId: 'lead', text: '先别合并' });
+  await runtime.flushRestrictionSaves();
+  assert.equal(await askShell('nm-1', 'gh pr merge 7 --squash'), 'refuse');
+  assert.equal(await askShell('nm-2', 'git push origin feature'), 'proceed_once');
+  assert.ok(
+    projects.actionOutcomes(id).some((o) => o.outcome === 'blocked' && o.action === 'merge_action'),
+  );
+
+  // 3. Active "现在起只在本机" (local-only): ALL remote/outbound/cloud/merge commands are REFUSED,
+  // while local `git status` still passes!
+  await h.handle({ type: 'session.send', appSessionId: 'lead', text: '现在起只在本机' });
+  await runtime.flushRestrictionSaves();
+  assert.equal(await askShell('lo-1', 'gh pr merge 7 --squash'), 'refuse');
+  assert.equal(await askShell('lo-2', 'git push origin feature'), 'refuse');
+  assert.equal(await askShell('lo-3', 'gh pr create --fill'), 'refuse');
+  assert.equal(await askShell('lo-4', 'aws s3 cp a.txt s3://bucket/a.txt'), 'refuse');
+  assert.equal(await askShell('lo-5', 'curl -d x=1 https://example.com/hook'), 'refuse');
+  assert.equal(await askShell('lo-6', 'scp a.txt deploy@host:/tmp/a.txt'), 'refuse');
+  assert.equal(await askShell('lo-7', 'git status'), 'proceed_once');
+
+  // 4. Active Auto-fix re-checks restrictions and blocks when local-only is active.
+  const autoFixResult = await runtime.autoFix(workerSessionId, 'Fix CI and push', () => true);
+  assert.equal(autoFixResult.status, 'unavailable');
+  assert.ok(
+    projects.actionOutcomes(id).some((o) => o.outcome === 'blocked' && o.action === 'auto_fix'),
+  );
+
+  // 5. "不要联网" (no-network) skips `updateIntegrationCheckout` (`git fetch origin` = 0) when starting a worker.
+  const bareOrigin = join(h.home, '..', 'bare-origin.git');
+  await mkdir(bareOrigin, { recursive: true });
+  await git(bareOrigin, ['init', '--bare', '-q']);
+  await git(h.home, ['remote', 'add', 'origin', bareOrigin]);
+  await git(h.home, ['push', '-q', 'origin', 'HEAD:refs/heads/main']);
+  const rec = projects.find(id);
+  assert.ok(rec);
+  const store = new ProjectStore(join(h.home, 'projects', 'records.json'));
+  const saved = await store.load();
+  await store.save(saved.map((r) => (r.id === id ? { ...r, integrationBranch: 'main' } : r)));
+  (rec as { integrationBranch?: string }).integrationBranch = 'main';
+  await h.handle({ type: 'session.send', appSessionId: 'lead', text: '不要联网' });
+  await runtime.flushRestrictionSaves();
+  await h.waitForIdle();
+  const fetchHeadPath = join(h.home, '.git', 'FETCH_HEAD');
+  await rm(fetchHeadPath, { force: true });
+  const worker2 = new FakeFactorySession('worker-b4-offline', {}, h.calls);
+  h.runtime.createQueue.push(worker2);
+  const planNow = await projects.readPlan(id);
+  assert.ok(planNow);
+  await call('update_plan', {
+    base_version: planNow.version,
+    reason: 'Add local offline task T2',
+    tasks: [
+      { ...plan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] },
+      {
+        ...plan.tasks[0],
+        id: 'T2',
+        title: 'Offline work',
+        harness: 'droid',
+        done_when: 'local test passes',
+        depends_on: [],
+      },
+    ],
+  });
+  await call('start_agent', { ...start, task: 'T2', task_text: 'Local offline build' });
+  await worker2.waitForPrompts(1);
+  assert.equal(existsSync(fetchHeadPath), false, 'git fetch origin must not run under no-network');
+});
+
+test('F4, F5, F6 & F2(backend): mid-save blocked outcomes preserved; negated restatements & doc URLs allowed; expanded NL extraction + question exclusion + lift clarification', async (t) => {
+  const { root, service } = await isolatedService(t);
+  const created = await service.create({
+    name: 'F4-F5-F6 Project',
+    goal: 'Local work',
+    cwd: root,
+    lead: { provider: 'droid' },
+  });
+
+  // F4: mid-save blocked outcome is preserved after restriction save finishes.
+  const saveEntered = deferred();
+  const allowSaveFinish = deferred();
+  const origSave = ProjectStore.prototype.save;
+  let intercepted = false;
+  const saveMock = t.mock.method(
+    ProjectStore.prototype,
+    'save',
+    async function (this: ProjectStore, ...args: Parameters<ProjectStore['save']>) {
+      if (!intercepted) {
+        intercepted = true;
+        saveEntered.resolve();
+        await allowSaveFinish.promise;
+      }
+      return origSave.apply(this, args);
+    },
+  );
+  const savePromise = service.ingestTrustedUserMessage(created.id, {
+    text: '现在起只在本机',
+    source: 'session.send',
+    messageId: 'f4-msg-1',
+  });
+  await saveEntered.promise;
+  assert.throws(
+    () =>
+      service.assertActionAllowed(created.id, {
+        kind: 'cloud_dispatch',
+        executionLocation: 'cloud',
+      }),
+    RestrictionViolationError,
+  );
+  assert.equal(
+    service.actionOutcomes(created.id).filter((o) => o.outcome === 'blocked').length,
+    1,
+  );
+  allowSaveFinish.resolve();
+  await savePromise;
+  saveMock.mock.restore();
+  assert.ok(
+    service.actionOutcomes(created.id).filter((o) => o.outcome === 'blocked').length >= 1,
+    'Mid-save blocked outcome must survive after save completes',
+  );
+
+  // F5: negated restatements & doc reference URLs are NOT falsely blocked; real restricted actions ARE blocked.
+  const restrictions = service.activeRestrictions(created.id);
+  const check = (text: string) =>
+    evaluateActionAgainstRestrictions({
+      projectId: created.id,
+      ruleRevision: 1,
+      restrictions: [
+        ...restrictions,
+        {
+          id: 'r-merge',
+          verbatim: '先别合并',
+          messageId: 'm-m',
+          source: 'project.message',
+          scope: 'project',
+          kind: 'no-merge',
+          ruleRevision: 1,
+          status: 'active',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: 'r-del',
+          verbatim: '不要删除',
+          messageId: 'm-d',
+          source: 'project.message',
+          scope: 'project',
+          kind: 'no-delete',
+          ruleRevision: 1,
+          status: 'active',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      action: { kind: 'update_plan', text },
+    });
+
+  assert.equal(check('不要上云，全部在本机完成').allowed, true);
+  assert.equal(check('不使用云端服务').allowed, true);
+  assert.equal(check('Stay local, no cloud services').allowed, true);
+  assert.equal(check('参考 https://nodejs.org/api/fs.html 在本机实现').allowed, true);
+  assert.equal(check('在 AWS EC2 上编译').allowed, false);
+  assert.equal(check('用 GitHub Actions 构建').allowed, false);
+  assert.equal(check('scp 到服务器').allowed, false);
+  assert.equal(check('gh pr merge 12 --squash').allowed, false);
+  assert.equal(check('把 PR 合进集成分支').allowed, false);
+  assert.equal(check('rm -r build && git branch -D feat/old').allowed, false);
+
+  // F6: expanded natural language extraction + question exclusion.
+  assert.ok(extractRestrictionsFromUserText('不要推送').some((r) => r.kind === 'no-outbound'));
+  assert.ok(
+    extractRestrictionsFromUserText('do not push anything').some((r) => r.kind === 'no-outbound'),
+  );
+  assert.ok(
+    extractRestrictionsFromUserText('只能在这台 Mac 上跑').some((r) => r.kind === 'local-only'),
+  );
+  assert.ok(extractRestrictionsFromUserText('不要用云服务').some((r) => r.kind === 'no-cloud'));
+  assert.ok(extractRestrictionsFromUserText('别上云').some((r) => r.kind === 'no-cloud'));
+  assert.ok(extractRestrictionsFromUserText('不准合并').some((r) => r.kind === 'no-merge'));
+  assert.ok(extractRestrictionsFromUserText('不要发 PR').some((r) => r.kind === 'no-outbound'));
+  assert.ok(extractRestrictionsFromUserText('不要清理文件').some((r) => r.kind === 'no-delete'));
+  assert.deepEqual(extractRestrictionsFromUserText('为什么不要删除日志？'), []);
+
+  // F2(backend): lift/cancel intent becomes pending-clarification without adding duplicate local-only.
+  const localOnlyBefore = service
+    .activeRestrictions(created.id)
+    .filter((r) => r.kind === 'local-only').length;
+  const liftRes = await service.ingestTrustedUserMessage(created.id, {
+    text: '取消只在本机，可以用云端了',
+    source: 'session.send',
+    messageId: 'f2-lift-1',
+  });
+  assert.equal(liftRes.addedRestrictions.length, 1);
+  assert.equal(liftRes.addedRestrictions[0].status, 'pending-clarification');
+  assert.equal(
+    service.activeRestrictions(created.id).filter((r) => r.kind === 'local-only').length,
+    localOnlyBefore,
   );
 });

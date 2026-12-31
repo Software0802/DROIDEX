@@ -48,6 +48,9 @@ export async function projectRuntime(
       onUserMessageSubmitted(appSessionId, text, messageId) {
         observer.runtime?.onUserMessageSubmitted(appSessionId, text, messageId);
       },
+      async prepareLeadUserTurn(appSessionId, text, messageId) {
+        return observer.runtime?.prepareLeadUserTurn(appSessionId, text, messageId);
+      },
       onSessionCompacted(appSessionId) {
         void observer.runtime?.notifyCompaction(appSessionId);
       },

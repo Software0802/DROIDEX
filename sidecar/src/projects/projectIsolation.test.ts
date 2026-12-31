@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { build as esbuild } from 'esbuild';
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 import { initWorktreeRepo } from '../testing/projectRuntimeFixture.js';
 import {
@@ -609,4 +616,193 @@ test('downgrade protection blocks legacy blind writes and preserves active restr
   assert.ok(preserved?.downgradeProtection);
   assert.equal(preserved.downgradeProtection.activeRestrictions, 1);
   assert.equal(preserved.downgradeProtection.ruleRevision, 1);
+});
+
+async function loadRealBaseline771d245aProjectStore(workRoot: string): Promise<{
+  ProjectStore: new (path: string) => {
+    load(): Promise<ProjectRecord[]>;
+    save(records: ProjectRecord[]): Promise<void>;
+  };
+}> {
+  const baselineDir = join(workRoot, 'baseline-771d245a');
+  const srcProjects = join(baselineDir, 'sidecar', 'src', 'projects');
+  await mkdir(srcProjects, { recursive: true });
+  const files = [
+    'sidecar/src/projects/projectStore.ts',
+    'sidecar/src/projects/atomicWrite.ts',
+    'sidecar/src/projects/portRanges.ts',
+    'sidecar/src/projects/projectInputs.ts',
+    'sidecar/src/projects/types.ts',
+  ];
+  for (const rel of files) {
+    const { stdout } = await execFileAsync('git', ['show', `771d245a:${rel}`], {
+      cwd: REPO_ROOT,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const dest = join(baselineDir, rel);
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, stdout, 'utf8');
+  }
+  const outfile = join(baselineDir, 'baseline-projectStore.mjs');
+  await esbuild({
+    entryPoints: [join(srcProjects, 'projectStore.ts')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile,
+    external: ['node:*'],
+    alias: {
+      '@droidex/protocol/wire': join(REPO_ROOT, 'packages', 'protocol', 'src', 'wire.ts'),
+      '@droidex/protocol': join(REPO_ROOT, 'packages', 'protocol', 'src', 'index.ts'),
+    },
+    nodePaths: [join(REPO_ROOT, 'sidecar', 'node_modules'), join(REPO_ROOT, 'node_modules')],
+  });
+  return (await import(pathToFileURL(outfile).href)) as {
+    ProjectStore: new (path: string) => {
+      load(): Promise<ProjectRecord[]>;
+      save(records: ProjectRecord[]): Promise<void>;
+    };
+  };
+}
+
+test('B5 real baseline 771d245a ProjectStore.load() opens v2 mirror cleanly (including non-Git & planned projects), and v2 re-upgrade preserves protected conditions & restrictions 100%', async (t) => {
+  const root = await tempRoot(t);
+  const nonGitDir = join(root, 'plain-folder');
+  const gitDir = join(root, 'git-repo');
+  await mkdir(nonGitDir, { recursive: true });
+  await mkdir(gitDir, { recursive: true });
+  await initWorktreeRepo(gitDir);
+
+  const projectsRoot = join(root, 'projects');
+  const service = await ProjectService.open(projectsRoot, () => undefined);
+
+  // 1. Plain non-Git folder project (hasGit: false)
+  const plainFolder = await service.create({
+    name: 'Plain Research Folder',
+    goal: 'Write local notes',
+    cwd: nonGitDir,
+    lead: { provider: 'droid' },
+  });
+  assert.equal(service.find(plainFolder.id)?.hasGit, false);
+
+  // 2. Ordinary Git project with PLAN.md (carries doneWhenSnapshot / taskRevision: 1)
+  const ordinaryGit = await service.create({
+    name: 'Ordinary Git Repo',
+    goal: 'Build feature',
+    cwd: gitDir,
+    lead: { provider: 'droid' },
+  });
+  await service.updatePlan(ordinaryGit.id, undefined, () => undefined, [
+    {
+      id: 'T1',
+      title: 'Implement parser',
+      owner: 'builder',
+      harness: 'droid',
+      order: 1,
+      doneWhen: 'Parser tests pass',
+      assumptions: ['Node 22'],
+    },
+  ]);
+
+  // 3. Protected v2 project with active restriction AND acceptance conditions
+  const protectedV2 = await service.create({
+    name: 'Protected V2 Project',
+    goal: '现在起只在本机做，修好离线导出',
+    cwd: gitDir,
+    lead: { provider: 'claude' },
+  });
+  await service.updateConditionsWithRevision(protectedV2.id, 0, [
+    { id: 'C1', title: 'Repro blank page', kind: 'reproduction' },
+    { id: 'C2', title: 'Verify fix', kind: 'fix-verification' },
+  ]);
+
+  // Load the REAL baseline 771d245a ProjectStore (with its real .strict() schema) and open records.json!
+  const { ProjectStore: Baseline771Store } = await loadRealBaseline771d245aProjectStore(root);
+  const legacyStore = new Baseline771Store(join(projectsRoot, 'records.json'));
+  const legacyLoaded = await legacyStore.load();
+
+  // Real baseline opens plain non-Git + ordinary Git cleanly; protected v2 project is held read-only out of mirror.
+  assert.deepEqual(
+    legacyLoaded.map((r) => r.id).sort(),
+    [plainFolder.id, ordinaryGit.id].sort(),
+  );
+
+  // Real baseline mutates plainFolder's name and saves records.json!
+  const editedLegacy = legacyLoaded.map((r) =>
+    r.id === plainFolder.id ? { ...r, name: 'Renamed By 771d245a', updatedAt: r.updatedAt + 5_000 } : r,
+  );
+  await legacyStore.save(editedLegacy);
+
+  // Upgrade back to v2: legacy rename is kept, hasGit:false preserved, AND protected v2 project retains 100% conditions & restrictions!
+  const upgraded = await ProjectService.open(projectsRoot, () => undefined);
+  assert.equal(upgraded.find(plainFolder.id)?.name, 'Renamed By 771d245a');
+  assert.equal(upgraded.find(plainFolder.id)?.hasGit, false);
+  const restoredProtected = upgraded.find(protectedV2.id);
+  assert.ok(restoredProtected);
+  assert.equal(restoredProtected.conditions?.length, 2);
+  assert.equal(restoredProtected.conditions?.[0].id, 'C1');
+  assert.equal(upgraded.activeRestrictions(protectedV2.id).length, 1);
+  assert.equal(upgraded.activeRestrictions(protectedV2.id)[0].kind, 'local-only');
+});
+
+test('F7: corrupt index rebuild never overwrites original records.legacy.backup.json', async (t) => {
+  const root = await tempRoot(t);
+  const projectsRoot = join(root, 'projects');
+  await mkdir(projectsRoot, { recursive: true });
+  const a = makeRecord({ cwd: root, name: 'Original A' });
+  const b = makeRecord({ cwd: root, name: 'Original B' });
+  const originalLegacyJson = JSON.stringify([a, b]);
+  await writeFile(join(projectsRoot, 'records.json'), originalLegacyJson);
+
+  // Initial migration creates original 2-project backup.
+  const service = await ProjectService.open(projectsRoot, () => undefined);
+  assert.equal(await readFile(join(projectsRoot, 'records.legacy.backup.json'), 'utf8'), originalLegacyJson);
+
+  // Protect project B so records.json mirror shrinks to 1 project (A only).
+  await service.ingestTrustedUserMessage(b.id, {
+    text: '现在起只在本机',
+    source: 'project.message',
+  });
+  const shrunkenMirror = JSON.parse(await readFile(join(projectsRoot, 'records.json'), 'utf8'));
+  assert.equal(shrunkenMirror.length, 1);
+
+  // Corrupt index.json and reopen (triggers index rebuild / migrateLegacy).
+  await writeFile(join(projectsRoot, 'index.json'), '{CORRUPT INDEX');
+  const rebuilt = await ProjectService.open(projectsRoot, () => undefined);
+  assert.equal(rebuilt.list().length, 2);
+  // Original 2-project backup MUST remain completely untouched!
+  assert.equal(
+    await readFile(join(projectsRoot, 'records.legacy.backup.json'), 'utf8'),
+    originalLegacyJson,
+  );
+});
+
+test('F1: ProjectStore.save only rewrites the modified project record.json among 30 projects', async (t) => {
+  const root = await tempRoot(t);
+  const projectsRoot = join(root, 'projects');
+  const service = await ProjectService.open(projectsRoot, () => undefined);
+  const ids: string[] = [];
+  for (let i = 0; i < 30; i += 1) {
+    const p = await service.create({
+      name: `Proj-${String(i)}`,
+      goal: `Goal ${String(i)}`,
+      cwd: root,
+      lead: { provider: 'droid' },
+    });
+    ids.push(p.id);
+  }
+  const beforeInodes = new Map<string, number>();
+  for (const id of ids) {
+    const st = await stat(join(projectsRoot, id, 'record.json'));
+    beforeInodes.set(id, st.ino);
+  }
+
+  await service.rename(ids[0], 'Proj-0-Renamed');
+
+  let rewrittenCount = 0;
+  for (const id of ids) {
+    const st = await stat(join(projectsRoot, id, 'record.json'));
+    if (st.ino !== beforeInodes.get(id)) rewrittenCount += 1;
+  }
+  assert.equal(rewrittenCount, 1, 'Expected only the single renamed project record.json to be rewritten');
 });

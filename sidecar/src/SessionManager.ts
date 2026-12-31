@@ -900,6 +900,11 @@ export class SessionManager {
       readAgentTranscript: async (provider, source) =>
         this.providers[provider].readAgentTranscript?.(source),
       emit: (event) => {
+        if (event.type === 'event.appended' && event.event.kind === 'compaction') {
+          const summary = this.registry.resolveSummary(event.event.appSessionId);
+          if (summary && summary.provider !== DEFAULT_PROVIDER)
+            this.projectTools?.onSessionCompacted?.(event.event.appSessionId);
+        }
         if (
           this.library &&
           event.type === 'event.appended' &&
@@ -1903,7 +1908,7 @@ export class SessionManager {
           },
         });
       },
-      'session.send': (cmd) => {
+      'session.send': async (cmd) => {
         this.suggestions.sent(cmd.appSessionId, cmd.typed ? cmd.text : undefined);
         const resolved = resolveTurnAttachments(this.library, cmd.libraryAttachments);
         if (!resolved.ok) {
@@ -1917,18 +1922,19 @@ export class SessionManager {
         }
         const userMessageId = randomUUID();
         this.projectTools?.onUserMessageSubmitted?.(cmd.appSessionId, cmd.text, userMessageId);
-        return this.sendFromUser(
-          cmd,
-          sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd),
-          {
-            onUserDelivery: (appSessionId) => {
-              this.projectTools?.heardUser(appSessionId, cmd.text, userMessageId);
-              this.computerUse.followUser(appSessionId, cmd.text);
-            },
-            isCurrent: this.stillOrdinary(cmd.appSessionId),
+        const basePrompt = sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd);
+        const leadRecovery = await this.projectTools?.prepareLeadUserTurn?.(cmd.appSessionId, cmd.text, userMessageId);
+        const framed = leadRecovery ? { ...basePrompt, text: `${leadRecovery.packetText}\n\n${basePrompt.text}` } : basePrompt;
+        let confirmPromise: Promise<void> | undefined;
+        await this.sendFromUser(cmd, framed, {
+          onUserDelivery: (appSessionId) => {
+            this.projectTools?.heardUser(appSessionId, cmd.text, userMessageId);
+            if (leadRecovery) confirmPromise = leadRecovery.confirmDelivery();
+            this.computerUse.followUser(appSessionId, cmd.text);
           },
-          resolved.attachments,
-        );
+          isCurrent: this.stillOrdinary(cmd.appSessionId),
+        }, resolved.attachments);
+        if (confirmPromise) await confirmPromise;
       },
       'session.repairApp': (cmd) =>
         this.lifecycle.send(

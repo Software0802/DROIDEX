@@ -6,10 +6,15 @@ import {
   type ServerEvent,
 } from '@droidex/protocol';
 
+import { effectiveDowngradeProtection } from './projectIsolation.js';
 import type { ProjectRuntime } from './ProjectRuntime.js';
 import type { ProjectService } from './ProjectService.js';
 import { toProtocolCleanupPreviewEntry } from './projectStateHelpers.js';
-import { ProjectRequestLedger } from './projectRequestLedger.js';
+import {
+  type PersistedLedgerReceipt,
+  type ProjectBridgeReply,
+  ProjectRequestLedger,
+} from './projectRequestLedger.js';
 
 const id = z.string().min(1).max(200);
 const optionalVersion = {
@@ -217,24 +222,76 @@ export function createProjectCommandHandler(
     }
 
     const projectId = 'projectId' in command ? command.projectId : undefined;
-    const outcome = await ledger.resolve(
-      command.requestId,
-      serialized,
-      () => runCommand(ready, command, ledger),
-      projectId,
-    );
-    if (outcome.conflict) {
-      emit(
-        failure(
-          command.type,
-          command.requestId,
-          'Request identity was reused with different arguments.',
-        ),
+    try {
+      const outcome = await ledger.resolve(
+        command.requestId,
+        serialized,
+        () => runCommand(ready, command, ledger),
+        projectId,
+        (receipt, reqId) => hydrateLedgerReceipt(ready, receipt, reqId),
       );
+      if (outcome.conflict) {
+        emit(
+          failure(
+            command.type,
+            command.requestId,
+            'Request identity was reused with different arguments.',
+          ),
+        );
+        return true;
+      }
+      emit(outcome.reply);
+      return true;
+    } catch (error) {
+      emit(failure(command.type, command.requestId, errorMessage(error)));
       return true;
     }
-    emit(outcome.reply);
-    return true;
+  };
+}
+
+async function hydrateLedgerReceipt(
+  ready: () => Promise<Projects>,
+  receipt: PersistedLedgerReceipt,
+  requestId: string,
+): Promise<ProjectBridgeReply> {
+  if (!receipt.ok) {
+    return failure(receipt.type, requestId, receipt.error ?? 'Projects command failed.');
+  }
+  const { projects } = await ready();
+  if (receipt.type === 'project.file.result') {
+    if (receipt.projectId && receipt.path && projects.find(receipt.projectId)) {
+      try {
+        const liveFile = await projects.readFile(receipt.projectId, receipt.path);
+        return {
+          type: 'project.file.result',
+          requestId,
+          ok: true,
+          path: receipt.path,
+          content: liveFile.content,
+          version: receipt.version ?? liveFile.version,
+        };
+      } catch {
+        // Fall through with minimal receipt if file was moved/removed later.
+      }
+    }
+    return {
+      type: 'project.file.result',
+      requestId,
+      ok: true,
+      path: receipt.path ?? '',
+      content: '',
+      version: receipt.version ?? '',
+    };
+  }
+  const liveProject =
+    receipt.projectId && projects.find(receipt.projectId)
+      ? projects.read(receipt.projectId)
+      : undefined;
+  return {
+    type: 'project.result',
+    requestId,
+    ok: true,
+    ...(liveProject ? { project: liveProject } : {}),
   };
 }
 
@@ -242,22 +299,18 @@ function assertClientCompatibleForWrite(
   projects: ProjectService,
   projectId: string,
   clientProtocolVersion: number | undefined,
-  allowOmittedForUserChannel = false,
 ): void {
-  const version =
-    clientProtocolVersion === undefined && allowOmittedForUserChannel
-      ? PROJECT_PROTOCOL_VERSION
-      : (clientProtocolVersion ?? 1);
+  const version = clientProtocolVersion ?? 1;
   if (version >= PROJECT_PROTOCOL_VERSION) return;
   const record = projects.find(projectId);
   if (!record) return;
   const hasProtection =
-    Boolean(record.downgradeProtection) ||
+    effectiveDowngradeProtection(record) !== undefined ||
     projects.activeRestrictions(projectId).length > 0 ||
     projects.unsavedRestrictionHold(projectId) !== undefined;
   if (hasProtection) {
     throw new Error(
-      `LEGACY_CLIENT_BLOCKED_BY_ACTIVE_RESTRICTIONS: Client protocol v${String(version)} cannot mutate Project ${projectId} while v${String(PROJECT_PROTOCOL_VERSION)} restrictions are active. Upgrade client or use read-only views.`,
+      `LEGACY_CLIENT_BLOCKED_BY_ACTIVE_RESTRICTIONS: Client protocol v${String(version)} cannot mutate Project ${projectId} while v${String(PROJECT_PROTOCOL_VERSION)} restrictions or downgrade protection are active. Upgrade client or use read-only views.`,
     );
   }
 }
@@ -361,12 +414,7 @@ async function runCommand(
         return { type: 'project.files.result', requestId, ok: true, files };
       }
       case 'project.message':
-        assertClientCompatibleForWrite(
-          projects,
-          command.projectId,
-          command.clientProtocolVersion,
-          true,
-        );
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         await projects.queueWake(command.projectId, {
           kind: 'message',
@@ -375,12 +423,7 @@ async function runCommand(
         });
         return { type: 'project.result', requestId, ok: true };
       case 'project.answer': {
-        assertClientCompatibleForWrite(
-          projects,
-          command.projectId,
-          command.clientProtocolVersion,
-          true,
-        );
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         const { projectId, waitingId, answer } = command;
         const item = projects.find(projectId)?.waiting.find(({ id }) => id === waitingId);

@@ -1176,3 +1176,352 @@ function deletesData(tool: string, args: string[], context: GateContext, cwd: st
     tool === 'mysql' ? /'(?:''|\\[\s\S]|[^'\\])*'|"(?:""|\\[\s\S]|[^"\\])*"/g : /'(?:''|[^'])*'/g;
   return args.some((arg) => /\b(DROP|TRUNCATE)\b/i.test(arg.replace(literals, ' ')));
 }
+
+export interface RestrictionCommandCategories {
+  touchesCloud: boolean;
+  touchesOutbound: boolean;
+  touchesNetwork: boolean;
+  touchesDelete: boolean;
+  touchesMerge: boolean;
+  touchesPublish: boolean;
+  detail?: string;
+}
+
+const CLOUD_TOOLS = new Set([
+  'aws',
+  'gcloud',
+  'az',
+  'gsutil',
+  's3cmd',
+  'rclone',
+  'doctl',
+  'fly',
+  'flyctl',
+  'heroku',
+  'vercel',
+  'netlify',
+  'wrangler',
+  'firebase',
+  'railway',
+  'terraform',
+  'pulumi',
+  'cdk',
+  'kubectl',
+  'helm',
+]);
+
+const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'xh']);
+const REMOTE_TRANSFER_TOOLS = new Set(['scp', 'rsync', 'sftp', 'ftp', 'ssh', 'mail', 'sendmail']);
+const DELETE_TOOLS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'trash']);
+
+function isNonLocalHttpTarget(tool: string, args: string[]): boolean {
+  const httpie = tool === 'http' || tool === 'xh';
+  const body = tool === 'curl' ? curlBody : httpie ? httpieBody : wgetBody;
+  const common = '-o --output --proxy --timeout --connect-timeout --max-time --url';
+  const values =
+    tool === 'curl'
+      ? `-A --user-agent -b --cookie -c --cookie-jar -e --referer -H --header -m -u --user -x
+         --resolve --connect-to -w --write-out -K --config --request-target
+         --cacert -E --cert --key --interface --retry --retry-delay --limit-rate --max-redirs
+         --proxy-user --proxy-header --output-dir -D --dump-header -r --range -U`
+      : httpie
+        ? `-a --auth -A --auth-type --session --session-read-only --verify --cert --cert-key
+           --max-redirects --print -p --pretty --style`
+        : `-A --accept -U --user-agent -e --execute --referer --header -O --output-document
+           --output-file -a --append-output --user --password --http-user --http-password
+           --read-timeout --dns-timeout -T -t --tries -P --directory-prefix -i --input-file
+           --load-cookies --save-cookies --limit-rate --wait`;
+  const targets: string[] = [];
+  for (const arg of cliArguments(
+    args,
+    [...methodOptions, ...body, ...common.split(' '), ...values.split(/\s+/)],
+    !httpie,
+  )) {
+    if ('operand' in arg) targets.push(arg.operand);
+    else if (arg.flag === '--url' && arg.value) targets.push(arg.value);
+  }
+  const urls = httpie ? targets.filter((t) => /^https?:\/\//i.test(t) || t.includes('.') || t.includes(':')) : targets;
+  return urls.some((target) => {
+    if (/^(?:https?:\/\/)?::1(?::\d+)?(?:[/?#]|$)/i.test(target)) return false;
+    const url = URL.parse(target.includes('://') ? target : `http://${target}`);
+    return !url || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  });
+}
+
+function accumulateCommandRestrictions(
+  tool: string,
+  args: string[],
+  context: GateContext,
+  cwd: string,
+  out: RestrictionCommandCategories,
+): void {
+  if (tool === 'git') {
+    const { action, flags } = gitAction(args, context, cwd);
+    if (action === 'push') {
+      out.touchesNetwork = true;
+      out.touchesOutbound = true;
+      if (flags.some((f) => f === '--delete' || f === '-d' || /^\+?:\S/.test(f))) {
+        out.touchesDelete = true;
+      }
+    } else if (
+      action === 'fetch' ||
+      action === 'pull' ||
+      action === 'clone' ||
+      action === 'ls-remote' ||
+      (action === 'remote' && flags[0] === 'update')
+    ) {
+      out.touchesNetwork = true;
+    } else if ((action === 'merge' || action === 'cherry-pick') && !flags.includes('--abort')) {
+      out.touchesMerge = true;
+    } else if (
+      (action === 'branch' &&
+        flags.some((flag) => /^-[a-zA-Z]*[dDf]/.test(flag) || flag === '--delete' || flag === '--force')) ||
+      action === 'rm' ||
+      action === 'clean' ||
+      (action === 'worktree' && flags[0] === 'remove') ||
+      (action === 'stash' && (flags[0] === 'drop' || flags[0] === 'clear')) ||
+      (action === 'reset' && flags.includes('--hard')) ||
+      (action === 'update-ref' && flags.includes('-d'))
+    ) {
+      out.touchesDelete = true;
+    }
+    return;
+  }
+
+  if (tool === 'gh') {
+    out.touchesNetwork = true;
+    const [action, sub] = operands(args, ['-R', '--repo']);
+    const op = `${action} ${sub}`;
+    if (op === 'pr merge') {
+      out.touchesMerge = true;
+      out.touchesOutbound = true;
+      if (args.includes('-d') || args.includes('--delete-branch')) out.touchesDelete = true;
+    } else if (
+      [
+        'pr create',
+        'pr new',
+        'pr comment',
+        'pr review',
+        'pr edit',
+        'pr close',
+        'pr reopen',
+        'issue create',
+        'issue comment',
+        'issue edit',
+        'issue close',
+        'gist create',
+      ].includes(op)
+    ) {
+      out.touchesOutbound = true;
+      if (op === 'pr close' && (args.includes('-d') || args.includes('--delete-branch'))) {
+        out.touchesDelete = true;
+      }
+    } else if (['release create', 'release edit', 'release upload', 'workflow run'].includes(op)) {
+      out.touchesPublish = true;
+      out.touchesOutbound = true;
+    } else if (['repo delete', 'release delete', 'issue delete'].includes(op)) {
+      out.touchesDelete = true;
+      out.touchesOutbound = true;
+    } else if (action === 'api') {
+      const apiGate = githubApi(args.slice(args.indexOf(action) + 1), context, cwd);
+      if (apiGate === 'merge-to-main') {
+        out.touchesMerge = true;
+        out.touchesOutbound = true;
+      } else if (apiGate === 'delete') {
+        out.touchesDelete = true;
+        out.touchesOutbound = true;
+      } else if (apiGate === 'send-outside') {
+        out.touchesOutbound = true;
+      }
+    }
+    return;
+  }
+
+  const [action, sub] = operands(args, valueOptions.get(tool));
+  const verbs = [`${tool} ${action}`, `${tool} ${action} ${sub}`];
+  if (verbs.some((verb) => deployments.has(verb))) {
+    out.touchesPublish = true;
+    out.touchesOutbound = true;
+    out.touchesNetwork = true;
+  }
+  if (verbs.some((verb) => teardowns.has(verb))) {
+    out.touchesDelete = true;
+  }
+
+  if (CLOUD_TOOLS.has(tool)) {
+    out.touchesCloud = true;
+    out.touchesNetwork = true;
+    const lowerArgs = args.map((arg) => arg.toLowerCase());
+    if (
+      lowerArgs.some((arg) =>
+        [
+          'cp',
+          'sync',
+          'mv',
+          'put',
+          'push',
+          'copy',
+          'upload',
+          'deploy',
+          'publish',
+          'apply',
+          'up',
+          'create',
+          'run-instances',
+          'submit',
+        ].includes(arg) ||
+        arg.startsWith('put-') ||
+        arg.startsWith('create-') ||
+        arg.startsWith('upload-'),
+      )
+    ) {
+      out.touchesOutbound = true;
+    }
+    if (
+      tool === 'vercel' ||
+      tool === 'netlify' ||
+      tool === 'firebase' ||
+      tool === 'wrangler' ||
+      lowerArgs.some((arg) => ['deploy', 'publish', 'apply', 'up', 'release', 'rollout'].includes(arg))
+    ) {
+      if (tool !== 'vercel' || !action || !vercelSubcommands.has(action)) {
+        out.touchesPublish = true;
+        out.touchesOutbound = true;
+      }
+    }
+    if (
+      lowerArgs.some(
+        (arg) =>
+          ['rm', 'rb', 'delete', 'destroy', 'uninstall'].includes(arg) ||
+          /^(?:delete|terminate|remove)-/.test(arg),
+      )
+    ) {
+      out.touchesDelete = true;
+    }
+    return;
+  }
+
+  if (HTTP_CLIENTS.has(tool)) {
+    if (isNonLocalHttpTarget(tool, args)) out.touchesNetwork = true;
+    if (sendsHttp(tool, args)) {
+      out.touchesOutbound = true;
+      out.touchesNetwork = true;
+      if (mergesByHttp(args, context)) out.touchesMerge = true;
+    }
+    return;
+  }
+
+  if (REMOTE_TRANSFER_TOOLS.has(tool)) {
+    if (tool === 'scp' || tool === 'rsync') {
+      const values = tool === 'scp' ? scpOptions : rsyncOptions;
+      const ops = operands(args, values, true);
+      if (ops.some((p) => remotePath.test(p))) {
+        out.touchesNetwork = true;
+        if (sendsOutside(tool, args)) out.touchesOutbound = true;
+      }
+    } else {
+      out.touchesNetwork = true;
+      out.touchesOutbound = true;
+    }
+    if (tool === 'rsync' && deletesData(tool, args, context, cwd)) {
+      out.touchesDelete = true;
+    }
+    return;
+  }
+
+  if (DELETE_TOOLS.has(tool) || (tool === 'find' && args.includes('-delete'))) {
+    out.touchesDelete = true;
+    return;
+  }
+
+  if (['npm', 'pnpm', 'yarn', 'cargo', 'twine', 'docker', 'podman'].includes(tool)) {
+    if (['publish', 'push', 'upload'].includes(action) || sub === 'publish') {
+      out.touchesPublish = true;
+      out.touchesOutbound = true;
+      out.touchesNetwork = true;
+    }
+  }
+}
+
+function walkShellRestrictions(
+  commands: ShellCommand[],
+  context: GateContext,
+  cwd: string,
+  out: RestrictionCommandCategories,
+): void {
+  let pipedFromPrevious = false;
+  let piped: string[] = [];
+  for (const { words: written, nested, fork } of commands) {
+    const words = written.map((word) => expandVariables(word, context, cwd));
+    const isPiped = pipedFromPrevious;
+    const sharesCwd = !isPiped && !fork;
+    pipedFromPrevious = fork === 'pipe';
+    for (const sequence of nested) walkShellRestrictions(sequence, context, cwd, out);
+    const command = unwrap(words, context, cwd);
+    context = withVariables(words, command, piped, context, cwd);
+    if (!command) continue;
+    const { tool, args, cwd: commandCwd } = command;
+    if (!isPiped) piped = pathsNamedBy(tool, args);
+    if (tool === 'cd') {
+      if (!sharesCwd) continue;
+      cwd = resolvePath(operands(args).at(0) ?? '~', context, commandCwd);
+      continue;
+    }
+    if (shells.includes(tool)) {
+      const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/i.test(arg));
+      if (index < 0) continue;
+      const [next, afterNext] = written.slice(written.length - args.length + index + 1);
+      const script = next === '--' ? afterNext : next;
+      if (script) walkShellRestrictions(shellCommands(script), context, commandCwd, out);
+    } else if (tool === 'eval') {
+      const asWritten = written.slice(written.length - args.length).join(' ');
+      for (const script of new Set([asWritten, args.join(' ')]))
+        walkShellRestrictions(shellCommands(script), context, commandCwd, out);
+    } else {
+      const run = commandRunBy(tool, args, piped.length > 0 ? piped : ['.']);
+      if (run) walkShellRestrictions([{ words: run, nested: [] }], context, commandCwd, out);
+      accumulateCommandRestrictions(tool, args, context, commandCwd, out);
+    }
+  }
+}
+
+/**
+ * Classifies a prompt's actual shell/file/MCP actions into Project restriction categories
+ * using gateNet's own shell parser rather than ad-hoc regexes.
+ */
+export function classifyRestrictionCategories(
+  request: GatePrompt,
+  context: GateContext,
+): RestrictionCommandCategories {
+  const out: RestrictionCommandCategories = {
+    touchesCloud: false,
+    touchesOutbound: false,
+    touchesNetwork: false,
+    touchesDelete: request.toolKind === 'delete',
+    touchesMerge: false,
+    touchesPublish: false,
+    ...(request.command?.trim() ? { detail: request.command.trim() } : {}),
+  };
+  const base = classifyGatePrompt(request, context);
+  if (base.kind === 'merge-to-main' || base.kind === 'git-risk') {
+    out.touchesMerge = true;
+  } else if (base.kind === 'deploy') {
+    out.touchesPublish = true;
+    out.touchesOutbound = true;
+    out.touchesNetwork = true;
+  } else if (base.kind === 'delete') {
+    out.touchesDelete = true;
+  } else if (base.kind === 'send-outside') {
+    out.touchesOutbound = true;
+    out.touchesNetwork = true;
+  } else if (base.kind === 'spend') {
+    out.touchesCloud = true;
+    out.touchesOutbound = true;
+    out.touchesNetwork = true;
+  }
+  const command = request.command?.trim();
+  if (command) {
+    walkShellRestrictions(shellCommands(command), context, context.cwd ?? context.worktree, out);
+  }
+  return out;
+}

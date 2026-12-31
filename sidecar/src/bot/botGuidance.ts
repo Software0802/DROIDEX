@@ -235,8 +235,8 @@ function userLayer(bot: HomeSettings): string {
 }
 
 /** Home's system prompt at launch, resume and compaction. */
-export function homeGuidance(bot: HomeSettings): string {
-  return `${HOME_GUIDE}\n\n${userLayer(bot)}`;
+export function homeGuidance(bot: HomeSettings, skills: string): string {
+  return [HOME_GUIDE, userLayer(bot), skills].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -252,6 +252,12 @@ export function settingsNotice(bot: HomeSettings): string {
   return fromDroidex(
     `The user changed your settings or memory in Customize. They replace the earlier ones.\n\n${userLayer(bot)}`,
   );
+}
+
+/** Leads the next turn of a runtime that was given other skills, or other words of them. */
+export function skillsNotice(skills: string): string {
+  // Not through fromDroidex, which would encode the skills' own code. `skillsGuidance` fences them.
+  return `<droidex>\nThe skills you always load changed.\n\n${skills}\n</droidex>`;
 }
 
 /** Leads the very first turn, when Bot and the user know nothing of each other. */

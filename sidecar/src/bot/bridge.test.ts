@@ -219,6 +219,14 @@ test('every bot.* command is answered over the bridge, and the commits behind th
   );
   assert.equal(refused.fields.modelId?.state, 'rejected');
   await ask({ type: 'bot.files.list' }, 'bot.files.rows');
+  // The skill folders are read under a home of the test's own.
+  const userHome = process.env.HOME;
+  process.env.HOME = h.dir;
+  t.after(() => {
+    process.env.HOME = userHome;
+  });
+  await ask({ type: 'bot.skills.list' }, 'bot.skills.rows');
+  await ask({ type: 'bot.skills.switch', name: 'none-pinned', on: false }, 'bot.skills.rows');
   await commit({ type: 'bot.profile.update', expectedRevision: 0, changes: { name: 'Scout' } });
   await commit({ type: 'bot.instructions.update', expectedRevision: 0, text: 'Small PRs.' });
   await commit({ type: 'bot.memory.update', expectedRevision: 0, items: [{ text: 'Night owl.' }] });

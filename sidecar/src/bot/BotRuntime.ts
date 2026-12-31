@@ -58,9 +58,11 @@ import {
   homeGuidance,
   inboxDigest,
   settingsKey,
+  skillsNotice,
   settingsNotice,
   userTurn,
 } from './botGuidance.js';
+import { skillsGuidance } from './botSkills.js';
 import {
   BotMutationError,
   type BotDelegationUpdate,
@@ -148,6 +150,8 @@ const NOTHING_OPEN = fromDroidex('You have no open work now.');
 interface HomeKnows {
   /** Its Customize revision, from `settingsKey`. */
   settings: string;
+  /** Its `skillsGuidance`. */
+  skills: string;
   work?: string;
 }
 
@@ -1252,7 +1256,8 @@ export class BotRuntime {
     ) {
       throw new Error('This Bot Home segment is no longer active, so it was not opened.');
     }
-    this.told.set(appSessionId, { settings: settingsKey(bot) });
+    const skills = skillsGuidance(bot.skills);
+    this.told.set(appSessionId, { settings: settingsKey(bot), skills });
     const requireCurrent = () => {
       if (this.stopped || this.activeSegment() !== appSessionId) {
         throw new Error('This Home segment is no longer active; nothing was changed.');
@@ -1266,7 +1271,7 @@ export class BotRuntime {
         said: (words) => this.service.peek((bot) => userWords(bot, words)),
         sent: (chat) => this.news.follow(chat, 'You messaged it.'),
       },
-      guidance: homeGuidance(bot),
+      guidance: homeGuidance(bot, skills),
       handlers: homeToolHandlers({
         service: this.service,
         children: this.children,
@@ -1587,8 +1592,9 @@ export class BotRuntime {
       ...(sourceMessageId && { sourceMessageId }),
     };
     const work = openWork(claim, this.host.isWorking);
+    const skills = skillsGuidance(claim.skills);
     const prompt = {
-      text: this.withContext(claim, segment, work, input.text),
+      text: this.withContext(claim, segment, { work, skills }, input.text),
       fileBlocks: input.fileBlocks,
     };
     const abandoned = new Promise<AutomationDeliveryReceipt>((resolve) => {
@@ -1604,7 +1610,8 @@ export class BotRuntime {
     if (this.service.peek(({ delivery }) => delivery?.deliveryId) !== deliveryId) return;
     if (receipt.status !== 'accepted') this.turn = undefined;
     if (receipt.status === 'unknown' && claim.tidy?.run) this.lostTidy = segment;
-    await this.settle(segment, deliveryId, receipt, { settings: settingsKey(claim), work });
+    const knows = { settings: settingsKey(claim), skills, work };
+    await this.settle(segment, deliveryId, receipt, knows);
   }
 
   /** What the user sends while Home works goes into that turn, which takes it between two steps. */
@@ -1738,7 +1745,7 @@ export class BotRuntime {
   private withContext(
     bot: BotRecord,
     segment: string,
-    work: string | undefined,
+    { work, skills }: Pick<HomeKnows, 'work' | 'skills'>,
     text: string,
   ): string {
     const told = this.host.isLive(segment) ? this.told.get(segment) : undefined;
@@ -1750,6 +1757,7 @@ export class BotRuntime {
       fromDroidex(`It is ${localTime(Date.now())}.`),
       isFirst ? FIRST_MEETING : undefined,
       told && told.settings !== settingsKey(bot) ? settingsNotice(bot) : undefined,
+      told && told.skills !== skills ? skillsNotice(skills) : undefined,
       bot.handoffTo === segment ? homeCheckpoint(bot) : undefined,
       work === told?.work ? undefined : (work ?? NOTHING_OPEN),
       text,

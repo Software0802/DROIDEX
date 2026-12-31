@@ -3,6 +3,7 @@ import { accountUsage } from '../components/bots/accounts';
 import { AccentPicker } from '../components/bots/chat/AccentPicker';
 import { Notes } from '../components/bots/chat/Notes';
 import { Reminders } from '../components/bots/chat/Reminders';
+import { SkillSettings } from '../components/bots/chat/SkillSettings';
 import { ThinksWith } from '../components/bots/chat/ThinksWith';
 import { BotCard } from '../components/bots/kit/BotCard';
 import { UsageList } from '../components/bots/UsageList';
@@ -25,6 +26,9 @@ export function SettingsPage({ snapshot }: { snapshot: BotSnapshot }) {
         </Specimen>
         <Specimen name="ThinksWith" from="bots/chat/ThinksWith.tsx">
           <ThinksWith snapshot={snapshot} />
+        </Specimen>
+        <Specimen name="SkillSettings" from="bots/chat/SkillSettings.tsx">
+          <SkillSettings />
         </Specimen>
       </Section>
       <Section title="What it uses">

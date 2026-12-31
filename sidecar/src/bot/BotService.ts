@@ -1104,6 +1104,21 @@ export class BotService {
     return seq;
   }
 
+  pinnedSkills(): NonNullable<BotRecord['skills']> {
+    return this.peek((bot) => structuredClone(bot.skills ?? []));
+  }
+
+  /** Has it always load the skill in `path`, or with none, no longer. */
+  async switchSkill(name: string, path: string | undefined): Promise<void> {
+    await this.mutate((draft) => {
+      const pinned = draft.skills ?? [];
+      const others = pinned.filter((skill) => skill.name !== name);
+      if (path === undefined) {
+        if (others.length < pinned.length) draft.skills = others;
+      } else if (others.length === pinned.length) draft.skills = [...pinned, { name, path }];
+    });
+  }
+
   async updateInstructions(expectedRevision: number, text: string): Promise<number> {
     const { seq } = await this.mutate(({ instructions }) => {
       checkRevision(expectedRevision, { revision: instructions.revision, text: instructions.text });

@@ -39,8 +39,8 @@ interface Draft extends Said {
   started: number;
 }
 
-/** The chat's own draft; a job's goes by the job's id. */
-export const CHAT_DRAFT = 'chat';
+/** Each Bot's chat has its own draft; a job's goes by the job's id. */
+export const chatDraft = (botId: string) => `chat:${botId}`;
 
 const EMPTY: Draft = { text: '', pasted: [], files: [], library: [], saving: 0, started: 0 };
 const drafts = new Map<string, Draft>();

@@ -765,7 +765,7 @@ export function createBotMcpServer(
 /** What a Bot session opens with: its system prompt and its tools' handlers. */
 export interface BotSessionServe {
   /** Bot itself, which also gets the rest of DROIDEX. */
-  home?: BotSends & { name: () => string };
+  home?: BotSends & { botId: string; name: () => string };
   guidance: string;
   handlers: Partial<Record<string, BotToolHandler>>;
   validateWorkspace?: (cwd: string) => Promise<void>;

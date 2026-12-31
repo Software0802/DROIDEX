@@ -1,6 +1,5 @@
 import type { BotDelegation, BotLook } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
-import type { BotClientState, BotCommandOutcome } from '../../../features/bot/client';
+import type { BotClient, BotClientState, BotCommandOutcome } from '../../../features/bot/client';
 import { allow, isOn, loginKey, type HomeSettings } from '../accounts';
 import { accentOf, appearanceOf, nameOf } from '../botView';
 import { attempt, run, saveDelegation, saveHome, type HomeChanges } from '../chat/act';
@@ -18,7 +17,7 @@ export interface WelcomeChoices {
 const PATIENCE_MS = 60_000;
 
 /** Waits until Bot's state says so, as it does soon after each change. */
-function until(isSo: (state: BotClientState) => boolean): Promise<void> {
+function until(bot: BotClient, isSo: (state: BotClientState) => boolean): Promise<void> {
   return new Promise((resolve, reject) => {
     const settle = (finish: () => void) => {
       clearTimeout(timer);
@@ -39,13 +38,19 @@ function until(isSo: (state: BotClientState) => boolean): Promise<void> {
 }
 
 /** Does it and waits for the change to be in, so the next one builds on it. */
-async function change<T extends { seq: number }>(command: Promise<BotCommandOutcome<T>>) {
+async function change<T extends { seq: number }>(
+  bot: BotClient,
+  command: Promise<BotCommandOutcome<T>>,
+) {
   const done = await run(command);
   if (!done.ok) throw new Error(done.message);
-  await until(({ snapshot }) => snapshot !== null && snapshot.seq >= done.seq);
+  await until(bot, ({ snapshot }) => snapshot !== null && snapshot.seq >= done.seq);
 }
 
-function homeChanges({ login, modelId, reasoningEffort }: HomeSettings): HomeChanges | null {
+function homeChanges(
+  bot: BotClient,
+  { login, modelId, reasoningEffort }: HomeSettings,
+): HomeChanges | null {
   const current = bot.getState().snapshot?.home.settings;
   // Another account starts on its own model, and another model on its own effort,
   // so what you picked goes along even when it is what the last one had.
@@ -60,17 +65,17 @@ function homeChanges({ login, modelId, reasoningEffort }: HomeSettings): HomeCha
   return Object.keys(changes).length > 0 ? changes : null;
 }
 
-async function moveHome(settings: HomeSettings): Promise<void> {
-  const changes = homeChanges(settings);
+async function moveHome(bot: BotClient, settings: HomeSettings): Promise<void> {
+  const changes = homeChanges(bot, settings);
   if (!changes) return;
-  const receipt = await run(saveHome(changes));
+  const receipt = await run(saveHome(bot, changes));
   if (!receipt.ok) throw new Error(receipt.message);
   const { requestId } = receipt;
   const fields = ({ snapshot }: BotClientState) =>
     snapshot?.home.request?.requestId === requestId
       ? Object.values(snapshot.home.request.fields)
       : Object.values(receipt.fields);
-  await until((state) => fields(state).every(({ state: field }) => field !== 'pending'));
+  await until(bot, (state) => fields(state).every(({ state: field }) => field !== 'pending'));
   const refused = fields(bot.getState()).find((field) => field.state === 'rejected');
   if (refused) throw new Error(refused.reason);
 }
@@ -79,7 +84,7 @@ async function moveHome(settings: HomeSettings): Promise<void> {
  * Makes your choices real, one after another. Saving its look comes last: that
  * is what tells every window you have met.
  */
-export async function finishWelcome(choices: WelcomeChoices): Promise<void> {
+export async function finishWelcome(bot: BotClient, choices: WelcomeChoices): Promise<void> {
   const { snapshot, homeMessages } = bot.getState();
   if (!snapshot) throw new Error('Bot has not loaded yet.');
   const { logins, quotaShare } = choices.delegation;
@@ -87,13 +92,15 @@ export async function finishWelcome(choices: WelcomeChoices): Promise<void> {
   const from = snapshot.home.settings?.login;
   const leaving = from !== undefined && !isOn(logins, from);
   await change(
-    saveDelegation({ logins: leaving ? allow(logins, [from], true) : logins, quotaShare }),
+    bot,
+    saveDelegation(bot, { logins: leaving ? allow(logins, [from], true) : logins, quotaShare }),
   );
   if (choices.home) {
-    await moveHome(choices.home);
-    if (leaving) await change(saveDelegation({ logins }));
+    await moveHome(bot, choices.home);
+    if (leaving) await change(bot, saveDelegation(bot, { logins }));
   }
   await change(
+    bot,
     bot.updateProfile({
       expectedRevision: snapshot.profile.revision,
       changes: {

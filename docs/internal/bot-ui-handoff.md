@@ -4,6 +4,8 @@ What a frontend needs for Bot's screens. The backend is done. Where this file an
 
 Read first: `packages/protocol/src/bot.ts` and `packages/protocol/src/wire/bot.ts` (the contract), `src/features/bot/client.ts` and `chats.ts` (the only client you use, except for its browser page), `docs/design-system/rules.md`, `docs/design-system/engineering.md`.
 
+There are several Bots. A window holds one client a Bot (`clientOf` in `src/features/bot/bots.ts`), and a Bot’s screens take theirs from `BotIdContext` with `useBotClient`, so a save that finishes late still goes to the Bot it was made on. DROIDEX’s own cannot be removed, and only it has the welcome and the suggestions. The Instructions field is called Role on screen.
+
 ## Start here: what the screens leave out
 
 Compared field by field on 24 December 2026. The screens show everything below except these, and each is left out on purpose:

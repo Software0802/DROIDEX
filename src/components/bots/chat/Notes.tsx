@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { Plus, X } from '@droidex/icons';
 import { BOT_MEMORY_ITEM_LIMIT, type BotSnapshot } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient } from '../../../features/bot/bot';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Dialog, DialogTitle } from '../../ui/Dialog';
@@ -54,6 +54,7 @@ export function Notes({ snapshot }: { snapshot: BotSnapshot }) {
 
 /** The page itself. Each note is yours to correct or take back, and you can add your own. */
 function NotesPage({ snapshot, onClose }: { snapshot: BotSnapshot; onClose: () => void }) {
+  const bot = useBotClient();
   const { items, revision } = snapshot.memory;
   const save = async (next: { id?: string; text: string }[]) => {
     const command = bot.updateMemory({

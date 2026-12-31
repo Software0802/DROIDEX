@@ -31,6 +31,8 @@ interface Own {
   passes?: readonly PassableGate[];
   /** The user said yes to this very step, so what it deletes in the folder is theirs to lose. */
   isAgreed?: true;
+  /** The folder of the Bot the chat belongs to, which holds none of the user's files. */
+  botHome?: string;
 }
 
 /** A worktree is in a folder made for it alone, any other folder has neighbours, and the tools use the temporary ones. */
@@ -42,7 +44,7 @@ function gateContext(own: Own): GateContext {
     ownBranch: own.branch,
     passes: own.passes,
     ownFolders: ownFolders(own),
-    inPlace: !own.branch && !own.isAgreed && !isScratchFolder(own.cwd),
+    inPlace: !own.branch && !own.isAgreed && !isScratchFolder(own.cwd, own.botHome),
   };
 }
 

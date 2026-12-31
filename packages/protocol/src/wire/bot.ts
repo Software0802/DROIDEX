@@ -584,13 +584,35 @@ export const botEventSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('filesChanged'), rows: z.array(botFileRowSchema) }),
 ]);
 
-const request = { requestId: wireId };
+/** Every command but the two on the list of Bots names the Bot it is for. */
+const request = { requestId: wireId, botId: botIdSchema };
 const commitment = { ...request, commitmentId: commitmentIdSchema, revision };
 const expected = { ...request, expectedRevision: revision };
 const optionalText = (max: number) => text(max).nullable().optional();
 
 export const botCommandSchema = z.discriminatedUnion('type', [
-  /** Creates the Bot on the first call. */
+  z.object({ type: z.literal('bot.list'), requestId: wireId }).strict(),
+  z
+    .object({
+      type: z.literal('bot.create'),
+      requestId: wireId,
+      name: text(BOT_NAME_LIMIT),
+      role: z.string().max(BOT_INSTRUCTIONS_LIMIT),
+      appearance: text(200),
+    })
+    .strict(),
+  /** Where it stands in the list, and whether you are told when it writes. */
+  z
+    .object({
+      type: z.literal('bot.place'),
+      ...request,
+      pinned: z.boolean().optional(),
+      notifies: z.boolean().optional(),
+    })
+    .strict(),
+  /** Stops all it does and forgets it. Its files and branches stay. */
+  z.object({ type: z.literal('bot.remove'), ...request }).strict(),
+  /** Creates DROIDEX's own Bot's first Home segment, or resumes the active one. */
   z.object({ type: z.literal('bot.open'), ...request }).strict(),
   z.object({ type: z.literal('bot.snapshot'), ...request }).strict(),
   z.object({ type: z.literal('bot.home.read'), ...request, before: wireId.optional() }).strict(),
@@ -771,8 +793,27 @@ export const botDecisionSettledSchema = z.object({
   }),
 });
 
+export const botRosterEntrySchema = z.object({
+  botId: botIdSchema,
+  /** DROIDEX's own, which cannot be removed. */
+  isFirst: z.boolean(),
+  pinnedAt: nonNegInt.nullable(),
+  notifies: z.boolean(),
+  createdAt: nonNegInt,
+  /** Why it could not be loaded. Its file is left as it is. */
+  error: nonEmptyStr.optional(),
+});
+
+export type BotRosterEntry = z.infer<typeof botRosterEntrySchema>;
+
 /** Replies to `bot.*` commands, sent straight to the client that asked. */
 export const botReplyTable = {
+  'bot.roster': z.object({
+    type: z.literal('bot.roster'),
+    ...reply,
+    bots: z.array(botRosterEntrySchema),
+  }),
+  'bot.created': z.object({ type: z.literal('bot.created'), ...reply, botId: botIdSchema }),
   'bot.snapshot': z.object({
     type: z.literal('bot.snapshot'),
     ...reply,
@@ -868,8 +909,15 @@ const botChatLiveSchema = z.object({
   streaming: z.boolean().optional(),
 });
 
+/** The list of Bots changed, to every window. */
+const botRosterChangedSchema = z.object({
+  type: z.literal('bot.rosterChanged'),
+  bots: z.array(botRosterEntrySchema),
+});
+
 export const botServerEventTable = {
   ...botReplyTable,
+  'bot.rosterChanged': botRosterChangedSchema,
   'bot.batch': botBatchSchema,
   'bot.chat.live': botChatLiveSchema,
 };

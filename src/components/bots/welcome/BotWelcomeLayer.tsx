@@ -1,19 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient, useBotId } from '../../../features/bot/bot';
 import { rememberSeen, wasSeen } from '../../../features/announcements/seenAnnouncements';
 import { whenYouPause } from '../../../features/announcements/whenYouPause';
 import { SPRING, TRANSITION, prefersReducedMotion } from '../../../lib/motion';
-import {
-  closeBotChat,
-  coverWithWelcome,
-  isBotChatOpen,
-  openBotChat,
-  useBotChatOpen,
-  useWelcomeCover,
-} from '../botChatOpen';
-import { useBotStatus } from '../botStatus';
+import { BOT_CHAT, closeBotChat, isBotChatOpen, openBotChat, useBotChatOpen } from '../botChatOpen';
+import { coverWithWelcome, useWelcomeCover } from '../welcomeCover';
+import { useBotFace } from '../botFaces';
 import { cn } from '../../ui/cn';
 import { sidebarRow } from './flight';
 import { SpeechTail } from './SpeechTail';
@@ -40,6 +34,7 @@ function FirstMeeting({
   onLeave: () => void;
   onLeft: () => void;
 }) {
+  const bot = useBotClient();
   const [landed, setLanded] = useState(false);
   const [begun, setBegun] = useState(!film);
   const [filmed] = useState(film);
@@ -103,8 +98,9 @@ function FirstMeeting({
  * Otherwise you meet it in its own pane.
  */
 export function BotWelcomeLayer() {
+  const botId = useBotId();
   const open = useBotChatOpen();
-  const { met } = useBotStatus();
+  const { met } = useBotFace();
   const welcome = useWelcomeCover();
   const [leaving, setLeaving] = useState(false);
   const [waits, setWaits] = useState(false);
@@ -117,9 +113,9 @@ export function BotWelcomeLayer() {
       if (isBotChatOpen()) return;
       const film = !prefersReducedMotion() && !wasSeen('bot-film');
       coverWithWelcome(film ? 'film' : 'steps');
-      openBotChat();
+      openBotChat(`${BOT_CHAT}:${botId}`);
     });
-  }, [met]);
+  }, [botId, met]);
 
   // The app behind it is out of reach until it closes, and then gets its focus back.
   useEffect(() => {

@@ -86,22 +86,22 @@ export class AutomationCatalog {
   async createFromSession(
     input: AutomationInput,
     sourceAppSessionId: string,
-    byBot: boolean,
+    botId: string | undefined,
   ): Promise<Automation> {
     return this.options.commit(async () => {
       if (storeHasRunSession(this.options.store(), sourceAppSessionId)) {
         throw new Error('Unattended automation runs cannot create DROIDEX automations.');
       }
       const context = await this.options.sessionContext(sourceAppSessionId);
-      if (!context || (!byBot && context.autonomy !== 'high' && context.autonomy !== 'bypass')) {
+      if (!context || (!botId && context.autonomy !== 'high' && context.autonomy !== 'bypass')) {
         throw new Error(
           'Direct automation creation requires High autonomy. Use automation_propose so the user can review and confirm the DROIDEX card.',
         );
       }
       // Bot itself runs at High, which only the user may give an automation.
-      const autonomy = input.autonomy ?? (byBot ? 'medium' : context.autonomy);
-      if (byBot) assertBotMayRun({ ...input, autonomy });
-      return this.createRecord({
+      const autonomy = input.autonomy ?? (botId ? 'medium' : context.autonomy);
+      if (botId) assertBotMayRun({ ...input, autonomy });
+      const definition = {
         ...input,
         workspaceCwd: input.workspaceCwd === undefined ? context.cwd : input.workspaceCwd,
         executionMode: input.executionMode ?? 'local',
@@ -110,13 +110,20 @@ export class AutomationCatalog {
         reasoningEffort:
           input.reasoningEffort === undefined ? context.reasoningEffort : input.reasoningEffort,
         autonomy,
-      });
+      };
+      return this.createRecord(definition, botId);
     });
   }
 
-  async update(id: string, patch: AutomationPatch, byBot: boolean): Promise<Automation> {
+  async update(
+    id: string,
+    patch: AutomationPatch,
+    botId: string | undefined,
+    byBot = botId !== undefined,
+  ): Promise<Automation> {
     return this.options.commit(async () => {
       const current = this.require(id);
+      requireNotAnotherBots(current, botId);
       const normalized = normalizeAutomationInput({
         target: patch.target ?? current.target,
         files: patch.files ?? current.files,
@@ -179,14 +186,17 @@ export class AutomationCatalog {
     });
   }
 
-  private async createRecord(input: AutomationInput): Promise<Automation> {
+  private async createRecord(input: AutomationInput, botId?: string): Promise<Automation> {
     const normalized = normalizeAutomationInput(input);
     if (normalized.target.kind === 'new-session') {
       assertModelSelection(normalized);
       await this.options.validateSelection(normalized.modelId, normalized.reasoningEffort);
     }
     normalized.files = await this.options.attachments.snapshot(normalized.files);
-    const automation = createAutomationRecord(normalized, this.options.now());
+    const automation = {
+      ...createAutomationRecord(normalized, this.options.now()),
+      ...(botId && { botId }),
+    };
     this.add(automation);
     return structuredClone(automation);
   }
@@ -197,7 +207,13 @@ export class AutomationCatalog {
     this.records[index] = record;
   }
 
-  private get records(): Automation[] {
+  get records(): Automation[] {
     return this.options.store().automations;
   }
+}
+
+/** One Bot never changes, runs or removes what another scheduled. */
+export function requireNotAnotherBots(automation: Automation, botId: string | undefined): void {
+  if (botId && automation.botId && automation.botId !== botId)
+    throw new Error('Another Bot made that automation. The user can change it in Automations.');
 }

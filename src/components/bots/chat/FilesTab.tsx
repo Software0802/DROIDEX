@@ -1,3 +1,4 @@
+import type { BotClient } from '../../../features/bot/client';
 import { useEffect, useState } from 'react';
 import {
   Code,
@@ -9,13 +10,13 @@ import {
   type IconComponent,
 } from '@droidex/icons';
 import type { BotFileRef, BotFileRow } from '@droidex/protocol';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient } from '../../../features/bot/bot';
 import { toast } from '../../../lib/toast';
 import { openWorkspaceFile } from '../../../lib/workspaceFileActions';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { cn } from '../../ui/cn';
-import { readBotStatus, useBotStatus } from '../botStatus';
+import { readBotFace, useBotFace } from '../botFaces';
 import { OpensMark } from '../kit/BotCard';
 import { attempt, run, whyNot } from './act';
 import { openFromLibrary } from './openFromLibrary';
@@ -33,31 +34,34 @@ const FILE_ICON: Record<BotFileRow['type'], IconComponent> = {
 export const fileKey = (ref: BotFileRef) =>
   ref.kind === 'library' ? `${ref.artifactId}@${String(ref.version)}` : ref.outputId;
 
-export async function openFile(ref: BotFileRef): Promise<void> {
+export async function openFile(bot: BotClient, ref: BotFileRef): Promise<void> {
   const file = await attempt(bot.openFile(ref));
   if (!file) return;
   if (file.availability !== 'available') {
     toast.error(
       file.availability === 'missing'
         ? 'That file is gone.'
-        : `That file is in a folder ${readBotStatus().name} may no longer use.`,
+        : `That file is in a folder ${readBotFace(bot.botId).name} may no longer use.`,
     );
     return;
   }
   try {
     let { changedSince } = file;
     if (file.ref.kind === 'library') {
-      if ((await openFromLibrary(file.ref.artifactId)) !== file.ref.version) changedSince = true;
+      if ((await openFromLibrary(bot.botId, file.ref.artifactId)) !== file.ref.version)
+        changedSince = true;
     } else if (file.root && file.path) {
       await openWorkspaceFile(file.root, file.path);
     }
-    if (changedSince) toast.info(`This file has changed since ${readBotStatus().name} made it.`);
+    if (changedSince)
+      toast.info(`This file has changed since ${readBotFace(bot.botId).name} made it.`);
   } catch (error) {
     toast.error(whyNot(error));
   }
 }
 
 function useFiles() {
+  const bot = useBotClient();
   const [failure, setFailure] = useState<string | null>(null);
   const load = () => {
     setFailure(null);
@@ -73,7 +77,7 @@ function useFiles() {
 
 /** What the bot made for you, newest first by day. */
 export function FilesTab() {
-  const { name } = useBotStatus();
+  const { name } = useBotFace();
   const { files, loaded, failure, load } = useFiles();
   const jobs = useBot((state) => state.snapshot?.activity);
   if (!loaded && !failure) return null;
@@ -111,6 +115,7 @@ const GONE = { missing: 'Gone', revoked: 'Folder turned off' };
 
 /** One file; pressing it opens it where files of its kind open. */
 export function FileRow({ file, madeFor }: { file: BotFileRow; madeFor?: string }) {
+  const bot = useBotClient();
   const { title, availability, createdAt, ref, type } = file;
   const Icon = FILE_ICON[type];
   const here = availability === 'available';
@@ -120,7 +125,7 @@ export function FileRow({ file, madeFor }: { file: BotFileRow; madeFor?: string 
       disabled={!here}
       title={title}
       onClick={() => {
-        void openFile(ref);
+        void openFile(bot, ref);
       }}
       className="group flex w-full items-center gap-3 rounded-md px-3 py-2 text-left transition-colors duration-quick ease-out enabled:hover:bg-elevated"
     >

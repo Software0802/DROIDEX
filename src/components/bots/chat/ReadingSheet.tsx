@@ -1,3 +1,4 @@
+import { useBotId } from '../../../features/bot/bot';
 import { useEffect, useRef, useState } from 'react';
 import {
   AnimatePresence,
@@ -19,11 +20,11 @@ import { ScrollEdgeFade } from '../../ui/ScrollEdgeFade';
 import { Tooltip } from '../../ui/Tooltip';
 import { useScrolling } from '../../ui/useScrolling';
 import { BotAvatar } from '../BotAvatar';
-import { useBotStatus } from '../botStatus';
-import { BOT_ID, closeReading, setBotUi, useBotUi, type Reading } from './botUi';
+import { useBotFace } from '../botFaces';
+import { closeReading, setBotUi, useBotUi, type Reading } from './botUi';
 import { dayName, formatTime } from './chatTime';
 import { firstRest, REST, restAfter, type Rest } from './reading';
-import { CHAT_DRAFT, unpackPaste, useDraft } from './draft';
+import { chatDraft, unpackPaste, useDraft } from './draft';
 import { useBotEscape } from './useBotEscape';
 
 /** At its tallest it ends under the window's own strip, whose buttons stay in reach. */
@@ -43,7 +44,7 @@ export function ReadingSheet() {
 
 function Sheet({ reading }: { reading: Reading }) {
   const { text, message } = reading;
-  const { name } = useBotStatus();
+  const { name } = useBotFace();
   const place = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -167,13 +168,14 @@ function Sheet({ reading }: { reading: Reading }) {
 
 /** Whose words they are and from when. */
 function SheetTitle({ reading: { text, message } }: { reading: Reading }) {
-  const { name, look, mood } = useBotStatus();
+  const botId = useBotId();
+  const { name, look, mood } = useBotFace();
   const isBots = message?.kind === 'bot';
   let title = 'Pasted text';
   if (message) title = isBots ? name : 'You';
   return (
     <>
-      {isBots && <BotAvatar look={look} mood={mood} size={32} badge={false} botId={BOT_ID} />}
+      {isBots && <BotAvatar look={look} mood={mood} size={32} badge={false} botId={botId} />}
       <div className="min-w-0 flex-1">
         <p className="truncate text-body-strong text-primary">{title}</p>
         <p className="truncate text-caption tabular-nums text-muted">
@@ -229,7 +231,9 @@ function SheetActions({ reading: { text, message, pasteId } }: { reading: Readin
 
 /** Moved, removed or sent, a paste that has left what you are writing closes its sheet. */
 function MoveToMessage({ pasteId, text }: { pasteId: string; text: string }) {
-  const { pasted } = useDraft(CHAT_DRAFT);
+  const botId = useBotId();
+  const draftId = chatDraft(botId);
+  const { pasted } = useDraft(draftId);
   const isThere = pasted.some(({ id }) => id === pasteId);
   useEffect(() => {
     if (!isThere) closeReading();
@@ -240,7 +244,7 @@ function MoveToMessage({ pasteId, text }: { pasteId: string; text: string }) {
       size="sm"
       className="touch-target"
       onClick={() => {
-        unpackPaste(CHAT_DRAFT, { id: pasteId, text });
+        unpackPaste(draftId, { id: pasteId, text });
       }}
     >
       Move to message

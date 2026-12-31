@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { BotActivityDetail, BotActivityRow, BotSnapshot } from '@droidex/protocol';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient } from '../../../features/bot/bot';
+import type { BotClient } from '../../../features/bot/client';
 import { accountName } from '../accounts';
 import { modelNameOf } from '../botView';
 import type { BotChild, ChildState } from '../kit/contract';
@@ -14,6 +15,7 @@ export const isOver = ({ status }: BotActivityRow) =>
 
 /** Everything about a job, kept current for as long as something shows it. */
 export function useJobDetail(id: string, wanted = true): BotActivityDetail | undefined {
+  const bot = useBotClient();
   useEffect(() => {
     if (!wanted) return;
     const release = bot.trackActivityDetail(id);
@@ -54,7 +56,11 @@ export function agentOf(
 }
 
 /** Stops one agent, for as long as Bot offers it. */
-export function stopOf(job: BotActivityRow, child: Child): (() => void) | undefined {
+export function stopOf(
+  bot: BotClient,
+  job: BotActivityRow,
+  child: Child,
+): (() => void) | undefined {
   const stop = job.actions.find(
     (action) => action.command === 'bot.chat.stop' && action.chat === child.chat,
   );

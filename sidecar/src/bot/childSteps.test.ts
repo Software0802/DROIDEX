@@ -32,7 +32,7 @@ test("Home's folder is its own, and what lies beside it is not", (t) => {
   t.after(() => delete process.env.DROIDEX_USER_DATA_DIR);
   const cwd = '/Users/someone/droidex/bot/home/scout';
   const runs = (kind: 'exec' | 'edit', raw: object) =>
-    allowedAt({ cwd }, kind, raw).includes('medium');
+    allowedAt({ cwd, botHome: cwd }, kind, raw).includes('medium');
   const edits = (path: string) => runs('edit', { toolName: 'Edit', input: { file_path: path } });
   assert.equal(edits(`${cwd}/notes.md`), true);
   assert.equal(runs('exec', { command: 'rm -rf drafts' }), true);

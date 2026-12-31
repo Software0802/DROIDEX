@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CirclePause, Ellipsis, PanelRight, Play, RotateCcw, Square } from '@droidex/icons';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient, useBotId } from '../../../features/bot/bot';
 import { EASE_SMOOTH_OUT, SPRING, TRANSITION } from '../../../lib/motion';
 import { Button } from '../../ui/Button';
 import { Dialog, DialogActions, DialogTitle } from '../../ui/Dialog';
@@ -10,9 +10,9 @@ import { Tooltip } from '../../ui/Tooltip';
 import { BotAvatar } from '../BotAvatar';
 import { OpensMark } from '../kit/BotCard';
 import { MoodMark } from '../kit/MoodMark';
-import { useBotStatus } from '../botStatus';
+import { useBotFace } from '../botFaces';
 import { attempt } from './act';
-import { BOT_ID, closePanel, showPage, useBotUi } from './botUi';
+import { closePanel, showPage, useBotUi } from './botUi';
 
 /** The one face you follow: from the welcome, to the chat, to the panel. */
 export const FACE_LAYOUT_ID = 'bot-face';
@@ -27,7 +27,7 @@ const PILL_RADIUS_PX = 16;
  * under it.
  */
 export function BotTopRow({ covered }: { covered: boolean }) {
-  const { met } = useBotStatus();
+  const { met } = useBotFace();
   const { panel } = useBotUi();
   return (
     <div
@@ -68,7 +68,8 @@ export function PanelToggle({ open }: { open: boolean }) {
  * it is up to something. Either one opens the panel.
  */
 export function BotFace({ talking }: { talking: boolean }) {
-  const { name, look, mood } = useBotStatus();
+  const botId = useBotId();
+  const { name, look, mood } = useBotFace();
   const { panel, reading } = useBotUi();
   const open = () => {
     showPage({ kind: 'about' });
@@ -97,7 +98,7 @@ export function BotFace({ talking }: { talking: boolean }) {
             look={look}
             mood={mood}
             size={44}
-            botId={BOT_ID}
+            botId={botId}
             talking={talking}
             badge={false}
             interactive
@@ -139,6 +140,7 @@ export function BotFace({ talking }: { talking: boolean }) {
 }
 
 function ChatMenu() {
+  const bot = useBotClient();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const paused = useBot((state) => state.snapshot?.paused ?? false);
@@ -209,7 +211,8 @@ function ChatMenu() {
 }
 
 function RestartDialog({ onClose }: { onClose: () => void }) {
-  const { name } = useBotStatus();
+  const bot = useBotClient();
+  const { name } = useBotFace();
   const restart = useRef<HTMLButtonElement>(null);
   const onRestart = async () => {
     onClose();

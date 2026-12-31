@@ -2,9 +2,9 @@
 // either way the reason comes back as words to show.
 
 import type { BotDecisionChoice, BotDecisionView, BotSuggestedTask } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
 import {
   BotClientError,
+  type BotClient,
   type BotClientErrorCode,
   type BotCommandOutcome,
   type BotStaleCurrent,
@@ -49,10 +49,10 @@ export async function attempt<T extends object>(
   return null;
 }
 
-type Delegation = Parameters<typeof bot.updateDelegation>[0]['delegation'];
+type Delegation = Parameters<BotClient['updateDelegation']>[0]['delegation'];
 
 /** Delegation is saved whole, over the revision you were looking at. */
-export function saveDelegation(change: Partial<Delegation>) {
+export function saveDelegation(bot: BotClient, change: Partial<Delegation>) {
   const { snapshot } = bot.getState();
   if (!snapshot) throw new Error('Bot has not loaded yet.');
   const { revision, ...current } = snapshot.delegation;
@@ -62,10 +62,10 @@ export function saveDelegation(change: Partial<Delegation>) {
   });
 }
 
-export type HomeChanges = Parameters<typeof bot.updateHomeSettings>[0]['changes'];
+export type HomeChanges = Parameters<BotClient['updateHomeSettings']>[0]['changes'];
 
 /** Asks Home to run on something else. What became of it shows in `snapshot.home`. */
-export function saveHome(changes: HomeChanges) {
+export function saveHome(bot: BotClient, changes: HomeChanges) {
   const { snapshot } = bot.getState();
   if (!snapshot) throw new Error('Bot has not loaded yet.');
   const { generation, settingsRevision } = snapshot.home;
@@ -78,26 +78,30 @@ export function saveHome(changes: HomeChanges) {
 
 /** Your answer to a request, and whether it went. It stays where you gave it, also once Bot has moved on. */
 export async function settle(
+  bot: BotClient,
   decision: BotDecisionView,
   choice: BotDecisionChoice,
 ): Promise<boolean> {
   const { id, revision } = decision;
   const later = choice.kind === 'later';
   if (!later)
-    keepSettled({
+    keepSettled(bot.botId, {
       ...decision,
       state: 'settling',
       settlement: { by: 'user', choice, at: Date.now() },
     });
   const done = await attempt(bot.settleDecision({ decisionId: id, revision, choice }));
   if (!later) {
-    if (done) keepSettled(done.decision);
-    else dropSettled(id);
+    if (done) keepSettled(bot.botId, done.decision);
+    else dropSettled(bot.botId, id);
   }
   return done !== null;
 }
 
 /** Gives Bot a task it was suggested, and says whether it went. Bot reads the brief too, so the chat shows only what you asked. */
-export async function handOver({ workspace, key, title }: BotSuggestedTask): Promise<boolean> {
+export async function handOver(
+  bot: BotClient,
+  { workspace, key, title }: BotSuggestedTask,
+): Promise<boolean> {
   return (await attempt(bot.sendHomeMessage(`Do this: ${title}`, { workspace, key }))) !== null;
 }

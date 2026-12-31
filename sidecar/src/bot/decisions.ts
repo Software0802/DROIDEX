@@ -1141,7 +1141,9 @@ export class BotDecisions {
   /** What is `chat`'s own while it may act, and what its request is bound to: a child's to its commitment, Home's to nothing. */
   private actorIn(chat: string) {
     const child = this.service.peek((bot) => authorizedChild(bot, chat));
-    const own = child ? this.ownOf(child) : this.homeOwn(chat);
+    const botHome = this.service.peek(({ homeFolder }) => homeFolder);
+    const found = child ? this.ownOf(child) : this.homeOwn(chat);
+    const own = found && { ...found, botHome };
     const binding: Pick<BotDecision, 'commitmentId' | 'bindingEpoch'> = child
       ? { commitmentId: child.commitmentId, bindingEpoch: child.epoch }
       : {};

@@ -252,10 +252,19 @@ function tookStop(stop: Promise<void>): Promise<boolean> {
   return Promise.race([stop.then(() => true), delay(STOP_WAIT_MS, false, { ref: false })]);
 }
 
+/** What differs between the hosts of two Bots. */
+export interface BotPlace {
+  isFirst: boolean;
+  /** Keeps a later Bot's folder apart from any other of the same name. */
+  folderSuffix: string;
+  keepAwake: (isOn: boolean) => void;
+}
+
 export function sessionManagerHomeHost(
   manager: SessionManager,
   projects: () => OpenProjects | undefined,
   canvases: () => Promise<CanvasWorkspace>,
+  { folderSuffix, keepAwake, isFirst }: BotPlace,
 ): BotHomeHost {
   /** Its open session, unless it is closing. */
   const openSession = (id: string) => {
@@ -282,7 +291,7 @@ export function sessionManagerHomeHost(
       return Promise.resolve(true);
     },
     homeFolder: async (name, current) => {
-      const folder = join(botFolder(), sanitizeSegment(name) || 'bot');
+      const folder = join(botFolder(), `${sanitizeSegment(name) || 'bot'}${folderSuffix}`);
       // Fails on a folder that already holds files, so none are ever replaced.
       if (current !== undefined && current !== folder && existsSync(current)) {
         const automations = getAutomationManager();
@@ -349,11 +358,9 @@ export function sessionManagerHomeHost(
         await manager.lifecycle.close(id);
     },
     stopCount: (id) => manager.lifecycle.stopCount(id),
-    // The desktop app holds it for as long as this process runs.
-    keepAwake: (isOn) => {
-      process.send?.({ type: 'bot.keepAwake', isOn });
-    },
-    suggestions: manager.suggestions,
+    keepAwake,
+    // The guess in the composer and the tasks in the panel are the first Bot's alone.
+    ...(isFirst && { suggestions: manager.suggestions }),
     deliver: (id, prompt, isCurrent, deliveryId, prepare, fileBlocks) =>
       manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
         deliveryId,
@@ -1184,6 +1191,32 @@ export class BotRuntime {
     return this.service.peek(nextBotDeadline) === undefined ? 0 : 1;
   }
 
+  /** Whether this Bot's Home, one of its agents or its next Home segment is this session. */
+  owns(chat: string): boolean {
+    return (
+      this.homeSwitch.isCandidate(chat) ||
+      this.service.peek(
+        (bot) =>
+          bot.home.activeAppSessionId === chat ||
+          bot.handoffTo === chat ||
+          chatProvider(bot, chat) !== undefined,
+      )
+    );
+  }
+
+  /** Stops everything a removed Bot was doing. Its files and folders stay. */
+  async endAll(): Promise<void> {
+    this.stop();
+    const { home, segments, intents } = this.service.readRecord();
+    const chats = new Set([
+      ...(home.activeAppSessionId ? [home.activeAppSessionId] : []),
+      ...segments.map(({ appSessionId }) => appSessionId),
+      ...intents.flatMap(({ child }) => (child ? [child.appSessionId] : [])),
+    ]);
+    await this.closeStopped([...chats].filter((chat) => this.host.isLive(chat)));
+    await Promise.race([this.settled(), delay(STOP_WAIT_MS, undefined, { ref: false })]);
+  }
+
   /** What the user would miss with DROIDEX closed. */
   remindersAhead(): RemindersAhead | undefined {
     return this.service.peek(remindersAhead);
@@ -1202,6 +1235,7 @@ export class BotRuntime {
     this.told.set(appSessionId, { settings: settingsKey(bot) });
     return {
       home: {
+        botId: bot.botId,
         name: () => this.service.peek(botName),
         said: (words) => this.service.peek((bot) => userWords(bot, words)),
         sent: (chat) => this.news.follow(chat, 'You messaged it.'),

@@ -562,15 +562,23 @@ test('Bot runs automations below High in chats of their own, pauses any, and mov
   const chat = { kind: 'existing-session', appSessionId: 'their-chat' } as const;
   const onlyTheUser = /Only the user/;
   for (const refused of [task({ autonomy: 'high' }), task({ target: chat })])
-    await assert.rejects(manager.createFromSession(refused, 'home', true), onlyTheUser);
+    await assert.rejects(manager.createFromSession(refused, 'home', 'bot-1'), onlyTheUser);
 
   const theirs = await manager.create(task({ autonomy: 'high' }));
-  await assert.rejects(manager.update(theirs.id, { autonomy: 'low' }, true), onlyTheUser);
-  await assert.rejects(manager.runNow(theirs.id, true), onlyTheUser);
-  await manager.setEnabled(theirs.id, false, true);
-  await assert.rejects(manager.setEnabled(theirs.id, true, true), onlyTheUser);
+  await assert.rejects(manager.update(theirs.id, { autonomy: 'low' }, 'bot-1'), onlyTheUser);
+  await assert.rejects(manager.runNow(theirs.id, 'bot-1'), onlyTheUser);
+  await manager.setEnabled(theirs.id, false, 'bot-1');
+  await assert.rejects(manager.setEnabled(theirs.id, true, 'bot-1'), onlyTheUser);
 
-  await manager.createFromSession(task(), 'home', true);
+  const own = await manager.createFromSession(task(), 'home', 'bot-1');
+  // Another Bot neither reads nor changes it.
+  const seen = (await manager.snapshot('bot-2')).automations.map(({ id }) => id);
+  assert.deepEqual(seen, [theirs.id]);
+  const anothers = /Another Bot/;
+  await assert.rejects(manager.update(own.id, { title: 'Mine' }, 'bot-2'), anothers);
+  await assert.rejects(manager.setEnabled(own.id, false, 'bot-2'), anothers);
+  await assert.rejects(manager.runNow(own.id, 'bot-2'), anothers);
+  await assert.rejects(manager.remove(own.id, 'bot-2'), anothers);
   await manager.moveFolder('/bot/scout', '/bot/atlas');
   const { automations } = await manager.snapshot();
   assert.deepEqual(

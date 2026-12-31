@@ -293,7 +293,7 @@ export class SessionToolServers {
     return [
       ...(projectsKnown ? [sessions] : []),
       ...(library ? [library] : []),
-      createAutomationMcpServer(appSessionId, { forBot: true }),
+      createAutomationMcpServer(appSessionId, { botId: home.botId }),
     ];
   }
 
@@ -307,6 +307,7 @@ export class SessionToolServers {
         const summary = this.d.summary(sessionId);
         return summary
           ? {
+              memoryReadOnly: this.d.isBotSession(sessionId),
               cwd: this.d.projectFolder(sessionId) ?? undefined,
               title: summary.title,
               provider: summary.provider,

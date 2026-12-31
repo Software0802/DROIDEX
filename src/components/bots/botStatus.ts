@@ -13,6 +13,8 @@ export interface BotStatus {
   /** You have been through the welcome. */
   met: boolean;
   name: string;
+  /** DROIDEX's own Bot, once the list was read. */
+  botId?: string;
   /** The chat behind its own, which names its page in the browser. */
   chat: string | undefined;
   look: BotLook;

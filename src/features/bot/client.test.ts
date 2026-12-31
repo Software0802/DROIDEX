@@ -24,7 +24,7 @@ function expectClientError(promise: Promise<unknown>, code: BotClientErrorCode):
 
 test('applies batches buffered during snapshot load in one commit and drops stale ones', async () => {
   const transport = new FakeBotTransport();
-  const client = new BotClient(transport);
+  const client = new BotClient(transport, 'bot-1');
   const committedSeqs: number[] = [];
   client.subscribe(() => {
     const seq = client.getState().snapshot?.seq;
@@ -189,7 +189,7 @@ test('a message you send stays in the conversation from the press until its save
 
 test('opening while a look is under way still opens, and answers both', async () => {
   const transport = new FakeBotTransport();
-  const client = new BotClient(transport);
+  const client = new BotClient(transport, 'bot-1');
   const looked = client.refresh();
   const opened = client.open();
   assert.equal(sentCount(transport, 'bot.open'), 1);
@@ -612,7 +612,7 @@ test('over the real Bridge, a malformed reply fails its request at once and a re
       async () => ({ port: 4120, token: 'tok' }),
       () => undefined,
     );
-    const client = new BotClient(bridge, { requestTimeoutMs: 1_000 });
+    const client = new BotClient(bridge, 'bot-1', { requestTimeoutMs: 1_000 });
     await bridge.start();
     const socket = FakeSocket.instances.at(-1);
     assert.ok(socket);

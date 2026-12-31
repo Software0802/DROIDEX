@@ -94,6 +94,7 @@ function parseAutomation(value: unknown, now: number): Automation | null {
     return {
       id: raw.id,
       ...normalized,
+      ...(typeof raw.botId === 'string' && { botId: raw.botId }),
       nextRunAt:
         normalized.enabled && storedNextRunAt === null
           ? nextAutomationRun(normalized.schedule, normalized.timezone, now)

@@ -187,8 +187,12 @@ function workingMessage(working) {
   return `${working} agents are still working`;
 }
 
+// The sidecar names several Bots together as "3 Bots".
+const areSeveral = (from) => /^\d+ Bots$/.test(from);
+
 function remindersMessage({ from, count }) {
-  return `${from} still has ${count === 1 ? 'a reminder' : `${count} reminders`} for you`;
+  const have = areSeveral(from) ? 'have' : 'has';
+  return `${from} still ${have} ${count === 1 ? 'a reminder' : `${count} reminders`} for you`;
 }
 
 function remindersDetail({ from, next }, appName) {
@@ -198,7 +202,8 @@ function remindersDetail({ from, next }, appName) {
   const day = isToday
     ? 'today'
     : `on ${at.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}`;
-  return `${from}’s next reminder is ${day} at ${time}. If ${appName} is closed then, it waits until you open ${appName} again.`;
+  const whose = areSeveral(from) ? 'Their' : `${from}’s`;
+  return `${whose} next reminder is ${day} at ${time}. If ${appName} is closed then, it waits until you open ${appName} again.`;
 }
 
 module.exports = { installAppQuit };

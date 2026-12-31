@@ -1,7 +1,7 @@
 import type { BotReceiptState } from '@droidex/protocol';
 import { Button } from '../../ui/Button';
 import { cn } from '../../ui/cn';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient } from '../../../features/bot/bot';
 import { StepText } from '../kit/StepText';
 import { attempt } from './act';
 import { readTime } from './chatTime';
@@ -40,6 +40,7 @@ const LOST: Partial<Record<BotReceiptState, string>> = {
 
 /** Under a text that did not get there, and the way to send it again. */
 export function NotDelivered({ message }: { message: YourMessage }) {
+  const bot = useBotClient();
   const lost = LOST[message.delivery];
   if (!lost) return null;
   return (

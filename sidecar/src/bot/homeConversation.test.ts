@@ -13,6 +13,7 @@ import type { AutomationDeliveryReceipt } from '../automations/types.js';
 import { homeGuidance } from './botGuidance.js';
 import { botToolSet } from './botMcpServer.js';
 import { createBotCommandHandler } from './bridge.js';
+import type { Bots } from './Bots.js';
 import { BotRuntime } from './BotRuntime.js';
 import { BotService } from './BotService.js';
 import { userWords } from './homeConversation.js';
@@ -283,10 +284,12 @@ test('Stop sent again after its reply was forgotten or Bot restarted leaves late
     h.endTurn();
     return Promise.resolve();
   };
-  const stop = { type: 'bot.home.stop', requestId: 'stop' } as const;
+  const botId = h.service.peek((bot) => bot.botId);
+  const stop = { type: 'bot.home.stop', botId, requestId: 'stop' } as const;
   const handlerFor = (runtime: BotRuntime, service: BotService) =>
     createBotCommandHandler(
-      () => Promise.resolve({ runtime, service }),
+      () =>
+        Promise.resolve({ get: () => Promise.resolve({ runtime, service }) } as unknown as Bots),
       () => false,
     ).handle;
   const handle = handlerFor(h.runtime, h.service);
@@ -297,7 +300,7 @@ test('Stop sent again after its reply was forgotten or Bot restarted leaves late
   await handle(stop);
   await h.waitFor(() => h.delivered.length === 3);
   for (let read = 0; read < 128; read += 1)
-    await handle({ type: 'bot.home.read', requestId: `read-${String(read)}` });
+    await handle({ type: 'bot.home.read', botId, requestId: `read-${String(read)}` });
   const repeated = await handle(stop);
   assert.ok(repeated.type === 'bot.result' && repeated.ok);
   assert.deepEqual(interrupted, ['First']);

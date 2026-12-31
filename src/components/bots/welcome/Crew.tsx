@@ -11,7 +11,7 @@ import {
   type ProviderKind,
   type BotHomeHarness,
 } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient } from '../../../features/bot/bot';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../../../features/providers/providerIdentity';
 import { ModelIcon } from '../../ModelIcon';
 import { Switch } from '../../Switch';
@@ -67,6 +67,7 @@ export function Crew({
   onThinksWith: (agent: BotHomeHarness) => void;
   say: (line: string, reaction?: BotReaction) => void;
 }) {
+  const bot = useBotClient();
   const gathering = step === 'team';
   const thinking = step === 'thinks';
   // Signing in happens in a terminal, so look again each time you come back from one.

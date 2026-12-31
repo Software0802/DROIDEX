@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CirclePause, Globe } from '@droidex/icons';
 import { BOT_HOME_HARNESSES, type BotSnapshot } from '@droidex/protocol';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient } from '../../../features/bot/bot';
 import { SPRING, TRANSITION } from '../../../lib/motion';
 import { resetsWhen } from '../../../lib/usageLimit';
 import { Button } from '../../ui/Button';
@@ -31,6 +31,7 @@ export const isHeld = (snapshot: BotSnapshot) =>
  * on. `holdsPage` while you have its browser, which a closed panel would hide.
  */
 export function Held({ snapshot, holdsPage }: { snapshot: BotSnapshot; holdsPage: boolean }) {
+  const bot = useBotClient();
   const { paused, home, customize, delegation } = snapshot;
   const name = nameOf(snapshot);
   const reached = shareReached(snapshot);
@@ -139,6 +140,7 @@ export function Held({ snapshot, holdsPage }: { snapshot: BotSnapshot; holdsPage
 
 /** Texts wait here until an agent the bot can run on is signed in. */
 function NobodyToThinkWith({ name }: { name: string }) {
+  const bot = useBotClient();
   // You sign in elsewhere, so it looks again when you come back.
   useEffect(() => {
     const look = () => {

@@ -1,15 +1,15 @@
 import { useSyncExternalStore } from 'react';
 
-/** Names the bot's chat among the app's own, on a card or a notification about it. */
+/** Names a Bot's chat among the app's own, on a card or a notification about it. */
 export const BOT_CHAT = 'droidex-bot';
 
-/** What of the welcome covers the whole window. Without it, you meet in the bot's pane. */
-type WelcomeCover = 'film' | 'steps' | null;
+export const isBotChat = (id: string) => id.startsWith(BOT_CHAT);
 
-// Whether the bot's chat fills the main pane, and its welcome the window. Kept
-// apart from both so the shell can read it without loading them.
+// Whether the Bots fill the main pane, whose chat they show, and whether the welcome
+// covers the window. Kept apart so the shell can read it without loading them.
 let chatOpen = false;
-let welcome: WelcomeCover = null;
+let shown = BOT_CHAT;
+let covering = false;
 const listeners = new Set<() => void>();
 
 function announce() {
@@ -18,31 +18,37 @@ function announce() {
   });
 }
 
-function setOpen(open: boolean) {
-  if (chatOpen === open) return;
-  chatOpen = open;
+export function coverByWelcome(covers: boolean): void {
+  covering = covers;
   announce();
 }
 
-export function coverWithWelcome(cover: WelcomeCover): void {
-  welcome = cover;
+export function isWelcomeCovering(): boolean {
+  return covering;
+}
+
+/** Whose chat is shown, or the next to be: `BOT_CHAT`, a colon and the Bot's id. */
+export function shownBotChat(): string {
+  return shown;
+}
+
+export function chooseBotChat(chat: string): void {
+  if (shown === chat) return;
+  shown = chat;
   announce();
 }
 
-export function readWelcomeCover(): WelcomeCover {
-  return welcome;
-}
-
-export function useWelcomeCover(): WelcomeCover {
-  return useSyncExternalStore(onBotChatOpen, readWelcomeCover);
-}
-
-export function openBotChat(): void {
-  setOpen(true);
+export function openBotChat(chat = shown): void {
+  if (chatOpen && shown === chat) return;
+  shown = chat;
+  chatOpen = true;
+  announce();
 }
 
 export function closeBotChat(): void {
-  setOpen(false);
+  if (!chatOpen) return;
+  chatOpen = false;
+  announce();
 }
 
 export function isBotChatOpen(): boolean {

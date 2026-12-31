@@ -1516,3 +1516,34 @@
 .bot-portrait-line > svg {
   fill: var(--bot-shine);
 }
+
+/* A pinned Bot's words over its head, pointing down at it. */
+.pin-speech {
+  animation: pin-speech-in 320ms ease;
+  transform-origin: 50% 130%;
+}
+
+.pin-speech::after {
+  content: '';
+  position: absolute;
+  bottom: -3px;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  rotate: 45deg;
+  border-radius: 0 0 2px 0;
+  background: inherit;
+}
+
+@keyframes pin-speech-in {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-speech {
+    animation: none;
+  }
+}

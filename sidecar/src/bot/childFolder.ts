@@ -10,7 +10,7 @@ import type { BotRecord } from './botStore.js';
 
 // The folders a child may work in, each named by its canonical path.
 
-/** Holds Bot's own folder, named after it. */
+/** Holds each Bot's own folder, named after it. */
 export const botFolder = () => canonicalPath(join(droidexUserDataDir(), 'bot', 'home'));
 
 /** The user has to let Bot work in this folder, by answering a card or in Customize. */
@@ -20,11 +20,19 @@ export class FolderGrantError extends Error {
   }
 }
 
-/** Whether the folder is for passing work or Bot's own, and so holds none of the user's files. */
-export function isScratchFolder(folder: string): boolean {
-  return [canonicalPath(tmpdir()), canonicalPath('/tmp'), botFolder()].some((parent) =>
+/** Whether the folder is for passing work or the Bot's `own`, and so holds none of the user's files. */
+export function isScratchFolder(folder: string, own: string | undefined): boolean {
+  if (own !== undefined && pathWithin(canonicalPath(own), folder)) return true;
+  return [canonicalPath(tmpdir()), canonicalPath('/tmp')].some((parent) =>
     isPathInside(parent, folder),
   );
+}
+
+/** Refuses the folder another Bot works in, and the one that holds them all. */
+export function requireNotAnotherBots(folder: string, own: string | undefined): void {
+  const isOwn = own !== undefined && pathWithin(canonicalPath(own), folder);
+  if (!isOwn && pathWithin(botFolder(), folder))
+    throw new Error(`${folder} belongs to another Bot. Work in your own folder.`);
 }
 
 /** Whether the user wrote this very folder to Bot, so that a card would only ask what they said. */

@@ -122,6 +122,7 @@ export const homeHostOf = (manager: SessionManager) =>
     manager,
     () => undefined,
     () => Promise.reject(new Error('No canvases here.')),
+    { isFirst: true, folderSuffix: '', keepAwake: () => undefined },
   );
 
 export function fakeHost(

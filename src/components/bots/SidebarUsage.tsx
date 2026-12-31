@@ -3,7 +3,7 @@ import { useRef, useState, type RefObject } from 'react';
 import { Popover } from '../ui/Popover';
 import { Tooltip } from '../ui/Tooltip';
 import { planLimits, type AccountUsage } from './accounts';
-import { useBotStatus } from './botStatus';
+import { readBotStatus, useBotStatus } from './botStatus';
 import { recallUsage } from './lastKnown';
 import { UsageList } from './UsageList';
 import { UsageRing } from './UsageRing';
@@ -19,8 +19,9 @@ function averageUsed(usage: AccountUsage[]): number | undefined {
 
 async function readAgain() {
   // The client stays out of the first load.
-  const { bot } = await import('../../features/bot/bot');
-  await bot.refresh();
+  const { clientOf } = await import('../../features/bot/bots');
+  const { botId } = readBotStatus();
+  if (botId) await clientOf(botId).refresh();
 }
 
 /** No wider than reads well, however wide the sidebar is. */

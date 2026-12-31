@@ -302,18 +302,26 @@ function prepare(staged, from, profile) {
   }
   if (automations) writeJson(at('automations.json'), automations);
 
-  const saved = readJson(at('history/bot/bot.json'));
-  const botPaused =
-    saved?.bot?.paused === false &&
-    (saved.bot.home?.queued?.length > 0 ||
-      ['commitments', 'intents', 'watches', 'chatWatches'].some((key) => saved.bot[key]?.length));
-  if (saved?.bot) {
+  // One file a Bot: DROIDEX's own is bot.json, every other is named by its id.
+  const bots = at('history/bot');
+  let botPaused = false;
+  for (const name of exists(bots) ? fs.readdirSync(bots) : []) {
+    if (!name.endsWith('.json')) continue;
+    const file = path.join(bots, name);
+    const saved = readJson(file);
+    if (!saved?.bot) continue;
     const { bot } = saved;
-    if (botPaused) bot.paused = true;
+    const busy =
+      bot.home?.queued?.length > 0 ||
+      ['commitments', 'intents', 'watches', 'chatWatches'].some((key) => bot[key]?.length);
+    if (bot.paused === false && busy) {
+      bot.paused = true;
+      botPaused = true;
+    }
     if (bot.homeFolder) bot.homeFolder = move(bot.homeFolder);
     if (bot.delegation?.workspaces) bot.delegation.workspaces = bot.delegation.workspaces.map(move);
     if (bot.removedWorkspaces) bot.removedWorkspaces = bot.removedWorkspaces.map(move);
-    writeJson(at('history/bot/bot.json'), saved);
+    writeJson(file, saved);
   }
 
   const autoFixesOff = withDatabase(at('pr-watches.sqlite'), (db) => {
@@ -421,7 +429,9 @@ function carryClaudeChats(from, profile) {
     'projects',
   );
   const key = (folder) => path.join(root, folder.replace(/[^a-zA-Z0-9]/g, '-'));
-  for (const folder of ['chats', 'bot/home']) {
+  const homes = path.join(profile, 'bot', 'home');
+  const botHomes = exists(homes) ? fs.readdirSync(homes).map((name) => `bot/home/${name}`) : [];
+  for (const folder of ['chats', 'bot/home', ...botHomes]) {
     const old = key(path.join(from.data, folder));
     if (exists(old)) spawnSync('/bin/cp', ['-cRpn', `${old}/.`, key(path.join(profile, folder))]);
   }

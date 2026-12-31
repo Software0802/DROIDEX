@@ -20,6 +20,8 @@ interface LibrarySessionContextLookup {
   /** Finds the memories of every workspace and Project. */
   everywhere?: boolean;
   unknownTarget?: boolean;
+  /** A Bot's chat, which reads shared memory and writes none of it. */
+  memoryReadOnly?: boolean;
 }
 
 function agentLabel(sessionTitle: string | undefined): string {
@@ -167,6 +169,13 @@ export function createLibraryMcpServer(
       );
     }
   };
+  /** What a Bot is told to remember stays with that Bot, so it writes none of the shared memory. */
+  const refuseForBot = (info: { memoryReadOnly?: boolean }) => {
+    if (info.memoryReadOnly)
+      throw new Error(
+        'Your memory is your own. Save this with your Bot memory tool; shared memory is read-only for you.',
+      );
+  };
   const ctx = () => {
     const appSessionId = sessionRef();
     const info = appSessionId ? lookupSession(appSessionId) : undefined;
@@ -181,6 +190,7 @@ export function createLibraryMcpServer(
       projectTitle: info?.projectTitle,
       workspaceKey,
       everywhere: info?.everywhere,
+      memoryReadOnly: info?.memoryReadOnly,
       shareGlobal: library.memory.sharesGlobal(info?.unknownTarget ? undefined : info),
     };
   };
@@ -369,6 +379,7 @@ export function createLibraryMcpServer(
           refuseWhileTidying();
           const args = memoryNoteSchema.parse(raw);
           const info = ctx();
+          refuseForBot(info);
           requireWritable(info, args.scope);
           if (library.memory.refusals.has('added', args.text, workspaceKeyOf(info.workspaceKey)))
             throw new Error('The user removed this memory. Save it only if they ask you to.');
@@ -397,6 +408,7 @@ export function createLibraryMcpServer(
           refuseWhileTidying();
           const args = memoryRememberSchema.parse(raw);
           const info = ctx();
+          refuseForBot(info);
           requireWritable(info, args.scope, args.workspacePath);
           if (args.replaces) requireVisible(args.replaces, info.shareGlobal);
           const { entry, duplicate, replaced } = library.memory.remember({
@@ -437,6 +449,7 @@ export function createLibraryMcpServer(
         handler: (raw) => {
           const args = memoryUpdateSchema.parse(raw);
           const info = ctx();
+          refuseForBot(info);
           requireVisible(args.id, info.shareGlobal);
           if (tidying) library.tidy.requireTidyable(args.id);
           const { entry, duplicate } = library.memory.revise({
@@ -460,6 +473,7 @@ export function createLibraryMcpServer(
         handler: (raw) => {
           const args = memoryRetireSchema.parse(raw);
           const info = ctx();
+          refuseForBot(info);
           requireVisible(args.id, info.shareGlobal);
           if (tidying) library.tidy.requireTidyable(args.id);
           const entry = library.memory.retire(args.id, {

@@ -42,7 +42,7 @@ type BotChangedFields = Extract<BotEvent, { kind: 'changed' }>['changes'];
 type BridgeErrorEvent = Extract<ServerEvent, { type: 'error' }>;
 type CommandInput<Type extends BotCommand['type']> = Omit<
   Extract<BotCommand, { type: Type }>,
-  'type' | 'requestId'
+  'type' | 'requestId' | 'botId'
 >;
 
 export type BotClientStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -537,6 +537,7 @@ export class BotClient {
 
   constructor(
     private readonly transport: BotTransport,
+    readonly botId: string,
     options: BotClientOptions = {},
   ) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -1087,7 +1088,7 @@ export class BotClient {
       error: null,
     });
 
-    void this.dispatchCommand({ type: kind, requestId }, 'bot.snapshot', true)
+    void this.dispatchCommand({ type: kind, requestId, botId: this.botId }, 'bot.snapshot', true)
       .then((reply) => {
         if (reply.type === 'bot.result') {
           throw new BotClientError('command-failed', reply.message);
@@ -1454,6 +1455,8 @@ export class BotClient {
   }
 
   private handleBotBatch(batch: BotBatch): void {
+    // Another Bot's commits are its own client's, and number apart from these.
+    if (batch.botId !== this.botId) return;
     if (this.snapshotInFlight) {
       this.bufferedBatches.push(batch);
       return;
@@ -1499,7 +1502,7 @@ export class BotClient {
     requestId = newRequestId(),
   ): Promise<Extract<BotReply, { type: Expected }> | BotResultFailureReply> {
     this.assertNotDisposed();
-    const validated = botCommandSchema.safeParse({ ...input, type, requestId });
+    const validated = botCommandSchema.safeParse({ ...input, type, requestId, botId: this.botId });
     if (!validated.success) {
       return Promise.reject(
         new BotClientError(

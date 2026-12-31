@@ -42,6 +42,16 @@ export interface ProjectTask {
   resolvedAt?: number;
   pendingQuestion?: string;
   rescue?: ProjectRescue;
+  /** Monotonic revision incremented when task specification (doneWhen/dependsOn/assumptions) changes. */
+  taskRevision?: number;
+  doneWhenSnapshot?: string;
+  assumptionsSnapshot?: string[];
+  currentSourceCommit?: string;
+  verifiedAtTaskRevision?: number;
+  verifiedAtSourceCommit?: string;
+  newCommitsAfterVerification?: boolean;
+  verificationStatus?: 'unverified' | 'verified' | 'stale-revision' | 'new-commits-after-verification';
+  authorChain?: ContributorIdentity[];
 }
 
 /** A read-only agent rewriting one stopped worker's HANDOFF.md from its transcript. */
@@ -329,6 +339,118 @@ export interface LeadDeliveryState {
   updatedAt: number;
 }
 
+export type ContributorRole =
+  | 'initial-author'
+  | 'author'
+  | 'handoff-continuation'
+  | 'conflict-resolver'
+  | 'old-draft-author'
+  | 'integrator-edit'
+  | 'reviewer'
+  | 'worker';
+
+/** Member of a task's full author/write chain used for review independence enforcement. */
+export interface ContributorIdentity {
+  step?: number;
+  role: ContributorRole;
+  actorId: string;
+  tool: string;
+  vendor?: string;
+  model?: string;
+  modelFamily: string;
+  commit?: string;
+  objectVersion?: string;
+  recordedAt?: number;
+}
+
+export type MergeMethod =
+  | 'merge-commit'
+  | 'squash'
+  | 'rebase'
+  | 'cherry-pick'
+  | 'content-match-only'
+  | 'none';
+
+export type AcceptanceConditionKind =
+  | 'reproduction'
+  | 'fix-verification'
+  | 'independent-review'
+  | 'merge-proof'
+  | 'report-delivery'
+  | 'custom';
+
+export type AcceptanceConditionStatus = 'pending' | 'satisfied' | 'stale' | 'needs-check';
+
+export type ConditionEvidenceKind =
+  | 'verified-repro'
+  | 'verified-before-after-test'
+  | 'independent-review'
+  | 'verified-merge-proof'
+  | 'library-report'
+  | 'check-run'
+  | 'package-receipt'
+  | 'release-receipt'
+  | 'self-report';
+
+/** Verified evidence bound to an exact task revision, condition revision, and commit/artifact digest. */
+export interface ConditionEvidence {
+  id: string;
+  kind: ConditionEvidenceKind;
+  forTaskId?: string;
+  forTaskRevision: number;
+  forConditionRevision: number;
+  sourceCommit?: string;
+  libraryObjectId?: string;
+  libraryObjectVersion?: number;
+  contentSha256?: string;
+  readPermissionRevoked?: boolean;
+  isSyntheticSimulation?: boolean;
+  verified: boolean;
+  note?: string;
+  recordedAt: number;
+}
+
+export interface StaleConditionRecord {
+  conditionRevision: number;
+  taskRevision: number;
+  invalidatedAt: number;
+  reason: string;
+  evidence: ConditionEvidence[];
+}
+
+/** Fixed-denominator acceptance criterion with revision binding and preserved stale history. */
+export interface AcceptanceCondition {
+  id: string;
+  title: string;
+  kind: AcceptanceConditionKind;
+  conditionRevision: number;
+  status: AcceptanceConditionStatus;
+  boundTaskId?: string;
+  boundTaskRevision?: number;
+  independentOfFixSource?: boolean;
+  independentOfDoneWhenChange?: boolean;
+  evidence: ConditionEvidence[];
+  staleHistory?: StaleConditionRecord[];
+  invalidatedReason?: string;
+  updatedAt: number;
+}
+
+export interface DeliveryStageEntry {
+  status: string;
+  summary?: string;
+  commit?: string;
+  targetRef?: string;
+  updatedAt: number;
+}
+
+/** Strictly separated delivery stages: check, merge, package, release. */
+export interface DeliveryStagesState {
+  check?: DeliveryStageEntry;
+  merge?: DeliveryStageEntry;
+  package?: DeliveryStageEntry;
+  release?: DeliveryStageEntry;
+}
+
 export interface ProjectRecord {
   /** A UUID, which also names the Project folder. */
   id: string;
@@ -336,12 +458,18 @@ export interface ProjectRecord {
   /** The user's words, verbatim. */
   goal: string;
   cwd: string;
+  /** Explicitly false for non-Git pure-report projects where Git worktree derivation is disabled. */
+  hasGit?: boolean;
   /** The branch `cwd` has checked out, which the Project's pull requests merge into. */
   integrationBranch?: string;
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];
   tasks: ProjectTask[];
+  /** Fixed-denominator acceptance conditions bound to exact revisions and evidence. */
+  conditions?: AcceptanceCondition[];
+  /** Separated verification stages for check, merge, package, and release. */
+  deliveryStages?: DeliveryStagesState;
   /** Wakes the lead set, which fire into `inbox`. */
   wakes: ProjectWake[];
   /** Wakes waiting for a lead turn, oldest first. */

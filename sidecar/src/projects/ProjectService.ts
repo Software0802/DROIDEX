@@ -30,6 +30,13 @@ import {
 } from './projectIsolation.js';
 import type { LeadStatePacket } from './projectMessages.js';
 import {
+  applyConditionEvidenceToRecord,
+  applyMergeProofForConditionToRecord,
+  applyTaskCommitToRecord,
+  applyTaskRevisionBumpToRecord,
+  type MergeProofInput,
+} from './projectProofs.js';
+import {
   ProjectStore,
   type DowngradeReconciliationReport,
   type QuarantinedProject,
@@ -56,6 +63,7 @@ import {
 } from './projectRestrictions.js';
 import {
   applyGateAnswerToRecord,
+  buildFinishedWorkerStartTasks,
   buildPendingWorkerStart,
   buildStorageDiagnostics,
   checkPlanEdits,
@@ -78,6 +86,7 @@ import {
   startItemId,
   unsettledStartText,
   validateAndBuildWorkerAdmission,
+  validateTaskResolution,
   withLead,
   withoutHeldLead,
   withoutLeadFailure,
@@ -109,6 +118,8 @@ import {
   removeThreadWorkspace,
 } from './threadWorkspace.js';
 import type {
+  AcceptanceCondition,
+  ContributorIdentity,
   LeadDeliveryConfirmationKey,
   LeadDeliveryInvalidationReason,
   LeadDeliverySignalReliability,
@@ -943,7 +954,7 @@ export class ProjectService {
         name,
         goal: input.goal,
         cwd: integration?.folder ?? input.cwd,
-        ...(integration && { integrationBranch: integration.branch }),
+        ...(integration ? { integrationBranch: integration.branch } : { hasGit: false }),
         lead: input.lead,
         tasks: [],
         wakes: [],
@@ -1240,55 +1251,102 @@ export class ProjectService {
     summary: string,
     planVersion: string,
     checkCurrent: () => void,
+    options?: {
+      leadSelfDeliverable?: boolean;
+      evidenceConditionId?: string;
+      evidence?: Parameters<typeof applyConditionEvidenceToRecord>[2];
+    },
   ) {
     return this.change(async () => {
       checkCurrent();
       const record = this.leadRecord(projectId);
       this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
       const tasks = await this.tasksAt(record, planVersion);
-      const task = tasks.find((t) => t.id === taskId);
-      if (!task) throw new Error(`${taskId} is not in PLAN.md. Add it with update_plan first.`);
-      if (task.state === 'done')
-        throw new Error(`${taskId} is already done. Add a new task with update_plan to do more.`);
-      if (record.waiting.some((item) => item.taskId === taskId))
-        throw new Error(
-          `${taskId} is waiting on you. Wait for the open item to be answered first.`,
+      const hasVerifiedCondition =
+        (options?.evidence?.verified === true && options.evidence.kind !== 'self-report') ||
+        (record.conditions ?? []).some(
+          (c) => c.boundTaskId === taskId && c.status === 'satisfied',
         );
-      const active = task.workers.find(
-        (w) => w.state === 'working' || w.state === 'queued' || w.state === 'waiting on you',
-      );
-      if (active)
-        throw new Error(
-          `${taskId} still has active worker ${active.id} (${active.state}). Wait for it to report or end it with interrupt_agent first.`,
-        );
-      if (isBlocked(tasks, task)) throw new Error(`${taskId} still has unresolved dependencies.`);
-      if (!task.workers.some((worker) => worker.started))
-        throw new Error(
-          `No worker has worked on ${taskId} yet. Delegate it with start_agent first.`,
-        );
-      const resolved: ProjectTask = {
-        ...task,
-        state: 'done',
-        resolvedSummary: summary,
-        resolvedAt: this.now(),
-      };
-      const next = this.appendDeliveryEvent(
-        { ...record, tasks: tasks.map((t) => (t === task ? resolved : t)) },
-        'task',
-        `${taskId} resolved: ${summary}`,
-        undefined,
-        true,
-      );
+      const task = validateTaskResolution({
+        record,
+        tasks,
+        taskId,
+        leadSelfDeliverable: options?.leadSelfDeliverable,
+        hasVerifiedEvidence: hasVerifiedCondition,
+      });
+      const resolved: ProjectTask = { ...task, state: 'done', resolvedSummary: summary, resolvedAt: this.now() };
+      let base: ProjectRecord = { ...record, tasks: tasks.map((t) => (t === task ? resolved : t)) };
+      if (options?.evidenceConditionId && options.evidence) {
+        base = applyConditionEvidenceToRecord(base, options.evidenceConditionId, options.evidence, this.now()).next;
+      }
+      const next = this.appendDeliveryEvent(base, 'task', `${taskId} resolved: ${summary}`, undefined, true);
       await this.writeLeadAfter(
-        await this.replace(
-          next,
-          () => {
-            checkCurrent();
-            this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
-          },
-        ),
+        await this.replace(next, () => {
+          checkCurrent();
+          this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
+        }),
       );
       return { task: taskId, state: resolved.state, summary };
+    });
+  }
+
+  setConditions(projectId: string, conditions: AcceptanceCondition[]) {
+    return this.change(async () => {
+      const saved = await this.replace({ ...this.leadRecord(projectId), conditions });
+      await this.writeLead(saved);
+      return saved.conditions ?? [];
+    });
+  }
+
+  recordTaskCommit(projectId: string, taskId: string, commit: string, contributor?: ContributorIdentity) {
+    return this.change(async () => {
+      const saved = await this.replace(
+        applyTaskCommitToRecord(this.leadRecord(projectId), taskId, commit, contributor, this.now()),
+      );
+      return saved.tasks.find((t) => t.id === taskId)!;
+    });
+  }
+
+  reviseTaskDoneWhen(projectId: string, taskId: string, newDoneWhen: string, reason = 'doneWhen changed') {
+    return this.change(async () => {
+      const { next, previousRevision, newRevision, invalidatedIds } = applyTaskRevisionBumpToRecord(
+        this.leadRecord(projectId),
+        taskId,
+        { newDoneWhen, reason, now: this.now() },
+      );
+      await this.writeLeadAfter(await this.replace(next));
+      return { previousRevision, newRevision, invalidatedIds };
+    });
+  }
+
+  recordConditionEvidence(
+    projectId: string,
+    conditionId: string,
+    evidence: Parameters<typeof applyConditionEvidenceToRecord>[2],
+  ) {
+    return this.change(async () => {
+      const applied = applyConditionEvidenceToRecord(this.leadRecord(projectId), conditionId, evidence, this.now());
+      await this.writeLeadAfter(await this.replace(applied.next));
+      return { evidence: applied.evidence, mergeVerification: applied.mergeVerification, reviewVerification: applied.reviewVerification };
+    });
+  }
+
+  verifyMergeProofForCondition(
+    projectId: string,
+    conditionId: string,
+    input: MergeProofInput,
+    meta: { forTaskId?: string; forTaskRevision: number; forConditionRevision: number; note?: string },
+  ) {
+    return this.change(async () => {
+      const { verification, next } = applyMergeProofForConditionToRecord(
+        this.leadRecord(projectId),
+        conditionId,
+        input,
+        meta,
+        this.now(),
+      );
+      if (next) await this.writeLeadAfter(await this.replace(next));
+      return verification;
     });
   }
 
@@ -1522,11 +1580,9 @@ export class ProjectService {
     worker: ProjectWorker,
     admitted: boolean,
   ) {
-    const { pendingStart, ...settled } = worker;
+    const { pendingStart } = worker;
     if (!pendingStart) return;
-    const { previous, previousBrief, previousCanonical, previousBriefFrom, briefVersion } =
-      pendingStart;
-    if (admitted && holdsSlot(worker)) settled.started = true;
+    const { previousBrief, previousCanonical, briefVersion } = pendingStart;
     let briefFromRestored = false;
     if (!admitted) {
       const restore = async (path: string, content?: string) => {
@@ -1537,35 +1593,13 @@ export class ProjectService {
       };
       await restore(`${workerFolder(taskId, worker.id)}/BRIEF.md`, previousBrief);
       briefFromRestored = await restore(`tasks/${taskId}/BRIEF.md`, previousCanonical);
-      if (previous) {
-        if (pendingStart.clearCheckout) {
-          delete settled.worktree;
-          delete settled.branch;
-          delete settled.baseCommit;
-        }
-        delete settled.resumeState;
-        delete settled.appSessionId;
-        delete settled.assignmentId;
-        delete settled.queuedAt;
-        delete settled.ports;
-        delete settled.queuedLaunch;
-        delete settled.modelId;
-        delete settled.title;
-        Object.assign(settled, previous);
-      }
     }
-    const removed = !admitted && !previous;
-    const tasks = record.tasks.map((t) => {
-      if (t.id !== taskId) return t;
-      const { briefFrom, ...rest } = t;
-      const workers = t.workers.flatMap((w) => (w === worker ? (removed ? [] : [settled]) : [w]));
-      const rolledBack = briefFrom === worker.id && (briefFromRestored || removed);
-      const owner = rolledBack ? previousBriefFrom : briefFrom;
-      return {
-        ...rest,
-        ...(owner && workers.some((w) => w.id === owner) && { briefFrom: owner }),
-        workers,
-      };
+    const { tasks, removed } = buildFinishedWorkerStartTasks({
+      tasks: record.tasks,
+      taskId,
+      worker,
+      admitted,
+      briefFromRestored,
     });
     await this.writeLeadAfter(await this.replace({ ...record, tasks }));
     if (worker.assignmentId) {

@@ -9,6 +9,7 @@ import type {
 import { harnessNames } from '../providers/harnessNames.js';
 import { parsePlan, renderLead, type Brief } from './formats.js';
 import type { ProjectFolder } from './projectFolder.js';
+import { checkWorkerModelFamilyConflict, isTaskRevisionSpecChanged } from './projectProofs.js';
 import type { ControlledActionRequest } from './projectRestrictions.js';
 import type {
   ProjectReconciliationRow,
@@ -229,8 +230,15 @@ export function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false
 
 export function isBlocked(tasks: readonly ProjectTask[], spec: { dependsOn?: string[] }) {
   return (
-    spec.dependsOn?.some((id) => !tasks.some((task) => task.id === id && task.state === 'done')) ??
-    false
+    spec.dependsOn?.some(
+      (id) =>
+        !tasks.some(
+          (task) =>
+            task.id === id &&
+            task.state === 'done' &&
+            task.verificationStatus !== 'stale-revision',
+        ),
+    ) ?? false
   );
 }
 
@@ -244,8 +252,9 @@ export function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): Projec
     if (protectsTask(task))
       throw new Error(`${task.id} has a worker or is done, so it stays in the plan.`);
   }
-  return plan.tasks.map(({ id, title, dependsOn }) => {
-    const task = record.tasks.find((task) => task.id === id);
+  return plan.tasks.map((spec) => {
+    const { id, title, dependsOn, doneWhen, assumptions } = spec;
+    const task = record.tasks.find((entry) => entry.id === id);
     const dependencies = dependsOn?.length ? dependsOn : undefined;
     if (!task)
       return {
@@ -254,9 +263,33 @@ export function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): Projec
         ...(dependencies && { dependsOn: dependencies }),
         state: 'planned',
         workers: [],
+        taskRevision: 1,
+        doneWhenSnapshot: doneWhen,
+        ...(assumptions.length ? { assumptionsSnapshot: [...assumptions] } : {}),
       };
-    if (task.title === title && task.dependsOn?.join() === dependencies?.join()) return task;
-    return { ...task, title, dependsOn: dependencies };
+    const specChanged = isTaskRevisionSpecChanged(task, spec);
+    const nextRevision = specChanged ? (task.taskRevision ?? 1) + 1 : task.taskRevision;
+    const sameSnapshots =
+      task.doneWhenSnapshot === doneWhen &&
+      (task.assumptionsSnapshot?.join('\n') ?? '') === assumptions.join('\n');
+    if (
+      task.title === title &&
+      task.dependsOn?.join() === dependencies?.join() &&
+      !specChanged &&
+      sameSnapshots
+    )
+      return task;
+    return {
+      ...task,
+      title,
+      dependsOn: dependencies,
+      ...(nextRevision !== undefined ? { taskRevision: nextRevision } : {}),
+      doneWhenSnapshot: doneWhen,
+      ...(assumptions.length ? { assumptionsSnapshot: [...assumptions] } : {}),
+      ...(specChanged && task.verifiedAtTaskRevision !== undefined
+        ? { verificationStatus: 'stale-revision' as const }
+        : {}),
+    };
   });
 }
 
@@ -273,7 +306,7 @@ export function reviewConflict(
   tasks: readonly ProjectTask[],
   plan: ProjectPlan,
   spec: ProjectPlan['tasks'][number],
-  candidate: Pick<ProjectWorker, 'label' | 'harness'>,
+  candidate: Pick<ProjectWorker, 'label' | 'harness'> & { id?: string; modelId?: string },
 ): string | undefined {
   const isReviewer = (worker: Pick<ProjectWorker, 'label'>, task: ProjectPlan['tasks'][number]) =>
     worker.label.toLowerCase() === 'reviewer' || task.reviews !== undefined;
@@ -294,6 +327,13 @@ export function reviewConflict(
         )
       )
         return `${spec.id} needs different harnesses for builder and reviewer. Choose another harness.`;
+      if (reviewer && candidate.modelId) {
+        const familyConflict = checkWorkerModelFamilyConflict(
+          workers.filter((w) => isBuilder(w, spec)),
+          { id: candidate.id ?? '', harness: candidate.harness, modelId: candidate.modelId },
+        );
+        if (familyConflict) return familyConflict;
+      }
     } else if ((reviewer && other.id === spec.reviews) || (builder && other.reviews === spec.id)) {
       if (
         other.harness === candidate.harness ||
@@ -304,6 +344,13 @@ export function reviewConflict(
         )
       )
         return `${spec.id} and ${other.id} need different harnesses for review. Choose another harness.`;
+      if (reviewer && candidate.modelId) {
+        const familyConflict = checkWorkerModelFamilyConflict(
+          workers.filter((w) => isBuilder(w, other)),
+          { id: candidate.id ?? '', harness: candidate.harness, modelId: candidate.modelId },
+        );
+        if (familyConflict) return familyConflict;
+      }
     }
   }
 }
@@ -540,7 +587,7 @@ export function validateAndBuildWorkerAdmission(params: {
   const others = tasks.map((t) =>
     t === task ? { ...t, workers: t.workers.filter((w) => w !== previous) } : t,
   );
-  checkReview(others, plan, spec, { label, harness });
+  checkReview(others, plan, spec, { id: workerId, label, harness, modelId: model });
   const workers = workersOf(tasks);
   if (
     previous !== launch.expectedWorker ||
@@ -722,4 +769,76 @@ export function rollbackGateAnswerToRecord(
   );
   const waiting = replaced ? record.waiting : [...record.waiting, gate];
   return { ...record, tasks, waiting };
+}
+
+export function validateTaskResolution(params: {
+  record: ProjectRecord;
+  tasks: readonly ProjectTask[];
+  taskId: string;
+  leadSelfDeliverable?: boolean;
+  hasVerifiedEvidence?: boolean;
+}): ProjectTask {
+  const { record, tasks, taskId, leadSelfDeliverable, hasVerifiedEvidence } = params;
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error(`${taskId} is not in PLAN.md. Add it with update_plan first.`);
+  if (task.state === 'done')
+    throw new Error(`${taskId} is already done. Add a new task with update_plan to do more.`);
+  if (record.waiting.some((item) => item.taskId === taskId))
+    throw new Error(`${taskId} is waiting on you. Wait for the open item to be answered first.`);
+  const active = task.workers.find(
+    (w) => w.state === 'working' || w.state === 'queued' || w.state === 'waiting on you',
+  );
+  if (active)
+    throw new Error(
+      `${taskId} still has active worker ${active.id} (${active.state}). Wait for it to report or end it with interrupt_agent first.`,
+    );
+  if (isBlocked(tasks, task)) throw new Error(`${taskId} still has unresolved dependencies.`);
+  const hasWorker = task.workers.some((worker) => worker.started);
+  if (!hasWorker && !(leadSelfDeliverable && hasVerifiedEvidence))
+    throw new Error(`No worker has worked on ${taskId} yet. Delegate it with start_agent first.`);
+  return task;
+}
+
+export function buildFinishedWorkerStartTasks(params: {
+  tasks: readonly ProjectTask[];
+  taskId: string;
+  worker: ProjectWorker;
+  admitted: boolean;
+  briefFromRestored: boolean;
+}): { tasks: ProjectTask[]; removed: boolean } {
+  const { tasks, taskId, worker, admitted, briefFromRestored } = params;
+  const { pendingStart, ...settled } = worker;
+  if (!pendingStart) return { tasks: [...tasks], removed: false };
+  const { previous, previousBriefFrom } = pendingStart;
+  if (admitted && holdsSlot(worker)) settled.started = true;
+  if (!admitted && previous) {
+    if (pendingStart.clearCheckout) {
+      delete settled.worktree;
+      delete settled.branch;
+      delete settled.baseCommit;
+    }
+    delete settled.resumeState;
+    delete settled.appSessionId;
+    delete settled.assignmentId;
+    delete settled.queuedAt;
+    delete settled.ports;
+    delete settled.queuedLaunch;
+    delete settled.modelId;
+    delete settled.title;
+    Object.assign(settled, previous);
+  }
+  const removed = !admitted && !previous;
+  const nextTasks = tasks.map((t) => {
+    if (t.id !== taskId) return t;
+    const { briefFrom, ...rest } = t;
+    const workers = t.workers.flatMap((w) => (w === worker ? (removed ? [] : [settled]) : [w]));
+    const rolledBack = briefFrom === worker.id && (briefFromRestored || removed);
+    const owner = rolledBack ? previousBriefFrom : briefFrom;
+    return {
+      ...rest,
+      ...(owner && workers.some((w) => w.id === owner) && { briefFrom: owner }),
+      workers,
+    };
+  });
+  return { tasks: nextTasks, removed };
 }

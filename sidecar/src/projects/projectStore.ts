@@ -303,11 +303,119 @@ const leadDeliveryStateSchema = z
   })
   .strict();
 
+const contributorIdentitySchema = z
+  .object({
+    step: z.number().int().positive().optional(),
+    role: z.enum([
+      'initial-author',
+      'author',
+      'handoff-continuation',
+      'conflict-resolver',
+      'old-draft-author',
+      'integrator-edit',
+      'reviewer',
+      'worker',
+    ]),
+    actorId: text,
+    tool: text,
+    vendor: text.optional(),
+    model: text.optional(),
+    modelFamily: text,
+    commit: text.optional(),
+    objectVersion: text.optional(),
+    recordedAt: time.optional(),
+  })
+  .strict();
+
+const conditionEvidenceSchema = z
+  .object({
+    id: text,
+    kind: z.enum([
+      'verified-repro',
+      'verified-before-after-test',
+      'independent-review',
+      'verified-merge-proof',
+      'library-report',
+      'check-run',
+      'package-receipt',
+      'release-receipt',
+      'self-report',
+    ]),
+    forTaskId: text.optional(),
+    forTaskRevision: z.number().int().positive(),
+    forConditionRevision: z.number().int().positive(),
+    sourceCommit: text.optional(),
+    libraryObjectId: text.optional(),
+    libraryObjectVersion: z.number().int().positive().optional(),
+    contentSha256: text.optional(),
+    readPermissionRevoked: z.boolean().optional(),
+    isSyntheticSimulation: z.boolean().optional(),
+    verified: z.boolean(),
+    note: text.optional(),
+    recordedAt: time,
+  })
+  .strict();
+
+const staleConditionRecordSchema = z
+  .object({
+    conditionRevision: z.number().int().positive(),
+    taskRevision: z.number().int().positive(),
+    invalidatedAt: time,
+    reason: text,
+    evidence: z.array(conditionEvidenceSchema),
+  })
+  .strict();
+
+const acceptanceConditionSchema = z
+  .object({
+    id: text,
+    title: text,
+    kind: z.enum([
+      'reproduction',
+      'fix-verification',
+      'independent-review',
+      'merge-proof',
+      'report-delivery',
+      'custom',
+    ]),
+    conditionRevision: z.number().int().positive(),
+    status: z.enum(['pending', 'satisfied', 'stale', 'needs-check']),
+    boundTaskId: text.optional(),
+    boundTaskRevision: z.number().int().positive().optional(),
+    independentOfFixSource: z.boolean().optional(),
+    independentOfDoneWhenChange: z.boolean().optional(),
+    evidence: z.array(conditionEvidenceSchema),
+    staleHistory: z.array(staleConditionRecordSchema).optional(),
+    invalidatedReason: text.optional(),
+    updatedAt: time,
+  })
+  .strict();
+
+const deliveryStageEntrySchema = z
+  .object({
+    status: text,
+    summary: text.optional(),
+    commit: text.optional(),
+    targetRef: text.optional(),
+    updatedAt: time,
+  })
+  .strict();
+
+const deliveryStagesStateSchema = z
+  .object({
+    check: deliveryStageEntrySchema.optional(),
+    merge: deliveryStageEntrySchema.optional(),
+    package: deliveryStageEntrySchema.optional(),
+    release: deliveryStageEntrySchema.optional(),
+  })
+  .strict();
+
 const recordShape = {
   id: z.string().uuid(),
   name: text,
   goal: text,
   cwd: text,
+  hasGit: z.boolean().optional(),
   integrationBranch: text.optional(),
   lead: z
     .object({
@@ -356,9 +464,22 @@ const recordShape = {
           })
           .strict()
           .optional(),
+        taskRevision: z.number().int().positive().optional(),
+        doneWhenSnapshot: z.string().optional(),
+        assumptionsSnapshot: z.array(z.string()).optional(),
+        currentSourceCommit: text.optional(),
+        verifiedAtTaskRevision: z.number().int().positive().optional(),
+        verifiedAtSourceCommit: text.optional(),
+        newCommitsAfterVerification: z.boolean().optional(),
+        verificationStatus: z
+          .enum(['unverified', 'verified', 'stale-revision', 'new-commits-after-verification'])
+          .optional(),
+        authorChain: z.array(contributorIdentitySchema).optional(),
       })
       .strict(),
   ),
+  conditions: z.array(acceptanceConditionSchema).optional(),
+  deliveryStages: deliveryStagesStateSchema.optional(),
   wakes: z.array(
     z.discriminatedUnion('kind', [
       z

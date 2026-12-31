@@ -22,7 +22,9 @@ export function ProjectDocumentLink({
   const anchor = useRef<HTMLAnchorElement>(null);
   const pressed = useRef<AnchorPoint | null>(null);
   const [point, setPoint] = useState<AnchorPoint>();
-  const press = useLongPress(({ clientX, clientY }) => setPoint({ x: clientX, y: clientY }));
+  const press = useLongPress(({ clientX, clientY }) => {
+    setPoint({ x: clientX, y: clientY });
+  });
   if (
     !cwd ||
     !isDesktop() ||
@@ -70,7 +72,9 @@ export function ProjectDocumentLink({
         anchorRef={anchor}
         anchorPoint={point}
         label="Link actions"
-        onClose={() => setPoint(undefined)}
+        onClose={() => {
+          setPoint(undefined);
+        }}
       >
         <Menu.Item onSelect={open}>Preview file</Menu.Item>
         <Menu.Divider />

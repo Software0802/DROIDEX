@@ -21,27 +21,28 @@ type Loaded = { payload: FilePreviewPayload } | { error: string };
 export function useAttachedFile({ path, workspaceRoot }: Extract<OpenedFiles, { kind: 'file' }>) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     async function load() {
       try {
         let payload: FilePreviewPayload;
         const file = await workspaceDocument(path, workspaceRoot);
-        if (!active) return;
+        signal.throwIfAborted();
         if (file) {
           const token = await authorizeFilesRoot(file.root);
-          if (!active) return;
+          signal.throwIfAborted();
           payload = await readFilePreview(token, relativeWorkspaceFilePath(file.path, file.root));
         } else {
           payload = await readAttachmentPreview(path);
         }
-        if (active) setLoaded({ payload });
+        if (!signal.aborted) setLoaded({ payload });
       } catch (error) {
-        if (active) setLoaded({ error: ipcErrorMessage(error) });
+        if (!signal.aborted) setLoaded({ error: ipcErrorMessage(error) });
       }
     }
     void load();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [path, workspaceRoot]);
   const reveal = () => {

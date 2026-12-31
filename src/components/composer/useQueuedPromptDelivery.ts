@@ -4,7 +4,7 @@ import { useStoreApi, useStoreDispatch, type AppState } from '../../hooks/useSto
 import { promptWithCanvasPins } from '../../features/canvas/framePins';
 import { toLibraryAttachmentRefs } from '../../features/library/stagedLibraryArtifacts';
 import { isAppUpdateInstalling } from '../../lib/appUpdate';
-import { sendDesignPrompt, sendToSession } from '../../lib/commands';
+import { bridge } from '../../lib/bridge';
 import { composePrompt, responseFormatForPrompt } from '../../lib/composePrompt';
 import { markGitTurnStart } from '../../lib/git';
 import { sessionIsLive } from '../../lib/sessions';
@@ -91,8 +91,23 @@ export function useQueuedPromptDelivery({
         const { text, options } = queuedSend(head);
         // A design prompt goes with its own snapshots of its marks, which hold
         // all it needs even once the browser they were picked in has closed.
+        // The persisted queue owns this head until it goes on the wire.
+        const sent = bridge.sendIfConnected(
+          head.design
+            ? {
+                type: 'design.sendPrompt',
+                appSessionId,
+                instruction: text,
+                references: head.design.references,
+                ...options,
+              }
+            : { type: 'session.send', appSessionId, text, ...options },
+        );
+        if (!sent) {
+          dispatch({ type: 'HOLD_QUEUE', appSessionId });
+          return;
+        }
         if (head.design) {
-          sendDesignPrompt(appSessionId, text, head.design.references, options);
           dispatch({
             type: 'SESSION_TRANSCRIPT',
             event: createLocalDesignTranscriptEvent(
@@ -103,7 +118,6 @@ export function useQueuedPromptDelivery({
             ),
           });
         } else {
-          sendToSession(appSessionId, text, options);
           dispatch({
             type: 'SESSION_TRANSCRIPT',
             event: {
@@ -154,10 +168,7 @@ async function queuedLibraryProblem(prompt: QueuedPrompt): Promise<string | null
 }
 
 /** What a queued prompt is sent with: everything as it was when it was queued. */
-export function queuedSend(head: QueuedPrompt): {
-  text: string;
-  options: NonNullable<Parameters<typeof sendToSession>[2]>;
-} {
+export function queuedSend(head: QueuedPrompt) {
   // Rows queued as mentions kept their place in the chip list for the
   // preview; the text they are sent with must still leave them out.
   const mentioned = new Set(head.mentions?.map((mention) => mention.name));
@@ -175,14 +186,16 @@ export function queuedSend(head: QueuedPrompt): {
   return {
     text,
     options: {
-      typed: head.typed,
+      typed: head.design ? undefined : head.typed,
       responseFormat: responseFormatForPrompt(head.text),
-      mentions: head.mentions,
+      mentions: head.mentions?.length ? head.mentions : undefined,
       ...(head.files.length && {
         fileBlock: { paths: head.files, after: text.length - body.length },
       }),
       canvasContext: head.canvasContext,
-      libraryAttachments: toLibraryAttachmentRefs(head.libraryArtifacts ?? []),
+      libraryAttachments: head.libraryArtifacts?.length
+        ? toLibraryAttachmentRefs(head.libraryArtifacts)
+        : undefined,
       withoutSimulator: head.withoutSimulator,
     },
   };

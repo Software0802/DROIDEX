@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useProjects } from '../../features/projects/client';
 import { sameEntries } from '../../features/tabs/tabStrip';
+import { useRuntimeHealth } from '../../hooks/useRuntimeHealth';
 import { useSessionWorkingDirectory } from '../../hooks/useSessionWorkingDirectory';
 import { useStoreDispatch, useStoreSelector, type AppState } from '../../hooks/useStore';
 import { useAppUpdateInstalling } from '../../lib/appUpdate';
@@ -65,12 +66,19 @@ function QueuedPromptDelivery({
   const isLive = session !== null && sessionIsLive(session);
   const usageLimit = useActiveUsageLimit(session?.usageLimit, isLive);
   const installing = useAppUpdateInstalling();
+  const dispatch = useStoreDispatch();
+  const disconnected = useRuntimeHealth().transport === 'disconnected';
+  // A reconnect opens the socket before it tells us which sessions survived.
+  useEffect(() => {
+    if (disconnected && !isLive && !held) dispatch({ type: 'HOLD_QUEUE', appSessionId });
+  }, [appSessionId, disconnected, dispatch, held, isLive]);
   useQueuedPromptDelivery({
     appSessionId,
     cwd: useSessionWorkingDirectory(session),
     ready: Boolean(
       session &&
       (!session.projectTools || projectsLoaded) &&
+      !disconnected &&
       !held &&
       !isLive &&
       !usageLimit &&

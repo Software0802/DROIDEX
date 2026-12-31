@@ -182,6 +182,24 @@ export type ProjectConditionEvidenceInput = z.infer<typeof projectConditionEvide
 
 export type ProjectTaskCommitContributorInput = z.infer<typeof projectTaskCommitContributorSchema>;
 
+/** The icons and colours a Project can wear. */
+export const PROJECT_ICONS = [
+  'connected-nodes',
+  'zap',
+  'book',
+  'monitor',
+  'boxes',
+  'lightbulb',
+  'globe',
+  'shield-check',
+] as const;
+export const PROJECT_HUES = ['blue', 'green', 'amber', 'violet', 'orange', 'red'] as const;
+
+export interface ProjectMark {
+  icon: (typeof PROJECT_ICONS)[number];
+  hue: (typeof PROJECT_HUES)[number];
+}
+
 export type ProjectCommand =
   | { type: 'projects.list'; clientProtocolVersion?: number }
   | {
@@ -191,6 +209,7 @@ export type ProjectCommand =
       goal: string;
       cwd: string;
       lead: { provider: ProviderKind; modelId?: string };
+      mark?: ProjectMark;
       clientProtocolVersion?: number;
     }
   | { type: 'project.read'; requestId: string; projectId: string; clientProtocolVersion?: number }
@@ -224,6 +243,16 @@ export type ProjectCommand =
       requestId: string;
       projectId: string;
       enabled: boolean;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  /** How the sidebar shows the Project. An absent field stays as it is. */
+  | {
+      type: 'project.look.set';
+      requestId: string;
+      projectId: string;
+      pinned?: boolean;
+      mark?: ProjectMark;
       expectedRevision?: number;
       clientProtocolVersion?: number;
     }

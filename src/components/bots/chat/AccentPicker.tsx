@@ -3,7 +3,7 @@ import { Check } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
 import { useBotClient } from '../../../features/bot/bot';
 import { ACCENTS, accentStyle, type Accent } from '../accents';
-import { Radios } from '../BotLookPickers';
+import { Radios } from '../../ui/Radios';
 import { accentOf, appearanceOf, lookOf } from '../botView';
 import { attempt } from './act';
 import { SettingsGroup } from './SettingsGroup';

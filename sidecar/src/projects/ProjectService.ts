@@ -7,6 +7,7 @@ import type {
   ProjectDetailView,
   ProjectFileEntry,
   ProjectLead,
+  ProjectMark,
   ProjectPlan,
   ProjectView,
   ProviderKind,
@@ -246,6 +247,7 @@ export interface NewProject {
   goal: string;
   cwd: string;
   lead: { provider: ProviderKind; modelId?: string };
+  mark?: ProjectMark;
 }
 
 type ProjectsPublished = (projects: ProjectView[], unreadable: UnreadableProject[]) => void;
@@ -1121,6 +1123,7 @@ export class ProjectService {
         cwd: integration?.folder ?? input.cwd,
         ...(integration ? { integrationBranch: integration.branch } : { hasGit: false }),
         lead: input.lead,
+        ...(input.mark && { mark: input.mark }),
         tasks: [],
         wakes: [],
         inbox: [],
@@ -1178,6 +1181,20 @@ export class ProjectService {
 
   modelsLastUsed(): Map<string, number> {
     return lastUsed(this.records);
+  }
+
+  setLook(
+    projectId: string,
+    { pinned, mark }: { pinned?: boolean; mark?: ProjectMark },
+  ): Promise<ProjectView> {
+    return this.change(async () => {
+      const record = await this.replace({
+        ...this.record(projectId),
+        ...(pinned !== undefined && { pinned: pinned || undefined }),
+        ...(mark && { mark }),
+      });
+      return this.view(record);
+    });
   }
 
   setAutoCleanup(projectId: string, enabled: boolean): Promise<ProjectView> {

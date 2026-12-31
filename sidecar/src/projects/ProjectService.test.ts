@@ -287,6 +287,34 @@ test('saving a pull request keeps a rename and question queued ahead of it', asy
   assert.equal(saved.tasks[0].workers[0].pullRequestUrl, url);
 });
 
+test('a pin and a mark survive an older writer, and an unpinned one stays unpinned', async (t) => {
+  const p = await projects(t);
+  const { id } = await p.create();
+  const path = join(p.root, 'projects', 'records.json');
+  const read = async () => (await p.service()).read(id);
+  const mark = { icon: 'zap', hue: 'violet' };
+  // An older version rewrites its mirror with no room for either.
+  const writtenByOlder = async () => {
+    const [record] = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(
+      path,
+      JSON.stringify([{ ...record, name: 'Older', updatedAt: Date.now() + 1 }]),
+    );
+    p.restart();
+  };
+
+  await p.ok({ type: 'project.look.set', projectId: id, pinned: true, mark });
+  await writtenByOlder();
+  assert.deepEqual(
+    [(await read()).name, (await read()).pinned, (await read()).mark],
+    ['Older', true, mark],
+  );
+
+  await p.ok({ type: 'project.look.set', projectId: id, pinned: false });
+  await writtenByOlder();
+  assert.deepEqual([(await read()).pinned, (await read()).mark], [undefined, mark]);
+});
+
 test('the project store loads a worker with the retired checkout-sharing field', async (t) => {
   const p = await projects(t);
   await p.create();

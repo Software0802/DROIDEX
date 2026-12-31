@@ -665,6 +665,7 @@ export type Action =
   | { type: 'SET_ACTIVE_SESSION'; id: string | null }
   | { type: 'MARK_ALL_SESSIONS_READ'; seenAt: number }
   | { type: 'CHATS_COVERED'; covered: boolean; at: number }
+  | { type: 'CHAT_SEEN_AT'; appSessionId: string; seenAt: number }
   | UtilityPanelsAction
   | { type: 'SET_UTILITY_PANE_EXPANDED'; appSessionId: string | null }
   | { type: 'SET_CANVAS_ATTACHMENT'; appSessionId: string; canvasId: string | null }
@@ -1078,6 +1079,7 @@ type InlineReducerAction = ActionOf<
   | 'SESSION_ERROR'
   | 'MARK_ALL_SESSIONS_READ'
   | 'CHATS_COVERED'
+  | 'CHAT_SEEN_AT'
   | 'SET_CANVAS_ATTACHMENT'
   | 'CANVAS_CHAT_SETTLED'
   | 'SESSION_TRANSCRIPT'
@@ -1545,6 +1547,8 @@ function reduceSessionData(state: AppState, action: Action): AppState | undefine
         : state;
     case 'MARK_ALL_SESSIONS_READ':
       return reduceMarkAllSessionsRead(state, action);
+    case 'CHAT_SEEN_AT':
+      return withChatsSeen(state, [action.appSessionId], action.seenAt);
     case 'CHATS_COVERED':
       // The open chats were read until now, and those in sight are read again.
       return withChatsSeen(

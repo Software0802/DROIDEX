@@ -858,7 +858,8 @@ export function projectView(
               ...(changedFiles !== undefined && { changedFiles }),
               // Its chat has moved, where a diff from this base would show others' work.
               ...(worktree && baseCommit && cleanup?.state !== 'removed' && { baseCommit }),
-              ...(cleanup?.state === 'kept' && { cleanup }),
+              // Turned off, nothing rechecks it, so the reason would go stale.
+              ...(cleanup?.state === 'kept' && record.autoCleanup !== false && { cleanup }),
               ...(cleanup?.state === 'removed' && {
                 cleanup: { state: cleanup.state, bytes: cleanup.bytes },
               }),

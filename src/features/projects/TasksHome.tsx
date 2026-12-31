@@ -243,6 +243,7 @@ function TaskRow({
   });
   const done = status.glyph === 'settled';
   const oneLine = done || status.glyph === 'ready';
+  const cleanup = cleanupNote(task);
   const agents = done ? [] : shown.map((worker) => workerAgent(worker));
   const made = (
     <TaskMade
@@ -310,6 +311,7 @@ function TaskRow({
                 {made}
               </div>
             )}
+            {cleanup && <span className="break-words text-caption text-muted">{cleanup}</span>}
           </div>
         </div>
       </Tooltip>
@@ -332,8 +334,7 @@ function TaskMade({
   onOpenWorker: (workerId: string) => void;
 }) {
   const filesWorker = task.workers.findLast((worker) => worker.changedFiles);
-  const cleanup = cleanupNote(task);
-  if (pullRequests.length === 0 && !filesWorker && !cleanup) return null;
+  if (pullRequests.length === 0 && !filesWorker) return null;
   return (
     <span className="pointer-events-auto relative -my-1 -mr-2.5 flex min-w-0 flex-wrap justify-end">
       {pullRequests.map((read) => {
@@ -348,11 +349,6 @@ function TaskMade({
             onOpenWorker(filesWorker.id);
           }}
         />
-      )}
-      {cleanup && (
-        <span className="mr-2.5 w-full break-words text-right text-caption text-muted">
-          {cleanup}
-        </span>
       )}
     </span>
   );

@@ -222,7 +222,7 @@ function allowanceView({ allowance }: Offering): NonNullable<WorkerRoute['allowa
   };
 }
 
-export function allowanceText({ harness, allowance }: Pick<Offering, 'harness' | 'allowance'>) {
+function allowanceText({ harness, allowance }: Pick<Offering, 'harness' | 'allowance'>) {
   const { band, left, resetsAt } = allowance;
   const reset = resetsAt === undefined ? '' : `, resets ${localTime(resetsAt)}`;
   if (allowance.spent) return `${names[harness]} allowance spent${reset}`;

@@ -175,9 +175,7 @@ export function choiceViews(
   });
 }
 
-export function stopOptions(
-  stop: StoppedStart,
-): { label: string; answer: StoppedStart['answer'] }[] {
+function stopOptions(stop: StoppedStart): { label: string; answer: StoppedStart['answer'] }[] {
   return [
     ...stop.room.slice(0, 2).map(({ harness, model, name }) => ({
       label: runOn(name),
@@ -201,7 +199,7 @@ function cardText(record: ProjectRecord, stop: StoppedStart) {
 }
 
 /** Saves the stops that still matter and keeps one card per question they ask. */
-export function withStops(record: ProjectRecord, stops: readonly StoppedStart[]): ProjectRecord {
+function withStops(record: ProjectRecord, stops: readonly StoppedStart[]): ProjectRecord {
   const open = new Set(record.tasks.filter(({ state }) => state !== 'done').map(({ id }) => id));
   const kept = stops
     .map((stop) => ({ ...stop, tasks: stop.tasks.filter((id) => open.has(id)) }))

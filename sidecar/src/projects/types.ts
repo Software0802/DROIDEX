@@ -513,7 +513,7 @@ export interface StoppedStart {
   createdAt: number;
 }
 
-export interface ProjectDispatch {
+interface ProjectDispatch {
   /** Why each worker runs on its model, by worker id. */
   routes: Partial<Record<string, WorkerRoute>>;
   stops: StoppedStart[];

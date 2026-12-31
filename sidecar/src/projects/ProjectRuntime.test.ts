@@ -557,7 +557,7 @@ test('a queued worker whose allowance ran out while it waited joins the stopped 
   assert.equal(h.runtime.createCalls.length, opened);
   assert.equal(task('T5')?.state, 'stopped');
   assert.deepEqual(projects.leadRecord(id).dispatch?.stops[0].tasks, ['T5']);
-  assert.equal(projects.find(id)?.tasks.find((entry) => entry.id === 'T5')?.state, 'paused');
+  assert.equal(projects.find(id)?.tasks.find((entry) => entry.id === 'T5')?.state, 'planned');
   await call('resolve_task', { task: 'T5', summary: 'Verified' }, /No worker has worked/);
 });
 

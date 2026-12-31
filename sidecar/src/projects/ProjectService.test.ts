@@ -350,7 +350,14 @@ test('reopening recovers a first or changed plan and keeps the worker through an
         },
       ],
     },
-    { id: 'T3', title: 'Review', state: 'planned', workers: [] },
+    {
+      id: 'T3',
+      title: 'Review',
+      state: 'planned',
+      dependsOn: ['T1'],
+      waitsFor: ['T1'],
+      workers: [],
+    },
   ]);
   assert.match((await changed.readFile(id, 'LEAD.md')).content, /T3 Review, planned/);
   await changed.answer(id, waitingId, 'Yes');

@@ -1458,9 +1458,13 @@ function AppShell() {
       {/* Setup makes the app behind it inert, so it and what can show over it
           stand beside the app rather than in it. */}
       <Toaster />
-      <Suspense fallback={null}>
+      <LazyBoundary
+        onError={() => {
+          toast.error('Device approvals could not be loaded. Reload the window to retry.');
+        }}
+      >
         <LazyRemoteApprovalPanel />
-      </Suspense>
+      </LazyBoundary>
       {!isRemoteClient() && (
         <Suspense fallback={null}>
           <LazySimulatorOpener />

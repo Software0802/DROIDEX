@@ -22,6 +22,7 @@ import {
   BOT_PERSONALITY_LIMIT,
   BOT_RECEIPT_STATES,
   BOT_REMINDER_REPEATS,
+  BOT_REMINDER_TEXT_LIMIT,
   BOT_RESULT_CODES,
   BOT_TIMELINE_KINDS,
   BOT_TOOL_ROLES,
@@ -171,6 +172,8 @@ export const botReminderSchema = z.object({
   /** What Bot told itself to do when it is due, in full. */
   text: z.string(),
   commitmentId: commitmentIdSchema.optional(),
+  /** The user switched it off. */
+  off: z.literal(true).optional(),
 });
 
 const childKindSchema = z.enum(BOT_CHILD_KINDS);
@@ -696,6 +699,33 @@ export const botCommandSchema = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ type: z.literal('bot.reminder.cancel'), ...request, reminderId: wireId }).strict(),
+  /**
+   * A new one, or with `reminderId` another wording for one that is set. A `schedule` gives it a
+   * time of day on the computer Bot runs on; without one it keeps the times it has.
+   */
+  z
+    .object({
+      type: z.literal('bot.reminder.save'),
+      ...request,
+      reminderId: wireId.optional(),
+      text: text(BOT_REMINDER_TEXT_LIMIT),
+      schedule: z
+        .object({
+          repeat: z.enum(BOT_REMINDER_REPEATS),
+          minute: z.number().int().min(0).max(1439),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('bot.reminder.switch'),
+      ...request,
+      reminderId: wireId,
+      on: z.boolean(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal('bot.delegation.update'),

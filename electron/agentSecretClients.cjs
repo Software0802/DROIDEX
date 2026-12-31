@@ -21,9 +21,16 @@ const REVOKED = 'This agent was disconnected from DROIDEX.';
 // call would be a disk write per request.
 const LAST_USED_STEP_MS = 60_000;
 
-function createAgentSecretClients({ app, safeStorage, notifyChanged, onRevoked }) {
+function createAgentSecretClients({
+  app,
+  safeStorage,
+  notifyChanged,
+  onRevoked,
+  isPrivacyModeEnabled,
+}) {
   const file = createSecretsFile({
     filePath: () => path.join(app.getPath('userData'), 'agent-secret-clients.bin'),
+    isIdle: ({ clients }) => clients.length === 0,
     safeStorage,
     empty: () => ({ port: null, clients: [] }),
     isValid: (saved) =>
@@ -56,17 +63,22 @@ function createAgentSecretClients({ app, safeStorage, notifyChanged, onRevoked }
     if (await file.update(change)) notifyChanged();
   }
 
-  async function listeningPort() {
-    const { port, clients } = await file.loaded();
-    return clients.length > 0 ? port : null;
-  }
-
   function push(message) {
     if (watcher && !watcher.runEnded()) watcher.reply(message);
   }
 
-  async function pushPort() {
-    push({ type: 'secrets.outside', port: await listeningPort() });
+  function sendClients({ clients, port }) {
+    if (!watcher || watcher.runEnded()) return;
+    watcher.waiting = false;
+    for (const client of clients) {
+      if (revoked.has(client.id)) continue;
+      push({
+        type: 'secrets.client-chat-access',
+        clientId: client.id,
+        chatAccess: client.chatAccess ?? 'none',
+      });
+    }
+    push({ type: 'secrets.outside', port: clients.length ? port : null });
   }
 
   // ---- Sidecar ----
@@ -77,18 +89,14 @@ function createAgentSecretClients({ app, safeStorage, notifyChanged, onRevoked }
         return identify(op.token);
       // Answered with a push, not in the reply: a push sent while the reply
       // was on its way would otherwise be overtaken by an older port.
-      case 'outside-watch':
-        watcher = { reply, runEnded };
+      case 'outside-watch': {
+        const current = { reply, runEnded, waiting: true };
+        watcher = current;
         listenError = null;
-        for (const client of await liveClients()) {
-          push({
-            type: 'secrets.client-chat-access',
-            clientId: client.id,
-            chatAccess: client.chatAccess ?? 'none',
-          });
-        }
-        await pushPort();
+        const saved = await file.startup(isPrivacyModeEnabled);
+        if (saved && watcher === current && current.waiting) sendClients(saved);
         return {};
+      }
       default: // 'outside-status'
         listenError = typeof op.error === 'string' ? op.error.slice(0, 300) : null;
         notifyChanged();
@@ -134,7 +142,9 @@ function createAgentSecretClients({ app, safeStorage, notifyChanged, onRevoked }
   // ---- Settings ----
 
   async function list() {
-    const { clients } = await file.loaded();
+    const saved = await file.loaded();
+    if (watcher?.waiting) sendClients(saved);
+    const { clients } = saved;
     return {
       agents: clients.map(({ harness, createdAt, lastUsedAt, chatAccess, chatTools }) => ({
         harness,
@@ -186,7 +196,7 @@ function createAgentSecretClients({ app, safeStorage, notifyChanged, onRevoked }
       await disconnect({ harness }).catch(() => {});
       throw error;
     }
-    await pushPort();
+    sendClients(await file.loaded());
   }
 
   /** Resolves with the DROIDEX servers the harness's own settings still list. */
@@ -202,7 +212,7 @@ function createAgentSecretClients({ app, safeStorage, notifyChanged, onRevoked }
         clients: current.clients.filter((client) => client.harness !== harness),
       };
     });
-    await pushPort();
+    sendClients(await file.loaded());
     return left;
   }
 

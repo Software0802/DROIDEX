@@ -118,6 +118,7 @@ const invokeContract = [
     'canvas-image-save',
     { format: 'svg', svg: '<svg/>', suggestedName: 'mark' },
   ],
+  ['getRemoteState', ['background'], 'remote-state', 'background'],
   ['getPrivacyMode', [], 'privacy-mode-get', undefined],
   ['setPrivacyMode', [false], 'privacy-mode-set', { enabled: false }],
   ['setAutomaticDiagnostics', [false], 'diagnostics-preference-set', { enabled: false }],

@@ -2,7 +2,7 @@
 // formula bar, A1-style grid with live formulas, direct keyboard editing,
 // floating dock, CSV import/export, and auto-save.
 
-import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -33,6 +33,11 @@ import { ArtifactWayOut } from './ArtifactWayOut';
 import { formatRelativeTime, triggerDownload } from './libraryFormat';
 import { BLANK_TITLES } from './removeUnusedArtifact';
 import { reportFailure, useLibraryDoc } from './useLibraryDoc';
+
+interface CsvImport {
+  name: string;
+  content: string;
+}
 
 interface SheetStudioViewProps {
   artifact: ArtifactRecord;
@@ -89,7 +94,7 @@ export function SheetStudioView({
   };
 
   const [moreOpen, setMoreOpen] = useState(false);
-  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [replacement, setReplacement] = useState<CsvImport | null>(null);
   const cancelReplaceRef = useRef<HTMLButtonElement>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEscapeLayer(confirmDelete, () => {
@@ -128,25 +133,34 @@ export function SheetStudioView({
     editGrid(grid.map((row) => [...row, '']));
   };
 
-  // A sheet keeps no earlier version, so its cells are only replaced once the user agrees.
   const chooseCsv = () => {
-    if (grid.some((row) => row.some(Boolean))) setConfirmReplace(true);
-    else fileInputRef.current?.click();
+    const input = fileInputRef.current;
+    if (!input) return;
+    input.value = '';
+    input.click();
   };
 
-  const importCsvFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    const imported = await file.text();
+  const importCsvFile = (file: CsvImport) => {
     const importDelimiter = /\.tsv$/i.test(file.name)
       ? '\t'
       : /\.csv$/i.test(file.name)
         ? ','
         : undefined;
-    editGrid(parseCsvToGrid(imported, undefined, undefined, importDelimiter));
-    if (title === BLANK_TITLES.doc || title === BLANK_TITLES.table)
+    editGrid(parseCsvToGrid(file.content, undefined, undefined, importDelimiter));
+    const currentTitle = session.getState().title;
+    if (currentTitle === BLANK_TITLES.doc || currentTitle === BLANK_TITLES.table)
       session.edit({ title: file.name.replace(/\.(csv|tsv)$/i, '') });
+  };
+
+  const readCsv = async (file: File) => {
+    const content = await file.text();
+    // Switching sheets or choosing another file invalidates this read.
+    if (fileInputRef.current?.files?.[0] !== file) return;
+    const latest = session.getState().text;
+    const cells = latest === text ? grid : parseCsvToGrid(latest, undefined, undefined, delimiter);
+    const csv = { name: file.name, content };
+    if (cells.some((row) => row.some(Boolean))) setReplacement(csv);
+    else importCsvFile(csv);
   };
 
   return (
@@ -268,7 +282,8 @@ export function SheetStudioView({
         accept=".csv,.tsv,text/csv,text/tab-separated-values"
         className="hidden"
         onChange={(event) => {
-          void importCsvFile(event);
+          const file = event.currentTarget.files?.[0];
+          if (file) reportFailure(readCsv(file));
         }}
       />
 
@@ -278,26 +293,29 @@ export function SheetStudioView({
         onShowTheirs={setShowsTheirs}
       />
 
-      {confirmReplace && (
+      {replacement && (
         <Dialog
           role="alertdialog"
           onClose={() => {
-            setConfirmReplace(false);
+            setReplacement(null);
           }}
           initialFocusRef={cancelReplaceRef}
           aria-describedby="replace-sheet-description"
         >
           <DialogTitle>Replace this sheet?</DialogTitle>
-          <p id="replace-sheet-description" className="mt-3 text-pretty text-body text-secondary">
-            The CSV file you choose replaces every cell in “{namedAs(title)}”. This cannot be
-            undone.
+          <p
+            id="replace-sheet-description"
+            className="mt-3 break-words text-pretty text-body text-secondary"
+          >
+            “{replacement.name}” will replace every cell in “{namedAs(title)}”. You can’t undo this
+            here.
           </p>
           <DialogActions>
             <Button
               ref={cancelReplaceRef}
               variant="ghost"
               onClick={() => {
-                setConfirmReplace(false);
+                setReplacement(null);
               }}
             >
               Cancel
@@ -305,11 +323,11 @@ export function SheetStudioView({
             <Button
               variant="danger"
               onClick={() => {
-                setConfirmReplace(false);
-                fileInputRef.current?.click();
+                setReplacement(null);
+                importCsvFile(replacement);
               }}
             >
-              Choose CSV…
+              Replace cells
             </Button>
           </DialogActions>
         </Dialog>

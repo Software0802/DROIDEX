@@ -132,7 +132,7 @@ test('what Bot remembers leads every later Home, and the user has the last word 
   const { handlers } = h.runtime.serve(h.segment, 'home');
   const { id } = (await handlers.memory_save?.({ text: 'Likes short answers.' })) as { id: string };
   await handlers.memory_save?.({ id, text: 'Likes short, blunt answers.' });
-  const guide = () => homeGuidance(h.service.readRecord());
+  const guide = () => homeGuidance(h.service.readRecord(), '');
   assert.match(guide(), /Likes short, blunt answers\./);
   assert.doesNotMatch(guide(), /Likes short answers\./);
   await h.runtime.send('Hi');

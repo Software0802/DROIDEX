@@ -570,6 +570,21 @@ export const botHomeMessageSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+const skillChoice = { name: z.string(), description: z.string() };
+
+/** The skills Bot loads in every conversation, and those it can be given. */
+export const botSkillsSchema = z.object({
+  pinned: z.array(
+    z.object({
+      ...skillChoice,
+      folder: z.string(),
+      /** Why it is not loaded. */
+      problem: z.enum(['missing', 'unreadable', 'too-long']).optional(),
+    }),
+  ),
+  available: z.array(z.object(skillChoice)),
+});
+
 export const botSnapshotSchema = z.object({
   botId: botIdSchema,
   seq: nonNegInt,
@@ -694,6 +709,11 @@ export const botCommandSchema = z.discriminatedUnion('type', [
     .object({ type: z.literal('bot.activity.read'), ...request, commitmentId: commitmentIdSchema })
     .strict(),
   z.object({ type: z.literal('bot.files.list'), ...request }).strict(),
+  z.object({ type: z.literal('bot.skills.list'), ...request }).strict(),
+  /** Has Bot always load a skill, or no more. */
+  z
+    .object({ type: z.literal('bot.skills.switch'), ...request, name: text(200), on: z.boolean() })
+    .strict(),
   z.object({ type: z.literal('bot.files.open'), ...request, ref: botFileRefSchema }).strict(),
   /** A string sets a field, null resets it to the default, and an absent field stays. */
   z
@@ -918,6 +938,11 @@ export const botReplyTable = {
     ...reply,
     seq: nonNegInt,
     detail: botActivityDetailSchema,
+  }),
+  'bot.skills.rows': z.object({
+    type: z.literal('bot.skills.rows'),
+    ...reply,
+    skills: botSkillsSchema,
   }),
   'bot.files.rows': z.object({
     type: z.literal('bot.files.rows'),

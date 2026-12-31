@@ -8,13 +8,15 @@ if (!tmp?.startsWith('/private/tmp/droidex-preview-test-')) process.exit(3);
 app.setActivationPolicy('prohibited');
 for (const flag of ['use-mock-keychain', 'no-sandbox']) assert(app.commandLine.hasSwitch(flag));
 app.commandLine.appendSwitch('disable-background-networking');
-// Read before preview.cjs clears DROIDEX_* variables.
-const walkDir = process.env.DROIDEX_WALK_DIR;
-const product = 'DROIDEX Dev';
+// A file rather than a variable, so the app still finds it when it restarts itself.
+const walkDir = fs.existsSync(path.join(tmp, 'walk')) ? tmp : undefined;
+// Stands in for the installed app: its name, its folders and its shared history.
+const official = fs.existsSync(path.join(tmp, 'official'));
+const product = official ? 'DROIDEX' : 'DROIDEX Dev';
 const support = path.join(tmp, 'Library', 'Application Support');
 const expected = path.join(support, product);
 const checkName = (stage) => {
-  assert.equal(app.getName(), product);
+  if (stage !== 'entry') assert.equal(app.getName(), product);
   console.log(stage, app.getName());
 };
 checkName('entry');
@@ -29,7 +31,7 @@ utilityProcess.fork = (entry, args, options) => {
   const { env } = options;
   assert.equal(env.HOME, tmp);
   assert.equal(env.DROIDEX_USER_DATA_DIR, expected);
-  assert.equal(env.DROIDEX_HISTORY_DIR, path.join(expected, 'history'));
+  assert.equal(env.DROIDEX_HISTORY_DIR, official ? undefined : path.join(expected, 'history'));
   console.log('history', env.DROIDEX_HISTORY_DIR);
   return fork(entry, args, options);
 };
@@ -82,14 +84,20 @@ app.on('browser-window-created', (_, win) => {
     app.quit();
   });
 });
-require('./preview.cjs');
+if (official) {
+  app.setName(product);
+  app.setPath('appData', support);
+  require('./electron/main.cjs');
+} else require('./preview.cjs');
 openPort?.();
 checkName('main');
 for (const [name, dir] of Object.entries({
   userData: expected,
-  sessionData: expected,
-  logs: path.join(expected, 'Logs'),
-  crashDumps: path.join(expected, 'Crashpad'),
+  ...(!official && {
+    sessionData: expected,
+    logs: path.join(expected, 'Logs'),
+    crashDumps: path.join(expected, 'Crashpad'),
+  }),
   appData: support,
 })) {
   console.log(name, app.getPath(name));

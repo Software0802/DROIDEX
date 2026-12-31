@@ -1,0 +1,20 @@
+(node:77374) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[实测] 第一个 Bot 新资料能读出: {"name":"Bot","appearance":"plush:bunny","role":"ROLE-Bot","memory":["MEMORY-Bot"],"createdAt":1}
+[实测] 第一个 Bot homeFolder 已指向新目录: true
+[实测] 第一个 Bot 工作文件夹里的文件: true
+[实测] 第一个 Bot Claude 原生对话跟着搬: 1
+[实测] 第二个 Bot 新资料能读出: {"name":"Two","appearance":"plush:bunny","role":"ROLE-Two","memory":["MEMORY-Two"],"createdAt":2,"pinnedAt":7}
+[实测] 第二个 Bot homeFolder 已指向新目录: true
+[实测] 第二个 Bot 工作文件夹里的文件: true
+[实测] 第二个 Bot Claude 原生对话跟着搬: 1
+[实测] 旧资料未改: true
+✔ 搬家带上第二个 Bot 的资料 (46.486958ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 313.335667

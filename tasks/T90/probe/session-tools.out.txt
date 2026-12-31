@@ -1,0 +1,19 @@
+(node:76622) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[实测] session_list: 成功 [false]
+[实测] 对照 · history 用户的聊天: 拒绝: Session history not found for provider-3
+[实测] history 另一个 Bot: 拒绝: No sidebar chat has that id. Use session_list.
+[实测] read 另一个 Bot: 拒绝: No sidebar chat has that id. Use session_list.
+[实测] send 另一个 Bot: 拒绝: No sidebar chat has that id. Use session_list.
+[实测] stop 另一个 Bot: 拒绝: No sidebar chat has that id. Use session_list.
+[实测] restore 另一个 Bot: 拒绝: No sidebar chat has that id. Use session_list.
+[实测] search "hello": 成功 []
+✔ Bot Home 的会话工具对另一个 Bot 的聊天 (286.633333ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1156.572167

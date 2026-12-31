@@ -1,0 +1,56 @@
+(node:75880) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[实测] 第一个 Bot 的任务标题: Ship PR
+[实测] 新建后 · 第一个 Bot 看得到自己的: ["MEMORY-A","CHAT-A","Ship PR","11111111-1111-4111-8111-111111111111"]
+[实测] 新建后 · 第二个 Bot 看得到自己的: ["MEMORY-B","CHAT-B","TASK-B","ROLE-B-MARK"]
+[实测] 新建后 · 第一个读到第二个的: []
+[实测] 新建后 · 第二个读到第一个的: []
+[实测] 暂停第二个 · 第一个 Bot 看得到自己的: ["MEMORY-A","CHAT-A","Ship PR","11111111-1111-4111-8111-111111111111"]
+[实测] 暂停第二个 · 第二个 Bot 看得到自己的: ["MEMORY-B","CHAT-B","TASK-B","ROLE-B-MARK"]
+[实测] 暂停第二个 · 第一个读到第二个的: []
+[实测] 暂停第二个 · 第二个读到第一个的: []
+[实测] 暂停第一个 · 第一个 Bot 看得到自己的: ["MEMORY-A","CHAT-A","Ship PR","11111111-1111-4111-8111-111111111111"]
+[实测] 暂停第一个 · 第二个 Bot 看得到自己的: ["MEMORY-B","CHAT-B","TASK-B","ROLE-B-MARK"]
+[实测] 暂停第一个 · 第一个读到第二个的: []
+[实测] 暂停第一个 · 第二个读到第一个的: []
+[实测] 重启重载后 · 第一个 Bot 看得到自己的: ["MEMORY-A","CHAT-A","Ship PR","11111111-1111-4111-8111-111111111111"]
+[实测] 重启重载后 · 第二个 Bot 看得到自己的: ["MEMORY-B","CHAT-B","TASK-B","ROLE-B-MARK"]
+[实测] 重启重载后 · 第一个读到第二个的: []
+[实测] 重启重载后 · 第二个读到第一个的: []
+[实测] 删除前存档目录: 2
+[实测] 删除后存档目录: ["bot.json"]
+[实测] 删除后用被删 Bot 的编号读: []
+[实测] 同名新建的 Bot 读到旧内容: []
+✔ A: 两个 Bot 都有内容时双向读取，暂停、恢复、删除、重载后再读 (318.119209ms)
+[实测] 第一个 Bot artifact_save: {"saved":true,"id":"42778d4b-05b7-4438-a4d5-3e4653272c2f","version":1,"title":"A private plan","kind":"doc"}
+[实测] 回合结束自动收录的文件数: 1
+[实测] 第二个 Bot artifact_search: {"count":2,"artifacts":[{"id":"5595b603-9414-4f81-804c-9148d17078af","kind":"doc","title":"Notes of a","version":1,"sizeBytes":22,"tags":["workspace"],"updatedAt":1798747659262,"snippet":"SECRET-FROM-BOT-A-FILE"},{"id":"42778d4b-05b7-4438-a4d5-3e4653272c2f","kind":"doc","title":"A private plan","version":1,"sizeBytes":26,"tags":[],"updatedAt":1798747659257,"snippet":"SECRET-FROM-BOT-A-ARTIFACT"}]}
+[实测] 第二个 Bot artifact_read: {"id":"5595b603-9414-4f81-804c-9148d17078af","title":"Notes of a","kind":"doc","version":1,"totalLines":1,"content":"SECRET-FROM-BOT-A-FILE","truncated":false}
+[实测] 第二个 Bot artifact_read: {"id":"42778d4b-05b7-4438-a4d5-3e4653272c2f","title":"A private plan","kind":"doc","version":1,"totalLines":1,"content":"SECRET-FROM-BOT-A-ARTIFACT","truncated":false}
+[实测] 第一个 Bot 写共享记忆: 拒绝: Your memory is your own. Save this with your Bot memory tool; shared memory is read-only for you.
+[实测] 第二个 Bot memory_search: {"count":0,"entries":[]}
+[实测] 第二个 Bot 的 droidex-bot artifact_read: 拒绝: Bot's work saved no version 1 of 5595b603-9414-4f81-804c-9148d17078af. Outputs are listed with their commitment.
+✔ B: 共享文件库——第二个 Bot 的 Library 工具读第一个 Bot 存的和写出的文件 (44.11625ms)
+[实测] 新 Bot automation_list: [{"title":"Old bot nightly job","botId":null}]
+[实测] 新 Bot 改它的内容: 成功
+[实测] 改完后用户看到的内容: REWRITTEN
+[实测] 新 Bot 暂停它: 成功
+[实测] 新 Bot 删除它: 成功
+[实测] 删除后剩几个: 0
+[实测] botStepRunsUnreviewed Read 另一个 Bot 的存档: true
+[实测] botStepRunsUnreviewed Glob 另一个 Bot 的存档: true
+[实测] botStepRunsUnreviewed Grep 另一个 Bot 的存档: true
+[实测] home 会话（autonomy off）读它是否要审: false
+[实测] writer 会话（autonomy off）读它是否要审: false
+[实测] reader 会话（autonomy off）读它是否要审: false
+[实测] 存档是明文: {"plain":"JSON"}
+✔ C: 旧单 Bot 建的定时任务没有 botId，看后来的 Bot 能做什么 (42.04775ms)
+✔ D: Bot 用原生 Read/Grep 读另一个 Bot 的存档，审批层怎么判 (0.709ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1153.797125

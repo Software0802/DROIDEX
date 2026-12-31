@@ -50,6 +50,14 @@ test('a tidy-up changes only the team’s own lines, all or nothing, and can be 
   await change({ kind: 'tidy-undo' });
   assert.deepEqual([...(await memory())].sort(), [...before].sort());
   assert.deepEqual((await context()).tidy.removed, []);
+
+  // The lead's own remember can write over the user's line, never silently.
+  const replaces = 'Ship on Fridays';
+  await call('remember', { section: 'decisions', text: 'Ship on Mondays', replaces });
+  assert.deepEqual(
+    (await context()).tidy.removed.map(({ text }) => text),
+    [replaces],
+  );
 });
 
 test('a line moved to a note is read when needed, and comes back on request', async (t) => {

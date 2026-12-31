@@ -51,7 +51,7 @@ test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, 
   const SHA_BASE = await runGit(checkout, ['rev-parse', 'HEAD']);
   const SHA_A = await commitFile(checkout, 'fix.txt');
 
-  const plan = await service.updatePlan(created.id, undefined, () => undefined, [
+  await service.updatePlan(created.id, undefined, () => undefined, [
     {
       id: 'T1',
       title: 'Fix offline export',

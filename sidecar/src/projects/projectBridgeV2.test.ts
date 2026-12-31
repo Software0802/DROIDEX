@@ -553,7 +553,6 @@ test('Group 6a product entrypoints: bridge commands & Lead MCP tools drive 0/2 -
   const targetParent = await runGit(integrationCwd, ['rev-parse', 'HEAD']);
   await runGit(integrationCwd, ['merge', '--no-ff', worker.branch, '-m', 'Merge T1 fix']);
   const mergeCommit = await runGit(integrationCwd, ['rev-parse', 'HEAD']);
-  const resultTree = await runGit(integrationCwd, ['rev-parse', 'HEAD^{tree}']);
 
   // Stop W1 so resolve_task is only gated by conditions.
   await call('interrupt_agent', { task: 'T1', worker: worker.id, mode: 'end', reason: 'Work complete' });

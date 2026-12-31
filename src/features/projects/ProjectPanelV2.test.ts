@@ -597,7 +597,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
   const detail = sampleDetail();
   assertMatchesAll(
     renderToStaticMarkup(createElement(RoutingRationaleSection, { project, detail: { value: undefined, error: null, loading: true, retry: NOOP }, open: true, onToggle: NOOP })),
-    [/Read-only in Batch 1\. Models do not switch automatically\./, /Loading routing rationale/],
+    [/Read-only\. Models do not switch automatically\./, /Loading routing rationale/],
   );
   assertMatchesAll(
     renderToStaticMarkup(createElement(RoutingRationaleSection, { project, detail: { value: undefined, error: 'Read timed out', loading: false, retry: NOOP }, open: true, onToggle: NOOP })),
@@ -607,7 +607,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
     createElement(RoutingRationaleSection, { project, detail: { value: detail, error: null, loading: false, retry: NOOP }, open: true, onToggle: NOOP }),
   );
   assertMatchesAll(loadedHtml, [
-    /Read-only in Batch 1\. Models do not switch automatically\./, /Limit reading: Unknown time/,
+    /Read-only\. Models do not switch automatically\./, /Limit reading: Unknown time/,
     /Run locally only and do not push remote branches/, /Pending confirmation \(1\)/, /settings-cleanup-summary/,
     /Read-only preview \(no files deleted\)/, /Eligible 1 · Retain 1 · Unverifiable 1/, /external-borrowing-unverified/, /Unverifiable — retain/,
   ]);

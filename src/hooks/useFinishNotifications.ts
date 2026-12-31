@@ -25,8 +25,9 @@ import { isChatInView } from '../features/tabs/tabStrip';
 import { isListedChat, isProjectLead, isProjectWorker } from '../lib/listedChats';
 import { waitingRequests, type WaitingRequest } from '../lib/waitingRequests';
 import { OUTSIDE_SECRETS_NOTIFICATION } from '../lib/secrets';
-import { readProjects, subscribeProjects } from '../features/projects/client';
+import { knownProjects, readProjects, subscribeProjects } from '../features/projects/client';
 import { projectChatIds } from '../features/projects/projectActivity';
+import { projectNewsReader, projectNotifyOf } from '../features/projects/projectNotify';
 import {
   closeBotChat,
   isBotChat,
@@ -211,6 +212,9 @@ export function useFinishNotifications(enabled: boolean): void {
 
       for (const session of finished) {
         const { appSessionId } = session;
+        // A Project can keep quiet about replies; a failed turn still needs the user.
+        const only = projectNotifyOf(appSessionId);
+        if (only === 'off' || (only && session.phase !== 'failed')) continue;
         const decision = decideFinishNotification({
           settings,
           session,
@@ -233,6 +237,21 @@ export function useFinishNotifications(enabled: boolean): void {
     let seen = store.getState();
     review(seen);
     let waiting = waitingRequests(seen);
+
+    const readNews = projectNewsReader();
+    readNews(knownProjects());
+    const stopNews = subscribeProjects(() => {
+      for (const { leadId, title, body } of readNews(knownProjects())) {
+        const state = store.getState();
+        if (!Object.hasOwn(state.sessions, leadId)) continue;
+        const settings = loadFinishNotificationSettings();
+        const place = noticePlace(settings, isChatSeen(state, leadId), isAppInForeground());
+        if (place) {
+          const silent = !settings.playSound;
+          announce(state.sessions[leadId], { kind: place, title, body, silent });
+        }
+      }
+    });
 
     const stopBot = onBotChatOpen(() => {
       dismissChatCards(({ appSessionId }) => isChatSeen(store.getState(), appSessionId));
@@ -268,6 +287,7 @@ export function useFinishNotifications(enabled: boolean): void {
         if (!Object.hasOwn(state.sessions, appSessionId)) continue;
         const session = state.sessions[appSessionId];
         if (!isListedChat(session) && !isProjectChat(session)) continue;
+        if (projectNotifyOf(appSessionId) === 'off') continue;
         // A worker's question goes to its lead, who answers it.
         const asked = state.pendingQuestions[appSessionId]?.some((q) => q.requestId === requestId);
         if (asked && isProjectWorker(session)) continue;
@@ -279,6 +299,7 @@ export function useFinishNotifications(enabled: boolean): void {
       }
     });
     return () => {
+      stopNews();
       stopBot();
       stopStore();
     };

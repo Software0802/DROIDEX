@@ -24,9 +24,18 @@ type Request = Omit<Parameters<typeof routeWork>[0], 'shape'> & {
   shape: WorkShape;
 };
 
-/** Work that keeps to what the user asked for, so no other model is offered for it. */
+/**
+ * Work that keeps to what the user asked of it, so no other model is offered for
+ * it. A Project's setting is a preference the user can set aside for one start.
+ */
 const keepsRoute = ({ named, shape }: Pick<StoppedStart, 'named' | 'shape'>) =>
-  named !== undefined || shape.asked === true || shape.redo !== undefined;
+  (named !== undefined && !named.project) || shape.asked === true || shape.redo !== undefined;
+
+/** A model picked for stopped work stands in for that work only, not for another Project setting. */
+const standsFor = (stop: StoppedStart, named: Named | undefined) =>
+  stop.named?.project === named?.project &&
+  stop.named?.harness === named?.harness &&
+  stop.named?.model === named?.model;
 
 const groupOf = (stop: Pick<StoppedStart, 'level' | 'named' | 'shape'>) =>
   JSON.stringify([
@@ -36,6 +45,7 @@ const groupOf = (stop: Pick<StoppedStart, 'level' | 'named' | 'shape'>) =>
     stop.named?.profile,
     stop.shape.asked === true,
     stop.shape.redo?.of,
+    stop.named?.project === true,
   ]);
 
 const stopsOf = (record: Readonly<ProjectRecord>) => record.dispatch?.stops ?? [];
@@ -44,15 +54,29 @@ const stopsOf = (record: Readonly<ProjectRecord>) => record.dispatch?.stops ?? [
 export const waitingStops = (record: Readonly<ProjectRecord>) =>
   stopsOf(record).filter((stop) => !stop.back);
 
+/** A Project's model changes who does the work, not the level it needs. */
+function routeKeepingLevel(request: Omit<Request, 'taskId'>): RouteResult {
+  const result = routeWork(request);
+  if (!request.named?.project) return result;
+  const settled = levelFor(request.shape);
+  if (!result.chosen) return { ...result, level: settled.level };
+  const modelWhy = "This Project's settings name it for this role.";
+  return { ...result, level: settled.level, route: { ...result.route, ...settled, modelWhy } };
+}
+
 /** Routes work, using the model the user already chose for starts this allowance stops. */
 export function placeWork(
   record: Readonly<ProjectRecord>,
   { taskId, ...request }: Request,
 ): RouteResult {
-  const result = routeWork(request);
+  const result = routeKeepingLevel(request);
   if (result.chosen || result.cause !== 'spent' || keepsRoute(request)) return result;
   const held = stopsOf(record).find(
-    (stop) => stop.level === result.level && !keepsRoute(stop) && typeof stop.answer === 'object',
+    (stop) =>
+      stop.level === result.level &&
+      !keepsRoute(stop) &&
+      standsFor(stop, request.named) &&
+      typeof stop.answer === 'object',
   );
   if (!held || typeof held.answer !== 'object') return result;
   // Without a reset to hold it until, the choice covers only the tasks it was made for.
@@ -200,7 +224,10 @@ function cardText(record: ProjectRecord, stop: StoppedStart) {
     stop.resetsAt === undefined
       ? 'Running them on another model covers only these tasks.'
       : 'Your choice also covers later work it stops until then.';
-  return `${by[0].toUpperCase()}${by.slice(1)} is spent${reset} Stopped: ${stop.tasks.map((id) => titleOf(record, id)).join(', ')}. ${covers}`;
+  const set = stop.named?.project
+    ? ` This Project's settings put ${stop.named.model ?? 'them'} on this work.`
+    : '';
+  return `${by[0].toUpperCase()}${by.slice(1)} is spent${reset}${set} Stopped: ${stop.tasks.map((id) => titleOf(record, id)).join(', ')}. ${covers}`;
 }
 
 /** Saves the stops that still matter and keeps one card per question they ask. */
@@ -241,6 +268,22 @@ function withStops(record: ProjectRecord, stops: readonly StoppedStart[]): Proje
     ...record,
     dispatch: { routes: {}, ...record.dispatch, stops: kept },
     waiting: [...waiting, ...cards.values()],
+  };
+}
+
+/** The stops and cards of a Project setting that changed, and the tasks to start again. */
+export function dropProjectStops(record: ProjectRecord) {
+  const set = stopsOf(record).filter((stop) => stop.named?.project);
+  if (!set.length) return { record };
+  const tasks = set.flatMap((stop) => stop.tasks.map((id) => `${titleOf(record, id)} (${id})`));
+  return {
+    record: withStops(
+      record,
+      stopsOf(record).filter((stop) => !set.includes(stop)),
+    ),
+    ...(tasks.length > 0 && {
+      tell: `The user changed this Project's models. Start ${tasks.join(', ')} again with start_agent, with the same fields as before.`,
+    }),
   };
 }
 

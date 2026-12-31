@@ -1,5 +1,5 @@
 import { lazy, useState } from 'react';
-import { Lock, Settings, X } from '@droidex/icons';
+import { Bell, Lock, Settings, X } from '@droidex/icons';
 import type { ProjectDetailView, ProjectView } from '@droidex/protocol';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
@@ -23,6 +23,9 @@ import {
 import { projectMark } from './ProjectMarkBadge';
 import { ProjectMarkPicker } from './ProjectMarkPicker';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
+import { ProjectInstructions } from './ProjectInstructions';
+import { ProjectModels } from './ProjectModels';
+import { ProjectNotificationsPage } from './ProjectNotificationsPage';
 
 const LIMIT_STATE_LABELS: Record<ProjectDetailView['routingRationale']['limitState'], string> = {
   known: 'Known',
@@ -47,7 +50,10 @@ const ProjectAccessPage = lazy(async () => ({
 const PAGES = {
   general: { label: 'General', icon: Settings, Page: GeneralPage },
   access: { label: 'Access', icon: Lock, Page: ProjectAccessPage },
+  notifications: { label: 'Notifications', icon: Bell, Page: ProjectNotificationsPage },
 } as const;
+
+const PAGE_ORDER = ['general', 'access', 'notifications'] as const;
 
 /* The Project's own settings. The lead's harness and model remain the
    composer's to pick, and archiving and deleting live in the Project's menu. */
@@ -74,7 +80,7 @@ export function ProjectSettingsDialog({
       </div>
       <div className="mt-4 flex min-h-0 flex-1 gap-6 phone:flex-col phone:gap-3">
         <nav aria-label="Settings" className="-mx-3 flex w-44 shrink-0 flex-col phone:w-auto">
-          {(['general', 'access'] as const).map((page) => {
+          {PAGE_ORDER.map((page) => {
             const { label: name, icon: Icon } = PAGES[page];
             return (
               <Row
@@ -157,6 +163,8 @@ function GeneralPage({ project }: { project: ProjectView }) {
           void change(() => setProjectLook(project.id, { mark }));
         }}
       />
+      <ProjectInstructions project={project} />
+      <ProjectModels project={project} />
       {error && (
         <p role="alert" className="text-body text-danger">
           {error}

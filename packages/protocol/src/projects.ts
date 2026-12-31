@@ -8,6 +8,9 @@ import type {
   projectPlanSchema,
   projectLeadSchema,
   projectAccessSchema,
+  projectRoleModelSchema,
+  projectNotifySchema,
+  projectPreferenceChangeSchema,
   startedLeadSchema,
   projectOverviewSchema,
   projectViewSchema,
@@ -174,6 +177,11 @@ export type ProjectAccessChange =
       enabled: boolean;
     };
 
+export type ProjectRoleModel = z.infer<typeof projectRoleModelSchema>;
+export type ProjectNotify = z.infer<typeof projectNotifySchema>;
+export type ProjectPreferenceChange = z.infer<typeof projectPreferenceChangeSchema>;
+export type ProjectRole = Extract<ProjectPreferenceChange, { kind: 'model' }>['role'];
+
 export type ProjectContext = z.infer<typeof projectContextSchema>;
 export type ProjectContextItem = ProjectContext['every'][number];
 export type ProjectContextNote = ProjectContext['notes'][number];
@@ -299,6 +307,14 @@ export type ProjectCommand =
       requestId: string;
       projectId: string;
       change: ProjectAccessChange;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.preferences.set';
+      requestId: string;
+      projectId: string;
+      change: ProjectPreferenceChange;
       expectedRevision?: number;
       clientProtocolVersion?: number;
     }

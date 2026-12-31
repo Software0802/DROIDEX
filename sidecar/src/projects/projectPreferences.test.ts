@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import type { ProviderKind } from '@droidex/protocol';
+
+import { plan, project, start } from '../testing/leadToolFixture.js';
+import type { Offering } from './dispatchRouting.js';
+import { answerStop, endStops } from './dispatchStops.js';
+
+const model = (id: string) => ({
+  id,
+  displayName: id,
+  isCustom: false,
+  supportedReasoningEfforts: ['low' as const, 'high' as const],
+});
+
+async function routed(t: Parameters<typeof project>[0]) {
+  const fixture = await project(t);
+  const spent = new Set<ProviderKind>();
+  await fixture.service.dispatch.save({
+    review: false,
+    levels: { premium: [], high: ['codex/strong'], medium: [], low: ['claude/small'] },
+  });
+  const offering = (harness: ProviderKind, id: string): Offering => ({
+    harness,
+    model: model(id),
+    isDefault: false,
+    allowance: spent.has(harness)
+      ? { band: 'near-floor', spent: true, left: 0, priority: -100 }
+      : { band: 'room', spent: false, left: 60, priority: 0 },
+  });
+  fixture.port.offerings = () =>
+    Promise.resolve([offering('codex', 'strong'), offering('claude', 'small')]);
+  fixture.port.harness = (harness) =>
+    Promise.resolve({
+      available: true,
+      overLimit: spent.has(harness),
+      models: [model(harness === 'codex' ? 'strong' : 'small')],
+      defaultModel: harness === 'codex' ? 'strong' : 'small',
+    });
+  await fixture.call('update_plan', plan);
+  return { ...fixture, spent };
+}
+
+const small = { provider: 'claude' as const, modelId: 'small', effort: 'low' as const };
+
+test('a Project’s model places new workers, and nothing changes without one', async (t) => {
+  const { service, id, call } = await routed(t);
+  assert.match(await call('start_agent', start), /"model":"strong","effort":"high"/);
+
+  await service.setPreferences(id, { kind: 'model', role: 'workers', model: small });
+  assert.match(
+    await call('start_agent', { ...start, task: 'T2' }),
+    /"model":"small","effort":"low"/,
+  );
+  const route = service.leadRecord(id).dispatch?.routes.W2;
+  assert.equal(route?.level, 'high');
+  assert.match(route?.modelWhy ?? '', /This Project's settings/);
+
+  // What the start itself names still comes first.
+  assert.match(
+    await call('start_agent', { ...start, task: 'T3', harness: 'codex' }),
+    /"model":"strong"/,
+  );
+});
+
+test('a spent Project model asks before anything else runs, and only for that work', async (t) => {
+  const { service, id, call, spent } = await routed(t);
+  await service.setPreferences(id, { kind: 'model', role: 'workers', model: small });
+  spent.add('claude');
+  assert.match(await call('start_agent', start), /waiting for allowance.*was asked/);
+  const [card] = service.leadRecord(id).waiting;
+  assert.match(card.text, /This Project's settings put small on this work/);
+  assert.deepEqual(card.options, ['Run on strong', 'Wait for Claude Code']);
+  assert.deepEqual(service.leadRecord(id).tasks[0].workers, []);
+
+  await service.changeStops(id, (saved) => answerStop(saved, card.id, 'Run on strong'));
+  // The stand-in does not take the effort that was set with the other model.
+  assert.match(await call('start_agent', start), /"model":"strong","effort":"high"/);
+
+  await service.changeStops(id, (saved) => endStops(saved, () => true));
+  spent.delete('claude');
+  assert.match(await call('start_agent', { ...start, task: 'T2' }), /"model":"small"/);
+});
+
+test('a Project model that cannot run is refused and said, and changing it frees its stops', async (t) => {
+  const { service, id, call, spent } = await routed(t);
+  const gone = { provider: 'claude' as const, modelId: 'retired' };
+  await service.setPreferences(id, { kind: 'model', role: 'workers', model: gone });
+  await call('start_agent', start, /This Project's settings put workers on Claude.*retired/);
+  assert.deepEqual(service.leadRecord(id).tasks[0].workers, []);
+
+  await service.setPreferences(id, { kind: 'model', role: 'workers', model: small });
+  spent.add('claude');
+  await call('start_agent', start);
+  assert.equal(service.leadRecord(id).waiting.length, 1);
+  await service.setPreferences(id, { kind: 'model', role: 'workers', model: null });
+  assert.deepEqual(service.leadRecord(id).waiting, []);
+  assert.match(service.leadRecord(id).inbox.at(-1)?.text ?? '', /changed.*Build T1 \(T1\)/);
+  assert.equal(service.read(id).models, undefined);
+});
+
+test('a Project’s models and notifications survive a write by an earlier version', async (t) => {
+  const { root, id, service, open } = await project(t);
+  await service.setPreferences(id, { kind: 'model', role: 'reviewers', model: small });
+  await service.setPreferences(id, { kind: 'notify', notify: 'needs' });
+  const path = join(root, 'records.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  delete saved[0].models;
+  delete saved[0].notify;
+  saved[0].name = 'Renamed by an earlier version';
+  await writeFile(path, JSON.stringify(saved));
+
+  const view = (await open()).read(id);
+  assert.equal(view.name, 'Renamed by an earlier version');
+  assert.deepEqual(view.models, { reviewers: small });
+  assert.equal(view.notify, 'needs');
+});

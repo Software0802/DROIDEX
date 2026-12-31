@@ -15,6 +15,7 @@ export function Radios<T extends string | null>({
   onPick,
   className,
   round = false,
+  named = false,
   children,
 }: {
   label: string;
@@ -24,6 +25,8 @@ export function Radios<T extends string | null>({
   className: string;
   /** Each option is a circle. */
   round?: boolean;
+  /** Each option shows its own name, so none is added over it. */
+  named?: boolean;
   children: (option: T, picked: boolean) => ReactNode;
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -55,8 +58,8 @@ export function Radios<T extends string | null>({
           type="button"
           role="radio"
           aria-checked={index === picked}
-          aria-label={optionName(option)}
-          title={optionName(option)}
+          aria-label={named ? undefined : optionName(option)}
+          title={named ? undefined : optionName(option)}
           tabIndex={index === picked ? 0 : -1}
           onClick={() => {
             onPick(option);

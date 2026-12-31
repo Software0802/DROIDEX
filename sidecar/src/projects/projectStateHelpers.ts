@@ -836,6 +836,8 @@ export function projectView(
     ...(record.integrationBranch && { integrationBranch: record.integrationBranch }),
     ...(record.paused && { paused: true }),
     ...(record.autoCleanup === false && { autoCleanup: false }),
+    ...(record.models && { models: record.models }),
+    ...(record.notify && { notify: record.notify }),
     ...(record.access && { access: record.access }),
     ...(record.pinned && { pinned: true }),
     ...(record.mark && { mark: record.mark }),

@@ -8,6 +8,7 @@ import {
 import {
   dispatchSettingsSchema,
   projectMarkSchema,
+  projectPreferenceChangeSchema,
   projectConditionEvidenceInputSchema,
   projectMergeProofInputSchema,
   projectTaskCommitContributorSchema,
@@ -139,6 +140,13 @@ const commandSchema = z.discriminatedUnion('type', [
     .strict(),
   z
     .object({ type: z.literal('project.access.set'), ...projectWrite, change: accessChange })
+    .strict(),
+  z
+    .object({
+      type: z.literal('project.preferences.set'),
+      ...projectWrite,
+      change: projectPreferenceChangeSchema,
+    })
     .strict(),
   z.object({ type: z.literal('project.lead.set'), ...projectWrite, lead }).strict(),
   z.object({ type: z.literal('project.archive'), ...projectWrite, archived: z.boolean() }).strict(),
@@ -546,6 +554,12 @@ async function runCommand(
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         const project = await projects.setAccess(command.projectId, command.change);
+        return { type: 'project.result', requestId, ok: true, project };
+      }
+      case 'project.preferences.set': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        const project = await projects.setPreferences(command.projectId, command.change);
         return { type: 'project.result', requestId, ok: true, project };
       }
       case 'project.lead.set': {

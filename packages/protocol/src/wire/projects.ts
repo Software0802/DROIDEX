@@ -8,7 +8,13 @@ import {
   WORK_KINDS,
   WORK_LEVELS,
 } from '../projects.js';
-import { computerAccessSchema, finiteNum, nonEmptyStr, nonNegInt } from './primitives.js';
+import {
+  computerAccessSchema,
+  finiteNum,
+  nonEmptyStr,
+  nonNegInt,
+  reasoningEffortSchema,
+} from './primitives.js';
 import { providerKindSchema } from './providers.js';
 
 const workerId = z.string().regex(/^W[1-9]\d*$/);
@@ -245,6 +251,39 @@ export const projectMarkSchema = z
   .object({ icon: z.enum(PROJECT_ICONS), hue: z.enum(PROJECT_HUES) })
   .strict();
 
+/** A model the Project's own settings put a role on. */
+export const projectRoleModelSchema = z
+  .object({
+    provider: providerKindSchema,
+    modelId: nonEmptyStr,
+    /** Absent, the work's level sets it. */
+    effort: reasoningEffortSchema.optional(),
+  })
+  .strict();
+
+/** A role the Project names no model for is placed as every Project's work is. */
+export const projectModelsSchema = z
+  .object({
+    workers: projectRoleModelSchema.optional(),
+    reviewers: projectRoleModelSchema.optional(),
+  })
+  .strict();
+
+/** When a Project notifies the user. Absent, on every update. */
+export const projectNotifySchema = z.enum(['needs', 'done', 'off']);
+
+/** One setting changed; null goes back to the default. */
+export const projectPreferenceChangeSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('model'),
+      role: z.enum(['workers', 'reviewers']),
+      model: projectRoleModelSchema.nullable(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('notify'), notify: projectNotifySchema.nullable() }).strict(),
+]);
+
 export const projectViewSchema = z
   .object({
     id: nonEmptyStr,
@@ -258,6 +297,8 @@ export const projectViewSchema = z
     access: projectAccessSchema.optional(),
     pinned: z.literal(true).optional(),
     mark: projectMarkSchema.optional(),
+    models: projectModelsSchema.optional(),
+    notify: projectNotifySchema.optional(),
     lead: projectLeadSchema,
     earlierLeads: z.array(startedLeadSchema).optional(),
     tasks: z.array(projectTaskViewSchema),

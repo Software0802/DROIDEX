@@ -212,6 +212,7 @@ const SNAPSHOT: BotSnapshot = {
     revision: 0,
   },
   rules: { items: [], revision: 0 },
+  tidy: { everyDays: 3, nextAt: NOW + 3 * 86_400_000, lastAt: NOW },
   reminders: [
     { id: 'r1', at: NOW + 2 * HOUR, text: 'Check that both builds are signed.', repeat: 'daily' },
     { id: 'r2', at: NOW + 27 * HOUR, text: 'Ask about the pricing page.' },
@@ -466,6 +467,12 @@ const sample: Partial<BotClient> = {
       },
     }),
   updateDelegation: ({ delegation }) => change({ delegation: { ...delegation, revision: 0 } }),
+  setTidy: (everyDays) =>
+    change({
+      tidy: everyDays ? { everyDays, nextAt: NOW + everyDays * 86_400_000, lastAt: NOW } : {},
+    }),
+  tidyNow: () => change({ tidy: { ...snapshotNow().tidy, lastAt: Date.now() } }),
+  undoTidy: () => change({ tidy: { ...snapshotNow().tidy, undo: undefined } }),
   cancelReminder: (id) =>
     change({ reminders: snapshotNow().reminders.filter((reminder) => reminder.id !== id) }),
   saveReminder: ({ reminderId, text, schedule }) => {

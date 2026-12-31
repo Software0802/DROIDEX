@@ -4,6 +4,7 @@ import { errMsg } from '../errors.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
 import type { BotPlace, BotRuntime } from './BotRuntime.js';
 import { BotMutationError, BotService, type BotPeers } from './BotService.js';
+import { setTidySchedule } from './botTidy.js';
 import { botStoreDirectory, FIRST_BOT_FILE, newBotRecord, type BotRecord } from './botStore.js';
 import type { RemindersAhead } from './reminders.js';
 
@@ -289,6 +290,8 @@ export class Bots {
   /** A new Bot starts with the accounts the first one may use, and none of what it saved. */
   private newRecord(name: string, role: string, appearance: string): BotRecord {
     const record = newBotRecord();
+    // A new Bot tidies its memory on its own; one that was there before does not until asked.
+    setTidySchedule(record, 3, Date.now());
     const first = this.entries.get(this.firstId);
     if (first && !('error' in first)) {
       const { delegation } = first.service.peek((record) => record);

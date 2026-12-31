@@ -136,6 +136,12 @@ async function run(
       return committed(service.updateInstructions(command.expectedRevision, command.text));
     case 'bot.memory.update':
       return committed(service.updateMemory(command.expectedRevision, command.items));
+    case 'bot.tidy.set':
+      return committed(service.setTidy(command.everyDays, requestId));
+    case 'bot.tidy.now':
+      return committed(service.tidyNow(requestId));
+    case 'bot.tidy.undo':
+      return committed(service.undoTidy(requestId));
     case 'bot.reminder.cancel':
       return committed(service.cancelReminder(command.reminderId));
     case 'bot.reminder.save':

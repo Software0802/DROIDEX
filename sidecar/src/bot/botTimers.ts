@@ -21,6 +21,7 @@ export function nextBotDeadline(bot: Readonly<BotRecord>): number | undefined {
   for (const watch of watches) {
     if (watch.state === 'active') deadlines.push(watch.kind === 'time' ? watch.at : watch.until);
   }
+  if (bot.tidy?.dueAt !== undefined) deadlines.push(bot.tidy.dueAt);
   return deadlines.length > 0 ? Math.min(...deadlines) : undefined;
 }
 

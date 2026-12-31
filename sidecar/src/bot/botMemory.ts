@@ -22,7 +22,8 @@ export function remember(memory: BotMemory, text: string, id: string | undefined
   if (id !== undefined && !current)
     throw new Error(`There is no memory ${id}. Leave id out to save a new one.`);
   if (current?.text === text) return current.id;
-  const saved = { id: current?.id ?? `m_${randomUUID().slice(0, 8)}`, text, at: now };
+  // What the user once wrote stays marked as theirs, so a tidy-up leaves it.
+  const saved = { ...current, id: current?.id ?? `m_${randomUUID().slice(0, 8)}`, text, at: now };
   const items = withinLimit([...memory.items.filter(({ id }) => id !== saved.id), saved]);
   if (!items)
     throw new Error(
@@ -49,7 +50,7 @@ export function editedMemory(
   return withinLimit(
     edits.map(({ id = `m_${randomUUID().slice(0, 8)}`, text }) => {
       const current = memory.items.find((item) => item.id === id);
-      return current?.text === text ? current : { id, text, at: now };
+      return current?.text === text ? current : { id, text, at: now, by: 'user' as const };
     }),
   );
 }

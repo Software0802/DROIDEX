@@ -222,6 +222,11 @@ test('every bot.* command is answered over the bridge, and the commits behind th
   await commit({ type: 'bot.profile.update', expectedRevision: 0, changes: { name: 'Scout' } });
   await commit({ type: 'bot.instructions.update', expectedRevision: 0, text: 'Small PRs.' });
   await commit({ type: 'bot.memory.update', expectedRevision: 0, items: [{ text: 'Night owl.' }] });
+  await commit({ type: 'bot.tidy.set', everyDays: 3 });
+  await commit({ type: 'bot.tidy.now' });
+  // Too few notes to have changed any, so there is nothing to bring back.
+  const notUndone = await ask({ type: 'bot.tidy.undo' }, 'bot.result');
+  assert.equal(!notUndone.ok && notUndone.code, 'refused');
   await h.service.setTimeWatch({ ...REMINDER, at: Date.now() + 60_000 });
   await commit({ type: 'bot.reminder.save', reminderId: REMINDER.watchId, text: 'Stretch.' });
   await commit({ type: 'bot.reminder.switch', reminderId: REMINDER.watchId, on: false });
@@ -372,6 +377,8 @@ test('no command sent again after a restart changes what Bot saved', async (t) =
       expectedRevision: memory.revision,
       items: [{ text: 'Night owl.' }],
     }),
+    () => ({ type: 'bot.tidy.set', everyDays: 3 }),
+    () => ({ type: 'bot.tidy.now' }),
     () => ({
       type: 'bot.home.updateSettings',
       expectedGeneration: home.generation,

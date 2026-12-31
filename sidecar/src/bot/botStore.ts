@@ -30,6 +30,7 @@ import {
   evidenceTargetSchema,
   finishReceiptSchema,
 } from './evidenceSchema.js';
+import { storedTidySchema } from './tidySchema.js';
 
 const VERSION = 2;
 /** How long Home waits after news, so that what comes together wakes it once. */
@@ -437,7 +438,7 @@ export type BotHomeSegment = z.infer<typeof segmentSchema>;
 const inboxItemSchema = z
   .object({
     id: z.string().min(1),
-    source: z.enum(['child', 'timer', 'pr', 'decision', 'home', 'chat']),
+    source: z.enum(['child', 'timer', 'pr', 'decision', 'home', 'chat', 'tidy']),
     text: z.string().min(1),
     at: counter,
     commitmentId: z.string().regex(BOT_COMMITMENT_ID).optional(),
@@ -516,8 +517,10 @@ const recordSchema = botSnapshotSchema
     quota: true,
     customize: true,
     reminders: true,
+    tidy: true,
   })
   .extend({
+    tidy: storedTidySchema.optional(),
     seq: counter,
     policyRevision: counter,
     home: botSnapshotSchema.shape.home.omit({ waiting: true }),

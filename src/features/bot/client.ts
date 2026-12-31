@@ -902,6 +902,18 @@ export class BotClient {
     return this.sendResultCommand('bot.memory.update', input);
   }
 
+  setTidy(everyDays: number | null): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.tidy.set', { everyDays });
+  }
+
+  tidyNow(): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.tidy.now', {});
+  }
+
+  undoTidy(): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.tidy.undo', {});
+  }
+
   cancelReminder(reminderId: string): Promise<BotCommandOutcome<{ seq: number }>> {
     return this.sendResultCommand('bot.reminder.cancel', { reminderId });
   }

@@ -158,6 +158,7 @@ function cleanDraft(value: unknown): ComposerDraft | null {
     return null;
   }
   const draft: ComposerDraft = {
+    ...(typeof value.scope === 'string' ? { scope: value.scope } : {}),
     text: value.text,
     pastedTexts,
     attachedFiles,

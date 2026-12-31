@@ -13,6 +13,12 @@ import {
   type ComposerDraftStagingEntry,
 } from '../../features/composer-drafts/composerDraftStaging';
 import {
+  clearSentLibraryArtifacts,
+  setStagedLibraryArtifactErrors,
+  useStagedLibraryArtifacts,
+  type StagedLibraryArtifact,
+} from '../../features/library/stagedLibraryArtifacts';
+import {
   useStoreApi,
   useStoreDispatch,
   useStoreSelector,
@@ -55,6 +61,7 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
     (state) => state.composerDrafts[state.composerDraftAliases[key] ?? key],
   );
   const draft = selected ?? EMPTY_DRAFT;
+  const libraryArtifacts = useStagedLibraryArtifacts(key);
 
   const write = useCallback(
     (targetKey: ComposerDraftKey, update: (draft: ComposerDraft) => ComposerDraftPatch) => {
@@ -190,7 +197,7 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
     entry.revision += 1;
     const seq = reserveSequence(targetKey, sequence);
     const stamp = entry.additions.stamp();
-    void import('./composerDraftPaste')
+    const loading = import('./composerDraftPaste')
       .then((module) => {
         module.stageDraftBlob({
           kind,
@@ -206,6 +213,7 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
         });
       })
       .catch(() => toast.error('Could not attach that ' + kind));
+    entry.additions.track(loading);
   };
 
   const removeOwned = (imageKind: boolean, id: string) => {
@@ -262,6 +270,7 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
   };
 
   return {
+    draft,
     input: draft.text,
     setInput,
     pastedTexts: draft.pastedTexts,
@@ -283,6 +292,15 @@ export function useComposerDraft(key: ComposerDraftKey, quality: ImagePasteQuali
     visualizeSelected: draft.visualizeSelected,
     setVisualizeSelected,
     resetSubmittedDraft,
+    libraryArtifacts: {
+      items: libraryArtifacts,
+      clearSent: (sent: readonly StagedLibraryArtifact[]) => {
+        clearSentLibraryArtifacts(readKey(key).key, sent);
+      },
+      markMissing: (errors: ReadonlyMap<string, string>) => {
+        setStagedLibraryArtifactErrors(readKey(key).key, errors);
+      },
+    },
     imageAttachments: {
       images: draft.images,
       addBlob: (blob: Blob, sequence?: number) => {

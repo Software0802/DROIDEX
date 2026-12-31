@@ -1,4 +1,5 @@
 import {
+  isComposerDraftHydrationPending,
   markComposerDraftRemoved,
   takeComposerDraftHydrationMarks,
   writeComposerDraft,
@@ -8,10 +9,22 @@ import {
   type ComposerDraftPatch,
   type ComposerDrafts,
 } from '../features/composer-drafts/composerDrafts';
-import type { Action, AppState } from './useStore';
-import { draftTileIds, withComposeTileClosed } from '../features/tabs/tabNavigation';
-import { flushComposerDrafts } from '../features/composer-drafts/composerDraftWriter';
+import type { Action, AppState, StoreContextValue } from './useStore';
+import { hasDraftContent } from '../features/composer-drafts/composerDraftStaging';
+import { draftIsHeld } from '../features/tabs/tabStrip';
+import {
+  closedDraftTileIds,
+  composeOrigin,
+  draftTiles,
+  withComposeTileClosed,
+  withFocusedTileId,
+} from '../features/tabs/tabNavigation';
 import { useEffect } from 'react';
+import { desktopApi } from '../lib/desktop';
+import {
+  stageLibraryArtifacts,
+  type StagedLibraryArtifact,
+} from '../features/library/stagedLibraryArtifacts';
 
 export interface ComposerDraftWriteAction {
   type: 'COMPOSER_EDIT';
@@ -35,60 +48,141 @@ export function reduceComposerDraftsHydrate(
   };
 }
 
-// A draft's seeds and its sent compose wait in its tile. Once the tile closes or
-// shows something else, that draft is gone: its seeds are dropped and its
-// compose forgets the tile, so neither reaches a later draft there.
-export function withoutLeftDrafts(state: AppState, previous: AppState): AppState {
-  const drafts = draftTileIds(state);
-  const left = new Set<string>();
-  for (const key of Object.keys(state.composerDrafts)) {
-    if (!key.startsWith('draft:')) continue;
-    const tileId = key.slice('draft:'.length);
-    if (!drafts.includes(tileId)) left.add(tileId);
-  }
-  for (const tileId of draftTileIds(previous)) {
-    if (!drafts.includes(tileId)) left.add(tileId);
-  }
-  if (left.size === 0) return state;
-  for (const tileId of left) markComposerDraftRemoved(`draft:${tileId}`);
-  const next: AppState = {
-    ...state,
-    composerSeeds: state.composerSeeds.filter(
-      (seed) => seed.draftTileId === null || !left.has(seed.draftTileId),
-    ),
-    composerDrafts: withoutTileComposerDrafts(state.composerDrafts, left),
-  };
-  for (const tileId of left) Object.assign(next, withComposeTileClosed(next, tileId));
-  return next;
+// A new canvas (null) is distinct from a chat (no canvas).
+export function draftScope(draft: AppState['draftChat']): string {
+  const cwd = draft?.cwd ?? '';
+  return JSON.stringify(draft?.canvas ? [cwd, draft.canvas.canvasId] : [cwd]);
 }
 
-// Owns the draft boot handoff and the last-chance persistence flush so the root
-// store does not accumulate composer-storage wiring.
-export function useComposerDraftStoreEffects(
-  stateRef: { current: AppState },
-  dispatch: React.Dispatch<Action>,
-): void {
+// Give up this id before the tile can show another page. Late attachments
+// and the next new chat in this workspace can still find the original draft.
+function leaveDraft(state: AppState, id: string, scope: string): AppState {
+  const key = `draft:${id}` as const;
+  const promoted = state.composerDraftAliases[key];
+  const composerDrafts =
+    !promoted && (isComposerDraftHydrationPending() || hasDraftContent(state, id))
+      ? writeComposerDraft(state.composerDrafts, key, () => ({ scope }))
+      : pruneComposerDrafts(state.composerDrafts, (candidate) => candidate === key);
+  return {
+    ...state,
+    ...withComposeTileClosed(state, id),
+    composerDrafts,
+    composerSeeds: state.composerSeeds.filter((seed) => seed.draftTileId !== id),
+    tabStrip:
+      !promoted && composeOrigin(state.tabStrip)?.tileId === id
+        ? withFocusedTileId(state.tabStrip, crypto.randomUUID())
+        : state.tabStrip,
+  };
+}
+
+function enterDraft(state: AppState, scope: string, initialPrompt?: string): AppState {
+  const tileId = composeOrigin(state.tabStrip)?.tileId;
+  if (!tileId || hasDraftContent(state, tileId)) return state;
+  if (initialPrompt !== undefined) {
+    return reduceComposerDraftWrite(state, {
+      type: 'COMPOSER_EDIT',
+      key: `draft:${tileId}`,
+      update: () => ({ text: initialPrompt }),
+    });
+  }
+  const unavailable = new Set([
+    ...draftTiles(state).map(({ id }) => id),
+    ...closedDraftTileIds(state.tabStrip),
+  ]);
+  for (const [key, draft] of Object.entries(state.composerDrafts).reverse()) {
+    if (!key.startsWith('draft:') || draft?.scope !== scope) continue;
+    const id = key.slice('draft:'.length);
+    if (unavailable.has(id) || draftIsHeld(state, id) || !hasDraftContent(state, id)) continue;
+    return { ...state, tabStrip: withFocusedTileId(state.tabStrip, id) };
+  }
+  return state;
+}
+
+function draftNavigationChanged(previous: AppState, state: AppState) {
+  return (
+    state.tabStrip !== previous.tabStrip ||
+    state.mainView !== previous.mainView ||
+    state.activeAppSessionId !== previous.activeAppSessionId ||
+    state.draftChat !== previous.draftChat
+  );
+}
+
+export function reconcileDraftTiles(state: AppState, previous: AppState, action: Action): AppState {
+  if (action.type === 'BATCH' || !draftNavigationChanged(previous, state)) return state;
+  const shown = new Map(draftTiles(state).map(({ id, draft }) => [id, draftScope(draft)]));
+  const focused = composeOrigin(state.tabStrip)?.tileId;
+  const initialPrompt = action.type === 'START_CHAT' ? action.initialPrompt : undefined;
+  let entering = focused && shown.get(focused);
+  let next = state;
+  for (const { id, draft } of draftTiles(previous)) {
+    const scope = draftScope(draft);
+    if (scope !== shown.get(id) || (id === focused && initialPrompt !== undefined)) {
+      next = leaveDraft(next, id, scope);
+    } else if (id === focused) {
+      entering = undefined;
+    }
+  }
+  return entering && action.type !== 'REOPEN_CLOSED_TAB'
+    ? enterDraft(next, entering, initialPrompt)
+    : next;
+}
+
+export interface FirstPromptDraft {
+  tileId: string;
+  draft: ComposerDraft;
+  artifacts: readonly StagedLibraryArtifact[];
+}
+
+export interface ReturnedAttachments {
+  key: ComposerDraftKey;
+  paths: string[];
+  artifacts: readonly StagedLibraryArtifact[];
+}
+
+// The send may have lost its place for opening a chat, but the draft still
+// has its own key. If new work occupies it, keep the two drafts separate.
+export function restoreFirstPrompt(state: AppState, recovery: FirstPromptDraft): AppState {
+  const { tileId, draft, artifacts } = recovery;
+  const occupied =
+    state.composerDraftAliases[`draft:${tileId}`] !== undefined ||
+    Object.values(state.pendingCompose).some((send) => send?.origin?.tileId === tileId) ||
+    hasDraftContent(state, tileId) ||
+    state.composerSeeds.some((seed) => seed.draftTileId === tileId);
+  const key = `draft:${occupied ? crypto.randomUUID() : tileId}` as const;
+  const paths = [...draft.images, ...draft.pastedFiles].map((item) => item.path);
+  const composerDrafts = writeComposerDraft(state.composerDrafts, key, () => draft);
+  if (!paths.length && !artifacts.length) return { ...state, composerDrafts };
+  return {
+    ...state,
+    composerDrafts,
+    returnedAttachments: [...state.returnedAttachments, { key, paths, artifacts }],
+  };
+}
+
+export function restoreDraftAttachments(returns: ReturnedAttachments[]) {
+  for (const { key, paths, artifacts } of returns) {
+    stageLibraryArtifacts(key, artifacts);
+    if (!paths.length) continue;
+    void desktopApi()
+      ?.restoreAttachments(paths)
+      .catch((error: unknown) => {
+        console.warn('[composer] Could not restore draft attachments:', error);
+      });
+  }
+}
+
+export function useComposerDraftStoreEffects(store: StoreContextValue): void {
   useEffect(() => {
     let cancelled = false;
-    let flush: (() => void) | undefined;
-    void import('../features/composer-drafts/composerDraftBoot').then(({ bootComposerDrafts }) => {
-      if (!cancelled) {
-        bootComposerDrafts(stateRef.current, (merge) => {
-          flush = () => {
-            flushComposerDrafts(stateRef.current.composerDrafts);
-          };
-          window.addEventListener('pagehide', flush);
-          dispatch({ type: 'COMPOSER_HYDRATE', merge });
-        });
-      }
-    });
+    let stop: (() => void) | undefined;
+    void import('../features/composer-drafts/composerDraftBoot').then(({ startComposerDrafts }) => {
+      if (!cancelled) stop = startComposerDrafts(store);
+    }, console.warn);
     return () => {
       cancelled = true;
-      if (!flush) return;
-      window.removeEventListener('pagehide', flush);
-      flush();
+      stop?.();
     };
-  }, [stateRef, dispatch]);
+  }, [store]);
 }
 
 function pruneComposerDrafts(
@@ -103,16 +197,6 @@ function pruneComposerDrafts(
     Reflect.deleteProperty(next, key);
   }
   return next ?? drafts;
-}
-
-function withoutTileComposerDrafts(
-  drafts: ComposerDrafts,
-  tileIds: ReadonlySet<string>,
-): ComposerDrafts {
-  return pruneComposerDrafts(drafts, (key) => {
-    if (!key.startsWith('draft:')) return false;
-    return tileIds.has(key.slice('draft:'.length));
-  });
 }
 
 export function withoutChatComposerDrafts(

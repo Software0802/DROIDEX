@@ -184,7 +184,11 @@ import {
   reduceComposerDraftsHydrate,
   withoutChatComposerDrafts,
   useComposerDraftStoreEffects,
-  withoutLeftDrafts,
+  reconcileDraftTiles,
+  restoreDraftAttachments,
+  restoreFirstPrompt,
+  type FirstPromptDraft,
+  type ReturnedAttachments,
   type ComposerDraftWriteAction,
 } from './storeComposerDrafts';
 import {
@@ -338,6 +342,7 @@ export interface AppState {
   promptQueue: Record<string, QueuedPrompt[]>;
   // Committed composer drafts keyed chat:<appSessionId> or draft:<tileId>.
   composerDrafts: ComposerDrafts;
+  returnedAttachments: ReturnedAttachments[];
   // In-memory rekeys from an unsent draft tile to the chat it became. Async
   // paste work uses these to settle into the surviving key.
   composerDraftAliases: Partial<Record<string, ComposerDraftKey>>;
@@ -504,12 +509,19 @@ export interface AppState {
   pendingCompose: Partial<
     Record<
       string,
-      { text: string; skills: string[]; files: string[]; origin: ComposeOrigin | null }
+      {
+        text: string;
+        skills: string[];
+        files: string[];
+        origin: ComposeOrigin | null;
+        recovery?: FirstPromptDraft;
+      }
     >
   >;
-  // Where each send was made from while it prepares, before it has a pending
-  // compose, keyed by hold id. Null once that tile has closed.
-  heldComposeOrigins: Partial<Record<string, ComposeOrigin | null>>;
+  // Closing a tile drops the destination, but preparation still owns the draft.
+  heldComposeOrigins: Partial<
+    Record<string, ComposeOrigin | { tileId: string; tabId: null } | null>
+  >;
   // Bounded settlement identity for the latest successful foreground create.
   // PromptInput uses it to distinguish that activation from a failure followed
   // by the user selecting an unrelated existing session.
@@ -545,6 +557,7 @@ export type Action =
   | SideChatAction
   | {
       type: 'SET_PENDING_COMPOSE';
+      recovery?: FirstPromptDraft;
       clientRef: string;
       text: string;
       skills: string[];
@@ -590,6 +603,7 @@ export type Action =
   | { type: 'TRANSCRIPT_VIEWPORT'; appSessionId: string; pinned: boolean }
   | { type: 'TRANSCRIPT_RELEASE_VIEWPORT'; appSessionId: string }
   | { type: 'MEMORY_PRESSURE' }
+  | { type: 'DRAFT_ATTACHMENTS_RESTORED'; count: number }
   | ComposerDraftWriteAction
   | {
       type: 'COMPOSER_HYDRATE';
@@ -674,6 +688,7 @@ export type Action =
   | VoiceAction
   | {
       type: 'START_CHAT';
+      initialPrompt?: string;
       cwd: string;
       executionMode: ChatExecutionMode;
       branch?: string;
@@ -798,6 +813,7 @@ export const initialState: AppState = {
   specWikiAppSessionId: null,
   promptQueue: {},
   composerDrafts: {},
+  returnedAttachments: [],
   composerDraftAliases: {},
   agentProcesses: {},
   rightPanelOpen: persistedUiState.rightPanelOpen ?? true,
@@ -911,7 +927,7 @@ function withoutCanvasRequests(
 }
 
 export function reducer(state: AppState, action: Action): AppState {
-  const next = withoutLeftDrafts(reduceAction(state, action), state);
+  const next = reconcileDraftTiles(reduceAction(state, action), state, action);
   if (
     next.utilityPanels === state.utilityPanels &&
     next.activeAppSessionId === state.activeAppSessionId
@@ -1043,6 +1059,7 @@ type InlineReducerAction = ActionOf<
   | 'HOLD_COMPOSE_ORIGIN'
   | 'RELEASE_COMPOSE_ORIGIN'
   | 'SESSION_CREATE_FAILED'
+  | 'DRAFT_ATTACHMENTS_RESTORED'
   | 'COMPOSER_EDIT'
   | 'COMPOSER_HYDRATE'
   | 'SEED_COMPOSER'
@@ -1260,13 +1277,19 @@ function reduceSetPendingCompose(
   state: AppState,
   action: ActionOf<'SET_PENDING_COMPOSE'>,
 ): AppState {
-  const origin =
+  const held =
     action.originHoldId === null ? null : (state.heldComposeOrigins[action.originHoldId] ?? null);
   return {
     ...state,
     pendingCompose: {
       ...state.pendingCompose,
-      [action.clientRef]: { text: action.text, skills: action.skills, files: action.files, origin },
+      [action.clientRef]: {
+        text: action.text,
+        skills: action.skills,
+        files: action.files,
+        origin: held?.tabId ? held : null,
+        recovery: action.recovery,
+      },
     },
     canvasChatRequests: action.canvas
       ? { ...state.canvasChatRequests, [action.clientRef]: { appSessionId: null } }
@@ -1278,7 +1301,8 @@ function reduceSessionCreateFailed(
   state: AppState,
   action: ActionOf<'SESSION_CREATE_FAILED'>,
 ): AppState {
-  return {
+  const recovery = state.pendingCompose[action.clientRef]?.recovery;
+  const next = {
     ...withFailedSideChatStart(state, action.clientRef),
     // No chat was made, so the canvas this prompt asked for is cancelled.
     canvasChatRequests: withoutCanvasRequests(
@@ -1292,10 +1316,13 @@ function reduceSessionCreateFailed(
         ? null
         : state.lastCreatedSessionRequest,
   };
+  return recovery ? restoreFirstPrompt(next, recovery) : next;
 }
 
 function reduceConnectionAndCompose(state: AppState, action: Action): AppState | undefined {
   switch (action.type) {
+    case 'DRAFT_ATTACHMENTS_RESTORED':
+      return { ...state, returnedAttachments: state.returnedAttachments.slice(action.count) };
     case 'COMPOSER_EDIT':
       return reduceComposerDraftWrite(state, action);
     case 'COMPOSER_HYDRATE':
@@ -1608,7 +1635,7 @@ function reduceTabAction(state: AppState, action: TabAction): AppState {
           navigationSessionId,
         )
       : entered;
-  const navigated = navigation ? reducer(withVisits, navigation) : withVisits;
+  const navigated = navigation ? reduceAction(withVisits, navigation) : withVisits;
   return withTilesSeen({ ...navigated, tabStrip }, Date.now());
 }
 
@@ -1631,7 +1658,7 @@ function reducePrInboxAction(state: AppState, action: PrInboxAction): AppState {
 function reduceSetProductMode(state: AppState, mode: ProductMode): AppState {
   if (activeProduct(state) === mode) return state;
   if (mode === 'design') {
-    return reducer(
+    return reduceAction(
       { ...state, chatModeAppSessionId: state.activeAppSessionId },
       { type: 'START_CHAT', ...newDraft(state, 'design') },
     );
@@ -1639,15 +1666,14 @@ function reduceSetProductMode(state: AppState, mode: ProductMode): AppState {
   const target = state.chatModeAppSessionId;
   const chat: AppState = { ...state, chatModeAppSessionId: null };
   return target !== null && target in state.sessions
-    ? reducer(chat, { type: 'SET_ACTIVE_SESSION', id: target })
-    : reducer(chat, { type: 'START_CHAT', ...newDraft(state, 'chat') });
+    ? reduceAction(chat, { type: 'SET_ACTIVE_SESSION', id: target })
+    : reduceAction(chat, { type: 'START_CHAT', ...newDraft(state, 'chat') });
 }
 
-// The new-chat home's switch changes what its draft starts, in place: the
-// composer and what was typed stay put, and no earlier chat is returned to.
+// The new-chat home's switch changes products without reopening an earlier chat.
 function reduceSetDraftProduct(state: AppState, mode: ProductMode): AppState {
   if (state.activeAppSessionId !== null || activeProduct(state) === mode) return state;
-  return reducer(
+  return reduceAction(
     { ...state, chatModeAppSessionId: null },
     { type: 'START_CHAT', ...newDraft(state, mode) },
   );
@@ -1661,9 +1687,9 @@ function reduceDropChat(state: AppState, action: ActionOf<'DROP_CHAT'>): AppStat
     : withoutOtherTabsShowing(state.tabStrip, action.appSessionId);
   const moved: AppState = { ...state, tabStrip };
   const target = action.tileId
-    ? reducer(moved, { type: 'FOCUS_TILE', tileId: action.tileId })
+    ? reduceAction(moved, { type: 'FOCUS_TILE', tileId: action.tileId })
     : moved;
-  return reducer(target, { type: 'SET_ACTIVE_SESSION', id: action.appSessionId });
+  return reduceAction(target, { type: 'SET_ACTIVE_SESSION', id: action.appSessionId });
 }
 
 function reduceViewNavigation(state: AppState, action: Action): AppState | undefined {
@@ -1896,6 +1922,8 @@ interface StoreContextValue {
   dispatch: React.Dispatch<Action>;
 }
 
+export type { StoreContextValue };
+
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 // Usage and context readings rewrite the sessions map on streaming frames,
@@ -1947,6 +1975,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     stateRef.current = state;
     settleComposerDraftLifecycle(lifecycleStateRef.current, state);
     lifecycleStateRef.current = state;
+    if (state.returnedAttachments.length) {
+      restoreDraftAttachments(state.returnedAttachments);
+      reduceDispatch({
+        type: 'DRAFT_ATTACHMENTS_RESTORED',
+        count: state.returnedAttachments.length,
+      });
+    }
     // Closes the perf receive→commit leg for events reduced by this commit.
     noteStoreCommitted();
     for (const listener of listenersRef.current) listener();
@@ -1958,7 +1993,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     persistedStateRef.current = state;
   }, [state]);
 
-  useComposerDraftStoreEffects(stateRef, dispatch);
+  useComposerDraftStoreEffects(store);
 
   // Keep the sidecar's compaction-limit snapshot in sync so live sessions,
   // resumes, and model changes all follow these limits. The bridge queues

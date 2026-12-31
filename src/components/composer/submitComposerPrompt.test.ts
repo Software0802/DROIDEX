@@ -2,8 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { ArtifactRecord, ClientCommand, ServerEvent } from '@droidex/protocol';
-import type { Action, AppState } from '../../hooks/useStore';
 import { createPromptPreparations } from '../../hooks/promptPreparations';
+import { initialState, reducer, type Action, type AppState } from '../../hooks/useStore';
+import { activeDraftTileId } from '../../features/tabs/tabNavigation';
+import { EMPTY_COMPOSER_DRAFT } from '../../features/composer-drafts/composerDrafts';
+import { settleComposerDraftLifecycle } from '../../features/composer-drafts/composerDraftLifecycle';
+import {
+  stageLibraryArtifact,
+  stagedLibraryArtifacts,
+} from '../../features/library/stagedLibraryArtifacts';
+import { draftScope } from '../../hooks/storeComposerDrafts';
 import { sessionSummary } from '../../test/sessionSummary';
 import { bridge } from '../../lib/bridge';
 import { submitComposerPrompt } from './submitComposerPrompt';
@@ -141,19 +149,68 @@ test('missing Library attachment aborts send, marks chip error, and preserves th
   assert.equal(markedErrors?.get(SAMPLE_ARTIFACT.id)?.includes('missing'), true);
 });
 
+test('a Library file added after sending follows the draft into the created chat', () => {
+  const draft = reducer(initialState, { type: 'START_CHAT', cwd: '/a', executionMode: 'local' });
+  const tileId = activeDraftTileId(draft);
+  assert.ok(tileId);
+  const key = `draft:${tileId}`;
+  const held = reducer(draft, { type: 'HOLD_COMPOSE_ORIGIN', holdId: 'send' });
+  const sent = reducer(held, {
+    type: 'SET_PENDING_COMPOSE',
+    originHoldId: 'send',
+    clientRef: 'first',
+    text: 'first message',
+    skills: [],
+    files: [],
+  });
+  const later = { artifact: SAMPLE_ARTIFACT, version: 2 };
+  stageLibraryArtifact(key, later);
+  const created = reducer(sent, {
+    type: 'SESSION_CREATED',
+    clientRef: 'first',
+    session: sessionSummary('created'),
+  });
+  settleComposerDraftLifecycle(sent, created);
+  assert.deepEqual(stagedLibraryArtifacts('chat:created'), [later]);
+  assert.deepEqual(stagedLibraryArtifacts(key), []);
+});
+
 test('a first message keeps the Canvas its draft was on when it was sent', async (t) => {
   t.mock.method(bridge, 'send', noop);
-  let draftChat: AppState['draftChat'] = { cwd: null, canvas: { canvasId: 'canvas-sent' } };
+  const start = {
+    type: 'START_CHAT',
+    cwd: '',
+    executionMode: 'local',
+    canvas: { canvasId: 'canvas-sent' },
+  } satisfies Action;
+  let state: AppState = reducer(initialState, start);
+  const tileId = activeDraftTileId(state);
+  assert.ok(tileId);
+  const snapshot = {
+    ...EMPTY_COMPOSER_DRAFT,
+    text: 'Make it calmer',
+    scope: draftScope(state.draftChat),
+  };
   const actions: Action[] = [];
+  const dispatch = (action: Action) => {
+    actions.push(action);
+    state = reducer(state, action);
+  };
+  const key = `draft:${tileId}` as const;
+  dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text: snapshot.text }) });
+  dispatch({ type: 'HOLD_COMPOSE_ORIGIN', holdId: 'send' });
+  const file = { id: 'first', name: 'first.txt', path: '/objects/first.txt', sequence: 0 };
+  const pendingFiles = Promise.withResolvers<(typeof file)[]>();
   const settled = { whenReady: async () => [], clearReady: noop };
-  await submitComposerPrompt({
+  const submit = submitComposerPrompt({
     mode: 'queue',
     signal: undefined,
     runtimeReady: true,
     provider: 'droid',
     harnessCommands: [],
     draft: {
-      input: 'Make it calmer',
+      input: snapshot.text,
+      isTyped: true,
       pastedTexts: [],
       visualizeSelected: false,
       activeSkills: [],
@@ -162,19 +219,15 @@ test('a first message keeps the Canvas its draft was on when it was sent', async
       clearTextAndHistory: noop,
       clearPastedTexts: noop,
       resetHistory: noop,
-      reset: noop,
+      reset: () => dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text: '' }) }),
     },
     attachments: {
-      intakeSequence: () => 0,
+      intakeSequence: () => 1,
       stagedFiles: () => [],
       images: settled,
-      documents: settled,
+      documents: { ...settled, whenReady: () => pendingFiles.promise },
       canvasImages: {
-        // The user opens another draft while this one settles.
-        assetIdsFor: async () => {
-          draftChat = { cwd: null, canvas: { canvasId: 'canvas-opened-later' } };
-          return [];
-        },
+        assetIdsFor: async () => [],
         remove: noop,
       },
       closeViewers: noop,
@@ -190,10 +243,12 @@ test('a first message keeps the Canvas its draft was on when it was sent', async
     },
     destination: {
       appSessionId: null,
-      originHoldId: null,
+      originHoldId: 'send',
+      tileId,
+      snapshot,
       options: {
         cwd: '',
-        mode: { kind: 'chat', interactionMode: 'auto' },
+        interactionMode: 'auto',
         compactionModel: 'current-model',
         compactionSettingsInput: { compactionTokenLimitPerModel: {} },
         draftAutonomy: 'high',
@@ -209,11 +264,34 @@ test('a first message keeps the Canvas its draft was on when it was sent', async
       openFeedback: noop,
       openSideChat: () => false,
     },
-    dispatch: (action) => actions.push(action),
-    getState: () => ({ draftChat, activeAppSessionId: null, promptQueue: {} }),
+    dispatch,
+    getState: () => state,
   });
+  dispatch({ ...start, canvas: { canvasId: 'canvas-opened-later' } });
+  const other = `draft:${activeDraftTileId(state)}` as const;
+  dispatch({ type: 'COMPOSER_EDIT', key: other, update: () => ({ text: 'different board' }) });
+  dispatch(start);
+  const back = `draft:${activeDraftTileId(state)}` as const;
+  dispatch({ type: 'COMPOSER_EDIT', key: back, update: () => ({ text: 'new work' }) });
+  pendingFiles.resolve([file]);
+  await submit;
+  assert.equal(state.composerDrafts[back]?.text, 'new work');
   const pending = actions.find((action) => action.type === 'SET_PENDING_COMPOSE');
   assert.equal(pending?.canvas?.canvasId, 'canvas-sent');
+  assert.ok(pending);
+  const { clientRef } = pending;
+  assert.ok(state.canvasChatRequests[clientRef]);
+  dispatch({ type: 'RELEASE_COMPOSE_ORIGIN', holdId: 'send' });
+  dispatch({ type: 'SESSION_CREATE_FAILED', clientRef, message: 'Sign in' });
+  assert.equal(state.composerDrafts[other]?.text, 'different board');
+  assert.deepEqual(state.composerDrafts[other]?.pastedFiles, []);
+  assert.deepEqual(state.composerSeeds, []);
+  dispatch({ type: 'OPEN_NEW_TAB', product: 'chat' });
+  assert.equal(state.composerDrafts[`draft:${activeDraftTileId(state)}`], undefined);
+  dispatch(start);
+  assert.equal(activeDraftTileId(state), tileId);
+  assert.equal(state.composerDrafts[`draft:${tileId}`]?.text, snapshot.text);
+  assert.deepEqual(state.composerDrafts[`draft:${tileId}`]?.pastedFiles, [file]);
 });
 
 test('a stopped, failed or replaced chat cannot send a late attachment or clear a retry', async (t) => {

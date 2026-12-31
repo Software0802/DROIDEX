@@ -23,6 +23,8 @@ export interface ComposerDraftPastedText extends PastedText {
 }
 
 export interface ComposerDraft {
+  /** Workspace and optional canvas of a new chat left for another page. */
+  scope?: string;
   text: string;
   pastedTexts: ComposerDraftPastedText[];
   attachedFiles: ComposerDraftPath[];
@@ -41,6 +43,10 @@ export interface ComposerDraftHydrationMarks {
 let hydrationPending = true;
 const editedDraftFields: Record<string, Record<string, true>> = {};
 const removedDraftKeys: Record<string, true> = {};
+
+export function isComposerDraftHydrationPending(): boolean {
+  return hydrationPending;
+}
 
 function markComposerDraftEdited(key: string, fields: readonly string[]): void {
   if (!hydrationPending) return;

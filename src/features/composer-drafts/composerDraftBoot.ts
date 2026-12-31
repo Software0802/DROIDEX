@@ -1,8 +1,9 @@
-import type { AppState } from '../../hooks/useStore';
+import type { AppState, StoreContextValue } from '../../hooks/useStore';
 import { reconcilePersistedComposerDrafts } from './composerDraftReconciliation';
 import { listSessions } from '../../lib/commands';
 import { composerDraftHydrationMarks, type ComposerDraftHydrationMarks } from './composerDrafts';
 import { loadComposerDrafts } from './composerDraftStorage';
+import { flushComposerDrafts, saveComposerDrafts } from './composerDraftWriter';
 import type { ComposerDraft, ComposerDraftPatch, ComposerDrafts } from './composerDrafts';
 
 function mergeHydratedComposerDrafts(
@@ -22,7 +23,9 @@ function mergeHydratedComposerDrafts(
     const fields = marks.edited[key] ?? {};
     const pick = <Field extends keyof ComposerDraftPatch>(field: Field): ComposerDraft[Field] =>
       Object.hasOwn(fields, field) ? existing[field] : draft[field];
+    const scope = pick('scope');
     merged[key] = {
+      ...(scope === undefined ? {} : { scope }),
       text: pick('text'),
       pastedTexts: pick('pastedTexts'),
       attachedFiles: pick('attachedFiles'),
@@ -52,4 +55,27 @@ export function bootComposerDrafts(
   const hydrated = { ...state, composerDrafts: drafts };
   void reconcilePersistedComposerDrafts(hydrated).catch(() => undefined);
   if (Object.keys(drafts).some((key) => !key.startsWith('draft:'))) listSessions();
+}
+
+export function startComposerDrafts({ getState, dispatch, subscribe }: StoreContextValue) {
+  const state = getState();
+  let previous = state.composerDrafts;
+  const unsubscribe = subscribe(() => {
+    const { composerDrafts } = getState();
+    if (composerDrafts === previous) return;
+    previous = composerDrafts;
+    saveComposerDrafts(composerDrafts);
+  });
+  bootComposerDrafts(state, (merge) => {
+    dispatch({ type: 'COMPOSER_HYDRATE', merge });
+  });
+  const flush = () => {
+    flushComposerDrafts(getState().composerDrafts);
+  };
+  window.addEventListener('pagehide', flush);
+  return () => {
+    unsubscribe();
+    window.removeEventListener('pagehide', flush);
+    flush();
+  };
 }

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { initialState, reducer, type Action, type AppState } from '../../hooks/useStore';
 import { chatsOnScreen, livePage, tabPage, type TabPage } from './tabStrip';
 import { gridTiles } from './tileGrid';
+import { activeDraftTileId } from './tabNavigation';
 import type { SessionSummary } from '@droidex/protocol';
 
 function session(appSessionId: string, cwd = '/workspace'): SessionSummary {
@@ -234,6 +235,26 @@ test('a chat still preparing when its tile closes opens nowhere', () => {
 
   const narrowed = register(reduce(held, { type: 'CLOSE_TILE', tileId: tileIdShowing(held, 'a') }));
   assert.deepEqual(strip(narrowed), ['[n]']);
+});
+
+test('reopening a tab during preparation leaves the sending draft alone until release', () => {
+  const first = reduce(withChats('a', 'b'), { type: 'OPEN_NEW_TAB', product: 'chat' });
+  for (const state of [first, reduce(first, splitWith('b'), splitWith(null))]) {
+    const id = activeDraftTileId(state);
+    assert.ok(id);
+    const closed = reduce(
+      state,
+      { type: 'HOLD_COMPOSE_ORIGIN', holdId: 'send' },
+      { type: 'CLOSE_TAB', tabId: state.tabStrip.activeTabId },
+    );
+    const reopen = { type: 'REOPEN_CLOSED_TAB' } as const;
+    const during = reduce(closed, reopen);
+    assert.deepEqual(strip(during), strip(state));
+    assert.ok(activeDraftTileId(during));
+    assert.notEqual(activeDraftTileId(during), id);
+    const after = reduce(closed, { type: 'RELEASE_COMPOSE_ORIGIN', holdId: 'send' }, reopen);
+    assert.equal(activeDraftTileId(after), id);
+  }
 });
 
 test('leaving a split tab records every visible chat in inactive recency', () => {

@@ -31,6 +31,7 @@ import { desktopApi, pickFiles, listFiles, isDesktop, pathForFile } from '../lib
 import type { FeedbackReportRequest } from '../lib/desktopContract';
 import { pathsInSequence } from '../hooks/attachmentStaging';
 import type { ComposerDraftImage } from '../features/composer-drafts/composerDrafts';
+import { draftScope } from '../hooks/storeComposerDrafts';
 import { composerDraftKey } from '../features/composer-drafts/composerDrafts';
 import { useComposerDraft } from './composer/useComposerDraft';
 import { useVoiceControls } from '../features/voice/VoiceProvider';
@@ -55,11 +56,8 @@ import { leaveSimulatorOut, useSimulatorShared } from '../lib/simulator';
 import { removeDesignMark, returnDesignMarks, useDesignMarks } from './browser/designMarks';
 import {
   claimPendingLibraryArtifacts,
-  clearSentLibraryArtifacts,
   removeStagedLibraryArtifact,
-  setStagedLibraryArtifactErrors,
   stageLibraryArtifacts,
-  useStagedLibraryArtifacts,
 } from '../features/library/stagedLibraryArtifacts';
 import type { ParsedLibraryArtifactRef } from '../features/library/libraryArtifactTags';
 import { draftEffortFor, resolveReasoningEffortDisplay } from '../lib/reasoningEffort';
@@ -605,7 +603,7 @@ export default function PromptInput({
   // Marks picked in this chat's browser, which go out with the next prompt.
   // Their chips lead the row, so Backspace takes them last.
   const designMarks = useDesignMarks(state.activeSession?.appSessionId);
-  const libraryArtifacts = useStagedLibraryArtifacts(draftKey);
+  const libraryArtifacts = composerDraft.libraryArtifacts.items;
   useEffect(() => {
     if (!appSessionId) {
       claimPendingLibraryArtifacts(draftKey);
@@ -1311,15 +1309,7 @@ export default function PromptInput({
           images: imageAttachments,
           documents: fileAttachments,
           canvasImages,
-          libraryArtifacts: {
-            items: libraryArtifacts,
-            clearSent: (sent) => {
-              clearSentLibraryArtifacts(draftKey, sent);
-            },
-            markMissing: (errors) => {
-              setStagedLibraryArtifactErrors(draftKey, errors);
-            },
-          },
+          libraryArtifacts: composerDraft.libraryArtifacts,
           closeViewers: () => {
             setViewedImage(null);
           },
@@ -1334,6 +1324,8 @@ export default function PromptInput({
           : {
               appSessionId: null,
               originHoldId,
+              tileId: resolvedDraftTileId,
+              snapshot: { ...composerDraft.draft, scope: draftScope(state.draftChat) },
               options: {
                 cwd: state.draftChat?.cwd,
                 interactionMode: isSpecMode ? 'spec' : 'auto',

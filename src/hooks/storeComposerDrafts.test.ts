@@ -5,7 +5,16 @@ import type { SkillInfo } from '@droidex/protocol';
 import { activeDraftTileId } from '../features/tabs/tabNavigation';
 import type { ComposerDraft, ComposerDraftPatch } from '../features/composer-drafts/composerDrafts';
 import { settleComposerDraftLifecycle } from '../features/composer-drafts/composerDraftLifecycle';
+import { bootComposerDrafts } from '../features/composer-drafts/composerDraftBoot';
+import { loadComposerDrafts } from '../features/composer-drafts/composerDraftStorage';
+import {
+  flushComposerDrafts,
+  saveComposerDrafts,
+  saveComposerDraftsNow,
+} from '../features/composer-drafts/composerDraftWriter';
+import { withLocalStorageMap } from '../test/localStorage';
 import { sessionSummary } from '../test/sessionSummary';
+import { draftScope, type FirstPromptDraft } from './storeComposerDrafts';
 import { initialState, reducer, type Action, type AppState } from './useStore';
 
 const skill: SkillInfo = {
@@ -33,6 +42,7 @@ function file(id: string, sequence = 1) {
 function draft(patch: Partial<ComposerDraft>): ComposerDraft {
   return {
     text: '',
+    pastedTexts: [],
     attachedFiles: [],
     images: [],
     pastedFiles: [],
@@ -73,13 +83,14 @@ test('composer drafts are isolated by chat and by draft tile', () => {
   assert.equal(state.composerDrafts[`draft:${tileId}`]?.text, 'unsent draft');
 });
 
-function sendCompose(clientRef: string): Action[] {
+function sendCompose(clientRef: string, recovery?: FirstPromptDraft): Action[] {
   return [
     { type: 'HOLD_COMPOSE_ORIGIN', holdId: clientRef },
     {
       type: 'SET_PENDING_COMPOSE',
       clientRef,
-      text: 'hi',
+      text: recovery?.draft.text ?? 'hi',
+      recovery,
       skills: [],
       files: [],
       originHoldId: clientRef,
@@ -186,7 +197,7 @@ test('a chat promoted into its own tab does not alias the draft tile it leaves b
   assert.equal(state.composerDrafts['chat:design'], undefined);
 });
 
-test('closing a draft tile removes only its draft, while archive keeps a chat draft', () => {
+test('leaving a new chat keeps its draft, while archive keeps a chat draft', () => {
   const tileId = activeDraftTileId({ ...initialState, mainView: 'session' });
   assert.ok(tileId);
   let state: AppState = {
@@ -197,13 +208,217 @@ test('closing a draft tile removes only its draft, while archive keeps a chat dr
   state = reducer(state, write(`draft:${tileId}`, { text: 'tile draft' }));
   state = reducer(state, write('chat:a', { text: 'chat draft' }));
   state = reducer(state, { type: 'OPEN_AUTOMATIONS' });
-  assert.equal(state.composerDrafts[`draft:${tileId}`], undefined);
+  const back = reducer(state, { type: 'START_CHAT', cwd: '', executionMode: 'local' });
+  assert.equal(activeDraftTileId(back), tileId);
+  assert.equal(back.composerDrafts[`draft:${tileId}`]?.text, 'tile draft');
   assert.equal(state.composerDrafts['chat:a']?.text, 'chat draft');
 
   const archived = reducer(state, organized(state, 'a', { archivedAt: 1 }));
   assert.equal(archived.composerDrafts['chat:a']?.text, 'chat draft');
   const deleted = reducer(state, organized(state, 'a', { deletedAt: 1 }));
   assert.equal(deleted.composerDrafts['chat:a'], undefined);
+});
+
+function draftKey(state: AppState) {
+  const id = activeDraftTileId(state);
+  assert.ok(id);
+  return `draft:${id}` as const;
+}
+
+const newTab: Action = { type: 'OPEN_NEW_TAB', product: 'chat' };
+const start: Action = { type: 'START_CHAT', cwd: '/a', executionMode: 'local' };
+
+test('opening a notification before drafts load leaves the original workspace draft reachable', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  withLocalStorageMap({}, () => {
+    let state = reducer({ ...initialState, sessions: { b: sessionSummary('b') } }, start);
+    const key = draftKey(state);
+    const saved = {
+      [key]: draft({ text: 'saved', images: [image('one')] }),
+      'chat:b': draft({ text: 'old', images: [image('two')] }),
+    };
+    saveComposerDraftsNow(saved);
+    state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: 'b' });
+    saveComposerDrafts(state.composerDrafts);
+    t.mock.timers.tick(500);
+    flushComposerDrafts(state.composerDrafts);
+    assert.deepEqual(loadComposerDrafts(), saved);
+
+    state = reducer(state, write('chat:b', { text: 'new' }));
+    bootComposerDrafts(state, (merge) => {
+      state = reducer(state, { type: 'COMPOSER_HYDRATE', merge });
+    });
+    saveComposerDrafts(state.composerDrafts);
+    t.mock.timers.tick(500);
+    assert.deepEqual(loadComposerDrafts()['chat:b'], { ...saved['chat:b'], text: 'new' });
+
+    state = reducer(state, start);
+    assert.equal(draftKey(state), key);
+    assert.equal(state.composerDrafts[key]?.text, 'saved');
+    assert.deepEqual(state.composerDrafts[key]?.images, [image('one')]);
+  });
+});
+
+test('reopening a chat cannot reclaim the draft now being edited in another tab', () => {
+  let state = reducer(
+    { ...initialState, sessions: { a: sessionSummary('a', { cwd: '/a' }) } },
+    start,
+  );
+  const first = draftKey(state);
+  state = reducer(state, write(first, { text: 'left', images: [image('one')] }));
+  state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: 'a' });
+  const chat = state.tabStrip.activeTabId;
+  state = reducer(state, { type: 'CLOSE_TAB', tabId: chat });
+  assert.equal(draftKey(state), first);
+  state = reducer(state, { type: 'REOPEN_CLOSED_TAB' });
+  state = reducer(state, start);
+  const second = draftKey(state);
+  assert.notEqual(second, first);
+  assert.equal(state.composerDrafts[second], undefined);
+  state = reducer(state, write(second, { pastedFiles: [file('two')] }));
+  state = reducer(state, { type: 'CLOSE_TAB', tabId: state.tabStrip.activeTabId });
+  assert.equal(draftKey(state), first);
+  assert.deepEqual(state.composerDrafts[first]?.images, [image('one')]);
+  assert.equal(state.composerDrafts[first]?.text, 'left');
+  const empty = reducer(state, newTab);
+  assert.equal(empty.composerDrafts[draftKey(empty)], undefined);
+  state = reducer(state, { type: 'REOPEN_CLOSED_TAB' });
+  assert.equal(draftKey(state), second);
+  assert.deepEqual(state.composerDrafts[second]?.pastedFiles, [file('two')]);
+});
+
+test('a workspace, a PR prompt and each design have separate drafts in the same tab', () => {
+  let state = reducer(initialState, start);
+  const a = draftKey(state);
+  state = reducer(state, write(a, { text: 'private', images: [image('a')] }));
+  state = reducer(state, { type: 'SET_DRAFT_WORKSPACE', cwd: '/b', executionMode: 'local' });
+  const b = draftKey(state);
+  assert.equal(state.composerDrafts[b], undefined);
+  state = reducer(state, write(b, { text: 'other', pastedFiles: [file('b')] }));
+  state = reducer(state, { type: 'OPEN_PULL_REQUESTS' });
+  state = reducer(state, { ...start, cwd: '/b', initialPrompt: 'Review this PR' });
+  const pr = draftKey(state);
+  assert.equal(state.composerDrafts[pr]?.text, 'Review this PR');
+  assert.deepEqual(state.composerDrafts[pr]?.pastedFiles, []);
+  assert.equal(state.composerDrafts[b]?.text, 'other');
+  state = reducer(state, { type: 'OPEN_AUTOMATIONS' });
+  state = reducer(state, { ...start, canvas: { canvasId: null } });
+  const design = draftKey(state);
+  assert.equal(state.composerDrafts[design], undefined);
+  state = reducer(state, write(design, { text: 'mockup' }));
+  state = reducer(state, { ...start, canvas: { canvasId: 'board' } });
+  assert.equal(state.composerDrafts[draftKey(state)], undefined);
+  state = reducer(state, { type: 'SET_DRAFT_PRODUCT', mode: 'chat' });
+  assert.equal(draftKey(state), a);
+  assert.deepEqual(state.composerDrafts[a]?.images, [image('a')]);
+  assert.equal(state.composerDrafts[a]?.text, 'private');
+  state = reducer(state, { type: 'SET_DRAFT_PRODUCT', mode: 'design' });
+  assert.equal(draftKey(state), design);
+});
+
+test('a failed first prompt only restores its own draft, including after closing or editing it', () => {
+  const original = reducer(initialState, start);
+  const tileId = activeDraftTileId(original);
+  assert.ok(tileId);
+  const key = draftKey(original);
+  const prompt = draft({
+    text: 'first',
+    images: [image('one')],
+    pastedFiles: [file('note')],
+    activeSkills: [skill],
+    scope: draftScope(original.draftChat),
+  });
+  const sent = sendCompose('c1', { tileId, draft: prompt, artifacts: [] }).reduce(
+    reducer,
+    original,
+  );
+  const failure = {
+    type: 'SESSION_CREATE_FAILED',
+    clientRef: 'c1',
+    message: 'Sign in',
+  } satisfies Action;
+  const returned = reducer(sent, failure);
+  assert.deepEqual(returned.composerDrafts[key], prompt);
+  assert.deepEqual(reducer(returned, failure).returnedAttachments, [
+    { key, paths: ['/objects/one.png', '/objects/note.txt'], artifacts: [] },
+  ]);
+
+  const other = reducer(sent, newTab);
+  const newer = { text: 'second', images: [image('two')] };
+  const second = draftKey(other);
+  const writing = reducer(other, write(second, newer));
+  const closed = reducer(writing, { type: 'CLOSE_TAB', tabId: original.tabStrip.activeTabId });
+  const failed = reducer(closed, failure);
+  assert.equal(draftKey(failed), second);
+  assert.equal(failed.composerDrafts[second], writing.composerDrafts[second]);
+  const reopened = reducer(failed, { type: 'REOPEN_CLOSED_TAB' });
+  assert.equal(draftKey(reopened), key);
+  assert.deepEqual(reopened.composerDrafts[key], prompt);
+
+  for (const edit of [newer, { pastedFiles: [file('later')] }]) {
+    const edited = reducer(sent, write(key, edit));
+    const back = reducer(edited, failure);
+    assert.equal(back.composerDrafts[key], edited.composerDrafts[key]);
+    const separate = reducer(back, newTab);
+    assert.notEqual(draftKey(separate), key);
+    assert.deepEqual(separate.composerDrafts[draftKey(separate)], prompt);
+  }
+});
+
+test('a Library-only return keeps its own draft through other actions in the same batch', () => {
+  const original = reducer(initialState, start);
+  const tileId = activeDraftTileId(original);
+  assert.ok(tileId);
+  const key = draftKey(original);
+  const scope = draftScope(original.draftChat);
+  const library: FirstPromptDraft = {
+    tileId,
+    draft: draft({ scope }),
+    artifacts: [
+      {
+        artifact: {
+          id: 'doc',
+          title: 'Notes',
+          kind: 'doc',
+          mimeType: 'text/plain',
+          ext: '.txt',
+          sizeBytes: 1,
+          authorKind: 'user',
+          tags: [],
+          previewText: 'x',
+          versionCount: 1,
+          currentVersion: 1,
+          pinned: false,
+          archived: false,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    ],
+  };
+  const sent = sendCompose('one', library).reduce(reducer, original);
+  const fail = (clientRef: string): Action => ({
+    type: 'SESSION_CREATE_FAILED',
+    clientRef,
+    message: 'Offline',
+  });
+  const away = { ...start, cwd: '/other' };
+  const second = { tileId, draft: draft({ scope, text: 'second' }), artifacts: [] };
+  const both = sendCompose('two', second).reduce(reducer, sent);
+  const failed = reducer(both, { type: 'BATCH', actions: [away, fail('one'), fail('two')] });
+  assert.deepEqual(failed.returnedAttachments, [{ key, paths: [], artifacts: library.artifacts }]);
+  assert.deepEqual(failed.composerDrafts[key], library.draft);
+  const back = reducer(failed, start);
+  assert.deepEqual(back.composerDrafts[draftKey(back)], second.draft);
+  assert.equal(draftKey(reducer(back, newTab)), key);
+
+  const left = reducer(sent, { type: 'BATCH', actions: [fail('one'), away] });
+  assert.equal(draftKey(reducer(left, start)), key);
+  const closed = reducer(reducer(sent, newTab), {
+    type: 'BATCH',
+    actions: [fail('one'), { type: 'CLOSE_TAB', tabId: original.tabStrip.activeTabId }],
+  });
+  assert.equal(draftKey(reducer(closed, { type: 'REOPEN_CLOSED_TAB' })), key);
 });
 
 test('scoped session lists never prune drafts; complete catalogs prune confirmed-gone chats', () => {

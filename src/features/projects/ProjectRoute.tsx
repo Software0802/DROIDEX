@@ -26,7 +26,7 @@ import { Tabs, type Segment } from '../../components/ui/SegmentedControl';
 import { useProjects } from './client';
 import { readProjectPlan } from './projectCommands';
 import { LeadChat } from './LeadChat';
-import { PANEL_WIDTH, ProjectPanel, type PanelView } from './ProjectPanel';
+import { PANEL_WIDTH, ProjectPanel, type PanelTab, type PanelView } from './ProjectPanel';
 import { ProjectMarkBadge } from './ProjectMarkBadge';
 import { ProjectMenu } from './ProjectMenu';
 import { TellWorkers } from './TellWorkers';
@@ -153,6 +153,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   const [phonePane, setPhonePane] = useState<ProjectPhonePane>('lead');
   const [panelOpen, setPanelOpen] = useState(true);
   const [views, setViews] = useState<PanelView[]>([]);
+  const [panelTab, setPanelTab] = useState<PanelTab>('tasks');
   const [panelWidth, setPanelWidth] = useState(storedPanelWidth);
   const room = useWidth(viewRef);
   // The panel never takes more than a share of the view, so the chat keeps room on a small screen.
@@ -212,6 +213,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       return;
     }
     setViews([]);
+    setPanelTab('tasks');
     setPanelOpen(true);
     if (phone) setPhonePane('tasks');
     setNeedsYouAsked((count) => count + 1);
@@ -228,6 +230,12 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   // A handoff the lead read opens beside its chat, as one opened from its task does.
   const toolActions = useMemo<ToolActions>(
     () => ({
+      openMemory: (section) => {
+        const id = section === 'rules' ? 'instructions' : 'memory';
+        setViews((stack) => pushView(stack, { kind: 'doc', id }));
+        setPanelOpen(true);
+        if (phone) setPhonePane('tasks');
+      },
       openHandoff: ({ task, path }) => {
         setViews((stack) => pushView(stack, { kind: 'handoff', taskId: task, path }));
         setPanelOpen(true);
@@ -289,6 +297,8 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       plan={plan}
       artifacts={artifacts}
       outputsError={outputs.error}
+      tab={panelTab}
+      onTab={setPanelTab}
       views={views}
       width={shownWidth}
       minWidth={minWidth}
@@ -430,6 +440,8 @@ function viewKey(view: PanelView): string {
   if (view.kind === 'handoff') return `handoff:${view.path}`;
   if (view.kind === 'diff') return `diff:${view.workerId}:${view.path}`;
   if (view.kind === 'outputs') return 'outputs';
+  if (view.kind === 'doc') return `doc:${view.id}`;
+  if (view.kind === 'file') return `file:${view.path}`;
   if (view.kind === 'detail')
     return `detail:${view.section ?? 'conditions'}:${view.focusConditionId ?? ''}`;
   return `artifact:${view.artifactId}:${view.version === undefined ? 'latest' : String(view.version)}`;

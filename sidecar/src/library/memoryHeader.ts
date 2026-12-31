@@ -1,3 +1,4 @@
+import { approxTokens } from './approxTokens.js';
 import type {
   LibraryUserProfile,
   MemoryEntry,
@@ -119,7 +120,7 @@ export function buildMemoryHeader(input: MemoryHeaderInput): MemoryHeaderPreview
       text,
       charCount: text.length,
       charLimit: MEMORY_HEADER_CHAR_LIMIT,
-      approxTokens: Math.ceil(text.length / 4),
+      approxTokens: approxTokens(text),
       includedRuleCount: 0,
       truncatedRuleCount: 0,
       topicCounts: [],
@@ -192,7 +193,7 @@ export function buildMemoryHeader(input: MemoryHeaderInput): MemoryHeaderPreview
     text: finalText,
     charCount: finalText.length,
     charLimit: MEMORY_HEADER_CHAR_LIMIT,
-    approxTokens: Math.ceil(finalText.length / 4),
+    approxTokens: approxTokens(finalText),
     includedRuleCount: fullRules.length,
     truncatedRuleCount,
     topicCounts,

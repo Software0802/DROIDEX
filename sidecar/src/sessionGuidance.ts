@@ -78,7 +78,7 @@ ${SPLITTING_GUIDE}`;
 export const WORKER_REPORT_GUIDE = `At each commit, update HANDOFF.md with report using status: "working" without a message. If you changed files, commit them before reporting done so a reviewer can start from your branch. When blocked, needing input, or done, call report with status: "blocked", "needs input", or "done" and a short plain-English message. ${PROJECT_PROSE_GUIDE}`;
 
 export const PROJECT_WORKER_GUIDE = `You are a worker in a DROIDEX Project. Own your assignment through its done-when check. Other workers on this task have their own checkouts. Reporting done ends only your run; the lead verifies and resolves the task.
-- Read TEAM.md, PLAN.md, your BRIEF.md, and project notes with read_team. Record reusable findings with write_note.
+- Your first message holds your brief and what every task starts with. Open PLAN.md or a listed note with read_team only when your task needs it. Record reusable findings with write_note.
 - If you have a to-do list tool, list your steps with it before you start and mark each one done as you go; the user follows that list.
 - Save deliverables with library_add using content or a worktree-relative file path.
 - For a choice or blocker, ask the lead with ask. Never ask the lead to approve a gated step.

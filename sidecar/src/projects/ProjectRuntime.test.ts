@@ -20,6 +20,7 @@ import {
   runningWorker,
 } from '../testing/projectRuntimeFixture.js';
 import { errorEvents } from '../testing/sessionManagerTestContext.js';
+import { packText, readProjectContext } from './projectStartPack.js';
 import { PortRanges } from './portRanges.js';
 
 test('a worker finishing silently after a rejected interrupt still wakes the lead', async (t) => {
@@ -290,7 +291,18 @@ test(
     assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, env);
     assert.equal(h.runtime.createCalls.at(-1)?.systemPrompt, PROJECT_WORKER_GUIDE);
     await worker.waitForPrompts(1);
-    assert.equal(worker.prompts[0], brief);
+    // The brief, then the only thing this Project's tasks start with: what they can open.
+    assert.equal(
+      worker.prompts[0],
+      [
+        brief,
+        '',
+        '## Open only when your task needs it',
+        '',
+        'Use read_team with file "plan", or file "note" and the path as name.',
+        '- PLAN.md, about 55 tokens',
+      ].join('\n'),
+    );
     // The fake stream is empty. Let the lead receive its wake before reading the handoff.
     await fastForward(t, lead.waitForPrompts(2));
     assert.match(
@@ -403,7 +415,8 @@ test('OpenCode and Devin briefs, lead messages and forwarded user captions stay 
     await callLead('start_agent', { ...start, task, harness: provider });
     assert.equal(summaries.get(appSessionId)?.modelId, 'test-model');
     const brief = (await projects.readFile(id, `tasks/${task}/BRIEF.md`)).content;
-    assert.equal(firstPrompts.get(appSessionId), brief);
+    const { every } = await readProjectContext(projects, id);
+    assert.equal(firstPrompts.get(appSessionId), `${brief}\n\n${packText(every)}`);
     await callLead('message_agent', { task, sender: 'lead', text: 'Run the check.' });
     assert.equal(followUps.get(appSessionId), 'From the lead:\n\nRun the check.');
     await callLead('message_agent', { task, sender: 'user', text: 'Keep the examples.' });

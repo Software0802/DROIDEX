@@ -1245,6 +1245,20 @@ export class ProjectService {
     });
   }
 
+  pinnedNotes(projectId: string): readonly string[] {
+    return this.record(projectId).pinnedNotes ?? [];
+  }
+
+  pinNote(projectId: string, path: string, pinned: boolean): Promise<void> {
+    return this.change(async () => {
+      const record = this.record(projectId);
+      if (pinned) await this.folder.read(projectId, path);
+      const others = (record.pinnedNotes ?? []).filter((entry) => entry !== path);
+      const pinnedNotes = pinned ? [...others, path] : others;
+      await this.replace({ ...record, pinnedNotes: pinnedNotes.length ? pinnedNotes : undefined });
+    });
+  }
+
   setAutoCleanup(projectId: string, enabled: boolean): Promise<ProjectView> {
     return this.change(async () => {
       const record = await this.replace({
@@ -1381,6 +1395,12 @@ export class ProjectService {
   readFile(projectId: string, path: string): Promise<{ content: string; version: string }> {
     this.record(projectId);
     return this.change(() => this.folder.read(projectId, path));
+  }
+
+  /** Undefined when there is no such file; one that cannot be read throws. */
+  readFileIfPresent(projectId: string, path: string) {
+    this.record(projectId);
+    return this.change(() => this.folder.readIfPresent(projectId, path));
   }
 
   writeFile(
@@ -2572,7 +2592,7 @@ export class ProjectService {
   async readTeam(
     projectId: string,
     taskId: string,
-    file: 'team' | 'plan' | 'brief' | 'handoff' | 'notes' | 'all',
+    file: 'team' | 'plan' | 'brief' | 'handoff' | 'all',
     workerId?: string,
   ) {
     this.leadRecord(projectId);
@@ -2583,15 +2603,10 @@ export class ProjectService {
         : [];
     }
     const paths: string[] = [];
-    if (file === 'team' || file === 'all') paths.push('TEAM.md');
-    if (file === 'plan' || file === 'all') paths.push('PLAN.md');
     if (workerId && (file === 'brief' || file === 'all'))
       paths.push(`${workerFolder(taskId, workerId)}/BRIEF.md`);
-    if (file === 'notes' || file === 'all') {
-      const notes = await this.folder.notes(projectId);
-      notes.sort((a, b) => b.updatedAt - a.updatedAt);
-      paths.push(...notes.slice(0, 20).map(({ path }) => path));
-    }
+    if (file === 'team' || file === 'all') paths.push('TEAM.md');
+    if (file === 'plan' || file === 'all') paths.push('PLAN.md');
     const files = await Promise.all(
       paths.map(async (path) => {
         const entry = await this.folder.readIfPresent(projectId, path);

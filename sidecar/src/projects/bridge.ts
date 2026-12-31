@@ -14,6 +14,7 @@ import {
 } from '@droidex/protocol/wire';
 
 import { effectiveDowngradeProtection } from './projectIsolation.js';
+import { changeProjectContext, readProjectContext } from './projectStartPack.js';
 import type { ProjectRuntime } from './ProjectRuntime.js';
 import type { ProjectService } from './ProjectService.js';
 import { createTeller, type TellRuntime } from './tellWorkers.js';
@@ -66,6 +67,25 @@ const accessChange = z.discriminatedUnion('kind', [
       enabled: z.boolean(),
     })
     .strict(),
+]);
+
+const notePath = z.string().regex(/^notes\/[a-z0-9-]{1,64}\.md$/);
+const contextChange = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('pin'), path: notePath, pinned: z.boolean() }).strict(),
+  z
+    .object({
+      kind: z.literal('note'),
+      path: notePath.optional(),
+      title: z.string().trim().min(1).max(120),
+      body: z.string().trim().min(1).max(100_000),
+      baseVersion: id.optional(),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal('instructions'), text: z.string().max(20_000), baseVersion: id })
+    .strict(),
+  z.object({ kind: z.literal('remember'), text: message }).strict(),
+  z.object({ kind: z.literal('forget'), text: message }).strict(),
 ]);
 
 const narrowedKind = z.enum([
@@ -198,6 +218,10 @@ const commandSchema = z.discriminatedUnion('type', [
     .strict(),
   z.object({ type: z.literal('project.plan.read'), ...project }).strict(),
   z.object({ type: z.literal('project.worker.plan.read'), ...project, appSessionId: id }).strict(),
+  z.object({ type: z.literal('project.context.read'), ...project }).strict(),
+  z
+    .object({ type: z.literal('project.context.change'), ...projectWrite, change: contextChange })
+    .strict(),
   z.object({ type: z.literal('project.file.read'), ...project, path }).strict(),
   z
     .object({
@@ -236,6 +260,7 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.plan.read',
   'project.file.read',
   'project.worker.plan.read',
+  'project.context.read',
 ]);
 
 /**
@@ -700,6 +725,16 @@ async function runCommand(
         const todos = await readPlan(appSessionId);
         return { type: 'project.worker.plan.result', requestId, ok: true, todos };
       }
+      case 'project.context.read': {
+        const context = await readProjectContext(projects, command.projectId);
+        return { type: 'project.context.result', requestId, ok: true, context };
+      }
+      case 'project.context.change': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        await changeProjectContext(projects, command.projectId, command.change);
+        return { type: 'project.result', requestId, ok: true };
+      }
       case 'project.file.read': {
         const file = await projects.readFile(command.projectId, command.path);
         return { type: 'project.file.result', requestId, ok: true, path: command.path, ...file };
@@ -725,6 +760,8 @@ function resultType(commandType: string): Reply['type'] {
   switch (commandType) {
     case 'project.files.list':
       return 'project.files.result';
+    case 'project.context.read':
+      return 'project.context.result';
     case 'project.file.read':
     case 'project.file.write':
       return 'project.file.result';

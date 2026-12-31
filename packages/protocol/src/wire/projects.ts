@@ -347,6 +347,62 @@ export const projectFileResultSchema = z.discriminatedUnion('ok', [
   failure.extend({ type: z.literal('project.file.result') }),
 ]);
 
+export const projectContextSchema = z.object({
+  /** The estimate for `every` as it is sent. */
+  tokens: nonNegInt,
+  /** Absent when TEAM.md cannot be edited here. */
+  teamVersion: nonEmptyStr.optional(),
+  instructions: z.string(),
+  memory: z.array(z.string()),
+  /** What every task's worker is sent, in order. An empty `text` sends nothing. */
+  every: z.array(
+    z.object({
+      kind: z.enum(['instructions', 'memory', 'note', 'index']),
+      title: z.string(),
+      path: nonEmptyStr.optional(),
+      by: z.string().optional(),
+      updatedAt: finiteNum.optional(),
+      tokens: nonNegInt,
+      text: z.string(),
+    }),
+  ),
+  /** PLAN.md and every note. */
+  notes: z.array(
+    z.object({
+      path: nonEmptyStr,
+      title: z.string(),
+      by: z.string().optional(),
+      updatedAt: finiteNum,
+      tokens: nonNegInt,
+      pinned: z.boolean(),
+      /** The user wrote it, so it can be edited. */
+      yours: z.boolean(),
+      body: z.string().optional(),
+      version: nonEmptyStr.optional(),
+    }),
+  ),
+  /** Briefs and handoffs, which only their own task and the lead read. */
+  tasks: z.array(
+    z.object({
+      taskId: nonEmptyStr,
+      files: z.array(
+        z.object({
+          path: nonEmptyStr,
+          kind: z.enum(['brief', 'handoff']),
+          workerId: workerId.optional(),
+          updatedAt: finiteNum,
+          tokens: nonNegInt,
+        }),
+      ),
+    }),
+  ),
+});
+
+export const projectContextResultSchema = z.discriminatedUnion('ok', [
+  success.extend({ type: z.literal('project.context.result'), context: projectContextSchema }),
+  failure.extend({ type: z.literal('project.context.result') }),
+]);
+
 export const projectCleanupPreviewEntrySchema = z.object({
   canonicalPath: nonEmptyStr,
   branch: nonEmptyStr,
@@ -663,6 +719,7 @@ export const projectEventSchema = z.union([
   projectPlanResultSchema,
   projectWorkerPlanResultSchema,
   projectFileResultSchema,
+  projectContextResultSchema,
   projectDetailResultSchema,
   projectCleanupPreviewResultSchema,
 ]);

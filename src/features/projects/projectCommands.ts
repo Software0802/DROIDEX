@@ -4,6 +4,8 @@ import {
   type ProjectCleanupPreviewEntry,
   type ProjectConditionEvidenceInput,
   type ProjectConditionInput,
+  type ProjectContext,
+  type ProjectContextChange,
   type ProjectDetailView,
   type ProjectMergeProofInput,
   type ProjectMark,
@@ -204,6 +206,30 @@ export function readProjectFile(projectId: string, path: string) {
     requestId,
     projectId,
     path,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  }));
+}
+
+export async function readProjectContext(projectId: string): Promise<ProjectContext> {
+  return (
+    await requestProject('project.context.result', (requestId) => ({
+      type: 'project.context.read',
+      requestId,
+      projectId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).context;
+}
+
+export async function changeProjectContext(
+  projectId: string,
+  change: ProjectContextChange,
+): Promise<void> {
+  await requestProject('project.result', (requestId) => ({
+    type: 'project.context.change',
+    requestId,
+    projectId,
+    change,
     clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }

@@ -163,7 +163,9 @@ export function MemoryImportDialog({ defaultCwd, onImported, onClose }: MemoryIm
         cwd: defaultCwd,
       });
       if (mode === 'agent') {
-        toast.success('Read-only import session started. Distilled rules will be added to memory.');
+        toast.success(
+          'Sorting memories with the agent. Distilled rules will be added when it finishes.',
+        );
       } else {
         toast.success(
           `Imported ${String(result.importedCount)} ${result.importedCount === 1 ? 'memory' : 'memories'}` +

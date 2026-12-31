@@ -349,6 +349,7 @@ export async function unsubscribeTerminal(id: string): Promise<void> {
   await api.terminalUnsubscribe(id);
 }
 
+const FILES_DESKTOP_ONLY = 'Files are only available in the desktop app.';
 const pendingFilesRootAuthorizations = new Map<string, Promise<string>>();
 
 // Concurrent preview sections share one native authorization prompt per root;
@@ -359,7 +360,7 @@ export async function authorizeFilesRoot(root: string): Promise<string> {
   const key = normalizePath(root);
   const existing = pendingFilesRootAuthorizations.get(key);
   if (existing) return existing;
-  const request = requireDesktopApi('Files are only available in the desktop app.')
+  const request = requireDesktopApi(FILES_DESKTOP_ONLY)
     .filesAuthorizeRoot(root)
     .finally(() => {
       pendingFilesRootAuthorizations.delete(key);
@@ -369,20 +370,14 @@ export async function authorizeFilesRoot(root: string): Promise<string> {
 }
 
 export async function listDirectory(accessToken: string, relative = ''): Promise<FilesListing> {
-  return requireDesktopApi('Files are only available in the desktop app.').filesList(
-    accessToken,
-    relative,
-  );
+  return requireDesktopApi(FILES_DESKTOP_ONLY).filesList(accessToken, relative);
 }
 
 export async function readFilePreview(
   accessToken: string,
   relative: string,
 ): Promise<FilePreviewPayload> {
-  return requireDesktopApi('Files are only available in the desktop app.').filesPreview(
-    accessToken,
-    relative,
-  );
+  return requireDesktopApi(FILES_DESKTOP_ONLY).filesPreview(accessToken, relative);
 }
 
 /** Saves a Markdown file, refused when it no longer holds the `expected` text. */
@@ -392,7 +387,7 @@ export async function writeDocumentFile(
   expected: string,
   text: string,
 ): Promise<void> {
-  await requireDesktopApi('Files are only available in the desktop app.').filesWriteDocument(
+  await requireDesktopApi(FILES_DESKTOP_ONLY).filesWriteDocument(
     accessToken,
     relative,
     expected,
@@ -404,10 +399,7 @@ export async function readAttachmentPreview(
   path: string,
   maxBytes?: number,
 ): Promise<FilePreviewPayload> {
-  return requireDesktopApi('Files are only available in the desktop app.').attachmentPreview(
-    path,
-    maxBytes,
-  );
+  return requireDesktopApi(FILES_DESKTOP_ONLY).attachmentPreview(path, maxBytes);
 }
 
 export async function readAttachmentExcerpt(path: string): Promise<string | null> {

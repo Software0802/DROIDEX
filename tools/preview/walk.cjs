@@ -46,9 +46,13 @@ module.exports = (dir) => {
   };
   app.on('browser-window-created', (_, win) => win.webContents.setBackgroundThrottling(false));
   // main.cjs refuses a debugging port in every packaged build, this one included.
-  // This copy never leaves the test folder, so it opens one after that check.
+  // This copy never leaves the test folder, so it opens one after that check. The walk
+  // file can name the port, so several copies can run side by side.
   return () => {
-    app.commandLine.appendSwitch('remote-debugging-port', '4120');
+    app.commandLine.appendSwitch(
+      'remote-debugging-port',
+      fs.readFileSync(path.join(dir, 'walk'), 'utf8').trim() || '4140',
+    );
     app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
   };
 };

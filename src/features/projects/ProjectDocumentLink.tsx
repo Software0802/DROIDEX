@@ -5,7 +5,7 @@ import type { AnchorPoint } from '../../components/ui/usePopoverPosition';
 import { useLongPress } from '../../hooks/useLongPress';
 import { isDesktop, isRemoteClient } from '../../lib/desktop';
 import { openFiles } from '../../lib/openedFiles';
-import { isWorkspaceFilePath, pathFileName } from '../../lib/pathDisplay';
+import { pathFileName } from '../../lib/pathDisplay';
 import { toast } from '../../lib/toast';
 
 // A Project has no Review tab. Preview the document here without handing
@@ -34,12 +34,7 @@ export function ProjectDocumentLink({
     return children;
   }
   const open = () => {
-    openFiles({
-      kind: 'file',
-      path,
-      name: pathFileName(path),
-      workspaceRoot: isWorkspaceFilePath(path, [cwd]) ? cwd : undefined,
-    });
+    openFiles({ kind: 'file', path, name: pathFileName(path), workspaceRoot: cwd });
   };
   return (
     <>

@@ -11,6 +11,7 @@ test('Project document links preview the clicked file and cannot bypass workspac
   });
   await page.evaluate(() => {
     Reflect.set(window, 'droidex', {
+      canonicalPath: async (path: string) => path.replace(/^\/alias\//, '/repo/'),
       attachmentPreview: async (path: string) => ({
         category: 'text',
         previewable: true,
@@ -31,7 +32,7 @@ test('Project document links preview the clicked file and cannot bypass workspac
       role: 'primary',
       kind: 'text',
       ts: 1,
-      text: 'Read [Plan]( /tmp/实施包.md) and [Start](/tmp/开工%20提示.txt) before [Notes](docs/notes.md).',
+      text: 'Read [Plan]( /tmp/实施包.md) and [Start](/tmp/开工%20提示.txt) before [Notes](docs/notes.md).\n\n[Alias](/alias/docs/notes.md)',
     },
   });
   const chat = page.getByRole('region', { name: 'Project chat' });
@@ -47,8 +48,12 @@ test('Project document links preview the clicked file and cannot bypass workspac
   await expect(dialog).toContainText('/tmp/开工 提示.txt');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await chat.getByText('Notes', { exact: true }).click();
-  await expect(dialog).toContainText('Files access was not authorized.');
+  for (const label of ['Notes', 'Alias']) {
+    await chat.getByText(label, { exact: true }).click();
+    await expect(dialog).toContainText('Files access was not authorized.');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
 });
 
 test('words typed while a message is on its way to the lead stay in the composer', async ({

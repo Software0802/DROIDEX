@@ -11,7 +11,7 @@ import { ipcErrorMessage } from '../../lib/ipcError';
 import type { OpenedFiles } from '../../lib/openedFiles';
 import { relativeWorkspaceFilePath } from '../../lib/pathDisplay';
 import { toast } from '../../lib/toast';
-import { revealWorkspaceFile } from '../../lib/workspaceFileActions';
+import { revealWorkspaceFile, workspaceDocument } from '../../lib/workspaceFileActions';
 import { FilePreviewBody } from './FilePreviewPane';
 import { PreviewLoading, PreviewProblem } from './PreviewStatus';
 
@@ -25,10 +25,12 @@ export function useAttachedFile({ path, workspaceRoot }: Extract<OpenedFiles, { 
     async function load() {
       try {
         let payload: FilePreviewPayload;
-        if (workspaceRoot) {
-          const token = await authorizeFilesRoot(workspaceRoot);
+        const file = await workspaceDocument(path, workspaceRoot);
+        if (!active) return;
+        if (file) {
+          const token = await authorizeFilesRoot(file.root);
           if (!active) return;
-          payload = await readFilePreview(token, relativeWorkspaceFilePath(path, workspaceRoot));
+          payload = await readFilePreview(token, relativeWorkspaceFilePath(file.path, file.root));
         } else {
           payload = await readAttachmentPreview(path);
         }
@@ -43,10 +45,9 @@ export function useAttachedFile({ path, workspaceRoot }: Extract<OpenedFiles, { 
     };
   }, [path, workspaceRoot]);
   const reveal = () => {
-    const revealed = workspaceRoot
-      ? revealWorkspaceFile(workspaceRoot, path)
-      : revealAttachment(path);
-    revealed.catch((error: unknown) => toast.error(ipcErrorMessage(error)));
+    void workspaceDocument(path, workspaceRoot)
+      .then((file) => (file ? revealWorkspaceFile(file.root, file.path) : revealAttachment(path)))
+      .catch((error: unknown) => toast.error(ipcErrorMessage(error)));
   };
   const size = loaded && 'payload' in loaded ? loaded.payload.totalSize : 0;
   return { loaded, reveal, meta: fileSummary(attachmentDisplayName(path), size) };

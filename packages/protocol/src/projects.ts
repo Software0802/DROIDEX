@@ -162,6 +162,14 @@ export type ProjectCommand =
       clientProtocolVersion?: number;
     }
   | {
+      type: 'project.cleanup.set';
+      requestId: string;
+      projectId: string;
+      enabled: boolean;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
       type: 'project.rename';
       requestId: string;
       projectId: string;

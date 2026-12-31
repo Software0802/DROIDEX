@@ -18,6 +18,12 @@ export const projectWorkerViewSchema = z.object({
   reportedAt: finiteNum.optional(),
   changedFiles: nonNegInt.optional(),
   baseCommit: nonEmptyStr.optional(),
+  cleanup: z
+    .discriminatedUnion('state', [
+      z.object({ state: z.literal('kept'), reason: nonEmptyStr }),
+      z.object({ state: z.literal('removed'), bytes: finiteNum }),
+    ])
+    .optional(),
 });
 
 export const projectTaskViewSchema = z.object({
@@ -123,6 +129,7 @@ export const projectViewSchema = z
     cwd: nonEmptyStr,
     folder: nonEmptyStr,
     integrationBranch: nonEmptyStr.optional(),
+    autoCleanup: z.literal(false).optional(),
     lead: projectLeadSchema,
     earlierLeads: z.array(startedLeadSchema).optional(),
     tasks: z.array(projectTaskViewSchema),

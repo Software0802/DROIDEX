@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
@@ -175,6 +176,7 @@ import type {
   WorkerRequest,
   WorktreeBorrowingRelation,
   WorktreeRegistration,
+  WorkerCleanup,
 } from './types.js';
 import { harnessNames } from '../providers/harnessNames.js';
 
@@ -1120,6 +1122,47 @@ export class ProjectService {
       const record = await this.replace({ ...this.record(projectId), name: trimmed });
       await this.writeLead(record);
       return this.view(record);
+    });
+  }
+
+  setAutoCleanup(projectId: string, enabled: boolean): Promise<ProjectView> {
+    return this.change(async () => {
+      const record = await this.replace({
+        ...this.record(projectId),
+        autoCleanup: enabled ? undefined : false,
+      });
+      return this.view(record);
+    });
+  }
+
+  /** Records where a checkout's removal stands. False when the worker has moved on. */
+  setWorkerCleanup(
+    projectId: string,
+    worker: Pick<ProjectWorker, 'id' | 'assignmentId' | 'worktree'>,
+    cleanup: WorkerCleanup,
+  ): Promise<boolean> {
+    return this.change(async () => {
+      const record = this.find(projectId);
+      const current = workersOf(record?.tasks ?? []).find((entry) => entry.id === worker.id);
+      if (
+        !record ||
+        !current ||
+        current.assignmentId !== worker.assignmentId ||
+        current.worktree !== worker.worktree
+      )
+        return false;
+      // Saving an unchanged reason would announce a change that starts another look.
+      if (isDeepStrictEqual(current.cleanup, cleanup)) return true;
+      await this.replace({
+        ...record,
+        tasks: record.tasks.map((task) => ({
+          ...task,
+          workers: task.workers.map((entry) =>
+            entry === current ? { ...entry, cleanup } : entry,
+          ),
+        })),
+      });
+      return true;
     });
   }
 

@@ -815,6 +815,7 @@ export function projectView(
     cwd: record.cwd,
     folder,
     ...(record.integrationBranch && { integrationBranch: record.integrationBranch }),
+    ...(record.autoCleanup === false && { autoCleanup: false }),
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
     tasks: record.tasks.map(
@@ -841,6 +842,7 @@ export function projectView(
               changedFiles,
               worktree,
               baseCommit,
+              cleanup,
             }) => ({
               id,
               title: workerTitle ?? title,
@@ -854,6 +856,10 @@ export function projectView(
               ...(reportedAt !== undefined && { reportedAt }),
               ...(changedFiles !== undefined && { changedFiles }),
               ...(worktree && baseCommit && { baseCommit }),
+              ...(cleanup?.state === 'kept' && { cleanup }),
+              ...(cleanup?.state === 'removed' && {
+                cleanup: { state: cleanup.state, bytes: cleanup.bytes },
+              }),
             }),
           ),
         };

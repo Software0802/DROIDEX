@@ -349,6 +349,7 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
         answerGate: async () => '',
         answerFailure: async () => undefined,
         recordAnswer: () => undefined,
+        reclaimWorktrees: () => undefined,
         setLead: (pid, lead) => service.setLead(pid, lead),
         archive: (pid, archived) => service.archive(pid, archived),
         delete: (pid) => service.delete(pid),

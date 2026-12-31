@@ -37,6 +37,7 @@ test('all 4 trusted user entry points persist restrictions with verbatim origin 
     answerGate: () => Promise.reject(new Error('unused')),
     answerFailure: () => Promise.reject(new Error('unused')),
     recordAnswer: () => undefined,
+    reclaimWorktrees: () => undefined,
     setLead: (...args: Parameters<ProjectService['setLead']>) => service.setLead(...args),
     archive: (...args: Parameters<ProjectService['archive']>) => service.archive(...args),
     delete: (id: string) => service.delete(id),

@@ -1707,6 +1707,11 @@ export class SessionManager {
     }
   }
 
+  /** A Project worker's merged checkout. Work in it, or a process, keeps it. */
+  removeProjectWorktree(cwd: string, root: string) {
+    return this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished');
+  }
+
   private async removeWorktree(
     root: string,
     cwd: string,

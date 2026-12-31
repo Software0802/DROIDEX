@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { lstat, readFile, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -99,11 +100,14 @@ import type {
   ProjectRescue,
   ProjectWaiting,
   ProjectWorker,
+  WorkerCleanup,
   QueuedWorkerLaunch,
   WorkerFailure,
 } from './types.js';
 import type { WorkerToolPort } from './workerTools.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
+import { mergeTargetRef } from './projectEvidence.js';
+import { deleteReclaimedBranch, folderBytes, inspectForReclaim } from './worktreeReclaim.js';
 
 const runsRescue = (harness: ProviderKind) => harnessDefinition(harness).projects?.rescue === true;
 
@@ -121,6 +125,7 @@ type Manager = Pick<
   | 'projectInteractions'
   | 'appendStoredStatus'
   | 'setChatModel'
+  | 'removeProjectWorktree'
 > & {
   readonly chatLaunches: ProjectSessions;
 };
@@ -251,6 +256,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return this.manager.chatLaunches;
   }
 
+  private readonly reclaiming = new Map<string, Promise<void>>();
+
   /** Before any wake runs: finds the workers' worktrees and settles starts an earlier run left open. */
   async start(): Promise<void> {
     // Until history has loaded, a chat that ran looks like one that never existed.
@@ -269,9 +276,136 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     this.unsubscribeProjects = this.projects.onChange((projectId) => {
       this.releaseUnusedPorts(projectId);
       this.promoteQueuedWorkers(projectId);
+      this.reclaimWorktrees(projectId);
     });
     this.queue.start();
-    for (const { id } of this.projects.list()) this.promoteQueuedWorkers(id);
+    for (const { id } of this.projects.list()) {
+      this.promoteQueuedWorkers(id);
+      this.reclaimWorktrees(id, true);
+    }
+  }
+
+  /**
+   * Removes the checkouts of finished tasks whose work has merged. A look that
+   * kept one is repeated only when `again`: when a merge may since have happened.
+   */
+  reclaimWorktrees(projectId: string, again = false): void {
+    const earlier = this.reclaiming.get(projectId) ?? Promise.resolve();
+    const next = earlier
+      .then(() => this.reclaimFinished(projectId, again))
+      .catch((error: unknown) => {
+        console.warn('Could not clean up merged Project worktrees:', error);
+      });
+    this.reclaiming.set(projectId, next);
+  }
+
+  /** Resolves once the cleanup asked for so far has settled. */
+  async reclaimSettled(projectId: string): Promise<void> {
+    await this.reclaiming.get(projectId);
+  }
+
+  private reclaimable(projectId: string, again: boolean) {
+    const record = this.projects.find(projectId);
+    if (!record || record.archivedAt !== undefined || record.autoCleanup === false) return [];
+    const branches = `thread/project-${projectId.slice(0, 8)}-`;
+    return record.tasks
+      .filter((task) => task.state === 'done')
+      .flatMap((task) =>
+        task.workers
+          .filter(
+            (worker) =>
+              worker.state === 'done' &&
+              !worker.pendingStart &&
+              !worker.queuedLaunch &&
+              !!worker.worktree &&
+              // Only branches DROIDEX cut for this Project.
+              !!worker.branch?.startsWith(branches) &&
+              worker.cleanup?.state !== 'removed' &&
+              (again || worker.cleanup?.state !== 'kept'),
+          )
+          .map((worker) => ({ taskId: task.id, worker })),
+      );
+  }
+
+  private async reclaimFinished(projectId: string, again: boolean): Promise<void> {
+    if (this.closed || !this.reclaimable(projectId, again).length) return;
+    const record = this.projects.find(projectId);
+    if (!record) return;
+    const branch = record.integrationBranch;
+    // A merge made on the forge shows here only once it is fetched.
+    if (again && branch && !this.restrictsNetwork(projectId))
+      await updateIntegrationCheckout(record.cwd, branch);
+    const target = await mergeTargetRef(record);
+    const targets = [target, ...(branch ? [`refs/remotes/origin/${branch}`] : [])];
+    for (const { taskId, worker } of this.reclaimable(projectId, again)) {
+      const key = workspaceKey(projectId, worker.id);
+      // A restart of this worker waits its turn, and so does this.
+      if (this.startingWorkers.has(key)) continue;
+      this.startingWorkers.add(key);
+      try {
+        await this.reclaimWorktree(projectId, record.cwd, targets, worker);
+      } catch (error) {
+        console.warn(`Could not clean up ${taskId}/${worker.id}'s worktree:`, error);
+      } finally {
+        this.startingWorkers.delete(key);
+      }
+    }
+  }
+
+  private async reclaimWorktree(
+    projectId: string,
+    repo: string,
+    targets: string[],
+    worker: ProjectWorker,
+  ): Promise<void> {
+    const { worktree, branch, cleanup } = worker;
+    if (!worktree || !branch) return;
+    const save = (next: WorkerCleanup) => this.projects.setWorkerCleanup(projectId, worker, next);
+    const forbidden = () =>
+      this.closed ||
+      this.projects.find(projectId)?.autoCleanup === false ||
+      this.projects.unsavedRestrictionHold(projectId) !== undefined ||
+      this.projects
+        .activeRestrictions(projectId)
+        .some((rule) => rule.kind === 'no-delete' || rule.kind === 'ambiguous-restriction');
+    const finish = async (head: string, bytes: number) => {
+      await deleteReclaimedBranch(repo, branch, head);
+      await save({ state: 'removed', head, bytes, at: Date.now() });
+    };
+    if (!existsSync(worktree)) {
+      // Only a removal this started is finished here; a folder someone else
+      // removed leaves its branch as they left it.
+      if (cleanup?.state === 'removing') await finish(cleanup.head, cleanup.bytes);
+      return;
+    }
+    if (forbidden()) {
+      await save({ state: 'kept', reason: 'You asked that nothing be deleted.' });
+      return;
+    }
+    const verdict = await inspectForReclaim({ repo, worktree, branch, targets });
+    if ('keep' in verdict) {
+      await save({ state: 'kept', reason: verdict.keep });
+      return;
+    }
+    const bytes = await folderBytes(worktree);
+    if (!(await save({ state: 'removing', head: verdict.head, bytes })) || forbidden()) return;
+    await this.manager.removeProjectWorktree(worktree, repo);
+    if (existsSync(worktree)) {
+      await save({ state: 'kept', reason: 'A chat or process is using it, or it just changed.' });
+      return;
+    }
+    await finish(verdict.head, bytes);
+  }
+
+  private restrictsNetwork(projectId: string): boolean {
+    return this.projects
+      .activeRestrictions(projectId)
+      .some(
+        (rule) =>
+          rule.kind === 'no-network' ||
+          rule.kind === 'local-only' ||
+          rule.kind === 'ambiguous-restriction',
+      );
   }
 
   /**
@@ -502,6 +636,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             this.failed(projectId, `Could not release the lead: ${errorMessage(error)}`);
           });
         this.queue.kick(projectId);
+        // The turn may have merged the work of a task resolved earlier.
+        this.reclaimWorktrees(projectId, true);
         return;
       }
       case 'question.requested': {
@@ -2435,14 +2571,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           );
         workspace = { worktree: existing.worktree, branch: existing.branch };
       } else {
-        const skipRemoteFetch = this.projects
-          .activeRestrictions(projectId)
-          .some(
-            (rule) =>
-              rule.kind === 'no-network' ||
-              rule.kind === 'local-only' ||
-              rule.kind === 'ambiguous-restriction',
-          );
+        const skipRemoteFetch = this.restrictsNetwork(projectId);
         if (record.integrationBranch && !input.reviewBase && !skipRemoteFetch) {
           let update = this.updatingCheckouts.get(record.cwd);
           if (!update) {

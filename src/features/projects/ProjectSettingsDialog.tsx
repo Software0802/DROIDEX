@@ -5,9 +5,11 @@ import { Button } from '../../components/ui/Button';
 import { Collapse } from '../../components/ui/Collapse';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components/ui/Dialog';
 import { Field, Input } from '../../components/ui/Field';
+import { Switch } from '../../components/Switch';
 import { Row, RowCaret } from '../../components/ui/Row';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
-import { readProjectDetail, renameProject } from './projectCommands';
+import { formatBytes } from './formatBytes';
+import { readProjectDetail, renameProject, setProjectCleanup } from './projectCommands';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
 
 const LIMIT_STATE_LABELS: Record<ProjectDetailView['routingRationale']['limitState'], string> = {
@@ -24,12 +26,6 @@ const CLEANUP_VERDICT_LABELS: Record<
   retain: 'Retain',
   'unverifiable-retain': 'Unverifiable — retain',
 };
-
-function formatSummaryBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 /* The Project's name and a quiet read-only routing rationale section.
    The lead's harness and model remain the composer's to pick, and archiving
@@ -52,6 +48,16 @@ export function ProjectSettingsDialog({
   const liveDetail = useProjectRead(project.id, project.updatedAt, readProjectDetail);
   const detail = detailOverride ?? liveDetail;
   const renamed = name.trim() !== project.name;
+  const [cleanup, setCleanup] = useState(project.autoCleanup !== false);
+
+  const toggleCleanup = (enabled: boolean) => {
+    setCleanup(enabled);
+    setError(undefined);
+    setProjectCleanup(project.id, enabled).catch((toggleError: unknown) => {
+      setCleanup(!enabled);
+      setError(toggleError instanceof Error ? toggleError.message : String(toggleError));
+    });
+  };
 
   const save = async () => {
     setBusy(true);
@@ -92,6 +98,16 @@ export function ProjectSettingsDialog({
               }}
             />
           </Field>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-body text-primary">Remove merged worktrees</p>
+              <p className="text-caption text-secondary">
+                Frees their disk space once a finished task’s work is in the Project branch.
+                Anything unsaved keeps them.
+              </p>
+            </div>
+            <Switch label="Remove merged worktrees" checked={cleanup} onChange={toggleCleanup} />
+          </div>
           {error && (
             <p role="alert" className="text-body text-danger">
               {error}
@@ -297,7 +313,7 @@ function RoutingRationaleBody({
                     </span>
                   </div>
                   <span className="break-words tabular-nums text-muted">
-                    Est. {formatSummaryBytes(entry.estimatedLogicalBytes)}
+                    Est. {formatBytes(entry.estimatedLogicalBytes)}
                     {entry.retainReasons.length > 0
                       ? ` · ${entry.retainReasons.join('; ')}`
                       : ''}

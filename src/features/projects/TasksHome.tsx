@@ -36,6 +36,7 @@ import { groupTasks } from './taskGroups';
 import type { ProjectRead } from './useProjectRead';
 import { useAnswers } from './waitingAnswers';
 import { useTasksNeedingYou, type NeedingYou } from './waitingEntries';
+import { formatBytes } from './formatBytes';
 
 /** How many finished tasks show while Done is folded, the latest first. */
 const LATEST_DONE = 5;
@@ -331,7 +332,8 @@ function TaskMade({
   onOpenWorker: (workerId: string) => void;
 }) {
   const filesWorker = task.workers.findLast((worker) => worker.changedFiles);
-  if (pullRequests.length === 0 && !filesWorker) return null;
+  const cleanup = cleanupNote(task);
+  if (pullRequests.length === 0 && !filesWorker && !cleanup) return null;
   return (
     <span className="pointer-events-auto relative -my-1 -mr-2.5 flex min-w-0 flex-wrap justify-end">
       {pullRequests.map((read) => {
@@ -347,8 +349,25 @@ function TaskMade({
           }}
         />
       )}
+      {cleanup && (
+        <span className="mr-2.5 w-full break-words text-right text-caption text-muted">
+          {cleanup}
+        </span>
+      )}
     </span>
   );
+}
+
+/** What became of the task's checkouts: the space given back, and why one stayed. */
+function cleanupNote(task: ProjectTaskView): string | undefined {
+  const cleanups = task.workers.flatMap((worker) => worker.cleanup ?? []);
+  const removed = cleanups.flatMap((cleanup) => (cleanup.state === 'removed' ? [cleanup.bytes] : []));
+  const kept = cleanups.flatMap((cleanup) => (cleanup.state === 'kept' ? [cleanup.reason] : []));
+  const freed = removed.length
+    ? `Worktree removed, ${formatBytes(removed.reduce((sum, bytes) => sum + bytes, 0))} freed`
+    : undefined;
+  const why = kept.length ? `Worktree kept: ${[...new Set(kept)].join(' ')}` : undefined;
+  return [freed, why].filter(Boolean).join(' · ') || undefined;
 }
 
 /* Who has the task now: its running workers, else its latest. The row opens

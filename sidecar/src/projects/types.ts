@@ -77,7 +77,15 @@ export type FailureChoice =
   | { kind: 'wait'; at: number }
   | { kind: 'keep-paused' };
 
-export interface ProjectWorker extends Omit<ProjectWorkerView, 'title'> {
+/** Where the automatic removal of a finished worker's checkout stands. */
+export type WorkerCleanup =
+  | { state: 'kept'; reason: string }
+  /** Saved before anything is deleted, so an interrupted removal finishes later. */
+  | { state: 'removing'; head: string; bytes: number }
+  | { state: 'removed'; head: string; bytes: number; at: number };
+
+export interface ProjectWorker extends Omit<ProjectWorkerView, 'title' | 'cleanup'> {
+  cleanup?: WorkerCleanup;
   title?: string;
   /** At least one launch of this worker took its first turn. */
   started?: true;
@@ -502,6 +510,8 @@ export interface ProjectRecord {
   hasGit?: boolean;
   /** The branch `cwd` has checked out, which the Project's pull requests merge into. */
   integrationBranch?: string;
+  /** Set only when the user turned off removing merged checkouts. */
+  autoCleanup?: false;
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];

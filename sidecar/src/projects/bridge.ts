@@ -78,6 +78,9 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.detail.read'), ...project }).strict(),
   z.object({ type: z.literal('project.cleanup.preview'), ...project }).strict(),
   z.object({ type: z.literal('project.rename'), ...projectWrite, name: z.string().max(200) }).strict(),
+  z
+    .object({ type: z.literal('project.cleanup.set'), ...projectWrite, enabled: z.boolean() })
+    .strict(),
   z.object({ type: z.literal('project.lead.set'), ...projectWrite, lead }).strict(),
   z
     .object({ type: z.literal('project.archive'), ...projectWrite, archived: z.boolean() })
@@ -166,7 +169,13 @@ interface Projects {
   projects: ProjectService;
   runtime: Pick<
     ProjectRuntime,
-    'answerGate' | 'answerFailure' | 'recordAnswer' | 'setLead' | 'archive' | 'delete'
+    | 'answerGate'
+    | 'answerFailure'
+    | 'recordAnswer'
+    | 'setLead'
+    | 'archive'
+    | 'delete'
+    | 'reclaimWorktrees'
   >;
 }
 
@@ -420,6 +429,13 @@ async function runCommand(
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         const project = await projects.rename(command.projectId, command.name);
+        return { type: 'project.result', requestId, ok: true, project };
+      }
+      case 'project.cleanup.set': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        const project = await projects.setAutoCleanup(command.projectId, command.enabled);
+        if (command.enabled) runtime.reclaimWorktrees(command.projectId, true);
         return { type: 'project.result', requestId, ok: true, project };
       }
       case 'project.lead.set': {

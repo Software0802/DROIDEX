@@ -98,6 +98,15 @@ const worker = z
     worktree: text.optional(),
     branch: text.optional(),
     baseCommit: text.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
+    cleanup: z
+      .discriminatedUnion('state', [
+        z.object({ state: z.literal('kept'), reason: text }).strict(),
+        z.object({ state: z.literal('removing'), head: text, bytes: z.number().min(0) }).strict(),
+        z
+          .object({ state: z.literal('removed'), head: text, bytes: z.number().min(0), at: time })
+          .strict(),
+      ])
+      .optional(),
     ...assignment,
     commandGrants: z
       .array(
@@ -461,6 +470,7 @@ const recordShape = {
   cwd: text,
   hasGit: z.boolean().optional(),
   integrationBranch: text.optional(),
+  autoCleanup: z.literal(false).optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),
@@ -976,6 +986,7 @@ export function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Recor
 }
 
 const RECORD_FIELDS_LEGACY_DROPS = [
+  'autoCleanup',
   'conditionRevision',
   'conditions',
   'deliveryStages',
@@ -1010,7 +1021,15 @@ function keepWhatLegacyCannotHold(legacy: ProjectRecord, saved: ProjectRecord): 
     tasks: legacy.tasks.map((task) => {
       const before = saved.tasks.find((known) => known.id === task.id);
       const next = { ...task };
-      if (before) for (const key of TASK_FIELDS_LEGACY_DROPS) copyMissing(next, before, key);
+      if (before) {
+        for (const key of TASK_FIELDS_LEGACY_DROPS) copyMissing(next, before, key);
+        next.workers = task.workers.map((worker) => {
+          const known = before.workers.find((entry) => entry.id === worker.id);
+          const restored = { ...worker };
+          if (known) copyMissing(restored, known, 'cleanup');
+          return restored;
+        });
+      }
       return next;
     }),
   };

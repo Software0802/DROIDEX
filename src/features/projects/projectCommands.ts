@@ -48,6 +48,16 @@ export async function renameProject(projectId: string, name: string): Promise<vo
   }));
 }
 
+export async function setProjectCleanup(projectId: string, enabled: boolean): Promise<void> {
+  await requestProject('project.result', (requestId) => ({
+    type: 'project.cleanup.set',
+    requestId,
+    projectId,
+    enabled,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  }));
+}
+
 // A model on the lead's own harness may apply only after the lead's turn, so
 // the answer can take as long as that turn.
 export async function setProjectLead(projectId: string, lead: ProjectLeadChoice): Promise<void> {

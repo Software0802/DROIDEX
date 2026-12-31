@@ -52,6 +52,7 @@ export async function isAncestor(cwd: string, commit: string, of: string): Promi
 
 /** A commit already holds `head` when it descends from it or has exactly the same files. */
 async function holds(cwd: string, commit: string, head: string) {
+  if (head === commit) return true;
   if (await isAncestor(cwd, head, commit)) return true;
   const tree = (revision: string) => safeGitReadOnly(cwd, ['rev-parse', `${revision}^{tree}`]);
   return (await tree(head)) === (await tree(commit));
@@ -69,7 +70,9 @@ const beforeTheFix = (condition: AcceptanceCondition) =>
 async function scopeHeads(record: ProjectRecord, taskId: string | undefined, folder = true) {
   const workers = authorWorkers(record, taskId);
   const heads = await Promise.all(
-    workers.map(async ({ worktree, branch }) => {
+    workers.map(async ({ worktree, branch, cleanup }) => {
+      // A removed checkout ended where it was checked, and nothing more can land in it.
+      if (cleanup?.state === 'removed') return cleanup.head;
       if (worktree && existsSync(worktree)) return commitOf(worktree, 'HEAD');
       return branch ? commitOf(record.cwd, `refs/heads/${branch}`) : undefined;
     }),

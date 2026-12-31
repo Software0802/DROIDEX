@@ -27,6 +27,7 @@ function stubRuntime(projects: ProjectService) {
     answerGate: async () => '',
     answerFailure: async () => undefined,
     recordAnswer: () => undefined,
+    reclaimWorktrees: () => undefined,
     setLead: (projectId: string, lead: { provider: 'claude' | 'codex' | 'droid'; modelId?: string }) =>
       projects.setLead(projectId, lead),
     archive: (projectId: string, archived: boolean) => projects.archive(projectId, archived),

@@ -111,6 +111,7 @@ const {
 const { getAppIconMode, applyAppIcon } = require('./appIcon.cjs');
 const { createNotificationActivation } = require('./notificationActivation.cjs');
 const { registerNotificationIpc } = require('./notificationIpc.cjs');
+const profileImport = require('./profileImport.cjs');
 const { registerRendererStorageIpc } = require('./rendererStorageIpc.cjs');
 const { registerDiagnosticsIpc } = require('./diagnosticsIpc.cjs');
 const { registerAppPreferencesIpc } = require('./appPreferencesIpc.cjs');
@@ -336,6 +337,12 @@ protocol.registerSchemesAsPrivileged([
 // the main one without fighting over the Chromium profile lock.
 const userDataPath = userDataOverride || path.join(app.getPath('appData'), APP_NAME);
 try {
+  profileImport.finish(userDataPath);
+} catch (error) {
+  // The profile is as it was before the import, which can be run again.
+  console.error('[import] could not finish:', error);
+}
+try {
   fs.mkdirSync(userDataPath, { recursive: true });
 } catch (cause) {
   throw new Error(
@@ -482,6 +489,16 @@ app.whenReady().then(async () => {
     registerMacPermissionsIpc({ ipcMain, assertRenderer: assertMainRenderer, macPermissions });
     void macPermissions.removeOutdatedEntries();
   }
+  profileImport.registerProfileImportIpc({
+    ipcMain,
+    assertRenderer: assertMainRenderer,
+    profile: userDataPath,
+    restart: async () => {
+      await sidecarSupervisor.stop();
+      relaunchApp();
+    },
+    logError: (message, error) => console.error('[import] %s:', message, error),
+  });
   profileUsage.registerIpc(desktopIpc);
   sidecarSupervisor.registerIpc(desktopIpc);
   registerNotificationIpc({ desktopIpc, remoteAccess, notificationActivation });

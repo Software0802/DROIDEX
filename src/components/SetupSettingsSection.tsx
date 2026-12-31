@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useOnboarding } from '../hooks/useOnboarding';
-import { isRemoteClient } from '../lib/desktop';
+import { desktopApi, isRemoteClient } from '../lib/desktop';
 import { usePrivacyMode } from '../lib/privacyMode';
 import { getAppVersion } from '../lib/onboarding';
 import {
@@ -29,6 +29,20 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void getAppVersion().then(setAppVersion);
   }, []);
+
+  const [canImport, setCanImport] = useState(false);
+  useEffect(() => {
+    if (isRemoteClient()) return;
+    void desktopApi()
+      ?.getProfileImport()
+      .then(({ available }) => {
+        setCanImport(available);
+      });
+  }, []);
+  const openSetup = () => {
+    window.dispatchEvent(new CustomEvent('droid:open-onboarding'));
+    onClose();
+  };
 
   const privacyMode = usePrivacyMode();
   const cliAuto = onboarding?.cliAutoUpdate ?? true;
@@ -159,16 +173,20 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
       <SectionHeader title="Onboarding" />
       <Card>
         <SettingRow label="Run setup again" description="Re-open the first-run setup tour.">
-          <Button
-            size="sm"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('droid:open-onboarding'));
-              onClose();
-            }}
-          >
+          <Button size="sm" onClick={openSetup}>
             Run setup
           </Button>
         </SettingRow>
+        {canImport && (
+          <SettingRow
+            label="Import from DROIDEX"
+            description="Copies the projects, chats and settings of the DROIDEX installed beside this one."
+          >
+            <Button size="sm" onClick={openSetup}>
+              Import…
+            </Button>
+          </SettingRow>
+        )}
       </Card>
     </div>
   );

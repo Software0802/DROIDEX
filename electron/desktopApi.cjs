@@ -121,6 +121,10 @@ function createDesktopApi({ invoke, on }) {
     setHardwareAcceleration: (enabled) =>
       invoke('hardware-acceleration-preference-set', { enabled }),
     relaunchApp: () => invoke('app-relaunch'),
+    getProfileImport: () => invoke('profile-import-status'),
+    startProfileImport: () => invoke('profile-import-start'),
+    getProfileImportResult: () => invoke('profile-import-result'),
+    dismissProfileImportResult: () => invoke('profile-import-seen'),
     setAppIcon: (mode) => invoke('app-set-icon', { mode }),
     setWindowAppearance: (appearance) => invoke('window-appearance-set', appearance),
     openExternal: (url) => invoke('open-external', { url }),

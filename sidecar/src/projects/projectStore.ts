@@ -527,6 +527,22 @@ const recordShape = {
   pinnedNotes: z.array(text).optional(),
   models: projectModelsSchema.optional(),
   notify: projectNotifySchema.optional(),
+  tidy: z
+    .object({
+      everyDays: z.union([z.literal(1), z.literal(3), z.literal(7)]).optional(),
+      dueAt: time.optional(),
+      askedAt: time.optional(),
+      lastAt: time.optional(),
+      team: z.array(text).optional(),
+      seen: z.array(text).optional(),
+      removed: z.array(z.object({ text, at: time }).strict()).optional(),
+      undo: z
+        .object({ removed: z.array(text), added: z.array(text) })
+        .strict()
+        .optional(),
+    })
+    .strict()
+    .optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),
@@ -1059,6 +1075,7 @@ const RECORD_FIELDS_LEGACY_DROPS = [
   'pinnedNotes',
   'models',
   'notify',
+  'tidy',
   'dispatch',
   'conditionRevision',
   'conditions',

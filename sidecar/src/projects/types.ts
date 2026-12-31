@@ -5,6 +5,7 @@ import type {
   ProjectLead,
   ProjectMark,
   ProjectNotify,
+  ProjectTidyDays,
   ProjectRole,
   ProjectRoleModel,
   StartedLead,
@@ -535,6 +536,23 @@ interface ProjectDispatch {
   earlier?: Partial<Record<string, EarlierRun>>;
 }
 
+/** Where a Project's memory tidy-up stands. */
+export interface ProjectTidy {
+  everyDays?: ProjectTidyDays;
+  dueAt?: number;
+  /** When the lead was asked, until it answers or the user changes memory. */
+  askedAt?: number;
+  lastAt?: number;
+  /** Memory lines the team wrote on its own, the only ones a tidy-up changes. */
+  team?: string[];
+  /** Memory as the last tidy-up left it, to count what is new since. */
+  seen?: string[];
+  /** Lines taken out of memory, newest last. */
+  removed?: { text: string; at: number }[];
+  /** The last tidy-up: what it took out, and the lines it wrote instead. */
+  undo?: { removed: string[]; added: string[] };
+}
+
 export interface ProjectRecord {
   /** A UUID, which also names the Project folder. */
   id: string;
@@ -559,6 +577,8 @@ export interface ProjectRecord {
   /** The models the user set for this Project's roles. The lead's is `lead`. */
   models?: Partial<Record<ProjectRole, ProjectRoleModel>>;
   notify?: ProjectNotify;
+  /** Absent on Projects from before memory was tidied, which never tidy by themselves. */
+  tidy?: ProjectTidy;
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];

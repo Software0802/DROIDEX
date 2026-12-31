@@ -426,6 +426,30 @@ and the page shows no number.
 `notes` lists them by title, author and size; `all` returns the brief first, so
 a long answer never cuts it.
 
+## Tidying memory
+
+The user picks how often under Memory in the Project's settings: every day,
+every three days, every week or never, and can ask for one at once. A new
+Project starts weekly. One from before this never tidies by itself.
+
+When one is due DROIDEX wakes the lead, which answers with one `tidy_memory`
+call: merge lines, shorten one, drop one, or move it to
+`notes/from-memory.md`, which a task opens when it needs it. The call applies
+whole or not at all, so a lead that fails, stops or never answers leaves memory
+as it was. `projectTidy.ts` refuses it unless DROIDEX asked within the last day
+and the user has not changed memory since, when it names a line the team did not
+write on its own, takes out more than half of those lines (two are always
+allowed) or would leave memory empty. A line the user added, edited by hand,
+brought back or asked the lead to remember is theirs. Instructions, notes and
+which notes are pinned are never touched.
+
+A scheduled tidy-up runs only once twenty lines are new since the last, waits an
+hour while the Project is at work or its lead has stopped, and moves its next
+time on as it asks, so a restart asks once. An archived Project does not tidy.
+What a tidy-up or the lead's `remember` takes out is listed on the Memory page,
+where it can be brought back, and the last tidy-up can be undone. `tidy` in the
+record holds all of it.
+
 ## Who can reach a Project
 
 A new Project is closed. Its chats, `TEAM.md` and other files, its Library
@@ -501,8 +525,9 @@ the first plan; `project.worker.plan.read` with `project.worker.plan.result`, a
 worker's newest to-do list read from its stored chat, for one older than the
 history the window holds; and `project.file.read` and `project.file.write` with
 `project.file.result`; `project.context.read` with `project.context.result`, the
-three layers, their exact text and estimates; and `project.context.change` (pin
-a note, add or edit one, set the instructions, remember or forget a line) with
+three layers, their exact text, estimates and the memory tidy-up; and
+`project.context.change` (pin a note, add or edit one, set the instructions,
+remember, forget or restore a line, set or undo a tidy-up) with
 `project.result`. `project.message` queues the user's message for the
 lead's next wake. `project.answer` answers a "Waiting on you" item. Approve or
 Deny goes straight to the worker that asked for approval. DROIDEX carries out

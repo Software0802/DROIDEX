@@ -12,11 +12,12 @@ import type {
 import { approxTokens } from '../library/approxTokens.js';
 import { editTeamLine, parseTeam, setTeamSection } from './formats.js';
 import { localTime } from './localTime.js';
+import { changeTidy, tidyView, userChanged } from './projectTidy.js';
 import type { ProjectService } from './ProjectService.js';
 
 type Sources = Pick<
   ProjectService,
-  'files' | 'readFile' | 'readFileIfPresent' | 'pinnedNotes' | 'read'
+  'files' | 'readFile' | 'readFileIfPresent' | 'pinnedNotes' | 'read' | 'find'
 >;
 
 const USER = 'You';
@@ -121,6 +122,7 @@ export async function readProjectContext(
     ...(teamFile && parsed?.ok && { teamVersion: teamFile.version }),
     instructions: instructions.map((rule) => rule.replaceAll('\n', '\n  ')).join('\n'),
     memory,
+    tidy: tidyView(projects.find(projectId) ?? {}, memory),
     every,
     notes: [
       ...(plan ? [{ ...plan, pinned: false }] : []),
@@ -169,7 +171,7 @@ export function packText(every: readonly ProjectContextItem[]): string {
 }
 
 export async function changeProjectContext(
-  projects: Sources & Pick<ProjectService, 'writeFile' | 'pinNote'>,
+  projects: Sources & Pick<ProjectService, 'writeFile' | 'pinNote' | 'changeStops'>,
   projectId: string,
   change: ProjectContextChange,
 ): Promise<void> {
@@ -189,12 +191,20 @@ export async function changeProjectContext(
       await projects.writeFile(projectId, change.path, next, change.baseVersion);
       return;
     }
+    case 'tidy-every':
+    case 'tidy-now':
+    case 'tidy-undo':
+    case 'restore':
+      await changeTidy(projects, projectId, change);
+      return;
     default: {
       const { content, version } = await projects.readFile(projectId, 'TEAM.md');
       const next = editedTeam(content, change);
-      if (next === content) return;
       const base = change.kind === 'instructions' ? change.baseVersion : version;
-      await projects.writeFile(projectId, 'TEAM.md', next, base);
+      if (next !== content) await projects.writeFile(projectId, 'TEAM.md', next, base);
+      // A line the user writes again is theirs, even when memory already held it.
+      if (change.kind !== 'instructions')
+        await userChanged(projects, projectId, change.text.trim());
     }
   }
 }

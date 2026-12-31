@@ -603,7 +603,7 @@ test('a failed lead leaves its workers running, queues their reports, and one ta
   assert.match(prompt, /T2 done\nThe test for the entry passes\./);
   const restarted = record().lead.appSessionId;
   assert.ok(restarted && restarted !== 'lead');
-  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-9');
+  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-10');
   assert.deepEqual(record().waiting, []);
   assert.deepEqual(record().inbox, []);
   assert.equal(worker('T1').state, 'working');

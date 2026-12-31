@@ -69,6 +69,65 @@ test('a worker is sent the text the Context page shows and counts, and a pin rea
   assert.doesNotMatch(restarted, /database up/);
 });
 
+test('the first message is exactly the brief and this Project’s first layer', async (t) => {
+  const { call, change, brief, sent, service, root, id, read } = await launches(t);
+  const other = await service.create({
+    name: 'Other',
+    goal: 'Elsewhere',
+    cwd: root,
+    lead: { provider: 'claude' },
+  });
+  const theirs = (value: Parameters<typeof changeProjectContext>[2]) =>
+    changeProjectContext(service, other.id, value);
+  await theirs({ kind: 'remember', text: 'Only the other Project knows this' });
+  await theirs({ kind: 'note', title: 'Their note', body: 'Private.' });
+  await theirs({ kind: 'pin', path: 'notes/their-note.md', pinned: true });
+
+  await call('remember', { section: 'rules', text: 'Keep it small' });
+  await change({ kind: 'remember', text: 'Tests need the database up' });
+  await change({ kind: 'note', title: 'Given', body: 'Everyone reads this.' });
+  await change({ kind: 'note', title: 'Asked', body: 'Opened on demand.' });
+  await change({ kind: 'pin', path: 'notes/given.md', pinned: true });
+  // Another task's own file stays inside that task.
+  await service.writeFile(
+    id,
+    'tasks/T2/HANDOFF.md',
+    '# T2 handoff\nstatus: done\nupdated: today\nsummary: Only T2 reads this.\n',
+  );
+  await call('start_agent', start);
+
+  const tokens = async (path: string) => String(approxTokens((await read(path)).content));
+  assert.equal(
+    sent.get('T1'),
+    [
+      await brief('T1'),
+      '## Instructions\n\n- Keep it small',
+      '## Memory\n\n- Tests need the database up',
+      `## Note: Given (notes/given.md)\n\n${(await read('notes/given.md')).content.trim()}`,
+      [
+        '## Open only when your task needs it',
+        '',
+        'Use read_team with file "plan", or file "note" and the path as name.',
+        `- PLAN.md, about ${await tokens('PLAN.md')} tokens`,
+        `- notes/asked.md: Asked, by You, about ${await tokens('notes/asked.md')} tokens`,
+      ].join('\n'),
+    ].join('\n\n'),
+  );
+});
+
+test('a Project with nothing written yet has nothing to add to a brief', async (t) => {
+  const { service, root } = await launches(t);
+  const empty = await service.create({
+    name: 'Empty',
+    goal: 'Nothing yet',
+    cwd: root,
+    lead: { provider: 'claude' },
+  });
+  const { every, tokens } = await readProjectContext(service, empty.id);
+  assert.equal(packText(every), '');
+  assert.equal(tokens, 0);
+});
+
 test('a task lists the notes, opens one, and keeps its brief whole when the rest is long', async (t) => {
   const { call, change, brief, worker, service, id, read: file } = await launches(t);
   // TEAM.md past what one read returns, as a long-running Project's can grow.

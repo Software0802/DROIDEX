@@ -291,7 +291,18 @@ test(
     assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, env);
     assert.equal(h.runtime.createCalls.at(-1)?.systemPrompt, PROJECT_WORKER_GUIDE);
     await worker.waitForPrompts(1);
-    assert.equal(worker.prompts[0], brief);
+    // The brief, then the only thing this Project's tasks start with: what they can open.
+    assert.equal(
+      worker.prompts[0],
+      [
+        brief,
+        '',
+        '## Open only when your task needs it',
+        '',
+        'Use read_team with file "plan", or file "note" and the path as name.',
+        '- PLAN.md, about 55 tokens',
+      ].join('\n'),
+    );
     // The fake stream is empty. Let the lead receive its wake before reading the handoff.
     await fastForward(t, lead.waitForPrompts(2));
     assert.match(

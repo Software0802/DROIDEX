@@ -24,10 +24,9 @@ export class DispatchSettingsFile {
       return saved.own ? saved : { ...saved, levels: STARTING_SETTINGS.levels };
     } catch (error) {
       // Falling back would hand work to models the user may have taken out.
-      throw new Error(
-        'The saved work levels could not be read. Reset them in Settings, under Configuration.',
-        { cause: error },
-      );
+      throw new Error(`The saved work levels could not be read. Fix or remove ${this.path}.`, {
+        cause: error,
+      });
     }
   }
 

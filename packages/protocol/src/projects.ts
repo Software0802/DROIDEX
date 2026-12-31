@@ -20,6 +20,8 @@ import type {
   projectTaskCommitContributorSchema,
   workerRouteSchema,
   dispatchSettingsSchema,
+  projectChoiceSchema,
+  projectStoppedStartSchema,
 } from './wire/projects.js';
 import type { ProviderKind } from './harnesses.js';
 
@@ -105,6 +107,9 @@ export type WorkKind = (typeof WORK_KINDS)[number];
 
 /** Why a worker runs on its model, saved when the model was chosen. */
 export type WorkerRoute = z.infer<typeof workerRouteSchema>;
+
+export type ProjectChoice = z.infer<typeof projectChoiceSchema>;
+export type ProjectStoppedStart = z.infer<typeof projectStoppedStartSchema>;
 
 /** Which models each level may use, as `harness/model`, for every Project. */
 export type DispatchSettings = z.infer<typeof dispatchSettingsSchema>;

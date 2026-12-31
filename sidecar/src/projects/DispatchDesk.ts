@@ -23,6 +23,8 @@ interface Host {
   projects: ProjectService;
   limits: () => Pick<HarnessLimits, 'read'>;
   catalog: () => Promise<ProviderStatus[]>;
+  /** Resolves once this harness has answered, or its check has ended. */
+  whenChecked: (harness: ProviderKind) => Promise<void>;
   altCatalog: (profile: DroidProfile) => Promise<Catalog>;
   failed: (projectId: string, message: string) => void;
 }
@@ -56,6 +58,10 @@ export class DispatchDesk {
 
   /** Every model a signed-in account can run now. A login that cannot be read offers none. */
   async offerings(immediate = false): Promise<Offering[]> {
+    // Just after a launch some harnesses have not answered, and their work must not go elsewhere.
+    const known = await this.host.catalog();
+    const unanswered = PROJECT_HARNESSES.filter((kind) => !known.some((s) => s.provider === kind));
+    await Promise.all(unanswered.map((kind) => this.host.whenChecked(kind)));
     const { harnesses } = await this.host.limits().read(undefined, { immediate });
     const catalog = await this.host.catalog();
     const now = Date.now();

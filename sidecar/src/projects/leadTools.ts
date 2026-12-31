@@ -521,14 +521,15 @@ export function leadTools(
       const diff = source.baseCommit ? `; git diff ${source.baseCommit} shows them` : '';
       reviewNote = `Review ${source.id}'s committed changes read-only${diff}. Report your findings. Do not commit or push.`;
     }
-    const pullRequestNote =
-      record.integrationBranch &&
-      `Open pull requests against ${record.integrationBranch}, the Project's integration branch.`;
     const words = briefWords(input, record, port);
     const placed = previous
       ? undefined
       : await place({ ...input, harness: only }, { task, plan, spec, label });
     if (placed && !placed.chosen) return stopStart(id, placed);
+    const pullRequestNote =
+      record.integrationBranch &&
+      (!placed || shipsChange(placed.shape.kind)) &&
+      `Open pull requests against ${record.integrationBranch}, the Project's integration branch.`;
     const provider = placed?.chosen.harness ?? previous?.harness;
     if (!provider) throw new Error(`${id} has no worker to restart.`);
     const login = placed ? placed.chosen.profile : profile;
@@ -765,11 +766,11 @@ export function leadTools(
     const words = WORK_LEVEL_LABELS[stopped.level].toLowerCase();
     if (stopped.cause === 'none-placed')
       throw new Error(
-        `The user has no model in the level for ${words} work, and no reset changes that. Ask them to add one in Settings, or start it at another level if they agree.`,
+        `The user has no model in the level for ${words} work, and no reset changes that. Ask them to add one to their work levels, or start it at another level if they agree.`,
       );
     if (!stopped.spent)
       throw new Error(
-        `No model for ${words} work can take ${id} now: ${levelFor(stopped.shape).why} check_limits shows which harnesses are signed in. For a review, the builder’s own harness does not count.`,
+        `No model for ${words} work can take ${id} now: ${levelFor(stopped.shape).levelWhy} check_limits shows which harnesses are signed in. For a review, the builder’s own harness does not count.`,
       );
     await projects.changeStops(
       projectId,

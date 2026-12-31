@@ -96,6 +96,8 @@ test('a named model waits for its allowance and is never swapped', () => {
   const stopped = routeWork({ shape: { kind: 'chore' }, named, settings, offerings });
   assert.ok(!stopped.chosen);
   assert.equal(stopped.spent?.harness, 'claude');
+  // It counts as its own level, so a redo of it never lands on something weaker.
+  assert.equal(stopped.level, 'high');
   // One in no level can still be named, and one nobody can measure still serves.
   const off = offering('grok/off', { band: 'unknown', left: undefined });
   assert.equal(

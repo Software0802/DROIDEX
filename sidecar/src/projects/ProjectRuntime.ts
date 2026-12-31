@@ -129,6 +129,7 @@ type Manager = Pick<
   | 'appendStoredStatus'
   | 'setChatModel'
   | 'removeProjectWorktree'
+  | 'whenHarnessChecked'
 > & {
   readonly chatLaunches: ProjectSessions;
 };
@@ -253,6 +254,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       projects,
       limits: () => manager.harnessLimits,
       catalog: () => this.sessions.catalog(),
+      whenChecked: (harness) => manager.whenHarnessChecked(harness),
       altCatalog: (profile) => manager.readAltCatalog(profile),
       failed,
     });
@@ -2818,7 +2820,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         {
           kind: 'time',
           at: failure.wakeAt,
-          note: `${taskName}: ${failure.summary} DROIDEX continues ${workerName} on ${names[failure.harness]} then.`,
+          note: `${taskName}: ${failure.summary}. DROIDEX continues ${workerName} on ${names[failure.harness]} then.`,
           resumes: appSessionId,
         },
         undefined,
@@ -2998,7 +3000,12 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             moveTargets(record, { plan: parsed.value, spec, worker, from, settings, offerings }),
           )
         : [];
-    const reset = failure?.resetsAt;
+    const reset =
+      failure?.resetsAt ??
+      offerings.find(
+        ({ harness, model, allowance }) =>
+          harness === from && model.id === worker.modelId && allowance.spent,
+      )?.allowance.resetsAt;
     const offer = failureOffer(
       moves,
       reset === undefined ? undefined : { harness: from, at: reset },
@@ -3006,7 +3013,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const title = spec?.title ?? task.title;
     const taskName = title ? `${title} (${taskId})` : taskId;
     const text = failure
-      ? `${taskName} stopped on ${names[from]}: ${failure.summary} ${
+      ? `${taskName} stopped on ${names[from]}: ${failure.summary}. ${
           handoffCurrent
             ? 'HANDOFF.md is current.'
             : 'HANDOFF.md may be behind its worktree, and no rescue could rewrite it.'
@@ -3050,7 +3057,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         {
           kind: 'time',
           at: failure.wakeAt,
-          note: `You stopped: ${failure.summary} Carry on from where you were.`,
+          note: `You stopped: ${failure.summary}. Carry on from where you were.`,
           resumes: failedLead,
         },
         checkHeld,
@@ -3068,7 +3075,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     await this.projects.offerFailure(
       projectId,
       {
-        text: `The lead stopped on ${names[failure.harness]}: ${failure.summary} Workers keep running and their reports wait. Pick a harness for a new lead.`,
+        text: `The lead stopped on ${names[failure.harness]}: ${failure.summary}. Workers keep running and their reports wait. Pick a harness for a new lead.`,
         ...offer,
       },
       checkHeld,
@@ -3211,6 +3218,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return {
       ...before,
       allowance: undefined,
+      servedLevel: undefined,
+      modelBy: 'moved',
       model: model ?? modelId,
       modelWhy,
       others: [],

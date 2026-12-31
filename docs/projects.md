@@ -155,8 +155,41 @@ A redo with a stronger model happens only when the user asks. `escalate_from`
 starts a new worker one level up, at most twice for a task, and the earlier
 attempt keeps its branch.
 
-A worker's view carries its `route`: the kind, the level and why, the model and
-why, the other models weighed, and the allowance at that moment.
+### Fields for the interface
+
+These are in each Project of `projects.snapshot`, defined in
+`packages/protocol/src/wire/projects.ts`. Every one is absent when it does not
+apply, as in Projects from an earlier version. Times are epoch milliseconds. The
+`…Why` texts are finished English sentences; branch on the typed field beside
+them. The current screens read only `waiting`.
+
+| Field                              | Meaning and values                                                                                                                                              |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tasks[].dependsOn`                | Ids of the tasks this one builds on.                                                                                                                              |
+| `tasks[].waitsFor`                 | Those of them that are not finished. Absent when nothing holds the task.                                                                                          |
+| `workers[].harness`, `.modelId`    | Who does the work.                                                                                                                                                |
+| `workers[].route`                  | Why, saved when the worker was placed. Absent on workers from an earlier version.                                                                                 |
+| `route.kind`                       | `plan`, `research`, `reproduce`, `review`, `implement`, `fix`, `chore`, `operation` or `retrieval`.                                                               |
+| `route.level`                      | `premium`, `high`, `medium` or `low`. `WORK_LEVEL_LABELS` has their names: On demand, Hard, Normal, Simple.                                                       |
+| `route.levelBy`, `.levelWhy`       | What set the level: `kind`, `lead` (the lead judged it), `strongest-asked` or `named-model` (the user), `redo`.                                                   |
+| `route.model`                      | The model's display name.                                                                                                                                         |
+| `route.modelBy`, `.modelWhy`       | `level` (from its level), `other-level` (its level had none free), `unplaced` (no signed-in model is in a level), `named-model`, `named-harness`, `stop-choice` (picked on a spent-allowance card), `moved` (the user moved a stopped worker). |
+| `route.servedLevel`                | With `other-level`: the level the model came from.                                                                                                                |
+| `route.allowance`                  | `state`, `left` (percent) and `resetsAt`. States: `room`, `conserve` (may run out before its reset), `near-floor` (10% or less), `spent`, `extra-usage`, `unknown`. |
+| `route.others[]`                   | The models that lost: `model`, `harness`, `allowance`, `why`.                                                                                                     |
+| `route.unplaced`                   | How many signed-in models are in no level.                                                                                                                        |
+| `route.redo`                       | `of` is the worker it replaces; `count` is 1 for the first redo and 2 for the last allowed.                                                                       |
+| `route.basis`, `.skippedPlan`      | The finished task it rests on; why the lead built it without a plan.                                                                                              |
+| `stoppedStarts[]`                  | Tasks a spent allowance keeps from starting: `tasks`, `level`, `harness`, `resetsAt`. Its `id` is that of the waiting item.                                       |
+| `stoppedStarts[].decision`         | `asking` (the card is open), `wait`, or `run` with the `harness` and `model` the user picked.                                                                     |
+| `waiting[].choices`                | What each of `options` does, in the same order. Absent when the reply goes to the lead.                                                                           |
+| `waiting[].choices[].kind`         | `run` on another `harness` and `model` (`lead: true` when it moves the lead), `wait` until `until`, or `keep-paused`.                                             |
+
+Answer a choice with `project.answer`, sending its `label` as `answer`.
+`project.dispatch.read` returns `dispatch`: `levels` (each level's models as
+`harness/model`), `own` (the user changed them) and `review` (the review step).
+`project.dispatch.set` takes `levels`, `null` to go back to the starting ones,
+and `review`. No screen sends either yet.
 
 ## Running and resolving tasks
 

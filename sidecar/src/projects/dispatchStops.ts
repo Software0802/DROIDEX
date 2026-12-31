@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { WORK_LEVEL_LABELS, type WorkerRoute } from '@droidex/protocol';
+import {
+  WORK_LEVEL_LABELS,
+  type ProjectChoice,
+  type ProjectStoppedStart,
+  type WorkerRoute,
+} from '@droidex/protocol';
 import { harnessNames as names } from '../providers/harnessNames.js';
 import {
+  levelFor,
   offeringKey,
   routeWork,
   type Named,
@@ -10,7 +16,7 @@ import {
   type WorkShape,
 } from './dispatchRouting.js';
 import { localTime } from './localTime.js';
-import type { ProjectRecord, StoppedStart } from './types.js';
+import type { ProjectRecord, ProjectWaiting, StoppedStart } from './types.js';
 
 type Unrouted = Extract<RouteResult, { chosen?: undefined }>;
 type Request = Omit<Parameters<typeof routeWork>[0], 'shape'> & {
@@ -48,8 +54,14 @@ export function placeWork(
   if (held.resetsAt === undefined && !held.tasks.includes(taskId)) return result;
   const again = routeWork({ ...request, named: held.answer });
   if (!again.chosen) return result;
-  const why = `You chose it while ${heldBy(held)} was spent.`;
-  return { ...again, route: { ...again.route, modelWhy: why } };
+  // The choice changes the model only. The work keeps its level.
+  const settled = levelFor(request.shape);
+  const modelWhy = `You chose it while ${heldBy(held)} was spent.`;
+  return {
+    ...again,
+    level: settled.level,
+    route: { ...again.route, ...settled, modelBy: 'stop-choice' as const, modelWhy },
+  };
 }
 
 const heldBy = ({ harness, level }: Pick<StoppedStart, 'harness' | 'level'>) =>
@@ -119,6 +131,49 @@ const runOn = (name: string) => {
   const label = `Run on ${name}`;
   return label.length > 40 ? `${label.slice(0, 39)}…` : label;
 };
+
+/** The stops as clients read them. */
+export const stopViews = (record: Readonly<ProjectRecord>): ProjectStoppedStart[] =>
+  stopsOf(record).map((stop) => {
+    const { id, tasks, level, harness, resetsAt, answer } = stop;
+    let decision: ProjectStoppedStart['decision'] = { kind: asks(stop) ? 'asking' : 'wait' };
+    if (typeof answer === 'object') decision = { kind: 'run', ...answer };
+    return { id, tasks, level, harness, ...(resetsAt !== undefined && { resetsAt }), decision };
+  });
+
+/** What each option on a failure's card does, or nothing when the lead takes the reply. */
+export function choiceViews(
+  record: Readonly<ProjectRecord>,
+  item: Extract<ProjectWaiting, { kind: 'failure' }>,
+): ProjectChoice[] | undefined {
+  const stop = stopsOf(record).find(({ id }) => id === item.id);
+  if (stop)
+    return stopOptions(stop).map(({ label, answer }) =>
+      typeof answer === 'object'
+        ? { kind: 'run', label, ...answer }
+        : {
+            kind: 'wait',
+            label,
+            ...(stop.resetsAt !== undefined && { until: stop.resetsAt }),
+          },
+    );
+  return item.choices?.flatMap((choice, index): ProjectChoice[] => {
+    const label = item.options.at(index);
+    if (!label) return [];
+    switch (choice.kind) {
+      case 'move':
+      case 'restart-lead': {
+        const { harness, model } = choice;
+        const lead = choice.kind === 'restart-lead' && { lead: true as const };
+        return [{ kind: 'run', label, harness, model, ...lead }];
+      }
+      case 'wait':
+        return [{ kind: 'wait', label, until: choice.at }];
+      case 'keep-paused':
+        return [{ kind: 'keep-paused', label }];
+    }
+  });
+}
 
 export function stopOptions(
   stop: StoppedStart,

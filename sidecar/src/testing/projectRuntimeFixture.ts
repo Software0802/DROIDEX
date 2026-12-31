@@ -95,6 +95,7 @@ export async function projectRuntime(
       answerQuestion: (...args) => h.manager.answerQuestion(...args),
       setChatModel: (...args) => h.manager.setChatModel(...args),
       removeProjectWorktree: (cwd, root) => h.manager.removeProjectWorktree(cwd, root),
+      whenHarnessChecked: (harness) => h.manager.whenHarnessChecked(harness),
       turnsContinuedAtStart: () => h.manager.turnsContinuedAtStart(),
       whenSessionsKnown: () => historyLoaded.promise.then(() => h.manager.whenSessionsKnown()),
     },

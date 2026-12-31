@@ -133,35 +133,59 @@ const KIND_WORDS: Record<WorkKind, string> = {
   retrieval: 'Looking something up',
 };
 
+type Settled = Pick<WorkerRoute, 'level' | 'levelBy' | 'levelWhy'>;
+
 /** The level a piece of work needs, and the sentence that says why. The first rule that fits decides. */
-export function levelFor(shape: WorkShape): { level: WorkLevel; why: string } {
+export function levelFor(shape: WorkShape): Settled {
   const { kind, basis, redo } = shape;
-  if (shape.asked) return { level: 'premium', why: 'You asked for the strongest models.' };
+  if (shape.asked)
+    return {
+      level: 'premium',
+      levelBy: 'strongest-asked',
+      levelWhy: 'You asked for the strongest models.',
+    };
   if (redo)
-    return { level: redo.level, why: `A redo of ${redo.of}, one level above that attempt.` };
+    return {
+      level: redo.level,
+      levelBy: 'redo',
+      levelWhy: `A redo of ${redo.of}, one level above that attempt.`,
+    };
   if (shape.level && shape.level !== 'premium')
     return {
       level: shape.level,
-      why: `The lead judged it ${WORK_LEVEL_LABELS[shape.level].toLowerCase()} work.`,
+      levelBy: 'lead',
+      levelWhy: `The lead judged it ${WORK_LEVEL_LABELS[shape.level].toLowerCase()} work.`,
     };
-  const words = KIND_WORDS[kind];
+  const byKind = (level: WorkLevel, rest = ''): Settled => ({
+    level,
+    levelBy: 'kind',
+    levelWhy: `${KIND_WORDS[kind]}${rest} is ${WORK_LEVEL_LABELS[level].toLowerCase()} work.`,
+  });
   switch (kind) {
     case 'operation':
-      return { level: 'medium', why: `${words} is normal work.` };
+      return byKind('medium');
     case 'retrieval':
     case 'chore':
-      return { level: 'low', why: `${words} is simple work.` };
+      return byKind('low');
     case 'implement':
     case 'fix':
       return basis
-        ? {
-            level: 'medium',
-            why: `${words} that rests on ${basis}'s finished result is normal work.`,
-          }
-        : { level: 'high', why: `${words} without a finished result to rest on is hard work.` };
+        ? byKind('medium', ` that rests on ${basis}'s finished result`)
+        : byKind('high', ' without a finished result to rest on');
     default:
-      return { level: 'high', why: `${words} is hard work.` };
+      return byKind('high');
   }
+}
+
+/** A named model counts as the strongest level it is in, so a redo goes up from there. */
+function namedLevel(levels: DispatchSettings['levels'], offerings: readonly Offering[]): Settled {
+  const level = WORK_LEVELS.find((each) =>
+    offerings.some((offering) => levels[each].includes(offeringKey(offering))),
+  );
+  const levelWhy = level
+    ? `You named a model from the ${WORK_LEVEL_LABELS[level]} level.`
+    : 'You named a model that is in no level.';
+  return { level: level ?? 'medium', levelBy: 'named-model', levelWhy };
 }
 
 function version(id: string) {
@@ -187,6 +211,16 @@ const bandOf = ({ allowance }: Offering) => ALLOWANCE_BANDS.indexOf(allowance.ba
 
 const spendOrder = (a: Offering, b: Offering) =>
   bandOf(a) - bandOf(b) || b.allowance.priority - a.allowance.priority;
+
+function allowanceView({ allowance }: Offering): NonNullable<WorkerRoute['allowance']> {
+  const { band, spent, left, resetsAt } = allowance;
+  const state = band === 'credits' ? 'extra-usage' : spent ? 'spent' : band;
+  return {
+    state,
+    ...(left !== undefined && { left: Math.round(left) }),
+    ...(resetsAt !== undefined && { resetsAt }),
+  };
+}
 
 export function allowanceText({ harness, allowance }: Pick<Offering, 'harness' | 'allowance'>) {
   const { band, left, resetsAt } = allowance;
@@ -249,7 +283,6 @@ function placements({ settings, offerings }: Pick<RouteInput, 'settings' | 'offe
 
 export function routeWork(input: RouteInput): RouteResult {
   const { shape, named, settings, refuse, lastUsed } = input;
-  const { level, why: levelWhy } = levelFor(shape);
   const refused = new Map<Offering, string>();
   const offerings = input.offerings.filter((offering) => {
     const reason = refuse?.(offering);
@@ -257,6 +290,8 @@ export function routeWork(input: RouteInput): RouteResult {
     return !reason;
   });
   const inScope = named ? offerings.filter((offering) => matchesName(offering, named)) : offerings;
+  const settled = named?.model ? namedLevel(settings.levels, inScope) : levelFor(shape);
+  const { level } = settled;
   const { at, fallback } = placements({ settings, offerings: inScope });
   // Asking for the strongest models, or for a redo, is never met with less.
   const holdsLevel = shape.asked === true || shape.redo !== undefined;
@@ -276,26 +311,37 @@ export function routeWork(input: RouteInput): RouteResult {
     );
     if (!picked) continue;
     const { chosen } = picked;
+    let modelBy: WorkerRoute['modelBy'] = 'level';
     let modelWhy = picked.why;
-    if (named?.model) modelWhy = 'You asked for this model.';
-    else if (named) modelWhy = `You asked for ${names[chosen.harness]}. ${picked.why}`;
-    else if (fallback) modelWhy = `No model you are signed in to is in a level yet. ${picked.why}`;
-    else if (rung.level && rung.level !== level)
+    if (named?.model) {
+      modelBy = 'named-model';
+      modelWhy = 'You asked for this model.';
+    } else if (named) {
+      modelBy = 'named-harness';
+      modelWhy = `You asked for ${names[chosen.harness]}. ${picked.why}`;
+    } else if (fallback) {
+      modelBy = 'unplaced';
+      modelWhy = `No model you are signed in to is in a level yet. ${picked.why}`;
+    } else if (rung.level && rung.level !== level) {
+      modelBy = 'other-level';
       modelWhy = `No ${WORK_LEVEL_LABELS[level]} model could take it, so it went to ${WORK_LEVEL_LABELS[rung.level]}. ${picked.why}`;
+    }
     const lost = [...new Set([...weighed, ...refused.keys()])].filter((o) => o !== chosen);
     return {
       chosen,
       level,
       route: {
         kind: shape.kind,
-        level,
-        levelWhy,
+        ...settled,
         model: chosen.model.displayName,
+        modelBy,
         modelWhy,
-        allowance: allowanceText(chosen),
+        ...(modelBy === 'other-level' && { servedLevel: rung.level }),
+        allowance: allowanceView(chosen),
         others: lost.slice(0, 8).map((offering) => ({
           model: offering.model.displayName,
           harness: offering.harness,
+          allowance: allowanceView(offering),
           why: refused.get(offering) ?? allowanceText(offering),
         })),
         unplaced: input.offerings.filter((offering) =>

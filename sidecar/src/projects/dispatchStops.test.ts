@@ -34,6 +34,13 @@ test('a spent allowance asks once, the answer covers later starts, and its reset
   assert.ok(card.kind === 'failure');
   assert.match(card.text, /Codex allowance for hard work is spent.*Build T1, Build T2/);
   assert.deepEqual(card.options, ['Run on small', 'Wait for Codex']);
+  const view = () => service.list()[0];
+  assert.deepEqual(view().waiting[0].choices, [
+    { kind: 'run', label: 'Run on small', harness: 'claude', model: 'small' },
+    { kind: 'wait', label: 'Wait for Codex', until: resetsAt },
+  ]);
+  assert.deepEqual(view().stoppedStarts?.[0].tasks, ['T1', 'T2']);
+  assert.deepEqual(view().stoppedStarts?.[0].decision, { kind: 'asking' });
 
   // Another save keeps the card itself, so it never reads as a change to the lead's tools.
   await service.rename(id, 'Renamed');
@@ -43,6 +50,13 @@ test('a spent allowance asks once, the answer covers later starts, and its reset
   assert.deepEqual(record().waiting, []);
   assert.match(record().inbox.at(-1)?.text ?? '', /The user chose small.*T1.*T2/);
   assert.match(await call('start_agent', start), /"harness":"claude","model":"small"/);
+  assert.equal(record().dispatch?.routes.W1?.level, 'high');
+  assert.equal(view().tasks[0].workers[0].route?.modelBy, 'stop-choice');
+  assert.deepEqual(view().stoppedStarts?.[0].decision, {
+    kind: 'run',
+    harness: 'claude',
+    model: 'small',
+  });
   // T3 was never on the card.
   assert.match(await call('start_agent', { ...start, task: 'T3' }), /"model":"small"/);
   assert.equal(record().tasks[2].workers[0].harness, 'claude');

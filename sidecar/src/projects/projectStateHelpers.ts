@@ -12,6 +12,7 @@ import {
   type WorkerRoute,
 } from '@droidex/protocol';
 
+import { choiceViews, stopViews } from './dispatchStops.js';
 import { parsePlan, renderLead, type Brief } from './formats.js';
 import type { WorktreeCleanupPreviewResult } from './projectCleanupPreview.js';
 import type { ProjectFolder } from './projectFolder.js';
@@ -249,13 +250,14 @@ export function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false
     .map((worker) => worker.id);
 }
 
-export function isBlocked(
+/** The tasks this one still waits for. */
+function unfinishedDependencies(
   tasks: readonly ProjectTask[],
   spec: { dependsOn?: string[] },
   conditions?: readonly AcceptanceCondition[],
 ) {
   return (
-    spec.dependsOn?.some(
+    spec.dependsOn?.filter(
       (id) =>
         !tasks.some(
           (task) =>
@@ -265,9 +267,12 @@ export function isBlocked(
             task.verificationStatus !== 'new-commits-after-verification' &&
             areTaskBoundConditionsSatisfied(conditions, id),
         ),
-    ) ?? false
+    ) ?? []
   );
 }
+
+export const isBlocked = (...args: Parameters<typeof unfinishedDependencies>) =>
+  unfinishedDependencies(...args).length > 0;
 
 export function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): ProjectTask[] {
   for (const task of record.tasks) {
@@ -800,8 +805,7 @@ export function buildProjectDetail(
         }
       : null,
     routingRationale: {
-      summary:
-        'Each worker gets a model by how hard its work is and what your plans have left. Open a worker to see why.',
+      summary: 'Each worker gets a model by how hard its work is and what your plans have left.',
       limitReadAt: lastRoutedAt ?? null,
       limitState: lastRoutedAt === undefined ? 'unknown' : 'known',
     },
@@ -819,6 +823,7 @@ export function projectView(
   folder: string,
   overview?: ProjectOverviewView,
 ): ProjectView {
+  const stoppedStarts = stopViews(record);
   return {
     id: record.id,
     name: record.name,
@@ -831,14 +836,20 @@ export function projectView(
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
     tasks: record.tasks.map(
-      ({ id, title: planTitle, state, workers, resolvedSummary, resolvedAt }) => {
+      ({ id, title: planTitle, state, workers, resolvedSummary, resolvedAt, dependsOn }) => {
         const title = planTitle ?? id;
+        const waitsFor =
+          state === 'done'
+            ? []
+            : unfinishedDependencies(record.tasks, { dependsOn }, record.conditions);
         return {
           id,
           title,
           state,
           ...(resolvedSummary && { resolvedSummary }),
           ...(resolvedAt && { resolvedAt }),
+          ...(dependsOn?.length && { dependsOn }),
+          ...(waitsFor.length > 0 && { waitsFor }),
           workers: workers.map(
             ({
               id,
@@ -880,6 +891,7 @@ export function projectView(
         };
       },
     ),
+    ...(stoppedStarts.length > 0 && { stoppedStarts }),
     waiting: record.waiting.map((item) => ({
       id: item.id,
       kind: item.kind,
@@ -887,6 +899,7 @@ export function projectView(
       ...(item.workerId ? { workerId: item.workerId } : {}),
       text: item.text,
       options: item.options,
+      ...(item.kind === 'failure' && { choices: choiceViews(record, item) }),
       ...(item.kind === 'gate' && 'requestId' in item.step ? { request: item.step } : {}),
       ...(item.kind === 'gate' && 'command' in item.step && item.step.command
         ? { command: item.step.command }

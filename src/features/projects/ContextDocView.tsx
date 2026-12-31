@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useState, type SyntheticEvent } from 'react';
 import { Trash } from '@droidex/icons';
 import type { ProjectContext, ProjectContextChange, ProjectView } from '@droidex/protocol';
 import { MessageBody } from '../../components/MessageBody';
@@ -241,7 +241,7 @@ function Memory({
   save: (change: ProjectContextChange, saved?: () => void) => Promise<void>;
 }) {
   const [text, setText] = useState('');
-  const add = (event: FormEvent) => {
+  const add = (event: SyntheticEvent) => {
     event.preventDefault();
     if (!text.trim() || busy) return;
     void save({ kind: 'remember', text: text.trim() }, () => {

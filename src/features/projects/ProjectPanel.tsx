@@ -109,6 +109,7 @@ export function ProjectPanel({
   const returnFocusStack = useRef<PanelReturnFocus[]>([]);
   const view = views.at(-1);
   const depth = views.length;
+  const [unfolded, setUnfolded] = useState<string>();
   const context = useProjectContext(
     project,
     view ? view.kind === 'doc' || view.kind === 'task' : tab === 'context',
@@ -182,6 +183,8 @@ export function ProjectPanel({
       <ContextTab
         project={project}
         context={context}
+        unfolded={unfolded}
+        onUnfold={setUnfolded}
         onOpenDoc={(id) => {
           openWithReturnFocus({ kind: 'doc', id }, `doc:${id}`);
         }}

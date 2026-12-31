@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Lock, Pin, PinOff, Plus } from '@droidex/icons';
 import type { ProjectContext, ProjectView } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
@@ -22,16 +22,32 @@ export function ContextTab({
   context,
   onOpenDoc,
   onOpenFile,
+  unfolded,
+  onUnfold,
 }: {
+  /** The task whose files show, held by the panel so coming back finds them. */
+  unfolded: string | undefined;
+  onUnfold: (taskId: string | undefined) => void;
   project: ProjectView;
   context: ContextRead;
   onOpenDoc: (id: string) => void;
   onOpenFile: (path: string, title: string) => void;
 }) {
-  const [unfolded, setUnfolded] = useState<string>();
   const [settings, setSettings] = useState(false);
+  // Pinning moves a row to another list; focus follows the button that did it.
+  const moved = useRef<{ path: string; pinned: boolean }>(undefined);
+  const list = useRef<HTMLDivElement>(null);
+  const notes = context.value?.notes;
+  useEffect(() => {
+    const want = moved.current;
+    if (!want || !notes?.some((n) => n.path === want.path && n.pinned === want.pinned)) return;
+    moved.current = undefined;
+    if (document.activeElement === document.body)
+      list.current?.querySelector<HTMLElement>(`[data-pin="${want.path}"]`)?.focus();
+  }, [notes]);
 
   const setPinned = (path: string, pinned: boolean) => {
+    moved.current = { path, pinned };
     changeProjectContext(project.id, { kind: 'pin', path, pinned }).then(
       context.retry,
       (error: unknown) => {
@@ -59,7 +75,11 @@ export function ContextTab({
 
   return (
     <>
-      <div data-testid="project-context" className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
+      <div
+        ref={list}
+        data-testid="project-context"
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-6"
+      >
         {context.error && (
           <PanelText muted>Couldn&apos;t refresh, so this may be out of date.</PanelText>
         )}
@@ -89,6 +109,7 @@ export function ContextTab({
                       size="sm"
                       icon={PinOff}
                       aria-label={`Stop giving ${item.title} to every task`}
+                      data-pin={item.path}
                       onClick={() => {
                         setPinned(item.path ?? '', false);
                       }}
@@ -136,6 +157,7 @@ export function ContextTab({
                       size="sm"
                       icon={Pin}
                       aria-label={`Give ${note.title} to every task`}
+                      data-pin={note.path}
                       onClick={() => {
                         setPinned(note.path, true);
                       }}
@@ -162,7 +184,7 @@ export function ContextTab({
                     trailing={<RowCaret open={open} />}
                     aria-expanded={open}
                     onClick={() => {
-                      setUnfolded(open ? undefined : taskId);
+                      onUnfold(open ? undefined : taskId);
                     }}
                   />
                   {open &&

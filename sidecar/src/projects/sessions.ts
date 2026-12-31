@@ -265,7 +265,9 @@ export class ProjectSessions implements ProjectPort {
     return {
       identity: turn.identity,
       autoFix: this.host.isAutoFixTurn(appSessionId),
-      announce: () => this.host.interactions.announceTurn(appSessionId, turn.identity),
+      announce: () => {
+        this.host.interactions.announceTurn(appSessionId, turn.identity);
+      },
     };
   }
 

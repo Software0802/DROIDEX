@@ -2049,8 +2049,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const needsLeadNotification = (action: Action) => {
       const { sessions } = stateRef.current;
       if (action.type === 'SESSION_QUESTION') {
-        const session = sessions[action.question.appSessionId];
-        return session && isProjectLead(session);
+        const { appSessionId } = action.question;
+        return Object.hasOwn(sessions, appSessionId) && isProjectLead(sessions[appSessionId]);
       }
       if (action.type !== 'SESSION_UPDATED' || !isProjectLead(action.session)) return false;
       return sessions[action.session.appSessionId]?.streaming !== action.session.streaming;

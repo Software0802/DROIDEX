@@ -171,10 +171,7 @@ function withGuidance(...parts: (string | undefined)[]): { systemPromptAppend?: 
   return systemPromptAppend ? { systemPromptAppend } : {};
 }
 
-/**
- * The prompt the app opens a chat with, when only the launch's own
- * beforeFirstTurn work decides it. Its receipt says whether the runtime took it.
- */
+/** Read the opening prompt after beforeFirstTurn. Its receipt records runtime acceptance. */
 interface FirstTurn {
   fileBlocks?: PromptFileBlock[];
   prompt: () => string | undefined;
@@ -225,27 +222,21 @@ export interface SessionPrompt {
   fileBlocks?: readonly PromptFileBlock[];
   // See PrimaryTurnRequest.appStarted: set for a turn the app owes the chat.
   appStarted?: { notice?: string };
-  // A typed steer is listed as pending until the model
-  // takes it in, whether the harness holds it or it waits on the queue.
+  // A typed steer stays pending in the queue or harness until the model takes it.
   steerId?: string;
   // Written on the user prompt row before provider dispatch so receipts reconcile by id.
   deliveryId?: string;
   // When it was sent, relative to the chat's other prompts.
   order: number;
-  // Nobody typed it (a scheduled delivery, a message from another chat), so
-  // the chat has not shown it and the turn draws it.
+  // The turn draws scheduled and relayed prompts because the chat has yet to show them.
   announce?: true;
   permissionReview?: true;
   autoFix?: boolean;
-  // The chat already shows it, on the row of the question it answers, which has
-  // to say so when Stop takes the answer back.
+  // Stop marks a withdrawn answer on its original question row.
   onQuestionRow?: { unsent: () => void };
-  // The sender's guard on a message from another chat. Once it turns false the
-  // prompt is dropped wherever it waits, as a Stop drops it.
+  // The sending chat can withdraw its prompt wherever it waits.
   isCurrent?: () => boolean;
-  // What the Canvas pane had selected when this prompt was composed. It stays
-  // with the prompt wherever it waits, so a later selection change cannot
-  // retarget it, and the turn that runs it mints its lease from this.
+  // Keep the original Canvas selection so a queued prompt can only lease that target.
   canvasContext?: CanvasTurnContext;
   attachments?: readonly TurnAttachment[];
   delivery?: SteeredReportDelivery;
@@ -1650,10 +1641,7 @@ export class SessionLifecycle {
     });
   }
 
-  /**
-   * The answer to a question the agent did not stop for: steers the running
-   * turn, or starts the next one. Another chat's answer is not the user typing.
-   */
+  /** An answer to a nonblocking question steers this turn or starts the next one. */
   async sendAnswer(
     appSessionId: string,
     text: string,
@@ -1667,8 +1655,7 @@ export class SessionLifecycle {
     });
   }
 
-  // A redelivered prompt keeps what it was sent with, so one nobody typed is
-  // still drawn when it finally runs.
+  // Redelivery preserves the flag that tells the turn to draw the prompt.
   private async sendPrompt(requestedAppSessionId: string, prompt: SessionPrompt): Promise<void> {
     const admitted = await this.admitPrompt(requestedAppSessionId, prompt);
     if (admitted === 'held') return;
@@ -1682,8 +1669,6 @@ export class SessionLifecycle {
     await this.handOver(requestedAppSessionId, admitted, prompt);
   }
 
-  // Gives an admitted prompt to the chat: into the running turn, behind it, or
-  // as the next turn.
   private async handOver(
     requestedAppSessionId: string,
     admitted: AdmittedPrompt,
@@ -1742,10 +1727,8 @@ export class SessionLifecycle {
   }): Promise<void> {
     const { liveSession, session, canvasTurn, prompt, steerId, outcome, isCurrent } = input;
     const appSessionId = liveSession.summary.appSessionId;
-    // Send now may have queued it again just as the harness delivered it. It
-    // leaves the queue at once, so a turn settling while the row is written
-    // cannot send it a second time; the list is published after the row, since
-    // the chat drops its pending bubble once the steer leaves it.
+    // Send now can requeue this steer. Remove it before writing the row to prevent a second send.
+    // Publish the queue afterward so the row appears before its pending bubble disappears.
     liveSession.turn.removePending(prompt);
     this.rememberSteerOutcome(
       liveSession,
@@ -1754,8 +1737,7 @@ export class SessionLifecycle {
     );
     if (outcome === true) prompt.delivery?.acknowledged?.();
     if (outcome === true) prompt.onUserDelivery?.(appSessionId);
-    // The original turn may have settled or its provider been replaced while
-    // steer delivery awaited. Only that turn's handle can mint this lease.
+    // Only the original turn can announce the reply or grant a Canvas lease after delivery.
     if (
       outcome !== 'withdrawn' &&
       this.dependencies.registry.getLive(appSessionId) === liveSession &&

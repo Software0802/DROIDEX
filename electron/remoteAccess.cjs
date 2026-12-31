@@ -1,3 +1,4 @@
+const { truncateSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -26,6 +27,9 @@ function createRemoteAccess(options) {
   // A reset keeps the pairing link. Only the relay knows whether the profile is public.
   let idleBytes = null;
   let needsProfileCheck = false;
+  // A first publication can reach the relay after its reply is lost, so once one
+  // is sent only a revoke, not an empty lookup, settles that no profile is public.
+  let firstPublicationSent = false;
   let publicationRevision = 0;
 
   async function recordUsage(bytes, state) {
@@ -35,9 +39,17 @@ function createRemoteAccess(options) {
   }
 
   async function recordPublication(published) {
-    publicationRevision++;
     if (needsProfileCheck === published) return;
     needsProfileCheck = published;
+    if (published) {
+      // The saved "no profile" hint is void now, even if the write below fails
+      // or the app exits first. An empty hint reads as unknown.
+      try {
+        truncateSync(`${filename}.idle`);
+      } catch {
+        // Usually there is no hint yet.
+      }
+    }
     // Publishing and revoking do not save the Remote settings.
     writes = writes.then(() => {
       if (idleBytes) return rememberIdle(filename, idleBytes, needsProfileCheck);
@@ -144,25 +156,32 @@ function createRemoteAccess(options) {
         const current = await host();
         const revision = publicationRevision;
         const profile = await current.getPublishedProfile();
-        if (revision === publicationRevision) await recordPublication(profile !== null);
+        if (revision === publicationRevision && (profile || !firstPublicationSent))
+          await recordPublication(profile !== null);
         return profile;
       },
       'profile-public-publish': async (value) => {
         const current = await host();
-        let profile;
+        if (value?.currentPayload !== null)
+          return current.publishPublicProfile(value?.currentPayload, value?.payload);
+        firstPublicationSent = true;
+        publicationRevision++;
+        // Not awaited first: later changes must stay behind this one in the host.
+        const recorded = recordPublication(true);
         try {
-          profile = await current.publishPublicProfile(value?.currentPayload, value?.payload);
-        } catch (error) {
-          // The relay may have saved a first publication before its reply was lost.
-          if (value?.currentPayload === null) await recordPublication(true);
-          throw error;
+          return await current.publishPublicProfile(null, value.payload);
+        } finally {
+          await recorded;
         }
-        await recordPublication(true);
-        return profile;
       },
       'profile-public-revoke': async (payload) => {
         const current = await host();
+        const revision = publicationRevision;
         await current.revokePublicProfile(payload);
+        // A first publication sent since then is still open.
+        if (revision !== publicationRevision) return;
+        firstPublicationSent = false;
+        publicationRevision++;
         await recordPublication(false);
       },
       'remote-qr': qrDataUrl,

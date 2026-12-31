@@ -69,6 +69,7 @@ test('disabled Remote keeps a published profile current but a pairing link alone
     hostModule,
     `
     let published = null;
+    let late = null;
     export async function createRemoteHost({ load, save, changed }) {
       let state = JSON.parse(await load());
       let offline = false;
@@ -76,10 +77,17 @@ test('disabled Remote keeps a published profile current but a pairing link alone
         snapshot: () => state,
         async getPublishedProfile() {
           if (offline) throw new Error('offline');
-          return published;
+          const seen = published;
+          if (late) [published, late] = [late, null];
+          return seen;
         },
         async publishPublicProfile(_, payload) {
+          if (payload === 'late') {
+            late = { payload };
+            throw new Error('timed out');
+          }
           published = { payload };
+          if (payload === 'no reply') return new Promise(() => {});
           if (payload === 'lost reply') {
             offline = true;
             throw new Error('reply lost');
@@ -131,7 +139,7 @@ test('disabled Remote keeps a published profile current but a pairing link alone
   assert.equal(safeStorage.decryptString.mock.callCount(), 1);
   assert.deepEqual(await get(), { enabled: false, pairingUrl });
   assert.equal(safeStorage.decryptString.mock.callCount(), 2);
-  await handlers.get('profile-public-publish')({ payload: 'public' });
+  await handlers.get('profile-public-publish')({ currentPayload: null, payload: 'public' });
   await handlers.get('remote-reset')();
   await start();
   assert.equal(await handlers.get('remote-state')('background'), null);
@@ -163,4 +171,30 @@ test('disabled Remote keeps a published profile current but a pairing link alone
     pairingUrl,
   });
   assert.deepEqual(await handlers.get('profile-public-get')(), { payload: 'lost reply' });
+
+  // An earlier "no profile" hint must not outlive a first publication, even if
+  // it lands after an empty lookup, or the disk is full and the app exits first.
+  const expectCheckAfterRestart = async (payload) => {
+    await start();
+    assert.ok(await handlers.get('remote-state')('publication'));
+    assert.deepEqual(await handlers.get('profile-public-get')(), { payload });
+    await handlers.get('profile-public-revoke')(payload);
+    await start();
+    assert.equal(await handlers.get('remote-state')('publication'), null);
+  };
+  await expectCheckAfterRestart('lost reply');
+  const first = (payload) =>
+    handlers.get('profile-public-publish')({ currentPayload: null, payload });
+  await assert.rejects(first('late'), /timed out/);
+  assert.equal(await handlers.get('profile-public-get')(), null);
+  await expectCheckAfterRestart('late');
+  await new Promise((resolve) => {
+    t.mock.method(fs, 'writeFile', async () => {
+      resolve();
+      throw new Error('disk full');
+    });
+    void first('no reply');
+  });
+  fs.writeFile.mock.restore();
+  await expectCheckAfterRestart('no reply');
 });

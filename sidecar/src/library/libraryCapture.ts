@@ -88,10 +88,14 @@ interface FileCandidate {
   since?: number;
 }
 
-export type ArtifactOrigin = Pick<
-  SaveArtifactInput,
-  'appSessionId' | 'provider' | 'modelId' | 'projectId' | 'projectTitle' | 'threadTitle'
->;
+/** Whose file it is. One with neither is an ordinary chat's or the user's. */
+export type ArtifactOwner = Pick<SaveArtifactInput, 'projectId' | 'projectTitle' | 'botId'>;
+
+/** Whose files the chat saves, also when its Project or Bot is gone. */
+export type OwnerOf = (appSessionId: string) => ArtifactOwner;
+
+export type ArtifactOrigin = ArtifactOwner &
+  Pick<SaveArtifactInput, 'appSessionId' | 'provider' | 'modelId' | 'threadTitle'>;
 
 export function captureFile(
   library: LibraryService,
@@ -363,14 +367,14 @@ export class SessionFiles {
   capture(
     library: LibraryService,
     summary: SessionSummary,
-    project?: { id: string; title: string },
+    owner: ArtifactOwner,
     since = 0,
   ): number {
     if (this.written.size === 0 && this.attachments.size === 0 && this.generatedImages.size === 0) {
       return 0;
     }
     return library.inBatch(() => {
-      const origin = sessionOrigin(summary, project);
+      const origin = sessionOrigin(summary, owner);
       const realRoots = new Map<string, string>();
       let count = 0;
       if (summary.cwd && isAbsolute(summary.cwd)) {
@@ -450,15 +454,14 @@ export class SessionFiles {
 
 function sessionOrigin(
   summary: SessionSummary,
-  project?: { id: string; title: string },
+  owner: ArtifactOwner,
 ): ArtifactOrigin & { appSessionId: string } {
   return {
     appSessionId: summary.appSessionId,
     provider: summary.provider,
     modelId: summary.modelId,
     threadTitle: summary.title,
-    projectId: project?.id,
-    projectTitle: project?.title,
+    ...owner,
   };
 }
 
@@ -466,15 +469,16 @@ function sessionOrigin(
 export function captureTurnFiles(
   library: LibraryService,
   summary: SessionSummary,
-  turn: { files?: SessionFiles; project?: { id: string; title: string }; since: number },
+  turn: { files?: SessionFiles; owner: ArtifactOwner; since: number },
 ): void {
-  const { files, project, since } = turn;
-  const projects = new Map(project ? [[project.id, project.title]] : []);
+  const { files, owner, since } = turn;
+  const { projectId, projectTitle } = owner;
+  const projects = new Map(projectId && projectTitle ? [[projectId, projectTitle]] : []);
   const realRoots = new Map<string, string>();
   library.inBatch(() => {
-    files?.capture(library, summary, project);
-    library.captureOutputsDir(sessionOrigin(summary, project), files);
-    for (const [file, origin] of profileFiles(library, since, projects, summary))
+    files?.capture(library, summary, owner);
+    library.captureOutputsDir(sessionOrigin(summary, owner), files);
+    for (const [file, origin] of profileFiles(library, since, projects, { live: summary }))
       captureFile(library, file, origin, realRoots);
   });
 }
@@ -483,9 +487,11 @@ export function* profileFiles(
   library: LibraryService,
   since: number,
   projectTitles: ReadonlyMap<string, string>,
-  live?: SessionSummary,
+  /** The chat a turn just ended in, or for a scan of everything whose each chat is. */
+  from: { live: SessionSummary } | { ownerOf: OwnerOf },
 ): Generator<[FileCandidate, ArtifactOrigin]> {
   const root = library.userDataDir;
+  const live = 'live' in from ? from.live : undefined;
   const chats = join(root, 'chats');
   if (!live || live.workspaceKind === 'none' || live.cwd === chats) {
     for (const path of filesUnder(chats)) yield [{ root, path, from: 'chat', since }, {}];
@@ -499,13 +505,14 @@ export function* profileFiles(
         { projectId, projectTitle },
       ];
   }
-  if (!live) {
+  if ('ownerOf' in from) {
     const sessions = library.outputSessions();
     for (const path of filesUnder(library.outputsRootDir, 4)) {
-      const session = relative(library.outputsRootDir, path).split(sep)[0];
+      const folder = relative(library.outputsRootDir, path).split(sep)[0];
+      const session = sessions.get(join(library.outputsRootDir, folder));
       yield [
         { root, path, from: 'output', since },
-        sessions.get(join(library.outputsRootDir, session)) ?? {},
+        session ? { ...session, ...from.ownerOf(session.appSessionId) } : {},
       ];
     }
     for (const path of filesUnder(join(root, 'provider-sessions', 'images'), 0)) {

@@ -1,6 +1,7 @@
 import type {
   DroidProfile,
   PermissionRequest,
+  ProjectAccess,
   ProjectLead,
   StartedLead,
   ProjectTaskState,
@@ -543,6 +544,8 @@ export interface ProjectRecord {
   integrationBranch?: string;
   /** Set only when the user turned off removing merged checkouts. */
   autoCleanup?: false;
+  /** Written with each new Project. Absent, it is closed to everyone but its own chats. */
+  access?: ProjectAccess;
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];

@@ -2,15 +2,18 @@ import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import type {
-  ProjectConditionInput,
-  ProjectDetailView,
-  ProjectFileEntry,
-  ProjectLead,
-  ProjectPlan,
-  ProjectView,
-  ProviderKind,
-  UnreadableProject,
+import {
+  SEALED_PROJECT_ACCESS,
+  type ProjectAccessChange,
+  type ProjectConditionInput,
+  type ProjectDetailView,
+  type ProjectFileEntry,
+  type ProjectLead,
+  type ProjectPlan,
+  type ProjectReach,
+  type ProjectView,
+  type ProviderKind,
+  type UnreadableProject,
 } from '@droidex/protocol';
 
 import { DispatchSettingsFile } from './dispatchSettings.js';
@@ -24,15 +27,18 @@ import {
   renderTeam,
   type Handoff,
 } from './formats.js';
+import {
+  accessOf,
+  changedAccess,
+  libraryReachOf,
+  ProjectAccessFile,
+  reachOf,
+  type Visitor,
+} from './projectAccess.js';
+import type { LibraryReach } from '../library/libraryReach.js';
 import { fileVersion, ProjectFolder, workerFolder } from './projectFolder.js';
 import type { ApprovalGate } from './gateApproval.js';
-import {
-  assertProjectResourceAccess,
-  buildProjectScopeContext,
-  copyProjectFileReadOnly,
-  CrossProjectAccessError,
-  type ProjectResourceAccessInput,
-} from './projectIsolation.js';
+import { copyProjectFileReadOnly, CrossProjectAccessError } from './projectIsolation.js';
 import {
   previewProjectWorktreesReadOnly,
   type WorktreeCleanupPreviewResult,
@@ -295,6 +301,7 @@ export class ProjectService {
     private readonly now: () => number,
     private readonly quarantined: readonly QuarantinedProject[],
     private readonly diagnostics: ProjectStorageDiagnostics,
+    private readonly accessFile: ProjectAccessFile,
   ) {
     this.dispatch = new DispatchSettingsFile(join(folder.rootDir(), 'dispatch.json'));
   }
@@ -337,6 +344,7 @@ export class ProjectService {
       now,
       inspection.quarantinedProjects,
       buildStorageDiagnostics(inspection),
+      await ProjectAccessFile.open(root),
     );
     await service.recoverHandoff();
     // Never silently overwrite a truncated/corrupt records.json during snapshot-recovered open.
@@ -875,20 +883,6 @@ export class ProjectService {
     }).then(({ ruleRevision }) => ({ ruleRevision }));
   }
 
-  /** Enforces strict cross-project boundaries for files, attachments, caches, waiting items, backups, and search. */
-  async assertResourceAccess(
-    projectId: string,
-    request: ProjectResourceAccessInput,
-  ): Promise<void> {
-    const scope = buildProjectScopeContext(
-      this.record(projectId),
-      this.records,
-      this.quarantined.map((item) => item.projectId),
-      (id) => this.folder.folder(id),
-    );
-    await assertProjectResourceAccess(scope, request);
-  }
-
   /**
    * Explicitly copies a file from `sourceProjectId` into `targetProjectId` as a
    * read-only provenance-tagged note (`notes/<targetSlug>.md`).
@@ -1016,12 +1010,65 @@ export class ProjectService {
     return this.projectForSession(appSessionId) !== undefined;
   }
 
+  /** The Project a chat is or was part of, also a deleted one. No agent outside it lists or reads the chat. */
+  projectIdOfChat(appSessionId: string): string | undefined {
+    return (
+      this.sessionsOfRecords().get(appSessionId)?.id ??
+      this.accessFile.formerProjectOf(appSessionId)
+    );
+  }
+
+  /** Who a chat outside the Bots is to the Projects: its own Project while that exists, else an ordinary chat. */
+  visitorOf(appSessionId: string): Visitor {
+    const projectId = this.projectIdOfChat(appSessionId);
+    return projectId !== undefined && this.find(projectId)
+      ? { by: 'project', projectId }
+      : { by: 'chat' };
+  }
+
   /** The Project whose lead, worker or rescue this session is; the Library files its work under it. */
   projectForSession(appSessionId: string): { id: string; title: string } | undefined {
+    const record = this.sessionsOfRecords().get(appSessionId);
+    return record && { id: record.id, title: record.name };
+  }
+
+  private sessionsOfRecords(): Map<string, ProjectRecord> {
     if (this.owners?.records !== this.records)
       this.owners = { records: this.records, bySession: sessionOwners(this.records) };
-    const record = this.owners.bySession.get(appSessionId);
-    return record && { id: record.id, title: record.name };
+    return this.owners.bySession;
+  }
+
+  /** What the visitor may do with the Project, now. A deleted one is no one's. */
+  reach(projectId: string, visitor: Visitor): ProjectReach {
+    const record = this.find(projectId);
+    return record ? reachOf(record, visitor) : 'none';
+  }
+
+  libraryReach(visitor: Visitor): LibraryReach {
+    return libraryReachOf(this.records, visitor);
+  }
+
+  setAccess(projectId: string, change: ProjectAccessChange): Promise<ProjectView> {
+    return this.change(async () => {
+      const record = this.record(projectId);
+      const access = changedAccess(accessOf(record), change);
+      return this.view(await this.replace({ ...record, access }));
+    });
+  }
+
+  /** Once: a Project from before grants were kept stays open to the Bot that could reach it then. */
+  upgradeAccess(firstBotId: string): Promise<void> {
+    return this.change(async () => {
+      if (this.accessFile.upgraded) return;
+      const access = { ...SEALED_PROJECT_ACCESS, bots: { [firstBotId]: 'message' as const } };
+      for (const record of this.records)
+        if (!record.access)
+          await this.save(
+            this.records.map((known) => (known.id === record.id ? { ...known, access } : known)),
+            record.id,
+          );
+      await this.accessFile.setUpgraded();
+    });
   }
 
   read(projectId: string): ProjectView {
@@ -1120,6 +1167,7 @@ export class ProjectService {
         goal: input.goal,
         cwd: integration?.folder ?? input.cwd,
         ...(integration ? { integrationBranch: integration.branch } : { hasGit: false }),
+        access: SEALED_PROJECT_ACCESS,
         lead: input.lead,
         tasks: [],
         wakes: [],
@@ -1294,8 +1342,7 @@ export class ProjectService {
 
   /**
    * Removes the record and its folder. Its chats start as ordinary chats from
-   * then on, but on every harness a chat keeps the tool set it started with,
-   * so a worker chat stays out of the Chats list.
+   * then on, which stay the user's alone: no agent lists or reads them.
    */
   delete(projectId: string): Promise<void> {
     return this.change(async () => {
@@ -2919,6 +2966,7 @@ export class ProjectService {
   queueWake(
     projectId: string,
     wake: { kind: 'message' | 'bot' | 'report'; text: string; messageId?: string },
+    checkCurrent?: () => void,
   ): Promise<void> {
     const staged =
       wake.kind === 'message'
@@ -2932,7 +2980,7 @@ export class ProjectService {
       this.runWithStagedRestriction(projectId, staged, wake.text, async (applyRules) => {
         const withRules = applyRules(this.leadRecord(projectId));
         const inbox = this.appendWake(withRules, this.leadWake(wake.kind, wake.text));
-        await this.writeLeadAfter(await this.replace({ ...withRules, inbox }));
+        await this.writeLeadAfter(await this.replace({ ...withRules, inbox }, checkCurrent));
       }),
     );
   }
@@ -3294,6 +3342,15 @@ export class ProjectService {
     changedId: string,
     checkCurrent?: () => void,
   ): Promise<void> {
+    const named = sessionOwners(records);
+    // Before the record goes: a chat it named is never taken for an ordinary one.
+    await this.accessFile.addFormerChats(
+      new Map(
+        [...this.sessionsOfRecords()].flatMap(([chat, { id }]) =>
+          named.has(chat) ? [] : [[chat, id]],
+        ),
+      ),
+    );
     await this.store.save(records, checkCurrent);
     this.records = records;
     for (const [gate, delivery] of this.gateDeliveries)

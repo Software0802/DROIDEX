@@ -213,6 +213,8 @@ Chats outside Projects connect to the `droidex-library` MCP server (`sidecar/src
 
 Each tool call checks the current sharing selection. Outside the selected scope, agents cannot read or write global entries, including by ID or replacement. The same selection applies to global results in a Project’s `library_search`. Personal read requirements still apply wherever sharing is enabled.
 
+Each call also checks whose the entry or file is (`libraryReach.ts`). A Project's files and team memory reach its own agents and those [the user opened it to](projects.md#who-can-reach-a-project); only the Project itself changes them. A file a Bot or one of its agents saved reaches that Bot alone (`artifacts.bot_id`). The Library page shows the user all of them, and `@` attaches any of them to a chat.
+
 | Tool | Purpose | Constraints & Behavior |
 | --- | --- | --- |
 | `memory_search` | Search active memories by keyword (FTS5 prefix match, ranked by relevance), `scope`, or `topic`. | Capped at **8 results** (max 300 chars each). Returns workspace entries only for the repository the session runs in and team entries only for its project; entries with no workspace or project recorded follow global sharing. Excludes `personal = 1` entries unless `personal: true` AND a non-empty `reason` are passed. Increments `read_count` and logs personal reads. |

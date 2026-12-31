@@ -52,6 +52,7 @@ import {
   type ProjectService,
 } from './ProjectService.js';
 import type { MergeProofInput } from './projectProofs.js';
+import { otherProjectTools } from './otherProjects.js';
 import type { LEAD_TOOL_NAMES } from './projectMcpPolicy.js';
 import {
   bounded,
@@ -116,9 +117,14 @@ interface HarnessLimit {
 export interface LeadToolPort {
   readonly turn?: { readonly identity: symbol; readonly autoFix: boolean; announce(): void };
   prWatch?: PrWatchPort;
-  library?: Pick<LibraryService, 'searchArtifacts' | 'resolveObjectFile'> & {
+  library?: Pick<
+    LibraryService,
+    'searchArtifacts' | 'readArtifact' | 'requireReachable' | 'resolveObjectFile'
+  > & {
     memory: Pick<LibraryService['memory'], 'search' | 'sharesGlobal'>;
   };
+  /** What a Project's lead last told the user. */
+  leadSaid(appSessionId: string): Promise<string>;
   isCurrent(): boolean;
   userMessages(): readonly { id: string; text: string }[];
   limits: HarnessLimits['read'];
@@ -1037,7 +1043,7 @@ export function leadTools(
     ),
     define(
       'library_search',
-      'Search this Project’s Library artifacts and non-personal memory. Kind filters artifacts only.',
+      'Search this Project’s Library artifacts and non-personal memory, and those of the Projects the user opened to it. Kind filters artifacts only.',
       z.object({
         query: z.string().trim().min(1).max(200),
         scope: z.enum(['artifacts', 'memory', 'both']).default('both'),
@@ -1047,13 +1053,15 @@ export function leadTools(
       ({ query, scope, kind, limit }, record) => {
         const { library } = port;
         if (!library) throw new Error('The Library is unavailable.');
-        const search = { query, projectId: record.id, limit };
+        const reach = projects.libraryReach({ by: 'project', projectId });
+        const search = { query, limit };
         const artifacts =
           scope === 'memory'
             ? []
             : library
                 .searchArtifacts({
                   ...search,
+                  reach,
                   ...(kind ? { kind } : {}),
                   includeArchived: false,
                 })
@@ -1072,9 +1080,10 @@ export function leadTools(
                 .search(
                   {
                     ...search,
+                    projectIds: reach.projectIds,
                     personal: false,
-                    shareGlobal: library.memory.sharesGlobal({ projectId: record.id }),
-                    workspaceKey: record.cwd,
+                    shareGlobal: reach.personalMemory && library.memory.sharesGlobal({ projectId }),
+                    ...(reach.workspaceMemory && { workspaceKey: record.cwd }),
                     appSessionId: record.lead.appSessionId,
                     sessionTitle: record.name,
                     provider: record.lead.provider,
@@ -1740,6 +1749,7 @@ export function leadTools(
         return { posted_at: new Date(posted).toISOString() };
       },
     ),
+    ...otherProjectTools(projectId, projects, port, define),
   ];
 }
 

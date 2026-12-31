@@ -372,6 +372,38 @@ A worker's page opens with its to-do list, which follows the agent's own list
 and stays after it is done. A worker that has listed nothing reads "No steps
 yet".
 
+## Who can reach a Project
+
+A new Project is closed. Its chats, `TEAM.md` and other files, its Library
+outputs and its team memory are read by its own agents and by the user, and by
+nobody else: not another Project, not a Bot, not an ordinary chat. An id of a
+closed Project gets the same answer as an id that does not exist. The user opens
+it under Access in its settings, to one other Project or one Bot at a time.
+
+| Grant                | Another Project's lead                         | A Bot                                                              |
+| -------------------- | ---------------------------------------------- | ------------------------------------------------------------------ |
+| No access            | Is not told that it exists                     | Is not told that it exists                                         |
+| Can read             | Reads it with `read_project`, and its Library  | Reads it with `project_read`, hears its news, and reads its Library |
+| Can read and message | Also writes to its lead with `message_project` | Also writes to its lead, renames it, changes its lead, archives it |
+
+A grant never lets anyone change its Library files or team memory. The tools ask
+at every call, and again after each wait, so taking a grant back ends it at
+once, also for a call that is under way. `reachOf` in `projectAccess.ts` is the
+one place that decides.
+
+An ordinary chat reads a Project's file when the user attaches it with `@`.
+Switches on the same page say what the Project itself reads: the user's own
+preferences, the memory chats in the same folder share, and Library files that
+belong to no Project. It adds to none of the three.
+
+Archiving changes no grant, though an archived Project takes no messages. After
+a Project is deleted nobody but the user reaches what it left, whoever could
+before: `projects/access.json` keeps which chats were its own. Projects from
+before grants were kept stay open, to read and message, to DROIDEX's own Bot.
+
+This closes DROIDEX's tools. An agent that runs commands can still open files on
+this computer, and Projects in one repository share its branches.
+
 ## In the sidebar
 
 The sidebar lists every Project under a Projects heading that folds like the
@@ -385,7 +417,7 @@ notice after an import lists these Projects too.
 
 Each Project row has the same menu as the open Project's "…" button: a "…"
 button on hover or keyboard focus, or a right-click on the row. It opens the
-settings (the name), the project folder, Archive (Unarchive on an archived row)
+settings (its name and who can reach it), the project folder, Archive (Unarchive on an archived row)
 and Delete. Archive, Unarchive and Delete ask first. Archiving or deleting a
 Project stops its lead and workers. Archiving also drops the wakes and messages
 the lead has not read yet; the plan, notes and chats stay. Once a Project leaves
@@ -394,8 +426,8 @@ its row, focus moves to the next row, else the previous one, else New project.
 ## Bridge commands
 
 `projects.list` answers with a `projects.snapshot`. `project.create`,
-`project.read`, `project.rename`, `project.lead.set`, `project.archive` and
-`project.delete` answer
+`project.read`, `project.rename`, `project.lead.set`, `project.access.set`,
+`project.archive` and `project.delete` answer
 with `project.result`; `project.files.list` with `project.files.result`;
 `project.dispatch.read` and `project.dispatch.set` with the work levels in
 `project.result`; `project.plan.read` with `project.plan.result`, PLAN.md parsed or null before
@@ -454,7 +486,8 @@ Another harness takes over at once in a new chat, woken from LEAD.md, TEAM.md
 and PLAN.md. The conversation shows the earlier chat above a divider that names
 the new lead, and words typed while that chat opens move into its composer.
 Deleting one removes its record and folder. Its branches, worktrees and pull
-requests stay; its chats stay in the history but are listed nowhere.
+requests stay; its chats stay in the history for the user, and no agent lists or
+reads them.
 
 ## The Projects beta
 

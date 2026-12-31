@@ -6,6 +6,12 @@ import { afterEach, describe, it } from 'node:test';
 import { LibraryService } from './LibraryService.js';
 import { createLibraryMcpServer } from './libraryMcpServer.js';
 
+const wholeLibrary = () => ({
+  projectIds: [],
+  unowned: true,
+  personalMemory: true,
+  workspaceMemory: true,
+});
 const tempDirs: string[] = [];
 
 function createTempDir(prefix: string): string {
@@ -98,6 +104,7 @@ describe('Library MCP security boundaries', () => {
         service,
         () => activeSession,
         () => ({ cwd: sessionCwd, title: 'Chat', provider: 'claude' }),
+        wholeLibrary,
       );
 
       const deniedOutside = await callMcpTool(server, 'artifact_save', {
@@ -173,6 +180,7 @@ describe('Library MCP security boundaries', () => {
         service,
         () => 'sess-2',
         () => ({ cwd: '/repo', title: 'Chat', provider: 'claude' }),
+        wholeLibrary,
       );
 
       const opposing = await callMcpTool(server, 'memory_remember', {
@@ -235,6 +243,7 @@ it('checks the current target on every global read, including id and replacement
       service,
       () => 'chat',
       () => current,
+      wholeLibrary,
     );
     const search = async () =>
       (await callMcpTool(server, 'memory_search', { query: 'marker' })).text;

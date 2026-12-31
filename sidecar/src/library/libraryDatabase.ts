@@ -185,6 +185,7 @@ export class LibraryDatabase {
     this.addMissingColumns('artifacts', [
       'is_upload INTEGER NOT NULL DEFAULT 0',
       'is_project_file INTEGER NOT NULL DEFAULT 0',
+      'bot_id TEXT',
     ]);
 
     this.db.exec(`

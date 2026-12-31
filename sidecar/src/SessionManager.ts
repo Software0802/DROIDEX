@@ -100,7 +100,7 @@ import {
 } from './projects/projectSessionTools.js';
 import type { ProjectService } from './projects/ProjectService.js';
 import type { LibraryService } from './library/LibraryService.js';
-import { captureTurnFiles, SessionFiles } from './library/libraryCapture.js';
+import { captureTurnFiles, SessionFiles, type OwnerOf } from './library/libraryCapture.js';
 import { resolveTurnAttachments } from './library/libraryTurnAttachments.js';
 import { SessionHistoryQueries } from './SessionHistoryQueries.js';
 import {
@@ -267,7 +267,7 @@ export interface SessionManagerOptions extends CanvasHostOptions {
   onSessionAvailable?: (appSessionId: string) => void;
   onScheduledCapacityChanged?: () => void;
   library?: LibraryService;
-  projectForSession?: ProjectService['projectForSession'];
+  ownerOf?: OwnerOf;
   dependencies?: SessionManagerDependencies;
   initialModels?: ModelInfo[];
   // Injectable because a real probe starts the provider's CLI, which keeps
@@ -389,9 +389,9 @@ export class SessionManager {
     );
   }
 
-  /** A Project session, including one still being bound to its Project. */
+  /** A Project session, including one still being bound to its Project and one it had. */
   private isProjectSession(id: string): boolean {
-    if (this.projects?.hasSession(id)) return true;
+    if (this.projects?.projectIdOfChat(id) !== undefined) return true;
     const live = this.registry.getLive(id);
     return !!live?.createAdmission && live.summary.projectTools !== undefined;
   }
@@ -618,7 +618,7 @@ export class SessionManager {
   private readonly autonomyMutationTails = new Map<string, Promise<boolean>>();
   private readonly onSessionAvailable: SessionManagerOptions['onSessionAvailable'];
   private readonly library?: LibraryService;
-  private readonly projectForSession: SessionManagerOptions['projectForSession'];
+  private readonly ownerOf: OwnerOf;
   private readonly turnFiles = new WeakMap<LiveSession, SessionFiles>();
   private readonly canvasTurns: CanvasTurns;
   private readonly projectExports = new ProjectExports();
@@ -773,7 +773,7 @@ export class SessionManager {
       this.sidebarSessions.reports.available(id);
     };
     this.library = options.library;
-    this.projectForSession = options.projectForSession;
+    this.ownerOf = options.ownerOf ?? (() => ({}));
     this.projectTools = options.projectTools;
     this.prWatch = options.prWatch;
     const canvasHost = resolveCanvasHost(options);
@@ -1493,6 +1493,7 @@ export class SessionManager {
       create: resolved.createMcpResource,
       loadConfiguredMcpServers: (cwd) => this.loadConfiguredMcpServers(cwd),
       projectsKnown: () => this.projectsKnown(),
+      projects: () => this.projects,
       taskSuggester: (cwd) => this.suggestions.taskSuggester(cwd),
       suggestedTasks: this.suggestions.tasks,
       worktrees: {
@@ -2007,8 +2008,8 @@ export class SessionManager {
       'session.find': async (cmd) => {
         await this.sessionFiles.whenBootReconciled();
         const [session = null] = cmd.appSessionIds
-          .flatMap((id) => this.sessionSummary(id) ?? [])
-          .filter(({ appSessionId }) => !this.isOwnedSession(appSessionId))
+          .flatMap((id) => (this.projects?.hasSession(id) ? [] : (this.sessionSummary(id) ?? [])))
+          .filter(({ appSessionId }) => !this.isBotSession(appSessionId))
           .sort((left, right) => right.updatedAt - left.updatedAt);
         this.emit({ type: 'session.found', requestId: cmd.requestId, session });
       },
@@ -2823,10 +2824,9 @@ export class SessionManager {
     ) {
       try {
         const { summary } = liveSession;
-        const project = this.projectForSession?.(summary.appSessionId);
         captureTurnFiles(this.library, summary, {
           files: this.turnFiles.get(liveSession),
-          project,
+          owner: this.ownerOf(summary.appSessionId),
           since: turnStarted - 60_000,
         });
       } catch (error) {

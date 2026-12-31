@@ -54,6 +54,19 @@ const conditionInput = z
   })
   .strict();
 
+const reach = z.enum(['none', 'read', 'message']);
+const accessChange = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('project'), projectId: id, reach }).strict(),
+  z.object({ kind: z.literal('bot'), botId: id, reach }).strict(),
+  z
+    .object({
+      kind: z.literal('use'),
+      use: z.enum(['personalMemory', 'workspaceMemory', 'library']),
+      enabled: z.boolean(),
+    })
+    .strict(),
+]);
+
 const narrowedKind = z.enum([
   'local-only',
   'no-cloud',
@@ -93,6 +106,9 @@ const commandSchema = z.discriminatedUnion('type', [
     .strict(),
   z
     .object({ type: z.literal('project.cleanup.set'), ...projectWrite, enabled: z.boolean() })
+    .strict(),
+  z
+    .object({ type: z.literal('project.access.set'), ...projectWrite, change: accessChange })
     .strict(),
   z.object({ type: z.literal('project.lead.set'), ...projectWrite, lead }).strict(),
   z.object({ type: z.literal('project.archive'), ...projectWrite, archived: z.boolean() }).strict(),
@@ -481,6 +497,12 @@ async function runCommand(
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         const project = await projects.setAutoCleanup(command.projectId, command.enabled);
         if (command.enabled) runtime.reclaimWorktrees(command.projectId, true);
+        return { type: 'project.result', requestId, ok: true, project };
+      }
+      case 'project.access.set': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        const project = await projects.setAccess(command.projectId, command.change);
         return { type: 'project.result', requestId, ok: true, project };
       }
       case 'project.lead.set': {

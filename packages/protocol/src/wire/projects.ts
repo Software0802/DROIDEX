@@ -225,6 +225,20 @@ export const projectOverviewSchema = z.object({
   downgradeProtected: z.boolean(),
 });
 
+const grantSchema = z.enum(['read', 'message']);
+
+/** Who outside a Project may reach it, and what it may use itself. */
+export const projectAccessSchema = z.object({
+  /** By Project id. One that is not named reaches nothing. */
+  projects: z.record(nonEmptyStr, grantSchema),
+  bots: z.record(nonEmptyStr, grantSchema),
+  personalMemory: z.boolean(),
+  /** What other chats in the same folder noted. */
+  workspaceMemory: z.boolean(),
+  /** Library files that belong to no Project. */
+  library: z.boolean(),
+});
+
 export const projectViewSchema = z
   .object({
     id: nonEmptyStr,
@@ -234,6 +248,8 @@ export const projectViewSchema = z
     folder: nonEmptyStr,
     integrationBranch: nonEmptyStr.optional(),
     autoCleanup: z.literal(false).optional(),
+    /** Absent, the Project is closed: `SEALED_PROJECT_ACCESS`. */
+    access: projectAccessSchema.optional(),
     lead: projectLeadSchema,
     earlierLeads: z.array(startedLeadSchema).optional(),
     tasks: z.array(projectTaskViewSchema),

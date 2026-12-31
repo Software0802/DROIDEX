@@ -54,6 +54,7 @@ interface AutomationManagerOptions {
   createWorkspace?: AutomationWorkspaceCreator;
   releaseWorkspace?: AutomationWorkspaceReleaser;
   resolveSessionContext?: (appSessionId: string) => Promise<AutomationSessionContext | null>;
+  isProjectChat?: (appSessionId: string) => boolean;
   validateSelection?: (
     modelId: string,
     reasoningEffort: AutomationReasoningEffort,
@@ -84,6 +85,7 @@ export class AutomationManager {
   private readonly resolveSessionContext: (
     appSessionId: string,
   ) => Promise<AutomationSessionContext | null>;
+  private readonly isProjectChat: (appSessionId: string) => boolean;
   private readonly now: () => number;
   private store: AutomationStore = emptyAutomationStore();
   private readonly sessionContexts = new SessionContextCache();
@@ -104,6 +106,7 @@ export class AutomationManager {
     this.storeFile = new AutomationStoreFile(join(options.dataDir, 'automations.json'));
     this.emit = options.emit;
     this.resolveSessionContext = options.resolveSessionContext ?? (() => Promise.resolve(null));
+    this.isProjectChat = options.isProjectChat ?? (() => false);
     this.now = options.now ?? Date.now;
     const validateSelection = options.validateSelection ?? (() => Promise.resolve(undefined));
     const shared = {
@@ -187,6 +190,17 @@ export class AutomationManager {
     // A run does not say whose it was, so those of a deleted automation are left out too.
     const ids = new Set(automations.map(({ id }) => id));
     return { ...all, automations, runs: all.runs.filter((run) => ids.has(run.automationId)) };
+  }
+
+  /** Whether it writes in a Project's chat, which is the user's to schedule and no agent's. */
+  writesInProject({ target }: Pick<AutomationInput, 'target'>): boolean {
+    return target?.kind === 'existing-session' && this.isProjectChat(target.appSessionId);
+  }
+
+  /** For an agent's tools: one that writes in a Project's chat answers like one that is not there. */
+  async requireForAgent(id: string): Promise<void> {
+    await this.ready;
+    if (this.writesInProject(this.catalog.require(id))) throw new Error('Automation not found.');
   }
 
   async waitUntilReady(): Promise<void> {

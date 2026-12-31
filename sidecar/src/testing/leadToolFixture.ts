@@ -97,6 +97,7 @@ export async function project(t: TestContext, initialTasks: ProjectTask[] = []) 
   const model = { id: 'test', displayName: 'Test', alias: 'family', isCustom: false };
   const port: LeadToolPort = {
     isCurrent: () => true,
+    leadSaid: () => Promise.resolve(''),
     userMessages: () => [{ id: 'm1', text: user }],
     limits: (provider) => limits.read(provider),
     userTurn: () => true,

@@ -437,7 +437,7 @@ test('two repos with same task T1 stay strictly isolated across writes, waiting 
   assert.equal(reopened.read(projB.id).tasks[0].state, 'planned');
 });
 
-test('cross-project resource access is denied, and explicit read-only copy preserves provenance without inheriting permissions', async (t) => {
+test('a linked file of another Project is refused, and explicit read-only copy preserves provenance without inheriting permissions', async (t) => {
   const root = await tempRoot(t);
   const repoA = join(root, 'repo-a');
   const repoB = join(root, 'repo-b');
@@ -460,60 +460,10 @@ test('cross-project resource access is denied, and explicit read-only copy prese
   });
 
   await service.writeFile(projA.id, 'notes/report-a.md', 'Evidence from Project A');
-  const { waitingId: waitA } = await service.askQuestion(
-    projA.id,
-    'Approve A?',
-    ['Yes', 'No'],
-    undefined,
-    () => undefined,
-  );
-
-  // Every cross-project resource kind is rejected.
-  const crossKinds = [
-    'file',
-    'attachment',
-    'cache',
-    'thumbnail',
-    'download',
-    'notification',
-    'log',
-    'backup',
-    'search',
-  ] as const;
-  for (const kind of crossKinds) {
-    await assert.rejects(
-      service.assertResourceAccess(projB.id, { kind, targetProjectId: projA.id }),
-      CrossProjectAccessError,
-      kind,
-    );
-  }
-  await assert.rejects(
-    service.assertResourceAccess(projB.id, { kind: 'waiting', waitingId: waitA }),
-    CrossProjectAccessError,
-  );
-  await assert.rejects(
-    service.assertResourceAccess(projB.id, {
-      kind: 'file',
-      path: join(projectsRoot, projA.id, 'notes', 'report-a.md'),
-    }),
-    CrossProjectAccessError,
-  );
-  await assert.rejects(
-    service.assertResourceAccess(projB.id, {
-      kind: 'attachment',
-      path: join(repoA, 'secret.txt'),
-    }),
-    CrossProjectAccessError,
-  );
-
   // Symlink planted inside Project B pointing to Project A is refused.
   const escapeLink = join(projectsRoot, projB.id, 'notes', 'link-to-a.md');
   await mkdir(join(projectsRoot, projB.id, 'notes'), { recursive: true });
   await symlink(join(projectsRoot, projA.id, 'notes', 'report-a.md'), escapeLink);
-  await assert.rejects(
-    service.assertResourceAccess(projB.id, { kind: 'file', path: escapeLink }),
-    CrossProjectAccessError,
-  );
   await assert.rejects(
     service.readFile(projB.id, 'notes/link-to-a.md'),
     /must not link to another Project file or folder/,
@@ -552,11 +502,8 @@ test('cross-project resource access is denied, and explicit read-only copy prese
     service.writeFile(projB.id, provenance.targetPath, 'Tampered', copied.version),
     CrossProjectAccessError,
   );
-  // Target Project still has zero access to Project A after copying.
-  await assert.rejects(
-    service.assertResourceAccess(projB.id, { kind: 'file', targetProjectId: projA.id }),
-    CrossProjectAccessError,
-  );
+  // The copy opens nothing else of Project A.
+  assert.equal(service.reach(projA.id, { by: 'project', projectId: projB.id }), 'none');
 });
 
 test('downgrade protection blocks legacy blind writes and preserves active restrictions on downgrade reconciliation', async (t) => {

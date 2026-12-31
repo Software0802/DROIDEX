@@ -20,9 +20,11 @@ import {
   searchWords,
   type LibraryDatabase,
 } from './libraryDatabase.js';
+import { reachableTeamMemory } from './libraryReach.js';
 import { readSharing, sharesGlobal, type MemoryTarget } from './memorySharing.js';
 import { MemoryRefusals } from './memoryRefusals.js';
 
+const TEAM_CLAIMED = 'team_memory_claimed';
 const MAX_MEMORY_TEXT_CHARS = 300;
 const MAX_MEMORY_SEARCH_RESULTS = 8;
 
@@ -74,9 +76,10 @@ interface SearchMemoriesInput {
   personal?: boolean;
   reason?: string;
   limit?: number;
-  /** Those of every workspace and Project, not only the ones named here. */
+  /** Those of every workspace, not only the one named here. */
   everywhere?: boolean;
-  projectId?: string;
+  /** The Projects whose team memory it finds. */
+  projectIds?: readonly string[];
   workspaceKey?: string;
   appSessionId?: string;
   sessionTitle?: string;
@@ -564,19 +567,17 @@ export class LibraryMemory {
       MAX_MEMORY_SEARCH_RESULTS,
     );
     // An entry with no workspace or project recorded applies everywhere.
-    const clauses = ["m.status = 'active'"];
-    const params: (string | number)[] = [];
+    const team = reachableTeamMemory(input.projectIds ?? []);
+    const clauses = ["m.status = 'active'", team.sql];
+    const params: (string | number)[] = [...team.params];
     if (input.shareGlobal === false) {
       clauses.push(
         "((m.scope = 'workspace' AND m.workspace_key IS NOT NULL) OR (m.scope = 'team' AND m.project_id IS NOT NULL))",
       );
     }
     if (!input.everywhere) {
-      clauses.push(
-        "(m.scope != 'workspace' OR m.workspace_key IS NULL OR m.workspace_key = ?)",
-        "(m.scope != 'team' OR m.project_id IS NULL OR m.project_id = ?)",
-      );
-      params.push(workspaceKeyOf(input.workspaceKey) ?? '', input.projectId?.trim() ?? '');
+      clauses.push("(m.scope != 'workspace' OR m.workspace_key IS NULL OR m.workspace_key = ?)");
+      params.push(workspaceKeyOf(input.workspaceKey) ?? '');
     }
     if (!input.personal) clauses.push('m.personal = 0');
     if (input.scope) {
@@ -627,6 +628,22 @@ export class LibraryMemory {
       else this.onRead?.();
     }
     return rows.map(rowToMemory);
+  }
+
+  /** Once: team memory saved with only its Project's name gets the id, where one Project alone has that name. */
+  claimTeamEntries(projects: ReadonlyMap<string, string>): void {
+    if (this.store.getMeta(TEAM_CLAIMED)) return;
+    const names = [...projects.values()];
+    this.store.transaction(() => {
+      for (const [projectId, name] of projects)
+        if (names.indexOf(name) === names.lastIndexOf(name))
+          this.store.db
+            .prepare(
+              "UPDATE memories SET project_id = ? WHERE scope = 'team' AND project_id IS NULL AND project_title = ?",
+            )
+            .run(projectId, name);
+      this.store.setMeta(TEAM_CLAIMED, '1');
+    });
   }
 
   /** One entry by its id or the eight-character prefix the header shows. */

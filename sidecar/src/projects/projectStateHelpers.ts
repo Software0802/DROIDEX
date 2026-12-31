@@ -104,6 +104,7 @@ export function sessionOwners(records: readonly ProjectRecord[]): Map<string, Pr
   for (const record of records)
     for (const { appSessionId } of [
       record.lead,
+      ...(record.earlierLeads ?? []),
       ...workersOf(record.tasks),
       ...record.tasks.flatMap(({ rescue }) => rescue ?? []),
     ])
@@ -835,6 +836,7 @@ export function projectView(
     ...(record.integrationBranch && { integrationBranch: record.integrationBranch }),
     ...(record.paused && { paused: true }),
     ...(record.autoCleanup === false && { autoCleanup: false }),
+    ...(record.access && { access: record.access }),
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
     tasks: record.tasks.map(

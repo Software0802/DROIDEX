@@ -32,6 +32,8 @@ export const LEAD_TOOL_NAMES = [
   'notify_user',
   'rescue',
   'move_task',
+  'read_project',
+  'message_project',
 ] as const;
 
 export const WORKER_TOOL_NAMES = [

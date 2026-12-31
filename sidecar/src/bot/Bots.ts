@@ -111,6 +111,12 @@ export class Bots {
     );
   }
 
+  /** DROIDEX's own Bot, unless its file could not be read. */
+  get first(): string | undefined {
+    const entry = this.entries.get(this.firstId);
+    return entry && !('error' in entry) ? this.firstId : undefined;
+  }
+
   /** The Bot a command names. One that did not start gets another try. */
   async get(botId: string): Promise<OpenBot> {
     const entry = this.find(botId);
@@ -139,6 +145,13 @@ export class Bots {
     await entry.service.markRemoving();
     this.publishRoster();
     await this.finishRemoval(botId, entry);
+  }
+
+  /** The Bot a chat is or was part of. */
+  ownerOf(appSessionId: string): string | undefined {
+    return this.open()
+      .find(({ runtime }) => runtime.owns(appSessionId))
+      ?.service.peek(({ botId }) => botId);
   }
 
   /** What a Bot session opens with, from the Bot it belongs to. */
@@ -254,6 +267,7 @@ export class Bots {
 
   private placeOf(botId: string, isFirst: boolean): BotPlace {
     return {
+      botId,
       isFirst,
       folderSuffix: isFirst ? '' : `-${botId.slice(0, 8)}`,
       keepAwake: (isOn) => {

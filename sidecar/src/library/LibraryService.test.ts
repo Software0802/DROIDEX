@@ -137,15 +137,7 @@ describe('LibraryService', () => {
       ].join('\n') + '\n',
     );
     const replay = (library: LibraryService, current = true) =>
-      captureTranscript(
-        library,
-        summary,
-        'chat',
-        path,
-        undefined,
-        now - 30 * 86400000,
-        () => current,
-      );
+      captureTranscript(library, summary, 'chat', path, {}, now - 30 * 86400000, () => current);
     try {
       assert.equal(await replay(service, false), 0);
       assert.equal(await replay(service), 3);
@@ -261,7 +253,7 @@ describe('LibraryService', () => {
         frameName: 'Account settings',
         revision: 'r0',
       };
-      service.captureFrame(frame);
+      service.captureFrame(frame, {});
       const linked = service.searchArtifacts({ query: 'Account settings' })[0];
       assert.equal(linked.title, 'Account settings');
       assert.equal(linked.versionCount, 1);
@@ -273,7 +265,7 @@ describe('LibraryService', () => {
       assert.equal(service.resolveAttachmentsForTurn(attached).resolved[0].path, source);
       assert.equal(service.readArtifact(linked.id).objectPath, source);
       service.updateArtifact({ id: linked.id, title: 'My design' });
-      service.captureFrame({ ...frame, revision: 'new', frameName: 'Settings' });
+      service.captureFrame({ ...frame, revision: 'new', frameName: 'Settings' }, {});
       assert.equal(service.readArtifact(linked.id).artifact.title, 'My design');
       assert.equal(service.readArtifact(linked.id).artifact.versionCount, 2);
       service.deleteArtifact(linked.id);

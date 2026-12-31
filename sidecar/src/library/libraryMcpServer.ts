@@ -5,6 +5,7 @@ import { workspaceKeyOf } from './LibraryMemory.js';
 import type { LibraryService } from './LibraryService.js';
 import { LIBRARY_MCP_SERVER_NAME } from './libraryMcpPolicy.js';
 import { resolveAndReadAllowedArtifactPath } from './librarySourcePath.js';
+import { isProjectEntry, type LibraryReach } from './libraryReach.js';
 import { isGlobal } from './memorySharing.js';
 import { isTidySession } from './memoryTidy.js';
 
@@ -15,9 +16,7 @@ interface LibrarySessionContextLookup {
   title?: string;
   provider?: ProviderKind;
   modelId?: string;
-  projectId?: string;
-  projectTitle?: string;
-  /** Finds the memories of every workspace and Project. */
+  /** Finds the memories of every workspace. */
   everywhere?: boolean;
   unknownTarget?: boolean;
   /** A Bot's chat, which reads shared memory and writes none of it. */
@@ -155,10 +154,15 @@ const artifactReadShape = {
 };
 const artifactReadSchema = z.object(artifactReadShape);
 
+const ONLY_TEAM =
+  'This Project reads the memory it shares with other chats and does not change it. Use scope "team" for what this Project should remember.';
+
 export function createLibraryMcpServer(
   library: LibraryService,
   sessionRef: () => string | undefined,
   lookupSession: (appSessionId: string) => LibrarySessionContextLookup | undefined,
+  /** What this chat may see, asked at every call. */
+  reachNow: () => LibraryReach,
   clientRef?: string,
 ) {
   const tidying = isTidySession(clientRef);
@@ -181,24 +185,42 @@ export function createLibraryMcpServer(
     const info = appSessionId ? lookupSession(appSessionId) : undefined;
     const trimmedCwd = info?.cwd?.trim();
     const workspaceKey = trimmedCwd && trimmedCwd.length > 0 ? trimmedCwd : undefined;
+    const reach = reachNow();
     return {
+      reach,
       appSessionId,
       sessionTitle: info?.title,
       provider: info?.provider,
       modelId: info?.modelId,
-      projectId: info?.projectId,
-      projectTitle: info?.projectTitle,
+      projectId: reach.project?.id,
+      projectTitle: reach.project?.title,
       workspaceKey,
       everywhere: info?.everywhere,
       memoryReadOnly: info?.memoryReadOnly,
-      shareGlobal: library.memory.sharesGlobal(info?.unknownTarget ? undefined : info),
+      shareGlobal:
+        reach.personalMemory &&
+        library.memory.sharesGlobal(
+          info?.unknownTarget ? undefined : { projectId: reach.project?.id, cwd: info?.cwd },
+        ),
     };
   };
 
-  const requireVisible = (id: string, shareGlobal: boolean) => {
-    if (shareGlobal) return;
+  /** The entry, unless this chat may not read it, which it hears as there being none. */
+  const visible = (id: string, { shareGlobal, reach }: ReturnType<typeof ctx>) => {
     const entry = library.memory.find(id);
-    if (!entry || isGlobal(entry)) throw new Error('Memory entry not found.');
+    if (!entry) return undefined;
+    let isShown = shareGlobal;
+    if (isProjectEntry(entry)) isShown = reach.projectIds.includes(entry.projectId ?? '');
+    else if (!isGlobal(entry)) isShown = reach.workspaceMemory;
+    return isShown ? entry : undefined;
+  };
+  /** A Project's team memory is changed only from that Project, which changes no other. */
+  const requireChangeable = (id: string, info: ReturnType<typeof ctx>) => {
+    const entry = visible(id, info);
+    if (!entry) throw new Error('Memory entry not found.');
+    if (isProjectEntry(entry) && entry.projectId !== info.reach.project?.id)
+      throw new Error('This memory belongs to another Project, which you can read and not change.');
+    if (info.reach.project && !isProjectEntry(entry)) throw new Error(ONLY_TEAM);
   };
 
   const requireWritable = (
@@ -206,6 +228,7 @@ export function createLibraryMcpServer(
     scope: MemoryScope,
     workspaceKey = info.workspaceKey,
   ) => {
+    if (info.reach.project && scope !== 'team') throw new Error(ONLY_TEAM);
     if (!info.shareGlobal && isGlobal({ scope, workspaceKey, projectId: info.projectId }))
       throw new Error('Global memory sharing is restricted for this chat.');
   };
@@ -233,6 +256,11 @@ export function createLibraryMcpServer(
         ? resolveAndReadAllowedArtifactPath(rawPath, allowedRoots, args.content === undefined)
         : undefined;
       const content = args.content ?? validatedSource?.bytes;
+      if (
+        args.artifactId !== undefined &&
+        library.requireReachable(args.artifactId, info.reach).projectId !== info.projectId
+      )
+        throw new Error('This file belongs to another Project, which you can read and not change.');
 
       const artifact = library.saveArtifact({
         id: args.artifactId,
@@ -246,6 +274,7 @@ export function createLibraryMcpServer(
         modelId: info.modelId,
         projectId: info.projectId,
         projectTitle: info.projectTitle,
+        botId: info.reach.botId,
         threadTitle: info.sessionTitle,
         tags: args.tags,
         note: args.note,
@@ -267,6 +296,7 @@ export function createLibraryMcpServer(
     inputSchema: artifactReadShape,
     handler: (raw: unknown) => {
       const args = artifactReadSchema.parse(raw);
+      library.requireReachable(args.id, ctx().reach);
       const response = library.readArtifact(args.id, args.version);
       if (response.content !== undefined) {
         const lines = response.content.split('\n');
@@ -324,8 +354,8 @@ export function createLibraryMcpServer(
             limit: args.limit,
             everywhere: info.everywhere,
             shareGlobal: info.shareGlobal,
-            projectId: info.projectId,
-            workspaceKey: info.workspaceKey,
+            projectIds: info.reach.projectIds,
+            workspaceKey: info.reach.workspaceMemory ? info.workspaceKey : undefined,
             appSessionId: info.appSessionId,
             sessionTitle: info.sessionTitle,
             provider: info.provider,
@@ -359,7 +389,10 @@ export function createLibraryMcpServer(
         handler: (raw) => {
           const args = memoryGetSchema.parse(raw);
           const info = ctx();
-          requireVisible(args.id, info.shareGlobal);
+          if (!visible(args.id, info)) {
+            if (info.shareGlobal) return Promise.resolve(jsonReply({ found: false }));
+            throw new Error('Memory entry not found.');
+          }
           const entry = library.memory.get(args.id, {
             reason: args.reason,
             appSessionId: info.appSessionId,
@@ -410,7 +443,7 @@ export function createLibraryMcpServer(
           const info = ctx();
           refuseForBot(info);
           requireWritable(info, args.scope, args.workspacePath);
-          if (args.replaces) requireVisible(args.replaces, info.shareGlobal);
+          if (args.replaces) requireChangeable(args.replaces, info);
           const { entry, duplicate, replaced } = library.memory.remember({
             scope: args.scope,
             kind: args.kind,
@@ -450,7 +483,7 @@ export function createLibraryMcpServer(
           const args = memoryUpdateSchema.parse(raw);
           const info = ctx();
           refuseForBot(info);
-          requireVisible(args.id, info.shareGlobal);
+          requireChangeable(args.id, info);
           if (tidying) library.tidy.requireTidyable(args.id);
           const { entry, duplicate } = library.memory.revise({
             id: args.id,
@@ -474,7 +507,7 @@ export function createLibraryMcpServer(
           const args = memoryRetireSchema.parse(raw);
           const info = ctx();
           refuseForBot(info);
-          requireVisible(args.id, info.shareGlobal);
+          requireChangeable(args.id, info);
           if (tidying) library.tidy.requireTidyable(args.id);
           const entry = library.memory.retire(args.id, {
             label: agentLabel(info.sessionTitle),
@@ -495,6 +528,7 @@ export function createLibraryMcpServer(
             query: args.query,
             kind: args.kind,
             limit: args.limit ?? 12,
+            reach: ctx().reach,
           });
           return Promise.resolve(
             jsonReply({

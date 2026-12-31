@@ -43,6 +43,8 @@ import { requestFactoryApiKey } from './factoryApiKeyHandoff.js';
 import { errMsg } from './errors.js';
 import { LibraryService } from './library/LibraryService.js';
 import { windowEvent } from './ownedSession.js';
+import { canvasOwner } from './library/libraryBackfill.js';
+import type { ArtifactOwner } from './library/libraryCapture.js';
 import { captureRecentHistory } from './library/libraryHistory.js';
 import { buildAgentImportPrompt, createLibraryCommandHandler } from './library/libraryBridge.js';
 import {
@@ -333,7 +335,7 @@ manager = new SessionManager(
         admission,
       ),
     library,
-    projectForSession: (id) => openProjects?.projectForSession(id),
+    ownerOf,
     onSessionAvailable: (appSessionId) => {
       prWatch.available(appSessionId);
       void automationManager?.observeSessionAvailability(appSessionId).catch((error: unknown) => {
@@ -483,24 +485,36 @@ function librarySyncStopped(): boolean {
   return shuttingDown || library.closed;
 }
 
+/** Owns the files of a Bot that is gone, so no other Bot takes them for its own. */
+const REMOVED_BOT = 'removed-bot';
+
+/** Whose files a chat saves, also a chat whose Project or Bot is gone. */
+function ownerOf(id: string): ArtifactOwner {
+  const projectId = openProjects?.projectIdOfChat(id);
+  if (projectId !== undefined)
+    return { projectId, projectTitle: openProjects?.find(projectId)?.name };
+  if (!manager.isBotSession(id)) return {};
+  const startedBy = manager.sessionSummary(id)?.startedBy;
+  return {
+    botId: openBots?.ownerOf(id) ?? (startedBy?.by === 'bot' ? startedBy.botId : REMOVED_BOT),
+  };
+}
+
 async function backfillLibrary() {
-  const [, projects] = await Promise.all([
+  // Without them no one can say whose a file is, and it must not pass for everyone's.
+  const [projects] = await Promise.all([
+    loadProjects(),
+    loadBots(),
     manager.whenSessionHistoryReady(),
-    loadProjects().catch((error: unknown) => {
-      console.warn('Library backfill could not load projects:', errMsg(error));
-      return undefined;
-    }),
-  ]);
-  if (librarySyncStopped()) return { artifactsAdded: 0, memoriesAdded: 0 };
-  const titles = new Map(projects ? projects.list().map(({ id, name }) => [id, name]) : []);
-  const outcome = await library.runBackfill(titles);
+  ]).catch((error: unknown) => {
+    console.warn('Library backfill waits for the next start:', errMsg(error));
+    return [undefined];
+  });
+  if (!projects || librarySyncStopped()) return { artifactsAdded: 0, memoriesAdded: 0 };
+  const titles = new Map(projects.list().map(({ id, name }) => [id, name]));
+  const outcome = await library.runBackfill(titles, ownerOf);
   if (librarySyncStopped()) return outcome;
-  const historyCount = await captureRecentHistory(
-    library,
-    manager,
-    (id) => projects?.projectForSession(id),
-    librarySyncStopped,
-  );
+  const historyCount = await captureRecentHistory(library, manager, ownerOf, librarySyncStopped);
   return { ...outcome, artifactsAdded: outcome.artifactsAdded + historyCount };
 }
 
@@ -567,12 +581,18 @@ function loadCanvasSubsystem(): Promise<CanvasSubsystem> {
             for (const frame of event.change.frames) {
               if (frame.hidden || !frame.revisionId) continue;
               try {
-                library.captureFrame({
-                  canvasId: event.change.canvasId,
-                  frameId: frame.designId,
-                  frameName: frame.name,
-                  revision: frame.revisionId,
-                });
+                library.captureFrame(
+                  {
+                    canvasId: event.change.canvasId,
+                    frameId: frame.designId,
+                    frameName: frame.name,
+                    revision: frame.revisionId,
+                  },
+                  canvasOwner(
+                    canvasStorage.workspace?.attachedChats(event.change.canvasId) ?? [],
+                    ownerOf,
+                  ),
+                );
               } catch {
                 // Canvas design linking never blocks canvas broadcasts.
               }
@@ -636,6 +656,9 @@ function loadAutomationManager(): Promise<AutomationManager> {
             }),
           closeSession: (appSessionId) => manager.handle({ type: 'session.close', appSessionId }),
           resolveSessionContext: (appSessionId) => manager.automationSessionContext(appSessionId),
+          isProjectChat: (appSessionId) =>
+            openProjects?.projectIdOfChat(appSessionId) !== undefined ||
+            manager.sessionSummary(appSessionId)?.projectTools !== undefined,
           validateSelection: async (modelId, reasoningEffort) => {
             assertAutomationSelectionSupported(modelId, reasoningEffort, await manager.getModels());
           },
@@ -775,6 +798,8 @@ async function createBots(): Promise<Bots> {
       process.send?.({ type: 'bot.keepAwake', isOn });
     },
   });
+  // A Bot that could not be read keeps Projects from before grants closed until it can be.
+  if (bots.first) await openProjects?.upgradeAccess(bots.first);
   manager.serveBot = (appSessionId, role) => bots.serve(appSessionId, role);
   manager.botTurnEnded = (appSessionId, reply, error) => {
     bots.chatTurnEnded(appSessionId, reply, error);

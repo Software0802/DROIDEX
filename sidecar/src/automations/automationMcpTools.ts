@@ -98,6 +98,10 @@ type ConversationalAutomationInput = Omit<AutomationInput, 'title'> & {
 /** `botId` when the tools are a Bot's: it names itself on what it makes. */
 export function createAutomationMcpTools(options: { appSessionId: () => string; botId?: string }) {
   const forBot = options.botId !== undefined;
+  const requireOpenChat = (input: Pick<AutomationInput, 'target'>) => {
+    if (getAutomationManager().writesInProject(input))
+      throw new Error('No chat you may write in has that appSessionId.');
+  };
   const propose = tool(
     'automation_propose',
     [
@@ -111,6 +115,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
     ].join(' '),
     sharedInput,
     safeTool(async (input: ConversationalAutomationInput) => {
+      requireOpenChat(input);
       const proposal = await getAutomationManager().propose(
         completeToolInput(input),
         options.appSessionId(),
@@ -133,10 +138,13 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
       'Read compact summaries of saved DROIDEX automations and recent run states.',
       {},
       safeTool(async () => {
-        const snapshot = await getAutomationManager().snapshot(options.botId);
+        const manager = getAutomationManager();
+        const snapshot = await manager.snapshot(options.botId);
+        const automations = snapshot.automations.filter((one) => !manager.writesInProject(one));
+        const runs = snapshot.runs.filter((run) => !manager.writesInProject(run.automation));
         return jsonResult({
           ok: true,
-          automations: snapshot.automations.map((automation) => ({
+          automations: automations.map((automation) => ({
             id: automation.id,
             title: automation.title,
             target: automation.target,
@@ -151,7 +159,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
             lastRunStatus: automation.lastRunStatus,
             lastRunError: automation.lastRunError,
           })),
-          recentRuns: snapshot.runs.slice(0, 20).map((run) => ({
+          recentRuns: runs.slice(0, 20).map((run) => ({
             id: run.id,
             automationId: run.automationId,
             title: run.automation.title,
@@ -182,6 +190,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
         ? { ...sharedInput, autonomy: autonomySchema.optional().describe('Omit for medium.') }
         : sharedInput,
       safeTool(async (input: ConversationalAutomationInput) => {
+        requireOpenChat(input);
         const automation = await getAutomationManager().createFromSession(
           completeToolInput(input),
           options.appSessionId(),
@@ -224,6 +233,8 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
         autonomy: autonomySchema.optional(),
       },
       safeTool(async ({ id, ...patch }: { id: string } & AutomationPatch) => {
+        requireOpenChat(patch);
+        await getAutomationManager().requireForAgent(id);
         const automation = await getAutomationManager().update(id, patch, options.botId);
         return jsonResult({ ok: true, automationId: automation.id, title: automation.title });
       }),
@@ -233,6 +244,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
       'Pause or resume a DROIDEX automation.',
       { id: z.string().uuid(), enabled: z.boolean() },
       safeTool(async (input: { id: string; enabled: boolean }) => {
+        await getAutomationManager().requireForAgent(input.id);
         const automation = await getAutomationManager().setEnabled(
           input.id,
           input.enabled,
@@ -246,6 +258,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
       'Run an existing DROIDEX automation now. New chats wait for the automation slot; existing-session messages wait until their target is ready.',
       { id: z.string().uuid() },
       safeTool(async (input: { id: string }) => {
+        await getAutomationManager().requireForAgent(input.id);
         const run = await getAutomationManager().runNow(input.id, options.botId);
         return jsonResult({ ok: true, runId: run.id, status: run.status });
       }),
@@ -255,6 +268,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
       'Delete a DROIDEX automation only after the user clearly asks to remove it.',
       { id: z.string().uuid() },
       safeTool(async (input: { id: string }) => {
+        await getAutomationManager().requireForAgent(input.id);
         await getAutomationManager().remove(input.id, options.botId);
         return jsonResult({ ok: true, deleted: input.id });
       }),

@@ -12,6 +12,7 @@ import {
 } from '@droidex/protocol';
 import {
   computerAccessSchema,
+  projectAccessSchema,
   reasoningEffortSchema,
   workerRouteSchema,
 } from '@droidex/protocol/wire';
@@ -511,6 +512,7 @@ const recordShape = {
   hasGit: z.boolean().optional(),
   integrationBranch: text.optional(),
   autoCleanup: z.literal(false).optional(),
+  access: projectAccessSchema.optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),
@@ -1037,6 +1039,7 @@ function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<strin
 
 const RECORD_FIELDS_LEGACY_DROPS = [
   'autoCleanup',
+  'access',
   'dispatch',
   'conditionRevision',
   'conditions',

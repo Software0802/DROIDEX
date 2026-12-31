@@ -324,6 +324,29 @@ function outdated(
   };
 }
 
+async function mergeGone(cwd: string, parent: string, commit: string, target: string) {
+  if (!(await isAncestor(cwd, commit, target))) return 'The merge is no longer on its target branch';
+  if (await revertedSince(cwd, parent, commit, target))
+    return 'The merge was reverted on its target branch';
+  return undefined;
+}
+
+/** The delivery page's merge stage, which can outlive the condition that proved it. */
+async function refreshMergeStage(record: ProjectRecord, now: number): Promise<ProjectRecord> {
+  const stages = record.deliveryStages;
+  const merge = stages?.merge;
+  if (merge?.status !== 'verified' || !merge.commit || !merge.targetRef) return record;
+  const reason = await mergeGone(record.cwd, `${merge.commit}^`, merge.commit, merge.targetRef);
+  if (!reason) return record;
+  return {
+    ...record,
+    deliveryStages: {
+      ...stages,
+      merge: { ...merge, status: 'needs-check', summary: reason, updatedAt: now },
+    },
+  };
+}
+
 /** Why evidence that was good when recorded no longer describes the work. */
 async function movedSince(
   record: ProjectRecord,
@@ -343,10 +366,8 @@ async function movedSince(
   }
   if (evidence.merge) {
     const { commit, parent, targetRef } = evidence.merge;
-    if (!(await isAncestor(record.cwd, commit, targetRef)))
-      return { reason: 'The merge is no longer on its target branch' };
-    if (await revertedSince(record.cwd, parent, commit, targetRef))
-      return { reason: 'The merge was reverted on its target branch' };
+    const reason = await mergeGone(record.cwd, parent, commit, targetRef);
+    if (reason) return { reason };
   }
   const accepted = evidence.heads;
   if (!accepted?.length || beforeTheFix(condition)) return undefined;
@@ -373,7 +394,7 @@ export async function refreshAcceptance(
   library: ArtifactSource | undefined,
   now: number,
 ): Promise<ProjectRecord> {
-  let next = record;
+  let next = await refreshMergeStage(record, now);
   for (const condition of record.conditions ?? []) {
     if (condition.status !== 'satisfied') continue;
     const moved = await movedSince(record, condition, library);

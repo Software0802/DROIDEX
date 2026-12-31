@@ -524,6 +524,14 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
     false,
   );
 
+  // A merge taken back out of its branch stops being shown as delivered.
+  const landed = await runGit(integration.cwd, ['rev-parse', 'HEAD']);
+  await runGit(integration.cwd, ['revert', '-m', '1', '--no-edit', realMergeCommit]);
+  await service.refreshAcceptance(created.id);
+  assert.equal(service.find(created.id)?.deliveryStages?.merge?.status, 'needs-check');
+  assert.equal(service.find(created.id)?.conditions?.find((c) => c.id === 'C2')?.status, 'needs-check');
+  await runGit(integration.cwd, ['reset', '-q', '--hard', landed]);
+
   // D3: T1 is already `done`, then project.conditions.update adds/tightens a bound condition on T1 ->
   // T1 automatically becomes stale-revision and immediately blocks downstream T2/T3!
   await handle({

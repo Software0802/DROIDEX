@@ -1517,7 +1517,7 @@ export class ProjectService {
   refreshAcceptance(projectId: string) {
     return this.change(async () => {
       const record = this.find(projectId);
-      if (!record?.conditions?.some((condition) => condition.status === 'satisfied')) return;
+      if (!record) return;
       const next = await refreshAcceptance(record, this.library, this.now());
       if (next !== record) await this.writeLead(await this.replace(next));
     });

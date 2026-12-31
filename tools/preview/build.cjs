@@ -19,8 +19,10 @@ async function stage() {
   ])
     fs.accessSync(file);
   assert.match(sha, /^[0-9a-f]{40}$/);
-  const probe = process.argv[3] === '--probe';
-  const productName = 'DROIDEX Preview 4';
+  const number = process.argv[3];
+  assert.match(number, /^\d+$/);
+  const probe = process.argv[4] === '--probe';
+  const productName = 'DROIDEX Dev';
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   assert.equal(git('rev-parse', sha + '^{commit}'), sha);
   git('diff', '--exit-code', sha, '--', '.', ':!tools/preview', ':!sidecar/regression');
@@ -54,7 +56,7 @@ async function stage() {
       filter: probe ? ['preview.cjs', 'probe.cjs', 'walk.cjs'] : ['preview.cjs'],
     },
   );
-  config.appId = 'app.software0802.droidex.preview4';
+  config.appId = 'app.software0802.droidex.dev';
   config.productName = productName;
   config.directories.output = output;
   config.electronDist = path.resolve('node_modules/electron/dist');
@@ -68,6 +70,7 @@ async function stage() {
   Object.assign(config.extraMetadata, {
     main: probe ? 'probe.cjs' : 'preview.cjs',
     productName,
+    version: `${require('../../package.json').version}-preview.${number}`,
     previewSource: sha,
     sparkleFeedUrl: '',
     sentryDsn: '',

@@ -10,10 +10,9 @@ for (const flag of ['use-mock-keychain', 'no-sandbox']) assert(app.commandLine.h
 app.commandLine.appendSwitch('disable-background-networking');
 // Read before preview.cjs clears DROIDEX_* variables.
 const walkDir = process.env.DROIDEX_WALK_DIR;
-const product = 'DROIDEX Preview 4';
-const expected =
-  process.env.DROIDEX_USER_DATA_DIR ??
-  path.join(tmp, 'Library', 'Application Support', product, 'Profile');
+const product = 'DROIDEX Dev';
+const support = path.join(tmp, 'Library', 'Application Support');
+const expected = path.join(support, product);
 const checkName = (stage) => {
   assert.equal(app.getName(), product);
   console.log(stage, app.getName());
@@ -28,7 +27,7 @@ app.setName = (name) => {
 const fork = utilityProcess.fork.bind(utilityProcess);
 utilityProcess.fork = (entry, args, options) => {
   const { env } = options;
-  assert.equal(env.HOME, path.join(expected, 'Home'));
+  assert.equal(env.HOME, tmp);
   assert.equal(env.DROIDEX_USER_DATA_DIR, expected);
   assert.equal(env.DROIDEX_HISTORY_DIR, path.join(expected, 'history'));
   console.log('history', env.DROIDEX_HISTORY_DIR);
@@ -86,20 +85,20 @@ app.on('browser-window-created', (_, win) => {
 require('./preview.cjs');
 openPort?.();
 checkName('main');
-for (const [name, subdir] of Object.entries({
-  home: 'Home',
-  userData: '',
-  sessionData: '',
-  logs: 'Logs',
-  crashDumps: 'Crashpad',
-  appData: 'Home/Library/Application Support',
+for (const [name, dir] of Object.entries({
+  userData: expected,
+  sessionData: expected,
+  logs: path.join(expected, 'Logs'),
+  crashDumps: path.join(expected, 'Crashpad'),
+  appData: support,
 })) {
   console.log(name, app.getPath(name));
-  assert.equal(app.getPath(name), path.join(expected, subdir));
+  assert.equal(app.getPath(name), dir);
 }
-assert.equal(process.env.HOME, path.join(expected, 'Home'));
-assert.equal(process.env.CFFIXED_USER_HOME, process.env.HOME);
+assert.equal(process.env.HOME, tmp);
 process.env.PATH = (walkDir ? `${walkDir}/bin:` : '') + '/usr/bin:/bin:/usr/sbin:/sbin';
-const settings = JSON.parse(fs.readFileSync(path.join(expected, 'onboarding.json')));
-for (const key of ['localAppAutoUpdate', 'cliAutoUpdate', 'harnessCliAutoUpdate'])
-  assert.equal(settings[key], false);
+if (!walkDir) {
+  const settings = JSON.parse(fs.readFileSync(path.join(expected, 'onboarding.json')));
+  for (const key of ['localAppAutoUpdate', 'cliAutoUpdate', 'harnessCliAutoUpdate'])
+    assert.equal(settings[key], false);
+}

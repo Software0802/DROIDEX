@@ -3,7 +3,7 @@ set -eu
 # Run only the independently signed hidden test copy, never the candidate.
 app="$(cd "$1" && pwd -P)"
 test "$(plutil -extract LSUIElement raw -o - "$app/Contents/Info.plist")" = true
-test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = app.software0802.droidex.preview4
+test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = app.software0802.droidex.dev
 codesign --verify --deep --strict "$app"
 tmp="$(mktemp -d /private/tmp/droidex-preview-test-XXXXXXXX)"
 cd "$tmp"
@@ -35,7 +35,7 @@ launch() {
   # Seatbelt denies fstat on inherited descriptors under the caller's HOME.
   env -i HOME="$tmp" TMPDIR="$tmp/tmp/" SHELL=/bin/sh PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 "$@" \
     /usr/bin/sandbox-exec "${params[@]}" -f test.sb \
-    "$app/Contents/MacOS/DROIDEX Preview 4" --use-mock-keychain --no-sandbox \
+    "$app/Contents/MacOS/DROIDEX Dev" --use-mock-keychain --no-sandbox \
     </dev/null >"$log" 2>&1 || code=$?
   cat "$log"
   echo "exit $code"
@@ -43,33 +43,22 @@ launch() {
 }
 healthy() {
   launch "$@"
-  grep -q '^loaded DROIDEX Preview 4$' "$log"
-  grep -q '^quit DROIDEX Preview 4$' "$log"
+  grep -q '^loaded DROIDEX Dev$' "$log"
+  grep -q '^quit DROIDEX Dev$' "$log"
 }
 support="$tmp/Library/Application Support"
-mkdir -p "$support/DROIDEX" "$support/DROIDEX Preview/Profile" "$support/DROIDEX Preview 2/Profile" "$support/DROIDEX Preview 3/Profile" "$support/DROIDEX Preview Smoke" .factory other
-touch other/sentinel
-ln -s "Library/Application Support/DROIDEX" alias
-ln -s .factory factory-alias
-for dir in relative "$support/DROIDEX" "$support/DROIDEX Preview/Profile" "$support/DROIDEX Preview 2/Profile" "$support/DROIDEX Preview 3/Profile" "$support/DROIDEX Preview Smoke" "$tmp/.factory" "$tmp/factory-alias/new" "$tmp/alias/new" "$tmp/other"; do
-  code=0
-  launch DROIDEX_USER_DATA_DIR="$dir" || code=$?
-  if [ "$code" -gt 1 ]; then exit "$code"; fi
-  test "$code" -eq 1
-  grep -q 'Preview refused startup\.' "$log"
-  test ! -e "$dir/onboarding.json"
-done
-test ! -e alias/new
-test -z "$(ls -A .factory)"
-test -z "$(ls -A "$support/DROIDEX Preview 2/Profile")"
-test -z "$(ls -A "$support/DROIDEX Preview 3/Profile")"
-test -z "$(ls -A "$support/DROIDEX Preview Smoke")"
-test "$(ls -A other)" = sentinel
+others=("DROIDEX" "DROIDEX Preview" "DROIDEX Preview 2" "DROIDEX Preview 3")
+for name in "${others[@]}"; do mkdir -p "$support/$name"; echo "$name" > "$support/$name/sentinel"; done
+mkdir -p .factory/droidex; echo mine > .factory/droidex/sentinel
+# A linked data folder could lead into another DROIDEX.
+ln -s DROIDEX "$support/DROIDEX Dev"
+code=0; launch || code=$?
+test "$code" -eq 1; grep -q 'refused startup' "$log"; rm "$support/DROIDEX Dev"
+# An inherited data folder is ignored: the folder is fixed.
+healthy DROIDEX_USER_DATA_DIR="$support/DROIDEX" DROIDEX_HISTORY_DIR="$tmp/.factory/droidex"
+touch "$support/DROIDEX Dev/keep"
 healthy
-touch "Library/Application Support/DROIDEX Preview 4/Profile/keep"
-healthy
-test -f "Library/Application Support/DROIDEX Preview 4/Profile/keep"
-healthy DROIDEX_USER_DATA_DIR="$tmp/custom profile" DROIDEX_HISTORY_DIR="$tmp/other"
-test "$(ls -A other)" = sentinel
-test -d "Library/Application Support/DROIDEX Preview 4/Profile/history"
-test -d "custom profile/history"
+test -f "$support/DROIDEX Dev/keep"; test -d "$support/DROIDEX Dev/history"
+for name in "${others[@]}"; do test "$(ls -A "$support/$name")" = sentinel; test "$(cat "$support/$name/sentinel")" = "$name"; done
+test "$(ls -A .factory/droidex)" = sentinel
+echo "check passed"

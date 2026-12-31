@@ -1,89 +1,40 @@
 'use strict';
+// Entry of the DROIDEX Dev build. It keeps the user's HOME, so every CLI finds its own
+// sessions and sign-ins, and keeps DROIDEX's own data in one fixed folder of its own.
 const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
-function checkPath(dir) {
-  if (
-    !path.isAbsolute(dir) ||
-    dir
-      .split('/')
-      .some(
-        (part) =>
-          part === '..' ||
-          /^(?:\.droidex|\.factory|DROIDEX)$/i.test(part) ||
-          (/^DROIDEX Preview/i.test(part) && part !== 'DROIDEX Preview 4'),
-      )
-  )
-    throw new Error('Unsafe Preview directory');
-}
-
-function profile() {
-  // macOS appData can ignore HOME. Check both the requested path and the
-  // existing ancestors before creating anything through a symlink.
-  const dir =
-    process.env.DROIDEX_USER_DATA_DIR ??
-    path.join(process.env.HOME, 'Library', 'Application Support', app.getName(), 'Profile');
-  checkPath(dir);
-  let parent = dir;
-  while (!fs.lstatSync(parent, { throwIfNoEntry: false })) parent = path.dirname(parent);
-  checkPath(fs.realpathSync.native(parent));
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const data = fs.realpathSync.native(dir);
-  checkPath(data);
-  const marker = path.join(data, '.droidex-preview-4');
-  if (fs.readdirSync(data).length === 0) fs.mkdirSync(marker, { mode: 0o700 });
-  if (!fs.lstatSync(marker).isDirectory()) throw new Error('Unrecognized Preview directory');
-  return data;
-}
+const NAME = 'DROIDEX Dev';
 
 function configure() {
-  if (app.getName() !== 'DROIDEX Preview 4' || app.commandLine.hasSwitch('user-data-dir')) {
-    throw new Error('Unexpected Preview configuration');
-  }
-  const data = profile();
-  const home = path.join(data, 'Home');
-  const bins = path.join(process.env.HOME, '.local', 'bin');
-  for (const key of Object.keys(process.env)) {
-    if (
-      /^(DROIDEX_|DROID_|COPILOT_|GROK_|FACTORY_|CLAUDE_|CODEX_|AGY_|ANTIGRAVITY_|XDG_|GH_|GITHUB_|ANTHROPIC_|OPENAI_|GEMINI_|GOOGLE_|BRIDGE_|SSH_|ZDOTDIR$)/.test(
-        key,
-      )
-    )
-      delete process.env[key];
-  }
-  Object.assign(process.env, {
-    HOME: home,
-    CFFIXED_USER_HOME: home,
-    PATH: [
-      bins,
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      '/usr/bin',
-      '/bin',
-      '/usr/sbin',
-      '/sbin',
-    ].join(':'),
-    DROIDEX_USER_DATA_DIR: data,
-    DROIDEX_DISABLE_USAGE_ANALYTICS: '1',
-  });
-  const paths = {
-    home,
-    appData: path.join(home, 'Library', 'Application Support'),
+  if (app.getName() !== NAME || app.commandLine.hasSwitch('user-data-dir'))
+    throw new Error('Unexpected configuration');
+  // macOS appData can ignore HOME, so the test copy's folder comes from HOME too.
+  const support = path.join(process.env.HOME, 'Library', 'Application Support');
+  const data = path.join(support, NAME);
+  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+  // A link here could lead into another DROIDEX's data.
+  if (!fs.lstatSync(data).isDirectory()) throw new Error('Unexpected link');
+  for (const key of Object.keys(process.env))
+    if (/^(DROIDEX_|BRIDGE_)/.test(key)) delete process.env[key];
+  process.env.DROIDEX_USER_DATA_DIR = data;
+  process.env.DROIDEX_DISABLE_USAGE_ANALYTICS = '1';
+  for (const [key, dir] of Object.entries({
+    appData: support,
     userData: data,
     sessionData: data,
     logs: path.join(data, 'Logs'),
     crashDumps: path.join(data, 'Crashpad'),
-  };
-  for (const [key, dir] of Object.entries(paths)) {
+  })) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (fs.realpathSync.native(dir) !== dir) throw new Error('Unexpected Preview link');
     app.setPath(key, dir);
   }
-  process.chdir(home);
-  try {
+  // Nothing updates by itself until the user turns it on.
+  const settings = path.join(data, 'onboarding.json');
+  if (!fs.existsSync(settings))
     fs.writeFileSync(
-      path.join(data, 'onboarding.json'),
+      settings,
       JSON.stringify({
         version: 1,
         completed: false,
@@ -91,17 +42,14 @@ function configure() {
         harnessCliAutoUpdate: false,
         localAppAutoUpdate: false,
       }),
-      { flag: 'wx', mode: 0o600 },
+      { mode: 0o600 },
     );
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-  }
 }
 
 try {
   configure();
-} catch {
-  console.error('Preview refused startup. Use a fresh, absolute Preview profile directory.');
+} catch (error) {
+  console.error('DROIDEX Dev refused startup.', error.message);
   app.exit(1);
   return;
 }

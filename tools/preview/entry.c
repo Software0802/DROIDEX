@@ -15,7 +15,7 @@ int main(int argc, char **argv) {
   int allowed = argc == 1 || (argc == 2 && !strncmp(argv[1], "-psn_", 5));
 #endif
   if (!allowed || getenv("ELECTRON_DISABLE_SANDBOX")) {
-    fputs("Preview refused startup arguments\n", stderr);
+    fputs("DROIDEX Dev refused startup arguments\n", stderr);
     return 1;
   }
 

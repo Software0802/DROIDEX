@@ -11,6 +11,8 @@ import { BotButton } from './BotButton';
 import { BotMenu, type Placed } from './BotMenu';
 import { useLastWords } from './lastWords';
 
+const FACE = 40;
+
 /** Paused, or what it is up to: one mark beside its name. */
 export function StatusMark() {
   const { mood } = useBotFace();
@@ -36,8 +38,8 @@ export function BotRow({
         actions={actions}
         className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left"
       >
-        <span data-flip={botId} className="flex size-10 shrink-0">
-          {loaded && <BotAvatar look={look} mood={mood} size={40} followPointer={false} />}
+        <span data-flip={botId} className="flex shrink-0" style={{ height: FACE, width: FACE }}>
+          {loaded && <BotAvatar look={look} mood={mood} size={FACE} followPointer={false} />}
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">

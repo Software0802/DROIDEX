@@ -63,7 +63,7 @@ function PinnedBot({
       <BotButton
         selected={selected}
         actions={actions}
-        className="flex w-full flex-col items-center rounded-xl pb-2.5"
+        className="flex w-full flex-col items-center rounded-lg pb-2.5"
       >
         {/* Its words never take the press meant for the menu above them. */}
         {speaks && (

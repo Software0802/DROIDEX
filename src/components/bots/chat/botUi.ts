@@ -157,7 +157,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export function readBotUi(): BotUi {
+function readBotUi(): BotUi {
   return ui;
 }
 

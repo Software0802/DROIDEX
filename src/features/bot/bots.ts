@@ -50,11 +50,11 @@ function hear(event: ServerEvent): void {
 
 bridge.subscribe(hear);
 
-export function readRoster(): readonly BotRosterEntry[] | null {
+function readRoster(): readonly BotRosterEntry[] | null {
   return roster;
 }
 
-export function subscribeRoster(listener: () => void): () => void {
+function subscribeRoster(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

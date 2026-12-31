@@ -72,7 +72,7 @@ export function NewBotDialog({
                 setLook(option);
               }}
               className={cn(
-                'flex justify-center rounded-xl py-3 transition-colors duration-quick',
+                'flex justify-center rounded-lg py-3 transition-colors duration-quick',
                 option === look ? 'bg-active' : 'hover:bg-elevated',
               )}
             >

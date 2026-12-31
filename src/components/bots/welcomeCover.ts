@@ -11,7 +11,7 @@ export function coverWithWelcome(cover: WelcomeCover): void {
   coverByWelcome(cover !== null);
 }
 
-export function readWelcomeCover(): WelcomeCover {
+function readWelcomeCover(): WelcomeCover {
   return welcome;
 }
 

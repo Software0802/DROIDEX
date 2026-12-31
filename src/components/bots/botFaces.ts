@@ -8,10 +8,8 @@ export type BotFace = Omit<BotStatus, 'usage' | 'share' | 'botId'>;
 
 const faces = new Map<string, BotFace>();
 const listeners = new Set<() => void>();
-let version = 0;
 
 function announce() {
-  version += 1;
   listeners.forEach((listener) => {
     listener();
   });
@@ -51,9 +49,4 @@ export function subscribeBotFaces(listener: () => void): () => void {
 export function useBotFace(botId?: string): BotFace {
   const own = useBotId();
   return useSyncExternalStore(subscribeBotFaces, () => readBotFace(botId ?? own));
-}
-
-/** Changes whenever any face does, for a list that draws them all. */
-export function useBotFacesVersion(): number {
-  return useSyncExternalStore(subscribeBotFaces, () => version);
 }

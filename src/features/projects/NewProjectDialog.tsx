@@ -8,6 +8,8 @@ import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components
 import { Field, Input } from '../../components/ui/Field';
 import { createProject, type ProjectLeadChoice } from './projectCommands';
 import { LeadPicker } from './LeadPicker';
+import { ProjectMarkPicker } from './ProjectMarkPicker';
+import type { ProjectMark } from '@droidex/protocol';
 
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const dispatch = useStoreDispatch();
@@ -24,6 +26,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     shallowEqual,
   );
   const [name, setName] = useState('');
+  const [mark, setMark] = useState<ProjectMark>({ icon: 'boxes', hue: 'orange' });
   const [cwd, setCwd] = useState(defaults.cwd);
   const [goal, setGoal] = useState('');
   const [lead, setLead] = useState<ProjectLeadChoice>({ provider: defaults.provider });
@@ -39,7 +42,13 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError(undefined);
     try {
-      const project = await createProject({ name: name.trim(), goal, cwd: cwd.trim(), lead });
+      const project = await createProject({
+        name: name.trim(),
+        goal,
+        cwd: cwd.trim(),
+        lead,
+        mark,
+      });
       dispatch({ type: 'OPEN_PROJECT', projectId: project.id });
       onClose();
     } catch (createError) {
@@ -99,6 +108,8 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
               }}
             />
           </Field>
+
+          <ProjectMarkPicker value={mark} onChange={setMark} />
 
           <Field
             label="Workspace folder"

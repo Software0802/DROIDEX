@@ -374,19 +374,28 @@ yet".
 
 ## In the sidebar
 
-The sidebar lists every Project under a Projects heading that folds like the
-other sidebar sections; the fold survives a restart. New project sits beside the
-heading, outside the fold. Archived Projects fold away under Archived, closed by
-default. A Project's worker chats stay in its Tasks panel.
+The sidebar lists Projects under two headings, Pinned and Projects. Pinned
+holds the pinned ones and is hidden while there are none. The Projects fold
+survives a restart; the Pinned one does not. New project sits beside the
+Projects heading, outside the fold. Archived Projects, pinned or not, fold away
+under Archived, closed by default. A Project's worker chats stay in its Tasks
+panel.
+
+Each Project has an icon and a colour, picked in New project or its settings.
+One that has none yet wears a pair that follows from its id; nothing is written
+for it. A row ends with one thing, the most pressing: the number waiting on the
+user, a dot for an unread reply from the lead, a spinner while it works, Paused,
+or a mark that Auto-fix is watching a pull request.
 
 A saved Project this version cannot read keeps its row, marked Can't open. Its
 page says why and where the data still is; DROIDEX never changes that data. The
 notice after an import lists these Projects too.
 
 Each Project row has the same menu as the open Project's "…" button: a "…"
-button on hover or keyboard focus, or a right-click on the row. It opens the
-settings (the name), the project folder, Archive (Unarchive on an archived row)
-and Delete. Archive, Unarchive and Delete ask first. Archiving or deleting a
+button on hover or keyboard focus, or a right-click on the row. It pins or
+unpins the Project, marks the lead's replies read or unread, and opens the
+settings (name, icon and colour), the project folder, Archive (Unarchive on an
+archived row) and Delete. Archive, Unarchive and Delete ask first. Archiving or deleting a
 Project stops its lead and workers. Archiving also drops the wakes and messages
 the lead has not read yet; the plan, notes and chats stay. Once a Project leaves
 its row, focus moves to the next row, else the previous one, else New project.
@@ -394,7 +403,8 @@ its row, focus moves to the next row, else the previous one, else New project.
 ## Bridge commands
 
 `projects.list` answers with a `projects.snapshot`. `project.create`,
-`project.read`, `project.rename`, `project.lead.set`, `project.archive` and
+`project.read`, `project.rename`, `project.look.set` (pin, icon and colour),
+`project.lead.set`, `project.archive` and
 `project.delete` answer
 with `project.result`; `project.files.list` with `project.files.result`;
 `project.dispatch.read` and `project.dispatch.set` with the work levels in

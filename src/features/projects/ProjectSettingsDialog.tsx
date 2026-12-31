@@ -10,7 +10,14 @@ import { Switch } from '../../components/Switch';
 import { Row, RowCaret } from '../../components/ui/Row';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
 import { formatBytes } from './formatBytes';
-import { readProjectDetail, renameProject, setProjectCleanup } from './projectCommands';
+import {
+  readProjectDetail,
+  renameProject,
+  setProjectCleanup,
+  setProjectLook,
+} from './projectCommands';
+import { projectMark } from './ProjectMarkBadge';
+import { ProjectMarkPicker } from './ProjectMarkPicker';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
 
 const LIMIT_STATE_LABELS: Record<ProjectDetailView['routingRationale']['limitState'], string> = {
@@ -28,7 +35,7 @@ const CLEANUP_VERDICT_LABELS: Record<
   'unverifiable-retain': 'Unverifiable — retain',
 };
 
-/* The Project's name and a quiet read-only routing rationale section.
+/* The Project's name and mark, and a quiet read-only routing rationale section.
    The lead's harness and model remain the composer's to pick, and archiving
    and deleting live in the Project's menu. */
 export function ProjectSettingsDialog({
@@ -49,6 +56,10 @@ export function ProjectSettingsDialog({
   const liveDetail = useProjectRead(project.id, project.updatedAt, readProjectDetail);
   const detail = detailOverride ?? liveDetail;
   const renamed = name.trim() !== project.name;
+  const worn = projectMark(project);
+  const [mark, setMark] = useState(worn);
+  const remarked = mark.icon !== worn.icon || mark.hue !== worn.hue;
+  const changed = renamed || remarked;
   const [cleanup, setCleanup] = useState(project.autoCleanup !== false);
 
   const toggleCleanup = (enabled: boolean) => {
@@ -64,7 +75,8 @@ export function ProjectSettingsDialog({
     setBusy(true);
     setError(undefined);
     try {
-      await renameProject(project.id, name.trim());
+      if (renamed) await renameProject(project.id, name.trim());
+      if (remarked) await setProjectLook(project.id, { mark });
       onClose();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
@@ -84,7 +96,7 @@ export function ProjectSettingsDialog({
         className="flex min-h-0 flex-col"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && name.trim() && renamed) void save();
+          if (!busy && name.trim() && changed) void save();
         }}
       >
         <DialogTitle>Project settings</DialogTitle>
@@ -99,6 +111,7 @@ export function ProjectSettingsDialog({
               }}
             />
           </Field>
+          <ProjectMarkPicker value={mark} onChange={setMark} />
           {/* The row brings its own inset, which the dialog body already has. */}
           <div className="-mx-4">
             <SettingRow
@@ -131,7 +144,7 @@ export function ProjectSettingsDialog({
             type="submit"
             variant="primary"
             loading={busy}
-            disabled={busy || !name.trim() || !renamed}
+            disabled={busy || !name.trim() || !changed}
           >
             Save
           </Button>

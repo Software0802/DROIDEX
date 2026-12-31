@@ -3,6 +3,8 @@ import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import {
+  PROJECT_HUES,
+  PROJECT_ICONS,
   DROID_PROFILES,
   PROJECT_TASK_STATES,
   PROJECT_WORKER_STATES,
@@ -511,6 +513,11 @@ const recordShape = {
   hasGit: z.boolean().optional(),
   integrationBranch: text.optional(),
   autoCleanup: z.literal(false).optional(),
+  pinned: z.literal(true).optional(),
+  mark: z
+    .object({ icon: z.enum(PROJECT_ICONS), hue: z.enum(PROJECT_HUES) })
+    .strict()
+    .optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),
@@ -1037,6 +1044,8 @@ function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<strin
 
 const RECORD_FIELDS_LEGACY_DROPS = [
   'autoCleanup',
+  'pinned',
+  'mark',
   'dispatch',
   'conditionRevision',
   'conditions',

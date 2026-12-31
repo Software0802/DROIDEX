@@ -1,5 +1,7 @@
 import { z } from 'zod/v3';
 import {
+  PROJECT_HUES,
+  PROJECT_ICONS,
   PROJECT_TASK_STATES,
   PROJECT_WAITING_KINDS,
   PROJECT_WORKER_STATES,
@@ -225,6 +227,10 @@ export const projectOverviewSchema = z.object({
   downgradeProtected: z.boolean(),
 });
 
+export const projectMarkSchema = z
+  .object({ icon: z.enum(PROJECT_ICONS), hue: z.enum(PROJECT_HUES) })
+  .strict();
+
 export const projectViewSchema = z
   .object({
     id: nonEmptyStr,
@@ -234,6 +240,8 @@ export const projectViewSchema = z
     folder: nonEmptyStr,
     integrationBranch: nonEmptyStr.optional(),
     autoCleanup: z.literal(false).optional(),
+    pinned: z.literal(true).optional(),
+    mark: projectMarkSchema.optional(),
     lead: projectLeadSchema,
     earlierLeads: z.array(startedLeadSchema).optional(),
     tasks: z.array(projectTaskViewSchema),

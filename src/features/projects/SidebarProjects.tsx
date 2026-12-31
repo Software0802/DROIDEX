@@ -19,7 +19,7 @@ import {
   hoverInset,
 } from '../../components/SidebarSessionRow';
 import { closeBotChat, useBotChatOpen } from '../../components/bots/botChatOpen';
-import { SidebarSectionHeading } from '../../components/SidebarSectionHeading';
+import { SECTION_GAP, SidebarSectionHeading } from '../../components/SidebarSectionHeading';
 import { Expand } from '../../components/SidebarWorkspaceList';
 import { LazyBoundary } from '../../components/ui/LazyBoundary';
 import { Row, RowCaret } from '../../components/ui/Row';
@@ -337,7 +337,7 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <>
       {!hidden && (
-        <div onPointerEnter={preloadMenu} onFocus={preloadMenu}>
+        <div className={SECTION_GAP} onPointerEnter={preloadMenu} onFocus={preloadMenu}>
           {pinned.length > 0 && (
             <section aria-label="Pinned">
               <SidebarSectionHeading

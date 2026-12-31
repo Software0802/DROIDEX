@@ -9,9 +9,10 @@ import {
   type ProjectTaskState,
   type ProjectView,
   type ProviderKind,
+  type WorkerRoute,
 } from '@droidex/protocol';
 
-import { harnessNames } from '../providers/harnessNames.js';
+import { choiceViews, stopViews } from './dispatchStops.js';
 import { parsePlan, renderLead, type Brief } from './formats.js';
 import type { WorktreeCleanupPreviewResult } from './projectCleanupPreview.js';
 import type { ProjectFolder } from './projectFolder.js';
@@ -70,6 +71,7 @@ export interface WorkerLaunchInput {
   planVersion: string;
   expectedWorker?: ProjectWorker;
   moved?: boolean;
+  route?: WorkerRoute;
   checkCurrent: () => void;
 }
 
@@ -148,7 +150,8 @@ function failureStands(record: ProjectRecord, item: Failure): boolean {
 function taskState(task: ProjectTask, blocked: boolean): ProjectTaskState {
   if (task.state === 'done') return 'done';
   if (blocked) return 'waiting on you';
-  if (!task.workers.length) return 'planned';
+  // A queued worker that a spent allowance stopped never ran, so the task is still ahead.
+  if (task.workers.every((w) => w.state === 'stopped' && !w.appSessionId)) return 'planned';
   if (task.workers.some((w) => w.state === 'working' || w.state === 'done')) return 'working';
   if (task.workers.some((w) => w.state === 'queued')) return 'queued';
   return 'paused';
@@ -248,13 +251,14 @@ export function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false
     .map((worker) => worker.id);
 }
 
-export function isBlocked(
+/** The tasks this one still waits for. */
+function unfinishedDependencies(
   tasks: readonly ProjectTask[],
   spec: { dependsOn?: string[] },
   conditions?: readonly AcceptanceCondition[],
 ) {
   return (
-    spec.dependsOn?.some(
+    spec.dependsOn?.filter(
       (id) =>
         !tasks.some(
           (task) =>
@@ -264,9 +268,12 @@ export function isBlocked(
             task.verificationStatus !== 'new-commits-after-verification' &&
             areTaskBoundConditionsSatisfied(conditions, id),
         ),
-    ) ?? false
+    ) ?? []
   );
 }
+
+export const isBlocked = (...args: Parameters<typeof unfinishedDependencies>) =>
+  unfinishedDependencies(...args).length > 0;
 
 export function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): ProjectTask[] {
   for (const task of record.tasks) {
@@ -385,7 +392,6 @@ export function reviewConflict(
       }
     } else if ((reviewer && other.id === spec.reviews) || (builder && other.reviews === spec.id)) {
       if (
-        other.harness === candidate.harness ||
         workers.some(
           (w) =>
             w.harness === candidate.harness &&
@@ -425,7 +431,6 @@ export function checkPlanEdits(
   record: ProjectRecord,
   plan: ProjectPlan,
   previous: ProjectPlan | undefined,
-  moving?: string,
 ) {
   for (const task of record.tasks) {
     if (!protectsTask(task)) continue;
@@ -434,10 +439,6 @@ export function checkPlanEdits(
     const old = previous?.tasks.find((entry) => entry.id === task.id);
     for (const worker of task.workers) checkReview(record.tasks, plan, next, worker);
     const state = task.state;
-    if (old && next.harness !== old.harness && task.id !== moving)
-      throw new Error(
-        `${task.id} has run on ${harnessNames[old.harness]}. Changing its harness needs the user's tap: use move_task.`,
-      );
     if (old && state === 'done' && next.doneWhen !== old.doneWhen)
       throw new Error(`${task.id} is done; its done-when stays as it was.`);
     if (
@@ -708,6 +709,10 @@ export function buildProjectDetail(
   });
 
   const stages = record.deliveryStages;
+  const lastRoutedAt = Object.values(record.dispatch?.routes ?? {})
+    .flatMap((route) => route?.at ?? [])
+    .sort((a, b) => b - a)
+    .at(0);
   return {
     projectId: record.id,
     protocolVersion: PROJECT_PROTOCOL_VERSION,
@@ -801,9 +806,9 @@ export function buildProjectDetail(
         }
       : null,
     routingRationale: {
-      summary: `Lead on ${harnessNames[record.lead.provider]}${record.lead.modelId ? ` (${record.lead.modelId})` : ''}; routing stays read-only until explicit start.`,
-      limitReadAt: null,
-      limitState: 'unknown',
+      summary: 'Each worker gets a model by how hard its work is and what your plans have left.',
+      limitReadAt: lastRoutedAt ?? null,
+      limitState: lastRoutedAt === undefined ? 'unknown' : 'known',
     },
     cleanupPreview: (ctx.cleanupPreviews ?? []).map(toProtocolCleanupPreviewEntry),
     diagnostics: {
@@ -819,6 +824,7 @@ export function projectView(
   folder: string,
   overview?: ProjectOverviewView,
 ): ProjectView {
+  const stoppedStarts = stopViews(record);
   return {
     id: record.id,
     name: record.name,
@@ -831,14 +837,20 @@ export function projectView(
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
     tasks: record.tasks.map(
-      ({ id, title: planTitle, state, workers, resolvedSummary, resolvedAt }) => {
+      ({ id, title: planTitle, state, workers, resolvedSummary, resolvedAt, dependsOn }) => {
         const title = planTitle ?? id;
+        const waitsFor =
+          state === 'done'
+            ? []
+            : unfinishedDependencies(record.tasks, { dependsOn }, record.conditions);
         return {
           id,
           title,
           state,
           ...(resolvedSummary && { resolvedSummary }),
           ...(resolvedAt && { resolvedAt }),
+          ...(dependsOn?.length && { dependsOn }),
+          ...(waitsFor.length > 0 && { waitsFor }),
           workers: workers.map(
             ({
               id,
@@ -871,6 +883,7 @@ export function projectView(
               ...(worktree && baseCommit && cleanup?.state !== 'removed' && { baseCommit }),
               // Turned off, nothing rechecks it, so the reason would go stale.
               ...(cleanup?.state === 'kept' && record.autoCleanup !== false && { cleanup }),
+              ...(record.dispatch?.routes[id] && { route: record.dispatch.routes[id] }),
               ...(cleanup?.state === 'removed' && {
                 cleanup: { state: cleanup.state, bytes: cleanup.bytes },
               }),
@@ -879,6 +892,7 @@ export function projectView(
         };
       },
     ),
+    ...(stoppedStarts.length > 0 && { stoppedStarts }),
     waiting: record.waiting.map((item) => ({
       id: item.id,
       kind: item.kind,
@@ -886,6 +900,7 @@ export function projectView(
       ...(item.workerId ? { workerId: item.workerId } : {}),
       text: item.text,
       options: item.options,
+      ...(item.kind === 'failure' && { choices: choiceViews(record, item) }),
       ...(item.kind === 'gate' && 'requestId' in item.step ? { request: item.step } : {}),
       ...(item.kind === 'gate' && 'command' in item.step && item.step.command
         ? { command: item.step.command }

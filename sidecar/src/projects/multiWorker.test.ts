@@ -62,7 +62,7 @@ test('a refused new checkout survives failed rollback and is removed after commi
   const call = toolCaller(served.server);
   await call('update_plan', {
     ...plan,
-    tasks: plan.tasks.map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks,
   });
   t.mock.method(h.manager.chatLaunches, 'catalog', async () => [
     { provider: 'droid', readiness: 'ready', defaultModelId: 'test', models: [] },
@@ -152,7 +152,7 @@ test('review_of starts a read-only review in a fresh worktree at the builder bra
   );
   t.mock.method(PortRanges.prototype, 'allocate', async () => ({ start: 4100, end: 4109 }));
   await call('update_plan', plan);
-  await call('start_agent', start);
+  await call('start_agent', { ...start, harness: 'codex' });
   const [builder] = projects.leadRecord(id).tasks[0].workers;
   assert.ok(builder.worktree && builder.appSessionId);
   const tree = await git(builder.worktree, ['rev-parse', 'HEAD^{tree}']);

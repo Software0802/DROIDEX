@@ -22,7 +22,7 @@ test("words the user types in the lead's chat can be forwarded whole as the user
   const call = toolCaller(lead);
   await call('update_plan', {
     ...plan,
-    tasks: plan.tasks.slice(0, 2).map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks.slice(0, 2),
   });
   await call('start_agent', start);
   await worker.waitForPrompts(1);

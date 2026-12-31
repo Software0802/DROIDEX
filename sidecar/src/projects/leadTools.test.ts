@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import type { ReasoningEffort } from '@droidex/protocol';
@@ -13,7 +12,6 @@ import {
   projectLibrary,
   start,
   tasks,
-  testLimits,
   user,
 } from '../testing/leadToolFixture.js';
 import { deferred } from '../testing/deferred.js';
@@ -21,7 +19,6 @@ import { parseBrief, parseTeam } from './formats.js';
 import type { LeadToolPort } from './leadTools.js';
 import { ProjectFolder } from './projectFolder.js';
 import { ProjectStore } from './projectStore.js';
-import type { routeTask } from './routing.js';
 
 test('library_search returns only active Project artifacts and applicable non-personal memory without counting reads', async (t) => {
   const { call, id, root, port } = await project(t);
@@ -74,44 +71,6 @@ test('library_search returns only active Project artifacts and applicable non-pe
   assert.deepEqual(await search(), { artifacts, memory });
 });
 
-test('route ranks a planned task without starting a worker or editing the Project', async (t) => {
-  const { call, id, service, port, workers } = await project(t);
-  await call('route', { task: 'T1' }, /There is no PLAN.md yet. Write it with update_plan first/);
-  await call('update_plan', {
-    ...plan,
-    tasks: [tasks[0], { ...tasks[1], owner: 'reviewer', harness: 'claude', reviews: 'T1' }],
-  });
-  await call('route', { task: 'T7' }, /T7 is not in PLAN.md. Add it with update_plan first/);
-  await call('remember', { section: 'routing', text: 'reviewer: droid, opencode' });
-  const limits = testLimits((provider) => ({
-    meters: [{ id: 'five', window: 'five_hour', usedPercent: provider === 'droid' ? 92 : 30 }],
-  }));
-  port.limits = (provider) => limits.read(provider);
-  const files = await service.files(id);
-  const record = service.leadRecord(id);
-  const result: ReturnType<typeof routeTask> = JSON.parse(await call('route', { task: 'T2' }));
-  assert.equal(result.task, 'T2');
-  assert.equal(result.kind, 'reviewer');
-  assert.deepEqual(
-    result.options.map(({ rank, harness, left_pct }) => [rank, harness, left_pct]),
-    [
-      [1, 'opencode', null],
-      [2, 'claude', 70],
-      [3, 'copilot', 70],
-      [4, 'grok', 70],
-      [5, 'antigravity', 70],
-    ],
-  );
-  assert.match(result.options[0].reason, /TEAM.md/);
-  assert.deepEqual(result.skipped, [
-    { harness: 'droid', reason: 'Droid (92% used)' },
-    { harness: 'codex', reason: 'Codex (builds T1, which this reviews)' },
-  ]);
-  assert.equal(workers.size, 0);
-  assert.equal(service.leadRecord(id), record);
-  assert.deepEqual(await service.files(id), files);
-});
-
 test('check_limits preserves all usage fields and filters by harness, not Droid login', async (t) => {
   const { call, root, port } = await project(t);
   await enableAlt(t, root);
@@ -142,11 +101,8 @@ test('a stale replacement returns the user edit and its version, without losing 
   await call('start_agent', start, /There is no PLAN.md yet/);
   await call('update_plan', { ...plan, goal: 'changed' }, /^goal:/);
   await call('update_plan', { ...plan, tasks: [] }, /^tasks:/);
-  await call(
-    'update_plan',
-    { ...plan, tasks: [tasks[0], { ...tasks[1], reviews: 'T1' }] },
-    /a review runs on another harness/,
-  );
+  const undeclared = { ...tasks[1], depends_on: undefined };
+  await call('update_plan', { ...plan, tasks: [tasks[0], undeclared] }, /T2 is new.*depends_on/);
   await call('update_plan', plan);
   const original = await read('PLAN.md');
   assert.match(original.content, /goal: Ship the release notes/);
@@ -160,11 +116,10 @@ test('a stale replacement returns the user edit and its version, without losing 
   assert.ok(stale.includes(edit) && stale.includes(version));
   await call('update_plan', plan, /already exists/);
   assert.equal((await read('PLAN.md')).content, edit);
+  await call('start_agent', { ...start, kind: undefined }, /Nothing was started. Name its kind/);
   await call('start_agent', start);
   const update = { ...plan, base_version: version };
   await call('update_plan', { ...update, tasks: tasks.slice(1) }, /T1 still has a worker/);
-  const rerouted = { ...tasks[0], harness: 'claude' };
-  await call('update_plan', { ...update, tasks: [rerouted, tasks[1]] }, /T1 has run on Codex/);
   await call('update_plan', { ...update, tasks: tasks.slice(0, 2) });
   assert.deepEqual(service.read(id).tasks, [
     {
@@ -180,6 +135,7 @@ test('a stale replacement returns the user edit and its version, without losing 
           state: 'working',
           modelId: 'test',
           appSessionId: 'worker-W1',
+          route: service.leadRecord(id).dispatch?.routes.W1,
         },
       ],
     },
@@ -195,7 +151,7 @@ test('TEAM edits are atomic, exact and idempotent, with grammar failures leaving
   const file = await read('TEAM.md');
   await call('remember', { ...line, text: 'two\nlines' }, /^Write one line/);
   await call('remember', { ...line, replaces: 'no push' }, /no Rules line "no push"/);
-  await call('remember', { section: 'routing', text: 'review: cursor' }, /TEAM.md routing/);
+  await call('remember', { section: 'routing', text: 'review: cursor' }, /^section:/);
   assert.deepEqual(await read('TEAM.md'), file);
   await call('remember', { ...line, text: 'Test twice', replaces: 'Test first' });
   const team = parseTeam((await read('TEAM.md')).content);
@@ -207,7 +163,7 @@ test('five independent starts respect model and provenance across display orders
   const { call, read, service, id, port } = await project(t);
   const independent = [...tasks, { ...tasks[0], id: 'T5', order: 2 }];
   await call('update_plan', { ...plan, tasks: independent });
-  await call('start_agent', { ...start, model: 'other' }, /not a Codex model/);
+  await call('start_agent', { ...start, model: 'other' }, /No signed-in harness offers other/);
   await call('start_agent', { ...start, your_words: 'invented' }, /user's own words/);
   await call('start_agent', { ...start, may_touch: Array(21).fill('*') }, /^may_touch:/);
   await call('start_agent', { ...start, may_touch: ['../file'] }, /^may_touch:/);
@@ -280,7 +236,7 @@ test('a worker runs at the level it was asked for, and only at one its model lis
 });
 
 test('only a whole original message is forwarded as the user; ending pauses without discarding the brief', async (t) => {
-  const { call, messages, service, id, read, root } = await project(t);
+  const { call, messages, service, id, read } = await project(t);
   await call('update_plan', plan);
   await call('start_agent', start);
   const input = { task: 'T1', sender: 'user', text: user.trim() };
@@ -302,10 +258,6 @@ test('only a whole original message is forwarded as the user; ending pauses with
   assert.equal(service.read(id).tasks[0].state, 'paused');
   await call('message_agent', input, /no running worker/);
   assert.match((await read('tasks/T1/BRIEF.md')).content, /Implement the change/);
-  const file = await read('PLAN.md');
-  const edit = file.content.replace('harness: codex', 'harness: claude');
-  await assert.rejects(service.writeFile(id, 'PLAN.md', edit, file.version), /T1 has run on Codex/);
-  await writeFile(join(root, id, 'PLAN.md'), edit);
   await call('start_agent', { ...start, worker: 'W1', harness: 'claude' }, /Restart W1.*Codex/);
 });
 
@@ -455,30 +407,17 @@ test('limit-reset wakes use the selected Droid login and reject misplaced or dis
 test('rescue and move_task refuse until the task is paused and its handoff fits the step', async (t) => {
   const { call, port, root, id, service } = await project(t);
   const [t1, t2] = plan.tasks;
-  await call('update_plan', { ...plan, tasks: [t1, { ...t2, reviews: 'T1', harness: 'claude' }] });
+  await call('update_plan', { ...plan, tasks: [t1, { ...t2, reviews: 'T1' }] });
   await call('start_agent', start);
-  // T2's reviewer runs on Droid (with an independent Gemini model), though PLAN.md names Claude.
-  const origHarness = port.harness.bind(port);
-  t.mock.method(
-    port,
-    'harness',
-    async (
-      provider: Parameters<typeof origHarness>[0],
-      profile?: Parameters<typeof origHarness>[1],
-    ) => {
-      const info = await origHarness(provider, profile);
-      if (provider === 'droid' && info.available) {
-        return {
-          ...info,
-          defaultModel: 'gemini-3-pro',
-          models: [
-            ...info.models,
-            { id: 'gemini-3-pro', displayName: 'Gemini 3 Pro', alias: 'gemini', isCustom: false },
-          ],
-        };
-      }
-      return info;
-    },
+  // T2's reviewer runs on Droid, with an independent Gemini model.
+  const model = { id: 'gemini-3-pro', displayName: 'Gemini 3 Pro', isCustom: false };
+  const [listed, info] = [await port.offerings(), await port.harness('droid')];
+  assert.ok(info.available);
+  t.mock.method(port, 'offerings', () =>
+    Promise.resolve([...listed, { ...listed[0], harness: 'droid', model }]),
+  );
+  t.mock.method(port, 'harness', () =>
+    Promise.resolve({ ...info, models: [...info.models, model] }),
   );
   await call('start_agent', { ...start, task: 'T2', harness: 'droid' });
   await call(
@@ -526,9 +465,9 @@ test('rescue and move_task refuse until the task is paused and its handoff fits 
   const offered = JSON.parse(await call('move_task', move));
   assert.equal(offered.options.at(-1), 'Keep it paused');
   assert.ok(offered.options.length > 1);
-  // Not its own harness, nor one its reviewer is planned or running on.
+  // Not its own harness, nor the one its reviewer runs on.
   assert.ok(
-    !offered.options.some((option: string) => /^(Codex|Claude|Droid)/.test(option)),
+    !offered.options.some((option: string) => /Run on (Codex|Droid)/.test(option)),
     offered.options,
   );
   const [item] = service.leadRecord(id).waiting;
@@ -539,22 +478,18 @@ test('rescue and move_task refuse until the task is paused and its handoff fits 
   assert.ok(item.choices?.slice(0, -1).every((choice) => choice.kind === 'move'));
 });
 
-for (const tool of ['route', 'check_limits']) {
-  test(`${tool} refuses stale leads and archived Projects, including during usage reads`, async (t) => {
-    const { call, port, service, id } = await project(t);
-    await call('update_plan', plan);
-    const input = tool === 'route' ? { task: 'T1' } : {};
-    let active = true;
-    port.isCurrent = () => active;
-    port.limits = async () => {
-      active = false;
-      return { harnesses: [] };
-    };
-    await call(tool, input, /no longer active/);
-    port.limits = async () => assert.fail('An inactive lead must not read limits');
-    await call(tool, input, /no longer active/);
-    active = true;
-    await service.archive(id, true);
-    await call(tool, input, /This Project was archived/);
-  });
-}
+test('check_limits refuses stale leads and archived Projects, including during usage reads', async (t) => {
+  const { call, port, service, id } = await project(t);
+  let active = true;
+  port.isCurrent = () => active;
+  port.limits = async () => {
+    active = false;
+    return { harnesses: [] };
+  };
+  await call('check_limits', {}, /no longer active/);
+  port.limits = async () => assert.fail('An inactive lead must not read limits');
+  await call('check_limits', {}, /no longer active/);
+  active = true;
+  await service.archive(id, true);
+  await call('check_limits', {}, /This Project was archived/);
+});

@@ -1,9 +1,77 @@
 import { z } from 'zod/v3';
-import { PROJECT_TASK_STATES, PROJECT_WAITING_KINDS, PROJECT_WORKER_STATES } from '../projects.js';
+import {
+  PROJECT_TASK_STATES,
+  PROJECT_WAITING_KINDS,
+  PROJECT_WORKER_STATES,
+  WORK_KINDS,
+  WORK_LEVELS,
+} from '../projects.js';
 import { computerAccessSchema, finiteNum, nonEmptyStr, nonNegInt } from './primitives.js';
 import { providerKindSchema } from './providers.js';
 
 const workerId = z.string().regex(/^W[1-9]\d*$/);
+
+/** What a login had left when a model was weighed. `left` is a percentage. */
+const routeAllowanceSchema = z.object({
+  state: z.enum(['room', 'conserve', 'near-floor', 'spent', 'extra-usage', 'unknown']),
+  left: finiteNum.optional(),
+  resetsAt: finiteNum.optional(),
+});
+
+export const workerRouteSchema = z.object({
+  kind: z.enum(WORK_KINDS),
+  level: z.enum(WORK_LEVELS),
+  levelBy: z.enum(['kind', 'lead', 'strongest-asked', 'named-model', 'redo']),
+  /** `levelBy` as one sentence. */
+  levelWhy: nonEmptyStr,
+  /** The model's name. Its id and harness are the worker's own. */
+  model: nonEmptyStr,
+  modelBy: z.enum([
+    'level',
+    'other-level',
+    'unplaced',
+    'named-model',
+    'named-harness',
+    'stop-choice',
+    'moved',
+  ]),
+  /** `modelBy` and what decided between the models there, as one or two sentences. */
+  modelWhy: nonEmptyStr,
+  /** The level the model came from, when `level` itself had none to take the work. */
+  servedLevel: z.enum(WORK_LEVELS).optional(),
+  allowance: routeAllowanceSchema.optional(),
+  /** The other models weighed, and why each lost. */
+  others: z.array(
+    z.object({
+      model: nonEmptyStr,
+      harness: providerKindSchema,
+      allowance: routeAllowanceSchema,
+      why: nonEmptyStr,
+    }),
+  ),
+  /** Signed-in models that are in no level. */
+  unplaced: nonNegInt,
+  basis: nonEmptyStr.optional(),
+  /** Why the lead built this without a plan first, in its own words. */
+  skippedPlan: nonEmptyStr.optional(),
+  /** Set on a redo with a stronger model: the attempt it replaces, and 1 for the first redo. */
+  redo: z.object({ of: workerId, count: nonNegInt }).optional(),
+  at: finiteNum,
+});
+
+const levelModels = z.array(nonEmptyStr).max(100);
+export const dispatchSettingsSchema = z.object({
+  /** The user changed the levels, so only newer versions of what is in them join. */
+  own: z.boolean(),
+  /** Whether finished work gets a review step. */
+  review: z.boolean(),
+  levels: z.object({
+    premium: levelModels,
+    high: levelModels,
+    medium: levelModels,
+    low: levelModels,
+  }),
+});
 
 export const projectWorkerViewSchema = z.object({
   id: workerId,
@@ -18,6 +86,7 @@ export const projectWorkerViewSchema = z.object({
   reportedAt: finiteNum.optional(),
   changedFiles: nonNegInt.optional(),
   baseCommit: nonEmptyStr.optional(),
+  route: workerRouteSchema.optional(),
   cleanup: z
     .discriminatedUnion('state', [
       z.object({ state: z.literal('kept'), reason: nonEmptyStr }),
@@ -33,6 +102,38 @@ export const projectTaskViewSchema = z.object({
   resolvedSummary: nonEmptyStr.optional(),
   resolvedAt: finiteNum.optional(),
   state: z.enum(PROJECT_TASK_STATES),
+  /** The tasks this one builds on, by id, and those of them still unfinished. */
+  dependsOn: z.array(nonEmptyStr).optional(),
+  waitsFor: z.array(nonEmptyStr).optional(),
+});
+
+/** What tapping an option does. `label` is the answer to send back. */
+export const projectChoiceSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('run'),
+    label: nonEmptyStr,
+    harness: providerKindSchema,
+    model: nonEmptyStr,
+    /** Set when the choice moves the lead rather than a task's work. */
+    lead: z.literal(true).optional(),
+  }),
+  z.object({ kind: z.literal('wait'), label: nonEmptyStr, until: finiteNum.optional() }),
+  z.object({ kind: z.literal('keep-paused'), label: nonEmptyStr }),
+]);
+
+/** Tasks one spent allowance keeps from starting. */
+export const projectStoppedStartSchema = z.object({
+  /** Also the id of the waiting item, while the user is being asked. */
+  id: nonEmptyStr,
+  tasks: z.array(nonEmptyStr),
+  level: z.enum(WORK_LEVELS),
+  harness: providerKindSchema,
+  resetsAt: finiteNum.optional(),
+  decision: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('asking') }),
+    z.object({ kind: z.literal('wait') }),
+    z.object({ kind: z.literal('run'), harness: providerKindSchema, model: nonEmptyStr }),
+  ]),
 });
 
 export const projectWaitingSchema = z
@@ -43,6 +144,8 @@ export const projectWaitingSchema = z
     workerId: workerId.optional(),
     text: z.string(),
     options: z.array(z.string()),
+    /** What each option does, in the same order, when DROIDEX carries it out. */
+    choices: z.array(projectChoiceSchema).optional(),
     /** The worker's own request a gate holds, so whoever sees the gate can read it. */
     request: z
       .object({
@@ -61,7 +164,8 @@ export const projectPlanTaskSchema = z.object({
   id: nonEmptyStr,
   title: z.string(),
   owner: z.string(),
-  harness: providerKindSchema,
+  /** Only in plans written before DROIDEX chose each worker's harness. */
+  harness: providerKindSchema.optional(),
   order: finiteNum,
   dependsOn: z.array(nonEmptyStr).optional(),
   reviews: nonEmptyStr.optional(),
@@ -134,6 +238,7 @@ export const projectViewSchema = z
     earlierLeads: z.array(startedLeadSchema).optional(),
     tasks: z.array(projectTaskViewSchema),
     waiting: z.array(projectWaitingSchema),
+    stoppedStarts: z.array(projectStoppedStartSchema).optional(),
     overview: projectOverviewSchema.optional(),
     createdAt: finiteNum,
     updatedAt: finiteNum,
@@ -173,7 +278,11 @@ export const projectsSnapshotSchema = z.object({
   unreadable: z.array(unreadableProjectSchema).optional(),
 });
 export const projectResultSchema = z.discriminatedUnion('ok', [
-  success.extend({ type: z.literal('project.result'), project: projectViewSchema.optional() }),
+  success.extend({
+    type: z.literal('project.result'),
+    project: projectViewSchema.optional(),
+    dispatch: dispatchSettingsSchema.optional(),
+  }),
   failure.extend({ type: z.literal('project.result') }),
 ]);
 export const projectFilesResultSchema = z.discriminatedUnion('ok', [

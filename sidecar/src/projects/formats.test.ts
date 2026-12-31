@@ -7,7 +7,6 @@ import {
   parsePlan,
   parseReport,
   parseTeam,
-  parseTeamRouting,
   renderBrief,
   renderReport,
   type Brief,
@@ -72,7 +71,7 @@ test('replacing a rule with an existing one removes only the superseded line', (
   );
 });
 
-test('routing reads wrapped preferences in both complete and draft teams', () => {
+test('a team written with routing lines still opens', () => {
   const routes = `## Routing
 - builder:
   opencode, devin
@@ -82,7 +81,6 @@ test('routing reads wrapped preferences in both complete and draft teams', () =>
     { kind: 'builder', harnesses: ['opencode', 'devin'] },
     { kind: 'reviews', harnesses: ['codex', 'claude'] },
   ];
-  assert.deepEqual(parseTeamRouting(routes), expected);
   assert.deepEqual(value(parseTeam(`# TEAM\n## Rules\n## Decisions\n${routes}`)).routing, expected);
 });
 

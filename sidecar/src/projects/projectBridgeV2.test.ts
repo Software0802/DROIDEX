@@ -501,12 +501,11 @@ test('Group 6a product entrypoints: bridge commands & Lead MCP tools drive 0/2 -
   await call('update_plan', {
     ...fixturePlan,
     tasks: [
-      { ...fixturePlan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] },
+      { ...fixturePlan.tasks[0], id: 'T1', depends_on: [] },
       {
         ...fixturePlan.tasks[0],
         id: 'T2',
         title: 'Follow-up work',
-        harness: 'droid',
         depends_on: ['T1'],
       },
     ],

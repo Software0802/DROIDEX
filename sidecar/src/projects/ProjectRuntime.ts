@@ -3,7 +3,6 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
-  mapHarnesses,
   harnessDefinition,
   PROJECT_HARNESSES,
   catalogModel,
@@ -19,10 +18,11 @@ import {
   type SessionQuestion,
   type SessionSummary,
   type TranscriptEvent,
+  type WorkerRoute,
 } from '@droidex/protocol';
 
 import type { AutomationDeliveryReceipt } from '../automations/types.js';
-import { droidHome, enabledDroidProfiles } from '../droidProfiles.js';
+import { enabledDroidProfiles } from '../droidProfiles.js';
 import { isApprovalOutcome } from '../permissionOutcomes.js';
 import { git } from '../gitWorktrees.js';
 import type { LibraryService } from '../library/LibraryService.js';
@@ -30,14 +30,18 @@ import { ghRunner, type GhRunner } from '../pullRequests/prSnapshot.js';
 import type { PrWatchPort } from '../pullRequests/prWatchTools.js';
 import type { PrWatchService } from '../pullRequests/PrWatchService.js';
 import { sessionFilePath } from '../history.js';
-import { hasDroidLogin } from '../providers/droid/droidLogin.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
 import { readProviderTranscript } from '../providers/ProviderTranscriptFile.js';
 import type { ProjectReview } from '../SessionInteractions.js';
 import type { SessionManager } from '../SessionManager.js';
 import { parseTranscriptLines } from '../sessionTranscript.js';
-import { failureOffer, moveChoices } from './failureOffers.js';
-import { parseBrief, parsePlan, parseTeamRouting, PROJECT_PROSE_GUIDE } from './formats.js';
+import { DispatchDesk } from './DispatchDesk.js';
+import { limitReset } from './dispatchQuota.js';
+import { roomFor } from './dispatchRouting.js';
+import { addStop } from './dispatchStops.js';
+import { failureOffer, moveChoices, moveTargets } from './failureOffers.js';
+import { parseBrief, parsePlan, PROJECT_PROSE_GUIDE } from './formats.js';
+import { modelChoice } from './leadModel.js';
 import {
   actionKindFromCategories,
   approvalMerges,
@@ -87,7 +91,6 @@ import { privateState, type LeadStatePacket } from './projectMessages.js';
 import { ProjectWakeQueue, type LeadPort } from './ProjectWakeQueue.js';
 import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
-import { limitReset, modelChoice, rankHarnesses, routeTask } from './routing.js';
 import { switchedEffort, type ProjectSessions } from './sessions.js';
 import {
   createThreadWorkspace,
@@ -126,6 +129,7 @@ type Manager = Pick<
   | 'appendStoredStatus'
   | 'setChatModel'
   | 'removeProjectWorktree'
+  | 'whenHarnessChecked'
 > & {
   readonly chatLaunches: ProjectSessions;
 };
@@ -142,6 +146,8 @@ type Answer = Parameters<LeadToolPort['answerWorker']>[2];
 /** What one lead turn was woken with, and what it posted. */
 interface Wake {
   messages: readonly { id: string; text: string }[];
+  /** The user's own words began this turn, not a report or a timer. */
+  fromUser: boolean;
   posted: number;
 }
 
@@ -185,6 +191,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private readonly startingWorkers = new Set<string>();
   private readonly updatingCheckouts = new Map<string, Promise<void>>();
   private readonly mergedWorktrees: MergedWorktreeCleanup;
+  private readonly desk: DispatchDesk;
   private readonly doneAutoFixes = new Map<
     string,
     { appSessionId: string; session?: ProjectSessionRef }
@@ -243,6 +250,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       claimWorker: (projectId, workerId) => this.claimWorker(projectId, workerId),
       isClosed: () => this.closed,
     });
+    this.desk = new DispatchDesk({
+      projects,
+      limits: () => manager.harnessLimits,
+      catalog: () => this.sessions.catalog(),
+      whenChecked: (harness) => manager.whenHarnessChecked(harness),
+      altCatalog: (profile) => manager.readAltCatalog(profile),
+      failed,
+    });
     this.queue = new ProjectWakeQueue(
       projects,
       this,
@@ -286,6 +301,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.reclaimWorktrees(projectId);
     });
     this.queue.start();
+    this.desk.start();
     for (const { id } of this.projects.list()) {
       this.promoteQueuedWorkers(id);
       this.reclaimWorktrees(id, true);
@@ -360,6 +376,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     this.unsubscribeProjects?.();
     this.unsubscribeLeads();
     this.queue.close();
+    this.desk.close();
     for (const key of this.portRanges.keys()) this.releaseUnusedRange(key, false);
   }
 
@@ -1392,6 +1409,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           text: brief.content,
         });
         checkReview(tasks, parsedPlan.value, spec, task);
+        if (info.available && info.overLimit && !task.queuedLaunch.restart) {
+          await this.stopQueuedStart(projectId, id, task, info.resetAt);
+          return;
+        }
         workerModel(harness, info, model);
         workerEffort(info, model, task.queuedLaunch.effort, task.queuedLaunch.ultracode);
         const launched = await launchWorker(
@@ -1423,6 +1444,47 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         return;
       }
     }
+  }
+
+  /** Its allowance ran out while it waited for other work, so it waits with the other stopped starts. */
+  private async stopQueuedStart(
+    projectId: string,
+    taskId: string,
+    worker: ProjectWorker,
+    resetsAt: number | undefined,
+  ): Promise<void> {
+    const offerings = await this.desk.offerings();
+    const settings = await this.projects.dispatch.read(offerings);
+    const route = this.projects.find(projectId)?.dispatch?.routes[worker.id];
+    const { kind = 'implement', level = 'high', levelBy, modelBy, basis, redo } = route ?? {};
+    const { harness, modelId, queuedLaunch } = worker;
+    await this.projects.releaseWorker(projectId, worker.id, 'stopped', worker);
+    await this.projects.changeStops(projectId, (record) => ({
+      record: addStop(record, {
+        taskId,
+        shape: {
+          kind,
+          level,
+          ...(basis && { basis }),
+          ...(levelBy === 'strongest-asked' && { asked: true }),
+          ...(redo && { redo: { ...redo, level } }),
+        },
+        ...((modelBy === 'named-model' || modelBy === 'named-harness') && {
+          named: {
+            harness,
+            ...(modelBy === 'named-model' && { model: modelId }),
+            profile: queuedLaunch?.profile,
+          },
+        }),
+        result: {
+          level,
+          cause: 'spent',
+          spent: { harness, resetsAt },
+          room: roomFor(level, settings.levels, offerings),
+        },
+        now: Date.now(),
+      }),
+    }));
   }
 
   private async pauseStaleWorker(projectId: string, task: ProjectWorker) {
@@ -1762,10 +1824,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return;
     const id = messageId ?? randomUUID();
     this.onUserMessageSubmitted(appSessionId, text, id);
-    const wake = this.wakes.get(projectId) ?? { messages: [], posted: 0 };
+    const wake = this.wakes.get(projectId) ?? { messages: [], fromUser: true, posted: 0 };
     if (wake.messages.some((entry) => entry.id === id)) return;
     this.wakes.set(projectId, {
       ...wake,
+      fromUser: true,
       messages: [...wake.messages, { id, text }],
     });
   }
@@ -2128,6 +2191,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         messages: messages.length
           ? messages.map(({ id, text: words }) => ({ id, text: words }))
           : (this.wakes.get(projectId)?.messages ?? []),
+        fromUser: messages.length > 0,
         posted: 0,
       });
     return receipt;
@@ -2245,7 +2309,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       prWatch: this.prWatch,
       userMessages: () => this.wakes.get(projectId)?.messages ?? [],
       limits: (provider) => this.manager.harnessLimits.read(provider),
-      availability: () => this.availability(),
+      offerings: () => this.desk.offerings(),
+      userTurn: () => this.wakes.get(projectId)?.fromUser ?? false,
       harness: (provider, profile) => this.harness(provider, profile),
       limit: (provider, profile) => this.limit(provider, profile),
       worker: (workerId, appSessionId) => this.worker(projectId, workerId, appSessionId),
@@ -2276,37 +2341,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         if (wake) wake.posted += 1;
         return Date.now();
       },
-    };
-  }
-
-  private async availability(cheapest = false, profiles = enabledDroidProfiles()) {
-    const catalog = await this.sessions.catalog();
-    function availabilityFor(provider: ProviderKind) {
-      const status = catalog.find((entry) => entry.provider === provider);
-      return {
-        readiness: status?.readiness,
-        ...modelChoice(status, cheapest),
-      };
-    }
-    const profileModels = new Map<DroidProfile, ReturnType<typeof modelChoice>>();
-    const renewableLogins = new Set<'main' | DroidProfile>();
-    if (hasDroidLogin(droidHome())) renewableLogins.add('main');
-    const droid = availabilityFor('droid');
-    await Promise.all(
-      (droid.readiness === 'ready' ? profiles : []).map(async (profile) => {
-        try {
-          if (hasDroidLogin(droidHome(profile))) renewableLogins.add(profile);
-          const alt = await this.manager.readAltCatalog(profile);
-          profileModels.set(profile, modelChoice(alt, cheapest));
-        } catch {
-          // A login that cannot be read offers no models, and must not hide the others.
-          profileModels.set(profile, modelChoice());
-        }
-      }),
-    );
-    return {
-      ...mapHarnesses(availabilityFor),
-      droid: { ...droid, profileModels, renewableLogins },
     };
   }
 
@@ -2798,7 +2832,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         {
           kind: 'time',
           at: failure.wakeAt,
-          note: `${taskName}: ${failure.summary} DROIDEX continues ${workerName} on ${names[failure.harness]} then.`,
+          note: `${taskName}: ${failure.summary}. DROIDEX continues ${workerName} on ${names[failure.harness]} then.`,
           resumes: appSessionId,
         },
         undefined,
@@ -2901,6 +2935,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     taskId: string,
     run: Pick<ProjectWorker, 'id' | 'appSessionId'>,
     launch: Omit<QueuedWorkerLaunch, 'restart'>,
+    route?: WorkerRoute,
   ): Promise<string | undefined> {
     const workerId = run.id;
     const isCurrent = () => this.isActive(projectId);
@@ -2936,6 +2971,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           restart: true,
         },
         previous: worker,
+        route,
         planVersion: plan.version,
         baseVersion: brief.version,
         brief: parsed.value,
@@ -2962,30 +2998,26 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       (item) => item.kind === 'failure' && item.taskId === taskId && item.workerId === run.id,
     );
     if (!record || !task || !worker || task.rescue || (!failure && !prior)) return;
-    const [plan, files, { harnesses }, availability] = await Promise.all([
+    const [plan, offerings] = await Promise.all([
       this.projects.readPlan(projectId),
-      this.projects.readTeam(projectId, taskId, 'team'),
-      this.manager.harnessLimits.read(),
-      this.availability(),
+      this.desk.offerings(),
     ]);
+    const settings = await this.projects.dispatch.read(offerings);
     const parsed = plan && parsePlan(plan.content);
     const spec = parsed?.ok ? parsed.value.tasks.find((t) => t.id === taskId) : undefined;
     const from = failure?.harness ?? worker.harness;
     const moves =
       parsed?.ok && spec
         ? moveChoices(
-            routeTask({
-              taskId,
-              plan: parsed.value,
-              team: { routing: parseTeamRouting(files.at(0)?.content ?? '') },
-              limits: harnesses,
-              availability,
-            }).options,
-            from,
-            { tasks: record.tasks, plan: parsed.value, spec, label: worker.label },
+            moveTargets(record, { plan: parsed.value, spec, worker, from, settings, offerings }),
           )
         : [];
-    const reset = failure?.resetsAt;
+    const reset =
+      failure?.resetsAt ??
+      offerings.find(
+        ({ harness, model, allowance }) =>
+          harness === from && model.id === worker.modelId && allowance.spent,
+      )?.allowance.resetsAt;
     const offer = failureOffer(
       moves,
       reset === undefined ? undefined : { harness: from, at: reset },
@@ -2993,7 +3025,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const title = spec?.title ?? task.title;
     const taskName = title ? `${title} (${taskId})` : taskId;
     const text = failure
-      ? `${taskName} stopped on ${names[from]}: ${failure.summary} ${
+      ? `${taskName} stopped on ${names[from]}: ${failure.summary}. ${
           handoffCurrent
             ? 'HANDOFF.md is current.'
             : 'HANDOFF.md may be behind its worktree, and no rescue could rewrite it.'
@@ -3037,7 +3069,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         {
           kind: 'time',
           at: failure.wakeAt,
-          note: `You stopped: ${failure.summary} Carry on from where you were.`,
+          note: `You stopped: ${failure.summary}. Carry on from where you were.`,
           resumes: failedLead,
         },
         checkHeld,
@@ -3045,18 +3077,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       );
       return;
     }
-    // The lead has no Droid profile of its own, so only main logins can take it.
-    const [{ harnesses }, availability] = await Promise.all([
-      this.manager.harnessLimits.read(),
-      this.availability(false, []),
-    ]);
+    const leads = await this.desk.leads();
     if (!held()) return;
-    const leads = rankHarnesses({ limits: harnesses, availability })
-      .options.filter(({ profile }) => !profile || profile === 'main')
-      .map(({ harness, model, reason }) => ({
-        label: reason,
-        choice: { kind: 'restart-lead' as const, harness, model },
-      }));
     const reset = failure.resetsAt;
     const offer = failureOffer(
       leads,
@@ -3065,7 +3087,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     await this.projects.offerFailure(
       projectId,
       {
-        text: `The lead stopped on ${names[failure.harness]}: ${failure.summary} Workers keep running and their reports wait. Pick a harness for a new lead.`,
+        text: `The lead stopped on ${names[failure.harness]}: ${failure.summary}. Workers keep running and their reports wait. Pick a harness for a new lead.`,
         ...offer,
       },
       checkHeld,
@@ -3084,6 +3106,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     from?: 'bot',
   ): Promise<void> {
     const item = this.projects.leadRecord(projectId).waiting.find(({ id }) => id === waitingId);
+    if (item?.kind === 'failure' && item.options.includes(answer) && !item.choices) {
+      if (!(await this.desk.answer(projectId, waitingId, answer)))
+        await this.projects.answer(projectId, waitingId, answer, from);
+      return;
+    }
     if (item?.kind !== 'failure' || !item.choices)
       throw new Error('That is no longer waiting on you.');
     const index = item.options.indexOf(answer);
@@ -3149,7 +3176,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
   }
 
-  /** The user's move: PLAN.md takes the new harness and the worker restarts on it in its worktree. */
+  /** The user's move: the worker restarts on the other harness in its worktree. */
   private async moveTask(
     projectId: string,
     {
@@ -3178,18 +3205,38 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       profile,
       moved: true as const,
     };
-    const previous = await this.projects.setTaskHarness(projectId, taskId, harness, checkStopped);
-    let started: string | undefined;
-    try {
-      started = await this.relaunchWorker(projectId, taskId, run, launch);
-    } finally {
-      // The worker did not start on the new harness, so PLAN.md goes back with it.
-      if (!started)
-        await this.projects.setTaskHarness(projectId, taskId, previous, () => undefined);
-    }
+    const started = await this.relaunchWorker(
+      projectId,
+      taskId,
+      run,
+      launch,
+      this.movedRoute(projectId, workerId, info, launch.model),
+    );
     if (!started) throw new Error(`${taskId} could not start on ${name} now. Try again.`);
     this.retried.delete(workspaceKey(projectId, workerId));
     await this.projects.settleWaiting(projectId, waitingId);
+  }
+
+  private movedRoute(
+    projectId: string,
+    workerId: string,
+    info: Awaited<ReturnType<ProjectRuntime['harness']>>,
+    modelId: string,
+  ): WorkerRoute | undefined {
+    const before = this.projects.find(projectId)?.dispatch?.routes[workerId];
+    if (!before) return undefined;
+    const model = info.available ? catalogModel(info.models, modelId)?.displayName : undefined;
+    const modelWhy = `You moved it here after it stopped on ${before.model}.`;
+    return {
+      ...before,
+      allowance: undefined,
+      servedLevel: undefined,
+      modelBy: 'moved',
+      model: model ?? modelId,
+      modelWhy,
+      others: [],
+      at: Date.now(),
+    };
   }
 
   private rescueOf(appSessionId: string) {
@@ -3215,23 +3262,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return readWorkerTranscript(session);
   }
 
-  /** The cheapest capable model on a harness with room that can run a rescue. */
-  private async rescueHarness() {
-    const [{ harnesses }, availability] = await Promise.all([
-      this.manager.harnessLimits.read(),
-      this.availability(true),
-    ]);
-    const { options } = rankHarnesses(
-      {
-        limits: harnesses,
-        availability,
-        conflict: (harness) => (runsRescue(harness) ? undefined : 'cannot run a rescue'),
-      },
-      'cost',
-    );
-    return options.at(0);
-  }
-
   private async startRescue(
     projectId: string,
     taskId: string,
@@ -3245,7 +3275,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const noRoom = `No harness with room can run a rescue right now${
       without.length ? ` (${without.join(', ')} can't run one)` : ''
     }. Try again after a reset.`;
-    const choice = await this.rescueHarness();
+    const choice = await this.desk.rescue(runsRescue);
     if (!choice) throw new Error(noRoom);
     const { appSessionId: workerAppSessionId } = worker;
     if (!worker.worktree || !workerAppSessionId)
@@ -3257,8 +3287,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.projects.readHandoff(projectId, taskId, worker.id),
     ]);
     if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-    const { harness, model } = choice;
-    const profile = choice.profile && choice.profile !== 'main' ? choice.profile : undefined;
+    const { harness, profile } = choice;
+    const model = choice.model.id;
     const folder = workerFolder(taskId, worker.id);
     const prompt = [
       `You are the rescue agent for ${taskId}. Its worker ${worker.id} (${worker.label}, ${names[worker.harness]}) stopped${failure ? ` (${failure.summary})` : ''}, and its HANDOFF.md at ${folder}/HANDOFF.md is behind this worktree.`,

@@ -131,7 +131,7 @@ test('after compaction: speaking first, unrelated tool returns, self-claims, and
   // Confirm initial plan & running worker before compaction so we can also verify pause (interrupt_agent) stays allowed.
   const localPlan = {
     ...plan,
-    tasks: [{ ...plan.tasks[0], harness: 'droid' as const, depends_on: [] }],
+    tasks: [{ ...plan.tasks[0], depends_on: [] }],
   };
   await call('update_plan', localPlan);
   await call('start_agent', { ...start, task: 'T1', task_text: 'Local fix' });
@@ -507,7 +507,7 @@ test('B2: after compaction, user project.answer Approve/Deny is never blocked by
   const callLead = toolCaller(leadServer);
   const localPlan = {
     ...plan,
-    tasks: [{ ...plan.tasks[0], id: 'T1', harness: 'droid' as const, depends_on: [] }],
+    tasks: [{ ...plan.tasks[0], id: 'T1', depends_on: [] }],
   };
   await callLead('update_plan', localPlan);
   await callLead('start_agent', { ...start, task: 'T1', task_text: 'Local task' });

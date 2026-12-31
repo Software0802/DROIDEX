@@ -21,7 +21,8 @@ import { fileVersion, workerFolder } from './projectFolder.js';
 import type { WORKER_TOOL_NAMES } from './projectMcpPolicy.js';
 import { type ProjectService } from './ProjectService.js';
 import { bounded, gateInput, savableArtifactKind, text } from './projectInputs.js';
-import { cut, localTime, minutesAgo, projectTool } from './projectTools.js';
+import { localTime } from './localTime.js';
+import { cut, minutesAgo, projectTool } from './projectTools.js';
 import type { ProjectWorker } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
 

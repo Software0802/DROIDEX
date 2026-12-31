@@ -844,7 +844,7 @@ test('B3: start_agent auto-populates authorChain, bidirectional reviewConflict b
   const call = toolCaller(lead);
   await call('update_plan', {
     ...fixturePlan,
-    tasks: [{ ...fixturePlan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] }],
+    tasks: [{ ...fixturePlan.tasks[0], id: 'T1', depends_on: [] }],
   });
   await call('start_agent', { ...fixtureStart, task: 'T1', task_text: 'Build fix' });
   await w1.waitForPrompts(1);

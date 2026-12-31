@@ -31,7 +31,6 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     'remember',
     'rescue',
     'resolve_task',
-    'route',
     'set_wake',
     'start_agent',
     'update_plan',
@@ -187,8 +186,8 @@ test('HTTP exposes flat Codex-safe schemas and refuses bad inputs in one plain t
   const { server } = await project(t);
   const client = await connect(t, server);
   const { tools } = await client.listTools();
-  assert.equal(projectToolSet('lead'), 'lead-8');
-  assert.equal(tools.length, 24);
+  assert.equal(projectToolSet('lead'), 'lead-9');
+  assert.equal(tools.length, 23);
   for (const { inputSchema } of tools) {
     assert.doesNotMatch(
       JSON.stringify(inputSchema),

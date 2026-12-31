@@ -75,7 +75,10 @@ function labelTool(
       );
     case 'start_agent': {
       const started = phrase(failed, STARTED, '', task);
-      return result.state === 'queued' && !failed ? { ...started, verb: 'Queued' } : started;
+      if (failed) return started;
+      // A spent allowance starts nothing until it is back or the user picks another model.
+      if (result.state === 'waiting for allowance') return { ...started, verb: 'Held back' };
+      return result.state === 'queued' ? { ...started, verb: 'Queued' } : started;
     }
     case 'route':
       return phrase(failed, ['Ranked', 'Ranking', 'rank'], 'harnesses for', task);

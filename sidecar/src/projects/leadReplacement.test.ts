@@ -150,7 +150,7 @@ test('the first wake starts the lead with it as its first prompt, and later wake
   const leadId = projects.find(id)?.lead.appSessionId;
   assert.ok(leadId);
   assert.equal(h.manager.sessionSummary(leadId)?.autonomy, 'high');
-  assert.equal(h.manager.sessionSummary(leadId)?.projectTools, 'lead-8');
+  assert.equal(h.manager.sessionSummary(leadId)?.projectTools, 'lead-9');
   assert.deepEqual(served.get('lead')?.caller, { projectId: id, role: 'lead' });
 
   const [project] = h.runtime.createCalls[0]?.mcpServers ?? [];
@@ -278,7 +278,7 @@ test('a second unbound lead selection withdraws a wake awaiting its model catalo
   assert.deepEqual(await runtime.deliver(id, 'Retry', () => true), { status: 'cancelled' });
 });
 
-test('rescue and an unspecified lead use the cheapest model instead of the catalog default', async (t) => {
+test('an unspecified lead uses the cheapest model instead of the catalog default', async (t) => {
   const { h, runtime, id } = await projectRuntime();
   t.after(async () => {
     runtime.close();
@@ -293,7 +293,6 @@ test('rescue and an unspecified lead use the cheapest model instead of the catal
   t.mock.method(h.manager.chatLaunches, 'catalog', async () => [
     { provider: 'droid', readiness: 'ready', defaultModelId: 'high', models },
   ]);
-  assert.equal((await runtime['rescueHarness']())?.model, 'included');
   const open = t.mock.method(
     h.manager.chatLaunches,
     'open',
@@ -304,15 +303,4 @@ test('rescue and an unspecified lead use the cheapest model instead of the catal
   );
   await runtime.deliver(id, 'Start', () => true);
   assert.equal(open.mock.callCount(), 1);
-  models.splice(
-    0,
-    models.length,
-    ...['claude-haiku-4-5', 'claude-haiku-5-5'].map((id) => ({
-      id,
-      displayName: id,
-      costTier: 'low',
-      isCustom: false,
-    })),
-  );
-  assert.equal((await runtime['rescueHarness']())?.model, 'claude-haiku-5-5');
 });

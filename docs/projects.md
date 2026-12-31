@@ -404,7 +404,14 @@ own permission prompt carries that prompt's `requestId`, so the app shows the
 prompt once, as the gate. An explicit gate from `request_gate` carries its
 optional `command` separately for the approval card and keeps the same command
 line in `text`. The command leaves the view when the gate does. Both answer with
-`project.result`. Every
+`project.result`.
+
+`project.tell` sends the user's words to every worker at work in one Project,
+past the lead, and answers with who got them in `told`: `sent`, `maybe` (it may
+have landed, so it is never sent again) or `failed`. Sending the same
+`messageId` again reaches only those that failed. The lead's chat keeps a row of
+what was sent, and the lead is not woken. These words do not add a Project
+restriction. Every
 command but the list carries a `requestId`: the same request sent again gets its
 first reply rather than running twice, and a reused id with other arguments is
 refused. Each change to a record publishes a new `projects.snapshot`.

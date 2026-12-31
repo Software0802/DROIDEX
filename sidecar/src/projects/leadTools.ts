@@ -2021,7 +2021,7 @@ function isRunning(task: ProjectWorker, worker: Worker | undefined) {
   );
 }
 
-function canMessage(worker: ProjectWorker) {
+export function canMessage(worker: ProjectWorker) {
   return worker.appSessionId !== undefined && (worker.resumeState ?? worker.state) === 'working';
 }
 

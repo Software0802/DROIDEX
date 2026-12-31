@@ -31,6 +31,9 @@ function stubRuntime(projects: ProjectService) {
     answerGate: async () => '',
     answerFailure: async () => undefined,
     recordAnswer: () => undefined,
+    messageWorker: async () => 'now' as const,
+    currentAssignment: () => false,
+    keepInLeadChat: () => undefined,
     reclaimWorktrees: () => undefined,
     setLead: (
       projectId: string,

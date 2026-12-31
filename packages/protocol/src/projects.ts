@@ -2,6 +2,7 @@ import type { z } from 'zod/v3';
 import type {
   projectWorkerViewSchema,
   projectTaskViewSchema,
+  projectToldSchema,
   projectWaitingSchema,
   projectPlanTaskSchema,
   projectPlanSchema,
@@ -132,6 +133,9 @@ export const PROJECT_WAITING_KINDS = ['question', 'gate', 'failure'] as const;
 
 /** Something the Project cannot move past without the user. */
 export type ProjectWaiting = z.infer<typeof projectWaitingSchema>;
+
+/** Who one `project.tell` reached. */
+export type ProjectTold = z.infer<typeof projectToldSchema>;
 
 /** One PLAN.md task. The Project record owns its state. */
 export type ProjectPlanTask = z.infer<typeof projectPlanTaskSchema>;
@@ -268,6 +272,18 @@ export type ProjectCommand =
       projectId: string;
       text: string;
       expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  /**
+   * The user's words to every worker at work in the Project, past the lead.
+   * Repeating a `messageId` sends only to those it failed to reach.
+   */
+  | {
+      type: 'project.tell';
+      requestId: string;
+      projectId: string;
+      messageId: string;
+      text: string;
       clientProtocolVersion?: number;
     }
   /** Answers a "Waiting on you" item with one of its options, or the user's own words. */

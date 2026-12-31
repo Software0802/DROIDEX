@@ -28,6 +28,7 @@ import { readProjectPlan } from './projectCommands';
 import { LeadChat } from './LeadChat';
 import { PANEL_WIDTH, ProjectPanel, type PanelView } from './ProjectPanel';
 import { ProjectMenu } from './ProjectMenu';
+import { TellWorkers } from './TellWorkers';
 import { useProjectOutputs } from './projectOutputs';
 import { CurrentProject } from './currentProject';
 import { projectTranscriptFor, projectTranscriptKey } from './projectTranscript';
@@ -263,6 +264,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
           </Chip>
         </Tooltip>
       )}
+      {!archived && <TellWorkers project={project} />}
       <ProjectMenu project={project} />
     </>
   );

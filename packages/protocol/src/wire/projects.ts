@@ -277,11 +277,20 @@ export const projectsSnapshotSchema = z.object({
   /** Absent from a laptop older than the browser that Remote shows it in. */
   unreadable: z.array(unreadableProjectSchema).optional(),
 });
+export const projectToldSchema = z.object({
+  workerId: nonEmptyStr,
+  title: z.string(),
+  /** `maybe`: it may have landed, so it is never sent again. */
+  outcome: z.enum(['sent', 'maybe', 'failed']),
+  error: z.string().optional(),
+});
+
 export const projectResultSchema = z.discriminatedUnion('ok', [
   success.extend({
     type: z.literal('project.result'),
     project: projectViewSchema.optional(),
     dispatch: dispatchSettingsSchema.optional(),
+    told: z.array(projectToldSchema).optional(),
   }),
   failure.extend({ type: z.literal('project.result') }),
 ]);

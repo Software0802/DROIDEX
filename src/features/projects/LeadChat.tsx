@@ -27,6 +27,7 @@ import { sessionIsLive } from '../../lib/sessions';
 import { CompactComposer } from '../../components/composer/CompactComposer';
 import { ModelIcon, shortModelName } from '../../components/ModelIcon';
 import PromptInput from '../../components/PromptInput';
+import { UserBubble } from '../../components/transcript/UserBubble';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Menu } from '../../components/ui/Menu';
 import { ChatDraftContext, useEditChatDraft } from '../composer-drafts/chatDraft';
@@ -37,6 +38,7 @@ import { ContinueProject } from './ContinueProject';
 import { AnsweredPrompt, InlinePrompts, type GivenAnswer } from './InlinePrompts';
 import { LeadPicker, useLeadModel } from './LeadPicker';
 import { shownTranscripts } from './projectFeed';
+import { toldRow } from './toldWorkers';
 import { outputsByReply } from './projectOutputs';
 import { ProjectUpdateOutputs } from './projectUpdateOutputs';
 import { ProjectUserWords } from './projectUserWords';
@@ -167,6 +169,14 @@ export function LeadChat({
   );
   // Every other answer is kept in the lead's chat as a row of its own.
   const answeredNote = useCallback((event: TranscriptEvent) => {
+    const told = toldRow(event);
+    if (told)
+      return (
+        <div className={NOTE}>
+          <UserBubble event={{ text: told.words }} />
+          <p className="mt-1 text-right text-caption text-muted">{told.reach}</p>
+        </div>
+      );
     const answer = recordedAnswer(event);
     return (
       answer && (

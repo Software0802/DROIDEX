@@ -15,6 +15,7 @@ import {
 import { effectiveDowngradeProtection } from './projectIsolation.js';
 import type { ProjectRuntime } from './ProjectRuntime.js';
 import type { ProjectService } from './ProjectService.js';
+import { createTeller, type TellRuntime } from './tellWorkers.js';
 import { toProtocolCleanupPreviewEntry } from './projectStateHelpers.js';
 import {
   type PersistedLedgerReceipt,
@@ -99,6 +100,9 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.files.list'), ...project }).strict(),
   z.object({ type: z.literal('project.message'), ...projectWrite, text: message }).strict(),
   z
+    .object({ type: z.literal('project.tell'), ...projectWrite, messageId: id, text: message })
+    .strict(),
+  z
     .object({
       type: z.literal('project.answer'),
       ...projectWrite,
@@ -177,16 +181,17 @@ type Command = Exclude<z.infer<typeof commandSchema>, { type: 'projects.list' }>
 type Reply = Exclude<ProjectEvent, { type: 'projects.snapshot' }>;
 interface Projects {
   projects: ProjectService;
-  runtime: Pick<
-    ProjectRuntime,
-    | 'answerGate'
-    | 'answerFailure'
-    | 'recordAnswer'
-    | 'setLead'
-    | 'archive'
-    | 'delete'
-    | 'reclaimWorktrees'
-  >;
+  runtime: TellRuntime &
+    Pick<
+      ProjectRuntime,
+      | 'answerGate'
+      | 'answerFailure'
+      | 'recordAnswer'
+      | 'setLead'
+      | 'archive'
+      | 'delete'
+      | 'reclaimWorktrees'
+    >;
 }
 
 const READ_ONLY_COMMANDS = new Set<Command['type']>([
@@ -211,6 +216,7 @@ export function createProjectCommandHandler(
   options?: { ledgerPath?: string },
 ): (command: unknown) => Promise<boolean> {
   let ledgerPromise: Promise<ProjectRequestLedger> | undefined;
+  const tell = createTeller();
 
   async function getLedger(): Promise<ProjectRequestLedger> {
     ledgerPromise ??= (async () => {
@@ -276,7 +282,7 @@ export function createProjectCommandHandler(
         );
         return true;
       }
-      emit(await runCommand(ready, command, ledger));
+      emit(await runCommand(ready, command, ledger, tell));
       return true;
     }
 
@@ -285,7 +291,7 @@ export function createProjectCommandHandler(
       const outcome = await ledger.resolve(
         command.requestId,
         serialized,
-        () => runCommand(ready, command, ledger),
+        () => runCommand(ready, command, ledger, tell),
         projectId,
         (receipt, reqId) => hydrateLedgerReceipt(ready, receipt, reqId),
       );
@@ -392,6 +398,7 @@ async function runCommand(
   ready: () => Promise<Projects>,
   command: Command,
   ledger: ProjectRequestLedger,
+  tell: ReturnType<typeof createTeller>,
 ): Promise<Reply> {
   const { requestId } = command;
   try {
@@ -498,6 +505,12 @@ async function runCommand(
           messageId: `cmd:${requestId}`,
         });
         return { type: 'project.result', requestId, ok: true };
+      case 'project.tell': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        const { projectId, messageId, text } = command;
+        const told = await tell(projects, runtime, projectId, messageId, text);
+        return { type: 'project.result', requestId, ok: true, told };
+      }
       case 'project.answer': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);

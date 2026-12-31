@@ -35,11 +35,12 @@ export function renderGallery() {
   const families = catalog.filter((icon) => icon.variant === 'outline');
   const cards = families
     .map((icon) => {
+      // Unindented: the built page stays under the repository's file size limit.
       return `<button type="button" class="icon-card inspectable" data-category="${icon.category}">
-      <span class="card-glyph">${drawings(icon.name)}</span>
-      <span class="icon-name">${icon.name}</span>
-      <span class="icon-kind">${icon.meaning}</span>
-    </button>`;
+<span class="card-glyph">${drawings(icon.name)}</span>
+<span class="icon-name">${icon.name}</span>
+<span class="icon-kind">${icon.meaning}</span>
+</button>`;
     })
     .join('');
   const categories = [...new Set(catalog.map((icon) => icon.category))];

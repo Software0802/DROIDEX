@@ -7,6 +7,7 @@ import {
   type ProjectMergeProofInput,
   type ProjectPlan,
   type ProjectTaskCommitContributorInput,
+  type ProjectTold,
   type ProjectView,
   type ProviderKind,
 } from '@droidex/protocol';
@@ -101,6 +102,28 @@ export async function messageProject(projectId: string, text: string): Promise<v
     text,
     clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
+}
+
+/** Resolves to who got it; delivery can take as long as a turn starts, so it is not timed out. */
+export async function tellProject(
+  projectId: string,
+  messageId: string,
+  text: string,
+): Promise<ProjectTold[]> {
+  const { told } = await requestProject(
+    'project.result',
+    (requestId) => ({
+      type: 'project.tell',
+      requestId,
+      projectId,
+      messageId,
+      text,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }),
+    null,
+  );
+  if (!told) throw new Error('DROIDEX did not say who received it. Check the Project chat.');
+  return told;
 }
 
 export async function answerProject(

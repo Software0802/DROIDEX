@@ -233,6 +233,35 @@ function moveAddresses(db, tables, move) {
   }
 }
 
+/**
+ * Moves and pauses every Project, both in the shared list and in each Project's own
+ * file: a Project that older versions must not write is only in the latter.
+ */
+function holdProjects(folder, move) {
+  const held = new Set();
+  const hold = (record) => {
+    record.cwd = move(record.cwd);
+    for (const worker of record.tasks.flatMap((task) => task.workers))
+      if (worker.worktree) worker.worktree = move(worker.worktree);
+    if (record.archivedAt !== undefined) return;
+    record.archivedAt = Date.now();
+    record.paused = true;
+    held.add(record.id);
+  };
+  const list = path.join(folder, 'records.json');
+  const records = readJson(list) ?? [];
+  records.forEach(hold);
+  if (records.length) writeJson(list, records);
+  for (const entry of exists(folder) ? fs.readdirSync(folder, { withFileTypes: true }) : []) {
+    const file = path.join(folder, entry.name, 'record.json');
+    if (!entry.isDirectory() || !exists(file)) continue;
+    const saved = readJson(file);
+    hold(saved.record ?? saved);
+    writeJson(file, saved);
+  }
+  return held.size;
+}
+
 /** Points the copy at its own folders and holds everything that would start by itself. */
 function prepare(staged, from, profile) {
   const move = mover(from, profile);
@@ -252,18 +281,7 @@ function prepare(staged, from, profile) {
     }
   });
 
-  const projects = readJson(at('projects/records.json')) ?? [];
-  let held = 0;
-  for (const record of projects) {
-    record.cwd = move(record.cwd);
-    for (const worker of record.tasks.flatMap((task) => task.workers))
-      if (worker.worktree) worker.worktree = move(worker.worktree);
-    if (record.archivedAt !== undefined) continue;
-    record.archivedAt = Date.now();
-    record.paused = true;
-    held += 1;
-  }
-  if (projects.length) writeJson(at('projects/records.json'), projects);
+  const held = holdProjects(at('projects'), move);
 
   const automations = readJson(at('automations.json'));
   const automationsOff = [];

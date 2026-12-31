@@ -7,7 +7,12 @@ import {
   type ProviderKind,
   type ReasoningEffort,
 } from '@droidex/protocol';
-import { reasoningEffortSchema } from '@droidex/protocol/wire';
+import {
+  projectMergeProofInputSchema,
+  projectReviewCandidateInputSchema,
+  projectTaskCommitContributorSchema,
+  reasoningEffortSchema,
+} from '@droidex/protocol/wire';
 import { z } from 'zod';
 
 import { droidProfileLabel, enabledDroidProfiles } from '../droidProfiles.js';
@@ -29,6 +34,7 @@ import {
   unsettledStartText,
   type ProjectService,
 } from './ProjectService.js';
+import type { MergeProofInput } from './projectProofs.js';
 import type { LEAD_TOOL_NAMES } from './projectMcpPolicy.js';
 import {
   bounded,
@@ -45,6 +51,7 @@ import type {
   ProjectWorker,
   QueuedWorkerLaunch,
   WakeRequest,
+  WorktreeRegistration,
 } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
 
@@ -73,6 +80,7 @@ interface Assignment {
   worktree?: string;
   branch?: string;
   baseCommit?: string;
+  worktreeRegistration?: WorktreeRegistration;
   ports: string | null;
   appSessionId?: string;
   removeUnstartedWorktree?: () => Promise<void>;
@@ -119,6 +127,8 @@ export interface LeadToolPort {
       label: string;
       reviewBase?: string;
       queue: boolean;
+      actionText?: string;
+      executionLocation?: 'local' | 'cloud' | 'remote';
     },
     bind: (assignment: Assignment) => Promise<string>,
   ) => Promise<Assignment | null | undefined | 'unknown'>;
@@ -182,6 +192,32 @@ const startInput = z.object({
     .optional()
     .describe('Exact excerpt of one user message on this goal. Omit for the goal.'),
 });
+/** What the lead says was merged. The service reads everything else from Git, and a flat
+ *  schema keeps the nullable fields Codex cannot take out of the tool. */
+const mergeClaim = projectMergeProofInputSchema
+  .pick({
+    actualTargetRef: true,
+    expectedSourceCommit: true,
+    expectedTargetParent: true,
+    mergeMethod: true,
+  })
+  .extend({ mergeCommit: z.string().min(1) })
+  // Anything else a caller claims about the merge is read from Git instead.
+  .strip();
+
+function claimedMerge(cwd: string, claim: z.infer<typeof mergeClaim>): MergeProofInput {
+  return {
+    ...claim,
+    expectedRepo: cwd,
+    actualRepo: cwd,
+    expectedTargetRef: claim.actualTargetRef,
+    actualFirstParent: null,
+    actualSecondParent: null,
+    resultTree: null,
+    reachableOnCurrentTarget: false,
+    revertedOnCurrentTarget: false,
+  };
+}
 const answerInput = z.object({
   task,
   worker,
@@ -390,8 +426,21 @@ export function leadTools(
         );
     }
     // The switch can change while the new chat opens. Check again at admission.
+    const actionText = [
+      spec.title,
+      input.task_text,
+      spec.doneWhen,
+      input.context ?? '',
+      input.already_decided ?? '',
+    ].join('\n');
     function checkStart() {
       current();
+      projects.assertActionAllowed(projectId, {
+        kind: 'start_agent',
+        taskId: id,
+        ...(previous ? { workerId: previous.id } : {}),
+        text: actionText,
+      });
       if (previous?.appSessionId && port.prWatch?.autoFixes(previous.appSessionId))
         throw new Error(
           `Auto-fix is on for ${previous.id}'s pull request and fixes it in ${previous.id}'s chat. Leave the fixes to it, or ask the user to turn Auto-fix off before restarting ${previous.id}.`,
@@ -422,6 +471,7 @@ export function leadTools(
     const info = await port.harness(provider, profile);
     current();
     const model = workerModel(provider, info, input.model);
+    checkReview(current().tasks, plan, spec, { label, harness: provider, modelId: model });
     // A Codex lead started by 1.7.18 or earlier keeps that version's tool fields,
     // where Claude's Ultracode was the level `ultra`. Remove this when upgrades
     // from those versions are no longer supported.
@@ -435,7 +485,10 @@ export function leadTools(
     try {
       const path = `${workerFolder(id, workerId)}/BRIEF.md`;
       const baseVersion = await projects.briefVersion(projectId, id, workerId);
-      const queue = isBlocked(current().tasks, spec);
+      // A dependency's accepted work may have moved since it was accepted.
+      await projects.refreshAcceptance(projectId);
+      const latestForQueue = current();
+      const queue = isBlocked(latestForQueue.tasks, spec, latestForQueue.conditions);
       const started = await launchWorker(projects, projectId, port.startWorker, {
         settings: {
           taskId: id,
@@ -448,6 +501,7 @@ export function leadTools(
           restart: !!previous,
           effort,
           ultracode,
+          actionText,
         },
         reviewBase,
         title: input.title?.trim(),
@@ -559,9 +613,25 @@ export function leadTools(
     worker: ProjectWorker | undefined,
     details = false,
   ) {
+    projects.assertActionAllowed(projectId, {
+      kind: 'external_pr',
+      taskId: id,
+      ...(worker ? { workerId: worker.id } : {}),
+      touchesNetwork: true,
+      touchesOutbound: true,
+      text: worker?.branch ?? id,
+    });
     if (!worker?.branch) throw new Error(`${id} has no branch yet. Start it with start_agent.`);
     const pr = await pullRequests.view(worker.branch, record.cwd, details);
     current();
+    projects.assertActionAllowed(projectId, {
+      kind: 'external_pr',
+      taskId: id,
+      workerId: worker.id,
+      touchesNetwork: true,
+      touchesOutbound: true,
+      text: worker.branch,
+    });
     if (pr.status === 'ok') {
       if (!('number' in pr)) throw new Error('gh did not return the pull request details.');
       return pr;
@@ -630,6 +700,34 @@ export function leadTools(
     };
   }
 
+  const rawPrWatch = port.prWatch;
+  const guardedPrWatch: PrWatchPort | undefined = rawPrWatch
+    ? {
+        set(input, caller, assertCurrent) {
+          if (input.mode !== 'off') {
+            projects.assertActionAllowed(projectId, {
+              kind: 'external_pr',
+              touchesNetwork: true,
+              touchesOutbound: true,
+              text: `${input.mode} ${input.prUrl ?? (input.prNumber !== undefined ? `PR #${String(input.prNumber)}` : 'pr_watch_set')}`,
+            });
+          }
+          return rawPrWatch.set(input, caller, assertCurrent);
+        },
+        check() {
+          projects.assertActionAllowed(projectId, {
+            kind: 'external_pr',
+            touchesNetwork: true,
+            touchesOutbound: true,
+            text: 'pr_watch_status check_now',
+          });
+          return rawPrWatch.check();
+        },
+        status: (appSessionId) => rawPrWatch.status(appSessionId),
+        autoFixes: (...args) => rawPrWatch.autoFixes(...args),
+      }
+    : undefined;
+
   return [
     ...prWatchTools(
       () => {
@@ -638,7 +736,7 @@ export function leadTools(
         return id;
       },
       undefined,
-      port.prWatch,
+      guardedPrWatch,
     ),
     define(
       'library_search',
@@ -704,8 +802,176 @@ export function leadTools(
         summary: line(600).describe(`Keep it under 400 characters. ${PROJECT_PROSE_GUIDE}`),
       }),
       async ({ task: id, summary }, record) => {
+        projects.assertActionAllowed(projectId, {
+          kind: 'resolve_task',
+          taskId: id,
+          text: summary,
+        });
         const { plan } = await taskFor(record, id);
         return projects.resolveTask(projectId, id, summary.trim(), plan.version, current);
+      },
+    ),
+    define(
+      'record_condition_evidence',
+      'Record acceptance evidence. It is checked before it counts: source_commit must hold the task\u2019s latest committed work, a Library version must belong to this Project with the given sha256, and reviewer_candidate.actorId must be the worker id of a reviewer that reported done.',
+      z.object({
+        condition_id: bounded(200),
+        kind: z.enum([
+          'verified-repro',
+          'verified-before-after-test',
+          'independent-review',
+          'verified-merge-proof',
+          'library-report',
+          'check-run',
+          'package-receipt',
+          'release-receipt',
+        ]),
+        for_task_id: task.optional(),
+        for_task_revision: z.number().int().min(1),
+        for_condition_revision: z.number().int().min(1),
+        source_commit: bounded(128).optional(),
+        candidate_tree: bounded(128).optional(),
+        library_object_id: bounded(200).optional(),
+        library_object_version: z.number().int().min(1).optional(),
+        content_sha256: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/i)
+          .optional(),
+        note: z.string().max(1_000).optional(),
+        reviewer_candidate: projectReviewCandidateInputSchema.optional(),
+        merge_proof: mergeClaim.optional(),
+      }),
+      async (input, record) => {
+        const guard = () => {
+          current();
+          projects.assertActionAllowed(projectId, {
+            kind: 'record_condition_evidence',
+            ...(input.for_task_id ? { taskId: input.for_task_id } : {}),
+            ...(input.note ? { text: input.note } : {}),
+          });
+        };
+        guard();
+        const result = await projects.recordConditionEvidence(
+          projectId,
+          input.condition_id,
+          {
+            kind: input.kind,
+            ...(input.for_task_id ? { forTaskId: input.for_task_id } : {}),
+            forTaskRevision: input.for_task_revision,
+            forConditionRevision: input.for_condition_revision,
+            ...(input.source_commit ? { sourceCommit: input.source_commit } : {}),
+            ...(input.candidate_tree ? { candidateTree: input.candidate_tree } : {}),
+            ...(input.library_object_id ? { libraryObjectId: input.library_object_id } : {}),
+            ...(input.library_object_version !== undefined
+              ? { libraryObjectVersion: input.library_object_version }
+              : {}),
+            ...(input.content_sha256 ? { contentSha256: input.content_sha256 } : {}),
+            ...(input.note !== undefined ? { note: input.note } : {}),
+            ...(input.reviewer_candidate ? { reviewerCandidate: input.reviewer_candidate } : {}),
+            ...(input.merge_proof
+              ? { mergeProofInput: claimedMerge(record.cwd, input.merge_proof) }
+              : {}),
+            // The service checks every anchor before it counts.
+            verified: true,
+          },
+          guard,
+        );
+        return {
+          condition_id: input.condition_id,
+          evidence_id: result.evidence.id,
+          status: 'satisfied',
+          ...(result.mergeVerification ? { merge_verification: result.mergeVerification } : {}),
+          ...(result.reviewVerification ? { review_verification: result.reviewVerification } : {}),
+        };
+      },
+    ),
+    define(
+      'verify_merge_proof',
+      'Verify a real Git merge proof against the repository and record it on a merge-proof condition.',
+      z.object({
+        condition_id: bounded(200),
+        merge_proof: mergeClaim,
+        for_task_id: task.optional(),
+        for_task_revision: z.number().int().min(1),
+        for_condition_revision: z.number().int().min(1),
+        note: z.string().max(1_000).optional(),
+      }),
+      async (input, record) => {
+        const guard = () => {
+          current();
+          projects.assertActionAllowed(projectId, {
+            kind: 'verify_merge_proof',
+            ...(input.for_task_id ? { taskId: input.for_task_id } : {}),
+            ...(input.note ? { text: input.note } : {}),
+          });
+        };
+        guard();
+        const verification = await projects.verifyMergeProofForCondition(
+          projectId,
+          input.condition_id,
+          { ...claimedMerge(record.cwd, input.merge_proof), verificationMode: 'real-git' },
+          {
+            ...(input.for_task_id ? { forTaskId: input.for_task_id } : {}),
+            forTaskRevision: input.for_task_revision,
+            forConditionRevision: input.for_condition_revision,
+            ...(input.note !== undefined ? { note: input.note } : {}),
+          },
+          guard,
+        );
+        if (!verification.allowed) {
+          throw new Error(
+            `${verification.errorCode ?? 'MERGE_PROOF_REJECTED'}: ${verification.visibleSummary}`,
+          );
+        }
+        return {
+          condition_id: input.condition_id,
+          allowed: true,
+          verdict: verification.verdict,
+          merge_proof_status: verification.mergeProofStatus,
+          check_coverage_status: verification.checkCoverageStatus,
+          package_status: verification.packageStatus,
+          release_status: verification.releaseStatus,
+          visible_summary: verification.visibleSummary,
+        };
+      },
+    ),
+    define(
+      'record_task_commit',
+      'Record a new source commit and contributor on a task, invalidating prior commit-bound verification if changed.',
+      z.object({
+        task,
+        commit: bounded(128),
+        contributor: projectTaskCommitContributorSchema.optional(),
+      }),
+      async (input, record) => {
+        const guard = () => {
+          current();
+          projects.assertActionAllowed(projectId, {
+            kind: 'record_task_commit',
+            taskId: input.task,
+            text: input.commit,
+          });
+        };
+        guard();
+        await taskFor(record, input.task);
+        const updated = await projects.recordTaskCommit(
+          projectId,
+          input.task,
+          input.commit,
+          input.contributor
+            ? {
+                ...input.contributor,
+                modelFamily: input.contributor.modelFamily ?? 'unknown',
+              }
+            : undefined,
+          guard,
+        );
+        return {
+          task: updated.id,
+          commit: updated.currentSourceCommit ?? input.commit,
+          verification_status: updated.verificationStatus ?? 'unverified',
+          new_commits_after_verification: updated.newCommitsAfterVerification === true,
+        };
       },
     ),
     define(
@@ -783,6 +1049,12 @@ export function leadTools(
             );
           message = `From the lead:\n\n${text}`;
         }
+        projects.assertActionAllowed(projectId, {
+          kind: 'message_worker',
+          taskId: id,
+          workerId: target.worker.id,
+          text: message,
+        });
         const delivered = await port.messageWorker(target.worker.appSessionId, message);
         return { task: id, sender, delivered };
       },
@@ -988,7 +1260,34 @@ export function leadTools(
             };
           }),
         );
-        return { plan_version: plan?.version ?? null, running, limit: null, tasks };
+        const delivery = projects.leadDeliveryState(projectId);
+        const confirmed = projects.isLeadStateConfirmed(projectId, record.lead.appSessionId);
+        return {
+          plan_version: plan?.version ?? null,
+          running,
+          limit: null,
+          rule_revision: projects.effectiveRuleRevision(projectId),
+          unsaved_restriction_hold: projects.unsavedRestrictionHold(projectId) ?? null,
+          delivery_state: delivery
+            ? {
+                confirmed: confirmed.confirmed,
+                invalidated_reason: delivery.invalidatedReason ?? null,
+                compaction_seq: delivery.compactionSeq,
+                lead_generation: delivery.leadGeneration,
+                event_seq_high_water: delivery.eventSeqHighWater,
+                signal_reliability: delivery.signalReliability ?? null,
+              }
+            : null,
+          active_restrictions: projects.activeRestrictions(projectId).map((rule) => ({
+            id: rule.id,
+            kind: rule.kind,
+            status: rule.status,
+            scope: rule.scope,
+            rule_revision: rule.ruleRevision,
+            verbatim: rule.verbatim,
+          })),
+          tasks,
+        };
       },
     ),
     define(
@@ -1027,7 +1326,14 @@ export function leadTools(
       'update_plan',
       'Replace PLAN.md with the full task list. Keep every task that is done or has a worker; add tasks for new work at any time. After the first plan, use base_version from list_agents. If the saved plan cannot be read, the change is checked against the Project record only.',
       planInput,
-      async (input) => {
+      async (input, record) => {
+        const planSummary = [
+          input.reason,
+          ...input.tasks
+            .filter((entry) => record.tasks.find((task) => task.id === entry.id)?.state !== 'done')
+            .map((entry) => `${entry.id} ${entry.title} ${entry.done_when}`),
+        ].join('\n');
+        projects.assertActionAllowed(projectId, { kind: 'update_plan', text: planSummary });
         const result = await projects.updatePlan(
           projectId,
           input.base_version,
@@ -1181,7 +1487,16 @@ export async function launchWorker(
     brief: Brief;
   },
 ) {
-  const { taskId, queue, workerId, label, ...queuedLaunch } = settings;
+  const { taskId, queue, workerId, label } = settings;
+  const queuedLaunch = {
+    harness: settings.harness,
+    model: settings.model,
+    ...(settings.profile !== undefined ? { profile: settings.profile } : {}),
+    ...(settings.effort !== undefined ? { effort: settings.effort } : {}),
+    ...(settings.ultracode !== undefined ? { ultracode: settings.ultracode } : {}),
+    restart: settings.restart,
+    ...(settings.moved !== undefined ? { moved: settings.moved } : {}),
+  };
   const handoff = settings.moved && (await projects.readHandoff(projectId, taskId, workerId));
   let queuePosition: number | undefined;
   let settle: ((outcome: 'accepted' | 'refused' | 'unknown') => Promise<void>) | undefined;
@@ -1204,6 +1519,7 @@ export async function launchWorker(
         worktree: assignment.worktree,
         branch: assignment.branch,
         baseCommit: assignment.baseCommit,
+        worktreeRegistration: assignment.worktreeRegistration,
         removeUnstartedWorktree: assignment.removeUnstartedWorktree,
         harness: settings.harness,
         model: settings.model,

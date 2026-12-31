@@ -9,6 +9,7 @@ import { appPromptDisplayFromText } from '../appPrompt.js';
 import type { SessionManager } from '../SessionManager.js';
 import type { ScheduledTurnOptions } from '../SessionLifecycle.js';
 import type { ProjectRole } from './projectMcpPolicy.js';
+import { withoutProjectState } from './projectMessages.js';
 import {
   catalogModel,
   type Autonomy,
@@ -287,9 +288,11 @@ export class ProjectSessions implements ProjectPort {
   /** The steers a chat has not taken yet, whole: its summary lists them shortened. */
   pendingSteers(appSessionId: string): string[] {
     const untaken = this.host.registry.getLive(appSessionId)?.turn.untaken ?? [];
-    return untaken.flatMap(({ steerId, text }) =>
-      steerId ? [appPromptDisplayFromText(text) ?? text] : [],
-    );
+    return untaken.flatMap(({ steerId, text }) => {
+      if (!steerId) return [];
+      const words = withoutProjectState(text);
+      return [appPromptDisplayFromText(words) ?? words];
+    });
   }
 
   awaitingApproval(appSessionId: string): boolean {

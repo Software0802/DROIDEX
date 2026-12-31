@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from 'react';
 import { GitBranch } from '@droidex/icons';
 import type {
   ArtifactRecord,
+  ProjectOverviewView,
   ProjectPlan,
   ProjectPlanTask,
   ProjectTaskView,
@@ -20,6 +21,7 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
 import { OutputsShelf } from './OutputsShelf';
 import { ProjectAgentAvatar, ProjectAgentStack } from './ProjectAgentAvatar';
+import { ProjectOverviewStrip, type ProjectDetailSection } from './ProjectOverviewStrip';
 import { leadIsRunning, workerIsRunning } from './projectActivity';
 import { workerAgent } from './projectNames';
 import { SENDING, SENT, taskStatus } from './statusWords';
@@ -34,6 +36,7 @@ import { groupTasks } from './taskGroups';
 import type { ProjectRead } from './useProjectRead';
 import { useAnswers } from './waitingAnswers';
 import { useTasksNeedingYou, type NeedingYou } from './waitingEntries';
+import { formatBytes } from './formatBytes';
 
 /** How many finished tasks show while Done is folded, the latest first. */
 const LATEST_DONE = 5;
@@ -47,17 +50,23 @@ export function TasksHome({
   project,
   plan,
   artifacts,
+  outputsError,
   doneOpen,
   needsYouRef,
   onDoneOpen,
   onOpenWorker,
   onOpenArtifact,
   onShowOutputs,
+  onRetryOutputs,
+  onOpenDetail,
+  onOpenEvidence,
+  onOpenNeedsYou,
 }: {
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
   /** What the Project saved to the Library for the user. */
   artifacts: readonly ArtifactRecord[];
+  outputsError?: string | null;
   /** Kept by the Project view, so it survives opening a task and coming back. */
   doneOpen: boolean;
   /** The Needs you group, which the header's bell scrolls to. */
@@ -66,6 +75,10 @@ export function TasksHome({
   onOpenWorker: (workerId: string) => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
   onShowOutputs: () => void;
+  onRetryOutputs?: () => void;
+  onOpenDetail?: (section?: ProjectDetailSection, triggerId?: string) => void;
+  onOpenEvidence?: (evidence: NonNullable<ProjectOverviewView['latestVerifiedEvidence']>) => void;
+  onOpenNeedsYou?: () => void;
 }) {
   const needsYou = useTasksNeedingYou(project);
   const leadRunning = useStoreSelector((state) => leadIsRunning(project, state.sessions));
@@ -101,9 +114,28 @@ export function TasksHome({
           />
         </Tooltip>
       )}
+      {project.overview && (
+        <ProjectOverviewStrip
+          project={project}
+          onOpenDetail={(section, triggerId) => {
+            onOpenDetail?.(section, triggerId);
+          }}
+          onOpenEvidence={(evidence) => {
+            onOpenEvidence?.(evidence);
+          }}
+          onOpenNeedsYou={() => {
+            onOpenNeedsYou?.();
+          }}
+        />
+      )}
       {plan.error && (
-        <div role="alert" className="flex items-center gap-2 px-3 pt-4 text-caption text-danger">
-          <span className="min-w-0 flex-1">Couldn&apos;t read the plan: {plan.error}</span>
+        <div
+          role="alert"
+          className="flex min-w-0 items-center gap-2 px-3 pt-4 text-caption text-danger"
+        >
+          <span className="min-w-0 flex-1 break-words">
+            Couldn&apos;t read the plan: {plan.error}
+          </span>
           <Button size="sm" onClick={plan.retry}>
             Retry
           </Button>
@@ -142,6 +174,8 @@ export function TasksHome({
       <OutputsShelf
         project={project}
         artifacts={artifacts}
+        error={outputsError}
+        onRetry={onRetryOutputs}
         onOpenArtifact={onOpenArtifact}
         onShowAll={onShowOutputs}
       />
@@ -214,6 +248,7 @@ function TaskRow({
   });
   const done = status.glyph === 'settled';
   const oneLine = done || status.glyph === 'ready';
+  const cleanup = cleanupNote(task);
   const agents = done ? [] : shown.map((worker) => workerAgent(worker));
   const made = (
     <TaskMade
@@ -244,6 +279,7 @@ function TaskRow({
           {open && (
             <button
               type="button"
+              data-panel-trigger={`task:${task.id}`}
               aria-label={`${opens} ${task.title}, ${status.text}`}
               onClick={open}
               className="absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
@@ -280,6 +316,7 @@ function TaskRow({
                 {made}
               </div>
             )}
+            {cleanup && <span className="break-words text-caption text-muted">{cleanup}</span>}
           </div>
         </div>
       </Tooltip>
@@ -320,6 +357,20 @@ function TaskMade({
       )}
     </span>
   );
+}
+
+/** What became of the task's checkouts: the space given back, and why one stayed. */
+function cleanupNote(task: ProjectTaskView): string | undefined {
+  const cleanups = task.workers.flatMap((worker) => worker.cleanup ?? []);
+  const removed = cleanups.flatMap((cleanup) =>
+    cleanup.state === 'removed' ? [cleanup.bytes] : [],
+  );
+  const kept = cleanups.flatMap((cleanup) => (cleanup.state === 'kept' ? [cleanup.reason] : []));
+  const freed = removed.length
+    ? `Worktree removed, ${formatBytes(removed.reduce((sum, bytes) => sum + bytes, 0))} freed`
+    : undefined;
+  const why = kept.length ? `Worktree kept: ${[...new Set(kept)].join(' ')}` : undefined;
+  return [freed, why].filter(Boolean).join(' · ') || undefined;
 }
 
 /* Who has the task now: its running workers, else its latest. The row opens

@@ -138,7 +138,6 @@ test('restart drops live permission gates but keeps an explicit request for the 
     task.workers[0],
     { requestId: 'request', detail: '' },
     'unreadable',
-    'Tool',
   );
   await second('request_gate', step);
   assert.equal(service.leadRecord(id).waiting.length, 2);
@@ -372,7 +371,15 @@ test('a provisional worker cannot use tools before its launch is confirmed', asy
   const record = service.leadRecord(id);
   assert.deepEqual(record.inbox, []);
   assert.equal(await service.readHandoff(id, 'T3', 'W3'), undefined);
-  assert.deepEqual(record.tasks[2], { id: 'T3', title: 'Build T3', state: 'planned', workers: [] });
+  assert.deepEqual(record.tasks[2], {
+    id: 'T3',
+    title: 'Build T3',
+    state: 'planned',
+    workers: [],
+    // What the task was planned as, so a later edit of its done-when outdates its evidence.
+    taskRevision: 1,
+    doneWhenSnapshot: 'Tests pass',
+  });
 });
 
 test('an end, a same-session restart, or a removed task invalidates the old tools', async (t) => {

@@ -347,9 +347,25 @@ manager = new SessionManager(
         ) ?? false,
       refusedTurn: (appSessionId, projectTools) =>
         openProjectRuntime?.refusedTurn(appSessionId, projectTools),
-      heardUser: (appSessionId, text) => {
+      onUserMessageSubmitted: (appSessionId, text, messageId) => {
         whenProjectsOpen((runtime) => {
-          runtime.heardUser(appSessionId, text);
+          runtime.onUserMessageSubmitted(appSessionId, text, messageId);
+        });
+      },
+      prepareLeadUserTurn: async (appSessionId, text, messageId) =>
+        (await loadProjectRuntime().catch(() => undefined))?.runtime.prepareLeadUserTurn(
+          appSessionId,
+          text,
+          messageId,
+        ),
+      onSessionCompacted: (appSessionId) => {
+        whenProjectsOpen((runtime) => {
+          void runtime.notifyCompaction(appSessionId);
+        });
+      },
+      heardUser: (appSessionId, text, messageId) => {
+        whenProjectsOpen((runtime) => {
+          runtime.heardUser(appSessionId, text, messageId);
         });
       },
     },

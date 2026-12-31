@@ -457,7 +457,29 @@ test('rescue and move_task refuse until the task is paused and its handoff fits 
   const [t1, t2] = plan.tasks;
   await call('update_plan', { ...plan, tasks: [t1, { ...t2, reviews: 'T1', harness: 'claude' }] });
   await call('start_agent', start);
-  // T2's reviewer runs on Droid, though PLAN.md names Claude.
+  // T2's reviewer runs on Droid (with an independent Gemini model), though PLAN.md names Claude.
+  const origHarness = port.harness.bind(port);
+  t.mock.method(
+    port,
+    'harness',
+    async (
+      provider: Parameters<typeof origHarness>[0],
+      profile?: Parameters<typeof origHarness>[1],
+    ) => {
+      const info = await origHarness(provider, profile);
+      if (provider === 'droid' && info.available) {
+        return {
+          ...info,
+          defaultModel: 'gemini-3-pro',
+          models: [
+            ...info.models,
+            { id: 'gemini-3-pro', displayName: 'Gemini 3 Pro', alias: 'gemini', isCustom: false },
+          ],
+        };
+      }
+      return info;
+    },
+  );
   await call('start_agent', { ...start, task: 'T2', harness: 'droid' });
   await call(
     'rescue',

@@ -15,6 +15,7 @@ import {
   sanitizeSegment,
   worktreeHome,
 } from '../gitWorktrees.js';
+import type { LeadToolPort } from './leadTools.js';
 
 /* A thread's own checkout: a worktree on its own branch, cut from a base the
    chat names or the checkout's HEAD. DROIDEX cuts one when another thread is
@@ -324,3 +325,57 @@ async function freeBranch(root: string, name: string): Promise<string> {
   }
   throw new Error('Too many branches already use this name.');
 }
+
+/** When a worker's checkout last committed and last changed, or undefined when unreadable. */
+export const readWorktreeChanges: LeadToolPort['workerChanges'] = async (worktree) => {
+  try {
+    const [committedAt, listing] = await Promise.all([
+      git(worktree, ['log', '-1', '--format=%ct'], 5_000),
+      git(
+        worktree,
+        [
+          '--no-optional-locks',
+          'status',
+          '--porcelain=v1',
+          '-z',
+          '--branch',
+          '--no-renames',
+          '-uall',
+        ],
+        5_000,
+      ),
+    ]);
+    const lastCommitAt = Number(committedAt) * 1_000;
+    if (!committedAt || !Number.isFinite(lastCommitAt)) return undefined;
+    const entries = listing.split('\0').slice(1).filter(Boolean);
+    let lastUncommittedChangeAt: number | undefined;
+    for (let i = 0; i < entries.length; i += 32) {
+      const times = await Promise.all(
+        entries.slice(i, i + 32).map(async (entry) => {
+          let path = join(worktree, entry.slice(3));
+          for (;;) {
+            try {
+              return (await lstat(path)).mtimeMs;
+            } catch (error) {
+              if (
+                path === worktree ||
+                !(
+                  error instanceof Error &&
+                  'code' in error &&
+                  (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+                )
+              )
+                throw error;
+              // A deleted path has no timestamp. Its nearest remaining directory records the change.
+              path = dirname(path);
+            }
+          }
+        }),
+      );
+      lastUncommittedChangeAt = Math.max(lastUncommittedChangeAt ?? 0, ...times);
+    }
+    return { lastCommitAt, lastUncommittedChangeAt };
+  } catch {
+    return undefined;
+  }
+};

@@ -3,14 +3,18 @@ import { Maximize, PanelRight } from '@droidex/icons';
 import type { ArtifactRecord, ProjectPlan, ProjectView } from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
+import { BackButton } from '../../components/ui/BackButton';
 import { Button } from '../../components/ui/Button';
 import { Tooltip } from '../../components/ui/Tooltip';
+import { useEscapeLayer } from '../../components/ui/useEscapeLayer';
 import { PaneResizeHandle } from '../../components/utility/PaneResizeHandle';
 import { composerDraftKey } from '../composer-drafts/composerDrafts';
 import { openArtifact } from '../library/openedArtifact';
 import { OutputsPage } from './OutputsShelf';
-import { ArtifactView, HandoffView } from './PanelPreviews';
+import { ArtifactView, EvidenceArtifactView, HandoffView } from './PanelPreviews';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
+import { ProjectDetailView } from './ProjectDetailView';
+import type { ProjectDetailSection } from './ProjectOverviewStrip';
 import { handoffPath } from './handoffFile';
 import { findWorker, taskName, workerAgent } from './projectNames';
 import { outputSource } from './projectOutputs';
@@ -19,7 +23,6 @@ import type { ProjectRead } from './useProjectRead';
 import { ownCheckout } from './useWorkerCheckout';
 import { WorkerFileDiff } from './WorkerChanges';
 import { WorkerDetail } from './WorkerDetail';
-import { BackButton } from '../../components/ui/BackButton';
 
 /** What the panel shows over its Tasks home; each leads back to the one under it. */
 export type PanelView =
@@ -27,16 +30,23 @@ export type PanelView =
   | { kind: 'handoff'; taskId: string; path: string }
   | { kind: 'diff'; workerId: string; path: string }
   | { kind: 'outputs' }
-  | { kind: 'artifact'; artifactId: string };
+  | { kind: 'artifact'; artifactId: string; version?: number }
+  | { kind: 'detail'; section?: ProjectDetailSection; focusConditionId?: string };
+
+export interface PanelReturnFocus {
+  element: HTMLElement | null;
+  triggerId: string | null;
+}
 
 export const PANEL_WIDTH = { initial: 480, min: 280, max: 560 };
 
 /* The panel beside the lead's chat: the Project's tasks, and one thing opened
-   from them at a time, such as a worker's chat, a handoff or an output. */
+   from them at a time, such as a worker's chat, a handoff, detail view or an output. */
 export function ProjectPanel({
   project,
   plan,
   artifacts,
+  outputsError,
   views,
   width,
   minWidth,
@@ -50,10 +60,13 @@ export function ProjectPanel({
   onClose,
   onResize,
   onResizeEnd,
+  onRetryOutputs,
+  onShowNeedsYou,
 }: {
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
   artifacts: readonly ArtifactRecord[];
+  outputsError?: string | null;
   views: readonly PanelView[];
   /** As shown, within the room the window leaves. */
   width: number;
@@ -68,17 +81,37 @@ export function ProjectPanel({
   onClose: () => void;
   onResize: (width: number) => void;
   onResizeEnd: (width: number) => void;
+  onRetryOutputs?: () => void;
+  onShowNeedsYou?: () => void;
 }) {
   const { phone } = useViewportLayout();
+  const panelRef = useRef<HTMLElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const returnFocusStack = useRef<PanelReturnFocus[]>([]);
   const view = views.at(-1);
+  const depth = views.length;
+
+  useEscapeLayer(depth > 0, onBack);
+
+  const openWithReturnFocus = (nextView: PanelView, fallbackTriggerId?: string) => {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const withinPanel =
+      active instanceof HTMLElement && panelRef.current?.contains(active) ? active : null;
+    const activeTrigger =
+      withinPanel?.closest('[data-panel-trigger]')?.getAttribute('data-panel-trigger') ?? null;
+    returnFocusStack.current.push({
+      element: withinPanel,
+      triggerId: activeTrigger ?? fallbackTriggerId ?? null,
+    });
+    onOpen(nextView);
+  };
+
   const openWorker = (workerId: string) => {
-    onOpen({ kind: 'worker', workerId });
+    openWithReturnFocus({ kind: 'worker', workerId });
   };
   const previewArtifact = ({ id }: ArtifactRecord) => {
-    onOpen({ kind: 'artifact', artifactId: id });
+    openWithReturnFocus({ kind: 'artifact', artifactId: id }, `artifact:${id}`);
   };
-  const depth = views.length;
   // Pull requests are on their tasks.
   const outputs = artifacts.filter(({ kind }) => kind !== 'change');
   const shown = shownWorker(project, view);
@@ -89,14 +122,22 @@ export function ProjectPanel({
   });
   const checkout = ownCheckout(shownSession, shown?.worker);
   const openFile = (path: string) => {
-    if (shown) onOpen({ kind: 'diff', workerId: shown.worker.id, path });
+    if (shown) openWithReturnFocus({ kind: 'diff', workerId: shown.worker.id, path });
   };
 
-  // Opening a view puts focus on the way back; coming home puts it on the heading.
+  // Opening a view puts focus on the way back; coming back restores the trigger
+  // that opened it, falling back to the panel heading.
   const shownDepth = useRef(depth);
   useEffect(() => {
-    if (depth > 0) backRef.current?.focus({ preventScroll: true });
-    else if (shownDepth.current > 0) headingRef.current?.focus({ preventScroll: true });
+    if (depth > shownDepth.current) {
+      backRef.current?.focus({ preventScroll: true });
+    } else if (depth < shownDepth.current) {
+      restorePanelFocus(returnFocusStack.current, depth, {
+        container: panelRef.current,
+        back: backRef.current,
+        heading: headingRef.current,
+      });
+    }
     shownDepth.current = depth;
   }, [depth, headingRef]);
 
@@ -112,16 +153,46 @@ export function ProjectPanel({
           project={project}
           plan={plan}
           artifacts={outputs}
+          outputsError={outputsError}
           doneOpen={doneOpen}
           needsYouRef={needsYouRef}
           onDoneOpen={onDoneOpen}
           onOpenWorker={openWorker}
           onOpenArtifact={previewArtifact}
           onShowOutputs={() => {
-            onOpen({ kind: 'outputs' });
+            openWithReturnFocus({ kind: 'outputs' }, 'outputs');
+          }}
+          onRetryOutputs={onRetryOutputs}
+          onOpenDetail={(section, triggerId) => {
+            openWithReturnFocus({ kind: 'detail', section }, triggerId ?? 'detail');
+          }}
+          onOpenEvidence={(evidence) => {
+            openWithReturnFocus(
+              {
+                kind: 'detail',
+                section: 'conditions',
+                focusConditionId: evidence.conditionId,
+              },
+              'evidence',
+            );
+          }}
+          onOpenNeedsYou={() => {
+            onShowNeedsYou?.();
           }}
         />
       </div>
+    );
+  } else if (view.kind === 'detail') {
+    title = 'Project details';
+    body = (
+      <ProjectDetailView
+        project={project}
+        initialSection={view.section}
+        focusConditionId={view.focusConditionId}
+        onOpenArtifactVersion={(artifactId, version) => {
+          openWithReturnFocus({ kind: 'artifact', artifactId, version });
+        }}
+      />
     );
   } else if (view.kind === 'worker') {
     const found = shown;
@@ -140,7 +211,7 @@ export function ProjectPanel({
         taskId={found.task.id}
         worker={found.worker}
         onOpenHandoff={() => {
-          onOpen({
+          openWithReturnFocus({
             kind: 'handoff',
             taskId: found.task.id,
             path: handoffPath(found.task.id, found.worker.id),
@@ -172,19 +243,40 @@ export function ProjectPanel({
     );
   } else if (view.kind === 'outputs') {
     title = 'Outputs';
-    body = <OutputsPage project={project} artifacts={outputs} onOpenArtifact={previewArtifact} />;
+    body = (
+      <OutputsPage
+        project={project}
+        artifacts={outputs}
+        error={outputsError}
+        onRetry={onRetryOutputs}
+        onOpenArtifact={previewArtifact}
+      />
+    );
   } else {
     const artifact = artifacts.find(({ id }) => id === view.artifactId);
-    title = artifact?.title ?? 'Output';
-    body = artifact ? (
-      <ArtifactView
-        key={artifact.id}
-        artifact={artifact}
-        source={outputSource(project, artifact)}
-      />
-    ) : (
-      <Gone>This output was archived or deleted.</Gone>
-    );
+    title =
+      artifact?.title ??
+      (view.version !== undefined ? `Evidence v${String(view.version)}` : 'Output');
+    if (artifact) {
+      body = (
+        <ArtifactView
+          key={`${artifact.id}:${String(view.version ?? 'latest')}`}
+          artifact={artifact}
+          source={outputSource(project, artifact)}
+          version={view.version}
+        />
+      );
+    } else if (view.version !== undefined) {
+      body = (
+        <EvidenceArtifactView
+          key={`${view.artifactId}:${String(view.version)}`}
+          artifactId={view.artifactId}
+          version={view.version}
+        />
+      );
+    } else {
+      body = <Gone>This output was archived or deleted.</Gone>;
+    }
     action = artifact && (
       <Tooltip label="Open full size">
         <Button
@@ -205,6 +297,7 @@ export function ProjectPanel({
 
   return (
     <aside
+      ref={panelRef}
       aria-label="Tasks"
       data-testid="project-panel"
       className={`relative isolate flex min-h-0 flex-col overflow-hidden ${phone ? 'flex-1' : 'shrink-0 bg-sidebar'}`}
@@ -226,7 +319,7 @@ export function ProjectPanel({
         data-electron-drag-region
         className={`window-strip flex items-center gap-1 pr-2 ${view ? 'pl-2' : 'pl-5'}`}
       >
-        {view && <BackButton ref={backRef} onClick={onBack} />}
+        {view && <BackButton ref={backRef} keys="Esc" onClick={onBack} />}
         {face}
         <h2
           ref={headingRef}
@@ -252,6 +345,44 @@ export function ProjectPanel({
       {body}
     </aside>
   );
+}
+
+/** Restores focus to the triggering panel control on Back, re-querying after remount before falling back. */
+export function restorePanelFocus(
+  returnStack: PanelReturnFocus[],
+  depth: number,
+  fallback: {
+    container?: Pick<ParentNode, 'querySelectorAll'> | null;
+    back: HTMLElement | null;
+    heading: HTMLElement | null;
+  },
+): HTMLElement | null {
+  let entry: PanelReturnFocus | undefined;
+  while (returnStack.length > depth) {
+    entry = returnStack.pop();
+  }
+  let next: HTMLElement | null = null;
+  if (entry?.element?.isConnected) {
+    next = entry.element;
+  } else if (entry?.triggerId && fallback.container) {
+    next = findPanelTrigger(fallback.container, entry.triggerId);
+  }
+  next ??= depth > 0 ? fallback.back : fallback.heading;
+  next?.focus({ preventScroll: true });
+  return next;
+}
+
+function findPanelTrigger(
+  container: Pick<ParentNode, 'querySelectorAll'>,
+  triggerId: string,
+): HTMLElement | null {
+  const candidates = container.querySelectorAll('[data-panel-trigger]');
+  for (const node of candidates) {
+    if (node.getAttribute('data-panel-trigger') === triggerId) {
+      return node as HTMLElement;
+    }
+  }
+  return null;
 }
 
 /** The worker a view is about: the one opened, or the one whose handoff or file it shows. */

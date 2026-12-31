@@ -7,11 +7,20 @@ import type {
   projectPlanSchema,
   projectLeadSchema,
   startedLeadSchema,
+  projectOverviewSchema,
   projectViewSchema,
+  projectDetailViewSchema,
+  projectCleanupPreviewEntrySchema,
   projectFileEntrySchema,
   projectEventSchema,
+  projectReviewCandidateInputSchema,
+  projectMergeProofInputSchema,
+  projectConditionEvidenceInputSchema,
+  projectTaskCommitContributorSchema,
 } from './wire/projects.js';
 import type { ProviderKind } from './harnesses.js';
+
+export const PROJECT_PROTOCOL_VERSION = 2;
 
 /** Where a task stands, as the Project's Plan shows it. */
 export const PROJECT_TASK_STATES = [
@@ -50,6 +59,7 @@ export const PROJECT_TOOL_SETS = [
   'lead-5',
   'lead-6',
   'lead-7',
+  'lead-8',
   'worker-1',
   'worker-2',
   'worker-3',
@@ -93,12 +103,42 @@ export type ProjectLead = z.infer<typeof projectLeadSchema>;
 /** A lead whose session started, so its chat is part of the Project's conversation. */
 export type StartedLead = z.infer<typeof startedLeadSchema>;
 
+export type ProjectOverviewView = z.infer<typeof projectOverviewSchema>;
+
 export type ProjectView = z.infer<typeof projectViewSchema>;
+
+export type ProjectDetailView = z.infer<typeof projectDetailViewSchema>;
+
+export type ProjectCleanupPreviewEntry = z.infer<typeof projectCleanupPreviewEntrySchema>;
 
 export type ProjectFileEntry = z.infer<typeof projectFileEntrySchema>;
 
+export interface ProjectConditionInput {
+  id: string;
+  title: string;
+  kind:
+    | 'reproduction'
+    | 'fix-verification'
+    | 'independent-review'
+    | 'merge-proof'
+    | 'report-delivery'
+    | 'custom';
+  /** Task id to bind this condition to; pass `null` to unbind to project-level scope. */
+  boundTaskId?: string | null;
+  independentOfFixSource?: boolean;
+  independentOfDoneWhenChange?: boolean;
+}
+
+export type ProjectReviewCandidateInput = z.infer<typeof projectReviewCandidateInputSchema>;
+
+export type ProjectMergeProofInput = z.infer<typeof projectMergeProofInputSchema>;
+
+export type ProjectConditionEvidenceInput = z.infer<typeof projectConditionEvidenceInputSchema>;
+
+export type ProjectTaskCommitContributorInput = z.infer<typeof projectTaskCommitContributorSchema>;
+
 export type ProjectCommand =
-  | { type: 'projects.list' }
+  | { type: 'projects.list'; clientProtocolVersion?: number }
   | {
       type: 'project.create';
       requestId: string;
@@ -106,21 +146,76 @@ export type ProjectCommand =
       goal: string;
       cwd: string;
       lead: { provider: ProviderKind; modelId?: string };
+      clientProtocolVersion?: number;
     }
-  | { type: 'project.read'; requestId: string; projectId: string }
-  | { type: 'project.rename'; requestId: string; projectId: string; name: string }
+  | { type: 'project.read'; requestId: string; projectId: string; clientProtocolVersion?: number }
+  | {
+      type: 'project.detail.read';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.cleanup.preview';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.cleanup.set';
+      requestId: string;
+      projectId: string;
+      enabled: boolean;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.rename';
+      requestId: string;
+      projectId: string;
+      name: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
   /** Another model carries on in the lead's chat; another harness leads from a new chat on its next wake. */
   | {
       type: 'project.lead.set';
       requestId: string;
       projectId: string;
       lead: { provider: ProviderKind; modelId?: string };
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
     }
-  | { type: 'project.archive'; requestId: string; projectId: string; archived: boolean }
-  | { type: 'project.delete'; requestId: string; projectId: string }
-  | { type: 'project.files.list'; requestId: string; projectId: string }
+  | {
+      type: 'project.archive';
+      requestId: string;
+      projectId: string;
+      archived: boolean;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.delete';
+      requestId: string;
+      projectId: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.files.list';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
   /** The user's message to the lead, delivered on its next wake. */
-  | { type: 'project.message'; requestId: string; projectId: string; text: string }
+  | {
+      type: 'project.message';
+      requestId: string;
+      projectId: string;
+      text: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
   /** Answers a "Waiting on you" item with one of its options, or the user's own words. */
   | {
       type: 'project.answer';
@@ -128,9 +223,88 @@ export type ProjectCommand =
       projectId: string;
       waitingId: string;
       answer: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
     }
-  | { type: 'project.plan.read'; requestId: string; projectId: string }
-  | { type: 'project.file.read'; requestId: string; projectId: string; path: string }
+  | {
+      type: 'project.conditions.update';
+      requestId: string;
+      projectId: string;
+      expectedRevision: number;
+      conditions: ProjectConditionInput[];
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.evidence.record';
+      requestId: string;
+      projectId: string;
+      conditionId: string;
+      evidence: ProjectConditionEvidenceInput;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.merge_proof.verify';
+      requestId: string;
+      projectId: string;
+      conditionId: string;
+      mergeProof: ProjectMergeProofInput;
+      forTaskId?: string;
+      forTaskRevision: number;
+      forConditionRevision: number;
+      note?: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.task_commit.record';
+      requestId: string;
+      projectId: string;
+      taskId: string;
+      commit: string;
+      contributor?: ProjectTaskCommitContributorInput;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.restriction.decide';
+      requestId: string;
+      projectId: string;
+      expectedRevision: number;
+      restrictionId: string;
+      decision: 'confirm-block' | 'narrow' | 'revoke';
+      verbatim: string;
+      narrowedKinds?: (
+        | 'local-only'
+        | 'no-cloud'
+        | 'no-outbound'
+        | 'no-network'
+        | 'no-delete'
+        | 'no-merge'
+        | 'no-publish'
+      )[];
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.restriction.retry_save';
+      requestId: string;
+      projectId: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.plan.read';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.file.read';
+      requestId: string;
+      projectId: string;
+      path: string;
+      clientProtocolVersion?: number;
+    }
   | {
       type: 'project.file.write';
       requestId: string;
@@ -139,6 +313,8 @@ export type ProjectCommand =
       content: string;
       /** The version the edit started from; a newer file refuses the write. */
       baseVersion?: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
     };
 
 export type ProjectEvent = z.infer<typeof projectEventSchema>;

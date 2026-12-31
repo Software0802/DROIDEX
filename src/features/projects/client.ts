@@ -99,7 +99,9 @@ function handleEvent(event: ServerEvent): void {
     case 'project.result':
     case 'project.files.result':
     case 'project.plan.result':
-    case 'project.file.result': {
+    case 'project.file.result':
+    case 'project.detail.result':
+    case 'project.cleanup.preview.result': {
       const waiter = pending.get(event.requestId);
       if (!waiter) return;
       window.clearTimeout(waiter.timeout);

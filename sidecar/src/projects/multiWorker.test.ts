@@ -470,7 +470,6 @@ test('concurrent workers keep questions, gates and grants isolated across reload
     review,
     { requestId: 'native', detail: '' },
     'unreadable',
-    'Unrecognized action',
   );
   assert.match(
     restored.leadRecord(id).waiting[0]?.text ?? '',

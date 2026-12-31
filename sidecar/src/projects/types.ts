@@ -42,6 +42,20 @@ export interface ProjectTask {
   resolvedAt?: number;
   pendingQuestion?: string;
   rescue?: ProjectRescue;
+  /** Monotonic revision incremented when task specification (doneWhen/dependsOn/assumptions) changes. */
+  taskRevision?: number;
+  doneWhenSnapshot?: string;
+  assumptionsSnapshot?: string[];
+  currentSourceCommit?: string;
+  verifiedAtTaskRevision?: number;
+  verifiedAtSourceCommit?: string;
+  newCommitsAfterVerification?: boolean;
+  verificationStatus?:
+    | 'unverified'
+    | 'verified'
+    | 'stale-revision'
+    | 'new-commits-after-verification';
+  authorChain?: ContributorIdentity[];
 }
 
 /** A read-only agent rewriting one stopped worker's HANDOFF.md from its transcript. */
@@ -67,7 +81,15 @@ export type FailureChoice =
   | { kind: 'wait'; at: number }
   | { kind: 'keep-paused' };
 
-export interface ProjectWorker extends Omit<ProjectWorkerView, 'title'> {
+/** Where the automatic removal of a finished worker's checkout stands. */
+export type WorkerCleanup =
+  | { state: 'kept'; reason: string }
+  /** Saved before anything is deleted, so an interrupted removal finishes later. */
+  | { state: 'removing'; head: string; bytes: number }
+  | { state: 'removed'; head: string; bytes: number; at: number };
+
+export interface ProjectWorker extends Omit<ProjectWorkerView, 'title' | 'cleanup'> {
+  cleanup?: WorkerCleanup;
   title?: string;
   /** At least one launch of this worker took its first turn. */
   started?: true;
@@ -173,6 +195,305 @@ export type ProjectWaiting = {
     }
 );
 
+/** Trusted user input channels that may add restrictions or record user decisions. */
+export type TrustedUserSource =
+  | 'project.create'
+  | 'project.message'
+  | 'project.answer'
+  | 'session.send'
+  | 'structured';
+
+/** Untrusted channels that may NEVER expand permissions or revoke/weaken restrictions. */
+export type UntrustedSource = 'tool-output' | 'repo-file' | 'worker-report' | 'bot' | 'model-text';
+
+export type RestrictionKind =
+  | 'local-only'
+  | 'no-cloud'
+  | 'no-outbound'
+  | 'no-network'
+  | 'no-delete'
+  | 'no-merge'
+  | 'no-publish'
+  | 'ambiguous-restriction';
+
+type RestrictionStatus = 'active' | 'pending-clarification' | 'superseded' | 'revoked';
+
+export type RestrictionActionOutcome = 'blocked' | 'already-sent' | 'unknown' | 'unconfirmed-stop';
+
+export type RestrictionScope = 'project' | `task:${string}`;
+
+/** Persistent user restriction bound to exact user words, source, scope, and ruleRevision. */
+export interface ProjectRestriction {
+  id: string;
+  verbatim: string;
+  messageId: string;
+  source: TrustedUserSource;
+  scope: RestrictionScope;
+  kind: RestrictionKind;
+  ruleRevision: number;
+  status: RestrictionStatus;
+  supersedesId?: string;
+  clarificationPrompt?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Persistent audit record of trusted user decisions (restrictions, clarifications, revocations). */
+export interface UserDecision {
+  id: string;
+  verbatim: string;
+  messageId: string;
+  source: TrustedUserSource;
+  scope: RestrictionScope;
+  kind: 'restriction' | 'clarification' | 'revocation' | 'note';
+  ruleRevision: number;
+  status: RestrictionStatus;
+  supersedesId?: string;
+  restrictionIds?: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Audit record distinguishing blocked, already-sent, unknown, and unconfirmed-stop actions. */
+export interface TrackedActionOutcome {
+  id: string;
+  action: string;
+  taskId?: string;
+  workerId?: string;
+  ruleRevision: number;
+  outcome: RestrictionActionOutcome;
+  reason: string;
+  at: number;
+}
+
+/** Protection marker preventing legacy writers from mutating or executing a Project with v2-only rules/intents. */
+export interface ProjectDowngradeProtection {
+  minWriterVersion: number;
+  reasons: string[];
+  ruleRevision: number;
+  activeRestrictions: number;
+  pendingIntents: number;
+  updatedAt: number;
+}
+
+/** Provenance metadata for an explicit read-only copy brought from another Project without inheriting permissions. */
+export interface ProjectCopiedProvenance {
+  sourceProjectId: string;
+  sourcePath: string;
+  sourceVersion: string;
+  targetPath: string;
+  targetVersion: string;
+  copiedAt: number;
+  readOnly: true;
+  inheritedPermissions: [];
+}
+
+/** Exact 6-tuple binding lead session, generation, compaction epoch, message, rule revision, and event watermark. */
+export interface LeadDeliveryConfirmationKey {
+  recipientAppSessionId: string;
+  leadGeneration: number;
+  compactionSeq: number;
+  deliveredMessageId: string;
+  ruleRevision: number;
+  eventSeqHighWater: number;
+}
+
+export type LeadDeliveryInvalidationReason =
+  | 'initial'
+  | 'compaction'
+  | 'cold-start'
+  | 'session-file-lost'
+  | 'lead-replaced'
+  | 'lost-notification'
+  | 'budget-exceeded';
+
+export type LeadDeliverySignalReliability = 'reliable' | 'unreliable';
+
+export interface LeadStateEvent {
+  seq: number;
+  kind:
+    | 'goal'
+    | 'user-message'
+    | 'restriction'
+    | 'decision'
+    | 'plan'
+    | 'task'
+    | 'compaction'
+    | 'lead-replaced';
+  summary: string;
+  messageId?: string;
+  ruleRevision: number;
+  at: number;
+}
+
+/** Persistent delivery cursor and invalidation state for the Project lead chat. */
+export interface LeadDeliveryState {
+  leadGeneration: number;
+  compactionSeq: number;
+  eventSeqHighWater: number;
+  taskRevision: number;
+  invalidatedReason?: LeadDeliveryInvalidationReason;
+  pendingKey?: LeadDeliveryConfirmationKey;
+  pendingFitHardRestrictions?: boolean;
+  confirmed?: LeadDeliveryConfirmationKey;
+  deliveredUserMessageIds?: string[];
+  signalReliability?: LeadDeliverySignalReliability;
+  recentEvents?: LeadStateEvent[];
+  updatedAt: number;
+}
+
+type ContributorRole =
+  | 'initial-author'
+  | 'author'
+  | 'handoff-continuation'
+  | 'conflict-resolver'
+  | 'old-draft-author'
+  | 'integrator-edit'
+  | 'reviewer'
+  | 'worker';
+
+/** Member of a task's full author/write chain used for review independence enforcement. */
+export interface ContributorIdentity {
+  step?: number;
+  role: ContributorRole;
+  actorId: string;
+  tool: string;
+  vendor?: string;
+  model?: string;
+  modelFamily: string;
+  commit?: string;
+  objectVersion?: string;
+  recordedAt?: number;
+}
+
+export type MergeMethod =
+  | 'merge-commit'
+  | 'squash'
+  | 'rebase'
+  | 'cherry-pick'
+  | 'content-match-only'
+  | 'none';
+
+type AcceptanceConditionKind =
+  | 'reproduction'
+  | 'fix-verification'
+  | 'independent-review'
+  | 'merge-proof'
+  | 'report-delivery'
+  | 'custom';
+
+type AcceptanceConditionStatus = 'pending' | 'satisfied' | 'stale' | 'needs-check';
+
+type ConditionEvidenceKind =
+  | 'verified-repro'
+  | 'verified-before-after-test'
+  | 'independent-review'
+  | 'verified-merge-proof'
+  | 'library-report'
+  | 'check-run'
+  | 'package-receipt'
+  | 'release-receipt'
+  | 'self-report';
+
+/** Verified evidence bound to an exact task revision, condition revision, and commit/artifact digest. */
+export interface ConditionEvidence {
+  id: string;
+  kind: ConditionEvidenceKind;
+  forTaskId?: string;
+  forTaskRevision: number;
+  forConditionRevision: number;
+  sourceCommit?: string;
+  libraryObjectId?: string;
+  libraryObjectVersion?: number;
+  contentSha256?: string;
+  readPermissionRevoked?: boolean;
+  isSyntheticSimulation?: boolean;
+  verified: boolean;
+  note?: string;
+  recordedAt: number;
+  /** Where the task's checkouts stood at acceptance; any later commit outdates it. */
+  heads?: string[];
+  reviewer?: EvidenceReviewer;
+  merge?: { commit: string; parent: string; targetRef: string };
+}
+
+/** A Project member whose finished review was accepted, with the model it really ran. */
+export interface EvidenceReviewer {
+  workerId: string;
+  actorId: string;
+  tool: string;
+  model?: string;
+  modelFamily: string;
+}
+
+export interface StaleConditionRecord {
+  conditionRevision: number;
+  taskRevision: number;
+  invalidatedAt: number;
+  reason: string;
+  evidence: ConditionEvidence[];
+}
+
+/** Fixed-denominator acceptance criterion with revision binding and preserved stale history. */
+export interface AcceptanceCondition {
+  id: string;
+  title: string;
+  kind: AcceptanceConditionKind;
+  conditionRevision: number;
+  status: AcceptanceConditionStatus;
+  boundTaskId?: string;
+  boundTaskRevision?: number;
+  independentOfFixSource?: boolean;
+  independentOfDoneWhenChange?: boolean;
+  evidence: ConditionEvidence[];
+  staleHistory?: StaleConditionRecord[];
+  invalidatedReason?: string;
+  updatedAt: number;
+}
+
+interface DeliveryStageEntry {
+  status: string;
+  summary?: string;
+  commit?: string;
+  targetRef?: string;
+  updatedAt: number;
+}
+
+/** Strictly separated delivery stages: check, merge, package, release. */
+export interface DeliveryStagesState {
+  check?: DeliveryStageEntry;
+  merge?: DeliveryStageEntry;
+  package?: DeliveryStageEntry;
+  release?: DeliveryStageEntry;
+}
+
+export interface WorktreeBorrowingRelation {
+  borrowerPath: string;
+  linkKind: string;
+  targetSubpath: string;
+}
+
+/** Persistent ownership & identity metadata for read-only worktree cleanup preview (5.7). */
+export interface WorktreeRegistration {
+  id: string;
+  projectId: string;
+  taskId?: string;
+  workerId?: string;
+  originDeviceId: string;
+  repoRoot: string;
+  gitCommonDir: string;
+  canonicalPath: string;
+  directoryIdentity: string;
+  creationEpoch: number;
+  branch: string;
+  sourceHead: string;
+  mergeProofRef?: string;
+  lockfileEnvDigest?: string;
+  managedManifest?: string[];
+  borrowingRelations?: WorktreeBorrowingRelation[];
+  registeredAt: number;
+}
+
 export interface ProjectRecord {
   /** A UUID, which also names the Project folder. */
   id: string;
@@ -180,12 +501,22 @@ export interface ProjectRecord {
   /** The user's words, verbatim. */
   goal: string;
   cwd: string;
+  /** Explicitly false for non-Git pure-report projects where Git worktree derivation is disabled. */
+  hasGit?: boolean;
   /** The branch `cwd` has checked out, which the Project's pull requests merge into. */
   integrationBranch?: string;
+  /** Set only when the user turned off removing merged checkouts. */
+  autoCleanup?: false;
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];
   tasks: ProjectTask[];
+  /** Monotonic revision incremented on every acceptance condition add/edit/delete/bind/unbind. */
+  conditionRevision?: number;
+  /** Fixed-denominator acceptance conditions bound to exact revisions and evidence. */
+  conditions?: AcceptanceCondition[];
+  /** Separated verification stages for check, merge, package, and release. */
+  deliveryStages?: DeliveryStagesState;
   /** Wakes the lead set, which fire into `inbox`. */
   wakes: ProjectWake[];
   /** Wakes waiting for a lead turn, oldest first. */
@@ -193,6 +524,22 @@ export interface ProjectRecord {
   /** The failed lead chat, which takes no wake until it is restarted, answers a turn, or its reset wake fires. */
   heldLead?: string;
   waiting: ProjectWaiting[];
+  /** Monotonic revision incremented on every trusted restriction or decision change. */
+  ruleRevision?: number;
+  /** Persistent user decisions with verbatim origin and superseding lineage. */
+  userDecisions?: UserDecision[];
+  /** Active, pending-clarification, superseded, and revoked Project restrictions. */
+  restrictions?: ProjectRestriction[];
+  /** Tracked controlled-action outcomes (blocked, already-sent, unknown, unconfirmed-stop). */
+  actionOutcomes?: TrackedActionOutcome[];
+  /** Persistent lead state delivery cursor, compaction sequence, and confirmation state. */
+  leadDelivery?: LeadDeliveryState;
+  /** Present when active v2 restrictions or pending intents must block legacy v1 blind writes. */
+  downgradeProtection?: ProjectDowngradeProtection;
+  /** Explicit read-only copies imported from other Projects; never grants permissions on the source Project. */
+  copiedProvenance?: ProjectCopiedProvenance[];
+  /** Ownership metadata for managed worktrees used by origin-device read-only cleanup preview. */
+  worktreeRegistrations?: WorktreeRegistration[];
   createdAt: number;
   updatedAt: number;
   archivedAt?: number;

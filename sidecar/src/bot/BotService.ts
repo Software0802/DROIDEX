@@ -968,6 +968,11 @@ export class BotService {
     await this.store.delete();
   }
 
+  /** What this Bot saved and works in, which no other Bot may reach. */
+  ownData(): { record: string; folder?: string } {
+    return { record: this.store.path, folder: this.bot.homeFolder };
+  }
+
   snapshot(): BotSnapshot {
     const bot = this.bot;
     return structuredClone({

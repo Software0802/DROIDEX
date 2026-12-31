@@ -20,6 +20,7 @@ import { holdsKey } from './taskSignals.js';
 import { confidenceInWritten, taskKey, type OpenTask, type WrittenTask } from './reconcileTasks.js';
 import { SuggestedTaskStore } from './SuggestedTaskStore.js';
 import type { TaskSuggester, WrittenBrief } from './taskTools.js';
+import type { BotCaller } from '../../automations/automationCatalog.js';
 import { coverage, sameTask, termsOf, wordsOf } from './taskWords.js';
 
 type TaskHistory = Partial<
@@ -129,6 +130,7 @@ export class SuggestedTasks implements TaskSuggester {
     appSessionId: string,
     { title, prompt, outline }: WrittenBrief,
     folder = this.host.chat(appSessionId)?.cwd,
+    bot?: BotCaller,
   ): object {
     const workspace = this.wantedWorkspace(folder);
     const terms = termsOf(title);
@@ -137,7 +139,11 @@ export class SuggestedTasks implements TaskSuggester {
       throw new Error('This holds what looks like a key. Leave it out and say where it is kept.');
     if (this.store.hiddenIn(workspace)({ key: taskKey(terms), terms }))
       throw new Error('The user chose not to be suggested this again.');
+    const standing = bot && this.store.named(workspace, title);
+    if (bot && standing && this.isAnotherBots(standing, bot))
+      throw new Error('Another Bot has a task by that title. Name yours differently.');
     this.store.write(workspace, {
+      bot: bot?.botId ?? null,
       title,
       prompt,
       outline: outline ?? null,
@@ -154,9 +160,12 @@ export class SuggestedTasks implements TaskSuggester {
     appSessionId: string,
     title: string,
     folder = this.host.chat(appSessionId)?.cwd,
+    bot?: BotCaller,
   ): object {
     const workspace = this.wantedWorkspace(folder);
-    if (!this.store.withdraw(workspace, title))
+    const standing = this.store.named(workspace, title);
+    const isKept = !!bot && !!standing && !this.isOf(standing, bot);
+    if (isKept || !this.store.withdraw(workspace, title))
       throw new Error('No suggested task has that title.');
     this.publish(workspace);
     return { withdrawn: title };
@@ -329,6 +338,15 @@ export class SuggestedTasks implements TaskSuggester {
     if (folders.length === 0 || this.closed) return;
     const tasks = this.host.wants(workspace) ? this.best(workspace) : [];
     for (const [cwd] of folders) this.host.emit({ type: 'suggestions.tasks', cwd, tasks });
+  }
+
+  /** Whether that Bot wrote it. One that names no Bot, from a Bot's chat, is the first Bot's. */
+  isOf({ bot: writer, chat }: WrittenTask, bot: BotCaller): boolean {
+    return writer ? writer === bot.botId : bot.isFirst && this.isBot(chat);
+  }
+
+  private isAnotherBots(task: WrittenTask, bot: BotCaller): boolean {
+    return (!!task.bot || this.isBot(task.chat)) && !this.isOf(task, bot);
   }
 
   /** What Bot wrote down shows in its own panel, and in no repository. */

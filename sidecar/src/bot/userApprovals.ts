@@ -3,6 +3,7 @@ import { gatePrompts } from '../projects/gateApproval.js';
 import { mergesElsewhere } from '../projects/mergeBases.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
 import { ghRunner, type GhRunner } from '../pullRequests/prSnapshot.js';
+import { reachesAnotherBot } from './anotherBots.js';
 import { botStepRunsUnreviewed } from './botMcpServer.js';
 import type { BotService, ChatHandover } from './BotService.js';
 import { HOME_AUTONOMY } from './botRoles.js';
@@ -69,6 +70,8 @@ export class UserApprovals {
     const own = isAllowing ? this.interactions.userChat(chat) : undefined;
     // While it plans, whatever it asks to do is the user's to weigh.
     if (!own || own.isPlanning || approval.request.app) return undefined;
+    // Bot never lets a chat of the user's into another Bot's data by itself.
+    if (reachesAnotherBot(approval, this.service.ownData(), own.cwd)) return undefined;
     if (botStepRunsUnreviewed(approval.request.kind, approval.request.raw)) return [];
     return isJudged(approval)
       ? allowedMerges(approval, { cwd: own.cwd }, HOME_AUTONOMY)
@@ -163,6 +166,7 @@ export class UserApprovals {
     if (users)
       return async (approval) => {
         if (approval.request.app || changesAutomation(approval)) return true;
+        if (reachesAnotherBot(approval, this.service.ownData(), users.cwd)) return true;
         const merges = botMerges(approval, { cwd: users.cwd, isAgreed: true });
         return !merges || !(await mergesElsewhere(this.gh, merges));
       };

@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { bridge } from '../lib/bridge';
+import { isProjectLead } from '../lib/listedChats';
 import type { ChatExecutionMode } from '../lib/chatWorkspace';
 import { updateCompactionSettings } from '../lib/commands';
 import { reducePrInbox, type PrInboxAction } from '../features/pull-requests/lib/prInboxState';
@@ -2078,13 +2079,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       delayMs: 240,
     });
     bridgeActionBatcherRef.current = batcher;
+    // A hidden window can otherwise batch a whole review, or a reply and the
+    // next quiet review, into one idle snapshot before notifications see it.
+    const needsLeadNotification = (action: Action) => {
+      const { sessions } = stateRef.current;
+      if (action.type === 'SESSION_QUESTION') {
+        const { appSessionId } = action.question;
+        return Object.hasOwn(sessions, appSessionId) && isProjectLead(sessions[appSessionId]);
+      }
+      if (action.type !== 'SESSION_UPDATED' || !isProjectLead(action.session)) return false;
+      return sessions[action.session.appSessionId]?.streaming !== action.session.streaming;
+    };
     const unsub = bridge.subscribeBatch((events, fromSnapshot) => {
       const actions: Action[] = fromSnapshot ? [{ type: 'BRIDGE_SNAPSHOT' }] : [];
       for (const ev of events) {
         // Verbose per-event logging runs on every streaming token and eagerly
         // deep-clones + redacts the whole event, so keep it to dev builds only;
         // production strips this branch entirely.
-        if (import.meta.env.DEV) console.log('[bridge]', ev.type, sanitizeForLog(ev));
+        if ('env' in import.meta && import.meta.env.DEV) {
+          console.log('[bridge]', ev.type, sanitizeForLog(ev));
+        }
         applyHistoryServerEvent(ev);
         const toastMessage = toastMessageForEvent(ev);
         if (toastMessage !== undefined) toast.error(toastMessage);
@@ -2112,6 +2126,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         actions.push(action);
       }
       batcher.pushBridgeBatch(actions);
+      if (!fromSnapshot && actions.some(needsLeadNotification)) fastLane.flushBridge();
     });
     // Queued ahead of the snapshot's own events, through the same batcher.
     const unsubReplaced = bridge.subscribeRuntimeReplaced((liveAppSessionIds, resentRequestIds) => {

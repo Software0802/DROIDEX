@@ -114,6 +114,37 @@ test('a worker merges into a non-default branch on its own but a merge into the 
   assert.equal(await integration, 'proceed_once');
 });
 
+test('Bypass checks the merge base before broadcasting and again before running', async (t) => {
+  const { gh, ask, h, record, call, answer, flush } = await gateWorker(t);
+  const lead = record().lead.appSessionId;
+  assert.ok(lead);
+  assert.equal(await h.manager.setAutonomy(lead, 'bypass'), true);
+  let base = 'integration';
+  gh.mock.mockImplementation((args) =>
+    Promise.resolve(
+      args[0] === 'pr' ? 'https://github.com/o/r/pull/7' : JSON.stringify([base, 'trunk']),
+    ),
+  );
+  const merge = ask('merge', 'gh pr merge 7');
+  assert.deepEqual((await h.manager.runtimeSnapshot('no_cursor')).approvals, []);
+  await t.waitFor(() => assert.ok(record().inbox.some((wake) => wake.nativeRequest)));
+  const request = record().inbox.find((wake) => wake.nativeRequest)?.nativeRequest;
+  assert.ok(request);
+  await call('list_agents', {});
+  assert.ok(!h.events.some((event) => event.type === 'approval.requested'));
+  base = 'trunk';
+  await call(
+    'answer_agent',
+    { task: 'T1', request_id: request.requestId, decision: 'allow' },
+    /changed/,
+  );
+  await flush();
+  assert.equal(record().waiting[0]?.kind, 'gate');
+  assert.equal(h.events.filter((event) => event.type === 'approval.requested').length, 1);
+  await answer('Deny');
+  assert.equal(await merge, 'refuse');
+});
+
 test('only the user can answer gated and opaque prompts, including pushes to origin HEAD', async (t) => {
   const { call, record, ask, flush, answer, runtime, id } = await gateWorker(t);
   for (const [kind, command, decision] of [

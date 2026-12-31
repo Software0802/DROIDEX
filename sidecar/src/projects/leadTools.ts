@@ -34,6 +34,7 @@ import {
   unsettledStartText,
   type ProjectService,
 } from './ProjectService.js';
+import type { MergeProofInput } from './projectProofs.js';
 import type { LEAD_TOOL_NAMES } from './projectMcpPolicy.js';
 import {
   bounded,
@@ -191,6 +192,32 @@ const startInput = z.object({
     .optional()
     .describe('Exact excerpt of one user message on this goal. Omit for the goal.'),
 });
+/** What the lead says was merged. The service reads everything else from Git, and a flat
+ *  schema keeps the nullable fields Codex cannot take out of the tool. */
+const mergeClaim = projectMergeProofInputSchema
+  .pick({
+    actualTargetRef: true,
+    expectedSourceCommit: true,
+    expectedTargetParent: true,
+    mergeMethod: true,
+  })
+  .extend({ mergeCommit: z.string().min(1) })
+  // Anything else a caller claims about the merge is read from Git instead.
+  .strip();
+
+function claimedMerge(cwd: string, claim: z.infer<typeof mergeClaim>): MergeProofInput {
+  return {
+    ...claim,
+    expectedRepo: cwd,
+    actualRepo: cwd,
+    expectedTargetRef: claim.actualTargetRef,
+    actualFirstParent: null,
+    actualSecondParent: null,
+    resultTree: null,
+    reachableOnCurrentTarget: false,
+    revertedOnCurrentTarget: false,
+  };
+}
 const answerInput = z.object({
   task,
   worker,
@@ -458,6 +485,8 @@ export function leadTools(
     try {
       const path = `${workerFolder(id, workerId)}/BRIEF.md`;
       const baseVersion = await projects.briefVersion(projectId, id, workerId);
+      // A dependency's accepted work may have moved since it was accepted.
+      await projects.refreshAcceptance(projectId);
       const latestForQueue = current();
       const queue = isBlocked(latestForQueue.tasks, spec, latestForQueue.conditions);
       const started = await launchWorker(projects, projectId, port.startWorker, {
@@ -784,7 +813,7 @@ export function leadTools(
     ),
     define(
       'record_condition_evidence',
-      'Record verifiable acceptance condition evidence anchored to a Git commit/tree or Library artifact.',
+      'Record acceptance evidence. It is checked before it counts: source_commit must hold the task\u2019s latest committed work, a Library version must belong to this Project with the given sha256, and reviewer_candidate.actorId must be the worker id of a reviewer that reported done.',
       z.object({
         condition_id: bounded(200),
         kind: z.enum([
@@ -807,9 +836,9 @@ export function leadTools(
         content_sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
         note: z.string().max(1_000).optional(),
         reviewer_candidate: projectReviewCandidateInputSchema.optional(),
-        merge_proof: projectMergeProofInputSchema.optional(),
+        merge_proof: mergeClaim.optional(),
       }),
-      async (input) => {
+      async (input, record) => {
         const guard = () => {
           current();
           projects.assertActionAllowed(projectId, {
@@ -837,8 +866,9 @@ export function leadTools(
             ...(input.note !== undefined ? { note: input.note } : {}),
             ...(input.reviewer_candidate ? { reviewerCandidate: input.reviewer_candidate } : {}),
             ...(input.merge_proof
-              ? { mergeProofInput: { ...input.merge_proof, verificationMode: 'real-git' as const } }
+              ? { mergeProofInput: claimedMerge(record.cwd, input.merge_proof) }
               : {}),
+            // The service checks every anchor before it counts.
             verified: true,
           },
           guard,
@@ -857,13 +887,13 @@ export function leadTools(
       'Verify a real Git merge proof against the repository and record it on a merge-proof condition.',
       z.object({
         condition_id: bounded(200),
-        merge_proof: projectMergeProofInputSchema,
+        merge_proof: mergeClaim,
         for_task_id: task.optional(),
         for_task_revision: z.number().int().min(1),
         for_condition_revision: z.number().int().min(1),
         note: z.string().max(1_000).optional(),
       }),
-      async (input) => {
+      async (input, record) => {
         const guard = () => {
           current();
           projects.assertActionAllowed(projectId, {
@@ -876,7 +906,7 @@ export function leadTools(
         const verification = await projects.verifyMergeProofForCondition(
           projectId,
           input.condition_id,
-          { ...input.merge_proof, verificationMode: 'real-git' },
+          { ...claimedMerge(record.cwd, input.merge_proof), verificationMode: 'real-git' },
           {
             ...(input.for_task_id ? { forTaskId: input.for_task_id } : {}),
             forTaskRevision: input.for_task_revision,

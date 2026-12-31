@@ -123,10 +123,11 @@ const EXPLICIT_PATTERNS: readonly { kind: Exclude<RestrictionKind, 'ambiguous-re
   },
 ];
 
-const QUESTION_PATTERN =
-  /(?:^(?:为什么|为何|为啥|请问为什么|怎么会|\bwhy\b|\bhow\s+come\b|\bwhat\s+if\b)|[?？]$)/i;
-const QUESTION_INTERROGATIVE_CUE =
-  /(?:为什么|为何|为啥|怎么|是不是|是否|能不能|可不可以|吗[?？]?$|呢[?？]?$|\bwhy\b|\bhow\b|\bwhat\b|\bwhether\b|\bshould\s+we\b|\bcan\s+we\b)/i;
+// A sentence that opens like this asks about something; it sets no rule.
+const QUESTION_OPENER =
+  /^(?:请问|那|所以)?\s*(?:为什么|为何|为啥|怎么|是不是|是否|有没有|\bwhy\b|\bhow\b|\bwhat\b|\bwhether\b|\b(?:did|does|is|are|was|were)\b|\bdo\s+(?:we|you|they)\b|\bshould\s+we\b)/i;
+const ENDS_AS_QUESTION = /[?？]["'”’)）]*$/;
+const SENTENCE_END = /(?<=[。！!？?；;\n])|(?<=\.)(?=\s|$)/;
 
 const REVOCATION_INTENT_PATTERN =
   /(?:(?:取消|解除|放开|撤销|撤回|收回|不再限制|不用再限制|恢复允许).{0,24}(?:本机|本地|云端|云服务|外发|推送|联网|删除|清理|合并|合入|发布|部署|限制|规则|禁令)|(?:本机|本地|云端|云服务|外发|推送|联网|删除|清理|合并|合入|发布|部署|限制|规则).{0,12}(?:取消|解除|放开|撤销)|(?:可以用云端了|可以上云了|可以外发了|可以推送了|可以合并了|可以发布了)|\b(?:cancel|lift|revoke|remove|clear|relax|drop)\b.{0,24}\b(?:restriction|rule|ban|limit|local[- ]only|no[- ]cloud|no[- ]outbound|no[- ]network|no[- ]delete|no[- ]merge|no[- ]publish)\b)/i;
@@ -134,40 +135,54 @@ const REVOCATION_INTENT_PATTERN =
 const AMBIGUOUS_RESTRICTION_PATTERN =
   /(?:先停一下外面|别乱动外部|别碰外部|先保守一点.{0,16}(?:外部|敏感|线上|发布|网络)|先暂停外部|外部相关.{0,8}(?:先停|先别动|暂缓)|先别乱(?:动|改|发|碰)|别动敏感|别碰线上|\bhold\s+off\s+on\s+(?:anything\s+)?(?:external|risky|sensitive)\b|\bdon't\s+touch\s+(?:external|outside|sensitive)\s+(?:stuff|things|actions)\b|\bpause\s+(?:anything\s+)?(?:external|outside)\b)/i;
 
-function isInterrogativeQuestion(text: string): boolean {
-  return QUESTION_PATTERN.test(text) && QUESTION_INTERROGATIVE_CUE.test(text);
-}
-
 /**
- * Extracts explicit restrictions or conservative pending-clarification holds from trusted user text.
- * Questions asking why/whether never create restrictions.
+ * Extracts explicit restrictions or conservative pending-clarification holds from trusted user text,
+ * one sentence at a time: a later question never cancels an earlier ban. A question that opens as
+ * one sets nothing; a ban phrased as a question waits for the user to confirm it.
  * Revocation/lift intents ("取消只在本机，可以用云端了") turn into pending-clarification
  * confirmation instead of adding duplicate active restrictions or silently lifting protection.
  */
 export function extractRestrictionsFromUserText(text: string): DetectedRestriction[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  if (isInterrogativeQuestion(trimmed)) return [];
-  if (REVOCATION_INTENT_PATTERN.test(trimmed)) {
+  const found = new Map<RestrictionKind, DetectedRestriction>();
+  for (const sentence of text.split(SENTENCE_END)) {
+    for (const detected of restrictionsInSentence(sentence.trim())) {
+      if (found.get(detected.kind)?.status !== 'active') found.set(detected.kind, detected);
+    }
+  }
+  return [...found.values()];
+}
+
+function restrictionsInSentence(sentence: string): DetectedRestriction[] {
+  if (!sentence) return [];
+  const asks = ENDS_AS_QUESTION.test(sentence);
+  if (asks && QUESTION_OPENER.test(sentence)) return [];
+  const quoted = sentence.slice(0, 120);
+  if (REVOCATION_INTENT_PATTERN.test(sentence)) {
+    if (asks) return [];
     return [
       {
         kind: 'ambiguous-restriction',
         status: 'pending-clarification',
-        clarificationPrompt: `Detected request to lift/revoke an existing restriction ("${trimmed.slice(0, 120)}"). Existing active restrictions remain enforced until explicitly confirmed or revoked.`,
+        clarificationPrompt: `Detected request to lift/revoke an existing restriction ("${quoted}"). Existing active restrictions remain enforced until explicitly confirmed or revoked.`,
       },
     ];
   }
-  const found: DetectedRestriction[] = [];
-  for (const { kind, pattern } of EXPLICIT_PATTERNS) {
-    if (pattern.test(trimmed)) {
-      found.push({ kind, status: 'active' });
-    }
-  }
-  if (found.length === 0 && AMBIGUOUS_RESTRICTION_PATTERN.test(trimmed)) {
+  const found: DetectedRestriction[] = EXPLICIT_PATTERNS.filter(({ pattern }) =>
+    pattern.test(sentence),
+  ).map(({ kind }) =>
+    asks
+      ? {
+          kind,
+          status: 'pending-clarification',
+          clarificationPrompt: `"${quoted}" reads as both a rule and a question. The action is paused until you confirm.`,
+        }
+      : { kind, status: 'active' },
+  );
+  if (found.length === 0 && !asks && AMBIGUOUS_RESTRICTION_PATTERN.test(sentence)) {
     found.push({
       kind: 'ambiguous-restriction',
       status: 'pending-clarification',
-      clarificationPrompt: `Unclear restriction scope in "${trimmed.slice(0, 120)}". Potentially affected external, cloud, publish, merge, or delete actions are paused until confirmed.`,
+      clarificationPrompt: `Unclear restriction scope in "${quoted}". Potentially affected external, cloud, publish, merge, or delete actions are paused until confirmed.`,
     });
   }
   return found;

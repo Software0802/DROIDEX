@@ -15,7 +15,7 @@ const SAFE_GIT_FLAGS = [
   '--no-optional-locks',
 ] as const;
 
-async function safeGitReadOnly(cwd: string, args: readonly string[]): Promise<string> {
+export async function safeGitReadOnly(cwd: string, args: readonly string[]): Promise<string> {
   const { stdout } = await execFileAsync('git', [...SAFE_GIT_FLAGS, ...args], {
     cwd,
     maxBuffer: 4 * 1024 * 1024,
@@ -386,6 +386,64 @@ export function checkBuilderAgainstReviewers(
   return undefined;
 }
 
+/** Everyone who wrote the task's work, from the recorded chain and its members. */
+export function taskAuthorChain(task: ProjectTask | undefined): ContributorIdentity[] {
+  if (!task) return [];
+  return [
+    ...(task.authorChain ?? []).filter((entry) => entry.role !== 'reviewer'),
+    ...task.workers
+      .filter((worker) => worker.label.toLowerCase() !== 'reviewer')
+      .map(
+        (worker): ContributorIdentity => ({
+          actorId: worker.appSessionId ?? worker.id,
+          role: 'worker',
+          tool: worker.harness,
+          model: worker.modelId,
+          modelFamily: normalizeModelFamily({ model: worker.modelId, tool: worker.harness }),
+        }),
+      ),
+  ];
+}
+
+/**
+ * A review stops counting once its reviewer is no longer independent of the
+ * authors, because an author joined or was recorded after the review.
+ */
+export function revalidateIndependentReviews(record: ProjectRecord, now: number): ProjectRecord {
+  let changed = false;
+  const conditions = record.conditions?.map((condition): AcceptanceCondition => {
+    if (condition.kind !== 'independent-review' || condition.status !== 'satisfied')
+      return condition;
+    const tasks = condition.boundTaskId
+      ? record.tasks.filter((task) => task.id === condition.boundTaskId)
+      : record.tasks;
+    const chain = tasks.flatMap(taskAuthorChain);
+    const stillIndependent = condition.evidence.some(({ reviewer }) => {
+      if (!reviewer) return false;
+      return evaluateReviewIndependence({
+        authorChain: chain,
+        candidateReviewer: {
+          actorId: reviewer.actorId,
+          tool: reviewer.tool,
+          model: reviewer.model,
+          modelFamily: reviewer.modelFamily,
+          coveredCommit: 'covered',
+        },
+        currentCommit: 'covered',
+      }).allowed && !chain.some((author) => author.actorId === reviewer.workerId);
+    });
+    if (stillIndependent) return condition;
+    changed = true;
+    return {
+      ...condition,
+      status: 'needs-check',
+      invalidatedReason: 'The authors changed, so the review is no longer independent',
+      updatedAt: now,
+    };
+  });
+  return changed ? { ...record, conditions } : record;
+}
+
 export interface MergeProofProvenanceMapping {
   sourceCommit: string;
   targetCommit: string;
@@ -493,13 +551,13 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
   if (input.expectedRepo !== input.actualRepo) {
     return rejectedMergeProof(
       'REPO_MISMATCH',
-      `合入仓库不匹配（期望 ${input.expectedRepo}，实际 ${input.actualRepo}）`,
+      `Repository mismatch (expected ${input.expectedRepo}, got ${input.actualRepo})`,
     );
   }
   if (input.expectedTargetRef !== input.actualTargetRef) {
     return rejectedMergeProof(
       'TARGET_REF_MISMATCH',
-      `合入目标分支不匹配（期望 ${input.expectedTargetRef}，实际 ${input.actualTargetRef}）`,
+      `Wrong target branch (expected ${input.expectedTargetRef}, got ${input.actualTargetRef})`,
     );
   }
   if (
@@ -510,13 +568,13 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
   ) {
     return rejectedMergeProof(
       'PR_CLOSED_WITHOUT_TARGET_ANCESTRY',
-      '仅 PR 关闭或缺少目标分支有效合入提交，不能计作已合入',
+      'A closed pull request with no merge commit on the target does not count as merged',
     );
   }
   if (input.mergeMethod === 'content-match-only') {
     return rejectedMergeProof(
       'CONTENT_EQUALITY_WITHOUT_PROVENANCE',
-      '仅内容相同但缺少来源映射与实际父提交重建证明，不能计作已合入',
+      'Matching content without a source and parent proof does not count as merged',
     );
   }
 
@@ -527,19 +585,19 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
     ) {
       return rejectedMergeProof(
         'PARENTS_SWAPPED',
-        '双亲顺序对调（第一父须为目标父提交，第二父须为来源提交），拒绝沿用',
+        'Merge parents are swapped: the first must be the target, the second the source',
       );
     }
     if (input.actualSecondParent !== input.expectedSourceCommit) {
       return rejectedMergeProof(
         'SOURCE_COMMIT_MISMATCH',
-        '合入提交的第二父与预期来源提交不一致，拒绝沿用',
+        'The merge commit’s second parent is not the expected source commit',
       );
     }
     if (input.actualFirstParent !== input.expectedTargetParent) {
       return rejectedMergeProof(
         'TARGET_PARENT_MISMATCH',
-        '合入提交的第一父与预期目标父提交不一致，拒绝沿用',
+        'The merge commit’s first parent is not the expected target commit',
       );
     }
   } else {
@@ -562,7 +620,7 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
     if (!mappingValid || !reconstructionValid) {
       return rejectedMergeProof(
         missingCode,
-        `${input.mergeMethod} 合入缺少完整来源映射或实际父版本树重建证明，拒绝计入合入`,
+        `Redoing this ${input.mergeMethod} on its actual parent does not produce the merged tree`,
       );
     }
   }
@@ -570,7 +628,7 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
   if (!input.reachableOnCurrentTarget) {
     return rejectedMergeProof(
       'MERGE_NOT_REACHABLE_ON_TARGET',
-      `合入提交 ${input.mergeCommit} 当前不在目标分支 ${input.expectedTargetRef} 历史中`,
+      `Commit ${input.mergeCommit} is not on ${input.expectedTargetRef}`,
     );
   }
 
@@ -588,7 +646,7 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
       countsAsCurrentCheckPassed: false,
       countsAsPackaged: false,
       countsAsReleased: false,
-      visibleSummary: `历史合入 ${input.mergeCommit} 已保留记录，但随后已被 ${input.revertCommit ?? 'revert'} 撤回，当前有效性失效`,
+      visibleSummary: `Merge ${input.mergeCommit} was later reverted, so it no longer counts`,
       errorCode: 'MERGED_THEN_REVERTED',
     };
   }
@@ -612,18 +670,18 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
   const shortRef = input.actualTargetRef.replace(/^refs\/heads\//, '');
   const checkNote =
     checkCoverageStatus === 'stale-not-covering-combination'
-      ? `旧检查基线 ${baseline ?? 'unknown'} 未覆盖本次组合`
+      ? `an older check at ${baseline ?? 'unknown'} does not cover this merge`
       : checkCoverageStatus === 'verified'
-        ? '当前组合检查已覆盖'
-        : '当前组合检查待核';
+        ? 'checks cover this merge'
+        : 'checks not verified';
   const releaseNote =
     packageVerified && releaseVerified
-      ? '已装包且已发布'
+      ? 'packaged and released'
       : packageVerified
-        ? '已装包；发布待核'
+        ? 'packaged; release not verified'
         : releaseVerified
-          ? '装包待核；已发布'
-          : '包与发布待核';
+          ? 'released; package not verified'
+          : 'package and release not verified';
 
   const verdict: MergeProofVerification['verdict'] =
     checkCoverageStatus === 'stale-not-covering-combination'
@@ -645,7 +703,7 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
     countsAsCurrentCheckPassed: checkCoverageStatus === 'verified',
     countsAsPackaged: packageVerified,
     countsAsReleased: releaseVerified,
-    visibleSummary: `该来源已合入 ${shortRef}；${checkNote}；${releaseNote}`,
+    visibleSummary: `Merged into ${shortRef}; ${checkNote}; ${releaseNote}`,
     errorCode: null,
   };
 }
@@ -666,7 +724,7 @@ export async function verifyMergeProofInRepo(
   const mergeCommit = input.mergeCommit;
   const resultTree = input.resultTree;
   if (!mergeCommit || !resultTree) {
-    return rejectedMergeProof('GIT_OBJECT_NOT_FOUND', '缺少可核验的合入提交或树对象');
+    return rejectedMergeProof('GIT_OBJECT_NOT_FOUND', 'No merge commit or tree to verify');
   }
 
   let resolvedMerge: string;
@@ -675,7 +733,7 @@ export async function verifyMergeProofInRepo(
   } catch {
     return rejectedMergeProof(
       'GIT_OBJECT_NOT_FOUND',
-      `合入提交 ${mergeCommit} 在本地仓库中不存在，拒绝接受编造或未核验哈希`,
+      `Commit ${mergeCommit} does not exist in this repository`,
     );
   }
 
@@ -688,14 +746,14 @@ export async function verifyMergeProofInRepo(
   } catch {
     return rejectedMergeProof(
       'GIT_OBJECT_NOT_FOUND',
-      `无法读取合入提交 ${mergeCommit} 的真实父提交或树对象`,
+      `Could not read the parents or tree of ${mergeCommit}`,
     );
   }
 
   if (actualTree !== resultTree) {
     return rejectedMergeProof(
       'RESULT_TREE_MISMATCH',
-      `合入提交真实树对象 (${actualTree}) 与声明结果树 (${resultTree}) 不一致`,
+      `The commit’s tree (${actualTree}) is not the claimed tree (${resultTree})`,
     );
   }
 
@@ -705,19 +763,19 @@ export async function verifyMergeProofInRepo(
     if (realFirst === input.expectedSourceCommit && realSecond === input.expectedTargetParent) {
       return rejectedMergeProof(
         'PARENTS_SWAPPED',
-        '真实 Git 提交双亲顺序对调（第一父须为目标父提交，第二父须为来源提交）',
+        'Merge parents are swapped: the first must be the target, the second the source',
       );
     }
     if (realFirst !== input.expectedTargetParent) {
       return rejectedMergeProof(
         'TARGET_PARENT_MISMATCH',
-        `真实第一父 (${realFirst ?? 'none'}) 与预期目标父 (${input.expectedTargetParent}) 不一致`,
+        `First parent ${realFirst ?? 'none'} is not the expected target ${input.expectedTargetParent}`,
       );
     }
     if (realSecond !== input.expectedSourceCommit) {
       return rejectedMergeProof(
         'SOURCE_COMMIT_MISMATCH',
-        `真实第二父 (${realSecond ?? 'none'}) 与预期来源提交 (${input.expectedSourceCommit}) 不一致`,
+        `Second parent ${realSecond ?? 'none'} is not the expected source ${input.expectedSourceCommit}`,
       );
     }
   } else {
@@ -725,7 +783,7 @@ export async function verifyMergeProofInRepo(
     if (realFirst !== input.expectedTargetParent) {
       return rejectedMergeProof(
         'TARGET_PARENT_MISMATCH',
-        `真实父提交 (${realFirst ?? 'none'}) 与预期目标父 (${input.expectedTargetParent}) 不一致`,
+        `Parent ${realFirst ?? 'none'} is not the expected target ${input.expectedTargetParent}`,
       );
     }
     try {
@@ -733,7 +791,7 @@ export async function verifyMergeProofInRepo(
     } catch {
       return rejectedMergeProof(
         'GIT_OBJECT_NOT_FOUND',
-        `来源提交 ${input.expectedSourceCommit} 在本地仓库中不存在`,
+        `Source commit ${input.expectedSourceCommit} does not exist in this repository`,
       );
     }
   }
@@ -746,7 +804,7 @@ export async function verifyMergeProofInRepo(
   } catch {
     return rejectedMergeProof(
       'MERGE_NOT_REACHABLE_ON_TARGET',
-      `合入提交 ${mergeCommit} 在仓库中不可达于目标引用 ${input.actualTargetRef}`,
+      `Commit ${mergeCommit} is not on ${input.actualTargetRef}`,
     );
   }
 
@@ -1515,14 +1573,14 @@ export function applyTaskCommitToRecord(
     return {
       ...cond,
       status: 'needs-check',
-      invalidatedReason: '验收后又有新提交',
+      invalidatedReason: 'New commits after acceptance',
       staleHistory: [
         ...(cond.staleHistory ?? []),
         {
           conditionRevision: cond.conditionRevision,
           taskRevision: cond.boundTaskRevision ?? task.taskRevision ?? 1,
           invalidatedAt: now,
-          reason: `验收后又有新提交 (${commit})`,
+          reason: `New commits after acceptance (${commit})`,
           evidence: cond.evidence,
         },
       ],
@@ -1655,20 +1713,7 @@ export function applyConditionEvidenceToRecord(
         'REVIEW_IDENTITY_REQUIRED: Independent review evidence requires reviewer identity and covered version.',
       );
     }
-    const chain: ContributorIdentity[] = [
-      ...(task?.authorChain ?? []),
-      ...(task?.workers
-        .filter((w) => w.label.toLowerCase() !== 'reviewer')
-        .map(
-          (w): ContributorIdentity => ({
-            actorId: w.appSessionId ?? w.id,
-            role: 'worker',
-            tool: w.harness,
-            model: w.modelId,
-            modelFamily: normalizeModelFamily({ model: w.modelId, tool: w.harness }),
-          }),
-        ) ?? []),
-    ];
+    const chain = task ? taskAuthorChain(task) : record.tasks.flatMap(taskAuthorChain);
     const isArtifactEvidence = Boolean(evidenceInput.libraryObjectId);
     reviewVerification = evaluateReviewIndependence({
       authorChain: chain,
@@ -1758,6 +1803,9 @@ export function applyConditionEvidenceToRecord(
       ? { isSyntheticSimulation: evidenceInput.isSyntheticSimulation }
       : {}),
     ...(evidenceInput.note ? { note: evidenceInput.note } : {}),
+    ...(evidenceInput.heads ? { heads: evidenceInput.heads } : {}),
+    ...(evidenceInput.reviewer ? { reviewer: evidenceInput.reviewer } : {}),
+    ...(evidenceInput.merge ? { merge: evidenceInput.merge } : {}),
     verified: true,
     recordedAt: evidenceInput.recordedAt ?? now,
   };

@@ -408,6 +408,19 @@ export interface ConditionEvidence {
   verified: boolean;
   note?: string;
   recordedAt: number;
+  /** Where the task's checkouts stood at acceptance; any later commit outdates it. */
+  heads?: string[];
+  reviewer?: EvidenceReviewer;
+  merge?: { commit: string; parent: string; targetRef: string };
+}
+
+/** A Project member whose finished review was accepted, with the model it really ran. */
+export interface EvidenceReviewer {
+  workerId: string;
+  actorId: string;
+  tool: string;
+  model?: string;
+  modelFamily: string;
 }
 
 export interface StaleConditionRecord {

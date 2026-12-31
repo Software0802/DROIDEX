@@ -41,9 +41,19 @@ import {
   applyTaskCommitToRecord,
   applyTaskRevisionBumpToRecord,
   invalidateConditionsForPlanChanges,
+  revalidateIndependentReviews,
   verifyMergeProofInRepo,
   type MergeProofInput,
 } from './projectProofs.js';
+import {
+  mergeTargetRef,
+  observedMergeInput,
+  refreshAcceptance,
+  verifyArtifact,
+  verifyCommit,
+  verifyReviewer,
+  type ArtifactSource,
+} from './projectEvidence.js';
 import {
   ProjectStore,
   type DowngradeReconciliationReport,
@@ -251,6 +261,8 @@ export class ProjectService {
   private readonly recoveryCoordinator = new ProjectRecoveryCoordinator();
   /** The Project of every session in `records`, read once per save since a list asks for each chat. */
   private owners?: { records: ProjectRecord[]; bySession: Map<string, ProjectRecord> };
+
+  private library?: ArtifactSource;
 
   private constructor(
     private readonly store: ProjectStore,
@@ -1389,19 +1401,19 @@ export class ProjectService {
       const record = this.leadRecord(projectId);
       this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
       const tasks = await this.tasksAt(record, planVersion);
-      let workingRecord: ProjectRecord = { ...record, tasks };
+      let workingRecord = await refreshAcceptance(
+        { ...record, tasks },
+        this.library,
+        this.now(),
+      );
+      // Saved even when the resolution is refused: the change is real either way.
+      if (workingRecord.conditions !== record.conditions)
+        workingRecord = await this.replace(workingRecord, checkCurrent);
       if (options?.evidenceConditionId && options.evidence) {
-        const evidence = options.evidence;
-        const precomputedMergeVerification = evidence.mergeProofInput
-          ? await verifyMergeProofInRepo(record.cwd, evidence.mergeProofInput)
-          : undefined;
         workingRecord = applyConditionEvidenceToRecord(
           workingRecord,
           options.evidenceConditionId,
-          {
-            ...evidence,
-            ...(precomputedMergeVerification ? { precomputedMergeVerification } : {}),
-          },
+          await this.verifiedEvidence(workingRecord, options.evidenceConditionId, options.evidence),
           this.now(),
         ).next;
       }
@@ -1444,6 +1456,106 @@ export class ProjectService {
       await this.writeLead(saved);
       return saved.conditions ?? [];
     });
+  }
+
+  /** The Library used to check that accepted artifacts exist. Without it none count. */
+  useLibrary(library: ArtifactSource) {
+    this.library = library;
+  }
+
+  /** Outdates accepted conditions whose commits, merges or files have changed since. */
+  refreshAcceptance(projectId: string) {
+    return this.change(async () => {
+      const record = this.find(projectId);
+      if (!record?.conditions?.some((condition) => condition.status === 'satisfied')) return;
+      const next = await refreshAcceptance(record, this.library, this.now());
+      if (next !== record) await this.writeLead(await this.replace(next));
+    });
+  }
+
+  /** Evidence as the repository, Library and member list support it, or a refusal. */
+  private async verifiedEvidence(
+    record: ProjectRecord,
+    conditionId: string,
+    claim: Parameters<typeof applyConditionEvidenceToRecord>[2],
+  ): Promise<Parameters<typeof applyConditionEvidenceToRecord>[2]> {
+    const condition = record.conditions?.find((entry) => entry.id === conditionId);
+    if (!condition) throw new Error(`Acceptance condition ${conditionId} does not exist.`);
+    const evidence = { ...claim };
+    delete evidence.heads;
+    delete evidence.reviewer;
+    delete evidence.merge;
+    delete evidence.precomputedMergeVerification;
+    const taskId = condition.boundTaskId;
+    if (evidence.mergeProofInput) {
+      const observed = await observedMergeInput(record, evidence.mergeProofInput);
+      const verification = await verifyMergeProofInRepo(record.cwd, observed);
+      evidence.mergeProofInput = observed;
+      evidence.precomputedMergeVerification = verification;
+      if (verification.allowed) {
+        evidence.sourceCommit = observed.expectedSourceCommit;
+        evidence.merge = {
+          commit: observed.mergeCommit ?? '',
+          parent: observed.expectedTargetParent,
+          targetRef: await mergeTargetRef(record),
+        };
+      }
+    }
+    const claimedCommit = evidence.sourceCommit ?? evidence.candidateTree;
+    if (evidence.candidateTree && !evidence.sourceCommit) {
+      throw new Error('EVIDENCE_ANCHOR_REQUIRED: Name the commit, not only its tree.');
+    }
+    if (claimedCommit) {
+      const { commit, heads } = await verifyCommit(
+        record,
+        condition,
+        claimedCommit,
+        evidence.merge !== undefined,
+      );
+      evidence.sourceCommit = commit;
+      evidence.heads = heads;
+    }
+    if (
+      evidence.libraryObjectId &&
+      evidence.libraryObjectVersion !== undefined &&
+      evidence.contentSha256
+    ) {
+      await verifyArtifact(this.library, record, taskId, {
+        id: evidence.libraryObjectId,
+        version: evidence.libraryObjectVersion,
+        sha256: evidence.contentSha256,
+      });
+    }
+    if (condition.kind === 'independent-review' || evidence.kind === 'independent-review') {
+      const candidate = evidence.reviewerCandidate;
+      if (!candidate) {
+        throw new Error('REVIEW_IDENTITY_REQUIRED: Name the reviewer who checked this version.');
+      }
+      const file = await this.folder.readIfPresent(record.id, 'PLAN.md');
+      const plan = file ? parsePlan(file.content) : undefined;
+      const reviewTasks = new Set(
+        plan?.ok
+          ? plan.value.tasks.filter((spec) => spec.reviews === taskId).map((spec) => spec.id)
+          : [],
+      );
+      const reviewer = await verifyReviewer(
+        record,
+        taskId,
+        candidate.actorId,
+        reviewTasks,
+        evidence.sourceCommit,
+      );
+      evidence.reviewer = reviewer;
+      evidence.reviewerCandidate = {
+        ...candidate,
+        actorId: reviewer.actorId,
+        tool: reviewer.tool,
+        vendor: undefined,
+        model: reviewer.model,
+        modelFamily: reviewer.modelFamily,
+      };
+    }
+    return evidence;
   }
 
   recordTaskCommit(
@@ -1508,20 +1620,14 @@ export class ProjectService {
   ) {
     return this.change(async () => {
       checkCurrent?.();
-      const record = this.leadRecord(projectId);
-      const precomputedMergeVerification = evidence.mergeProofInput
-        ? await verifyMergeProofInRepo(record.cwd, evidence.mergeProofInput)
-        : undefined;
-      checkCurrent?.();
-      const applied = applyConditionEvidenceToRecord(
-        record,
-        conditionId,
-        {
-          ...evidence,
-          ...(precomputedMergeVerification ? { precomputedMergeVerification } : {}),
-        },
+      const record = await refreshAcceptance(
+        this.leadRecord(projectId),
+        this.library,
         this.now(),
       );
+      const verified = await this.verifiedEvidence(record, conditionId, evidence);
+      checkCurrent?.();
+      const applied = applyConditionEvidenceToRecord(record, conditionId, verified, this.now());
       await this.writeLeadAfter(await this.replace(applied.next, checkCurrent));
       return {
         evidence: applied.evidence,
@@ -1541,15 +1647,25 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.leadRecord(projectId);
-      const precomputedVerification = await verifyMergeProofInRepo(record.cwd, input);
+      const condition = record.conditions?.find((entry) => entry.id === conditionId);
+      if (!condition) throw new Error(`Acceptance condition ${conditionId} does not exist.`);
+      const observed = await observedMergeInput(record, input);
+      const precomputedVerification = await verifyMergeProofInRepo(record.cwd, observed);
+      // The merged source has to be this task's finished work, not any commit that merged.
+      const source = precomputedVerification.allowed
+        ? await verifyCommit(record, condition, observed.expectedSourceCommit, true)
+        : undefined;
       checkCurrent?.();
-      const { verification, next } = applyMergeProofForConditionToRecord(
+      const applied = applyMergeProofForConditionToRecord(
         record,
         conditionId,
-        input,
+        observed,
         { ...meta, precomputedVerification },
         this.now(),
       );
+      const { verification } = applied;
+      let next = applied.next;
+      if (next && source) next = anchorEvidence(next, conditionId, source.heads, observed);
       if (next) await this.writeLeadAfter(await this.replace(next, checkCurrent));
       return verification;
     });
@@ -3036,7 +3152,10 @@ export class ProjectService {
 
   private async replace(record: ProjectRecord, checkCurrent?: () => void): Promise<ProjectRecord> {
     const updatedAt = this.now();
-    const next = reconcileWaiting({ ...record, updatedAt }, updatedAt);
+    const next = revalidateIndependentReviews(
+      reconcileWaiting({ ...record, updatedAt }, updatedAt),
+      updatedAt,
+    );
     await this.save(
       this.records.map((known) => (known.id === next.id ? next : known)),
       next.id,
@@ -3089,4 +3208,30 @@ async function isDirectory(path: string): Promise<boolean> {
     (info) => info.isDirectory(),
     () => false,
   );
+}
+
+/** Keeps what a verified merge was checked against on the evidence just recorded. */
+function anchorEvidence(
+  record: ProjectRecord,
+  conditionId: string,
+  heads: string[],
+  merge: MergeProofInput,
+): ProjectRecord {
+  const { mergeCommit, expectedTargetParent: parent, expectedTargetRef: targetRef } = merge;
+  if (!mergeCommit) return record;
+  return {
+    ...record,
+    conditions: record.conditions?.map((condition) =>
+      condition.id === conditionId
+        ? {
+            ...condition,
+            evidence: condition.evidence.map((entry, index) =>
+              index === condition.evidence.length - 1
+                ? { ...entry, heads, merge: { commit: mergeCommit, parent, targetRef } }
+                : entry,
+            ),
+          }
+        : condition,
+    ),
+  };
 }

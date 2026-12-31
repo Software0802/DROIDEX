@@ -228,6 +228,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     private readonly library?: LibraryService,
     private readonly prWatch?: PrWatchPort & Pick<PrWatchService, 'watching' | 'remove'>,
   ) {
+    if (library) projects.useLibrary(library);
     this.queue = new ProjectWakeQueue(
       projects,
       this,
@@ -716,7 +717,12 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!grant) return;
     return this.projects
       .consumeCommandGrant(worker.projectId, worker.worker.id, grant)
-      .then((spent) => spent && this.currentAssignment(appSessionId, grant.assignmentId));
+      .then(
+        (spent) =>
+          spent &&
+          !this.evaluateWorkerApprovalRestriction(worker, approval).blocked &&
+          this.currentAssignment(appSessionId, grant.assignmentId),
+      );
   };
 
   private readonly projectGate = {
@@ -928,14 +934,22 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const base = classifyApproval(approval, this.gateContext(worker));
     if (base !== 'none') return base;
     const restriction = this.evaluateWorkerApprovalRestriction(worker, approval);
-    return restriction.blocked ? restriction.gate : 'none';
+    return restriction.blocked ? restriction.gate : (restriction.hold ?? 'none');
+  }
+
+  private heldGateKind(projectId: string): GateKind {
+    const kinds = new Set(this.projects.activeRestrictions(projectId).map((rule) => rule.kind));
+    if (kinds.has('no-delete')) return 'delete';
+    if (kinds.has('no-publish')) return 'deploy';
+    if (kinds.has('no-merge')) return 'merge-to-main';
+    return 'send-outside';
   }
 
   private evaluateWorkerApprovalRestriction(
     worker: FoundWorker,
     approval: ProviderApprovalRequest,
   ):
-    | { blocked: false }
+    | { blocked: false; hold?: { kind: GateKind; detail: string } }
     | {
         blocked: true;
         gate: { kind: GateKind; detail: string };
@@ -950,6 +964,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
     const cats = approvalRestrictionCategories(approval, this.gateContext(worker));
     const action = actionKindFromCategories(cats);
+    const unverified = cats.unverified === true;
     const evaluation = this.projects.evaluateAction(worker.projectId, {
       kind: action,
       taskId: worker.taskId,
@@ -961,7 +976,18 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       touchesMerge: cats.touchesMerge,
       touchesPublish: cats.touchesPublish,
     });
-    if (evaluation.allowed) return { blocked: false };
+    if (evaluation.allowed) {
+      return unverified
+        ? {
+            blocked: false,
+            // The user decides: the command may reach past what was forbidden.
+            hold: {
+              kind: this.heldGateKind(worker.projectId),
+              detail: cats.detail ?? (approval.request.detail || approval.request.title),
+            },
+          }
+        : { blocked: false };
+    }
     const gateKind: GateKind = cats.touchesPublish
       ? 'deploy'
       : cats.touchesMerge
@@ -1075,30 +1101,43 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const pending = () =>
       this.currentAssignment(appSessionId, assignmentId, true) &&
       interactions.pendingApprovals(appSessionId).includes(approval);
-    const foundWorker = this.findWorker(appSessionId);
-    if (foundWorker) {
-      const restriction = this.evaluateWorkerApprovalRestriction(foundWorker, approval);
-      if (restriction.blocked) {
-        await this.projects.recordActionOutcome(projectId, {
-          action: restriction.action,
-          taskId,
-          workerId: task.id,
-          outcome: 'blocked',
-          reason: restriction.reason,
-        });
-        if (pending()) await interactions.respondToApproval(appSessionId, requestId, 'refuse');
-        return;
-      }
-    }
+    // Synchronous when nothing forbids the step, so a gate still opens at once.
+    const forbidden = () => {
+      const worker = this.findWorker(appSessionId);
+      const restriction = worker && this.evaluateWorkerApprovalRestriction(worker, approval);
+      return restriction?.blocked ? restriction : undefined;
+    };
+    const refuse = async (restriction: NonNullable<ReturnType<typeof forbidden>>) => {
+      await this.projects.recordActionOutcome(projectId, {
+        action: restriction.action,
+        taskId,
+        workerId: task.id,
+        outcome: 'blocked',
+        reason: restriction.reason,
+      });
+      if (pending()) await interactions.respondToApproval(appSessionId, requestId, 'refuse');
+    };
+    const early = forbidden();
+    if (early) return refuse(early);
     const merge = gate !== 'unreadable' && gate.kind === 'merge-to-main';
     // A review that escalated to the user stays there even if the lead changes mode.
     const otherBranch =
       merge && !interactions.wasReviewed(appSessionId, requestId)
         ? this.mergesIntoOtherBranch(approval)
         : undefined;
-    if (otherBranch && (await otherBranch)) {
-      if (pending()) await interactions.respondToApproval(appSessionId, requestId, 'proceed_once');
-      return;
+    if (otherBranch) {
+      const elsewhere = await otherBranch;
+      // The user may have forbidden this while the pull request was being looked up.
+      const late = forbidden();
+      if (late) return refuse(late);
+      if (elsewhere) {
+        const worker = this.findWorker(appSessionId);
+        const held = worker && this.evaluateWorkerApprovalRestriction(worker, approval);
+        if (held && !held.blocked && !held.hold && pending()) {
+          await interactions.respondToApproval(appSessionId, requestId, 'proceed_once');
+          return;
+        }
+      }
     }
     for (let attempt = 0; pending(); attempt++) {
       try {
@@ -1304,6 +1343,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         if (!plan || !parsedPlan?.ok || !spec || !brief || !parsedBrief?.ok)
           throw new Error(`${id}'s queued brief or plan is missing or invalid.`);
 
+        await this.projects.refreshAcceptance(projectId);
+        if (!isCurrent()) return;
         const latestRecord = this.projects.leadRecord(projectId);
         const tasks = latestRecord.tasks;
         if (isBlocked(tasks, spec, latestRecord.conditions)) return;
@@ -2842,6 +2883,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     checkCurrent();
     const parsed = brief && parseBrief(brief.content, taskId);
     if (!plan || !brief || !parsed?.ok) throw new Error(`${taskId}'s brief is missing or invalid.`);
+    await this.projects.refreshAcceptance(projectId);
+    checkCurrent();
     const worker = this.stoppedRun(projectId, taskId, run);
     if (!worker) throw new Error(`${taskId} is no longer paused.`);
     const latestRecord = this.projects.leadRecord(projectId);

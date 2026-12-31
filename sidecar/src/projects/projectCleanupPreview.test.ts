@@ -308,10 +308,6 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
   await gitCmd(wt, ['add', 'feature.ts']);
   await gitCmd(wt, ['commit', '-m', 'worker commit']);
   const sourceHead = await gitCmd(wt, ['rev-parse', 'HEAD']);
-  const targetParent = await gitCmd(repo, ['rev-parse', 'main']);
-  await gitCmd(repo, ['merge', '--no-ff', 'worker/t1', '-m', 'Merge worker/t1']);
-  const mergeCommit = await gitCmd(repo, ['rev-parse', 'HEAD']);
-  const resultTree = await gitCmd(repo, ['rev-parse', 'HEAD^{tree}']);
 
   const projectsRoot = join(root, 'projects');
   const service = await ProjectService.open(projectsRoot, () => undefined);
@@ -321,6 +317,15 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
     cwd: repo,
     lead: { provider: 'claude' },
   });
+  // A merge counts only on the Project's own integration branch.
+  const record = service.find(created.id);
+  assert.ok(record?.integrationBranch);
+  const targetRef = `refs/heads/${record.integrationBranch}`;
+  const targetParent = await gitCmd(record.cwd, ['rev-parse', 'HEAD']);
+  await gitCmd(record.cwd, ['merge', '--no-ff', 'worker/t1', '-m', 'Merge worker/t1']);
+  const mergeCommit = await gitCmd(record.cwd, ['rev-parse', 'HEAD']);
+  const resultTree = await gitCmd(record.cwd, ['rev-parse', 'HEAD^{tree}']);
+
   await service.updateConditionsWithRevision(created.id, 0, [
     { id: 'c-merge', title: 'Real merge proof', kind: 'merge-proof' },
   ]);
@@ -353,8 +358,8 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
     {
       expectedRepo: 'local/repo',
       actualRepo: 'local/repo',
-      expectedTargetRef: 'refs/heads/main',
-      actualTargetRef: 'refs/heads/main',
+      expectedTargetRef: targetRef,
+      actualTargetRef: targetRef,
       expectedSourceCommit: sourceHead,
       expectedTargetParent: targetParent,
       mergeMethod: 'merge-commit',

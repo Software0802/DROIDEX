@@ -398,6 +398,7 @@ async function runCommand(
           project: projects.read(command.projectId),
         };
       case 'project.detail.read': {
+        await projects.refreshAcceptance(command.projectId);
         const detail = await projects.readDetail(command.projectId);
         return { type: 'project.detail.result', requestId, ok: true, detail };
       }

@@ -259,6 +259,7 @@ export function workerTools(
           });
           const update = { ...context, previous, content, status: input.status };
           const result = await projects.report(projectId, update, message);
+          await projects.refreshAcceptance(projectId);
           sent = result.sent;
           const { appSessionId, assignmentId } = worker;
           if (result.terminal && appSessionId && assignmentId)

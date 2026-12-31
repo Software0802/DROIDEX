@@ -1184,6 +1184,8 @@ export interface RestrictionCommandCategories {
   touchesDelete: boolean;
   touchesMerge: boolean;
   touchesPublish: boolean;
+  /** Something runs whose effects cannot be read from the command line. */
+  unverified?: boolean;
   detail?: string;
 }
 
@@ -1212,7 +1214,23 @@ const CLOUD_TOOLS = new Set([
 
 const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'xh']);
 const REMOTE_TRANSFER_TOOLS = new Set(['scp', 'rsync', 'sftp', 'ftp', 'ssh', 'mail', 'sendmail']);
-const DELETE_TOOLS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'trash']);
+const DELETE_TOOLS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'trash', 'truncate']);
+const NETWORK_TOOLS = new Set(['ping', 'nc', 'ncat', 'telnet', 'dig', 'nslookup', 'host']);
+
+// Commands whose reach is the local checkout. Anything else waits for the user
+// while a restriction is in force: a new tool is unknown, not harmless.
+const LOCAL_TOOLS = new Set(
+  `[ awk basename cat cd cmp cp cut date diff dirname du df echo egrep eslint false fgrep
+   file find grep head jq ls mkdir mv nl prettier printf pwd readlink realpath rg sed sleep
+   sort stat tail tee test touch tr tree true tsc type uniq wc which xargs yq export set
+   unset local read return exit`.split(/\s+/),
+);
+const LOCAL_GIT = new Set(
+  `add apply blame branch checkout cherry cherry-pick commit config describe diff diff-tree
+   for-each-ref grep init log ls-files ls-tree merge merge-base mv notes rebase reflog remote
+   reset restore rev-list rev-parse rm show show-ref stash status switch symbolic-ref tag
+   update-ref worktree clean name-rev shortlog count-objects cat-file merge-tree`.split(/\s+/),
+);
 
 function isNonLocalHttpTarget(tool: string, args: string[]): boolean {
   const httpie = tool === 'http' || tool === 'xh';
@@ -1263,6 +1281,18 @@ function accumulateCommandRestrictions(
       if (flags.some((f) => f === '--delete' || f === '-d' || /^\+?:\S/.test(f))) {
         out.touchesDelete = true;
       }
+      // A tag push releases a version; pushing to another branch lands work on it.
+      if (flags.some((f) => /^(?:--tags|--follow-tags)$|refs\/tags\/|^v\d+(?:\.\d+)+/.test(f))) {
+        out.touchesPublish = true;
+      }
+      if (
+        flags.some((f) => {
+          const target = /^\+?[^:]+:(?:refs\/heads\/)?(.+)$/.exec(f)?.[1];
+          return target !== undefined && target !== context.currentBranch;
+        })
+      ) {
+        out.touchesMerge = true;
+      }
     } else if (
       action === 'fetch' ||
       action === 'pull' ||
@@ -1271,7 +1301,10 @@ function accumulateCommandRestrictions(
       (action === 'remote' && flags[0] === 'update')
     ) {
       out.touchesNetwork = true;
-    } else if ((action === 'merge' || action === 'cherry-pick') && !flags.includes('--abort')) {
+    } else if (
+      (action === 'merge' || action === 'cherry-pick' || action === 'rebase') &&
+      !flags.includes('--abort')
+    ) {
       out.touchesMerge = true;
     } else if (
       (action === 'branch' &&
@@ -1284,6 +1317,8 @@ function accumulateCommandRestrictions(
       (action === 'update-ref' && flags.includes('-d'))
     ) {
       out.touchesDelete = true;
+    } else if (!LOCAL_GIT.has(action)) {
+      out.unverified = true;
     }
     return;
   }
@@ -1429,18 +1464,31 @@ function accumulateCommandRestrictions(
     return;
   }
 
+  if (NETWORK_TOOLS.has(tool)) {
+    out.touchesNetwork = true;
+    out.touchesOutbound = true;
+    return;
+  }
+
   if (DELETE_TOOLS.has(tool) || (tool === 'find' && args.includes('-delete'))) {
     out.touchesDelete = true;
     return;
   }
 
   if (['npm', 'pnpm', 'yarn', 'cargo', 'twine', 'docker', 'podman'].includes(tool)) {
-    if (['publish', 'push', 'upload'].includes(action) || sub === 'publish') {
+    const script = action === 'run' || action === 'run-script' ? sub : action;
+    if (
+      ['publish', 'push', 'upload'].includes(action) ||
+      sub === 'publish' ||
+      /^(?:deploy|publish|release)(?::|$)/.test(script)
+    ) {
       out.touchesPublish = true;
       out.touchesOutbound = true;
       out.touchesNetwork = true;
+      return;
     }
   }
+  if (!LOCAL_TOOLS.has(tool)) out.unverified = true;
 }
 
 function walkShellRestrictions(

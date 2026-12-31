@@ -365,6 +365,7 @@ export function approvalRestrictionCategories(
     merged.touchesDelete ||= cats.touchesDelete;
     merged.touchesMerge ||= cats.touchesMerge;
     merged.touchesPublish ||= cats.touchesPublish;
+    if (cats.unverified) merged.unverified = true;
     if (!merged.detail && cats.detail) merged.detail = cats.detail;
   }
   return merged;

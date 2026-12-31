@@ -350,6 +350,18 @@ const conditionEvidenceSchema = z
     contentSha256: text.optional(),
     readPermissionRevoked: z.boolean().optional(),
     isSyntheticSimulation: z.boolean().optional(),
+    heads: z.array(text).optional(),
+    reviewer: z
+      .object({
+        workerId: text,
+        actorId: text,
+        tool: text,
+        model: text.optional(),
+        modelFamily: text,
+      })
+      .strict()
+      .optional(),
+    merge: z.object({ commit: text, parent: text, targetRef: text }).strict().optional(),
     verified: z.boolean(),
     note: text.optional(),
     recordedAt: time,
@@ -963,6 +975,50 @@ export function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Recor
   };
 }
 
+const RECORD_FIELDS_LEGACY_DROPS = [
+  'conditionRevision',
+  'conditions',
+  'deliveryStages',
+  'ruleRevision',
+  'userDecisions',
+  'actionOutcomes',
+  'leadDelivery',
+  'copiedProvenance',
+  'worktreeRegistrations',
+] as const;
+
+const TASK_FIELDS_LEGACY_DROPS = [
+  'taskRevision',
+  'doneWhenSnapshot',
+  'assumptionsSnapshot',
+  'currentSourceCommit',
+  'verifiedAtTaskRevision',
+  'verifiedAtSourceCommit',
+  'newCommitsAfterVerification',
+  'verificationStatus',
+  'authorChain',
+] as const;
+
+function copyMissing<T, K extends keyof T>(to: T, from: T, key: K) {
+  if (to[key] === undefined && from[key] !== undefined) to[key] = from[key];
+}
+
+/** An older writer's mirror has no room for these, so their absence there is not a deletion. */
+function keepWhatLegacyCannotHold(legacy: ProjectRecord, saved: ProjectRecord): ProjectRecord {
+  const record: ProjectRecord = {
+    ...legacy,
+    tasks: legacy.tasks.map((task) => {
+      const before = saved.tasks.find((known) => known.id === task.id);
+      const next = { ...task };
+      if (before) for (const key of TASK_FIELDS_LEGACY_DROPS) copyMissing(next, before, key);
+      return next;
+    }),
+  };
+  for (const key of RECORD_FIELDS_LEGACY_DROPS) copyMissing(record, saved, key);
+  if (legacy.cwd === saved.cwd) copyMissing(record, saved, 'hasGit');
+  return record;
+}
+
 function envelopeWriteSignature(
   recordHash: string,
   guard: ProjectDowngradeProtection | undefined,
@@ -1374,19 +1430,7 @@ export class ProjectStore {
                   existing.preservedUnknownFields,
                   parsed.preservedUnknownFields,
                 );
-                // Preserve non-semantic v2 metadata stripped for legacy mirror when cwd matches.
-                const reconciledRecord: ProjectRecord = {
-                  ...record,
-                  ...(record.hasGit === undefined &&
-                  existing.record.hasGit !== undefined &&
-                  existing.record.cwd === record.cwd
-                    ? { hasGit: existing.record.hasGit }
-                    : {}),
-                  ...(record.worktreeRegistrations === undefined &&
-                  existing.record.worktreeRegistrations?.length
-                    ? { worktreeRegistrations: existing.record.worktreeRegistrations }
-                    : {}),
-                };
+                const reconciledRecord = keepWhatLegacyCannotHold(record, existing.record);
                 merged.set(record.id, {
                   source: 'legacy',
                   envelope: {

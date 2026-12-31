@@ -22,15 +22,22 @@ async function runGit(cwd: string, args: string[]): Promise<string> {
   return stdout.trim();
 }
 
-const SHA_BASE = '1111111111111111111111111111111111111111';
-const SHA_A = 'aaaa00000000000000000000000000000000000a';
-const SHA_F = 'ffff00000000000000000000000000000000000f';
+async function commitFile(cwd: string, name: string) {
+  await writeFile(join(cwd, name), `${name}\n`);
+  await runGit(cwd, ['add', '.']);
+  await runGit(cwd, ['commit', '-m', name]);
+  return runGit(cwd, ['rev-parse', 'HEAD']);
+}
 
-test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, post-verification commit marks stale while preserving history, cross-tool family blocked, no-Git lead deliverable works', async (t) => {
+test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, post-verification commit marks stale while preserving history, cross-tool family blocked, lead deliverable works', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'droidex-project-proofs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const workdir = join(dir, 'nogit-research');
+  const workdir = join(dir, 'research');
   await mkdir(workdir, { recursive: true });
+  await runGit(workdir, ['init', '-b', 'main']);
+  await runGit(workdir, ['config', 'user.email', 'test@synthetic.local']);
+  await runGit(workdir, ['config', 'user.name', 'Synthetic Tester']);
+  await commitFile(workdir, 'base.txt');
   const service = await ProjectService.open(join(dir, 'projects'), () => undefined);
   const created = await service.create({
     name: 'Offline Export Verification',
@@ -40,7 +47,9 @@ test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, 
   });
   const initialRecord = service.find(created.id);
   assert.ok(initialRecord);
-  assert.equal(initialRecord.hasGit, false);
+  const checkout = initialRecord.cwd;
+  const SHA_BASE = await runGit(checkout, ['rev-parse', 'HEAD']);
+  const SHA_A = await commitFile(checkout, 'fix.txt');
 
   const plan = await service.updatePlan(created.id, undefined, () => undefined, [
     {
@@ -105,6 +114,49 @@ test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, 
   ];
   await service.setConditions(created.id, initialConditions);
 
+  // Two finished reviewers of this Project, one in the author's model family.
+  const seeded = service.find(created.id)!;
+  const reviewerWorker = (id: string, harness: 'claude' | 'codex', modelId: string) => ({
+    id,
+    label: 'reviewer',
+    harness,
+    modelId,
+    state: 'done' as const,
+    started: true,
+  });
+  await (service as unknown as { replace(record: unknown): Promise<unknown> }).replace({
+    ...seeded,
+    tasks: [
+      ...seeded.tasks,
+      {
+        id: 'T3',
+        title: 'Review the fix',
+        state: 'done',
+        workers: [
+          reviewerWorker('W8', 'claude', 'claude-sonnet-4-6'),
+          reviewerWorker('W9', 'codex', 'gpt-5.3-codex'),
+        ],
+      },
+    ],
+  });
+  const { folder } = service as unknown as {
+    folder: { write(id: string, path: string, content: string, version: string): Promise<unknown> };
+  };
+  await folder.write(
+    created.id,
+    'PLAN.md',
+    `${(await service.readPlan(created.id))!.content}
+## T3: Review the fix
+owner: reviewer
+harness: claude
+order: 3
+reviews: T1
+done when: Reviewed
+assumptions: none
+`,
+    (await service.readPlan(created.id))!.version,
+  );
+
   await service.recordTaskCommit(created.id, 'T1', SHA_A, {
     actorId: 'worker-droid-1',
     role: 'author',
@@ -124,7 +176,7 @@ test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, 
         sourceCommit: SHA_A,
         verified: true,
         reviewerCandidate: {
-          actorId: 'reviewer-claude-1',
+          actorId: 'W8',
           tool: 'claude-code',
           vendor: 'anthropic',
           model: 'claude-sonnet-4-6',
@@ -204,7 +256,7 @@ test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, 
     sourceCommit: SHA_A,
     verified: true,
     reviewerCandidate: {
-      actorId: 'reviewer-codex-1',
+      actorId: 'W9',
       tool: 'codex',
       vendor: 'openai',
       model: 'gpt-5.3-codex',
@@ -213,13 +265,14 @@ test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, 
     },
   });
 
+  const planVersion = (await service.readPlan(created.id))!.version;
   await assert.rejects(
     () =>
       service.resolveTask(
         created.id,
         'T1',
         'Just self-reported summary',
-        plan.version,
+        planVersion,
         () => undefined,
       ),
     /Delegate it with start_agent first/,
@@ -228,7 +281,7 @@ test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, 
     created.id,
     'T1',
     'Verified self-contained deliverable',
-    plan.version,
+    (await service.readPlan(created.id))!.version,
     () => undefined,
     { leadSelfDeliverable: true },
   );
@@ -253,6 +306,7 @@ test('ProjectService 5.6 integration: doneWhen revision bump blocks downstream, 
   assert.equal(latest.conditions?.find((c) => c.id === 'C2')?.status, 'stale');
   assert.equal(latest.conditions?.find((c) => c.id === 'C2')?.staleHistory?.[0]?.taskRevision, 1);
 
+  const SHA_F = await commitFile(checkout, 'later.txt');
   const afterCommit = await service.recordTaskCommit(created.id, 'T1', SHA_F, {
     actorId: 'integrator-c',
     role: 'integrator-edit',
@@ -285,9 +339,6 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
   await runGit(repo, ['commit', '-m', 'fix']);
   const sourceCommit = await runGit(repo, ['rev-parse', 'HEAD']);
   await runGit(repo, ['checkout', 'main']);
-  await runGit(repo, ['merge', '--no-ff', 'feat/fix', '-m', 'merge feat/fix']);
-  const realMergeCommit = await runGit(repo, ['rev-parse', 'HEAD']);
-  const realResultTree = await runGit(repo, ['rev-parse', 'HEAD^{tree}']);
 
   const service = await ProjectService.open(join(dir, 'projects'), () => undefined);
   const events: ServerEvent[] = [];
@@ -312,6 +363,13 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
     cwd: repo,
     lead: { provider: 'claude', modelId: 'claude-sonnet-4-6' },
   });
+
+  const integration = service.find(created.id);
+  assert.ok(integration?.integrationBranch);
+  const targetRef = `refs/heads/${integration.integrationBranch}`;
+  await runGit(integration.cwd, ['merge', '--no-ff', 'feat/fix', '-m', 'merge feat/fix']);
+  const realMergeCommit = await runGit(integration.cwd, ['rev-parse', 'HEAD']);
+  const realResultTree = await runGit(integration.cwd, ['rev-parse', 'HEAD^{tree}']);
 
   // Plan with T3 (D0 control: no bound conditions), T1 (bound conditions), T2 (depends on T1)
   const plan1 = await service.updatePlan(created.id, undefined, () => undefined, [
@@ -390,8 +448,8 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
     {
       expectedRepo: repo,
       actualRepo: repo,
-      expectedTargetRef: 'refs/heads/main',
-      actualTargetRef: 'refs/heads/main',
+      expectedTargetRef: targetRef,
+      actualTargetRef: targetRef,
       expectedSourceCommit: '1111111111111111111111111111111111111111',
       expectedTargetParent: '2222222222222222222222222222222222222222',
       mergeMethod: 'merge-commit',
@@ -436,8 +494,8 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
     {
       expectedRepo: repo,
       actualRepo: repo,
-      expectedTargetRef: 'refs/heads/main',
-      actualTargetRef: 'refs/heads/main',
+      expectedTargetRef: targetRef,
+      actualTargetRef: targetRef,
       expectedSourceCommit: sourceCommit,
       expectedTargetParent: targetParent,
       mergeMethod: 'merge-commit',

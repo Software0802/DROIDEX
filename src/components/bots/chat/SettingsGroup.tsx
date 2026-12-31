@@ -3,10 +3,27 @@ import { Collapse, FoldChevron } from '../../ui/Collapse';
 import { Row } from '../../ui/Row';
 
 /** Rows that belong together in the bot's Customize tab. */
-export function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
+export function SettingsGroup({
+  title,
+  action,
+  children,
+}: {
+  title?: string;
+  /** Beside the title. */
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const heading = title && <h3 className="px-3 pb-1 text-label text-muted">{title}</h3>;
   return (
     <section aria-label={title} className="flex flex-col empty:hidden">
-      {title && <h3 className="px-3 pb-1 text-label text-muted">{title}</h3>}
+      {action ? (
+        <div className="flex items-center justify-between">
+          {heading}
+          <span className="flex">{action}</span>
+        </div>
+      ) : (
+        heading
+      )}
       {children}
     </section>
   );

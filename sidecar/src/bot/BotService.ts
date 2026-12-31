@@ -14,6 +14,7 @@ import {
   type UsageLimit,
 } from '@droidex/protocol';
 import { botServerEventTable } from '@droidex/protocol/wire';
+import { errMsg } from '../errors.js';
 import { movedPath, pathWithin } from '../filesystemPaths.js';
 import { STANDARD_POOL } from '../providers/droid/factoryUsage.js';
 import type { HarnessLimitRow, HarnessLimits } from '../providers/harnessLimits.js';
@@ -75,6 +76,10 @@ import {
   reminderKey,
   reminderRows,
   removeReminders,
+  saveUserReminder,
+  switchReminder,
+  timeWatch,
+  type ReminderSchedule,
   rhythmNote,
 } from './reminders.js';
 import {
@@ -760,6 +765,7 @@ function requestKey(
     | ['send', string]
     | ['steer', string, string]
     | ['settings', BotHomeSettingsCommand['changes']]
+    | ['reminder', ...unknown[]]
     | ['stop' | 'pause' | 'resume' | 'restart']
 ): EffectKey {
   return {
@@ -892,6 +898,14 @@ export interface ChatHandover {
 }
 
 /** Owns the committed record. Mutation callbacks run synchronously on an isolated draft. */
+function requireReminder(draft: BotRecord, watchId: string) {
+  try {
+    return timeWatch(draft, watchId);
+  } catch (error) {
+    throw new BotMutationError('not-found', errMsg(error));
+  }
+}
+
 /** What the Bots of one DROIDEX share: one write at a time, and each other's writers and turns. */
 export interface BotPeers {
   queue: { tail: Promise<void> };
@@ -2397,8 +2411,12 @@ export class BotService {
     await this.mutate((draft) => {
       requireCurrent?.();
       requireOpen(draft, watch.commitmentId);
+      // Only the user turns back on what they switched off.
+      const isOff = draft.watches.some(
+        (item) => item.watchId === watch.watchId && item.state === 'off',
+      );
       removeReminders(draft, ({ watchId }) => watchId === watch.watchId);
-      draft.watches.push(structuredClone(watch));
+      draft.watches.push({ ...structuredClone(watch), ...(isOff && { state: 'off' as const }) });
     });
   }
 
@@ -2541,13 +2559,59 @@ export class BotService {
   /** The user takes a reminder away. */
   async cancelReminder(watchId: string): Promise<number> {
     const { seq } = await this.mutate((draft) => {
-      const watch = draft.watches.find((item) => item.watchId === watchId);
-      if (watch?.kind !== 'time')
-        throw new BotMutationError('not-found', 'That reminder is no longer set.');
+      const watch = requireReminder(draft, watchId);
       removeReminders(draft, (item) => item === watch);
       const { commitmentId, reason } = watch;
       const text = `The user removed your reminder "${reason}". Set it again only if they ask.`;
       tellHome(draft, watchId, text, Date.now(), commitmentId);
+    });
+    return seq;
+  }
+
+  /** The user writes a reminder of their own, or changes one. */
+  async saveReminder(
+    reminderId: string | undefined,
+    text: string,
+    schedule?: ReminderSchedule,
+    requestId: string = randomUUID(),
+  ): Promise<number> {
+    const key = requestKey(requestId, 'reminder', reminderId, text, schedule);
+    const id = reminderId ?? `w_${randomUUID().slice(0, 12)}`;
+    const { seq } = await this.mutate((draft) => {
+      if (findIntent(draft, key)) return;
+      draft.intents.push({ ...key, state: 'delivered' });
+      const now = Date.now();
+      if (reminderId) requireReminder(draft, reminderId);
+      const watch = saveUserReminder(draft, { id, text, schedule }, now);
+      const did = reminderId ? 'changed your reminder' : 'set you a reminder';
+      const off = watch.state === 'off' ? ' It is switched off.' : '';
+      const news = `The user ${did} ${id}, next due ${localTime(watch.at)}${rhythmNote(watch)}: ${text}${off}`;
+      tellHome(draft, id, news, now, watch.commitmentId);
+    });
+    return seq;
+  }
+
+  /** The user's switch on a reminder. */
+  async switchReminder(
+    reminderId: string,
+    on: boolean,
+    requestId: string = randomUUID(),
+  ): Promise<number> {
+    const key = requestKey(requestId, 'reminder', reminderId, on);
+    const { seq } = await this.mutate((draft) => {
+      if (findIntent(draft, key)) return;
+      draft.intents.push({ ...key, state: 'delivered' });
+      const now = Date.now();
+      const { commitmentId, reason } = requireReminder(draft, reminderId);
+      try {
+        switchReminder(draft, reminderId, on, now);
+      } catch (error) {
+        throw new BotMutationError('refused', errMsg(error));
+      }
+      const news = on
+        ? `The user switched your reminder "${reason}" back on.`
+        : `The user switched your reminder "${reason}" off. It does not come until they turn it on.`;
+      tellHome(draft, reminderId, news, now, commitmentId);
     });
     return seq;
   }
@@ -2596,7 +2660,8 @@ export class BotService {
           });
           continue;
         }
-        if (watch.at > now) continue;
+        // A paused Bot's reminders wait, and come once when the user resumes it.
+        if (draft.paused || watch.at > now) continue;
         const { watchId, commitmentId, reason, at, repeat } = watch;
         const next = nextTime(watch, now);
         if (next === undefined) watch.state = 'due';

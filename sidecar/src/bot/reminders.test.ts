@@ -43,3 +43,22 @@ test('a reminder that came due stays listed until Home has it', async (t) => {
   await h.waitFor(() => h.service.snapshot().reminders.length === 0);
   assert.ok(h.host.delivered.some(({ prompt }) => /Stand up/.test(prompt)));
 });
+
+test('a reminder the user switched off does not come, and makes up for nothing later', async (t) => {
+  const h = await setupWatchHarness(t);
+  await h.runtime.setPaused(true, 'pause');
+  const at = Date.now() - 1;
+  const repeat = { everyMinutes: 60 };
+  await h.service.setTimeWatch({ ...reminder, watchId: 'w_hourly', at, repeat });
+  await h.service.switchReminder('w_hourly', false);
+  // Bot setting it again does not turn it back on.
+  await h.service.setTimeWatch({ ...reminder, watchId: 'w_hourly', at, repeat });
+  await h.runtime.setPaused(false, 'resume');
+  await h.service.fireDue(Date.now(), () => true);
+  const due = () => h.service.peek((bot) => bot.inbox.filter((item) => item.source === 'timer'));
+  assert.deepEqual(due(), []);
+  await h.service.switchReminder('w_hourly', true);
+  await h.service.fireDue(Date.now(), () => true);
+  assert.deepEqual(due(), []);
+  assert.ok(h.service.snapshot().reminders[0].at > Date.now());
+});

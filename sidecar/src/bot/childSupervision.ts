@@ -328,7 +328,7 @@ function waitsOn(
   const decisions = userAsks(bot, commitmentId);
   if (decisions.length > 0) return { decisions: decisions.map(({ id }) => id).join() };
   // Home set the time to come back to it itself. That may be far off, so what stands still above does not wait for it.
-  if (watches.some(({ kind }) => kind === 'time')) return undefined;
+  if (watches.some((watch) => watch.kind === 'time' && watch.state !== 'off')) return undefined;
   const quiet = watches.flatMap((watch) =>
     // Home has the word on one it was told of, and one with no checks has no word to come.
     watch.kind === 'pr' && watch.told.length === 0 && watch.lastCheckStatus !== 'empty'

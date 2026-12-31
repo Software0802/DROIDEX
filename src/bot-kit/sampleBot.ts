@@ -468,6 +468,29 @@ const sample: Partial<BotClient> = {
   updateDelegation: ({ delegation }) => change({ delegation: { ...delegation, revision: 0 } }),
   cancelReminder: (id) =>
     change({ reminders: snapshotNow().reminders.filter((reminder) => reminder.id !== id) }),
+  saveReminder: ({ reminderId, text, schedule }) => {
+    const { reminders } = snapshotNow();
+    const known = reminders.find(({ id }) => id === reminderId);
+    const at = new Date(known?.at ?? NOW);
+    if (schedule) at.setHours(0, schedule.minute, 0, 0);
+    const saved = {
+      id: reminderId ?? `r${String(reminders.length + 1)}`,
+      text,
+      at: at.getTime(),
+      repeat: schedule?.repeat ?? known?.repeat,
+    };
+    return change({
+      reminders: known
+        ? reminders.map((reminder) => (reminder === known ? saved : reminder))
+        : [...reminders, saved],
+    });
+  },
+  switchReminder: (id, on) =>
+    change({
+      reminders: snapshotNow().reminders.map((reminder) =>
+        reminder.id === id ? { ...reminder, off: on ? undefined : true } : reminder,
+      ),
+    }),
   pause: () => change({ paused: true }),
   resume: () => change({ paused: false }),
   readActivity: (id) => Promise.resolve({ ok: true, seq: 0, detail: state.activityDetails[id] }),

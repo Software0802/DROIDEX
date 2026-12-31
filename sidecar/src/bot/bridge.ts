@@ -138,6 +138,12 @@ async function run(
       return committed(service.updateMemory(command.expectedRevision, command.items));
     case 'bot.reminder.cancel':
       return committed(service.cancelReminder(command.reminderId));
+    case 'bot.reminder.save':
+      return committed(
+        service.saveReminder(command.reminderId, command.text, command.schedule, requestId),
+      );
+    case 'bot.reminder.switch':
+      return committed(service.switchReminder(command.reminderId, command.on, requestId));
     case 'bot.delegation.update':
       return committed(runtime.updateDelegation(command.expectedRevision, command.delegation));
     case 'bot.rules.update':

@@ -48,6 +48,8 @@ export interface WorktreeCleanupProbeInput {
   hasActiveMountPoint: boolean;
   hasSymlinkHazard: boolean;
   hasLockOrOpenFiles: boolean;
+  /** False when external package inbound links were NOT scanned; forces unverifiable-retain. */
+  externalBorrowingScanned?: boolean;
   externalPackageInboundLinks: readonly WorktreeBorrowingRelation[];
   runningProcesses: readonly WorktreeRunningProcess[];
   unreadableDirectories: readonly string[];
@@ -170,10 +172,16 @@ export function evaluateWorktreeCleanupPreview(
   }
 
   // 5. External package-level inbound links (must ALWAYS retain even when clean & merged).
+  //    If external borrowing was never scanned, never assume zero links -> unverifiable-retain (C4).
   if (probe.externalPackageInboundLinks.length > 0) {
     retainReasons.push('external-package-inbound-link');
     evidenceLocations.push(...probe.externalPackageInboundLinks.map((link) => link.borrowerPath));
     setError('WORKTREE_RETAINED_EXTERNAL_PACKAGE_LINK');
+  }
+  if (probe.externalBorrowingScanned === false) {
+    unverifiable = true;
+    retainReasons.push('external-borrowing-unverified');
+    setError('WORKTREE_UNVERIFIABLE_NON_ORIGIN_OR_INCOMPLETE_PROBE');
   }
 
   // 6. Active running processes (test runner, preview server, autofix, active session).
@@ -303,8 +311,18 @@ export function evaluateWorktreeCleanupPreview(
 // Read-only filesystem & Git probes (STRICTLY ZERO MUTATION / ZERO PRUNE)
 // ---------------------------------------------------------------------------
 
+const SAFE_GIT_FLAGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.untrackedCache=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '--no-optional-locks',
+] as const;
+
 async function gitReadOnly(cwd: string, args: readonly string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['--no-optional-locks', ...args], {
+  const { stdout } = await execFileAsync('git', [...SAFE_GIT_FLAGS, ...args], {
     cwd,
     maxBuffer: 4 * 1024 * 1024,
   });
@@ -475,39 +493,56 @@ async function scanWorktreeReadOnly(rootPath: string): Promise<TreeScanSummary> 
   };
 }
 
+export function interpretLsofProbeResult(result: {
+  exitCode: number | string | null | undefined;
+  stdout?: string;
+  stderr?: string;
+}): {
+  complete: boolean;
+  runningProcesses: WorktreeRunningProcess[];
+  openFileHandlesDetected: boolean;
+} {
+  const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+  const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+  const hasStderr = stderr.trim().length > 0;
+  const procs = parseLsofProcesses(stdout);
+  if (result.exitCode === 0) {
+    return {
+      complete: !hasStderr,
+      runningProcesses: procs,
+      openFileHandlesDetected: procs.length > 0,
+    };
+  }
+  // lsof exits with code 1, empty stdout, and empty stderr ONLY when no process/fd uses the directory.
+  if (result.exitCode === 1 && stdout.trim() === '' && !hasStderr) {
+    return { complete: true, runningProcesses: [], openFileHandlesDetected: false };
+  }
+  return {
+    complete: false,
+    runningProcesses: procs,
+    openFileHandlesDetected: procs.length > 0,
+  };
+}
+
 async function probeOsWorktreeOccupancyReadOnly(canonicalPath: string): Promise<{
   complete: boolean;
   runningProcesses: WorktreeRunningProcess[];
   openFileHandlesDetected: boolean;
 }> {
   try {
-    const { stdout } = await execFileAsync('lsof', ['-Fpcfn', '+D', canonicalPath], {
+    const { stdout, stderr } = await execFileAsync('lsof', ['-Fpcfn', '+D', canonicalPath], {
       timeout: 2_000,
       maxBuffer: 2 * 1024 * 1024,
     });
-    const procs = parseLsofProcesses(stdout);
-    return {
-      complete: true,
-      runningProcesses: procs,
-      openFileHandlesDetected: procs.length > 0,
-    };
+    return interpretLsofProbeResult({ exitCode: 0, stdout, stderr });
   } catch (error: unknown) {
-    // lsof exits with code 1 and empty stdout when no process/fd uses the directory.
-    if (
-      error &&
-      typeof error === 'object' &&
-      'code' in error &&
-      error.code === 1 &&
-      (!('stdout' in error) || typeof error.stdout !== 'string' || error.stdout.trim() === '')
-    ) {
-      return { complete: true, runningProcesses: [], openFileHandlesDetected: false };
-    }
-    // Partial stdout with exit code 1 (e.g. permission warnings on some entries): still capture any found processes.
-    if (error && typeof error === 'object' && 'stdout' in error && typeof error.stdout === 'string') {
-      const procs = parseLsofProcesses(error.stdout);
-      if (procs.length > 0) {
-        return { complete: true, runningProcesses: procs, openFileHandlesDetected: true };
-      }
+    if (error && typeof error === 'object') {
+      const rawCode = 'code' in error ? error.code : undefined;
+      const exitCode =
+        typeof rawCode === 'number' || typeof rawCode === 'string' ? rawCode : undefined;
+      const stdout = 'stdout' in error && typeof error.stdout === 'string' ? error.stdout : '';
+      const stderr = 'stderr' in error && typeof error.stderr === 'string' ? error.stderr : '';
+      return interpretLsofProbeResult({ exitCode, stdout, stderr });
     }
     return { complete: false, runningProcesses: [], openFileHandlesDetected: false };
   }
@@ -549,6 +584,7 @@ export async function probeWorktreeCleanupReadOnly(
   options: {
     currentDeviceId?: string;
     mergeProofVerified?: boolean;
+    externalBorrowingScanned?: boolean;
     externalPackageInboundLinks?: readonly WorktreeBorrowingRelation[];
     runningProcesses?: readonly WorktreeRunningProcess[];
     occupancyProbeComplete?: boolean;
@@ -557,6 +593,8 @@ export async function probeWorktreeCleanupReadOnly(
   } = {},
 ): Promise<WorktreeCleanupPreviewResult> {
   const currentDeviceId = options.currentDeviceId ?? currentOriginDeviceId();
+  const externalBorrowingScanned =
+    options.externalBorrowingScanned ?? options.externalPackageInboundLinks !== undefined;
 
   let actualCanonical = registration.canonicalPath;
   let actualInode = 'missing';
@@ -588,6 +626,7 @@ export async function probeWorktreeCleanupReadOnly(
       hasActiveMountPoint: false,
       hasSymlinkHazard: false,
       hasLockOrOpenFiles: false,
+      externalBorrowingScanned,
       externalPackageInboundLinks: [
         ...(registration.borrowingRelations ?? []),
         ...(options.externalPackageInboundLinks ?? []),
@@ -714,11 +753,9 @@ export async function probeWorktreeCleanupReadOnly(
     ...(options.externalPackageInboundLinks ?? []),
   ];
 
-  // Merge proof applies strictly to the registered sourceHead; any newer HEAD commit invalidates it.
+  // Merge proof applies strictly to the registered sourceHead; never blindly trust an unverified mergeProofRef string.
   const effectiveMergeVerified =
-    !headDriftedFromSource &&
-    Boolean(actualHead) &&
-    (options.mergeProofVerified ?? Boolean(registration.mergeProofRef));
+    !headDriftedFromSource && Boolean(actualHead) && (options.mergeProofVerified ?? false);
 
   return evaluateWorktreeCleanupPreview({
     registeredOriginDeviceId: registration.originDeviceId,
@@ -745,6 +782,7 @@ export async function probeWorktreeCleanupReadOnly(
     hasSymlinkHazard: beforeScan.hasSymlinkHazard,
     hasLockOrOpenFiles:
       hasIndexLock || options.openFileHandlesDetected === true || osOpenHandles,
+    externalBorrowingScanned,
     externalPackageInboundLinks: inboundLinks,
     runningProcesses: [...(options.runningProcesses ?? []), ...osRunningProcesses],
     unreadableDirectories: unreadableGit
@@ -756,6 +794,35 @@ export async function probeWorktreeCleanupReadOnly(
     beforeFingerprint: beforeScan.fingerprint,
     afterFingerprint: afterScan.fingerprint,
   });
+}
+
+/**
+ * Verifies that `reg.mergeProofRef` resolves to a REAL, currently verified merge proof on `record`
+ * matching this worktree's `sourceHead` (and task when bound). Any fabricated string returns false.
+ */
+export function isWorktreeMergeProofVerifiedOnRecord(
+  record: Readonly<ProjectRecord>,
+  reg: Readonly<WorktreeRegistration>,
+): boolean {
+  const ref = reg.mergeProofRef?.trim();
+  if (!ref) return false;
+  if (record.deliveryStages?.merge?.status !== 'verified') return false;
+  const conditions = record.conditions ?? [];
+  for (const cond of conditions) {
+    if (cond.kind !== 'merge-proof' || cond.status !== 'satisfied') continue;
+    if (cond.evidence.some((ev) => ev.readPermissionRevoked === true)) continue;
+    if (reg.taskId && cond.boundTaskId && cond.boundTaskId !== reg.taskId) continue;
+    const matched = cond.evidence.some(
+      (ev) =>
+        ev.kind === 'verified-merge-proof' &&
+        ev.verified &&
+        !ev.readPermissionRevoked &&
+        ev.id === ref &&
+        ev.sourceCommit === reg.sourceHead,
+    );
+    if (matched) return true;
+  }
+  return false;
 }
 
 export async function previewProjectWorktreesReadOnly(
@@ -802,13 +869,17 @@ export async function previewProjectWorktreesReadOnly(
         }
       }
     }
+    const scannedExternalLinks = options.externalLinksByPath?.get(reg.canonicalPath);
     results.push(
       await probeWorktreeCleanupReadOnly(reg, {
         currentDeviceId: options.currentDeviceId,
-        // Strictly per-worktree merge proof: NEVER broadcast project-level merge status to sibling worktrees.
-        mergeProofVerified: Boolean(reg.mergeProofRef),
+        // C2: Verify mergeProofRef against a real verified merge-proof record matching this worktree's sourceHead.
+        mergeProofVerified: isWorktreeMergeProofVerifiedOnRecord(record, reg),
         runningProcesses: derivedProcesses,
-        externalPackageInboundLinks: options.externalLinksByPath?.get(reg.canonicalPath) ?? [],
+        // C4: Never assume zero external inbound links unless an external scan result was provided.
+        ...(scannedExternalLinks !== undefined
+          ? { externalPackageInboundLinks: scannedExternalLinks, externalBorrowingScanned: true }
+          : { externalBorrowingScanned: false }),
         occupancyProbeComplete: options.occupancyProbeComplete,
       }),
     );

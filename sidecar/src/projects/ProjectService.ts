@@ -1442,11 +1442,20 @@ export class ProjectService {
     });
   }
 
-  recordTaskCommit(projectId: string, taskId: string, commit: string, contributor?: ContributorIdentity) {
+  recordTaskCommit(
+    projectId: string,
+    taskId: string,
+    commit: string,
+    contributor?: ContributorIdentity,
+    checkCurrent?: () => void,
+  ) {
     return this.change(async () => {
+      checkCurrent?.();
       const saved = await this.replace(
         applyTaskCommitToRecord(this.leadRecord(projectId), taskId, commit, contributor, this.now()),
+        checkCurrent,
       );
+      await this.writeLead(saved);
       const updated = saved.tasks.find((t) => t.id === taskId);
       if (!updated) throw new Error(`${taskId} is not in this Project.`);
       return updated;
@@ -1491,12 +1500,15 @@ export class ProjectService {
     projectId: string,
     conditionId: string,
     evidence: Parameters<typeof applyConditionEvidenceToRecord>[2],
+    checkCurrent?: () => void,
   ) {
     return this.change(async () => {
+      checkCurrent?.();
       const record = this.leadRecord(projectId);
       const precomputedMergeVerification = evidence.mergeProofInput
         ? await verifyMergeProofInRepo(record.cwd, evidence.mergeProofInput)
         : undefined;
+      checkCurrent?.();
       const applied = applyConditionEvidenceToRecord(
         record,
         conditionId,
@@ -1506,7 +1518,7 @@ export class ProjectService {
         },
         this.now(),
       );
-      await this.writeLeadAfter(await this.replace(applied.next));
+      await this.writeLeadAfter(await this.replace(applied.next, checkCurrent));
       return {
         evidence: applied.evidence,
         mergeVerification: applied.mergeVerification,
@@ -1520,10 +1532,13 @@ export class ProjectService {
     conditionId: string,
     input: MergeProofInput,
     meta: { forTaskId?: string; forTaskRevision: number; forConditionRevision: number; note?: string },
+    checkCurrent?: () => void,
   ) {
     return this.change(async () => {
+      checkCurrent?.();
       const record = this.leadRecord(projectId);
       const precomputedVerification = await verifyMergeProofInRepo(record.cwd, input);
+      checkCurrent?.();
       const { verification, next } = applyMergeProofForConditionToRecord(
         record,
         conditionId,
@@ -1531,7 +1546,7 @@ export class ProjectService {
         { ...meta, precomputedVerification },
         this.now(),
       );
-      if (next) await this.writeLeadAfter(await this.replace(next));
+      if (next) await this.writeLeadAfter(await this.replace(next, checkCurrent));
       return verification;
     });
   }

@@ -1546,10 +1546,25 @@ export function applyTaskCommitToRecord(
       : t,
   );
 
+  const matchingTaskRegs = (record.worktreeRegistrations ?? []).filter(
+    (reg) => reg.taskId === taskId,
+  );
+  const worktreeRegistrations = record.worktreeRegistrations?.map((reg) => {
+    if (reg.taskId !== taskId) return reg;
+    const matchesWorker =
+      (contributor?.actorId !== undefined && reg.workerId === contributor.actorId) ||
+      matchingTaskRegs.length === 1;
+    if (!matchesWorker) return reg;
+    const updated = { ...reg, sourceHead: commit };
+    delete updated.mergeProofRef;
+    return updated;
+  });
+
   return {
     ...record,
     tasks,
     ...(conditions ? { conditions } : {}),
+    ...(worktreeRegistrations ? { worktreeRegistrations } : {}),
   };
 }
 
@@ -1783,12 +1798,22 @@ export function applyConditionEvidenceToRecord(
     };
   });
 
+  const worktreeRegistrations =
+    evidence.kind === 'verified-merge-proof' && evidence.sourceCommit && record.worktreeRegistrations
+      ? record.worktreeRegistrations.map((reg) => {
+          if (reg.sourceHead !== evidence.sourceCommit) return reg;
+          if (cond.boundTaskId && reg.taskId && reg.taskId !== cond.boundTaskId) return reg;
+          return { ...reg, mergeProofRef: evidence.id };
+        })
+      : record.worktreeRegistrations;
+
   return {
     next: {
       ...record,
       tasks: nextTasks,
       conditions: cleanedConditions,
       ...(deliveryStages ? { deliveryStages } : {}),
+      ...(worktreeRegistrations ? { worktreeRegistrations } : {}),
     },
     evidence,
     ...(mergeVerification ? { mergeVerification } : {}),

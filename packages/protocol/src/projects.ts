@@ -13,6 +13,10 @@ import type {
   projectCleanupPreviewEntrySchema,
   projectFileEntrySchema,
   projectEventSchema,
+  projectReviewCandidateInputSchema,
+  projectMergeProofInputSchema,
+  projectConditionEvidenceInputSchema,
+  projectTaskCommitContributorSchema,
 } from './wire/projects.js';
 import type { ProviderKind } from './harnesses.js';
 
@@ -124,6 +128,14 @@ export interface ProjectConditionInput {
   independentOfDoneWhenChange?: boolean;
 }
 
+export type ProjectReviewCandidateInput = z.infer<typeof projectReviewCandidateInputSchema>;
+
+export type ProjectMergeProofInput = z.infer<typeof projectMergeProofInputSchema>;
+
+export type ProjectConditionEvidenceInput = z.infer<typeof projectConditionEvidenceInputSchema>;
+
+export type ProjectTaskCommitContributorInput = z.infer<typeof projectTaskCommitContributorSchema>;
+
 export type ProjectCommand =
   | { type: 'projects.list'; clientProtocolVersion?: number }
   | {
@@ -211,6 +223,38 @@ export type ProjectCommand =
       projectId: string;
       expectedRevision: number;
       conditions: ProjectConditionInput[];
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.evidence.record';
+      requestId: string;
+      projectId: string;
+      conditionId: string;
+      evidence: ProjectConditionEvidenceInput;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.merge_proof.verify';
+      requestId: string;
+      projectId: string;
+      conditionId: string;
+      mergeProof: ProjectMergeProofInput;
+      forTaskId?: string;
+      forTaskRevision: number;
+      forConditionRevision: number;
+      note?: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.task_commit.record';
+      requestId: string;
+      projectId: string;
+      taskId: string;
+      commit: string;
+      contributor?: ProjectTaskCommitContributorInput;
+      expectedRevision?: number;
       clientProtocolVersion?: number;
     }
   | {

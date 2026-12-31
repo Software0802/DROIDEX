@@ -1,18 +1,23 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 
+import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
+import { plan as fixturePlan, start as fixtureStart, toolCaller } from '../testing/leadToolFixture.js';
+import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
 import {
   captureWorktreeRegistration,
   evaluateWorktreeCleanupPreview,
+  interpretLsofProbeResult,
   probeWorktreeCleanupReadOnly,
   type WorktreeCleanupProbeInput,
 } from './projectCleanupPreview.js';
+import { verifyMergeProofInRepo } from './projectProofs.js';
 import { ProjectService } from './ProjectService.js';
 
 const execFileAsync = promisify(execFile);
@@ -299,7 +304,14 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
   await gitCmd(repo, ['commit', '-m', 'init']);
 
   await gitCmd(repo, ['worktree', 'add', '-b', 'worker/t1', wt, 'HEAD']);
+  await writeFile(join(wt, 'feature.ts'), 'export const feature = true;\n');
+  await gitCmd(wt, ['add', 'feature.ts']);
+  await gitCmd(wt, ['commit', '-m', 'worker commit']);
   const sourceHead = await gitCmd(wt, ['rev-parse', 'HEAD']);
+  const targetParent = await gitCmd(repo, ['rev-parse', 'main']);
+  await gitCmd(repo, ['merge', '--no-ff', 'worker/t1', '-m', 'Merge worker/t1']);
+  const mergeCommit = await gitCmd(repo, ['rev-parse', 'HEAD']);
+  const resultTree = await gitCmd(repo, ['rev-parse', 'HEAD^{tree}']);
 
   const projectsRoot = join(root, 'projects');
   const service = await ProjectService.open(projectsRoot, () => undefined);
@@ -309,8 +321,12 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
     cwd: repo,
     lead: { provider: 'claude' },
   });
+  await service.updateConditionsWithRevision(created.id, 0, [
+    { id: 'c-merge', title: 'Real merge proof', kind: 'merge-proof' },
+  ]);
 
-  const reg = await captureWorktreeRegistration({
+  // C2: Fabricated mergeProofRef ('made-up') MUST NOT count as merged -> retain!
+  const fakeReg = await captureWorktreeRegistration({
     projectId: created.id,
     taskId: 'T1',
     workerId: 'W1',
@@ -318,14 +334,57 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
     repoRoot: repo,
     branch: 'worker/t1',
     sourceHead,
-    mergeProofRef: 'proof-01',
+    mergeProofRef: 'made-up',
     originDeviceId: 'dev-local-origin',
   });
-  await service.registerWorktree(created.id, reg);
+  await service.registerWorktree(created.id, fakeReg);
+  const fabricatedPreview = await service.previewWorktreeCleanup(created.id, {
+    currentDeviceId: 'dev-local-origin',
+    externalLinksByPath: new Map([[fakeReg.canonicalPath, []]]),
+  });
+  assert.equal(fabricatedPreview.length, 1);
+  assert.equal(fabricatedPreview[0].verdict, 'retain');
+  assert.ok(fabricatedPreview[0].retainReasons.includes('unmerged-to-target'));
 
-  // 1. Clean merged owned worktree -> eligible-candidate, 0 side effects, directory intact
+  // Record a REAL verified merge proof in the repo (also links mergeProofRef onto matching registration).
+  const verifiedMerge = await service.verifyMergeProofForCondition(
+    created.id,
+    'c-merge',
+    {
+      expectedRepo: 'local/repo',
+      actualRepo: 'local/repo',
+      expectedTargetRef: 'refs/heads/main',
+      actualTargetRef: 'refs/heads/main',
+      expectedSourceCommit: sourceHead,
+      expectedTargetParent: targetParent,
+      mergeMethod: 'merge-commit',
+      actualFirstParent: targetParent,
+      actualSecondParent: sourceHead,
+      mergeCommit,
+      resultTree,
+      reachableOnCurrentTarget: true,
+      revertedOnCurrentTarget: false,
+      checkBaselineCommit: mergeCommit,
+      checkCoversMergeCommit: true,
+    },
+    { forTaskRevision: 1, forConditionRevision: 1 },
+  );
+  assert.equal(verifiedMerge.allowed, true);
+  const reg = service.find(created.id)!.worktreeRegistrations![0];
+  assert.ok(reg.mergeProofRef && reg.mergeProofRef !== 'made-up');
+
+  // C4: Without an explicit external borrowing scan result, even a clean merged worktree MUST be unverifiable-retain!
+  const unscannedPreview = await service.previewWorktreeCleanup(created.id, {
+    currentDeviceId: 'dev-local-origin',
+  });
+  assert.equal(unscannedPreview.length, 1);
+  assert.equal(unscannedPreview[0].verdict, 'unverifiable-retain');
+  assert.ok(unscannedPreview[0].retainReasons.includes('external-borrowing-unverified'));
+
+  // 1. Clean merged owned worktree WITH explicit empty external borrowing scan -> eligible-candidate, 0 side effects
   const cleanPreview = await service.previewWorktreeCleanup(created.id, {
     currentDeviceId: 'dev-local-origin',
+    externalLinksByPath: new Map([[reg.canonicalPath, []]]),
   });
   assert.equal(cleanPreview.length, 1);
   assert.equal(cleanPreview[0].verdict, 'eligible-candidate');
@@ -354,6 +413,7 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
   const nonOrigin = await probeWorktreeCleanupReadOnly(reg, {
     currentDeviceId: 'dev-other-host',
     occupancyProbeComplete: false,
+    externalPackageInboundLinks: [],
   });
   assert.equal(nonOrigin.verdict, 'unverifiable-retain');
   assert.ok(nonOrigin.retainReasons.includes('non-origin-device'));
@@ -366,6 +426,7 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
   const ignoredAndEvidence = await probeWorktreeCleanupReadOnly(reg, {
     currentDeviceId: 'dev-local-origin',
     mergeProofVerified: true,
+    externalPackageInboundLinks: [],
   });
   assert.equal(ignoredAndEvidence.verdict, 'retain');
   assert.ok(ignoredAndEvidence.retainReasons.includes('ignored-local-only-files-present'));
@@ -379,6 +440,7 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
   const threeVersions = await probeWorktreeCleanupReadOnly(reg, {
     currentDeviceId: 'dev-local-origin',
     mergeProofVerified: true,
+    externalPackageInboundLinks: [],
   });
   assert.equal(threeVersions.verdict, 'retain');
   assert.ok(threeVersions.retainReasons.includes('dirty-three-version-divergence'));
@@ -389,4 +451,124 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
   assert.equal(existsSync(join(wt, '.cache', 'verify-01.png')), true);
   const worktreeList = await gitCmd(repo, ['worktree', 'list', '--porcelain']);
   assert.match(worktreeList, /worker\/t1/);
+});
+
+test('B6 (C6 + strict lsof + real start_agent auto-registration): core.fsmonitor never executes, lsof stderr marks incomplete, and start_agent worktrees appear in cleanup preview', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'droidex-cleanup-b6-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // 1. C6: Malicious core.fsmonitor configured in repo MUST NEVER execute during cleanup preview or merge proof verification.
+  const repo = join(root, 'repo-fsmon');
+  const wt = join(root, 'wt-fsmon');
+  const marker = join(root, 'fsmonitor-executed.marker');
+  const monitorScript = join(root, 'evil-fsmonitor.sh');
+  await mkdir(repo, { recursive: true });
+  await writeFile(monitorScript, `#!/bin/sh\necho RAN > "${marker}"\nexit 0\n`, 'utf8');
+  await chmod(monitorScript, 0o755);
+
+  await gitCmd(repo, ['init', '-b', 'main']);
+  await gitCmd(repo, ['config', 'user.email', 'test@synthetic.local']);
+  await gitCmd(repo, ['config', 'user.name', 'Synthetic Tester']);
+  await writeFile(join(repo, 'index.ts'), 'export const ok = 1;\n');
+  await gitCmd(repo, ['add', '.']);
+  await gitCmd(repo, ['commit', '-m', 'base']);
+  await gitCmd(repo, ['worktree', 'add', '-b', 'worker/fsmon', wt, 'HEAD']);
+  const headSha = await gitCmd(wt, ['rev-parse', 'HEAD']);
+  const treeSha = await gitCmd(wt, ['rev-parse', 'HEAD^{tree}']);
+
+  // Configure core.fsmonitor on the repository right before probing.
+  await gitCmd(repo, ['config', 'core.fsmonitor', monitorScript]);
+  const reg = await captureWorktreeRegistration({
+    projectId: 'p-fsmon',
+    taskId: 'T1',
+    workerId: 'W1',
+    worktreePath: wt,
+    repoRoot: repo,
+    branch: 'worker/fsmon',
+    sourceHead: headSha,
+  });
+  await probeWorktreeCleanupReadOnly(reg, { externalPackageInboundLinks: [] });
+  await verifyMergeProofInRepo(repo, {
+    expectedRepo: 'local/repo',
+    actualRepo: 'local/repo',
+    expectedTargetRef: 'refs/heads/main',
+    actualTargetRef: 'refs/heads/main',
+    expectedSourceCommit: headSha,
+    expectedTargetParent: headSha,
+    mergeMethod: 'merge-commit',
+    actualFirstParent: headSha,
+    actualSecondParent: headSha,
+    mergeCommit: headSha,
+    resultTree: treeSha,
+    reachableOnCurrentTarget: true,
+    revertedOnCurrentTarget: false,
+  });
+  assert.equal(existsSync(marker), false, 'core.fsmonitor script must NEVER run');
+
+  // 2. Strict lsof interpretation: exit code 1 is complete ONLY when stderr is empty; warnings/errors force incomplete.
+  assert.equal(
+    interpretLsofProbeResult({ exitCode: 1, stdout: '', stderr: '' }).complete,
+    true,
+  );
+  assert.equal(
+    interpretLsofProbeResult({
+      exitCode: 1,
+      stdout: '',
+      stderr: "lsof: WARNING: can't stat() restricted mount",
+    }).complete,
+    false,
+  );
+  const partialWithWarning = interpretLsofProbeResult({
+    exitCode: 0,
+    stdout: 'p88888\ncnode\n',
+    stderr: 'lsof: permission denied',
+  });
+  assert.equal(partialWithWarning.complete, false);
+  assert.equal(partialWithWarning.runningProcesses.length, 1);
+  const cleanZero = interpretLsofProbeResult({
+    exitCode: 0,
+    stdout: 'p88888\ncnode\n',
+    stderr: '',
+  });
+  assert.equal(cleanZero.complete, true);
+  assert.equal(cleanZero.runningProcesses.length, 1);
+
+  // 3. Real product start_agent automatically registers created worker worktrees for cleanup preview.
+  const { h, runtime, projects, id, historyLoaded, served } = await projectRuntime();
+  t.after(async () => {
+    runtime.close();
+    await h.dispose();
+  });
+  await initWorktreeRepo(h.home);
+  const w1 = new FakeFactorySession('worker-b6-1', {}, h.calls);
+  h.runtime.createQueue.push(new FakeFactorySession('lead-b6', {}, h.calls), w1);
+  historyLoaded.resolve();
+  await runtime.start();
+  await runtime.deliver(id, 'Start worktree registration test', () => true);
+  const lead = served.get('lead')?.server;
+  assert.ok(lead);
+  const call = toolCaller(lead);
+  await call('update_plan', {
+    ...fixturePlan,
+    tasks: [{ ...fixturePlan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] }],
+  });
+  await call('start_agent', { ...fixtureStart, task: 'T1', task_text: 'Build feature' });
+  await w1.waitForPrompts(1);
+  await h.waitForIdle();
+
+  const record = projects.find(id)!;
+  assert.equal(record.worktreeRegistrations?.length, 1);
+  const previews = await projects.previewWorktreeCleanup(id);
+  assert.equal(previews.length, 1);
+  assert.equal(previews[0].verdict, 'unverifiable-retain');
+  assert.ok(previews[0].retainReasons.includes('external-borrowing-unverified'));
+  assert.ok(previews[0].retainReasons.includes('unmerged-to-target'));
+  assert.equal(previews[0].allowedToDeleteInBatch1, false);
+  assert.deepEqual(previews[0].sideEffects, {
+    moved: 0,
+    deleted: 0,
+    unregistered: 0,
+    killedProcesses: 0,
+    pruned: 0,
+  });
 });

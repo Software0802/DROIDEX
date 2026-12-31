@@ -1,14 +1,26 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import { PROJECT_PROTOCOL_VERSION, type ServerEvent } from '@droidex/protocol';
 import { isServerEvent } from '@droidex/protocol/wire';
 
+import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
+import { plan as fixturePlan, start as fixtureStart, toolCaller } from '../testing/leadToolFixture.js';
+import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
 import { createProjectCommandHandler } from './bridge.js';
 import { ProjectRequestLedger } from './projectRequestLedger.js';
 import { ProjectService } from './ProjectService.js';
+
+const execFileAsync = promisify(execFile);
+
+async function runGit(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('git', args, { cwd });
+  return stdout.trim();
+}
 
 function stubRuntime(projects: ProjectService) {
   return {
@@ -426,4 +438,319 @@ test('F10 & G6: request ledger omits goal/file plaintext and reports write failu
   });
   assert.equal(plainMsg.type, 'project.result');
   assert.equal(plainMsg.ok, true);
+});
+
+test('Group 6a product entrypoints: bridge commands & Lead MCP tools drive 0/2 -> 2/2 -> resolve_task -> cleanup preview with confirmation, revision, legacy, and ledger gates', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'droidex-group6a-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const repoDir = join(dir, 'repo');
+  await mkdir(repoDir, { recursive: true });
+  await initWorktreeRepo(repoDir);
+  await runGit(repoDir, ['config', 'user.email', 'test@synthetic.local']);
+  await runGit(repoDir, ['config', 'user.name', 'Synthetic Tester']);
+
+  const { h, runtime, projects, historyLoaded, served } = await projectRuntime();
+  t.after(async () => {
+    runtime.close();
+    await h.dispose();
+  });
+  const leadSession = new FakeFactorySession('lead-g6a', {}, h.calls);
+  const workerSession = new FakeFactorySession('worker-g6a', {}, h.calls);
+  h.runtime.createQueue.push(leadSession, workerSession);
+  historyLoaded.resolve();
+  await runtime.start();
+
+  const events: ServerEvent[] = [];
+  const handler = createProjectCommandHandler(
+    async () => ({ projects, runtime }),
+    (ev) => events.push(ev),
+  );
+
+  const created = await send(handler, events, {
+    type: 'project.create',
+    requestId: 'g6a-create',
+    name: 'Group 6a End-to-End',
+    goal: 'Complete T1 with verified test and merge proof, then unblock T2.',
+    cwd: repoDir,
+    lead: { provider: 'droid' },
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(created.type, 'project.result');
+  assert.equal(created.ok, true);
+  const projectId = created.project!.id;
+
+  await leadSession.waitForPrompts(1);
+  await h.waitForIdle();
+  const leadId = projects.find(projectId)!.lead.appSessionId!;
+  const leadServer = served.get('lead')?.server;
+  assert.ok(leadServer);
+  const call = toolCaller(leadServer);
+
+  // Create plan T1 -> T2 (depends on T1) and start worker W1 on T1.
+  await call('update_plan', {
+    ...fixturePlan,
+    tasks: [
+      { ...fixturePlan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] },
+      {
+        ...fixturePlan.tasks[0],
+        id: 'T2',
+        title: 'Follow-up work',
+        harness: 'droid',
+        depends_on: ['T1'],
+      },
+    ],
+  });
+  await call('start_agent', { ...fixtureStart, task: 'T1', task_text: 'Implement T1 fix' });
+  await workerSession.waitForPrompts(1);
+  await h.waitForIdle();
+
+  const recordAfterStart = projects.find(projectId)!;
+  const worker = recordAfterStart.tasks.find((task) => task.id === 'T1')!.workers[0];
+  assert.ok(worker.worktree && worker.branch);
+  assert.equal(recordAfterStart.worktreeRegistrations?.length, 1);
+
+  // Add conditions via bridge: c-test (bound T1), c-merge (bound T1), c-proj (bound initially, then unbound via null).
+  const condUpdate1 = await send(handler, events, {
+    type: 'project.conditions.update',
+    requestId: 'g6a-cond-1',
+    projectId,
+    expectedRevision: 0,
+    conditions: [
+      { id: 'c-test', title: 'Unit test pass', kind: 'fix-verification', boundTaskId: 'T1' },
+      { id: 'c-merge', title: 'Real Git merge proof', kind: 'merge-proof', boundTaskId: 'T1' },
+      { id: 'c-proj', title: 'Project release checklist', kind: 'custom', boundTaskId: 'T1' },
+    ],
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(condUpdate1.type, 'project.result');
+  assert.equal(condUpdate1.ok, true);
+
+  // Unbind c-proj to project-level using boundTaskId: null.
+  const condUpdate2 = await send(handler, events, {
+    type: 'project.conditions.update',
+    requestId: 'g6a-cond-2',
+    projectId,
+    expectedRevision: 1,
+    conditions: [
+      { id: 'c-test', title: 'Unit test pass', kind: 'fix-verification', boundTaskId: 'T1' },
+      { id: 'c-merge', title: 'Real Git merge proof', kind: 'merge-proof', boundTaskId: 'T1' },
+      { id: 'c-proj', title: 'Project release checklist', kind: 'custom', boundTaskId: null },
+    ],
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(condUpdate2.type, 'project.result');
+  assert.equal(condUpdate2.ok, true);
+  assert.equal(projects.conditionRevision(projectId), 2);
+
+  // Make a real commit in W1's worktree and merge it into the Project's integration branch.
+  await writeFile(join(worker.worktree, 'fix.ts'), 'export const fixed = true;\n');
+  await runGit(worker.worktree, ['add', 'fix.ts']);
+  await runGit(worker.worktree, ['commit', '-m', 'T1 fix']);
+  const sourceCommit = await runGit(worker.worktree, ['rev-parse', 'HEAD']);
+  const integrationCwd = recordAfterStart.cwd;
+  const targetBranch = recordAfterStart.integrationBranch!;
+  const targetParent = await runGit(integrationCwd, ['rev-parse', 'HEAD']);
+  await runGit(integrationCwd, ['merge', '--no-ff', worker.branch, '-m', 'Merge T1 fix']);
+  const mergeCommit = await runGit(integrationCwd, ['rev-parse', 'HEAD']);
+  const resultTree = await runGit(integrationCwd, ['rev-parse', 'HEAD^{tree}']);
+
+  // Stop W1 so resolve_task is only gated by conditions.
+  await call('interrupt_agent', { task: 'T1', worker: worker.id, mode: 'end', reason: 'Work complete' });
+
+  // Compaction invalidates lead confirmation -> Lead MCP tools record_task_commit / record_condition_evidence / verify_merge_proof MUST be blocked!
+  await runtime.notifyCompaction(leadId);
+  await call(
+    'record_task_commit',
+    {
+      task: 'T1',
+      commit: sourceCommit,
+      contributor: { actorId: worker.id, role: 'author', tool: 'droid', model: 'gpt-5.4' },
+    },
+    /blocked until lead confirms complete state delivery/,
+  );
+  await call(
+    'record_condition_evidence',
+    {
+      condition_id: 'c-test',
+      kind: 'verified-before-after-test',
+      for_task_id: 'T1',
+      for_task_revision: 1,
+      for_condition_revision: 1,
+      source_commit: sourceCommit,
+    },
+    /blocked until lead confirms complete state delivery/,
+  );
+
+  // Deliver a fresh state packet to re-confirm lead state.
+  await runtime.deliver(projectId, '继续验证 T1', () => true);
+  await h.waitForIdle();
+
+  // Record task commit via Lead MCP tool.
+  const commitRes = JSON.parse(
+    await call('record_task_commit', {
+      task: 'T1',
+      commit: sourceCommit,
+      contributor: { actorId: worker.id, role: 'author', tool: 'droid', model: 'gpt-5.4' },
+    }),
+  ) as { commit: string };
+  assert.equal(commitRes.commit, sourceCommit);
+
+  // Bridge legacy v1 client MUST be blocked on project.evidence.record / project.task_commit.record when conditions protect the project.
+  const legacyEvidence = await send(handler, events, {
+    type: 'project.evidence.record',
+    requestId: 'g6a-legacy-ev',
+    projectId,
+    conditionId: 'c-test',
+    evidence: {
+      kind: 'verified-before-after-test',
+      forTaskId: 'T1',
+      forTaskRevision: 1,
+      forConditionRevision: 1,
+      sourceCommit,
+    },
+    clientProtocolVersion: 1,
+  });
+  assert.equal(legacyEvidence.type, 'project.result');
+  assert.equal(legacyEvidence.ok, false);
+  assert.match(legacyEvidence.error, /LEGACY_CLIENT_BLOCKED_BY_ACTIVE_RESTRICTIONS/);
+
+  // Bridge expectedRevision mismatch MUST fail with REVISION_CONFLICT.
+  const revConflict = await send(handler, events, {
+    type: 'project.task_commit.record',
+    requestId: 'g6a-rev-conflict',
+    projectId,
+    taskId: 'T1',
+    commit: sourceCommit,
+    expectedRevision: 99,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(revConflict.type, 'project.result');
+  assert.equal(revConflict.ok, false);
+  assert.match(revConflict.error, /REVISION_CONFLICT/);
+
+  // Bridge empty evidence (no git anchor, no artifact identity) MUST fail with EVIDENCE_ANCHOR_REQUIRED.
+  const emptyEvidence = await send(handler, events, {
+    type: 'project.evidence.record',
+    requestId: 'g6a-empty-ev',
+    projectId,
+    conditionId: 'c-test',
+    evidence: {
+      kind: 'verified-before-after-test',
+      forTaskId: 'T1',
+      forTaskRevision: 1,
+      forConditionRevision: 1,
+      note: 'just saying it passed',
+    },
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(emptyEvidence.type, 'project.result');
+  assert.equal(emptyEvidence.ok, false);
+  assert.match(emptyEvidence.error, /EVIDENCE_ANCHOR_REQUIRED/);
+
+  // Bridge fabricated merge proof MUST fail real Git verification (GIT_OBJECT_NOT_FOUND).
+  const fakeMerge = await send(handler, events, {
+    type: 'project.merge_proof.verify',
+    requestId: 'g6a-fake-merge',
+    projectId,
+    conditionId: 'c-merge',
+    forTaskId: 'T1',
+    forTaskRevision: 1,
+    forConditionRevision: 1,
+    mergeProof: {
+      expectedRepo: 'local/repo',
+      actualRepo: 'local/repo',
+      expectedTargetRef: `refs/heads/${targetBranch}`,
+      actualTargetRef: `refs/heads/${targetBranch}`,
+      expectedSourceCommit: '1111111111111111111111111111111111111111',
+      expectedTargetParent: '2222222222222222222222222222222222222222',
+      mergeMethod: 'merge-commit',
+      actualFirstParent: '2222222222222222222222222222222222222222',
+      actualSecondParent: '1111111111111111111111111111111111111111',
+      mergeCommit: '3333333333333333333333333333333333333333',
+      resultTree: '4444444444444444444444444444444444444444',
+      reachableOnCurrentTarget: true,
+      revertedOnCurrentTarget: false,
+    },
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(fakeMerge.type, 'project.result');
+  assert.equal(fakeMerge.ok, false);
+  assert.match(fakeMerge.error, /GIT_OBJECT_NOT_FOUND/);
+
+  // Real Git merge proof via Lead MCP tool verify_merge_proof succeeds & links worktree mergeProofRef!
+  const mergeRes = JSON.parse(
+    await call('verify_merge_proof', {
+      condition_id: 'c-merge',
+      for_task_id: 'T1',
+      for_task_revision: 1,
+      for_condition_revision: 1,
+      merge_proof: {
+        expectedRepo: 'local/repo',
+        actualRepo: 'local/repo',
+        expectedTargetRef: `refs/heads/${targetBranch}`,
+        actualTargetRef: `refs/heads/${targetBranch}`,
+        expectedSourceCommit: sourceCommit,
+        expectedTargetParent: targetParent,
+        mergeMethod: 'merge-commit',
+        actualFirstParent: targetParent,
+        actualSecondParent: sourceCommit,
+        mergeCommit,
+        resultTree,
+        reachableOnCurrentTarget: true,
+        revertedOnCurrentTarget: false,
+        checkBaselineCommit: mergeCommit,
+        checkCoversMergeCommit: true,
+      },
+    }),
+  ) as { allowed: boolean; merge_proof_status: string };
+  assert.equal(mergeRes.allowed, true);
+  assert.equal(mergeRes.merge_proof_status, 'verified');
+
+  // Record c-test via Bridge project.evidence.record (and confirm idempotent ledger replay).
+  const evidenceCmd = {
+    type: 'project.evidence.record' as const,
+    requestId: 'g6a-real-ev',
+    projectId,
+    conditionId: 'c-test',
+    evidence: {
+      kind: 'verified-before-after-test' as const,
+      forTaskId: 'T1',
+      forTaskRevision: 1,
+      forConditionRevision: 1,
+      sourceCommit,
+      note: 'All tests passed on source commit',
+    },
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  };
+  const evRes1 = await send(handler, events, evidenceCmd);
+  assert.equal(evRes1.type, 'project.result');
+  assert.equal(evRes1.ok, true);
+  const evRes2 = await send(handler, events, evidenceCmd);
+  assert.equal(evRes2.type, 'project.result');
+  assert.equal(evRes2.ok, true);
+  // Idempotent replay did NOT duplicate the evidence entry.
+  const cTest = projects.find(projectId)!.conditions!.find((c) => c.id === 'c-test')!;
+  assert.equal(cTest.evidence.length, 1);
+
+  // Now both T1-bound conditions are satisfied (2/2), while project-level c-proj stays pending -> resolve_task(T1) succeeds!
+  const resolved = JSON.parse(
+    await call('resolve_task', { task: 'T1', summary: 'Verified fix and merged.' }),
+  ) as { state: string };
+  assert.equal(resolved.state, 'done');
+
+  // Cleanup preview via bridge reports the registered worktree with zero side effects and conservative external-borrowing-unverified retain!
+  const cleanup = await send(handler, events, {
+    type: 'project.cleanup.preview',
+    requestId: 'g6a-cleanup',
+    projectId,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  });
+  assert.equal(cleanup.type, 'project.cleanup.preview.result');
+  assert.equal(cleanup.ok, true);
+  assert.equal(cleanup.readOnly, true);
+  assert.equal(cleanup.previews.length, 1);
+  assert.equal(cleanup.previews[0].verdict, 'unverifiable-retain');
+  assert.ok(cleanup.previews[0].retainReasons.includes('external-borrowing-unverified'));
+  // And because real merge proof was verified and linked, unmerged-to-target is NOT among retain reasons!
+  assert.equal(cleanup.previews[0].retainReasons.includes('unmerged-to-target'), false);
 });

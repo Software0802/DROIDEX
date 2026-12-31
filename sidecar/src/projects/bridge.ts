@@ -5,6 +5,11 @@ import {
   type ProjectEvent,
   type ServerEvent,
 } from '@droidex/protocol';
+import {
+  projectConditionEvidenceInputSchema,
+  projectMergeProofInputSchema,
+  projectTaskCommitContributorSchema,
+} from '@droidex/protocol/wire';
 
 import { effectiveDowngradeProtection } from './projectIsolation.js';
 import type { ProjectRuntime } from './ProjectRuntime.js';
@@ -94,6 +99,35 @@ const commandSchema = z.discriminatedUnion('type', [
       ...project,
       expectedRevision: z.number().int().min(0),
       conditions: z.array(conditionInput).max(100),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('project.evidence.record'),
+      ...projectWrite,
+      conditionId: id,
+      evidence: projectConditionEvidenceInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('project.merge_proof.verify'),
+      ...projectWrite,
+      conditionId: id,
+      mergeProof: projectMergeProofInputSchema,
+      forTaskId: id.optional(),
+      forTaskRevision: z.number().int().min(1),
+      forConditionRevision: z.number().int().min(1),
+      note: z.string().max(1_000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('project.task_commit.record'),
+      ...projectWrite,
+      taskId: id,
+      commit: z.string().trim().min(4).max(128),
+      contributor: projectTaskCommitContributorSchema.optional(),
     })
     .strict(),
   z
@@ -448,6 +482,75 @@ async function runCommand(
           command.conditions,
         );
         return { type: 'project.result', requestId, ok: true, project };
+      }
+      case 'project.evidence.record': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        await projects.recordConditionEvidence(command.projectId, command.conditionId, {
+          ...command.evidence,
+          verified: true,
+          ...(command.evidence.mergeProofInput
+            ? {
+                mergeProofInput: {
+                  ...command.evidence.mergeProofInput,
+                  verificationMode: 'real-git' as const,
+                },
+              }
+            : {}),
+        });
+        return {
+          type: 'project.result',
+          requestId,
+          ok: true,
+          project: projects.read(command.projectId),
+        };
+      }
+      case 'project.merge_proof.verify': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        const verification = await projects.verifyMergeProofForCondition(
+          command.projectId,
+          command.conditionId,
+          { ...command.mergeProof, verificationMode: 'real-git' },
+          {
+            ...(command.forTaskId ? { forTaskId: command.forTaskId } : {}),
+            forTaskRevision: command.forTaskRevision,
+            forConditionRevision: command.forConditionRevision,
+            ...(command.note !== undefined ? { note: command.note } : {}),
+          },
+        );
+        if (!verification.allowed) {
+          throw new Error(
+            `${verification.errorCode ?? 'MERGE_PROOF_REJECTED'}: ${verification.visibleSummary}`,
+          );
+        }
+        return {
+          type: 'project.result',
+          requestId,
+          ok: true,
+          project: projects.read(command.projectId),
+        };
+      }
+      case 'project.task_commit.record': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        await projects.recordTaskCommit(
+          command.projectId,
+          command.taskId,
+          command.commit,
+          command.contributor
+            ? {
+                ...command.contributor,
+                modelFamily: command.contributor.modelFamily ?? 'unknown',
+              }
+            : undefined,
+        );
+        return {
+          type: 'project.result',
+          requestId,
+          ok: true,
+          project: projects.read(command.projectId),
+        };
       }
       case 'project.restriction.decide': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);

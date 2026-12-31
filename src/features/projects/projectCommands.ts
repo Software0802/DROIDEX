@@ -1,9 +1,12 @@
 import {
   PROJECT_PROTOCOL_VERSION,
   type ProjectCleanupPreviewEntry,
+  type ProjectConditionEvidenceInput,
   type ProjectConditionInput,
   type ProjectDetailView,
+  type ProjectMergeProofInput,
   type ProjectPlan,
+  type ProjectTaskCommitContributorInput,
   type ProjectView,
   type ProviderKind,
 } from '@droidex/protocol';
@@ -206,6 +209,79 @@ export async function retryProjectRestrictionSave(
       requestId,
       projectId,
       ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).project;
+}
+
+export async function recordProjectEvidence(
+  projectId: string,
+  input: {
+    conditionId: string;
+    evidence: ProjectConditionEvidenceInput;
+    expectedRevision?: number;
+  },
+): Promise<ProjectView | undefined> {
+  return (
+    await requestProject('project.result', (requestId) => ({
+      type: 'project.evidence.record',
+      requestId,
+      projectId,
+      conditionId: input.conditionId,
+      evidence: input.evidence,
+      ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).project;
+}
+
+export async function verifyProjectMergeProof(
+  projectId: string,
+  input: {
+    conditionId: string;
+    mergeProof: ProjectMergeProofInput;
+    forTaskId?: string;
+    forTaskRevision: number;
+    forConditionRevision: number;
+    note?: string;
+    expectedRevision?: number;
+  },
+): Promise<ProjectView | undefined> {
+  return (
+    await requestProject('project.result', (requestId) => ({
+      type: 'project.merge_proof.verify',
+      requestId,
+      projectId,
+      conditionId: input.conditionId,
+      mergeProof: input.mergeProof,
+      ...(input.forTaskId !== undefined ? { forTaskId: input.forTaskId } : {}),
+      forTaskRevision: input.forTaskRevision,
+      forConditionRevision: input.forConditionRevision,
+      ...(input.note !== undefined ? { note: input.note } : {}),
+      ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).project;
+}
+
+export async function recordProjectTaskCommit(
+  projectId: string,
+  input: {
+    taskId: string;
+    commit: string;
+    contributor?: ProjectTaskCommitContributorInput;
+    expectedRevision?: number;
+  },
+): Promise<ProjectView | undefined> {
+  return (
+    await requestProject('project.result', (requestId) => ({
+      type: 'project.task_commit.record',
+      requestId,
+      projectId,
+      taskId: input.taskId,
+      commit: input.commit,
+      ...(input.contributor !== undefined ? { contributor: input.contributor } : {}),
+      ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
       clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
     }))
   ).project;

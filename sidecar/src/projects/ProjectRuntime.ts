@@ -58,6 +58,7 @@ import {
 } from './leadTools.js';
 import { mergesElsewhere } from './mergeBases.js';
 import { parsePortRange, portRangeEnv, PortRanges, type PortRange } from './portRanges.js';
+import { captureWorktreeRegistration } from './projectCleanupPreview.js';
 import type { ProjectRole } from './projectMcpPolicy.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
 import {
@@ -2157,6 +2158,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       if (input.queue) {
         const queued = { ...workspace, ports: null };
         await bindWorkspace(queued);
+        if (created) {
+          await this.registerCreatedWorktree(projectId, input.taskId, input.workerId, record.cwd, created);
+        }
         started = true;
         return queued;
       }
@@ -2173,6 +2177,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       };
       const opened = await this.openWorker(projectId, input, assignment, bindWorkspace, isCurrent);
       started = Boolean(opened);
+      if (started && created) {
+        await this.registerCreatedWorktree(projectId, input.taskId, input.workerId, record.cwd, created);
+      }
       // A retired chat can be absent from history when watch reconciliation runs.
       if (started && existing?.appSessionId && !this.projects.hasSession(existing.appSessionId))
         this.prWatch?.remove(existing.appSessionId);
@@ -2181,6 +2188,29 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.startingWorkers.delete(key);
       this.releaseUnusedPorts(projectId);
       if (!started) await removeUnstartedWorktree();
+    }
+  }
+
+  private async registerCreatedWorktree(
+    projectId: string,
+    taskId: string,
+    workerId: string,
+    repoRoot: string,
+    created: ThreadWorkspace,
+  ): Promise<void> {
+    try {
+      const reg = await captureWorktreeRegistration({
+        projectId,
+        taskId,
+        workerId,
+        worktreePath: created.cwd,
+        repoRoot,
+        branch: created.branch,
+        sourceHead: created.baseCommit,
+      });
+      await this.projects.registerWorktree(projectId, reg);
+    } catch (error) {
+      console.warn(`Could not register worktree for ${taskId}/${workerId}:`, error);
     }
   }
 

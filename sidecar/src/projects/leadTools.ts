@@ -7,7 +7,12 @@ import {
   type ProviderKind,
   type ReasoningEffort,
 } from '@droidex/protocol';
-import { reasoningEffortSchema } from '@droidex/protocol/wire';
+import {
+  projectMergeProofInputSchema,
+  projectReviewCandidateInputSchema,
+  projectTaskCommitContributorSchema,
+  reasoningEffortSchema,
+} from '@droidex/protocol/wire';
 import { z } from 'zod';
 
 import { droidProfileLabel, enabledDroidProfiles } from '../droidProfiles.js';
@@ -759,6 +764,165 @@ export function leadTools(
         });
         const { plan } = await taskFor(record, id);
         return projects.resolveTask(projectId, id, summary.trim(), plan.version, current);
+      },
+    ),
+    define(
+      'record_condition_evidence',
+      'Record verifiable acceptance condition evidence anchored to a Git commit/tree or Library artifact.',
+      z.object({
+        condition_id: bounded(200),
+        kind: z.enum([
+          'verified-repro',
+          'verified-before-after-test',
+          'independent-review',
+          'verified-merge-proof',
+          'library-report',
+          'check-run',
+          'package-receipt',
+          'release-receipt',
+        ]),
+        for_task_id: task.optional(),
+        for_task_revision: z.number().int().min(1),
+        for_condition_revision: z.number().int().min(1),
+        source_commit: bounded(128).optional(),
+        candidate_tree: bounded(128).optional(),
+        library_object_id: bounded(200).optional(),
+        library_object_version: z.number().int().min(1).optional(),
+        content_sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+        note: z.string().max(1_000).optional(),
+        reviewer_candidate: projectReviewCandidateInputSchema.optional(),
+        merge_proof: projectMergeProofInputSchema.optional(),
+      }),
+      async (input) => {
+        const guard = () => {
+          current();
+          projects.assertActionAllowed(projectId, {
+            kind: 'record_condition_evidence',
+            ...(input.for_task_id ? { taskId: input.for_task_id } : {}),
+            ...(input.note ? { text: input.note } : {}),
+          });
+        };
+        guard();
+        const result = await projects.recordConditionEvidence(
+          projectId,
+          input.condition_id,
+          {
+            kind: input.kind,
+            ...(input.for_task_id ? { forTaskId: input.for_task_id } : {}),
+            forTaskRevision: input.for_task_revision,
+            forConditionRevision: input.for_condition_revision,
+            ...(input.source_commit ? { sourceCommit: input.source_commit } : {}),
+            ...(input.candidate_tree ? { candidateTree: input.candidate_tree } : {}),
+            ...(input.library_object_id ? { libraryObjectId: input.library_object_id } : {}),
+            ...(input.library_object_version !== undefined
+              ? { libraryObjectVersion: input.library_object_version }
+              : {}),
+            ...(input.content_sha256 ? { contentSha256: input.content_sha256 } : {}),
+            ...(input.note !== undefined ? { note: input.note } : {}),
+            ...(input.reviewer_candidate ? { reviewerCandidate: input.reviewer_candidate } : {}),
+            ...(input.merge_proof
+              ? { mergeProofInput: { ...input.merge_proof, verificationMode: 'real-git' as const } }
+              : {}),
+            verified: true,
+          },
+          guard,
+        );
+        return {
+          condition_id: input.condition_id,
+          evidence_id: result.evidence.id,
+          status: 'satisfied',
+          ...(result.mergeVerification ? { merge_verification: result.mergeVerification } : {}),
+          ...(result.reviewVerification ? { review_verification: result.reviewVerification } : {}),
+        };
+      },
+    ),
+    define(
+      'verify_merge_proof',
+      'Verify a real Git merge proof against the repository and record it on a merge-proof condition.',
+      z.object({
+        condition_id: bounded(200),
+        merge_proof: projectMergeProofInputSchema,
+        for_task_id: task.optional(),
+        for_task_revision: z.number().int().min(1),
+        for_condition_revision: z.number().int().min(1),
+        note: z.string().max(1_000).optional(),
+      }),
+      async (input) => {
+        const guard = () => {
+          current();
+          projects.assertActionAllowed(projectId, {
+            kind: 'verify_merge_proof',
+            ...(input.for_task_id ? { taskId: input.for_task_id } : {}),
+            ...(input.note ? { text: input.note } : {}),
+          });
+        };
+        guard();
+        const verification = await projects.verifyMergeProofForCondition(
+          projectId,
+          input.condition_id,
+          { ...input.merge_proof, verificationMode: 'real-git' },
+          {
+            ...(input.for_task_id ? { forTaskId: input.for_task_id } : {}),
+            forTaskRevision: input.for_task_revision,
+            forConditionRevision: input.for_condition_revision,
+            ...(input.note !== undefined ? { note: input.note } : {}),
+          },
+          guard,
+        );
+        if (!verification.allowed) {
+          throw new Error(
+            `${verification.errorCode ?? 'MERGE_PROOF_REJECTED'}: ${verification.visibleSummary}`,
+          );
+        }
+        return {
+          condition_id: input.condition_id,
+          allowed: true,
+          verdict: verification.verdict,
+          merge_proof_status: verification.mergeProofStatus,
+          check_coverage_status: verification.checkCoverageStatus,
+          package_status: verification.packageStatus,
+          release_status: verification.releaseStatus,
+          visible_summary: verification.visibleSummary,
+        };
+      },
+    ),
+    define(
+      'record_task_commit',
+      'Record a new source commit and contributor on a task, invalidating prior commit-bound verification if changed.',
+      z.object({
+        task,
+        commit: bounded(128),
+        contributor: projectTaskCommitContributorSchema.optional(),
+      }),
+      async (input, record) => {
+        const guard = () => {
+          current();
+          projects.assertActionAllowed(projectId, {
+            kind: 'record_task_commit',
+            taskId: input.task,
+            text: input.commit,
+          });
+        };
+        guard();
+        await taskFor(record, input.task);
+        const updated = await projects.recordTaskCommit(
+          projectId,
+          input.task,
+          input.commit,
+          input.contributor
+            ? {
+                ...input.contributor,
+                modelFamily: input.contributor.modelFamily ?? 'unknown',
+              }
+            : undefined,
+          guard,
+        );
+        return {
+          task: updated.id,
+          commit: updated.currentSourceCommit ?? input.commit,
+          verification_status: updated.verificationStatus ?? 'unverified',
+          new_commits_after_verification: updated.newCommitsAfterVerification === true,
+        };
       },
     ),
     define(

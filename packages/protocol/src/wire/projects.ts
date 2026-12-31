@@ -354,6 +354,133 @@ export const projectCleanupPreviewResultSchema = z.discriminatedUnion('ok', [
   failure.extend({ type: z.literal('project.cleanup.preview.result') }),
 ]);
 
+export const projectReviewCandidateInputSchema = z
+  .object({
+    actorId: nonEmptyStr,
+    tool: nonEmptyStr.optional(),
+    vendor: nonEmptyStr.optional(),
+    model: nonEmptyStr.optional(),
+    modelFamily: nonEmptyStr.optional(),
+    coveredCommit: nonEmptyStr.optional(),
+    coveredTaskRevision: z.number().int().min(1).optional(),
+    coveredObjectId: nonEmptyStr.optional(),
+    coveredVersion: z.number().int().min(1).optional(),
+    coveredSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  })
+  .strict();
+
+export const projectMergeProofInputSchema = z
+  .object({
+    expectedRepo: nonEmptyStr,
+    actualRepo: nonEmptyStr,
+    expectedTargetRef: nonEmptyStr,
+    actualTargetRef: nonEmptyStr,
+    expectedSourceCommit: nonEmptyStr,
+    expectedTargetParent: nonEmptyStr,
+    mergeMethod: z.enum([
+      'merge-commit',
+      'squash',
+      'rebase',
+      'cherry-pick',
+      'content-match-only',
+      'none',
+    ]),
+    actualFirstParent: nonEmptyStr.nullable(),
+    actualSecondParent: nonEmptyStr.nullable(),
+    mergeCommit: nonEmptyStr.nullable(),
+    resultTree: nonEmptyStr.nullable(),
+    contentEqual: z.boolean().optional(),
+    provenanceMapping: z
+      .object({
+        sourceCommit: nonEmptyStr,
+        targetCommit: nonEmptyStr,
+        trustedReceiptId: nonEmptyStr.optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    reconstructionDiffProof: z
+      .object({
+        rebasedOntoActualParent: nonEmptyStr,
+        reconstructedTree: nonEmptyStr,
+        exactTreeMatch: z.boolean(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    reachableOnCurrentTarget: z.boolean(),
+    revertedOnCurrentTarget: z.boolean(),
+    revertCommit: nonEmptyStr.nullable().optional(),
+    prState: nonEmptyStr.optional(),
+    checkBaselineCommit: nonEmptyStr.nullable().optional(),
+    checkCoversMergeCommit: z.boolean().optional(),
+    packageReceipt: z
+      .object({
+        id: nonEmptyStr,
+        verified: z.boolean().optional(),
+        version: nonEmptyStr.optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    releaseReceipt: z
+      .object({
+        id: nonEmptyStr,
+        verified: z.boolean().optional(),
+        version: nonEmptyStr.optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+  })
+  .strict();
+
+export const projectConditionEvidenceInputSchema = z
+  .object({
+    kind: z.enum([
+      'verified-repro',
+      'verified-before-after-test',
+      'independent-review',
+      'verified-merge-proof',
+      'library-report',
+      'check-run',
+      'package-receipt',
+      'release-receipt',
+    ]),
+    forTaskId: nonEmptyStr.optional(),
+    forTaskRevision: z.number().int().min(1),
+    forConditionRevision: z.number().int().min(1),
+    sourceCommit: nonEmptyStr.optional(),
+    candidateTree: nonEmptyStr.optional(),
+    libraryObjectId: nonEmptyStr.optional(),
+    libraryObjectVersion: z.number().int().min(1).optional(),
+    contentSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+    note: z.string().max(1_000).optional(),
+    reviewerCandidate: projectReviewCandidateInputSchema.optional(),
+    mergeProofInput: projectMergeProofInputSchema.optional(),
+  })
+  .strict();
+
+export const projectTaskCommitContributorSchema = z
+  .object({
+    actorId: nonEmptyStr,
+    role: z.enum([
+      'initial-author',
+      'author',
+      'handoff-continuation',
+      'conflict-resolver',
+      'old-draft-author',
+      'integrator-edit',
+      'reviewer',
+      'worker',
+    ]),
+    tool: nonEmptyStr,
+    vendor: nonEmptyStr.optional(),
+    model: nonEmptyStr.optional(),
+    modelFamily: nonEmptyStr.optional(),
+  })
+  .strict();
+
 export const projectEventSchema = z.union([
   projectsSnapshotSchema,
   projectResultSchema,

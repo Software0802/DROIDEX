@@ -770,8 +770,8 @@ function withoutUltraLevel(launch: unknown): unknown {
 }
 
 function migrateLegacyValue(raw: unknown): unknown {
+  if (raw === undefined || raw === null || typeof raw !== 'object') return raw;
   const json = JSON.stringify(raw);
-  if (json === undefined) return raw;
   return JSON.parse(json, (key, value: unknown) => {
     if (key === 'goalWakes' || key === 'sharedWorktreeFrom') return undefined;
     if (key === 'queuedLaunch') return withoutUltraLevel(value);
@@ -963,7 +963,7 @@ export class ProjectStore {
 
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-      const dirName = String(entry.name);
+      const dirName = entry.name;
       const recordPath = join(this.root, dirName, 'record.json');
       let info: Awaited<ReturnType<typeof lstat>>;
       try {

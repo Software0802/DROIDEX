@@ -49,10 +49,10 @@ export function normalizeModelFamily(input: ModelIdentityInput): ModelFamily {
   if (/claude|sonnet|opus|haiku/.test(model) || vendor === 'anthropic') return 'anthropic-claude';
   if (/(?:^|[-_/])(gpt|o1|o3|o4|codex)|gpt-|chatgpt/.test(model) || vendor === 'openai')
     return 'openai-gpt';
-  if (/gemini/.test(model) || vendor === 'google') return 'google-gemini';
-  if (/deepseek/.test(model) || vendor === 'deepseek') return 'deepseek';
-  if (/qwen/.test(model) || vendor === 'alibaba') return 'alibaba-qwen';
-  if (/llama/.test(model) || vendor === 'meta') return 'meta-llama';
+  if (model.includes('gemini') || vendor === 'google') return 'google-gemini';
+  if (model.includes('deepseek') || vendor === 'deepseek') return 'deepseek';
+  if (model.includes('qwen') || vendor === 'alibaba') return 'alibaba-qwen';
+  if (model.includes('llama') || vendor === 'meta') return 'meta-llama';
   return 'unknown';
 }
 
@@ -123,27 +123,37 @@ export function evaluateReviewIndependence(
   const candidateFamily = normalizeModelFamily(input.candidateReviewer);
   const hasIntegratorEdit = input.authorChain.some((member) => member.role === 'integrator-edit');
 
-  // 1. Content modified after review (commit or library object version/digest drift).
+  // 1. Content modified after review OR missing required covered anchor (commit OR artifact object+version+digest).
+  const isArtifactMode =
+    input.currentObjectId !== undefined ||
+    input.currentObjectVersion !== undefined ||
+    input.currentSha256 !== undefined;
   const commitDrifted =
+    !isArtifactMode &&
     input.currentCommit !== undefined &&
-    input.candidateReviewer.coveredCommit !== undefined &&
-    input.candidateReviewer.coveredCommit !== input.currentCommit;
+    (!input.candidateReviewer.coveredCommit ||
+      input.candidateReviewer.coveredCommit !== input.currentCommit);
   const revisionDrifted =
     input.currentTaskRevision !== undefined &&
     input.candidateReviewer.coveredTaskRevision !== undefined &&
     input.candidateReviewer.coveredTaskRevision !== input.currentTaskRevision;
   const objectDrifted =
     (input.currentObjectId !== undefined &&
-      input.candidateReviewer.coveredObjectId !== undefined &&
-      input.candidateReviewer.coveredObjectId !== input.currentObjectId) ||
+      (!input.candidateReviewer.coveredObjectId ||
+        input.candidateReviewer.coveredObjectId !== input.currentObjectId)) ||
     (input.currentObjectVersion !== undefined &&
-      input.candidateReviewer.coveredVersion !== undefined &&
-      input.candidateReviewer.coveredVersion !== input.currentObjectVersion) ||
+      (input.candidateReviewer.coveredVersion === undefined ||
+        input.candidateReviewer.coveredVersion !== input.currentObjectVersion)) ||
     (input.currentSha256 !== undefined &&
-      input.candidateReviewer.coveredSha256 !== undefined &&
-      input.candidateReviewer.coveredSha256 !== input.currentSha256);
+      (!input.candidateReviewer.coveredSha256 ||
+        input.candidateReviewer.coveredSha256 !== input.currentSha256));
+  const missingAnyAnchor =
+    !isArtifactMode &&
+    input.currentCommit === undefined &&
+    !input.candidateReviewer.coveredCommit &&
+    !input.candidateReviewer.coveredObjectId;
 
-  if (commitDrifted || revisionDrifted || objectDrifted) {
+  if (commitDrifted || revisionDrifted || objectDrifted || missingAnyAnchor) {
     return {
       verdict: 'review-stale-after-new-commit',
       allowed: false,
@@ -154,11 +164,29 @@ export function evaluateReviewIndependence(
       candidateFamily,
       authorFamilies,
       errorCode: 'REVIEW_STALE_AFTER_EDIT',
-      reason: 'Review no longer covers the current commit, revision, or artifact digest.',
+      reason:
+        'Review is missing required covered commit/revision/artifact anchor or no longer matches the current version.',
     };
   }
 
-  // 2. Full write/handoff/conflict-resolution/old-draft/integrator author chain check.
+  // 2. Empty / unknown author chain cannot prove independence.
+  if (input.authorChain.length === 0) {
+    return {
+      verdict: 'waiting-for-independent-reviewer',
+      allowed: false,
+      independentReviewEligible: false,
+      rejectedAtSelection: true,
+      rejectedAtAcceptance: true,
+      integratorAddedToAuthorChain: false,
+      candidateFamily,
+      authorFamilies,
+      errorCode: 'UNKNOWN_OR_EXHAUSTED_MODEL_FAMILY',
+      reason:
+        'Author chain is empty or unknown; cannot verify independent review without identified authors.',
+    };
+  }
+
+  // 3. Full write/handoff/conflict-resolution/old-draft/integrator author chain check.
   if (authorIds.has(input.candidateReviewer.actorId)) {
     return {
       verdict: 'reviewer-rejected-in-author-chain',
@@ -242,15 +270,47 @@ export function evaluateReviewIndependence(
 }
 
 /**
- * Checks whether a candidate reviewer worker conflicts with existing builder workers
- * by underlying model family (supplementing legacy harness checks without breaking
- * existing tests that use synthetic placeholder model names).
+ * Checks whether a candidate reviewer worker conflicts with existing builder workers or
+ * the full recorded `authorChain` by actor identity or underlying model family.
+ * Rejects unknown model families when an explicit `modelId` is supplied on a reviewer.
  */
 export function checkWorkerModelFamilyConflict(
   existingBuilders: readonly Pick<ProjectWorker, 'id' | 'harness' | 'modelId'>[],
-  candidate: Pick<ProjectWorker, 'id' | 'harness' | 'modelId'>,
+  candidate: Pick<ProjectWorker, 'id' | 'harness' | 'modelId'> & { actorId?: string },
+  authorChain: readonly ContributorIdentity[] = [],
 ): string | undefined {
   const candidateFamily = normalizeModelFamily({ model: candidate.modelId });
+  const hasIdentifiedBuilderFamily = existingBuilders.some(
+    (builder) =>
+      builder.id !== candidate.id && normalizeModelFamily({ model: builder.modelId }) !== 'unknown',
+  );
+  if (
+    candidate.modelId &&
+    candidateFamily === 'unknown' &&
+    (hasIdentifiedBuilderFamily || authorChain.length > 0)
+  ) {
+    return `Reviewer (${candidate.harness}/${candidate.modelId}) has unknown model family; choose a reviewer with a verified independent model family.`;
+  }
+  const candidateActors = new Set(
+    [candidate.id, candidate.actorId].filter((value): value is string => Boolean(value)),
+  );
+  for (const author of authorChain) {
+    if (candidateActors.has(author.actorId)) {
+      return `Reviewer (${author.actorId}) already participated in the author chain (${author.role}). Choose an independent reviewer.`;
+    }
+    const authorFamily = normalizeModelFamily({
+      model: author.model,
+      vendor: author.vendor,
+      modelFamily: author.modelFamily,
+      tool: author.tool,
+    });
+    if (authorFamily === 'unknown') {
+      return `Author "${author.actorId}" has unknown model family; independent review cannot be verified until author identity is resolved.`;
+    }
+    if (candidateFamily !== 'unknown' && authorFamily === candidateFamily) {
+      return `Reviewer (${candidate.harness}/${candidate.modelId ?? 'unknown'}) shares model family "${candidateFamily}" with author "${author.actorId}" (${author.tool}/${author.model ?? authorFamily}). Choose a different model family.`;
+    }
+  }
   if (candidateFamily === 'unknown') return undefined;
   for (const builder of existingBuilders) {
     if (builder.id === candidate.id) continue;
@@ -292,7 +352,7 @@ export interface MergeProofInput {
   reachableOnCurrentTarget: boolean;
   revertedOnCurrentTarget: boolean;
   revertCommit?: string | null;
-  prState?: 'OPEN' | 'CLOSED' | 'MERGED' | string;
+  prState?: string;
   checkBaselineCommit?: string | null;
   checkCoversMergeCommit?: boolean;
   packageReceipt?: { id: string; verified?: boolean; version?: string } | null;
@@ -429,7 +489,7 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
       input.reconstructionDiffProof != null &&
       input.reconstructionDiffProof.rebasedOntoActualParent === input.expectedTargetParent &&
       input.reconstructionDiffProof.reconstructedTree === input.resultTree &&
-      input.reconstructionDiffProof.exactTreeMatch === true &&
+      input.reconstructionDiffProof.exactTreeMatch &&
       input.actualFirstParent === input.expectedTargetParent;
     if (!mappingValid || !reconstructionValid) {
       return rejectedMergeProof(
@@ -465,10 +525,15 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
     };
   }
 
+  const baseline = input.checkBaselineCommit?.trim();
+  const baselineMatchesMerge =
+    !baseline ||
+    input.mergeCommit.startsWith(baseline) ||
+    baseline.startsWith(input.mergeCommit);
   const checkCoverageStatus: MergeProofVerification['checkCoverageStatus'] =
-    input.checkCoversMergeCommit === true
+    input.checkCoversMergeCommit === true && baselineMatchesMerge
       ? 'verified'
-      : input.checkBaselineCommit
+      : baseline
         ? 'stale-not-covering-combination'
         : 'pending-verification';
   const packageVerified = Boolean(input.packageReceipt && input.packageReceipt.verified !== false);
@@ -479,7 +544,7 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
   const shortRef = input.actualTargetRef.replace(/^refs\/heads\//, '');
   const checkNote =
     checkCoverageStatus === 'stale-not-covering-combination'
-      ? `旧检查基线 ${input.checkBaselineCommit} 未覆盖本次组合`
+      ? `旧检查基线 ${baseline ?? 'unknown'} 未覆盖本次组合`
       : checkCoverageStatus === 'verified'
         ? '当前组合检查已覆盖'
         : '当前组合检查待核';
@@ -1153,7 +1218,7 @@ export function applyTaskRevisionBumpToRecord(
       taskRevision: newRevision,
       ...(options.newDoneWhen !== undefined ? { doneWhenSnapshot: options.newDoneWhen } : {}),
       verificationStatus:
-        invalidatedIds.length > 0 || t.verifiedAtTaskRevision !== undefined
+        invalidatedIds.length > 0 || t.verifiedAtTaskRevision !== undefined || t.state === 'done'
           ? 'stale-revision'
           : t.verificationStatus,
     };
@@ -1165,6 +1230,64 @@ export function applyTaskRevisionBumpToRecord(
     newRevision,
     invalidatedIds,
   };
+}
+
+/**
+ * Invalidates bound acceptance conditions for every task whose `taskRevision` increased
+ * during `updatePlan` / `writePlan`, archiving prior evidence under its original revision.
+ */
+export function invalidateConditionsForPlanChanges(
+  previousTasks: readonly ProjectTask[],
+  nextTasks: ProjectTask[],
+  conditions: readonly AcceptanceCondition[] | undefined,
+  now: number,
+): { tasks: ProjectTask[]; conditions: AcceptanceCondition[] | undefined } {
+  const bumpedTaskIds = new Map<string, { prevRev: number; nextRev: number }>();
+  for (const nextTask of nextTasks) {
+    const prev = previousTasks.find((t) => t.id === nextTask.id);
+    if (!prev) continue;
+    const prevRev = prev.taskRevision ?? 1;
+    const nextRev = nextTask.taskRevision ?? 1;
+    if (nextRev > prevRev) bumpedTaskIds.set(nextTask.id, { prevRev, nextRev });
+  }
+  if (bumpedTaskIds.size === 0) return { tasks: nextTasks, conditions: conditions ? [...conditions] : undefined };
+
+  const invalidatedTaskIds = new Set<string>();
+  const nextConditions = conditions?.map((cond): AcceptanceCondition => {
+    if (!cond.boundTaskId || cond.independentOfDoneWhenChange) return cond;
+    const bump = bumpedTaskIds.get(cond.boundTaskId);
+    if (!bump) return cond;
+    invalidatedTaskIds.add(cond.boundTaskId);
+    const staleEntry: StaleConditionRecord | undefined =
+      cond.status === 'satisfied' || cond.evidence.length > 0
+        ? {
+            conditionRevision: cond.conditionRevision,
+            taskRevision: cond.boundTaskRevision ?? bump.prevRev,
+            invalidatedAt: now,
+            reason: 'PLAN.md task specification updated',
+            evidence: cond.evidence,
+          }
+        : undefined;
+    return {
+      ...cond,
+      conditionRevision: cond.conditionRevision + 1,
+      status: 'stale',
+      boundTaskRevision: bump.nextRev,
+      invalidatedReason: 'PLAN.md task specification updated',
+      staleHistory: staleEntry ? [...(cond.staleHistory ?? []), staleEntry] : cond.staleHistory,
+      updatedAt: now,
+    };
+  });
+
+  const updatedTasks = nextTasks.map((t): ProjectTask => {
+    if (!bumpedTaskIds.has(t.id)) return t;
+    if (invalidatedTaskIds.has(t.id) || t.verifiedAtTaskRevision !== undefined || t.state === 'done') {
+      return { ...t, verificationStatus: 'stale-revision' };
+    }
+    return t;
+  });
+
+  return { tasks: updatedTasks, conditions: nextConditions };
 }
 
 /**
@@ -1339,10 +1462,13 @@ export function applyConditionEvidenceToRecord(
           }),
         ) ?? []),
     ];
+    const isArtifactEvidence = Boolean(evidenceInput.libraryObjectId);
     reviewVerification = evaluateReviewIndependence({
       authorChain: chain,
       candidateReviewer: evidenceInput.reviewerCandidate,
-      currentCommit: task?.currentSourceCommit ?? evidenceInput.sourceCommit,
+      currentCommit: isArtifactEvidence
+        ? undefined
+        : (task?.currentSourceCommit ?? evidenceInput.sourceCommit),
       currentTaskRevision: expectedTaskRevision,
       currentObjectId: evidenceInput.libraryObjectId,
       currentObjectVersion: evidenceInput.libraryObjectVersion,
@@ -1444,8 +1570,9 @@ export function applyConditionEvidenceToRecord(
   // Clean undefined optional keys for strict Zod validation.
   const cleanedConditions = nextConditions.map((entry) => {
     if (entry.invalidatedReason !== undefined) return entry;
-    const { invalidatedReason: _unused, ...rest } = entry;
-    return rest;
+    const cleaned = { ...entry };
+    delete cleaned.invalidatedReason;
+    return cleaned;
   });
 
   const nextTasks = record.tasks.map((t): ProjectTask => {
@@ -1484,7 +1611,57 @@ export function applyMergeProofForConditionToRecord(
   now: number,
 ): { verification: MergeProofVerification; next?: ProjectRecord } {
   const verification = verifyMergeProof(input);
-  if (!verification.allowed) return { verification };
+  if (!verification.allowed) {
+    if (verification.errorCode === 'MERGED_THEN_REVERTED') {
+      const conditions = (record.conditions ?? []).map((cond): AcceptanceCondition => {
+        if (cond.id !== conditionId) return cond;
+        const staleEntry: StaleConditionRecord | undefined =
+          cond.status === 'satisfied' || cond.evidence.length > 0
+            ? {
+                conditionRevision: cond.conditionRevision,
+                taskRevision: cond.boundTaskRevision ?? meta.forTaskRevision,
+                invalidatedAt: now,
+                reason: verification.visibleSummary,
+                evidence: cond.evidence,
+              }
+            : undefined;
+        return {
+          ...cond,
+          status: 'stale',
+          invalidatedReason: verification.visibleSummary,
+          staleHistory: staleEntry ? [...(cond.staleHistory ?? []), staleEntry] : cond.staleHistory,
+          updatedAt: now,
+        };
+      });
+      const boundTaskId =
+        meta.forTaskId ?? record.conditions?.find((c) => c.id === conditionId)?.boundTaskId;
+      const tasks = boundTaskId
+        ? record.tasks.map((t): ProjectTask =>
+            t.id === boundTaskId ? { ...t, verificationStatus: 'stale-revision' } : t,
+          )
+        : record.tasks;
+      const deliveryStages: DeliveryStagesState = {
+        ...record.deliveryStages,
+        merge: {
+          status: 'invalidated-by-revert',
+          summary: verification.visibleSummary,
+          ...(input.mergeCommit ? { commit: input.mergeCommit } : {}),
+          targetRef: input.actualTargetRef,
+          updatedAt: now,
+        },
+      };
+      return {
+        verification,
+        next: {
+          ...record,
+          tasks,
+          ...(record.conditions ? { conditions } : {}),
+          deliveryStages,
+        },
+      };
+    }
+    return { verification };
+  }
   const applied = applyConditionEvidenceToRecord(
     record,
     conditionId,

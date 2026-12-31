@@ -42,6 +42,16 @@ const conditionInput = z
   })
   .strict();
 
+const narrowedKind = z.enum([
+  'local-only',
+  'no-cloud',
+  'no-outbound',
+  'no-network',
+  'no-delete',
+  'no-merge',
+  'no-publish',
+]);
+
 const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('projects.list'), ...optionalVersion }).strict(),
   z
@@ -89,6 +99,7 @@ const commandSchema = z.discriminatedUnion('type', [
       restrictionId: id,
       decision: z.enum(['confirm-block', 'narrow', 'revoke']),
       verbatim: message,
+      narrowedKinds: z.array(narrowedKind).min(1).max(7).optional(),
     })
     .strict(),
   z
@@ -141,24 +152,21 @@ export function createProjectCommandHandler(
   options?: { ledgerPath?: string },
 ): (command: unknown) => Promise<boolean> {
   let ledgerPromise: Promise<ProjectRequestLedger> | undefined;
-  const readSignatures = new Map<string, string>();
 
   async function getLedger(): Promise<ProjectRequestLedger> {
-    if (!ledgerPromise) {
-      ledgerPromise = (async () => {
-        if (options?.ledgerPath) return new ProjectRequestLedger(options.ledgerPath);
-        try {
-          const { projects } = await ready();
-          return new ProjectRequestLedger(
-            typeof projects.requestLedgerPath === 'function'
-              ? projects.requestLedgerPath()
-              : undefined,
-          );
-        } catch {
-          return new ProjectRequestLedger(undefined);
-        }
-      })();
-    }
+    ledgerPromise ??= (async () => {
+      if (options?.ledgerPath) return new ProjectRequestLedger(options.ledgerPath);
+      try {
+        const { projects } = await ready();
+        return new ProjectRequestLedger(
+          typeof projects.requestLedgerPath === 'function'
+            ? projects.requestLedgerPath()
+            : undefined,
+        );
+      } catch {
+        return new ProjectRequestLedger(undefined);
+      }
+    })();
     return ledgerPromise;
   }
 
@@ -188,12 +196,13 @@ export function createProjectCommandHandler(
     }
 
     const serialized = JSON.stringify(command);
+    const ledger = await getLedger();
 
-    // Read-only queries validate requestId reuse conflicts but always evaluate live authorization
-    // and never serve stale/revoked details from an idempotency cache.
+    // Read-only queries validate requestId uniqueness across BOTH read and write spaces
+    // while always evaluating live authorization (never serving stale/revoked cached details).
     if (READ_ONLY_COMMANDS.has(command.type)) {
-      const priorSig = readSignatures.get(command.requestId);
-      if (priorSig !== undefined && priorSig !== serialized) {
+      const ok = await ledger.registerReadRequest(command.requestId, serialized);
+      if (!ok) {
         emit(
           failure(
             command.type,
@@ -203,18 +212,16 @@ export function createProjectCommandHandler(
         );
         return true;
       }
-      readSignatures.set(command.requestId, serialized);
-      if (readSignatures.size > 4_096) {
-        const oldest = readSignatures.keys().next().value;
-        if (oldest !== undefined) readSignatures.delete(oldest);
-      }
-      emit(await runCommand(ready, command));
+      emit(await runCommand(ready, command, ledger));
       return true;
     }
 
-    const ledger = await getLedger();
-    const outcome = await ledger.resolve(command.requestId, serialized, () =>
-      runCommand(ready, command),
+    const projectId = 'projectId' in command ? command.projectId : undefined;
+    const outcome = await ledger.resolve(
+      command.requestId,
+      serialized,
+      () => runCommand(ready, command, ledger),
+      projectId,
     );
     if (outcome.conflict) {
       emit(
@@ -235,9 +242,13 @@ function assertClientCompatibleForWrite(
   projects: ProjectService,
   projectId: string,
   clientProtocolVersion: number | undefined,
+  allowOmittedForUserChannel = false,
 ): void {
-  if (clientProtocolVersion === undefined || clientProtocolVersion >= PROJECT_PROTOCOL_VERSION)
-    return;
+  const version =
+    clientProtocolVersion === undefined && allowOmittedForUserChannel
+      ? PROJECT_PROTOCOL_VERSION
+      : (clientProtocolVersion ?? 1);
+  if (version >= PROJECT_PROTOCOL_VERSION) return;
   const record = projects.find(projectId);
   if (!record) return;
   const hasProtection =
@@ -246,7 +257,7 @@ function assertClientCompatibleForWrite(
     projects.unsavedRestrictionHold(projectId) !== undefined;
   if (hasProtection) {
     throw new Error(
-      `LEGACY_CLIENT_BLOCKED_BY_ACTIVE_RESTRICTIONS: Client protocol v${String(clientProtocolVersion)} cannot mutate Project ${projectId} while v${String(PROJECT_PROTOCOL_VERSION)} restrictions are active. Upgrade client or use read-only views.`,
+      `LEGACY_CLIENT_BLOCKED_BY_ACTIVE_RESTRICTIONS: Client protocol v${String(version)} cannot mutate Project ${projectId} while v${String(PROJECT_PROTOCOL_VERSION)} restrictions are active. Upgrade client or use read-only views.`,
     );
   }
 }
@@ -265,7 +276,11 @@ function assertRuleRevisionIfProvided(
   }
 }
 
-async function runCommand(ready: () => Promise<Projects>, command: Command): Promise<Reply> {
+async function runCommand(
+  ready: () => Promise<Projects>,
+  command: Command,
+  ledger: ProjectRequestLedger,
+): Promise<Reply> {
   const { requestId } = command;
   try {
     const { projects, runtime } = await ready();
@@ -339,13 +354,19 @@ async function runCommand(ready: () => Promise<Projects>, command: Command): Pro
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         await runtime.delete(command.projectId);
+        await ledger.purgeProject(command.projectId);
         return { type: 'project.result', requestId, ok: true };
       case 'project.files.list': {
         const files = await projects.files(command.projectId);
         return { type: 'project.files.result', requestId, ok: true, files };
       }
       case 'project.message':
-        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertClientCompatibleForWrite(
+          projects,
+          command.projectId,
+          command.clientProtocolVersion,
+          true,
+        );
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         await projects.queueWake(command.projectId, {
           kind: 'message',
@@ -354,7 +375,12 @@ async function runCommand(ready: () => Promise<Projects>, command: Command): Pro
         });
         return { type: 'project.result', requestId, ok: true };
       case 'project.answer': {
-        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertClientCompatibleForWrite(
+          projects,
+          command.projectId,
+          command.clientProtocolVersion,
+          true,
+        );
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         const { projectId, waitingId, answer } = command;
         const item = projects.find(projectId)?.waiting.find(({ id }) => id === waitingId);
@@ -388,6 +414,7 @@ async function runCommand(ready: () => Promise<Projects>, command: Command): Pro
           source: 'structured',
           verbatim: command.verbatim,
           messageId: `cmd:${requestId}`,
+          ...(command.narrowedKinds ? { narrowedKinds: command.narrowedKinds } : {}),
         });
         return {
           type: 'project.result',

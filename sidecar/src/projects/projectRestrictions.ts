@@ -10,7 +10,6 @@ import type {
   RestrictionScope,
   TrackedActionOutcome,
   TrustedUserSource,
-  UntrustedSource,
   UserDecision,
 } from './types.js';
 
@@ -72,7 +71,7 @@ export class UntrustedAuthorizationError extends Error {
   readonly code = 'UNTRUSTED_AUTHORIZATION_REFUSED';
 
   constructor(
-    readonly source: UntrustedSource | string,
+    readonly source: string,
     message: string,
   ) {
     super(message);
@@ -181,9 +180,9 @@ export interface ControlledActionRequest {
 }
 
 const CLOUD_INTENT =
-  /(?:\bcloud\b|\bremote[- ]runner\b|\bremote[- ]exec(?:ution)?\b|云端执行|云端运行|云上执行|远程云执行)/i;
+  /(?:\bcloud\b|\bremote[- ]runner\b|\bremote[- ]exec(?:ution)?\b|(?<![不别禁非无没])(?:云端(?:派工|执行|运行|节点|算力|编译|构建|部署|服务)?|上云(?:编译|构建|执行|运行|处理)?|云上(?:执行|运行|节点|算力)?|远程云(?:执行|运行)?))/i;
 const OUTBOUND_INTENT =
-  /(?:\bsend[- ]outside\b|\boutbound\b|\bexternal\s+webhook\b|\bcurl\s+https?:\/\/|\bpost\s+to\s+external\b|对外发送|外发消息|发送到外部)/i;
+  /(?:\bsend[- ]outside\b|\boutbound\b|\bexternal\s+webhook\b|\bcurl\s+https?:\/\/|\bpost\s+to\s+external\b|(?<![不别禁非无没])(?:对外发送|对外发布|外发(?:消息|报告|日志|附件|结果|数据|给)?|发送到外部))/i;
 const NETWORK_INTENT =
   /(?:\bhttps?:\/\/|\bgit\s+push\b|\bgh\s+pr\b|\bfetch\s+remote\b|\bnetwork\s+call\b|联网请求|推送到远端)/i;
 const DELETE_INTENT =
@@ -549,21 +548,43 @@ export class ProjectRestrictionCoordinator {
     };
   }
 
-  settleOverlay(projectId: string, batch: StagedRestrictionBatch, error?: unknown): void {
+  settleOverlay(
+    projectId: string,
+    batch: StagedRestrictionBatch,
+    error?: unknown,
+    savedRecord?: Readonly<ProjectRecord>,
+  ): void {
     const overlay = this.overlays.get(projectId);
     if (!overlay) return;
     if (error !== undefined) {
-      overlay.saveFailedError = error instanceof Error ? error.message : String(error);
+      overlay.saveFailedError =
+        error instanceof Error
+          ? error.message
+          : typeof error === 'string'
+            ? error
+            : JSON.stringify(error);
       return;
     }
-    const persistedIds = new Set(batch.restrictions.map((entry) => entry.id));
-    overlay.restrictions = overlay.restrictions.filter((entry) => !persistedIds.has(entry.id));
-    overlay.decisions = overlay.decisions.filter((entry) => entry.id !== batch.decision.id);
-    overlay.pendingMessageIds.delete(batch.messageId);
+    const persistedRestrictionIds = new Set(
+      savedRecord
+        ? (savedRecord.restrictions ?? []).map((entry) => entry.id)
+        : batch.restrictions.map((entry) => entry.id),
+    );
+    const persistedDecisionIds = new Set(
+      savedRecord
+        ? (savedRecord.userDecisions ?? []).map((entry) => entry.id)
+        : [batch.decision.id],
+    );
+    const persistedMessageIds = new Set(
+      savedRecord
+        ? (savedRecord.userDecisions ?? []).map((entry) => entry.messageId)
+        : [batch.messageId],
+    );
+    overlay.restrictions = overlay.restrictions.filter((entry) => !persistedRestrictionIds.has(entry.id));
+    overlay.decisions = overlay.decisions.filter((entry) => !persistedDecisionIds.has(entry.id));
+    for (const msgId of persistedMessageIds) overlay.pendingMessageIds.delete(msgId);
     if (overlay.restrictions.length === 0 && overlay.decisions.length === 0) {
       this.overlays.delete(projectId);
-    } else {
-      delete overlay.saveFailedError;
     }
   }
 
@@ -572,11 +593,41 @@ export class ProjectRestrictionCoordinator {
     batch: StagedRestrictionBatch,
     now: number,
   ): ProjectRecord {
+    const overlay = this.overlays.get(record.id);
     const existingDecisions = record.userDecisions ?? [];
-    if (existingDecisions.some((entry) => entry.messageId === batch.messageId)) return record;
-    const restrictions = [...(record.restrictions ?? []), ...batch.restrictions];
-    const userDecisions = [...existingDecisions, batch.decision];
-    const ruleRevision = Math.max(record.ruleRevision ?? 0, batch.ruleRevision);
+    const existingDecisionIds = new Set(existingDecisions.map((entry) => entry.id));
+    const existingDecisionMsgIds = new Set(existingDecisions.map((entry) => entry.messageId));
+    const existingRestrictionIds = new Set((record.restrictions ?? []).map((entry) => entry.id));
+
+    // Merge EVERY unpersisted overlay restriction/decision (including any prior save-failed batch)
+    // alongside the current batch so a later save never silently drops an earlier unsaved restriction.
+    const candidateRestrictions = [...(overlay?.restrictions ?? []), ...batch.restrictions];
+    const addedRestrictions: ProjectRestriction[] = [];
+    for (const entry of candidateRestrictions) {
+      if (!existingRestrictionIds.has(entry.id)) {
+        existingRestrictionIds.add(entry.id);
+        addedRestrictions.push(entry);
+      }
+    }
+
+    const candidateDecisions = [...(overlay?.decisions ?? []), batch.decision];
+    const addedDecisions: UserDecision[] = [];
+    for (const entry of candidateDecisions) {
+      if (!existingDecisionIds.has(entry.id) && !existingDecisionMsgIds.has(entry.messageId)) {
+        existingDecisionIds.add(entry.id);
+        existingDecisionMsgIds.add(entry.messageId);
+        addedDecisions.push(entry);
+      }
+    }
+
+    if (addedRestrictions.length === 0 && addedDecisions.length === 0) return record;
+    const restrictions = [...(record.restrictions ?? []), ...addedRestrictions];
+    const userDecisions = [...existingDecisions, ...addedDecisions];
+    const ruleRevision = Math.max(
+      record.ruleRevision ?? 0,
+      overlay?.ruleRevision ?? 0,
+      batch.ruleRevision,
+    );
     const tasks = record.tasks.map((task) => {
       const workers = task.workers.map((worker) => {
         if (!worker.commandGrants?.length) return worker;
@@ -698,7 +749,13 @@ export class ProjectRestrictionCoordinator {
       return { ...entry, status: 'superseded', updatedAt: now };
     });
     if (input.decision === 'narrow') {
-      for (const kind of input.narrowedKinds ?? []) {
+      const narrowed = input.narrowedKinds ?? [];
+      if (narrowed.length === 0) {
+        throw new Error(
+          'NARROW_REQUIRES_KINDS: Narrowing a restriction requires at least one concrete narrowed restriction kind; refusing to silently revoke protection.',
+        );
+      }
+      for (const kind of narrowed) {
         added.push({
           id: randomUUID(),
           verbatim: input.verbatim,

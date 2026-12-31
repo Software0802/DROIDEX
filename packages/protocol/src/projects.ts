@@ -220,6 +220,15 @@ export type ProjectCommand =
       restrictionId: string;
       decision: 'confirm-block' | 'narrow' | 'revoke';
       verbatim: string;
+      narrowedKinds?: (
+        | 'local-only'
+        | 'no-cloud'
+        | 'no-outbound'
+        | 'no-network'
+        | 'no-delete'
+        | 'no-merge'
+        | 'no-publish'
+      )[];
       clientProtocolVersion?: number;
     }
   | {

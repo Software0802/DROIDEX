@@ -16,7 +16,6 @@ import {
   parsePlan,
   renderBrief,
   renderLead,
-  type Brief,
   renderPlan,
   renderTeam,
   type Handoff,
@@ -41,6 +40,7 @@ import {
   applyMergeProofForConditionToRecord,
   applyTaskCommitToRecord,
   applyTaskRevisionBumpToRecord,
+  invalidateConditionsForPlanChanges,
   type MergeProofInput,
 } from './projectProofs.js';
 import {
@@ -59,6 +59,7 @@ import {
 } from './projectRecovery.js';
 import {
   evaluateActionAgainstRestrictions,
+  isTrustedUserSource,
   ProjectRestrictionCoordinator,
   RestrictionPersistenceError,
   RestrictionViolationError,
@@ -86,6 +87,7 @@ import {
   inspectProjectStorage,
   interruptedStartText,
   isBlocked,
+  isConditionEffectivelySatisfied,
   mapWorkers,
   ownsGate,
   projectView,
@@ -152,7 +154,6 @@ import type {
   PullRequestSeen,
   RestrictionActionOutcome,
   RestrictionKind,
-  RestrictionScope,
   TrackedActionOutcome,
   TrustedUserSource,
   UntrustedSource,
@@ -294,7 +295,11 @@ export class ProjectService {
       buildStorageDiagnostics(inspection),
     );
     await service.recoverHandoff();
-    if (await reconcileRecordsOnOpen(inspection.records, folder, now))
+    // Never silently overwrite a truncated/corrupt records.json during snapshot-recovered open.
+    if (
+      (await reconcileRecordsOnOpen(inspection.records, folder, now)) &&
+      !inspection.recoveredFromSnapshots
+    )
       await store.save(inspection.records);
     return service;
   }
@@ -680,7 +685,12 @@ export class ProjectService {
       );
       if (staged?.batch) {
         this.restrictionCoordinator.clearLiveOutcomes(projectId);
-        this.restrictionCoordinator.settleOverlay(projectId, staged.batch);
+        this.restrictionCoordinator.settleOverlay(
+          projectId,
+          staged.batch,
+          undefined,
+          this.find(projectId),
+        );
       }
       return result;
     } catch (error) {
@@ -751,10 +761,11 @@ export class ProjectService {
     },
   ): Promise<{ ruleRevision: number; restrictions: ProjectRestriction[] }> {
     // Validate trusted source synchronously before entering change queue.
-    if (!input.source || !['project.create', 'project.message', 'project.answer', 'session.send', 'structured'].includes(input.source)) {
+    const rawSource: string = input.source;
+    if (!isTrustedUserSource(rawSource)) {
       throw new UntrustedAuthorizationError(
-        String(input.source),
-        `Untrusted source "${String(input.source)}" cannot clarify or change restrictions.`,
+        rawSource,
+        `Untrusted source "${rawSource}" cannot clarify or change restrictions.`,
       );
     }
     return this.change(async () => {
@@ -1253,7 +1264,13 @@ export class ProjectService {
     if (!plan.ok) throw new Error(plan.problems.join('\n'));
     const oldPlan = previous === undefined ? undefined : parsePlan(previous);
     checkPlanEdits(record, plan.value, oldPlan?.ok ? oldPlan.value : undefined, moving);
-    const tasks = reconcileTasks(record, plan.value);
+    const reconciledTasks = reconcileTasks(record, plan.value);
+    const { tasks, conditions } = invalidateConditionsForPlanChanges(
+      record.tasks,
+      reconciledTasks,
+      record.conditions,
+      this.now(),
+    );
     const version = await this.folder.write(
       record.id,
       'PLAN.md',
@@ -1263,7 +1280,7 @@ export class ProjectService {
     );
     try {
       const updatedRecord = this.appendDeliveryEvent(
-        { ...record, tasks },
+        { ...record, tasks, ...(conditions !== undefined ? { conditions } : {}) },
         'plan',
         `Plan updated (${String(tasks.length)} tasks)`,
         undefined,
@@ -1288,6 +1305,7 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent();
       this.leadRecord(projectId);
+      this.assertLeadStateConfirmed(projectId, 'remember');
       const file = await this.folder.read(projectId, 'TEAM.md');
       const content = editTeamLine(file.content, section, text, replaces);
       if (content === file.content) return { section, changed: false, version: file.version };
@@ -1333,9 +1351,11 @@ export class ProjectService {
       this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
       const tasks = await this.tasksAt(record, planVersion);
       const hasVerifiedCondition =
-        (options?.evidence?.verified === true && options.evidence.kind !== 'self-report') ||
+        (options?.evidence?.verified === true &&
+          options.evidence.kind !== 'self-report' &&
+          !options.evidence.readPermissionRevoked) ||
         (record.conditions ?? []).some(
-          (c) => c.boundTaskId === taskId && c.status === 'satisfied',
+          (c) => c.boundTaskId === taskId && isConditionEffectivelySatisfied(c),
         );
       const task = validateTaskResolution({
         record,
@@ -1373,18 +1393,42 @@ export class ProjectService {
       const saved = await this.replace(
         applyTaskCommitToRecord(this.leadRecord(projectId), taskId, commit, contributor, this.now()),
       );
-      return saved.tasks.find((t) => t.id === taskId)!;
+      const updated = saved.tasks.find((t) => t.id === taskId);
+      if (!updated) throw new Error(`${taskId} is not in this Project.`);
+      return updated;
     });
   }
 
   reviseTaskDoneWhen(projectId: string, taskId: string, newDoneWhen: string, reason = 'doneWhen changed') {
     return this.change(async () => {
+      const record = this.leadRecord(projectId);
       const { next, previousRevision, newRevision, invalidatedIds } = applyTaskRevisionBumpToRecord(
-        this.leadRecord(projectId),
+        record,
         taskId,
         { newDoneWhen, reason, now: this.now() },
       );
-      await this.writeLeadAfter(await this.replace(next));
+      // Keep PLAN.md synchronized with doneWhenSnapshot so restarts do not revert or re-bump taskRevision.
+      const existingPlanFile = await this.folder.readIfPresent(projectId, 'PLAN.md');
+      const parsedPlan = existingPlanFile ? parsePlan(existingPlanFile.content) : undefined;
+      let wrotePlan = false;
+      if (existingPlanFile && parsedPlan?.ok && parsedPlan.value.tasks.some((t) => t.id === taskId)) {
+        const rendered = renderPlan({
+          goal: parsedPlan.value.goal,
+          tasks: parsedPlan.value.tasks.map((spec) =>
+            spec.id === taskId ? { ...spec, doneWhen: newDoneWhen } : spec,
+          ),
+        });
+        await this.folder.write(projectId, 'PLAN.md', rendered, existingPlanFile.version);
+        wrotePlan = true;
+      }
+      try {
+        await this.writeLeadAfter(await this.replace(next));
+      } catch (error) {
+        if (wrotePlan && existingPlanFile) {
+          await this.folder.restore(projectId, 'PLAN.md', existingPlanFile.content);
+        }
+        throw error;
+      }
       return { previousRevision, newRevision, invalidatedIds };
     });
   }
@@ -1443,7 +1487,14 @@ export class ProjectService {
       occupancyProbeComplete?: boolean;
     },
   ): Promise<WorktreeCleanupPreviewResult[]> {
-    return previewProjectWorktreesReadOnly(this.record(projectId), options);
+    const activeAutoFixSessionIds = new Set<string>();
+    for (const [sessionId, ownerProjectId] of this.autoFixSlots) {
+      if (ownerProjectId === projectId) activeAutoFixSessionIds.add(sessionId);
+    }
+    return previewProjectWorktreesReadOnly(this.record(projectId), {
+      ...options,
+      activeAutoFixSessionIds,
+    });
   }
 
   reserveWorkerId(projectId: string) {
@@ -1497,7 +1548,9 @@ export class ProjectService {
         launch,
         autoFixSlots: this.autoFixSlots,
         now: this.now(),
-        assertWorkerSettled: (w) => this.assertWorkerSettled(w),
+        assertWorkerSettled: (w) => {
+          this.assertWorkerSettled(w);
+        },
       });
       return {
         ...admission,
@@ -1690,7 +1743,7 @@ export class ProjectService {
       await restore(`${workerFolder(taskId, worker.id)}/BRIEF.md`, previousBrief);
       briefFromRestored = await restore(`tasks/${taskId}/BRIEF.md`, previousCanonical);
     }
-    const { tasks, removed } = buildFinishedWorkerStartTasks({
+    const { tasks } = buildFinishedWorkerStartTasks({
       tasks: record.tasks,
       taskId,
       worker,
@@ -1804,6 +1857,7 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent();
       const record = this.leadRecord(projectId);
+      this.assertLeadStateConfirmed(projectId, 'ask_user');
       const open = record.waiting.filter((item) => item.kind === 'question');
       const same = open.find((item) => item.taskId === taskId && item.text === text);
       if (same) return { waitingId: same.id };
@@ -2443,6 +2497,8 @@ export class ProjectService {
           touchesOutbound: true,
           text: `${wake.url} ${wake.note}`,
         });
+      } else {
+        this.assertLeadStateConfirmed(projectId, 'set_wake');
       }
       const { wakes, stored } = buildNextWakesList({
         record,

@@ -128,7 +128,7 @@ export function evaluateWorktreeCleanupPreview(
   let unverifiable = false;
   let errorCode: CleanupPreviewErrorCode = null;
   const setError = (code: Exclude<CleanupPreviewErrorCode, null>) => {
-    if (errorCode === null) errorCode = code;
+    errorCode ??= code;
   };
 
   // 1. Origin device & complete occupancy proof required (lack of proof != idle).
@@ -212,7 +212,14 @@ export function evaluateWorktreeCleanupPreview(
     setError('WORKTREE_RETAINED_IGNORED_FILES');
   }
 
-  // 11. Unmerged or unpushed commits.
+  // 11. Submodules (structural hazard takes priority over generic unmerged error code while keeping all reasons).
+  if (probe.hasSubmodules) {
+    retainReasons.push('submodule-state-present');
+    evidenceLocations.push(join(probe.canonicalPath, '.gitmodules'));
+    setError('WORKTREE_RETAINED_SUBMODULE');
+  }
+
+  // 12. Unmerged or unpushed commits.
   if (!probe.mergeProofVerified) {
     retainReasons.push('unmerged-to-target');
     setError('WORKTREE_RETAINED_UNPUSHED_OR_UNMERGED');
@@ -222,18 +229,11 @@ export function evaluateWorktreeCleanupPreview(
     setError('WORKTREE_RETAINED_UNPUSHED_OR_UNMERGED');
   }
 
-  // 12. Worktree-private unique reflog entries.
+  // 13. Worktree-private unique reflog entries.
   if (probe.uniqueReflogEntries > 0) {
     retainReasons.push('unique-reflog-reachable-only');
     if (probe.uniqueReflogCommit) evidenceLocations.push(probe.uniqueReflogCommit);
     setError('WORKTREE_RETAINED_UNIQUE_REFLOG');
-  }
-
-  // 13. Submodules.
-  if (probe.hasSubmodules) {
-    retainReasons.push('submodule-state-present');
-    evidenceLocations.push(join(probe.canonicalPath, '.gitmodules'));
-    setError('WORKTREE_RETAINED_SUBMODULE');
   }
 
   // 14. Nested independent Git repository.
@@ -475,6 +475,71 @@ async function scanWorktreeReadOnly(rootPath: string): Promise<TreeScanSummary> 
   };
 }
 
+async function probeOsWorktreeOccupancyReadOnly(canonicalPath: string): Promise<{
+  complete: boolean;
+  runningProcesses: WorktreeRunningProcess[];
+  openFileHandlesDetected: boolean;
+}> {
+  try {
+    const { stdout } = await execFileAsync('lsof', ['-Fpcfn', '+D', canonicalPath], {
+      timeout: 2_000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    const procs = parseLsofProcesses(stdout);
+    return {
+      complete: true,
+      runningProcesses: procs,
+      openFileHandlesDetected: procs.length > 0,
+    };
+  } catch (error: unknown) {
+    // lsof exits with code 1 and empty stdout when no process/fd uses the directory.
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === 1 &&
+      (!('stdout' in error) || typeof error.stdout !== 'string' || error.stdout.trim() === '')
+    ) {
+      return { complete: true, runningProcesses: [], openFileHandlesDetected: false };
+    }
+    // Partial stdout with exit code 1 (e.g. permission warnings on some entries): still capture any found processes.
+    if (error && typeof error === 'object' && 'stdout' in error && typeof error.stdout === 'string') {
+      const procs = parseLsofProcesses(error.stdout);
+      if (procs.length > 0) {
+        return { complete: true, runningProcesses: procs, openFileHandlesDetected: true };
+      }
+    }
+    return { complete: false, runningProcesses: [], openFileHandlesDetected: false };
+  }
+}
+
+function parseLsofProcesses(stdout: string): WorktreeRunningProcess[] {
+  const byPid = new Map<number, WorktreeRunningProcess>();
+  let currentPid: number | undefined;
+  let currentCmd = 'process';
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line) continue;
+    const tag = line[0];
+    const value = line.slice(1);
+    if (tag === 'p') {
+      const parsed = Number.parseInt(value, 10);
+      currentPid = Number.isFinite(parsed) && parsed !== process.pid ? parsed : undefined;
+      currentCmd = 'process';
+    } else if (tag === 'c' && currentPid !== undefined) {
+      currentCmd = value || 'process';
+      if (!byPid.has(currentPid)) {
+        const kind: WorktreeRunningProcess['kind'] = /node|vitest|jest|pytest|test/i.test(currentCmd)
+          ? 'test-runner'
+          : /vite|next|webpack|preview/i.test(currentCmd)
+            ? 'preview-server'
+            : 'other';
+        byPid.set(currentPid, { kind, pid: currentPid, command: currentCmd });
+      }
+    }
+  }
+  return [...byPid.values()];
+}
+
 /**
  * Performs a real read-only probe of a registered worktree on the local filesystem
  * and evaluates its cleanup preview verdict with guaranteed zero side effects.
@@ -492,7 +557,6 @@ export async function probeWorktreeCleanupReadOnly(
   } = {},
 ): Promise<WorktreeCleanupPreviewResult> {
   const currentDeviceId = options.currentDeviceId ?? currentOriginDeviceId();
-  const occupancyProbeComplete = options.occupancyProbeComplete ?? true;
 
   let actualCanonical = registration.canonicalPath;
   let actualInode = 'missing';
@@ -552,7 +616,7 @@ export async function probeWorktreeCleanupReadOnly(
   let headStagedUnstagedDivergence = false;
   const untrackedFiles: string[] = [];
   const ignoredLocalFiles: string[] = [];
-  let unreadableGit = porcelain === null;
+  const unreadableGit = porcelain === null;
 
   if (porcelain !== null) {
     for (const entry of porcelain.split('\0')) {
@@ -602,7 +666,11 @@ export async function probeWorktreeCleanupReadOnly(
     }
   }
 
-  // Unpushed commits check against upstream if configured.
+  // Compare current HEAD against registered merged sourceHead (catches local commits on branches without @{upstream}).
+  const actualHead = (await gitReadOnly(actualCanonical, ['rev-parse', 'HEAD']).catch(() => '')).trim();
+  const headDriftedFromSource = Boolean(actualHead) && actualHead !== registration.sourceHead;
+
+  // Unpushed commits check against upstream if configured, AND against registered sourceHead when HEAD drifted.
   let unpushedCommitsCount = 0;
   const upstreamAhead = await gitReadOnly(actualCanonical, [
     'rev-list',
@@ -613,6 +681,31 @@ export async function probeWorktreeCleanupReadOnly(
     const parsed = Number.parseInt(upstreamAhead.trim(), 10);
     if (Number.isFinite(parsed) && parsed > 0) unpushedCommitsCount = parsed;
   }
+  if (headDriftedFromSource) {
+    const driftAhead = await gitReadOnly(actualCanonical, [
+      'rev-list',
+      '--count',
+      `${registration.sourceHead}..HEAD`,
+    ]).catch(() => null);
+    const parsedDrift = driftAhead !== null ? Number.parseInt(driftAhead.trim(), 10) : 1;
+    unpushedCommitsCount = Math.max(
+      unpushedCommitsCount,
+      Number.isFinite(parsedDrift) && parsedDrift > 0 ? parsedDrift : 1,
+    );
+  }
+
+  // Real read-only OS occupancy probe unless caller explicitly supplied occupancyProbeComplete.
+  let osRunningProcesses: WorktreeRunningProcess[] = [];
+  let osOpenHandles = false;
+  let occupancyProbeComplete: boolean;
+  if (options.occupancyProbeComplete !== undefined) {
+    occupancyProbeComplete = options.occupancyProbeComplete;
+  } else {
+    const osProbe = await probeOsWorktreeOccupancyReadOnly(actualCanonical);
+    occupancyProbeComplete = osProbe.complete;
+    osRunningProcesses = osProbe.runningProcesses;
+    osOpenHandles = osProbe.openFileHandlesDetected;
+  }
 
   const afterScan = await scanWorktreeReadOnly(actualCanonical);
 
@@ -620,6 +713,12 @@ export async function probeWorktreeCleanupReadOnly(
     ...(registration.borrowingRelations ?? []),
     ...(options.externalPackageInboundLinks ?? []),
   ];
+
+  // Merge proof applies strictly to the registered sourceHead; any newer HEAD commit invalidates it.
+  const effectiveMergeVerified =
+    !headDriftedFromSource &&
+    Boolean(actualHead) &&
+    (options.mergeProofVerified ?? Boolean(registration.mergeProofRef));
 
   return evaluateWorktreeCleanupPreview({
     registeredOriginDeviceId: registration.originDeviceId,
@@ -632,7 +731,7 @@ export async function probeWorktreeCleanupReadOnly(
     actualCreationEpoch: options.actualCreationEpoch ?? registration.creationEpoch,
     branch: registration.branch,
     sourceHead: registration.sourceHead,
-    mergeProofVerified: options.mergeProofVerified ?? Boolean(registration.mergeProofRef),
+    mergeProofVerified: effectiveMergeVerified,
     headStagedUnstagedDivergence,
     untrackedFiles,
     ignoredLocalFiles,
@@ -644,9 +743,10 @@ export async function probeWorktreeCleanupReadOnly(
     hasNestedGitRepo: beforeScan.hasNestedGitRepo,
     hasActiveMountPoint: beforeScan.hasActiveMountPoint,
     hasSymlinkHazard: beforeScan.hasSymlinkHazard,
-    hasLockOrOpenFiles: hasIndexLock || options.openFileHandlesDetected === true,
+    hasLockOrOpenFiles:
+      hasIndexLock || options.openFileHandlesDetected === true || osOpenHandles,
     externalPackageInboundLinks: inboundLinks,
-    runningProcesses: options.runningProcesses ?? [],
+    runningProcesses: [...(options.runningProcesses ?? []), ...osRunningProcesses],
     unreadableDirectories: unreadableGit
       ? [...beforeScan.unreadableDirectories, actualCanonical]
       : beforeScan.unreadableDirectories,
@@ -664,18 +764,50 @@ export async function previewProjectWorktreesReadOnly(
     currentDeviceId?: string;
     runningProcessesByPath?: ReadonlyMap<string, readonly WorktreeRunningProcess[]>;
     externalLinksByPath?: ReadonlyMap<string, readonly WorktreeBorrowingRelation[]>;
+    activeAutoFixSessionIds?: ReadonlySet<string>;
     occupancyProbeComplete?: boolean;
   } = {},
 ): Promise<WorktreeCleanupPreviewResult[]> {
   const registrations = record.worktreeRegistrations ?? [];
-  const mergeVerified = record.deliveryStages?.merge?.status === 'verified';
   const results: WorktreeCleanupPreviewResult[] = [];
   for (const reg of registrations) {
+    const derivedProcesses: WorktreeRunningProcess[] = [
+      ...(options.runningProcessesByPath?.get(reg.canonicalPath) ?? []),
+    ];
+    for (const task of record.tasks) {
+      for (const worker of task.workers) {
+        const workerPath = worker.worktree;
+        if (!workerPath) continue;
+        const workerCanonical = await realpath(workerPath).catch(() => resolve(workerPath));
+        if (workerCanonical !== reg.canonicalPath && workerPath !== reg.canonicalPath) continue;
+        if (
+          worker.pendingStart !== undefined ||
+          worker.state === 'working' ||
+          worker.state === 'queued' ||
+          worker.state === 'waiting on you'
+        ) {
+          derivedProcesses.push({
+            kind: 'active-session',
+            command: `worker:${worker.id} (${worker.state})`,
+          });
+        }
+        if (
+          worker.appSessionId &&
+          options.activeAutoFixSessionIds?.has(worker.appSessionId)
+        ) {
+          derivedProcesses.push({
+            kind: 'autofix',
+            command: `autofix:${worker.id}`,
+          });
+        }
+      }
+    }
     results.push(
       await probeWorktreeCleanupReadOnly(reg, {
         currentDeviceId: options.currentDeviceId,
-        mergeProofVerified: mergeVerified || Boolean(reg.mergeProofRef),
-        runningProcesses: options.runningProcessesByPath?.get(reg.canonicalPath) ?? [],
+        // Strictly per-worktree merge proof: NEVER broadcast project-level merge status to sibling worktrees.
+        mergeProofVerified: Boolean(reg.mergeProofRef),
+        runningProcesses: derivedProcesses,
         externalPackageInboundLinks: options.externalLinksByPath?.get(reg.canonicalPath) ?? [],
         occupancyProbeComplete: options.occupancyProbeComplete,
       }),

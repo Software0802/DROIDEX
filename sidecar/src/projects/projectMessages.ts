@@ -1,6 +1,7 @@
 import type { ProjectPlan } from '@droidex/protocol';
 
 import { PROJECT_PROSE_GUIDE } from './formats.js';
+import { extractRestrictionsFromUserText } from './projectRestrictions.js';
 import type {
   LeadDeliveryConfirmationKey,
   LeadStateEvent,
@@ -64,23 +65,26 @@ function estimateTokens(value: string): number {
 }
 
 /**
- * Truncates only the middle of an oversized text while ALWAYS preserving its tail,
- * so a hard ban placed at the very end of a long prompt is never cut off.
+ * Truncates only the middle of an oversized text on Unicode code-point boundaries
+ * while ALWAYS preserving its tail, so UTF-8 characters are never broken.
  */
 function trimMiddlePreservingTail(text: string, maxBytes: number): { value: string; trimmed: boolean } {
   if (utf8Bytes(text) <= maxBytes) return { value: text, trimmed: false };
+  const chars = Array.from(text);
   const marker = '\n...[middle trimmed; tail preserved verbatim]...\n';
   const markerBytes = utf8Bytes(marker);
   if (maxBytes <= markerBytes + 32) {
-    // Keep as much of the tail as fits.
-    const buf = Buffer.from(text, 'utf8');
-    const tail = buf.subarray(Math.max(0, buf.length - Math.max(0, maxBytes))).toString('utf8');
+    let tail = '';
+    for (let i = chars.length - 1; i >= 0; i -= 1) {
+      const candidate = chars[i] + tail;
+      if (utf8Bytes(candidate) > Math.max(0, maxBytes)) break;
+      tail = candidate;
+    }
     return { value: tail, trimmed: true };
   }
   const available = maxBytes - markerBytes;
   const tailBudget = Math.floor(available * 0.7);
   const headBudget = available - tailBudget;
-  const chars = Array.from(text);
   let head = '';
   for (const ch of chars) {
     if (utf8Bytes(head + ch) > headBudget) break;
@@ -95,26 +99,35 @@ function trimMiddlePreservingTail(text: string, maxBytes: number): { value: stri
   return { value: `${head}${marker}${tail}`, trimmed: true };
 }
 
-function compactRestrictionVerbatim(verbatim: string, maxPerRuleBytes: number): { value: string; trimmed: boolean } {
-  if (utf8Bytes(verbatim) <= maxPerRuleBytes) return { value: verbatim, trimmed: false };
-  // Keep every non-empty line at the tail (where trailing hard bans live) up to the per-rule budget.
-  const lines = verbatim.split(/\r?\n/).filter((line) => line.trim().length > 0);
-  const lastLine = lines.at(-1) ?? verbatim;
-  if (lines.length > 1 && utf8Bytes(lastLine) <= maxPerRuleBytes - 48) {
-    const kept: string[] = [];
-    let used = utf8Bytes('...[trimmed]...\n');
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const candidate = lines[i];
-      const add = utf8Bytes(candidate) + 1;
-      if (used + add > maxPerRuleBytes) break;
-      kept.unshift(candidate);
-      used += add;
-    }
-    if (kept.length > 0) {
-      return { value: `...[trimmed]...\n${kept.join('\n')}`, trimmed: true };
-    }
+/**
+ * Strips ONLY non-restriction filler lines from an oversized multi-line user message,
+ * while guaranteeing that EVERY line containing a hard restriction/ban clause is kept
+ * 100% verbatim without truncation. If any restriction clause cannot fit completely,
+ * returns `fits: false` so `buildLeadStatePacket` refuses confirmation rather than truncating.
+ */
+function compactRestrictionVerbatimLossless(
+  verbatim: string,
+  maxPerRuleBytes: number,
+): { value: string; trimmed: boolean; fits: boolean } {
+  if (utf8Bytes(verbatim) <= maxPerRuleBytes) {
+    return { value: verbatim, trimmed: false, fits: true };
   }
-  return trimMiddlePreservingTail(verbatim, maxPerRuleBytes);
+  const lines = verbatim
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length <= 1) {
+    return { value: verbatim, trimmed: false, fits: false };
+  }
+  const hardLines = lines.filter((line) => extractRestrictionsFromUserText(line).length > 0);
+  if (hardLines.length === 0) {
+    return { value: verbatim, trimmed: false, fits: false };
+  }
+  const compacted = `...[filler trimmed]...\n${hardLines.join('\n')}`;
+  if (utf8Bytes(compacted) <= maxPerRuleBytes) {
+    return { value: compacted, trimmed: true, fits: true };
+  }
+  return { value: verbatim, trimmed: false, fits: false };
 }
 
 /**
@@ -153,6 +166,7 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
 
   const renderMandatory = (perRuleLimit?: number) => {
     let anyTrimmed = false;
+    let allFitLosslessly = true;
     const hardRestrictionLines = [
       '## Active Hard Restrictions (verbatim, never truncated)',
       ...(unsavedRestrictionHold
@@ -161,8 +175,9 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
       ...(activeRestrictions.length
         ? activeRestrictions.map((rule) => {
             if (perRuleLimit === undefined) return renderRestrictionLine(rule, rule.verbatim);
-            const compacted = compactRestrictionVerbatim(rule.verbatim, perRuleLimit);
+            const compacted = compactRestrictionVerbatimLossless(rule.verbatim, perRuleLimit);
             anyTrimmed ||= compacted.trimmed;
+            allFitLosslessly &&= compacted.fits;
             return renderRestrictionLine(rule, compacted.value);
           })
         : ['- none']),
@@ -170,26 +185,30 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
     return {
       block: [...headerLines, '', ...hardRestrictionLines].join('\n'),
       anyTrimmed,
+      allFitLosslessly,
     };
   };
 
   let mandatory = renderMandatory();
   const truncatedSections: string[] = [];
   if (utf8Bytes(mandatory.block) > maxBytes && activeRestrictions.length > 0) {
-    // Preserve every active restriction's exact tail/hard-ban clause when a long message carries filler.
+    // Strip only non-restriction filler lines; never cut or drop any hard-restriction clause.
     const overhead = utf8Bytes(
       [
         ...headerLines,
         '',
         '## Active Hard Restrictions (verbatim, never truncated)',
+        ...(unsavedRestrictionHold
+          ? [`- [UNSAVED-HOLD] Persistence failed (${unsavedRestrictionHold}); mutating actions paused.`]
+          : []),
         ...activeRestrictions.map((rule) => renderRestrictionLine(rule, '')),
       ].join('\n'),
     );
-    const availableForClauses = maxBytes - overhead - 32;
+    const availableForClauses = maxBytes - overhead - 16;
     const perRuleBudget = Math.floor(availableForClauses / activeRestrictions.length);
-    if (perRuleBudget >= 96) {
-      const compact = renderMandatory(Math.min(perRuleBudget, 400));
-      if (utf8Bytes(compact.block) <= maxBytes) {
+    if (perRuleBudget >= 64) {
+      const compact = renderMandatory(perRuleBudget);
+      if (compact.allFitLosslessly && utf8Bytes(compact.block) <= maxBytes) {
         mandatory = compact;
         if (compact.anyTrimmed) truncatedSections.push('restriction-filler');
       }
@@ -198,7 +217,7 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
 
   const mandatoryBlock = mandatory.block;
   const mandatoryBytes = utf8Bytes(mandatoryBlock);
-  if (mandatoryBytes > maxBytes) {
+  if (mandatoryBytes > maxBytes || !mandatory.allFitLosslessly) {
     return {
       mode,
       text: mandatoryBlock,

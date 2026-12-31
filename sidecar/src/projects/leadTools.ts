@@ -649,6 +649,34 @@ export function leadTools(
     };
   }
 
+  const rawPrWatch = port.prWatch;
+  const guardedPrWatch: PrWatchPort | undefined = rawPrWatch
+    ? {
+        set(input, caller, assertCurrent) {
+          if (input.mode !== 'off') {
+            projects.assertActionAllowed(projectId, {
+              kind: 'external_pr',
+              touchesNetwork: true,
+              touchesOutbound: true,
+              text: `${input.mode} ${input.prUrl ?? (input.prNumber !== undefined ? `PR #${String(input.prNumber)}` : 'pr_watch_set')}`,
+            });
+          }
+          return rawPrWatch.set(input, caller, assertCurrent);
+        },
+        check() {
+          projects.assertActionAllowed(projectId, {
+            kind: 'external_pr',
+            touchesNetwork: true,
+            touchesOutbound: true,
+            text: 'pr_watch_status check_now',
+          });
+          return rawPrWatch.check();
+        },
+        status: (appSessionId) => rawPrWatch.status(appSessionId),
+        autoFixes: (...args) => rawPrWatch.autoFixes(...args),
+      }
+    : undefined;
+
   return [
     ...prWatchTools(
       () => {
@@ -657,7 +685,7 @@ export function leadTools(
         return id;
       },
       undefined,
-      port.prWatch,
+      guardedPrWatch,
     ),
     define(
       'library_search',
@@ -1221,15 +1249,16 @@ export async function launchWorker(
     brief: Brief;
   },
 ) {
-  const {
-    taskId,
-    queue,
-    workerId,
-    label,
-    actionText: _actionText,
-    executionLocation: _executionLocation,
-    ...queuedLaunch
-  } = settings;
+  const { taskId, queue, workerId, label } = settings;
+  const queuedLaunch = {
+    harness: settings.harness,
+    model: settings.model,
+    ...(settings.profile !== undefined ? { profile: settings.profile } : {}),
+    ...(settings.effort !== undefined ? { effort: settings.effort } : {}),
+    ...(settings.ultracode !== undefined ? { ultracode: settings.ultracode } : {}),
+    restart: settings.restart,
+    ...(settings.moved !== undefined ? { moved: settings.moved } : {}),
+  };
   const handoff = settings.moved && (await projects.readHandoff(projectId, taskId, workerId));
   let queuePosition: number | undefined;
   let settle: ((outcome: 'accepted' | 'refused' | 'unknown') => Promise<void>) | undefined;

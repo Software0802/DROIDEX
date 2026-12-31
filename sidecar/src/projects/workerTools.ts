@@ -158,11 +158,43 @@ export function workerTools(
   const define = projectTool<(typeof WORKER_TOOL_NAMES)[number], ProjectWorker>(
     () => current().worker,
   );
+  const rawPrWatch = port.prWatch;
+  const guardedPrWatch: PrWatchPort | undefined = rawPrWatch
+    ? {
+        set(input, caller, assertCurrent) {
+          if (input.mode !== 'off') {
+            projects.assertActionAllowed(projectId, {
+              kind: 'external_pr',
+              taskId,
+              workerId,
+              touchesNetwork: true,
+              touchesOutbound: true,
+              text: `${input.mode} ${input.prUrl ?? (input.prNumber !== undefined ? `PR #${String(input.prNumber)}` : 'pr_watch_set')}`,
+            });
+          }
+          return rawPrWatch.set(input, caller, assertCurrent);
+        },
+        check() {
+          projects.assertActionAllowed(projectId, {
+            kind: 'external_pr',
+            taskId,
+            workerId,
+            touchesNetwork: true,
+            touchesOutbound: true,
+            text: 'pr_watch_status check_now',
+          });
+          return rawPrWatch.check();
+        },
+        status: (appSessionId) => rawPrWatch.status(appSessionId),
+        autoFixes: (...args) => rawPrWatch.autoFixes(...args),
+      }
+    : undefined;
+
   return [
     ...prWatchTools(
       () => current('watch').attempt.appSessionId,
       undefined,
-      port.prWatch,
+      guardedPrWatch,
       () => {
         current('watch');
       },

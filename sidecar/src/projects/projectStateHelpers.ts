@@ -318,7 +318,11 @@ export function reviewConflict(
   tasks: readonly ProjectTask[],
   plan: ProjectPlan,
   spec: ProjectPlan['tasks'][number],
-  candidate: Pick<ProjectWorker, 'label' | 'harness'> & { id?: string; modelId?: string },
+  candidate: Pick<ProjectWorker, 'label' | 'harness'> & {
+    id?: string;
+    actorId?: string;
+    modelId?: string;
+  },
 ): string | undefined {
   const isReviewer = (worker: Pick<ProjectWorker, 'label'>, task: ProjectPlan['tasks'][number]) =>
     worker.label.toLowerCase() === 'reviewer' || task.reviews !== undefined;
@@ -329,7 +333,9 @@ export function reviewConflict(
   const reviewer = isReviewer(candidate, spec);
   const builder = isBuilder(candidate, spec);
   for (const other of plan.tasks) {
-    const workers = tasks.find((t) => t.id === other.id)?.workers ?? [];
+    const taskRecord = tasks.find((t) => t.id === other.id);
+    const workers = taskRecord?.workers ?? [];
+    const authorChain = taskRecord?.authorChain ?? [];
     if (other.id === spec.id) {
       if (
         workers.some(
@@ -339,10 +345,16 @@ export function reviewConflict(
         )
       )
         return `${spec.id} needs different harnesses for builder and reviewer. Choose another harness.`;
-      if (reviewer && candidate.modelId) {
+      if (reviewer && (candidate.modelId || authorChain.length > 0)) {
         const familyConflict = checkWorkerModelFamilyConflict(
           workers.filter((w) => isBuilder(w, spec)),
-          { id: candidate.id ?? '', harness: candidate.harness, modelId: candidate.modelId },
+          {
+            id: candidate.id ?? '',
+            actorId: candidate.actorId,
+            harness: candidate.harness,
+            modelId: candidate.modelId,
+          },
+          authorChain,
         );
         if (familyConflict) return familyConflict;
       }
@@ -356,10 +368,16 @@ export function reviewConflict(
         )
       )
         return `${spec.id} and ${other.id} need different harnesses for review. Choose another harness.`;
-      if (reviewer && candidate.modelId) {
+      if (reviewer && (candidate.modelId || authorChain.length > 0)) {
         const familyConflict = checkWorkerModelFamilyConflict(
           workers.filter((w) => isBuilder(w, other)),
-          { id: candidate.id ?? '', harness: candidate.harness, modelId: candidate.modelId },
+          {
+            id: candidate.id ?? '',
+            actorId: candidate.actorId,
+            harness: candidate.harness,
+            modelId: candidate.modelId,
+          },
+          authorChain,
         );
         if (familyConflict) return familyConflict;
       }
@@ -408,6 +426,12 @@ export function conditionRevisionHighWater(record: Readonly<ProjectRecord>): num
   return (record.conditions ?? []).reduce((max, c) => Math.max(max, c.conditionRevision), 0);
 }
 
+export function isConditionEffectivelySatisfied(cond: Readonly<AcceptanceCondition>): boolean {
+  if (cond.status !== 'satisfied') return false;
+  if (cond.evidence.some((ev) => ev.readPermissionRevoked === true)) return false;
+  return cond.evidence.length === 0 || cond.evidence.some((ev) => ev.verified && !ev.readPermissionRevoked);
+}
+
 export function buildProjectOverview(
   record: Readonly<ProjectRecord>,
   ctx: Pick<
@@ -420,14 +444,15 @@ export function buildProjectOverview(
   >,
 ): ProjectOverviewView {
   const conditions = record.conditions ?? [];
-  const satisfiedConditions = conditions.filter((c) => c.status === 'satisfied');
+  const satisfiedConditions = conditions.filter(isConditionEffectivelySatisfied);
   const latestEvidenceEntry = satisfiedConditions
     .flatMap((c) =>
       c.evidence
         .filter((ev) => ev.verified && !ev.readPermissionRevoked)
         .map((ev) => ({ conditionId: c.id, ev })),
     )
-    .sort((a, b) => b.ev.recordedAt - a.ev.recordedAt)[0];
+    .sort((a, b) => b.ev.recordedAt - a.ev.recordedAt)
+    .at(0);
 
   const needsClarification = ctx.activeRestrictions.some(
     (r) => r.status === 'pending-clarification',
@@ -455,7 +480,8 @@ export function buildProjectOverview(
     );
     const timeWake = record.wakes
       .filter((w): w is Extract<ProjectWake, { kind: 'time' }> => w.kind === 'time')
-      .sort((a, b) => a.at - b.at)[0];
+      .sort((a, b) => a.at - b.at)
+      .at(0);
     if (activeWorker) {
       nextWaitTarget = {
         kind: activeWorker.label.toLowerCase() === 'reviewer' ? 'reviewer' : 'worker',
@@ -847,7 +873,11 @@ export async function reconcileRecordsOnOpen(
       restored.tasks.some((task, i) => task !== record.tasks[i]);
     record.waiting = restored.waiting;
     record.tasks = restored.tasks;
-    // Cold start: invalidate any previously tracked lead delivery cursor until fresh state is delivered & confirmed.
+    // Cold start: invalidate any previously tracked lead delivery cursor, AND initialize + invalidate
+    // whenever a bound lead has active restrictions/decisions even if leadDelivery was not yet created.
+    const hasActiveRules = (record.restrictions ?? []).some(
+      (entry) => entry.status === 'active' || entry.status === 'pending-clarification',
+    );
     if (record.leadDelivery && record.leadDelivery.invalidatedReason !== 'cold-start') {
       const nextDelivery: LeadDeliveryState = {
         ...record.leadDelivery,
@@ -858,6 +888,19 @@ export async function reconcileRecordsOnOpen(
       delete nextDelivery.pendingKey;
       delete nextDelivery.pendingFitHardRestrictions;
       record.leadDelivery = nextDelivery;
+      changed = true;
+    } else if (!record.leadDelivery && record.lead.appSessionId && hasActiveRules) {
+      record.leadDelivery = {
+        leadGeneration: record.earlierLeads?.length ?? 0,
+        compactionSeq: 0,
+        eventSeqHighWater: 0,
+        taskRevision: 0,
+        invalidatedReason: 'cold-start',
+        signalReliability: record.lead.provider === 'droid' ? 'reliable' : 'unreliable',
+        deliveredUserMessageIds: [],
+        recentEvents: [],
+        updatedAt: now(),
+      };
       changed = true;
     }
     // PLAN.md may have committed just before a crash, ahead of records.json.

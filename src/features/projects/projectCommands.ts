@@ -23,7 +23,12 @@ export async function createProject(input: {
 }): Promise<ProjectView> {
   const reply = await requestProject(
     'project.result',
-    (requestId) => ({ type: 'project.create', requestId, ...input }),
+    (requestId) => ({
+      type: 'project.create',
+      requestId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+      ...input,
+    }),
     null,
   );
   if (!reply.project) throw new Error('DROIDEX did not return the new Project.');
@@ -36,6 +41,7 @@ export async function renameProject(projectId: string, name: string): Promise<vo
     requestId,
     projectId,
     name,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }
 
@@ -44,7 +50,13 @@ export async function renameProject(projectId: string, name: string): Promise<vo
 export async function setProjectLead(projectId: string, lead: ProjectLeadChoice): Promise<void> {
   await requestProject(
     'project.result',
-    (requestId) => ({ type: 'project.lead.set', requestId, projectId, lead }),
+    (requestId) => ({
+      type: 'project.lead.set',
+      requestId,
+      projectId,
+      lead,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }),
     null,
   );
 }
@@ -55,6 +67,7 @@ export async function archiveProject(projectId: string, archived: boolean): Prom
     requestId,
     projectId,
     archived,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }
 
@@ -63,6 +76,7 @@ export async function deleteProject(projectId: string): Promise<void> {
     type: 'project.delete',
     requestId,
     projectId,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }
 
@@ -72,6 +86,7 @@ export async function messageProject(projectId: string, text: string): Promise<v
     requestId,
     projectId,
     text,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }
 
@@ -86,6 +101,7 @@ export async function answerProject(
     projectId,
     waitingId,
     answer,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }
 
@@ -95,6 +111,7 @@ export async function readProjectPlan(projectId: string): Promise<ProjectPlan | 
       type: 'project.plan.read',
       requestId,
       projectId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
     }))
   ).plan;
 }
@@ -157,6 +174,15 @@ export async function decideProjectRestriction(
     restrictionId: string;
     decision: 'confirm-block' | 'narrow' | 'revoke';
     verbatim: string;
+    narrowedKinds?: (
+      | 'local-only'
+      | 'no-cloud'
+      | 'no-outbound'
+      | 'no-network'
+      | 'no-delete'
+      | 'no-merge'
+      | 'no-publish'
+    )[];
   },
 ): Promise<ProjectView | undefined> {
   return (

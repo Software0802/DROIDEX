@@ -111,7 +111,7 @@ function Usage({ project, usage }: { project: ProjectView; usage: ProjectUsage }
           id: part,
           label: partNames.get(part) ?? part,
           // Holds the other sections' icon column, so all the bars line up.
-          icon: <span className="size-3.5 shrink-0" />,
+          icon: <span className="size-icon-sm shrink-0" />,
           tokens,
         }))}
       />
@@ -129,7 +129,7 @@ function Bars({ title, bars }: { title: string; bars: UsageBar[] }) {
       <h3 className="pb-1 text-body font-medium text-primary">{title}</h3>
       <ul>
         {(all ? sorted : sorted.slice(0, ROWS)).map(({ id, label, icon, tokens }) => (
-          <li key={id} className="flex h-8 items-center gap-2">
+          <li key={id} className="flex h-control-md items-center gap-2">
             {icon}
             <span className="w-44 min-w-0 truncate text-body text-secondary" title={label}>
               {label}

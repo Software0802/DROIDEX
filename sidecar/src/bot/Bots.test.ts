@@ -121,6 +121,8 @@ test('a Bot reads only its own chat, memory and tasks, also after a pause and a 
   assert.notEqual(chat.type, 'bot.chat.page');
   assert.equal(opened.get(second)?.runtime.owns(WRITER_CHAT), false);
   assert.equal(opened.get(first)?.runtime.owns(WRITER_CHAT), true);
+  // Which save its session may reach, and so which it is kept out of.
+  assert.equal(bots.dataOf(WRITER_CHAT)?.record, file);
 
   await send({ type: 'bot.pause', botId: second });
   assert.equal((await snapshot(first)).paused, false);

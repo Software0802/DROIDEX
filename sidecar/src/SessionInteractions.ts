@@ -7,6 +7,7 @@ import {
   requestsSandboxAccess,
   worktreeGateContext,
   type ApprovalGate,
+  type GateApproval,
 } from './projects/gateApproval.js';
 import type { PrimaryTurnState } from './PrimaryTurnState.js';
 import { shouldAutoApproveAutomationTool } from './automations/permissionPolicy.js';
@@ -27,6 +28,7 @@ import {
   botToolRole,
   shouldAutoApproveBotTool,
 } from './bot/botMcpServer.js';
+import { reachesAnotherBot, type BotData } from './bot/anotherBots.js';
 import {
   isAlwaysOutcome,
   isApprovalOutcome,
@@ -166,6 +168,8 @@ export class SessionInteractions {
     appSessionId: string,
     approval: ProviderApprovalRequest,
   ) => Promise<boolean> | undefined;
+  /** What the Bot a session belongs to saved and works in. */
+  botData?: (appSessionId: string) => BotData | undefined;
   /** Whether a step of Bot Home, a writer child or a chat the user handed to Bot runs without them. */
   allowBotStep?: (appSessionId: string, approval: ProviderApprovalRequest) => boolean;
   /** A one-shot grant of Home or a Bot child for this exact step, which the user approved. */
@@ -259,7 +263,14 @@ export class SessionInteractions {
         // An interrupting gated agent must still reach decideApproval's Stop gate.
         if (live && isGatedAgent(live.summary) && live.turn?.interrupting) return true;
         // A Bot session's unreviewed steps are a fixed list, not what a classifier lets by.
-        if (live?.summary.botTools) return !botStepRunsUnreviewed(kind, raw);
+        if (live?.summary.botTools)
+          return (
+            !botStepRunsUnreviewed(kind, raw) ||
+            this.reachesAnotherBots(live.summary, {
+              request: { kind, raw },
+              confirmationType: kind,
+            })
+          );
         if (requestsSandboxAccess(kind, raw) || isBlockedDuringAutoFix(kind, raw)) return true;
         if (!live || !isGatedAgent(live.summary)) return false;
         // PreToolUse observes every step. Only an actual request needs the lead's decision.
@@ -401,6 +412,9 @@ export class SessionInteractions {
     // the provider unwinds is cancelled, not allowed or shown to the user.
     if (isGatedAgent(liveSession.summary) && liveSession.turn?.interrupting) return 'cancel';
     const { appSessionId } = liveSession.summary;
+    // Refused before any level, grant or card could let it run.
+    if (liveSession.summary.botTools && this.reachesAnotherBots(liveSession.summary, approval))
+      return 'refuse';
     const projectRole = projectToolRole(liveSession.summary);
     const botRole = botToolRole(liveSession.summary.botTools);
     const providerSession = liveSession.session;
@@ -588,6 +602,14 @@ export class SessionInteractions {
         ...(request.diff ? { diff: request.diff } : {}),
       });
     });
+  }
+
+  private reachesAnotherBots(
+    { appSessionId, cwd }: SessionSummary,
+    approval: GateApproval,
+  ): boolean {
+    // A Bot chat that no Bot answers for has nothing of its own.
+    return reachesAnotherBot(approval, this.botData?.(appSessionId) ?? {}, cwd);
   }
 
   private dismiss(appSessionId: string, requestId: string): void {
@@ -1022,6 +1044,7 @@ export type OwnerInteractions = Pick<
   | 'allowBotStep'
   | 'consumeProjectGrant'
   | 'consumeBotGrant'
+  | 'botData'
   | 'projectGate'
   | 'onPermissionAnswered'
 >;

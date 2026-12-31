@@ -164,6 +164,87 @@ const copiedProvenanceSchema = z
   })
   .strict();
 
+const trustedUserSourceSchema = z.enum([
+  'project.create',
+  'project.message',
+  'project.answer',
+  'session.send',
+  'structured',
+]);
+
+const restrictionScopeSchema = z.union([
+  z.literal('project'),
+  z.custom<`task:${string}`>(
+    (value): value is `task:${string}` =>
+      typeof value === 'string' && /^task:T[1-9]\d*$/.test(value),
+  ),
+]);
+
+const restrictionKindSchema = z.enum([
+  'local-only',
+  'no-cloud',
+  'no-outbound',
+  'no-network',
+  'no-delete',
+  'no-merge',
+  'no-publish',
+  'ambiguous-restriction',
+]);
+
+const restrictionStatusSchema = z.enum([
+  'active',
+  'pending-clarification',
+  'superseded',
+  'revoked',
+]);
+
+const restrictionSchema = z
+  .object({
+    id: text,
+    verbatim: text,
+    messageId: text,
+    source: trustedUserSourceSchema,
+    scope: restrictionScopeSchema,
+    kind: restrictionKindSchema,
+    ruleRevision: z.number().int().nonnegative(),
+    status: restrictionStatusSchema,
+    supersedesId: text.optional(),
+    clarificationPrompt: text.optional(),
+    createdAt: time,
+    updatedAt: time,
+  })
+  .strict();
+
+const userDecisionSchema = z
+  .object({
+    id: text,
+    verbatim: text,
+    messageId: text,
+    source: trustedUserSourceSchema,
+    scope: restrictionScopeSchema,
+    kind: z.enum(['restriction', 'clarification', 'revocation', 'note']),
+    ruleRevision: z.number().int().nonnegative(),
+    status: restrictionStatusSchema,
+    supersedesId: text.optional(),
+    restrictionIds: z.array(text).optional(),
+    createdAt: time,
+    updatedAt: time,
+  })
+  .strict();
+
+const actionOutcomeSchema = z
+  .object({
+    id: text,
+    action: text,
+    taskId: text.optional(),
+    workerId: text.optional(),
+    ruleRevision: z.number().int().nonnegative(),
+    outcome: z.enum(['blocked', 'already-sent', 'unknown', 'unconfirmed-stop']),
+    reason: text,
+    at: time,
+  })
+  .strict();
+
 const recordShape = {
   id: z.string().uuid(),
   name: text,
@@ -282,6 +363,10 @@ const recordShape = {
         .strict(),
     ]),
   ),
+  ruleRevision: z.number().int().nonnegative().optional(),
+  userDecisions: z.array(userDecisionSchema).optional(),
+  restrictions: z.array(restrictionSchema).optional(),
+  actionOutcomes: z.array(actionOutcomeSchema).optional(),
   downgradeProtection: downgradeProtectionSchema.optional(),
   copiedProvenance: z.array(copiedProvenanceSchema).optional(),
   createdAt: time,

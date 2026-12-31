@@ -38,6 +38,18 @@ import {
   type QuarantinedProject,
 } from './projectStore.js';
 import {
+  evaluateActionAgainstRestrictions,
+  extractRestrictionsFromUserText,
+  isTrustedUserSource,
+  RestrictionPersistenceError,
+  RestrictionViolationError,
+  syncDowngradeProtection,
+  UntrustedAuthorizationError,
+  type ActionRuleEvaluation,
+  type ControlledActionRequest,
+  type DetectedRestriction,
+} from './projectRestrictions.js';
+import {
   countChangedFiles,
   createIntegrationWorkspace,
   removeThreadWorkspace,
@@ -49,11 +61,19 @@ import type {
   ProjectDowngradeProtection,
   ProjectRecord,
   ProjectRescue,
+  ProjectRestriction,
   ProjectTask,
   ProjectWorker,
   ProjectWaiting,
   ProjectWake,
   PullRequestSeen,
+  RestrictionActionOutcome,
+  RestrictionKind,
+  RestrictionScope,
+  TrackedActionOutcome,
+  TrustedUserSource,
+  UntrustedSource,
+  UserDecision,
   WakeRequest,
   WorkerRequest,
 } from './types.js';
@@ -151,6 +171,44 @@ export interface ProjectServiceInspection extends ProjectStoreInspection {
   planStates: Record<string, 'absent' | 'valid' | 'invalid'>;
 }
 
+export interface TrustedUserMessageInput {
+  text: string;
+  source: TrustedUserSource;
+  messageId?: string;
+  scope?: RestrictionScope;
+  structuredRestrictions?: readonly {
+    kind: RestrictionKind;
+    scope?: RestrictionScope;
+    status?: 'active' | 'pending-clarification';
+    clarificationPrompt?: string;
+  }[];
+}
+
+export interface TrustedUserMessageResult {
+  messageId: string;
+  ruleRevision: number;
+  addedRestrictions: ProjectRestriction[];
+  decision?: UserDecision;
+  deduplicated: boolean;
+}
+
+interface SynchronousRuleOverlay {
+  ruleRevision: number;
+  restrictions: ProjectRestriction[];
+  decisions: UserDecision[];
+  pendingMessageIds: Set<string>;
+  saveFailedError?: string;
+}
+
+interface StagedRestrictionBatch {
+  messageId: string;
+  ruleRevision: number;
+  restrictions: ProjectRestriction[];
+  decision: UserDecision;
+}
+
+const ACTION_OUTCOME_LIMIT = 200;
+
 /**
  * Owns the Project records and folders and is the only writer of either.
  * Changes run one at a time, so a file version check and the write after it
@@ -175,6 +233,10 @@ export class ProjectService {
   private readonly deliveredAnswers = new Set<string>();
   private readonly gateStops = new WeakMap<ProjectWorker, symbol>();
   private readonly gateDeliveries = new Map<Gate, AbortController>();
+  /** Synchronous in-memory freeze overlay so trusted restrictions take effect before any async wait settles. */
+  private readonly ruleOverlays = new Map<string, SynchronousRuleOverlay>();
+  /** Immediate audit outcomes (including blocked calls during unsaved holds) before persistence finishes. */
+  private readonly liveActionOutcomes = new Map<string, TrackedActionOutcome[]>();
   /** The Project of every session in `records`, read once per save since a list asks for each chat. */
   private owners?: { records: ProjectRecord[]; bySession: Map<string, ProjectRecord> };
 
@@ -316,6 +378,577 @@ export class ProjectService {
       else delete next.downgradeProtection;
       return this.view(await this.replace(next));
     });
+  }
+
+  effectiveRuleRevision(projectId: string): number {
+    return this.effectiveRuleState(projectId).ruleRevision;
+  }
+
+  unsavedRestrictionHold(projectId: string): string | undefined {
+    return this.ruleOverlays.get(projectId)?.saveFailedError;
+  }
+
+  activeRestrictions(projectId: string): ProjectRestriction[] {
+    return this.effectiveRuleState(projectId).restrictions.filter(
+      (entry) => entry.status === 'active' || entry.status === 'pending-clarification',
+    );
+  }
+
+  allRestrictions(projectId: string): ProjectRestriction[] {
+    return this.effectiveRuleState(projectId).restrictions;
+  }
+
+  userDecisions(projectId: string): UserDecision[] {
+    return this.effectiveRuleState(projectId).decisions;
+  }
+
+  actionOutcomes(projectId: string): TrackedActionOutcome[] {
+    const persisted = this.find(projectId)?.actionOutcomes ?? [];
+    const live = this.liveActionOutcomes.get(projectId) ?? [];
+    if (live.length === 0) return [...persisted];
+    const seen = new Set(persisted.map((item) => item.id));
+    return [...persisted, ...live.filter((item) => !seen.has(item.id))];
+  }
+
+  private effectiveRuleState(projectId: string): {
+    ruleRevision: number;
+    restrictions: ProjectRestriction[];
+    decisions: UserDecision[];
+    unsavedHoldError?: string;
+  } {
+    const record = this.find(projectId);
+    const overlay = this.ruleOverlays.get(projectId);
+    const baseRev = record?.ruleRevision ?? 0;
+    const ruleRevision = overlay ? Math.max(baseRev, overlay.ruleRevision) : baseRev;
+    const restrictions = [...(record?.restrictions ?? [])];
+    if (overlay) {
+      const known = new Set(restrictions.map((entry) => entry.id));
+      for (const entry of overlay.restrictions) {
+        if (!known.has(entry.id)) restrictions.push(entry);
+      }
+    }
+    const decisions = [...(record?.userDecisions ?? [])];
+    if (overlay) {
+      const known = new Set(decisions.map((entry) => entry.id));
+      for (const entry of overlay.decisions) {
+        if (!known.has(entry.id)) decisions.push(entry);
+      }
+    }
+    return {
+      ruleRevision,
+      restrictions,
+      decisions,
+      ...(overlay?.saveFailedError ? { unsavedHoldError: overlay.saveFailedError } : {}),
+    };
+  }
+
+  /** Evaluates a controlled action synchronously against persisted + live synchronous restriction state. */
+  evaluateAction(projectId: string, action: ControlledActionRequest): ActionRuleEvaluation {
+    const state = this.effectiveRuleState(projectId);
+    return evaluateActionAgainstRestrictions({
+      projectId,
+      ruleRevision: state.ruleRevision,
+      restrictions: state.restrictions,
+      unsavedHoldError: state.unsavedHoldError,
+      action,
+    });
+  }
+
+  /**
+   * Synchronously enforces current restrictions before/after async prep, claim, and dispatch.
+   * Records a `blocked` audit entry and throws `RestrictionViolationError` when refused.
+   */
+  assertActionAllowed(projectId: string, action: ControlledActionRequest): ActionRuleEvaluation {
+    const evaluation = this.evaluateAction(projectId, action);
+    if (!evaluation.allowed) {
+      const reason = evaluation.reason ?? `Action "${action.kind}" blocked by active restriction.`;
+      this.appendLiveActionOutcome(projectId, {
+        id: randomUUID(),
+        action: action.kind,
+        ...(action.taskId ? { taskId: action.taskId } : {}),
+        ...(action.workerId ? { workerId: action.workerId } : {}),
+        ruleRevision: evaluation.ruleRevision,
+        outcome: 'blocked',
+        reason,
+        at: this.now(),
+      });
+      throw new RestrictionViolationError(
+        projectId,
+        evaluation.ruleRevision,
+        evaluation.blockingRestrictions.map((rule) => rule.id),
+        action.kind,
+        reason,
+        evaluation.unsavedHold === true,
+      );
+    }
+    return evaluation;
+  }
+
+  private appendLiveActionOutcome(projectId: string, outcome: TrackedActionOutcome): void {
+    const list = this.liveActionOutcomes.get(projectId) ?? [];
+    list.push(outcome);
+    if (list.length > ACTION_OUTCOME_LIMIT) list.splice(0, list.length - ACTION_OUTCOME_LIMIT);
+    this.liveActionOutcomes.set(projectId, list);
+  }
+
+  /** Persists an action outcome (`blocked`, `already-sent`, `unknown`, `unconfirmed-stop`). */
+  async recordActionOutcome(
+    projectId: string,
+    input: {
+      action: string;
+      taskId?: string;
+      workerId?: string;
+      outcome: RestrictionActionOutcome;
+      reason: string;
+    },
+  ): Promise<TrackedActionOutcome> {
+    const entry: TrackedActionOutcome = {
+      id: randomUUID(),
+      action: input.action,
+      ...(input.taskId ? { taskId: input.taskId } : {}),
+      ...(input.workerId ? { workerId: input.workerId } : {}),
+      ruleRevision: this.effectiveRuleRevision(projectId),
+      outcome: input.outcome,
+      reason: input.reason,
+      at: this.now(),
+    };
+    this.appendLiveActionOutcome(projectId, entry);
+    await this.change(async () => {
+      const record = this.find(projectId);
+      if (!record || this.ruleOverlays.get(projectId)?.saveFailedError) return;
+      const merged = this.mergeActionOutcomes(record, projectId);
+      await this.replace({ ...record, actionOutcomes: merged });
+      this.liveActionOutcomes.delete(projectId);
+    }).catch(() => undefined);
+    return entry;
+  }
+
+  private mergeActionOutcomes(record: ProjectRecord, projectId: string): TrackedActionOutcome[] {
+    const persisted = record.actionOutcomes ?? [];
+    const live = this.liveActionOutcomes.get(projectId) ?? [];
+    if (live.length === 0) return persisted;
+    const seen = new Set(persisted.map((item) => item.id));
+    const combined = [...persisted, ...live.filter((item) => !seen.has(item.id))];
+    return combined.slice(-ACTION_OUTCOME_LIMIT);
+  }
+
+  /**
+   * Executes a controlled side-effecting/external action with zero async gap between
+   * the final synchronous restriction check and dispatch, tracking blocked / already-sent /
+   * unknown / unconfirmed-stop distinctly.
+   */
+  async executeControlledAction<T>(
+    projectId: string,
+    action: ControlledActionRequest,
+    dispatch: () => Promise<{
+      status: 'sent' | 'unknown' | 'unconfirmed-stop';
+      detail?: string;
+      value?: T;
+    }>,
+  ): Promise<{
+    outcome: Exclude<RestrictionActionOutcome, 'blocked'>;
+    ruleRevision: number;
+    value?: T;
+  }> {
+    const check = this.assertActionAllowed(projectId, action);
+    const result = await dispatch();
+    const outcome: Exclude<RestrictionActionOutcome, 'blocked'> =
+      result.status === 'sent' ? 'already-sent' : result.status;
+    await this.recordActionOutcome(projectId, {
+      action: action.kind,
+      taskId: action.taskId,
+      workerId: action.workerId,
+      outcome,
+      reason: result.detail ?? `Controlled action ${action.kind} finished with status ${outcome}.`,
+    });
+    return {
+      outcome,
+      ruleRevision: check.ruleRevision,
+      ...(result.value !== undefined ? { value: result.value } : {}),
+    };
+  }
+
+  /** Refuses any authorization expansion or restriction change coming from an untrusted source. */
+  rejectUntrustedAuthorization(
+    _projectId: string,
+    source: UntrustedSource,
+    detail: string,
+  ): never {
+    throw new UntrustedAuthorizationError(
+      source,
+      `Refused authorization/rule change from untrusted source "${source}": ${detail}`,
+    );
+  }
+
+  /**
+   * Synchronously stages trusted restrictions in the overlay BEFORE any async wait,
+   * immediately freezing affected capabilities and aborting incompatible in-flight gate approvals.
+   */
+  private stageTrustedRestriction(
+    projectId: string,
+    input: TrustedUserMessageInput,
+  ): { messageId: string; deduplicated: boolean; batch?: StagedRestrictionBatch } {
+    if (!isTrustedUserSource(input.source)) {
+      throw new UntrustedAuthorizationError(
+        String(input.source),
+        `Source "${String(input.source)}" is not a trusted user input channel.`,
+      );
+    }
+    const record = this.find(projectId);
+    if (!record || record.archivedAt !== undefined) {
+      throw new Error(
+        record
+          ? 'This Project was archived. Nothing was changed.'
+          : 'This Project was deleted. Nothing was changed.',
+      );
+    }
+    const messageId = input.messageId ?? randomUUID();
+    const existingOverlay = this.ruleOverlays.get(projectId);
+    if (
+      existingOverlay?.pendingMessageIds.has(messageId) ||
+      record.userDecisions?.some((entry) => entry.messageId === messageId)
+    ) {
+      return { messageId, deduplicated: true };
+    }
+
+    const detected: (DetectedRestriction & { scope?: RestrictionScope })[] =
+      input.structuredRestrictions !== undefined
+        ? input.structuredRestrictions.map((item) => ({
+            kind: item.kind,
+            status: item.status ?? 'active',
+            ...(item.scope ? { scope: item.scope } : {}),
+            ...(item.clarificationPrompt ? { clarificationPrompt: item.clarificationPrompt } : {}),
+          }))
+        : extractRestrictionsFromUserText(input.text);
+
+    if (detected.length === 0) {
+      return { messageId, deduplicated: false };
+    }
+
+    const now = this.now();
+    const state = this.effectiveRuleState(projectId);
+    const nextRevision = state.ruleRevision + 1;
+    const defaultScope: RestrictionScope = input.scope ?? 'project';
+    const restrictions: ProjectRestriction[] = detected.map((entry) => ({
+      id: randomUUID(),
+      verbatim: input.text,
+      messageId,
+      source: input.source,
+      scope: entry.scope ?? defaultScope,
+      kind: entry.kind,
+      ruleRevision: nextRevision,
+      status: entry.status,
+      ...(entry.clarificationPrompt ? { clarificationPrompt: entry.clarificationPrompt } : {}),
+      createdAt: now,
+      updatedAt: now,
+    }));
+    const decisionStatus = restrictions.some((entry) => entry.status === 'pending-clarification')
+      ? 'pending-clarification'
+      : 'active';
+    const decision: UserDecision = {
+      id: randomUUID(),
+      verbatim: input.text,
+      messageId,
+      source: input.source,
+      scope: defaultScope,
+      kind: 'restriction',
+      ruleRevision: nextRevision,
+      status: decisionStatus,
+      restrictionIds: restrictions.map((entry) => entry.id),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const overlay: SynchronousRuleOverlay = existingOverlay ?? {
+      ruleRevision: nextRevision,
+      restrictions: [],
+      decisions: [],
+      pendingMessageIds: new Set(),
+    };
+    overlay.ruleRevision = Math.max(overlay.ruleRevision, nextRevision);
+    overlay.restrictions.push(...restrictions);
+    overlay.decisions.push(decision);
+    overlay.pendingMessageIds.add(messageId);
+    this.ruleOverlays.set(projectId, overlay);
+
+    // Immediately abort any pending gate deliveries that now violate the new restriction.
+    for (const [gate, controller] of this.gateDeliveries) {
+      if (record.waiting.includes(gate)) {
+        const check = this.evaluateAction(projectId, gateControlledAction(gate));
+        if (!check.allowed) controller.abort();
+      }
+    }
+
+    return {
+      messageId,
+      deduplicated: false,
+      batch: { messageId, ruleRevision: nextRevision, restrictions, decision },
+    };
+  }
+
+  private applyStagedBatchToRecord(
+    record: ProjectRecord,
+    batch: StagedRestrictionBatch,
+  ): ProjectRecord {
+    const existingDecisions = record.userDecisions ?? [];
+    if (existingDecisions.some((entry) => entry.messageId === batch.messageId)) {
+      return record;
+    }
+    const restrictions = [...(record.restrictions ?? []), ...batch.restrictions];
+    const userDecisions = [...existingDecisions, batch.decision];
+    const ruleRevision = Math.max(record.ruleRevision ?? 0, batch.ruleRevision);
+    const now = this.now();
+    // Invalidate existing worker commandGrants that violate the newly active restrictions.
+    const tasks = mapWorkers(record.tasks, (worker) => {
+      if (!worker.commandGrants?.length) return worker;
+      const kept = worker.commandGrants.filter(
+        (grant) =>
+          evaluateActionAgainstRestrictions({
+            projectId: record.id,
+            ruleRevision,
+            restrictions,
+            action: { kind: 'approve_gate', workerId: worker.id, text: grant.command },
+          }).allowed,
+      );
+      if (kept.length === worker.commandGrants.length) return worker;
+      const updated = { ...worker };
+      if (kept.length) updated.commandGrants = kept;
+      else delete updated.commandGrants;
+      return updated;
+    });
+    const downgradeProtection = syncDowngradeProtection(
+      record.downgradeProtection,
+      restrictions,
+      ruleRevision,
+      now,
+    );
+    const next: ProjectRecord = {
+      ...record,
+      tasks,
+      ruleRevision,
+      userDecisions,
+      restrictions,
+      actionOutcomes: this.mergeActionOutcomes(record, record.id),
+    };
+    if (downgradeProtection) next.downgradeProtection = downgradeProtection;
+    else delete next.downgradeProtection;
+    return next;
+  }
+
+  private settleStagedOverlay(
+    projectId: string,
+    batch: StagedRestrictionBatch,
+    error?: unknown,
+  ): void {
+    const overlay = this.ruleOverlays.get(projectId);
+    if (!overlay) return;
+    if (error !== undefined) {
+      // Keep the restriction frozen in memory until persistence succeeds.
+      overlay.saveFailedError = error instanceof Error ? error.message : String(error);
+      return;
+    }
+    const persistedIds = new Set(batch.restrictions.map((entry) => entry.id));
+    overlay.restrictions = overlay.restrictions.filter((entry) => !persistedIds.has(entry.id));
+    overlay.decisions = overlay.decisions.filter((entry) => entry.id !== batch.decision.id);
+    overlay.pendingMessageIds.delete(batch.messageId);
+    if (overlay.restrictions.length === 0 && overlay.decisions.length === 0) {
+      this.ruleOverlays.delete(projectId);
+    } else {
+      delete overlay.saveFailedError;
+    }
+  }
+
+  /**
+   * Ingests a trusted user message (from project.create, project.message, project.answer,
+   * open-chat session.send, or structured restriction entry). Synchronously freezes affected
+   * capabilities before awaiting persistence; keeps the pause active if saving fails.
+   */
+  ingestTrustedUserMessage(
+    projectId: string,
+    input: TrustedUserMessageInput,
+  ): Promise<TrustedUserMessageResult> {
+    const staged = this.stageTrustedRestriction(projectId, input);
+    if (staged.deduplicated || !staged.batch) {
+      return Promise.resolve({
+        messageId: staged.messageId,
+        ruleRevision: this.effectiveRuleRevision(projectId),
+        addedRestrictions: [],
+        deduplicated: staged.deduplicated,
+      });
+    }
+    const batch = staged.batch;
+    return this.change(async () => {
+      try {
+        const record = this.leadRecord(projectId);
+        const next = this.applyStagedBatchToRecord(record, batch);
+        const saved = await this.replace(next);
+        this.liveActionOutcomes.delete(projectId);
+        await this.writeLead(saved);
+        this.settleStagedOverlay(projectId, batch);
+        return {
+          messageId: batch.messageId,
+          ruleRevision: saved.ruleRevision ?? batch.ruleRevision,
+          addedRestrictions: batch.restrictions,
+          decision: batch.decision,
+          deduplicated: false,
+        };
+      } catch (error) {
+        this.settleStagedOverlay(projectId, batch, error);
+        throw new RestrictionPersistenceError(
+          projectId,
+          batch.ruleRevision,
+          `Restriction "${input.text}" could not be saved (${error instanceof Error ? error.message : String(error)}). Affected capabilities remain paused until saved.`,
+          error,
+        );
+      }
+    });
+  }
+
+  /** Retries saving any restrictions held in memory after a previous disk save failure. */
+  retryPendingRestrictionSave(projectId: string): Promise<{ saved: boolean; ruleRevision: number }> {
+    return this.change(async () => {
+      const overlay = this.ruleOverlays.get(projectId);
+      if (!overlay) {
+        return { saved: true, ruleRevision: this.effectiveRuleRevision(projectId) };
+      }
+      const record = this.leadRecord(projectId);
+      const existingDecisionIds = new Set((record.userDecisions ?? []).map((entry) => entry.id));
+      const existingRestrictionIds = new Set((record.restrictions ?? []).map((entry) => entry.id));
+      const restrictions = [
+        ...(record.restrictions ?? []),
+        ...overlay.restrictions.filter((entry) => !existingRestrictionIds.has(entry.id)),
+      ];
+      const userDecisions = [
+        ...(record.userDecisions ?? []),
+        ...overlay.decisions.filter((entry) => !existingDecisionIds.has(entry.id)),
+      ];
+      const ruleRevision = Math.max(record.ruleRevision ?? 0, overlay.ruleRevision);
+      const downgradeProtection = syncDowngradeProtection(
+        record.downgradeProtection,
+        restrictions,
+        ruleRevision,
+        this.now(),
+      );
+      const next: ProjectRecord = {
+        ...record,
+        ruleRevision,
+        restrictions,
+        userDecisions,
+        actionOutcomes: this.mergeActionOutcomes(record, projectId),
+      };
+      if (downgradeProtection) next.downgradeProtection = downgradeProtection;
+      else delete next.downgradeProtection;
+      const saved = await this.replace(next);
+      this.ruleOverlays.delete(projectId);
+      this.liveActionOutcomes.delete(projectId);
+      await this.writeLead(saved);
+      return { saved: true, ruleRevision: saved.ruleRevision ?? ruleRevision };
+    });
+  }
+
+  /** Resolves a `pending-clarification` restriction using trusted user confirmation. */
+  clarifyRestriction(
+    projectId: string,
+    restrictionId: string,
+    input: {
+      decision: 'confirm-block' | 'narrow' | 'revoke';
+      source: TrustedUserSource;
+      verbatim: string;
+      messageId?: string;
+      narrowedKinds?: readonly Exclude<RestrictionKind, 'ambiguous-restriction'>[];
+    },
+  ): Promise<{ ruleRevision: number; restrictions: ProjectRestriction[] }> {
+    if (!isTrustedUserSource(input.source)) {
+      throw new UntrustedAuthorizationError(
+        String(input.source),
+        `Untrusted source "${String(input.source)}" cannot clarify or change restrictions.`,
+      );
+    }
+    return this.change(async () => {
+      const record = this.leadRecord(projectId);
+      const current = (record.restrictions ?? []).find((entry) => entry.id === restrictionId);
+      if (!current) throw new Error(`Restriction ${restrictionId} was not found.`);
+      const now = this.now();
+      const nextRevision = Math.max(record.ruleRevision ?? 0, this.effectiveRuleRevision(projectId)) + 1;
+      const messageId = input.messageId ?? randomUUID();
+      const added: ProjectRestriction[] = [];
+
+      const updated = (record.restrictions ?? []).map((entry): ProjectRestriction => {
+        if (entry.id !== restrictionId) return entry;
+        if (input.decision === 'confirm-block') {
+          return { ...entry, status: 'active', ruleRevision: nextRevision, updatedAt: now };
+        }
+        if (input.decision === 'revoke') {
+          return { ...entry, status: 'revoked', updatedAt: now };
+        }
+        return { ...entry, status: 'superseded', updatedAt: now };
+      });
+
+      if (input.decision === 'narrow') {
+        for (const kind of input.narrowedKinds ?? []) {
+          added.push({
+            id: randomUUID(),
+            verbatim: input.verbatim,
+            messageId,
+            source: input.source,
+            scope: current.scope,
+            kind,
+            ruleRevision: nextRevision,
+            status: 'active',
+            supersedesId: restrictionId,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+
+      const restrictions = [...updated, ...added];
+      const decision: UserDecision = {
+        id: randomUUID(),
+        verbatim: input.verbatim,
+        messageId,
+        source: input.source,
+        scope: current.scope,
+        kind: input.decision === 'revoke' ? 'revocation' : 'clarification',
+        ruleRevision: nextRevision,
+        status: input.decision === 'revoke' ? 'revoked' : 'active',
+        supersedesId: restrictionId,
+        restrictionIds: added.length ? added.map((entry) => entry.id) : [restrictionId],
+        createdAt: now,
+        updatedAt: now,
+      };
+      const downgradeProtection = syncDowngradeProtection(
+        record.downgradeProtection,
+        restrictions,
+        nextRevision,
+        now,
+      );
+      const next: ProjectRecord = {
+        ...record,
+        ruleRevision: nextRevision,
+        restrictions,
+        userDecisions: [...(record.userDecisions ?? []), decision],
+      };
+      if (downgradeProtection) next.downgradeProtection = downgradeProtection;
+      else delete next.downgradeProtection;
+      const saved = await this.replace(next);
+      await this.writeLead(saved);
+      return { ruleRevision: nextRevision, restrictions: saved.restrictions ?? [] };
+    });
+  }
+
+  /** Explicitly revokes an active restriction ONLY from a trusted user source. */
+  revokeRestriction(
+    projectId: string,
+    restrictionId: string,
+    input: { source: TrustedUserSource; verbatim: string; messageId?: string },
+  ): Promise<{ ruleRevision: number }> {
+    return this.clarifyRestriction(projectId, restrictionId, {
+      decision: 'revoke',
+      source: input.source,
+      verbatim: input.verbatim,
+      messageId: input.messageId,
+    }).then(({ ruleRevision }) => ({ ruleRevision }));
   }
 
   /** Enforces strict cross-project boundaries for files, attachments, caches, waiting items, backups, and search. */
@@ -542,8 +1175,46 @@ export class ProjectService {
     });
     return this.change(async () => {
       const time = this.now();
-      const record: ProjectRecord = {
+      const id = randomUUID();
+      const detectedGoalRules = extractRestrictionsFromUserText(input.goal);
+      const goalMessageId = `goal:${id}`;
+      const goalRestrictions: ProjectRestriction[] = detectedGoalRules.map((entry) => ({
         id: randomUUID(),
+        verbatim: input.goal,
+        messageId: goalMessageId,
+        source: 'project.create',
+        scope: 'project',
+        kind: entry.kind,
+        ruleRevision: 1,
+        status: entry.status,
+        ...(entry.clarificationPrompt ? { clarificationPrompt: entry.clarificationPrompt } : {}),
+        createdAt: time,
+        updatedAt: time,
+      }));
+      const goalDecisions: UserDecision[] = goalRestrictions.length
+        ? [
+            {
+              id: randomUUID(),
+              verbatim: input.goal,
+              messageId: goalMessageId,
+              source: 'project.create',
+              scope: 'project',
+              kind: 'restriction',
+              ruleRevision: 1,
+              status: goalRestrictions.some((entry) => entry.status === 'pending-clarification')
+                ? 'pending-clarification'
+                : 'active',
+              restrictionIds: goalRestrictions.map((entry) => entry.id),
+              createdAt: time,
+              updatedAt: time,
+            },
+          ]
+        : [];
+      const downgradeProtection = goalRestrictions.length
+        ? syncDowngradeProtection(undefined, goalRestrictions, 1, time)
+        : undefined;
+      const record: ProjectRecord = {
+        id,
         name,
         goal: input.goal,
         cwd: integration?.folder ?? input.cwd,
@@ -553,6 +1224,14 @@ export class ProjectService {
         wakes: [],
         inbox: [],
         waiting: [],
+        ...(goalRestrictions.length
+          ? {
+              ruleRevision: 1,
+              restrictions: goalRestrictions,
+              userDecisions: goalDecisions,
+            }
+          : {}),
+        ...(downgradeProtection ? { downgradeProtection } : {}),
         createdAt: time,
         updatedAt: time,
       };
@@ -720,6 +1399,17 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent();
       const record = this.leadRecord(projectId);
+      const specs = tasks.map((task) => ({
+        ...task,
+        dependsOn:
+          task.dependsOn ?? record.tasks.find((entry) => entry.id === task.id)?.dependsOn ?? [],
+      }));
+      const rendered = renderPlan({ goal: record.goal, tasks: specs });
+      const activePlanText = specs
+        .filter((spec) => record.tasks.find((entry) => entry.id === spec.id)?.state !== 'done')
+        .map((spec) => `${spec.id} ${spec.title} ${spec.doneWhen} ${spec.assumptions.join(' ')}`)
+        .join('\n');
+      this.assertActionAllowed(projectId, { kind: 'update_plan', text: activePlanText });
       const current = await this.readPlan(projectId);
       if (current && current.version !== baseVersion) {
         const reason = baseVersion
@@ -729,19 +1419,12 @@ export class ProjectService {
           `${reason} Current plan below; apply your change to it.\n${current.content}\nVersion: ${current.version}`,
         );
       }
-      checkCurrent();
-      const specs = tasks.map((task) => ({
-        ...task,
-        dependsOn:
-          task.dependsOn ?? record.tasks.find((entry) => entry.id === task.id)?.dependsOn ?? [],
-      }));
-      return this.writePlan(
-        record,
-        renderPlan({ goal: record.goal, tasks: specs }),
-        current?.content,
-        baseVersion,
-        checkCurrent,
-      );
+      const checkWithRules = () => {
+        checkCurrent();
+        this.assertActionAllowed(projectId, { kind: 'update_plan', text: activePlanText });
+      };
+      checkWithRules();
+      return this.writePlan(record, rendered, current?.content, baseVersion, checkWithRules);
     });
   }
 
@@ -822,6 +1505,7 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent();
       const record = this.leadRecord(projectId);
+      this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
       const tasks = await this.tasksAt(record, planVersion);
       const task = tasks.find((t) => t.id === taskId);
       if (!task) throw new Error(`${taskId} is not in PLAN.md. Add it with update_plan first.`);
@@ -852,7 +1536,10 @@ export class ProjectService {
       await this.writeLeadAfter(
         await this.replace(
           { ...record, tasks: tasks.map((t) => (t === task ? resolved : t)) },
-          checkCurrent,
+          () => {
+            checkCurrent();
+            this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
+          },
         ),
       );
       return { task: taskId, state: resolved.state, summary };
@@ -884,6 +1571,23 @@ export class ProjectService {
     return this.change(async () => {
       launch.checkCurrent();
       const record = this.leadRecord(projectId);
+      const briefPayload = [
+        launch.brief.title,
+        launch.brief.fields.task,
+        launch.brief.fields['done when'],
+        launch.brief.fields.context,
+        launch.brief.fields['already decided'],
+      ].join('\n');
+      const checkWithRules = () => {
+        launch.checkCurrent();
+        this.assertActionAllowed(projectId, {
+          kind: 'start_agent',
+          taskId,
+          workerId: launch.workerId,
+          text: briefPayload,
+        });
+      };
+      checkWithRules();
       const { plan, tasks } = await this.planAt(record, launch.planVersion);
       const task = tasks.find((t) => t.id === taskId);
       const spec = plan.tasks.find((t) => t.id === taskId);
@@ -984,7 +1688,10 @@ export class ProjectService {
           : [...task.workers, bound],
       };
       const next = { ...record, tasks: tasks.map((t) => (t === task ? updated : t)) };
-      return { ...admission, ...(await this.bindWorker(next, taskId, bound, launch)) };
+      return {
+        ...admission,
+        ...(await this.bindWorker(next, taskId, bound, { ...launch, checkCurrent: checkWithRules })),
+      };
     });
   }
 
@@ -1471,6 +2178,9 @@ export class ProjectService {
         const record = this.leadRecord(projectId);
         if (delivery.signal.aborted || !record.waiting.includes(gate))
           throw new Error('That step was already answered or cancelled.');
+        if (decision === 'Approve') {
+          this.assertActionAllowed(projectId, gateControlledAction(gate));
+        }
         const worktree = deliveryWorktree?.(gate);
         if (deliveryWorktree && !worktree)
           throw new Error('This Project worker is no longer active.');
@@ -1980,6 +2690,14 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.leadRecord(projectId);
+      if (wake.kind === 'pull-request') {
+        this.assertActionAllowed(projectId, {
+          kind: 'external_pr',
+          touchesNetwork: true,
+          touchesOutbound: true,
+          text: `${wake.url} ${wake.note}`,
+        });
+      }
       if (wake.kind === 'time' && wake.at > this.now() + MAX_WAKE_MINUTES * 60_000)
         throw new Error(WAKE_TOO_LATE);
       const replaces = (known: ProjectWake) =>
@@ -2042,12 +2760,41 @@ export class ProjectService {
   /** Queues a message of the user's or Bot's, or a worker's report, for the lead's next turn. */
   queueWake(
     projectId: string,
-    wake: { kind: 'message' | 'bot' | 'report'; text: string },
+    wake: { kind: 'message' | 'bot' | 'report'; text: string; messageId?: string },
   ): Promise<void> {
+    const staged =
+      wake.kind === 'message'
+        ? this.stageTrustedRestriction(projectId, {
+            text: wake.text,
+            source: 'project.message',
+            messageId: wake.messageId,
+          })
+        : undefined;
     return this.change(async () => {
-      const record = this.leadRecord(projectId);
-      const inbox = this.appendWake(record, this.leadWake(wake.kind, wake.text));
-      await this.writeLeadAfter(await this.replace({ ...record, inbox }));
+      try {
+        const record = this.leadRecord(projectId);
+        const withRules = staged?.batch
+          ? this.applyStagedBatchToRecord(record, staged.batch)
+          : record;
+        const inbox = this.appendWake(withRules, this.leadWake(wake.kind, wake.text));
+        const saved = await this.writeLeadAfter(await this.replace({ ...withRules, inbox }));
+        if (staged?.batch) {
+          this.liveActionOutcomes.delete(projectId);
+          this.settleStagedOverlay(projectId, staged.batch);
+        }
+        return void saved;
+      } catch (error) {
+        if (staged?.batch) {
+          this.settleStagedOverlay(projectId, staged.batch, error);
+          throw new RestrictionPersistenceError(
+            projectId,
+            staged.batch.ruleRevision,
+            `Restriction "${wake.text}" could not be saved (${error instanceof Error ? error.message : String(error)}). Affected capabilities remain paused until saved.`,
+            error,
+          );
+        }
+        throw error;
+      }
     });
   }
 
@@ -2200,28 +2947,57 @@ export class ProjectService {
     answer: string,
     from: 'message' | 'bot' = 'message',
   ): Promise<void> {
+    const waitingItem = this.find(projectId)?.waiting.find(({ id }) => id === waitingId);
+    const staged =
+      from === 'message' && waitingItem && waitingItem.kind !== 'gate'
+        ? this.stageTrustedRestriction(projectId, {
+            text: answer,
+            source: 'project.answer',
+            messageId: `answer:${waitingId}:${answer}`,
+          })
+        : undefined;
     return this.change(async () => {
-      const record = this.leadRecord(projectId);
-      // Another window may have answered first; its answer stands.
-      const item = record.waiting.find(({ id }) => id === waitingId);
-      if (!item) throw new Error('That is no longer waiting on you.');
-      if (item.kind === 'gate') throw new Error('A gate goes back to its worker, not the lead.');
-      const who = from === 'bot' ? 'Bot' : 'The user';
-      const text =
-        item.kind === 'question'
-          ? `You asked: ${item.text}\n${who} answered: ${answer}`
-          : `About: ${item.text}\n${who} said: ${answer}`;
-      // Saving reconciles the task, which resumes once nothing else holds it.
-      const stays = item.kind === 'failure' && !item.choices;
-      const answered = {
-        ...record,
-        waiting: stays ? record.waiting : record.waiting.filter((entry) => entry !== item),
-        inbox: this.appendWake(record, this.leadWake(from, text)),
-      };
-      const leadFailure = item.kind === 'failure' && item.taskId === undefined;
-      await this.writeLeadAfter(
-        await this.replace(leadFailure ? withoutHeldLead(answered) : answered),
-      );
+      try {
+        const record = this.leadRecord(projectId);
+        // Another window may have answered first; its answer stands.
+        const item = record.waiting.find(({ id }) => id === waitingId);
+        if (!item) throw new Error('That is no longer waiting on you.');
+        if (item.kind === 'gate') throw new Error('A gate goes back to its worker, not the lead.');
+        const withRules = staged?.batch
+          ? this.applyStagedBatchToRecord(record, staged.batch)
+          : record;
+        const who = from === 'bot' ? 'Bot' : 'The user';
+        const text =
+          item.kind === 'question'
+            ? `You asked: ${item.text}\n${who} answered: ${answer}`
+            : `About: ${item.text}\n${who} said: ${answer}`;
+        // Saving reconciles the task, which resumes once nothing else holds it.
+        const stays = item.kind === 'failure' && !item.choices;
+        const answered = {
+          ...withRules,
+          waiting: stays ? withRules.waiting : withRules.waiting.filter((entry) => entry.id !== item.id),
+          inbox: this.appendWake(withRules, this.leadWake(from, text)),
+        };
+        const leadFailure = item.kind === 'failure' && item.taskId === undefined;
+        await this.writeLeadAfter(
+          await this.replace(leadFailure ? withoutHeldLead(answered) : answered),
+        );
+        if (staged?.batch) {
+          this.liveActionOutcomes.delete(projectId);
+          this.settleStagedOverlay(projectId, staged.batch);
+        }
+      } catch (error) {
+        if (staged?.batch) {
+          this.settleStagedOverlay(projectId, staged.batch, error);
+          throw new RestrictionPersistenceError(
+            projectId,
+            staged.batch.ruleRevision,
+            `Restriction "${answer}" could not be saved (${error instanceof Error ? error.message : String(error)}). Affected capabilities remain paused until saved.`,
+            error,
+          );
+        }
+        throw error;
+      }
     });
   }
 
@@ -2769,4 +3545,26 @@ async function isDirectory(path: string): Promise<boolean> {
     (info) => info.isDirectory(),
     () => false,
   );
+}
+
+function gateControlledAction(gate: Gate): ControlledActionRequest {
+  const step = gate.step;
+  if ('requestId' in step) {
+    return {
+      kind: 'approve_gate',
+      taskId: gate.taskId,
+      workerId: gate.workerId,
+      text: [gate.text, step.detail, step.diff].filter(Boolean).join('\n'),
+    };
+  }
+  return {
+    kind: 'approve_gate',
+    taskId: gate.taskId,
+    workerId: gate.workerId,
+    touchesMerge: step.kind === 'merge-to-main',
+    touchesPublish: step.kind === 'deploy',
+    touchesDelete: step.kind === 'delete',
+    touchesOutbound: step.kind === 'send-outside',
+    text: [gate.text, step.what, step.command, step.why].filter(Boolean).join('\n'),
+  };
 }

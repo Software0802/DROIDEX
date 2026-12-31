@@ -173,6 +173,86 @@ export type ProjectWaiting = {
     }
 );
 
+/** Trusted user input channels that may add restrictions or record user decisions. */
+export type TrustedUserSource =
+  | 'project.create'
+  | 'project.message'
+  | 'project.answer'
+  | 'session.send'
+  | 'structured';
+
+/** Untrusted channels that may NEVER expand permissions or revoke/weaken restrictions. */
+export type UntrustedSource =
+  | 'tool-output'
+  | 'repo-file'
+  | 'worker-report'
+  | 'bot'
+  | 'model-text';
+
+export type RestrictionKind =
+  | 'local-only'
+  | 'no-cloud'
+  | 'no-outbound'
+  | 'no-network'
+  | 'no-delete'
+  | 'no-merge'
+  | 'no-publish'
+  | 'ambiguous-restriction';
+
+export type RestrictionStatus = 'active' | 'pending-clarification' | 'superseded' | 'revoked';
+
+export type RestrictionActionOutcome =
+  | 'blocked'
+  | 'already-sent'
+  | 'unknown'
+  | 'unconfirmed-stop';
+
+export type RestrictionScope = 'project' | `task:${string}`;
+
+/** Persistent user restriction bound to exact user words, source, scope, and ruleRevision. */
+export interface ProjectRestriction {
+  id: string;
+  verbatim: string;
+  messageId: string;
+  source: TrustedUserSource;
+  scope: RestrictionScope;
+  kind: RestrictionKind;
+  ruleRevision: number;
+  status: RestrictionStatus;
+  supersedesId?: string;
+  clarificationPrompt?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Persistent audit record of trusted user decisions (restrictions, clarifications, revocations). */
+export interface UserDecision {
+  id: string;
+  verbatim: string;
+  messageId: string;
+  source: TrustedUserSource;
+  scope: RestrictionScope;
+  kind: 'restriction' | 'clarification' | 'revocation' | 'note';
+  ruleRevision: number;
+  status: RestrictionStatus;
+  supersedesId?: string;
+  restrictionIds?: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Audit record distinguishing blocked, already-sent, unknown, and unconfirmed-stop actions. */
+export interface TrackedActionOutcome {
+  id: string;
+  action: string;
+  taskId?: string;
+  workerId?: string;
+  ruleRevision: number;
+  outcome: RestrictionActionOutcome;
+  reason: string;
+  at: number;
+}
+
 /** Protection marker preventing legacy writers from mutating or executing a Project with v2-only rules/intents. */
 export interface ProjectDowngradeProtection {
   minWriterVersion: number;
@@ -215,6 +295,14 @@ export interface ProjectRecord {
   /** The failed lead chat, which takes no wake until it is restarted, answers a turn, or its reset wake fires. */
   heldLead?: string;
   waiting: ProjectWaiting[];
+  /** Monotonic revision incremented on every trusted restriction or decision change. */
+  ruleRevision?: number;
+  /** Persistent user decisions with verbatim origin and superseding lineage. */
+  userDecisions?: UserDecision[];
+  /** Active, pending-clarification, superseded, and revoked Project restrictions. */
+  restrictions?: ProjectRestriction[];
+  /** Tracked controlled-action outcomes (blocked, already-sent, unknown, unconfirmed-stop). */
+  actionOutcomes?: TrackedActionOutcome[];
   /** Present when active v2 restrictions or pending intents must block legacy v1 blind writes. */
   downgradeProtection?: ProjectDowngradeProtection;
   /** Explicit read-only copies imported from other Projects; never grants permissions on the source Project. */

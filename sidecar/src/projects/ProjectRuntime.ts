@@ -190,6 +190,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private readonly restartedLeads = new Set<string>();
   /** Retain an idle turn until its tools and any resulting lead wake settle. */
   private readonly workerTurns = new Map<string, WorkerTurn>();
+  /** In-flight trusted restriction persistence writes, tracked for deterministic flush/reconcile. */
+  private readonly pendingRestrictionSaves = new Set<Promise<void>>();
 
   private readonly gh: GhRunner = ghRunner();
 
@@ -1004,6 +1006,12 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
 
         const tasks = this.projects.leadRecord(projectId).tasks;
         if (isBlocked(tasks, spec)) return;
+        this.projects.assertActionAllowed(projectId, {
+          kind: 'start_agent',
+          taskId: id,
+          workerId,
+          text: brief.content,
+        });
         checkReview(tasks, parsedPlan.value, spec, task);
         workerModel(harness, info, model);
         workerEffort(info, model, task.queuedLaunch.effort, task.queuedLaunch.ultracode);
@@ -1018,6 +1026,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
               workerId,
               label: task.label,
               queue: false,
+              actionText: brief.content,
             },
             previous: task,
             planVersion: plan.version,
@@ -1146,14 +1155,65 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     };
   }
 
-  /** What the user types to the lead are their words too, as a wake's messages are. */
-  heardUser(appSessionId: string, text: string): void {
+  /**
+   * Immediately freezes and persists any restriction from an open-chat user submission,
+   * decoupled from chat delivery/wake queues so same-turn checks see it at once.
+   */
+  onUserMessageSubmitted(appSessionId: string, text: string, messageId?: string): void {
     const projectId = this.ledBy(appSessionId);
     if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return;
+    const beforeRev = this.projects.effectiveRuleRevision(projectId);
+    const savePromise = this.projects
+      .ingestTrustedUserMessage(projectId, {
+        text,
+        source: 'session.send',
+        messageId,
+      })
+      .then(async (result) => {
+        if (result.addedRestrictions.length > 0 && result.ruleRevision > beforeRev) {
+          const record = this.projects.find(projectId);
+          for (const task of record?.tasks ?? []) {
+            for (const worker of task.workers) {
+              if ((worker.resumeState ?? worker.state) === 'working' && worker.appSessionId) {
+                await this.projects.recordActionOutcome(projectId, {
+                  action: 'running_worker',
+                  taskId: task.id,
+                  workerId: worker.id,
+                  outcome: 'unconfirmed-stop',
+                  reason: `Worker ${worker.id} was already running when ruleRevision ${String(result.ruleRevision)} took effect; stop not yet confirmed.`,
+                });
+              }
+            }
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        this.failed(projectId, errorMessage(error));
+      });
+    const tracked = savePromise.finally(() => {
+      this.pendingRestrictionSaves.delete(tracked);
+    });
+    this.pendingRestrictionSaves.add(tracked);
+  }
+
+  /** Awaits all currently queued trusted-restriction persistence writes (useful for reconciliation & tests). */
+  async flushRestrictionSaves(): Promise<void> {
+    while (this.pendingRestrictionSaves.size > 0) {
+      await Promise.all([...this.pendingRestrictionSaves]);
+    }
+  }
+
+  /** What the user types to the lead are their words too, as a wake's messages are. */
+  heardUser(appSessionId: string, text: string, messageId?: string): void {
+    const projectId = this.ledBy(appSessionId);
+    if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return;
+    const id = messageId ?? randomUUID();
+    this.onUserMessageSubmitted(appSessionId, text, id);
     const wake = this.wakes.get(projectId) ?? { messages: [], posted: 0 };
+    if (wake.messages.some((entry) => entry.id === id)) return;
     this.wakes.set(projectId, {
       ...wake,
-      messages: [...wake.messages, { id: randomUUID(), text }],
+      messages: [...wake.messages, { id, text }],
     });
   }
 
@@ -1667,7 +1727,17 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     current: () => boolean,
   ) {
     const isCurrent = () => !this.closed && current();
+    const checkAllowed = () => {
+      this.projects.assertActionAllowed(projectId, {
+        kind: 'start_agent',
+        taskId: input.taskId,
+        workerId: input.workerId,
+        ...(input.executionLocation ? { executionLocation: input.executionLocation } : {}),
+        ...(input.actionText ? { text: input.actionText } : {}),
+      });
+    };
     if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+    checkAllowed();
     const record = this.projects.leadRecord(projectId);
     const key = workspaceKey(projectId, input.workerId);
     if (this.startingWorkers.has(key) || this.doneAutoFixes.has(key))
@@ -1729,6 +1799,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           }
           await update;
           if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+          checkAllowed();
         }
         created = await createThreadWorkspace({
           cwd: record.cwd,
@@ -1739,6 +1810,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         workspace = { worktree: created.cwd, branch: created.branch };
       }
       if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+      checkAllowed();
       if (input.queue) {
         const queued = { ...workspace, ports: null };
         await bindWorkspace(queued);
@@ -1750,6 +1822,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         this.loadDefaultBranch(record.cwd),
       ]);
       if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+      checkAllowed();
       const assignment = {
         worktree: workspace.worktree,
         branch: workspace.branch,
@@ -1780,6 +1853,16 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     bind: Bind,
     isCurrent: () => boolean,
   ) {
+    const checkAllowed = () => {
+      this.projects.assertActionAllowed(projectId, {
+        kind: 'start_agent',
+        taskId: input.taskId,
+        workerId: input.workerId,
+        ...(input.executionLocation ? { executionLocation: input.executionLocation } : {}),
+        ...(input.actionText ? { text: input.actionText } : {}),
+      });
+    };
+    checkAllowed();
     const assignment = { worktree, branch, ports: portRangeEnv(ports).DROIDEX_PORT_RANGE };
     const opened = await this.sessions.open(
       {
@@ -1798,6 +1881,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       },
       async ({ appSessionId }) => {
         if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+        checkAllowed();
         return bind({ ...assignment, appSessionId });
       },
       isCurrent,
@@ -1821,6 +1905,15 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     message: string,
     isCurrent: () => boolean,
   ): Promise<'now' | 'next-turn' | 'unknown'> {
+    const found = this.findWorker(appSessionId);
+    if (found) {
+      this.projects.assertActionAllowed(found.projectId, {
+        kind: 'message_worker',
+        taskId: found.taskId,
+        workerId: found.worker.id,
+        text: message,
+      });
+    }
     const worker = this.sessions.get(appSessionId);
     if (worker?.streaming && (await this.sessions.steer(appSessionId, message, isCurrent, false)))
       return 'now';

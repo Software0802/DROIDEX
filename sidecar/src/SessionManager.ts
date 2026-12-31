@@ -1912,12 +1912,14 @@ export class SessionManager {
           this.timeline.appendError(cmd.appSessionId, resolved.message);
           return;
         }
+        const userMessageId = randomUUID();
+        this.projectTools?.onUserMessageSubmitted?.(cmd.appSessionId, cmd.text, userMessageId);
         return this.sendFromUser(
           cmd,
           sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd),
           {
             onUserDelivery: (appSessionId) => {
-              this.projectTools?.heardUser(appSessionId, cmd.text);
+              this.projectTools?.heardUser(appSessionId, cmd.text, userMessageId);
               this.computerUse.followUser(appSessionId, cmd.text);
             },
             isCurrent: this.stillOrdinary(cmd.appSessionId),

@@ -60,8 +60,13 @@ export interface ProjectSessionTools {
   mayContinue(appSessionId: string, projectTools: ProjectToolSet): Promise<boolean>;
   /** Why the Project worker cannot take a manual turn. */
   refusedTurn(appSessionId: string, projectTools: ProjectToolSet): string | undefined;
+  /**
+   * The user submitted a message into an open chat; for a Project lead this
+   * immediately freezes and persists any new restriction before delivery/wake.
+   */
+  onUserMessageSubmitted?(appSessionId: string, text: string, messageId?: string): void;
   /** The user typed into a chat; a lead may pass these words on as the user's. */
-  heardUser(appSessionId: string, text: string): void;
+  heardUser(appSessionId: string, text: string, messageId?: string): void;
 }
 
 /** Archived Projects grant no tools. Their worker chats remain history-only. */

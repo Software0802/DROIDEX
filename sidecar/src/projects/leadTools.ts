@@ -117,6 +117,8 @@ export interface LeadToolPort {
       label: string;
       reviewBase?: string;
       queue: boolean;
+      actionText?: string;
+      executionLocation?: 'local' | 'cloud' | 'remote';
     },
     bind: (assignment: Assignment) => Promise<string>,
   ) => Promise<Assignment | null | undefined | 'unknown'>;
@@ -381,8 +383,21 @@ export function leadTools(
         );
     }
     // The switch can change while the new chat opens. Check again at admission.
+    const actionText = [
+      spec.title,
+      input.task_text,
+      spec.doneWhen,
+      input.context ?? '',
+      input.already_decided ?? '',
+    ].join('\n');
     function checkStart() {
       current();
+      projects.assertActionAllowed(projectId, {
+        kind: 'start_agent',
+        taskId: id,
+        ...(previous ? { workerId: previous.id } : {}),
+        text: actionText,
+      });
       if (previous?.appSessionId && port.prWatch?.autoFixes(previous.appSessionId))
         throw new Error(
           `Auto-fix is on for ${previous.id}'s pull request and fixes it in ${previous.id}'s chat. Leave the fixes to it, or ask the user to turn Auto-fix off before restarting ${previous.id}.`,
@@ -439,6 +454,7 @@ export function leadTools(
           restart: !!previous,
           effort,
           ultracode,
+          actionText,
         },
         reviewBase,
         title: input.title?.trim(),
@@ -546,9 +562,25 @@ export function leadTools(
     worker: ProjectWorker | undefined,
     details = false,
   ) {
+    projects.assertActionAllowed(projectId, {
+      kind: 'external_pr',
+      taskId: id,
+      ...(worker ? { workerId: worker.id } : {}),
+      touchesNetwork: true,
+      touchesOutbound: true,
+      text: worker?.branch ?? id,
+    });
     if (!worker?.branch) throw new Error(`${id} has no branch yet. Start it with start_agent.`);
     const pr = await pullRequests.view(worker.branch, record.cwd, details);
     current();
+    projects.assertActionAllowed(projectId, {
+      kind: 'external_pr',
+      taskId: id,
+      workerId: worker.id,
+      touchesNetwork: true,
+      touchesOutbound: true,
+      text: worker.branch,
+    });
     if (pr.status === 'ok') {
       if (!('number' in pr)) throw new Error('gh did not return the pull request details.');
       return pr;
@@ -690,6 +722,11 @@ export function leadTools(
         summary: line(600).describe(`Keep it under 400 characters. ${PROJECT_PROSE_GUIDE}`),
       }),
       async ({ task: id, summary }, record) => {
+        projects.assertActionAllowed(projectId, {
+          kind: 'resolve_task',
+          taskId: id,
+          text: summary,
+        });
         const { plan } = await taskFor(record, id);
         return projects.resolveTask(projectId, id, summary.trim(), plan.version, current);
       },
@@ -769,6 +806,12 @@ export function leadTools(
             );
           message = `From the lead:\n\n${text}`;
         }
+        projects.assertActionAllowed(projectId, {
+          kind: 'message_worker',
+          taskId: id,
+          workerId: target.worker.id,
+          text: message,
+        });
         const delivered = await port.messageWorker(target.worker.appSessionId, message);
         return { task: id, sender, delivered };
       },
@@ -965,7 +1008,22 @@ export function leadTools(
             };
           }),
         );
-        return { plan_version: plan?.version ?? null, running, limit: null, tasks };
+        return {
+          plan_version: plan?.version ?? null,
+          running,
+          limit: null,
+          rule_revision: projects.effectiveRuleRevision(projectId),
+          unsaved_restriction_hold: projects.unsavedRestrictionHold(projectId) ?? null,
+          active_restrictions: projects.activeRestrictions(projectId).map((rule) => ({
+            id: rule.id,
+            kind: rule.kind,
+            status: rule.status,
+            scope: rule.scope,
+            rule_revision: rule.ruleRevision,
+            verbatim: rule.verbatim,
+          })),
+          tasks,
+        };
       },
     ),
     define(
@@ -1004,7 +1062,14 @@ export function leadTools(
       'update_plan',
       'Replace PLAN.md with the full task list. Keep every task that is done or has a worker; add tasks for new work at any time. After the first plan, use base_version from list_agents. If the saved plan cannot be read, the change is checked against the Project record only.',
       planInput,
-      async (input) => {
+      async (input, record) => {
+        const planSummary = [
+          input.reason,
+          ...input.tasks
+            .filter((entry) => record.tasks.find((task) => task.id === entry.id)?.state !== 'done')
+            .map((entry) => `${entry.id} ${entry.title} ${entry.done_when}`),
+        ].join('\n');
+        projects.assertActionAllowed(projectId, { kind: 'update_plan', text: planSummary });
         const result = await projects.updatePlan(
           projectId,
           input.base_version,
@@ -1144,7 +1209,15 @@ export async function launchWorker(
     brief: Brief;
   },
 ) {
-  const { taskId, queue, workerId, label, ...queuedLaunch } = settings;
+  const {
+    taskId,
+    queue,
+    workerId,
+    label,
+    actionText: _actionText,
+    executionLocation: _executionLocation,
+    ...queuedLaunch
+  } = settings;
   const handoff = settings.moved && (await projects.readHandoff(projectId, taskId, workerId));
   let queuePosition: number | undefined;
   let settle: ((outcome: 'accepted' | 'refused' | 'unknown') => Promise<void>) | undefined;

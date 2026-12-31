@@ -347,9 +347,14 @@ manager = new SessionManager(
         ) ?? false,
       refusedTurn: (appSessionId, projectTools) =>
         openProjectRuntime?.refusedTurn(appSessionId, projectTools),
-      heardUser: (appSessionId, text) => {
+      onUserMessageSubmitted: (appSessionId, text, messageId) => {
         whenProjectsOpen((runtime) => {
-          runtime.heardUser(appSessionId, text);
+          runtime.onUserMessageSubmitted(appSessionId, text, messageId);
+        });
+      },
+      heardUser: (appSessionId, text, messageId) => {
+        whenProjectsOpen((runtime) => {
+          runtime.heardUser(appSessionId, text, messageId);
         });
       },
     },

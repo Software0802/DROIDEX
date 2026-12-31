@@ -42,6 +42,7 @@ export const BOT_MEMORY_LIMIT = 12_000;
 /** How often a reminder comes back: at the same local time, or every so many minutes. */
 export const BOT_REMINDER_REPEATS = ['daily', 'weekdays', 'weekly'] as const;
 export const BOT_REMINDER_MIN_MINUTES = 5;
+export const BOT_REMINDER_TEXT_LIMIT = 500;
 export type BotReminderRepeat = (typeof BOT_REMINDER_REPEATS)[number] | number;
 
 const ONE_EMOJI =

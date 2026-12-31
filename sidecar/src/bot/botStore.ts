@@ -377,8 +377,11 @@ const timeWatchSchema = z
     /** What the user sees it by. */
     title: z.string().min(1).optional(),
     reason: z.string().min(1),
-    /** `due` until Home has it. One that was heard or cancelled, or lost its commitment, leaves the record. */
-    state: z.enum(['active', 'due']),
+    /**
+     * `due` until Home has it. One that was heard or cancelled, or lost its commitment, leaves the
+     * record. `off` is the user's switch: it does not come until they turn it back on.
+     */
+    state: z.enum(['active', 'due', 'off']),
     createdAt: counter,
   })
   .strict();

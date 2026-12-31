@@ -170,7 +170,7 @@ On mount: `refresh()`. Harness sign-in and usage are read with a snapshot; signi
 | Name, personality, appearance | `snapshot.profile` | `updateProfile({ expectedRevision, changes })` |
 | Instructions | `snapshot.instructions` `{ text, limit, revision }` | `updateInstructions({ expectedRevision, text })` |
 | Memory | `snapshot.memory` `{ items[{ id, text, at }], revision }` | `updateMemory({ expectedRevision, items })` |
-| Reminders and routines | `snapshot.reminders[]` | `cancelReminder(id)` |
+| Scheduled | `snapshot.reminders[]` | `saveReminder`, `switchReminder(id, on)`, `cancelReminder(id)` |
 | Home harness, model, effort | `snapshot.home`, `snapshot.customize` | `updateHomeSettings` |
 | Delegation | `snapshot.delegation`, `snapshot.customize`, `snapshot.quota` | `updateDelegation({ expectedRevision, delegation })` |
 | Connectors | nothing yet (section 7) | |
@@ -285,7 +285,7 @@ For a permission, `result` does not prove the action ran. Refusals carry display
 
 **Memory** is Bot's own notes. It writes them itself, so conflicts are real. Send the whole list: kept items with `id`, new ones without.
 
-**Reminders and routines.** `{ id, at, repeat?, until?, text, commitmentId? }`, next first; `repeat` is `daily`, `weekdays`, `weekly` or a number of minutes, and `until` is when a repeating one stops by itself. Bot changes the rhythm in place, so a row keeps its `id`. Bot creates them when asked; here the user can only remove one. A time in the past means it came due and Bot has not taken it up yet: show it as due.
+**Reminders and routines.** `{ id, at, repeat?, until?, title?, text, commitmentId?, off? }`, next first; `repeat` is `daily`, `weekdays`, `weekly` or a number of minutes, and `until` is when a repeating one stops by itself. Bot changes the rhythm in place, so a row keeps its `id`. Bot creates them when asked, and the user can add, change, switch off and remove them here; Bot hears of each, and only the user turns one back on. A time in the past on one that is not `off` means it came due and Bot has not taken it up yet: show it as due.
 
 **Delegation.** Send the whole object without `revision`.
 

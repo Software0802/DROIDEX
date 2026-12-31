@@ -906,6 +906,16 @@ export class BotClient {
     return this.sendResultCommand('bot.reminder.cancel', { reminderId });
   }
 
+  saveReminder(
+    input: CommandInput<'bot.reminder.save'>,
+  ): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.reminder.save', input);
+  }
+
+  switchReminder(reminderId: string, on: boolean): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.reminder.switch', { reminderId, on });
+  }
+
   updateDelegation(
     input: CommandInput<'bot.delegation.update'>,
   ): Promise<BotCommandOutcome<{ seq: number }>> {

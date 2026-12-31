@@ -223,6 +223,8 @@ test('every bot.* command is answered over the bridge, and the commits behind th
   await commit({ type: 'bot.instructions.update', expectedRevision: 0, text: 'Small PRs.' });
   await commit({ type: 'bot.memory.update', expectedRevision: 0, items: [{ text: 'Night owl.' }] });
   await h.service.setTimeWatch({ ...REMINDER, at: Date.now() + 60_000 });
+  await commit({ type: 'bot.reminder.save', reminderId: REMINDER.watchId, text: 'Stretch.' });
+  await commit({ type: 'bot.reminder.switch', reminderId: REMINDER.watchId, on: false });
   await commit({ type: 'bot.reminder.cancel', reminderId: REMINDER.watchId });
   const { revision: expectedRevision, ...delegation } = snapshot.delegation;
   await commit({
@@ -358,6 +360,12 @@ test('no command sent again after a restart changes what Bot saved', async (t) =
     () => ({ type: 'bot.home.send', text: 'Ship it' }),
     () => ({ type: 'bot.home.stop' }),
     () => ({ type: 'bot.home.react', messageId, reaction: '👍' }),
+    () => ({
+      type: 'bot.reminder.save',
+      text: 'Stretch.',
+      schedule: { repeat: 'daily', minute: 540 },
+    }),
+    () => ({ type: 'bot.reminder.switch', reminderId: REMINDER.watchId, on: false }),
     () => ({ type: 'bot.reminder.cancel', reminderId: REMINDER.watchId }),
     () => ({
       type: 'bot.memory.update',

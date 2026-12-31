@@ -875,7 +875,9 @@ user" settings block on the next delivered turn when the revision changed.
 - **Reminders and routines** are `time` watches. One may serve no commitment, and
   one may repeat, at the same local time or every so many minutes (5 at the least, and
   then only with an end within 30 days). Home sets the rhythm by how urgent the user said it is, changes it
-  in place with `watchId`, and cancels it once it is served. A Mac that was off gets one
+  in place with `watchId`, and cancels it once it is served. The user adds, changes,
+  removes and switches them off in the panel; Home hears of each, and only the user turns one
+  back on. None comes while Bot is paused. A Mac that was off, or a Bot that was paused, gets one
   wake, not one for each it missed. One that came due stays listed until Home has it.
 - **A Home turn that fails** leaves a `notice` in the conversation, with the reset
   time when a usage limit ended it. Its input is never sent again. Home is told
@@ -1096,6 +1098,7 @@ by the ledger. Every command below also names its Bot with `botId`, except
 | `bot.instructions.update { expectedRevision, text }` | `bot.result`; a conflict returns the current text and revision |
 | `bot.memory.update { expectedRevision, items: [{ id?, text }] }` | `bot.result`; replaces the whole list |
 | `bot.reminder.cancel { reminderId }` | `bot.result` |
+| `bot.reminder.save { reminderId?, text, schedule? }`, `bot.reminder.switch { reminderId, on }` | `bot.result` |
 | `bot.delegation.update`, `bot.rules.update` (each with `expectedRevision`) | `bot.result` |
 | `bot.pause`, `bot.resume` | `bot.result` |
 | `bot.restart` | `bot.result`; Home goes on in a fresh session from its checkpoint, whatever the old one was at. Children keep working. Refused while Home moves to other settings, unless a new model still waits for the running turn: the fresh session then opens on it |

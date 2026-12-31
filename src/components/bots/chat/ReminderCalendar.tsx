@@ -41,7 +41,8 @@ export function ReminderCalendar({
 }) {
   const botId = useBotId();
   const draftId = chatDraft(botId);
-  const { reminders } = snapshot;
+  // One you switched off comes on no day.
+  const reminders = snapshot.reminders.filter(({ off }) => !off);
   const today = startOfDay(Date.now());
   const [day, setDay] = useState(() => startOfDay(Math.max(start, today.getTime())));
   const [month, setMonth] = useState(day);

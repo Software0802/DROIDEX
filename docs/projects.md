@@ -501,7 +501,9 @@ the first plan; `project.worker.plan.read` with `project.worker.plan.result`, a
 worker's newest to-do list read from its stored chat, for one older than the
 history the window holds; and `project.file.read` and `project.file.write` with
 `project.file.result`; `project.context.read` with `project.context.result`, the
-three layers, their exact text and estimates; and `project.context.change` (pin
+three layers, their exact text and estimates; `project.usage.read` with
+`project.usage.result`, the tokens the Project's own chats used by harness, model
+and task, as [the usage ledger](usage.md#project-usage) counted them; and `project.context.change` (pin
 a note, add or edit one, set the instructions, remember or forget a line) with
 `project.result`. `project.message` queues the user's message for the
 lead's next wake. `project.answer` answers a "Waiting on you" item. Approve or

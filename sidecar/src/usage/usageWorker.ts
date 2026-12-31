@@ -97,6 +97,11 @@ async function handle(envelope: UsageWorkerEnvelope): Promise<void> {
       reply(replyPort, { ok: true, value: database.recordDroidexSessions(request.ids) });
       return;
     }
+    if (request.type === 'session-usage') {
+      const rows = database.sessionUsage(request.sessionIds);
+      reply(replyPort, { ok: true, value: { rows, sync: syncStatus().status } });
+      return;
+    }
     reply(replyPort, {
       ok: true,
       value: { ...database.snapshot(), sync: syncStatus() },

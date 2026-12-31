@@ -16,6 +16,7 @@ import {
 
 import { effectiveDowngradeProtection } from './projectIsolation.js';
 import { changeProjectContext, readProjectContext } from './projectStartPack.js';
+import { type ProjectUsagePort, readProjectUsage } from './projectUsage.js';
 import type { ProjectRuntime } from './ProjectRuntime.js';
 import type { ProjectService } from './ProjectService.js';
 import { createTeller, type TellRuntime } from './tellWorkers.js';
@@ -227,6 +228,7 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.plan.read'), ...project }).strict(),
   z.object({ type: z.literal('project.worker.plan.read'), ...project, appSessionId: id }).strict(),
   z.object({ type: z.literal('project.context.read'), ...project }).strict(),
+  z.object({ type: z.literal('project.usage.read'), ...project }).strict(),
   z
     .object({ type: z.literal('project.context.change'), ...projectWrite, change: contextChange })
     .strict(),
@@ -269,6 +271,7 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.file.read',
   'project.worker.plan.read',
   'project.context.read',
+  'project.usage.read',
 ]);
 
 /**
@@ -284,6 +287,7 @@ export function createProjectCommandHandler(
     ledgerPath?: string;
     /** A chat's newest to-do list from its stored history. */
     readPlan?: (appSessionId: string) => Promise<string | null>;
+    usage?: ProjectUsagePort;
   },
 ): (command: unknown) => Promise<boolean> {
   let ledgerPromise: Promise<ProjectRequestLedger> | undefined;
@@ -353,7 +357,7 @@ export function createProjectCommandHandler(
         );
         return true;
       }
-      emit(await runCommand(ready, command, ledger, tell, options?.readPlan));
+      emit(await runCommand(ready, command, ledger, tell, options));
       return true;
     }
 
@@ -362,7 +366,7 @@ export function createProjectCommandHandler(
       const outcome = await ledger.resolve(
         command.requestId,
         serialized,
-        () => runCommand(ready, command, ledger, tell, options?.readPlan),
+        () => runCommand(ready, command, ledger, tell, options),
         projectId,
         (receipt, reqId) => hydrateLedgerReceipt(ready, receipt, reqId),
       );
@@ -470,7 +474,10 @@ async function runCommand(
   command: Command,
   ledger: ProjectRequestLedger,
   tell: ReturnType<typeof createTeller>,
-  readPlan?: (appSessionId: string) => Promise<string | null>,
+  options?: {
+    readPlan?: (appSessionId: string) => Promise<string | null>;
+    usage?: ProjectUsagePort;
+  },
 ): Promise<Reply> {
   const { requestId } = command;
   try {
@@ -735,6 +742,7 @@ async function runCommand(
         const own = projects
           .read(projectId)
           .tasks.some((task) => task.workers.some((w) => w.appSessionId === appSessionId));
+        const readPlan = options?.readPlan;
         if (!own || !readPlan) throw new Error('This chat is not a worker of the Project.');
         const todos = await readPlan(appSessionId);
         return { type: 'project.worker.plan.result', requestId, ok: true, todos };
@@ -742,6 +750,11 @@ async function runCommand(
       case 'project.context.read': {
         const context = await readProjectContext(projects, command.projectId);
         return { type: 'project.context.result', requestId, ok: true, context };
+      }
+      case 'project.usage.read': {
+        if (!options?.usage) throw new Error('Usage cannot be read here.');
+        const usage = await readProjectUsage(projects, command.projectId, options.usage);
+        return { type: 'project.usage.result', requestId, ok: true, usage };
       }
       case 'project.context.change': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
@@ -776,6 +789,8 @@ function resultType(commandType: string): Reply['type'] {
       return 'project.files.result';
     case 'project.context.read':
       return 'project.context.result';
+    case 'project.usage.read':
+      return 'project.usage.result';
     case 'project.file.read':
     case 'project.file.write':
       return 'project.file.result';

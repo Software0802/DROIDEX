@@ -39,6 +39,17 @@ import {
 } from './UsageValidation.js';
 
 export type { UsageCursorAdvance, UsageIngestBatch } from './UsageValidation.js';
+
+/** What one model used in one harness session. A null sum means no record counted it. */
+export interface SessionUsage {
+  harnessId: string;
+  sessionId: string;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  /** Records without an input or an output count, so the sums are a minimum. */
+  uncounted: number;
+}
 const MAX_DROIDEX_SESSION_IDS_PER_WRITE = 10_000;
 const MAX_DROIDEX_SESSION_ID_LENGTH = 512;
 // An event with its interned strings read back, as eventFromRow takes it.
@@ -317,6 +328,35 @@ export class UsageDatabase {
       rollback(this.db, this.strings);
       throw error;
     }
+  }
+
+  sessionUsage(sessionIds: readonly string[]): SessionUsage[] {
+    this.assertOpen();
+    // One pass over the events: nothing indexes them by session.
+    const rows = this.db
+      .prepare(
+        `SELECT e.harness_id, s_ses.value AS session_id, s_mod.value AS model,
+          SUM(e.input_tokens) AS input_tokens, SUM(e.output_tokens) AS output_tokens,
+          SUM(e.input_tokens IS NULL OR e.output_tokens IS NULL) AS uncounted
+        FROM usage_event e
+        JOIN usage_string s_ses ON s_ses.id = e.session_id
+        LEFT JOIN usage_string s_mod ON s_mod.id = e.model
+        WHERE e.session_id IN (
+          SELECT id FROM usage_string WHERE value IN (SELECT value FROM json_each(?)))
+        GROUP BY e.harness_id, e.session_id, e.model`,
+      )
+      .all(JSON.stringify(sessionIds));
+    return rows.map((row) => {
+      const model = nullableRowString(row, 'model');
+      return {
+        harnessId: rowString(row, 'harness_id'),
+        sessionId: rowString(row, 'session_id'),
+        model: model === null ? null : canonicalModel(model, this.modelAliases),
+        inputTokens: nullableRowNumber(row, 'input_tokens'),
+        outputTokens: nullableRowNumber(row, 'output_tokens'),
+        uncounted: rowNumber(row, 'uncounted'),
+      };
+    });
   }
 
   snapshot(): UsageSnapshot {

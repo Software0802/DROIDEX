@@ -1,5 +1,5 @@
 import { lazy, useState } from 'react';
-import { Bell, Lock, Settings, X } from '@droidex/icons';
+import { Bell, Gauge, Lock, Settings, X } from '@droidex/icons';
 import type { ProjectDetailView, ProjectView } from '@droidex/protocol';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
@@ -47,13 +47,18 @@ const ProjectAccessPage = lazy(async () => ({
   default: (await import('./ProjectAccessPage')).ProjectAccessPage,
 }));
 
+const ProjectUsagePage = lazy(async () => ({
+  default: (await import('./ProjectUsagePage')).ProjectUsagePage,
+}));
+
 const PAGES = {
   general: { label: 'General', icon: Settings, Page: GeneralPage },
   access: { label: 'Access', icon: Lock, Page: ProjectAccessPage },
   notifications: { label: 'Notifications', icon: Bell, Page: ProjectNotificationsPage },
+  usage: { label: 'Usage', icon: Gauge, Page: ProjectUsagePage },
 } as const;
 
-const PAGE_ORDER = ['general', 'access', 'notifications'] as const;
+const PAGE_ORDER = ['general', 'access', 'notifications', 'usage'] as const;
 
 /* The Project's own settings. The lead's harness and model remain the
    composer's to pick, and archiving and deleting live in the Project's menu. */

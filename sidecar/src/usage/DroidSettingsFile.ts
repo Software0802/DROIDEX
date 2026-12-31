@@ -231,7 +231,7 @@ async function readMetadata(root: string, candidate: string): Promise<FileMetada
   if (mtimeMs === null || !Number.isSafeInteger(stats.size) || stats.size < 0) return null;
   return {
     sourcePath,
-    sessionId: sourceId(sourcePath),
+    sessionId: droidUsageSessionId(sourcePath),
     fileIdentity: identity(stats),
     fileSize: stats.size,
     mtimeMs,
@@ -340,7 +340,7 @@ function mapCounts(
 
 function restoreFileState(cursor: OpaqueUsageCursor | null, sourcePath: string): FileState | null {
   if (!cursor) return null;
-  if (cursor.sourceId !== sourceId(sourcePath) || cursor.adapterName !== ADAPTER_NAME) {
+  if (cursor.sourceId !== droidUsageSessionId(sourcePath) || cursor.adapterName !== ADAPTER_NAME) {
     throw cursorError(sourcePath);
   }
   const value = parseObject(cursor.state);
@@ -442,7 +442,8 @@ export function identity(stats: { dev: number | bigint; ino: number | bigint }):
   return `${String(stats.dev)}:${String(stats.ino)}`;
 }
 
-function sourceId(path: string): string {
+/** The session id the ledger files a Droid settings file's usage under. */
+export function droidUsageSessionId(path: string): string {
   return `droid-settings:${hash(path)}`;
 }
 

@@ -5,6 +5,7 @@ import {
   type UsageWorkerEnvelope,
   type UsageWorkerRequest,
   type UsageWorkerResponse,
+  type UsageWorkerSessions,
   type UsageWorkerSnapshot,
   type UsageWorkerValue,
   usageWorkerError,
@@ -42,6 +43,13 @@ export class UsageWorkerClient {
 
   async snapshot(): Promise<UsageWorkerSnapshot> {
     return await this.call<UsageWorkerSnapshot>({ type: 'snapshot' });
+  }
+
+  async sessionUsage(sessionIds: readonly string[]): Promise<UsageWorkerSessions> {
+    return await this.call<UsageWorkerSessions>({
+      type: 'session-usage',
+      sessionIds: [...sessionIds],
+    });
   }
 
   async recordDroidexSessions(ids: readonly string[]): Promise<{ insertedSessions: number }> {

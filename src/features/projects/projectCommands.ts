@@ -5,6 +5,7 @@ import {
   type ProjectConditionEvidenceInput,
   type ProjectConditionInput,
   type ProjectContext,
+  type ProjectUsage,
   type ProjectContextChange,
   type ProjectDetailView,
   type ProjectMergeProofInput,
@@ -233,6 +234,17 @@ export async function readProjectContext(projectId: string): Promise<ProjectCont
       clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
     }))
   ).context;
+}
+
+export async function readProjectUsage(projectId: string): Promise<ProjectUsage> {
+  return (
+    await requestProject('project.usage.result', (requestId) => ({
+      type: 'project.usage.read',
+      requestId,
+      projectId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).usage;
 }
 
 export async function changeProjectContext(

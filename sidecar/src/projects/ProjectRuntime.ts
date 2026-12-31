@@ -2083,6 +2083,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const task = record.tasks.find((t) => t.id === input.taskId);
     const existing = task?.workers.find((w) => w.id === input.workerId);
     let created: ThreadWorkspace | undefined;
+    let worktreeRegistration: Awaited<ReturnType<typeof captureWorktreeRegistration>> | undefined;
     let started = false;
     const removeUnstartedWorktree = async () => {
       const workspace = created;
@@ -2103,6 +2104,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       bind({
         ...assignment,
         baseCommit: created?.baseCommit ?? existing?.baseCommit,
+        ...(worktreeRegistration ? { worktreeRegistration } : {}),
         ...(created && { removeUnstartedWorktree }),
       });
     this.startingWorkers.add(key);
@@ -2152,15 +2154,27 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
         });
         workspace = { worktree: created.cwd, branch: created.branch };
+        worktreeRegistration = await captureWorktreeRegistration({
+          projectId,
+          taskId: input.taskId,
+          workerId: input.workerId,
+          worktreePath: created.cwd,
+          repoRoot: record.cwd,
+          branch: created.branch,
+          sourceHead: created.baseCommit,
+        }).catch((error: unknown) => {
+          console.warn(
+            `Could not capture worktree registration for ${input.taskId}/${input.workerId}:`,
+            error,
+          );
+          return undefined;
+        });
       }
       if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
       checkAllowed();
       if (input.queue) {
         const queued = { ...workspace, ports: null };
         await bindWorkspace(queued);
-        if (created) {
-          await this.registerCreatedWorktree(projectId, input.taskId, input.workerId, record.cwd, created);
-        }
         started = true;
         return queued;
       }
@@ -2177,9 +2191,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       };
       const opened = await this.openWorker(projectId, input, assignment, bindWorkspace, isCurrent);
       started = Boolean(opened);
-      if (started && created) {
-        await this.registerCreatedWorktree(projectId, input.taskId, input.workerId, record.cwd, created);
-      }
       // A retired chat can be absent from history when watch reconciliation runs.
       if (started && existing?.appSessionId && !this.projects.hasSession(existing.appSessionId))
         this.prWatch?.remove(existing.appSessionId);
@@ -2188,29 +2199,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.startingWorkers.delete(key);
       this.releaseUnusedPorts(projectId);
       if (!started) await removeUnstartedWorktree();
-    }
-  }
-
-  private async registerCreatedWorktree(
-    projectId: string,
-    taskId: string,
-    workerId: string,
-    repoRoot: string,
-    created: ThreadWorkspace,
-  ): Promise<void> {
-    try {
-      const reg = await captureWorktreeRegistration({
-        projectId,
-        taskId,
-        workerId,
-        worktreePath: created.cwd,
-        repoRoot,
-        branch: created.branch,
-        sourceHead: created.baseCommit,
-      });
-      await this.projects.registerWorktree(projectId, reg);
-    } catch (error) {
-      console.warn(`Could not register worktree for ${taskId}/${workerId}:`, error);
     }
   }
 

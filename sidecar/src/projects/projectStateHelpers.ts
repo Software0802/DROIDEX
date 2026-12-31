@@ -42,6 +42,7 @@ import type {
   TrackedActionOutcome,
   UserDecision,
   WakeRequest,
+  WorktreeRegistration,
 } from './types.js';
 
 export const COMMAND_GRANT_LIMIT = 8;
@@ -61,6 +62,7 @@ export interface WorkerLaunchInput {
   worktree?: string;
   branch?: string;
   baseCommit?: string;
+  worktreeRegistration?: WorktreeRegistration;
   removeUnstartedWorktree?: () => Promise<void>;
   queuedLaunch?: ProjectWorker['queuedLaunch'];
   brief: Brief;

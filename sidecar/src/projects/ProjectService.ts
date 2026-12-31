@@ -233,7 +233,11 @@ export class ProjectService {
   /** This process's worker starts by assignment; a pending start missing here was left by an earlier run. */
   private readonly starting = new Map<
     string,
-    { status: 'starting' | 'accepted' | 'refused'; removeUnstartedWorktree?: () => Promise<void> }
+    {
+      status: 'starting' | 'accepted' | 'refused';
+      removeUnstartedWorktree?: () => Promise<void>;
+      worktreeRegistration?: WorktreeRegistration;
+    }
   >();
   /** Wakes the lead was sent. One whose removal failed to save stays here, so it is never sent again. */
   private readonly sentWakes = new Set<string>();
@@ -1678,7 +1682,10 @@ export class ProjectService {
       previousBriefFrom: record.tasks.find((t) => t.id === taskId)?.briefFrom,
       briefVersion: fileVersion(brief),
     });
-    const cleanup = { removeUnstartedWorktree: launch.removeUnstartedWorktree };
+    const cleanup = {
+      removeUnstartedWorktree: launch.removeUnstartedWorktree,
+      ...(launch.worktreeRegistration ? { worktreeRegistration: launch.worktreeRegistration } : {}),
+    };
     this.starting.set(assignmentId, { ...cleanup, status: 'starting' });
     try {
       await this.replace(
@@ -1842,9 +1849,24 @@ export class ProjectService {
       briefFromRestored,
       now: this.now(),
     });
-    await this.writeLeadAfter(await this.replace({ ...record, tasks }));
+    const attempt = worker.assignmentId ? this.starting.get(worker.assignmentId) : undefined;
+    const reg = admitted ? attempt?.worktreeRegistration : undefined;
+    const worktreeRegistrations = reg
+      ? [
+          ...(record.worktreeRegistrations ?? []).filter(
+            (item) => item.canonicalPath !== reg.canonicalPath,
+          ),
+          reg,
+        ]
+      : record.worktreeRegistrations;
+    await this.writeLeadAfter(
+      await this.replace({
+        ...record,
+        tasks,
+        ...(worktreeRegistrations ? { worktreeRegistrations } : {}),
+      }),
+    );
     if (worker.assignmentId) {
-      const attempt = this.starting.get(worker.assignmentId);
       this.starting.delete(worker.assignmentId);
       if (!admitted) await attempt?.removeUnstartedWorktree?.();
     }

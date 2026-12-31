@@ -50,6 +50,7 @@ import type {
   ProjectWorker,
   QueuedWorkerLaunch,
   WakeRequest,
+  WorktreeRegistration,
 } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
 
@@ -77,6 +78,7 @@ interface Assignment {
   worktree?: string;
   branch?: string;
   baseCommit?: string;
+  worktreeRegistration?: WorktreeRegistration;
   ports: string | null;
   appSessionId?: string;
   removeUnstartedWorktree?: () => Promise<void>;
@@ -1447,6 +1449,7 @@ export async function launchWorker(
         worktree: assignment.worktree,
         branch: assignment.branch,
         baseCommit: assignment.baseCommit,
+        worktreeRegistration: assignment.worktreeRegistration,
         removeUnstartedWorktree: assignment.removeUnstartedWorktree,
         harness: settings.harness,
         model: settings.model,

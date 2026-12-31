@@ -9,7 +9,6 @@ import {
   type ProjectWorkerView,
 } from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
-import { useViewportLayout } from '../../hooks/useViewportLayout';
 import { prKind, prKindLabel } from '../../lib/github';
 import { openExternal } from '../../lib/onboarding';
 import { prWatchOn } from '../../lib/prWatches';
@@ -295,8 +294,9 @@ function BriefStep({
       mark={<Mark status={written ? 'settled' : 'ready'} />}
       title="Brief"
       says={says}
-      onOpen={written ? onOpen : brief.error && !missing ? brief.retry : undefined}
-      label={written ? 'Open the brief' : 'Read the brief again'}
+      // There from the first frame, so coming back from the brief finds it to focus.
+      onOpen={task.workers.length && !missing ? onOpen : undefined}
+      label="Open the brief"
       trigger="brief"
     >
       {assumptions.length > 0 && (
@@ -377,9 +377,8 @@ function PullRequestSteps({
 }
 
 function PullRequestStep({ cwd, pr }: { cwd: string; pr: ShownPullRequest }) {
-  const { phone } = useViewportLayout();
   const watch = useStoreSelector((state) => prWatchOn(state.prWatches, pr.url));
-  const { pr: detail, loading } = usePullRequestRead(phone ? undefined : cwd, pr);
+  const { pr: detail, loading } = usePullRequestRead(cwd, pr);
   // Merged is final, so a later word from the chat or watch outranks an older read.
   const state = pr.state?.toUpperCase() === 'MERGED' ? pr.state : (detail?.state ?? pr.state);
   const kind = state ? prKind({ state, isDraft: detail?.isDraft ?? pr.isDraft }) : undefined;

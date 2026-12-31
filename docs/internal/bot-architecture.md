@@ -872,9 +872,11 @@ user" settings block on the next delivered turn when the revision changed.
   Bot is paused or its account is at the usage line. Its memory tools change a
   copy, which takes the notes' place only when the turn ends well, so a failed,
   stopped or cut-short one changes nothing and is tried again after 15 minutes,
-  1, 4 and then 12 hours. It changes at most a fifth of the notes (at least one),
-  never one the user wrote (`by: "user"`), and adds none. Fewer than four notes,
-  or none changed since the last one, count as tidied without a turn. A change by
+  1, 4 and then 12 hours. A turn that could not be confirmed as delivered may
+  still run, so Home changes no note until it takes another turn. It changes at
+  most a fifth of the notes (always at least two, enough to merge a pair), never
+  one the user wrote (`by: "user"`), and adds none. Fewer than four notes, or
+  none changed since the last one, count as tidied without a turn. A change by
   the user during it voids it. The notes it rewrote or dropped are kept until the
   next one, and the user can bring them back. A new Bot tidies every 3 days; one
   that was there before only once the user switches it on.

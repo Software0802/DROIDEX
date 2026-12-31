@@ -621,6 +621,11 @@ export class BotRuntime {
   private draining?: Promise<void>;
   private pending = false;
   private turn?: HomeTurn;
+  /**
+   * The Home segment whose tidy-up turn may be running unseen, its copy of the
+   * notes gone. It writes none until Home takes another turn, which ends it.
+   */
+  private lostTidy?: string;
   /** Times in a row that Home could not open. */
   private refusals = 0;
   /** Home turns in a row that failed before they were done. */
@@ -1248,6 +1253,11 @@ export class BotRuntime {
       throw new Error('This Bot Home segment is no longer active, so it was not opened.');
     }
     this.told.set(appSessionId, { settings: settingsKey(bot) });
+    const requireCurrent = () => {
+      if (this.stopped || this.activeSegment() !== appSessionId) {
+        throw new Error('This Home segment is no longer active; nothing was changed.');
+      }
+    };
     return {
       home: {
         botId: bot.botId,
@@ -1267,10 +1277,11 @@ export class BotRuntime {
         news: this.news,
         library: this.library,
         cancelItem: (...item) => this.cancelCommitment(...item),
-        requireCurrent: () => {
-          if (this.stopped || this.activeSegment() !== appSessionId) {
-            throw new Error('This Home segment is no longer active; nothing was changed.');
-          }
+        requireCurrent,
+        requireNotes: () => {
+          requireCurrent();
+          if (this.lostTidy === appSessionId)
+            throw new Error('This tidy-up could not be confirmed, so it changes no note.');
         },
         turn: () => (this.turn?.segment === appSessionId ? this.turn : undefined),
       }),
@@ -1592,6 +1603,7 @@ export class BotRuntime {
     // The user restarted Home meanwhile, which settled this delivery.
     if (this.service.peek(({ delivery }) => delivery?.deliveryId) !== deliveryId) return;
     if (receipt.status !== 'accepted') this.turn = undefined;
+    if (receipt.status === 'unknown' && claim.tidy?.run) this.lostTidy = segment;
     await this.settle(segment, deliveryId, receipt, { settings: settingsKey(claim), work });
   }
 
@@ -1802,6 +1814,7 @@ export class BotRuntime {
     switch (receipt.status) {
       case 'accepted':
         this.refusals = 0;
+        this.lostTidy = undefined;
         this.told.set(segment, told);
         // Hooked first, so the turn's end frees Home even if the receipt write fails.
         this.turnEnded = Promise.race([

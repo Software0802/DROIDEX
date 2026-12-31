@@ -57,18 +57,48 @@ test('a tidy-up that fails or is cut short changes no note and is tried again, n
   }
 });
 
-test('a tidy-up leaves what the user wrote, changes a fifth at most, and can be undone', async (t) => {
+test('a tidy-up turn that may have arrived unseen changes no note', async (t) => {
+  for (const found of ['unknown', 'delivered'] as const) {
+    const h = await withNotes(t);
+    const deliver = h.host.deliver;
+    h.host.deliver = () => Promise.resolve({ status: 'unknown', error: 'runtime exited' });
+    h.host.reconcile = () => Promise.resolve(found);
+    const before = h.texts();
+    const [own] = h.service.readRecord().memory.items;
+    await h.service.tidyNow();
+    await until(() => h.service.snapshot().tidy.failed === true);
+
+    // The turn DROIDEX lost track of still runs, with Home's tools.
+    const { handlers } = h.runtime.serve(OLD_HOME, 'home');
+    const forget = async () => handlers.memory_forget?.({ id: own.id });
+    const save = async () => handlers.memory_save?.({ text: 'Something new' });
+    await assert.rejects(forget(), /tidy-up/);
+    await assert.rejects(save(), /tidy-up/);
+    assert.deepEqual(h.texts(), before);
+
+    // Once Home takes another turn, that one is over.
+    h.host.deliver = deliver;
+    await h.runtime.send('Hello');
+    await until(() => wasHeard(h.service));
+    await save();
+    assert.deepEqual(h.texts(), [...before, 'Something new']);
+  }
+});
+
+test('a tidy-up leaves what the user wrote, changes little, and can be undone', async (t) => {
   const h = await withNotes(t);
   const before = h.texts();
-  const [own, dark, calm] = h.service.readRecord().memory.items;
+  const [own, dark, calm, ships] = h.service.readRecord().memory.items;
   const call = await h.tidy();
   await assert.rejects(call('memory_forget', { id: own.id }), /user wrote/);
   await assert.rejects(call('memory_save', { text: 'Something new' }), /adds no new note/);
-  await call('memory_forget', { id: dark.id });
-  await assert.rejects(call('memory_forget', { id: calm.id }), /may change or forget 1/);
+  // Of four notes it may still merge two.
+  await call('memory_save', { id: dark.id, text: 'Likes dark, calm themes' });
+  await call('memory_forget', { id: calm.id });
+  await assert.rejects(call('memory_forget', { id: ships.id }), /may change or forget 2/);
   await h.end();
   await until(() => !h.service.snapshot().tidy.running);
-  assert.deepEqual(h.texts(), [before[0], before[2], before[3]]);
+  assert.deepEqual(h.texts(), [before[0], before[3], 'Likes dark, calm themes']);
 
   await h.service.remember('Uses a 14 inch laptop', undefined, () => undefined);
   await h.service.undoTidy();

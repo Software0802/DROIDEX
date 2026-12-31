@@ -12,13 +12,15 @@ type Item = BotMemory['items'][number];
 
 /** Fewer notes than this hold nothing worth a model call. */
 const MIN_ITEMS = 4;
-/** One tidy-up changes or drops at most this share of the notes. */
+/** One tidy-up changes or drops at most this share of the notes, */
 const SHARE = 5;
+/** and always as many as merging two takes: one rewritten, one forgotten. */
+const MIN_CHANGES = 2;
 const DAY_MS = 24 * 60 * 60_000;
 const RETRY_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 12 * 60 * 60_000];
 const TIDY_KEY = 'tidy';
 
-const limitOf = (count: number) => Math.max(1, Math.floor(count / SHARE));
+const limitOf = (count: number) => Math.max(MIN_CHANGES, Math.floor(count / SHARE));
 
 /** The notes of `before` that `after` changed or no longer has. */
 function touched(before: readonly Item[], after: readonly Item[]): Item[] {

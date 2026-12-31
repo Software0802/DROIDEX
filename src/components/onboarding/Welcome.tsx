@@ -10,10 +10,13 @@ export function Welcome({
   finishing,
   onStart,
   onSkip,
+  onImport,
 }: {
   finishing: boolean;
   onStart: () => void;
   onSkip: () => void;
+  /** Set when another DROIDEX on this Mac has data to bring over. */
+  onImport?: () => void;
 }) {
   return (
     <div className="flex h-full flex-col justify-center pb-20">
@@ -31,8 +34,18 @@ export function Welcome({
         className="droid-rise mt-9 flex w-80 phone:w-full flex-col gap-2"
         style={{ animationDelay: '160ms' }}
       >
-        <Button variant="primary" data-primary className="w-full" onClick={onStart}>
-          Get started
+        {onImport && (
+          <Button variant="primary" data-primary className="w-full" onClick={onImport}>
+            Import from DROIDEX
+          </Button>
+        )}
+        <Button
+          variant={onImport ? 'secondary' : 'primary'}
+          data-primary={!onImport || undefined}
+          className="w-full"
+          onClick={onStart}
+        >
+          {onImport ? 'Start fresh' : 'Get started'}
         </Button>
         <Button
           variant="ghost"

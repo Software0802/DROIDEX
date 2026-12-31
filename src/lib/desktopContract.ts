@@ -411,6 +411,22 @@ export type NotifyResult =
       message?: string;
     };
 
+/** Whether another installed DROIDEX has data this app can copy. */
+export type ProfileImport =
+  | { available: false }
+  | { available: true; running: boolean; /** Work done here is set aside. */ replaces: boolean };
+
+/** What an import brought over held, and what it could not bring. */
+export interface ProfileImportResult {
+  projects: number;
+  automationsOff: string[];
+  autoFixesOff: number;
+  botPaused: boolean;
+  signIns: string[];
+  /** Where this app's data from before the import is kept, if there was any work in it. */
+  previous?: string;
+}
+
 export type SaveImageResult = { saved: true; filePath: string } | { saved: false };
 export type RemoteNotificationState =
   | 'on'
@@ -622,6 +638,11 @@ export interface DroidexApi {
   getHardwareAcceleration: () => Promise<{ enabled: boolean }>;
   setHardwareAcceleration: (enabled: boolean) => Promise<{ enabled: boolean }>;
   relaunchApp: () => Promise<void>;
+  getProfileImport: () => Promise<ProfileImport>;
+  /** Restarts the app once the copy is ready, so it only resolves with a reason it did not. */
+  startProfileImport: () => Promise<{ error?: string }>;
+  getProfileImportResult: () => Promise<ProfileImportResult | null>;
+  dismissProfileImportResult: () => Promise<void>;
   setAppIcon: (mode: AppIconMode) => Promise<AppIconMode>;
   setWindowAppearance: (appearance: {
     translucent: boolean;

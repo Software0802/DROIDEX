@@ -349,8 +349,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
 
   /** An archived Project's agents stop. Their chats stay. */
   async archive(projectId: string, archived: boolean): Promise<ProjectView> {
+    const continues = this.projects.find(projectId)?.paused === true && !archived;
     const view = await this.projects.archive(projectId, archived);
     if (archived) this.stopAgents(projectId);
+    if (continues) {
+      // What a start does for every other Project.
+      this.noteLeftWorking(projectId);
+      void this.reportStoppedWorkers();
+    }
     return view;
   }
 

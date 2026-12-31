@@ -527,6 +527,8 @@ const recordShape = {
   pinnedNotes: z.array(text).optional(),
   models: projectModelsSchema.optional(),
   notify: projectNotifySchema.optional(),
+  baseBranch: text.optional(),
+  extraFolders: z.array(text).optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),
@@ -1059,6 +1061,8 @@ const RECORD_FIELDS_LEGACY_DROPS = [
   'pinnedNotes',
   'models',
   'notify',
+  'baseBranch',
+  'extraFolders',
   'dispatch',
   'conditionRevision',
   'conditions',

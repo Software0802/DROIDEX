@@ -282,7 +282,25 @@ export const projectPreferenceChangeSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('notify'), notify: projectNotifySchema.nullable() }).strict(),
+  /** A full ref new tasks start from. Null goes back to the Project branch. */
+  z.object({ kind: z.literal('base'), branch: nonEmptyStr.nullable() }).strict(),
+  z.object({ kind: z.literal('add-folder'), path: nonEmptyStr }).strict(),
+  z.object({ kind: z.literal('remove-folder'), path: nonEmptyStr }).strict(),
 ]);
+
+export const projectEnvironmentSchema = z.object({
+  /** The Project's own folder. */
+  folder: nonEmptyStr,
+  /** The Project branch, where its pull requests merge. */
+  branch: nonEmptyStr.optional(),
+  /** The full ref new tasks start from, where it is not the Project branch. */
+  base: nonEmptyStr.optional(),
+  baseMissing: z.boolean().optional(),
+  branches: z.array(nonEmptyStr),
+  folders: z.array(z.object({ path: nonEmptyStr, missing: z.boolean() })),
+  /** The checkouts of unfinished tasks. */
+  copies: z.array(z.object({ taskId: nonEmptyStr, title: z.string(), path: nonEmptyStr })),
+});
 
 export const projectViewSchema = z
   .object({
@@ -442,6 +460,14 @@ export const projectContextSchema = z.object({
 export const projectContextResultSchema = z.discriminatedUnion('ok', [
   success.extend({ type: z.literal('project.context.result'), context: projectContextSchema }),
   failure.extend({ type: z.literal('project.context.result') }),
+]);
+
+export const projectEnvironmentResultSchema = z.discriminatedUnion('ok', [
+  success.extend({
+    type: z.literal('project.environment.result'),
+    environment: projectEnvironmentSchema,
+  }),
+  failure.extend({ type: z.literal('project.environment.result') }),
 ]);
 
 export const projectCleanupPreviewEntrySchema = z.object({
@@ -761,6 +787,7 @@ export const projectEventSchema = z.union([
   projectWorkerPlanResultSchema,
   projectFileResultSchema,
   projectContextResultSchema,
+  projectEnvironmentResultSchema,
   projectDetailResultSchema,
   projectCleanupPreviewResultSchema,
 ]);

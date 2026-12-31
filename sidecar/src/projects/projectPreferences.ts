@@ -1,4 +1,8 @@
-import type { ProjectPreferenceChange, ProjectRole } from '@droidex/protocol';
+import type {
+  ProjectEnvironmentChange,
+  ProjectPreferenceChange,
+  ProjectRole,
+} from '@droidex/protocol';
 import { harnessNames as names } from '../providers/harnessNames.js';
 import type { Named, WorkShape } from './dispatchRouting.js';
 import { dropProjectStops } from './dispatchStops.js';
@@ -50,7 +54,7 @@ export function fromProject(
 /** One setting changed, and what the lead must hear about starts it had stopped. */
 export function changedPreferences(
   record: ProjectRecord,
-  change: ProjectPreferenceChange,
+  change: Exclude<ProjectPreferenceChange, ProjectEnvironmentChange>,
 ): { record: ProjectRecord; tell?: string } {
   if (change.kind === 'notify')
     return { record: { ...record, notify: change.notify ?? undefined } };

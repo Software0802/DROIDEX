@@ -227,6 +227,7 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.plan.read'), ...project }).strict(),
   z.object({ type: z.literal('project.worker.plan.read'), ...project, appSessionId: id }).strict(),
   z.object({ type: z.literal('project.context.read'), ...project }).strict(),
+  z.object({ type: z.literal('project.environment.read'), ...project }).strict(),
   z
     .object({ type: z.literal('project.context.change'), ...projectWrite, change: contextChange })
     .strict(),
@@ -269,6 +270,7 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.file.read',
   'project.worker.plan.read',
   'project.context.read',
+  'project.environment.read',
 ]);
 
 /**
@@ -739,6 +741,10 @@ async function runCommand(
         const todos = await readPlan(appSessionId);
         return { type: 'project.worker.plan.result', requestId, ok: true, todos };
       }
+      case 'project.environment.read': {
+        const environment = await projects.environment(command.projectId);
+        return { type: 'project.environment.result', requestId, ok: true, environment };
+      }
       case 'project.context.read': {
         const context = await readProjectContext(projects, command.projectId);
         return { type: 'project.context.result', requestId, ok: true, context };
@@ -774,6 +780,8 @@ function resultType(commandType: string): Reply['type'] {
   switch (commandType) {
     case 'project.files.list':
       return 'project.files.result';
+    case 'project.environment.read':
+      return 'project.environment.result';
     case 'project.context.read':
       return 'project.context.result';
     case 'project.file.read':

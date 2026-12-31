@@ -458,6 +458,31 @@ before grants were kept stay open, to read and message, to DROIDEX's own Bot.
 This closes DROIDEX's tools. An agent that runs commands can still open files on
 this computer, and Projects in one repository share its branches.
 
+## Branch and folders
+
+Environment in the Project's settings holds two things, both checked by the
+sidecar.
+
+New tasks start from the Project branch, or from another local or `origin`
+branch chosen there (`baseBranch`, a full ref). Pull requests still merge into
+the Project branch. A chosen branch that no longer exists stops the start with
+an error; nothing else is used in its place. Tasks already started keep their
+worktree.
+
+A task's agent edits its own worktree, the system temporary folders, its task's
+folder and the notes in the Project folder, and the folders added there
+(`extraFolders`, canonical paths). A file edit anywhere else, judged by the real
+path behind links and `..`, waits on a card that names the file, and an approval
+covers that one step. This changed for Projects made earlier, whose tasks could
+edit anywhere without asking. An added folder that has moved or been removed
+stops new starts until the user takes it off the list or puts it back. A task
+already working keeps the list it started with until it next starts, or DROIDEX
+restarts.
+
+The list holds file-editing tools. DROIDEX does not see what a command writes,
+it holds neither the lead's chat nor a harness that edits without asking
+(Devin), and it is not a sandbox.
+
 ## In the sidebar
 
 The sidebar lists Projects under two headings, Pinned and Projects. Pinned
@@ -492,11 +517,13 @@ its row, focus moves to the next row, else the previous one, else New project.
 `projects.list` answers with a `projects.snapshot`. `project.create`,
 `project.read`, `project.rename`, `project.look.set` (pin, icon and colour),
 `project.lead.set`, `project.access.set`, `project.preferences.set` (a role's
-model, or when it notifies), `project.archive` and `project.delete`
+model, when it notifies, the branch new tasks start from, or an added folder),
+`project.archive` and `project.delete`
 answer
 with `project.result`; `project.files.list` with `project.files.result`;
 `project.dispatch.read` and `project.dispatch.set` with the work levels in
-`project.result`; `project.plan.read` with `project.plan.result`, PLAN.md parsed or null before
+`project.result`; `project.environment.read` with `project.environment.result`, the
+branches, folders and task worktrees as they are now; `project.plan.read` with `project.plan.result`, PLAN.md parsed or null before
 the first plan; `project.worker.plan.read` with `project.worker.plan.result`, a
 worker's newest to-do list read from its stored chat, for one older than the
 history the window holds; and `project.file.read` and `project.file.write` with

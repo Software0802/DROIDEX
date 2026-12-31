@@ -559,6 +559,10 @@ export interface ProjectRecord {
   /** The models the user set for this Project's roles. The lead's is `lead`. */
   models?: Partial<Record<ProjectRole, ProjectRoleModel>>;
   notify?: ProjectNotify;
+  /** The full ref new tasks start from. Unset, they start from the Project branch. */
+  baseBranch?: string;
+  /** Canonical folders besides their own checkout that members may change. */
+  extraFolders?: string[];
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];

@@ -388,7 +388,23 @@ export const projectFileResultSchema = z.discriminatedUnion('ok', [
   failure.extend({ type: z.literal('project.file.result') }),
 ]);
 
+/** The Project's memory tidy-up: its schedule, what it took out, and whether one can be undone. */
+const projectTidySchema = z.object({
+  /** Absent, it tidies only when the user asks. */
+  everyDays: nonNegInt.optional(),
+  nextAt: finiteNum.optional(),
+  lastAt: finiteNum.optional(),
+  /** The lead was asked then and has not answered. */
+  askedAt: finiteNum.optional(),
+  /** The lead had a day to answer and did not. */
+  unanswered: z.boolean().optional(),
+  canUndo: z.boolean().optional(),
+  /** Lines a tidy-up or the lead took out of memory, newest first. */
+  removed: z.array(z.object({ text: z.string(), at: finiteNum })),
+});
+
 export const projectContextSchema = z.object({
+  tidy: projectTidySchema,
   /** The estimate for `every` as it is sent. */
   tokens: nonNegInt,
   /** Absent when TEAM.md cannot be edited here. */

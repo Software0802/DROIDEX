@@ -87,6 +87,15 @@ const contextChange = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ kind: z.literal('remember'), text: message }).strict(),
   z.object({ kind: z.literal('forget'), text: message }).strict(),
+  z
+    .object({
+      kind: z.literal('tidy-every'),
+      days: z.union([z.literal(1), z.literal(3), z.literal(7), z.null()]),
+    })
+    .strict(),
+  z.object({ kind: z.literal('tidy-now') }).strict(),
+  z.object({ kind: z.literal('tidy-undo') }).strict(),
+  z.object({ kind: z.literal('restore'), text: message }).strict(),
 ]);
 
 const narrowedKind = z.enum([

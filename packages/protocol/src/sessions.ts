@@ -196,7 +196,7 @@ export interface SessionSummary {
   autonomy: Autonomy;
   phase: SessionPhase;
   streaming?: boolean; // true while a turn is actively generating
-  /** The current or most recent turn only reviewed worker permissions. */
+  /** The current or most recent turn only reviewed permissions or tidied memory; its end is quiet. */
   permissionReview?: true;
   // Set when a runtime restart could not continue this session's in-flight turn.
   interruptReason?: string;

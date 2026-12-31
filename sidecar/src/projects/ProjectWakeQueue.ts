@@ -1,9 +1,10 @@
 import type { AutomationDeliveryReceipt } from '../automations/types.js';
 import { wakePrompt } from './projectMessages.js';
 import type { ProjectService } from './ProjectService.js';
+import { askTidy } from './projectTidy.js';
 import { errorMessage } from './projectTools.js';
 import type { PullRequestPort, PullRequestReading } from './pullRequests.js';
-import type { LeadWake, ProjectWake, PullRequestSeen } from './types.js';
+import type { LeadWake, ProjectRecord, ProjectWake, PullRequestSeen } from './types.js';
 
 /** Wakes that arrive within this time of each other go to the lead in one turn. */
 const COALESCE_MS = 500;
@@ -37,6 +38,8 @@ type Projects = Pick<
   | 'list'
   | 'find'
   | 'onChange'
+  | 'readFile'
+  | 'changeStops'
   | 'fireDueWakes'
   | 'firePullRequestWake'
   | 'notePullRequest'
@@ -127,7 +130,7 @@ export class ProjectWakeQueue {
       clearTimeout(watch.coalescing);
       watch.coalescing = undefined;
     }
-    this.armTimer(projectId, watch, record.wakes);
+    this.armTimer(projectId, watch, record);
     this.armPoll(projectId, watch, record.wakes);
     if (record.inbox.length && !watch.turn && !watch.stalled && !watch.coalescing)
       watch.coalescing = setTimeout(
@@ -168,9 +171,10 @@ export class ProjectWakeQueue {
     clearInterval(watch.poll);
   }
 
-  /** One timer, for the earliest stored time wake. */
-  private armTimer(projectId: string, watch: Watch, wakes: readonly ProjectWake[]): void {
+  /** One timer, for the earliest stored time wake or the next memory tidy-up. */
+  private armTimer(projectId: string, watch: Watch, { wakes, tidy }: ProjectRecord): void {
     const times = wakes.flatMap((wake) => (wake.kind === 'time' ? [wake.at] : []));
+    if (tidy?.dueAt !== undefined) times.push(tidy.dueAt);
     const next = times.length ? Math.min(...times) : undefined;
     if (watch.timer?.at === next) return;
     clearTimeout(watch.timer?.handle);
@@ -182,7 +186,7 @@ export class ProjectWakeQueue {
   private setTimer(projectId: string, watch: Watch, at: number, delay: number): void {
     const handle = setTimeout(() => {
       watch.timer = undefined;
-      this.projects.fireDueWakes(projectId).then(
+      this.fireDue(projectId).then(
         // Nothing may have been due yet; this arms the timer again.
         (resumed) => {
           for (const appSessionId of resumed) this.lead.resume(projectId, appSessionId);
@@ -197,6 +201,12 @@ export class ProjectWakeQueue {
       );
     }, delay);
     watch.timer = { handle, at };
+  }
+
+  private async fireDue(projectId: string): Promise<string[]> {
+    const resumed = await this.projects.fireDueWakes(projectId);
+    await askTidy(this.projects, projectId);
+    return resumed;
   }
 
   /** The poll runs only while the Project has a pull request wake. */

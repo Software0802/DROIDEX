@@ -4,6 +4,7 @@ import { closeSession, organizeChat } from '../../lib/commands';
 import { shownSideChat, sideChatPanel } from '../../lib/sideChats';
 import { toast } from '../../lib/toast';
 import { utilityPanelForSession } from '../../lib/utilityPanel';
+import { isBotChatOpen } from '../bots/botChatOpen';
 import type { SideChatCloseDialog } from './SideChatCloseDialog';
 
 /* Closing a side chat, from its own header or from its utility tab. A side
@@ -63,6 +64,9 @@ export function useCloseSideChat(onClosed?: () => void): {
         const current = shownSideChat(now.sessions, now.chatMetadata, sourceAppSessionId, view);
         if (
           onScreen &&
+          now.mainView === 'session' &&
+          !now.settingsOpen &&
+          !isBotChatOpen() &&
           now.activeAppSessionId === sourceAppSessionId &&
           current?.appSessionId === appSessionId
         ) {

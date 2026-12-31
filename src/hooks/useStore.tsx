@@ -12,6 +12,8 @@ import {
   useRef,
   useState,
 } from 'react';
+import { LazyBoundary } from '../components/ui/LazyBoundary';
+import { WindowError } from '../components/WindowError';
 import { bridge } from '../lib/bridge';
 import { isProjectLead } from '../lib/listedChats';
 import type { ChatExecutionMode } from '../lib/chatWorkspace';
@@ -2197,12 +2199,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
   return (
     <StoreContext.Provider value={store}>
-      {hasQueue && (
-        <Suspense fallback={null}>
-          <QueuedPromptDeliveries />
-        </Suspense>
-      )}
-      {children}
+      {/* Inside the provider, so drafts stay in the store and save on reload. */}
+      <LazyBoundary
+        error={<WindowError />}
+        onError={(error) => {
+          window.reportError(error);
+        }}
+      >
+        {hasQueue && (
+          <Suspense fallback={null}>
+            <QueuedPromptDeliveries />
+          </Suspense>
+        )}
+        {children}
+      </LazyBoundary>
     </StoreContext.Provider>
   );
 }

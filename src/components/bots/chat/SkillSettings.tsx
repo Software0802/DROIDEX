@@ -33,8 +33,7 @@ export function SkillSettings() {
   };
   useEffect(() => {
     void ask();
-    // Once: the Bot does not change under this, which is keyed by it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once: this is keyed by the Bot
   }, []);
 
   const pinned = skills?.pinned ?? [];

@@ -15,6 +15,7 @@ function composerOf(page: Page): Locator {
 async function sendFirstPrompt(page: Page) {
   const submissions: ClientCommand[] = [];
   let openChat: (() => void) | undefined;
+  let send: ((event: ServerEvent) => void) | undefined;
   let finishFirstTurn: (() => void) | undefined;
   await page.routeWebSocket(
     (url) => url.searchParams.has('bridgeProtocol'),
@@ -22,7 +23,8 @@ async function sendFirstPrompt(page: Page) {
       socket.onMessage((message) => {
         if (typeof message !== 'string') return;
         const command = JSON.parse(message) as ClientCommand;
-        if (command.type === 'session.send') submissions.push(command);
+        if (command.type === 'session.send' || command.type === 'question.respond')
+          submissions.push(command);
         if (command.type !== 'session.create') return;
         submissions.push(command);
         if (submissions.length > 1) return;
@@ -49,6 +51,7 @@ async function sendFirstPrompt(page: Page) {
             }),
           );
         };
+        send = emit;
         finishFirstTurn = () => {
           emit({ type: 'session.updated', session: { ...event.session, streaming: false } });
         };
@@ -65,8 +68,9 @@ async function sendFirstPrompt(page: Page) {
     .poll(() => submissions)
     .toMatchObject([{ type: 'session.create', goal: 'ship **now**' }]);
   await expect(composer).not.toContainText('ship now');
-  if (!openChat || !finishFirstTurn) throw new Error('The test chat did not start a turn');
-  return { composer, submissions, openChat, finishFirstTurn };
+  if (!openChat || !finishFirstTurn || !send)
+    throw new Error('The test chat did not start a turn');
+  return { composer, submissions, openChat, finishFirstTurn, send };
 }
 
 async function startComposerTurn(page: Page) {
@@ -75,6 +79,35 @@ async function startComposerTurn(page: Page) {
   await expect(page.getByRole('button', { name: 'Stop turn' })).toBeVisible();
   return turn;
 }
+
+test('typing through an incoming question cannot answer it, but its own field works immediately', async ({
+  page,
+}) => {
+  const { composer, submissions, send } = await startComposerTurn(page);
+  await composer.fill('Please ');
+  send({
+    type: 'question.requested',
+    question: {
+      appSessionId: 'composer-test-chat',
+      requestId: 'database',
+      questions: [{ index: 0, question: 'Which database?', options: [{ label: 'Alpha' }] }],
+    },
+  });
+  const answer = page.getByRole('textbox', { name: 'Your own answer' });
+  await expect(answer).toBeVisible();
+  await page.keyboard.type('be careful 1');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeDisabled();
+
+  await answer.click();
+  await page.keyboard.type('beta1');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(() => submissions.slice(1))
+    .toMatchObject([
+      { type: 'question.respond', cancelled: false, answers: [{ selected: [], custom: 'beta1' }] },
+    ]);
+});
 
 test('composer drafts stay with their chats across switching and reload', async ({ page }) => {
   const sessions = [

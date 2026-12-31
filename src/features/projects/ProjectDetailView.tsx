@@ -44,6 +44,10 @@ const SECTION_TABS: readonly Segment<ProjectDetailSection>[] = [
   { value: 'cleanup', label: 'Cleanup' },
 ];
 
+// Four words do not fit a narrow panel in one row, so they take two.
+const SECTION_TABS_NARROW =
+  '[@container(max-width:340px)]:h-auto [@container(max-width:340px)]:[&_[role=tablist]]:grid [@container(max-width:340px)]:[&_[role=tablist]]:grid-cols-2 [@container(max-width:340px)]:[&_[role=tab]]:h-control-sm';
+
 const CONDITION_KIND_OPTIONS: readonly SelectOption<ProjectConditionInput['kind']>[] = [
   { value: 'reproduction', label: 'Reproduction' },
   { value: 'fix-verification', label: 'Fix verification' },
@@ -396,8 +400,9 @@ export function ProjectDetailView({
 
   return (
     <div data-testid="project-detail-view" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="shrink-0 px-4 pb-2 pt-1">
+      <div className="shrink-0 px-4 pb-2 pt-1 [container-type:inline-size]">
         <Tabs
+          className={SECTION_TABS_NARROW}
           label="Project details sections"
           options={SECTION_TABS}
           value={section}
@@ -487,6 +492,19 @@ function ConditionsSection({
     (c) => !c.boundTaskId || c.scope === 'project',
   ).length;
 
+  // The Edit button leaves while the editor is open, so focus goes back to it by hand.
+  const editRef = useRef<HTMLButtonElement>(null);
+  const refocusEdit = useRef(false);
+  useEffect(() => {
+    if (editing || !refocusEdit.current) return;
+    refocusEdit.current = false;
+    editRef.current?.focus();
+  }, [editing]);
+  const closeEditor = () => {
+    refocusEdit.current = true;
+    setEditing(false);
+  };
+
   const startEditing = () => {
     setSaveError(null);
     setDrafts(
@@ -504,7 +522,7 @@ function ConditionsSection({
 
   const cancelEditing = () => {
     if (saving) return;
-    setEditing(false);
+    closeEditor();
     setSaveError(null);
   };
 
@@ -523,7 +541,7 @@ function ConditionsSection({
     setSaveError(null);
     try {
       await updateProjectConditions(project.id, detail.conditionRevision, cleaned);
-      setEditing(false);
+      closeEditor();
       onRefresh();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));
@@ -538,7 +556,13 @@ function ConditionsSection({
         title={`Conditions ${String(satisfiedCount)} / ${String(detail.conditions.length)}`}
         action={
           !editing && (
-            <Button variant="ghost" size="sm" className="-my-1.5 -mr-2.5" onClick={startEditing}>
+            <Button
+              ref={editRef}
+              variant="ghost"
+              size="sm"
+              className="-my-1.5 -mr-2.5"
+              onClick={startEditing}
+            >
               Edit
             </Button>
           )

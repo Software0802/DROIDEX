@@ -1457,13 +1457,22 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.projects.dispatch.read(),
       this.desk.offerings(),
     ]);
-    const { kind = 'implement', level = 'high' } =
-      this.projects.find(projectId)?.dispatch?.routes[worker.id] ?? {};
+    const route = this.projects.find(projectId)?.dispatch?.routes[worker.id];
+    const { kind = 'implement', level = 'high', levelBy, basis, redo } = route ?? {};
     await this.projects.releaseWorker(projectId, worker.id, 'stopped', worker);
     await this.projects.changeStops(projectId, (record) => ({
       record: addStop(record, {
         taskId,
-        shape: { kind, level },
+        shape: {
+          kind,
+          level,
+          ...(basis && { basis }),
+          ...(levelBy === 'strongest-asked' && { asked: true }),
+          ...(redo && { redo: { ...redo, level } }),
+        },
+        ...(levelBy === 'named-model' && {
+          named: { harness: worker.harness, model: worker.modelId },
+        }),
         result: {
           level,
           cause: 'spent',

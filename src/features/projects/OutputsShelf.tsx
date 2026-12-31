@@ -16,19 +16,22 @@ const LATEST_OUTPUTS = 4;
 interface OutputsProps {
   project: ProjectView;
   artifacts: readonly ArtifactRecord[];
+  error?: string | null;
+  onRetry?: () => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
 }
 
 /* What the Project made for the user, under its tasks and listed like them:
-   the latest few, and the rest on a page of the panel. Nothing made, no shelf. */
+   the latest few, and the rest on a page of the panel. Nothing made and no
+   failure, no shelf. */
 export function OutputsShelf({
   onShowAll,
   ...outputs
 }: OutputsProps & {
   onShowAll: () => void;
 }) {
-  const { artifacts } = outputs;
-  if (artifacts.length === 0) return null;
+  const { artifacts, error, onRetry } = outputs;
+  if (artifacts.length === 0 && !error) return null;
   return (
     <section aria-label="Outputs" className="flex flex-col">
       <SectionHeader
@@ -42,21 +45,47 @@ export function OutputsShelf({
           )
         }
       />
-      <OutputRows {...outputs} artifacts={artifacts.slice(0, LATEST_OUTPUTS)} />
+      {error && <OutputsError error={error} onRetry={onRetry} />}
+      {artifacts.length > 0 && (
+        <OutputRows {...outputs} artifacts={artifacts.slice(0, LATEST_OUTPUTS)} />
+      )}
     </section>
   );
 }
 
-/** Every output, under the task it came from. */
+/** Every output, under the source it came from. */
 export function OutputsPage(outputs: OutputsProps) {
+  const { artifacts, error, onRetry } = outputs;
   return (
     <div data-testid="project-outputs" className="min-h-0 flex-1 overflow-y-auto pb-4 pl-2 pr-0.5">
-      {outputsBySource(outputs.project, outputs.artifacts).map(({ key, source, artifacts }) => (
-        <section key={key} aria-label={source}>
-          <SectionHeader inset title={source} />
-          <OutputRows {...outputs} artifacts={artifacts} />
-        </section>
-      ))}
+      {error && <OutputsError error={error} onRetry={onRetry} />}
+      {artifacts.length === 0 && !error ? (
+        <p className="px-3 pt-2 text-body text-muted">No outputs yet.</p>
+      ) : (
+        outputsBySource(outputs.project, artifacts).map(({ key, source, artifacts: items }) => (
+          <section key={key} aria-label={source}>
+            <SectionHeader inset title={source} />
+            <OutputRows {...outputs} artifacts={items} />
+          </section>
+        ))
+      )}
+    </div>
+  );
+}
+
+function OutputsError({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  return (
+    <div
+      role="alert"
+      data-testid="project-outputs-error"
+      className="flex items-center gap-2 px-3 py-1 text-caption text-danger"
+    >
+      <span className="min-w-0 flex-1 break-words">Couldn&apos;t load outputs: {error}</span>
+      {onRetry && (
+        <Button size="sm" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
     </div>
   );
 }

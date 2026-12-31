@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from 'react';
 import { GitBranch } from '@droidex/icons';
 import type {
   ArtifactRecord,
+  ProjectOverviewView,
   ProjectPlan,
   ProjectPlanTask,
   ProjectTaskView,
@@ -20,6 +21,7 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
 import { OutputsShelf } from './OutputsShelf';
 import { ProjectAgentAvatar, ProjectAgentStack } from './ProjectAgentAvatar';
+import { ProjectOverviewStrip, type ProjectDetailSection } from './ProjectOverviewStrip';
 import { leadIsRunning, workerIsRunning } from './projectActivity';
 import { workerAgent } from './projectNames';
 import { SENDING, SENT, taskStatus } from './statusWords';
@@ -47,17 +49,23 @@ export function TasksHome({
   project,
   plan,
   artifacts,
+  outputsError,
   doneOpen,
   needsYouRef,
   onDoneOpen,
   onOpenWorker,
   onOpenArtifact,
   onShowOutputs,
+  onRetryOutputs,
+  onOpenDetail,
+  onOpenEvidence,
+  onOpenNeedsYou,
 }: {
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
   /** What the Project saved to the Library for the user. */
   artifacts: readonly ArtifactRecord[];
+  outputsError?: string | null;
   /** Kept by the Project view, so it survives opening a task and coming back. */
   doneOpen: boolean;
   /** The Needs you group, which the header's bell scrolls to. */
@@ -66,6 +74,10 @@ export function TasksHome({
   onOpenWorker: (workerId: string) => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
   onShowOutputs: () => void;
+  onRetryOutputs?: () => void;
+  onOpenDetail?: (section?: ProjectDetailSection) => void;
+  onOpenEvidence?: (evidence: NonNullable<ProjectOverviewView['latestVerifiedEvidence']>) => void;
+  onOpenNeedsYou?: () => void;
 }) {
   const needsYou = useTasksNeedingYou(project);
   const leadRunning = useStoreSelector((state) => leadIsRunning(project, state.sessions));
@@ -100,6 +112,20 @@ export function TasksHome({
             label={<span className="text-secondary">{project.integrationBranch}</span>}
           />
         </Tooltip>
+      )}
+      {project.overview && (
+        <ProjectOverviewStrip
+          project={project}
+          onOpenDetail={(section) => {
+            onOpenDetail?.(section);
+          }}
+          onOpenEvidence={(evidence) => {
+            onOpenEvidence?.(evidence);
+          }}
+          onOpenNeedsYou={() => {
+            onOpenNeedsYou?.();
+          }}
+        />
       )}
       {plan.error && (
         <div role="alert" className="flex items-center gap-2 px-3 pt-4 text-caption text-danger">
@@ -142,6 +168,8 @@ export function TasksHome({
       <OutputsShelf
         project={project}
         artifacts={artifacts}
+        error={outputsError}
+        onRetry={onRetryOutputs}
         onOpenArtifact={onOpenArtifact}
         onShowAll={onShowOutputs}
       />

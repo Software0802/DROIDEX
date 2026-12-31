@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { GitPullRequest, PanelRight, Project } from '@droidex/icons';
-import type { ArtifactRecord, ProjectView, ProjectWorkerView } from '@droidex/protocol';
+import {
+  PROJECT_PROTOCOL_VERSION,
+  type ArtifactRecord,
+  type ProjectView,
+  type ProjectWorkerView,
+} from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
 import { useWidth } from '../../hooks/useWidth';
+import { bridge } from '../../lib/bridge';
 import { getLocalStorage } from '../../lib/localStorage';
 import { autoFixedPrs, type PrWatches } from '../../lib/prWatches';
 import { StateDot } from '../../components/ActivityStatusGlyph';
@@ -36,6 +42,7 @@ const PANEL_SHARE = 0.45;
 /** The Project view: the lead's conversation, with the Project's tasks docked beside it. */
 export function ProjectRoute({ projectId }: { projectId: string }) {
   const { projects, loaded, error } = useProjects();
+  const [retrying, setRetrying] = useState(false);
   const project = projects.find((entry) => entry.id === projectId);
   const leadPx = useStoreSelector(viewRowLeadPx) ?? CONTENT_EDGE_PX;
   const transcriptKey = project && projectTranscriptKey(project);
@@ -44,6 +51,35 @@ export function ProjectRoute({ projectId }: { projectId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the key holds all the transcript reads of the Project
     [transcriptKey],
   );
+
+  useEffect(() => {
+    if (!retrying) return;
+    const timer = globalThis.setTimeout(() => {
+      setRetrying(false);
+    }, 15_000);
+    const unsubscribe = bridge.subscribe((event) => {
+      if (
+        event.type === 'projects.snapshot' ||
+        (event.type === 'error' && event.code === 'project.load_failed')
+      ) {
+        setRetrying(false);
+      }
+    });
+    return () => {
+      globalThis.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [retrying]);
+
+  const retryProjects = useCallback(() => {
+    if (retrying) return;
+    setRetrying(true);
+    const sent = bridge.send({
+      type: 'projects.list',
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    });
+    if (!sent) setRetrying(false);
+  }, [retrying]);
 
   if (project && transcript)
     return (
@@ -58,7 +94,7 @@ export function ProjectRoute({ projectId }: { projectId: string }) {
       <div data-electron-drag-region className="window-strip" />
       <div className="flex min-h-0 flex-1 items-center justify-center px-10">
         {error ? (
-          <EmptyState icon={Project} title="Couldn't load projects" description={error} />
+          <ProjectLoadErrorState error={error} retrying={retrying} onRetry={retryProjects} />
         ) : loaded ? (
           <EmptyState
             icon={Project}
@@ -70,6 +106,25 @@ export function ProjectRoute({ projectId }: { projectId: string }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** In-place retry state when the Projects snapshot failed to load. */
+export function ProjectLoadErrorState({
+  error,
+  retrying = false,
+  onRetry,
+}: {
+  error: string;
+  retrying?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <EmptyState icon={Project} title="Couldn't load projects" description={error}>
+      <Button variant="secondary" loading={retrying} busy={retrying} onClick={onRetry}>
+        Retry
+      </Button>
+    </EmptyState>
   );
 }
 
@@ -112,7 +167,8 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
     focusNext.current = null;
   }, [panelOpen]);
   const plan = useProjectRead(project.id, project.updatedAt, readProjectPlan);
-  const artifacts = useProjectOutputs(project);
+  const outputs = useProjectOutputs(project);
+  const artifacts = outputs.artifacts;
   const archived = project.archivedAt !== undefined;
   const entries = useWaitingEntries(project);
   const waiting = entries.length;
@@ -134,8 +190,8 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   };
   const showNeedsYou = () => {
     // What the lead asks for itself has no task row, so the bell goes to its card.
-    const [first] = entries;
-    if (first.kind === 'waiting' && !first.item.taskId) {
+    const first = entries.at(0);
+    if (first?.kind === 'waiting' && !first.item.taskId) {
       answers.reveal(first.key);
       return;
     }
@@ -214,6 +270,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       project={project}
       plan={plan}
       artifacts={artifacts}
+      outputsError={outputs.error}
       views={views}
       width={shownWidth}
       minWidth={minWidth}
@@ -234,6 +291,8 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       onResizeEnd={(width) => {
         getLocalStorage()?.setItem(PANEL_WIDTH_KEY, String(width));
       }}
+      onRetryOutputs={outputs.retry}
+      onShowNeedsYou={showNeedsYou}
     />
   );
 
@@ -353,7 +412,9 @@ function viewKey(view: PanelView): string {
   if (view.kind === 'handoff') return `handoff:${view.path}`;
   if (view.kind === 'diff') return `diff:${view.workerId}:${view.path}`;
   if (view.kind === 'outputs') return 'outputs';
-  return `artifact:${view.artifactId}`;
+  if (view.kind === 'detail')
+    return `detail:${view.section ?? 'conditions'}:${view.focusConditionId ?? ''}`;
+  return `artifact:${view.artifactId}:${view.version === undefined ? 'latest' : String(view.version)}`;
 }
 
 function storedPanelWidth(): number {

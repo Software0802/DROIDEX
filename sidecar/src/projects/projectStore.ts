@@ -3,8 +3,6 @@ import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import {
-  PROJECT_HUES,
-  PROJECT_ICONS,
   DROID_PROFILES,
   PROJECT_TASK_STATES,
   PROJECT_WORKER_STATES,
@@ -14,6 +12,7 @@ import {
 } from '@droidex/protocol';
 import {
   computerAccessSchema,
+  projectMarkSchema,
   reasoningEffortSchema,
   workerRouteSchema,
 } from '@droidex/protocol/wire';
@@ -514,10 +513,7 @@ const recordShape = {
   integrationBranch: text.optional(),
   autoCleanup: z.literal(false).optional(),
   pinned: z.literal(true).optional(),
-  mark: z
-    .object({ icon: z.enum(PROJECT_ICONS), hue: z.enum(PROJECT_HUES) })
-    .strict()
-    .optional(),
+  mark: projectMarkSchema.optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),

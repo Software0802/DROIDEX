@@ -103,13 +103,14 @@ export function ProjectActionsMenu({
   const archived = isPutAway(project);
   const dispatch = useStoreDispatch();
   const leadId = project.lead.appSessionId;
-  // Unset while there is nothing to mark: no lead chat yet, or one on screen.
-  const unread = useStoreSelector((state) => {
-    const lead = leadId ? state.sessions[leadId] : undefined;
-    if (!lead || state.projectFeeds.includes(lead.appSessionId)) return undefined;
-    return sessionIsUnread(lead, null, state.sessionLastSeen[lead.appSessionId]);
+  // The lead chat there is something to mark on: none yet, or one on screen, is none.
+  const lead = useStoreSelector((state) => {
+    const chat = leadId ? state.sessions[leadId] : undefined;
+    return chat && !state.projectFeeds.includes(chat.appSessionId) ? chat : undefined;
   });
-  const lead = useStoreSelector((state) => (leadId ? state.sessions[leadId] : undefined));
+  const unread = useStoreSelector(
+    (state) => !!lead && sessionIsUnread(lead, null, state.sessionLastSeen[lead.appSessionId]),
+  );
   const pinned = project.pinned === true;
   return (
     <Menu
@@ -138,7 +139,7 @@ export function ProjectActionsMenu({
           {pinned ? 'Unpin' : 'Pin'}
         </Menu.Item>
       )}
-      {lead && unread !== undefined && (
+      {lead && (
         <Menu.Item
           icon={Chat}
           onSelect={() => {

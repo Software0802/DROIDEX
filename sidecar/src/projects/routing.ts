@@ -4,11 +4,13 @@ import {
   type ProjectPlan,
   type ProviderKind,
   type ProviderReadiness,
+  type ProviderStatus,
 } from '@droidex/protocol';
 import type { HarnessLimits } from '../providers/harnessLimits.js';
 import { harnessNames } from '../providers/harnessNames.js';
 import { latestModelPrice } from '../usage/UsagePricing.js';
 import type { Team } from './formats.js';
+import type { LeadToolPort } from './leadTools.js';
 import { localTime } from './projectTools.js';
 
 type Limit = Awaited<ReturnType<HarnessLimits['read']>>['harnesses'][number];
@@ -213,4 +215,62 @@ export function rankHarnesses(
   });
   const options = candidates.map(({ option }, i) => ({ rank: i + 1, ...option }));
   return { options, skipped };
+}
+
+function modelRank({ id, costTier }: ProviderStatus['models'][number]) {
+  const tier = costTier?.trim().toLowerCase();
+  if (tier === 'free' || tier === 'included') return 0;
+  if (tier === 'low') return 1;
+  if (tier === 'medium') return 2;
+  if (tier === 'high' || tier === 'priority') return 3;
+  const { cost } = classifyModelCost(id);
+  if (cost !== 'unknown') return ['free', 'low', 'medium', 'high'].indexOf(cost);
+  if (/haiku|mini|nano|flash/i.test(id)) return 1;
+  if (/opus|priority/i.test(id)) return 3;
+  return 2;
+}
+
+export function modelChoice(
+  status?: Pick<ProviderStatus, 'models' | 'defaultModelId'>,
+  cheapest = false,
+) {
+  let model =
+    status?.models.find(({ id }) => id === status.defaultModelId) ??
+    status?.models.find(({ isDefault }) => isDefault) ??
+    status?.models.at(0);
+  if (cheapest && status && model) {
+    let bestTier = Infinity;
+    let bestInput = Infinity;
+    let bestOutput = Infinity;
+    for (const candidate of status.models) {
+      const tier = modelRank(candidate);
+      if (tier > bestTier) continue;
+      const price = classifyModelCost(candidate.id);
+      const input = price.inputMicrousdPerMtok ?? Infinity;
+      const output = price.outputMicrousdPerMtok ?? Infinity;
+      if (tier === bestTier && (input > bestInput || (input === bestInput && output >= bestOutput)))
+        continue;
+      model = candidate;
+      bestTier = tier;
+      bestInput = input;
+      bestOutput = output;
+    }
+  }
+  return {
+    defaultModel: model?.id ?? status?.defaultModelId,
+    freeModel: !!model && modelRank(model) === 0,
+  };
+}
+
+export function limitReset(row: Awaited<ReturnType<LeadToolPort['limits']>>['harnesses'][number]) {
+  const windows = [
+    { used: row.five_hour_used_pct, reset: row.five_hour_resets_at },
+    { used: row.weekly_used_pct, reset: row.weekly_resets_at },
+  ];
+  const exhausted = windows.filter(({ used }) => used !== null && used >= 100);
+  const resets = (exhausted.length ? exhausted : windows)
+    .map(({ reset }) => Date.parse(reset ?? ''))
+    .filter(Number.isFinite);
+  if (exhausted.length) return resets.length === exhausted.length ? Math.max(...resets) : undefined;
+  return resets.length ? Math.min(...resets) : undefined;
 }

@@ -1258,7 +1258,9 @@ function isNonLocalHttpTarget(tool: string, args: string[]): boolean {
     if ('operand' in arg) targets.push(arg.operand);
     else if (arg.flag === '--url' && arg.value) targets.push(arg.value);
   }
-  const urls = httpie ? targets.filter((t) => /^https?:\/\//i.test(t) || t.includes('.') || t.includes(':')) : targets;
+  const urls = httpie
+    ? targets.filter((t) => /^https?:\/\//i.test(t) || t.includes('.') || t.includes(':'))
+    : targets;
   return urls.some((target) => {
     if (/^(?:https?:\/\/)?::1(?::\d+)?(?:[/?#]|$)/i.test(target)) return false;
     const url = URL.parse(target.includes('://') ? target : `http://${target}`);
@@ -1308,7 +1310,9 @@ function accumulateCommandRestrictions(
       out.touchesMerge = true;
     } else if (
       (action === 'branch' &&
-        flags.some((flag) => /^-[a-zA-Z]*[dDf]/.test(flag) || flag === '--delete' || flag === '--force')) ||
+        flags.some(
+          (flag) => /^-[a-zA-Z]*[dDf]/.test(flag) || flag === '--delete' || flag === '--force',
+        )) ||
       action === 'rm' ||
       action === 'clean' ||
       (action === 'worktree' && flags[0] === 'remove') ||
@@ -1388,26 +1392,27 @@ function accumulateCommandRestrictions(
     out.touchesNetwork = true;
     const lowerArgs = args.map((arg) => arg.toLowerCase());
     if (
-      lowerArgs.some((arg) =>
-        [
-          'cp',
-          'sync',
-          'mv',
-          'put',
-          'push',
-          'copy',
-          'upload',
-          'deploy',
-          'publish',
-          'apply',
-          'up',
-          'create',
-          'run-instances',
-          'submit',
-        ].includes(arg) ||
-        arg.startsWith('put-') ||
-        arg.startsWith('create-') ||
-        arg.startsWith('upload-'),
+      lowerArgs.some(
+        (arg) =>
+          [
+            'cp',
+            'sync',
+            'mv',
+            'put',
+            'push',
+            'copy',
+            'upload',
+            'deploy',
+            'publish',
+            'apply',
+            'up',
+            'create',
+            'run-instances',
+            'submit',
+          ].includes(arg) ||
+          arg.startsWith('put-') ||
+          arg.startsWith('create-') ||
+          arg.startsWith('upload-'),
       )
     ) {
       out.touchesOutbound = true;
@@ -1417,7 +1422,9 @@ function accumulateCommandRestrictions(
       tool === 'netlify' ||
       tool === 'firebase' ||
       tool === 'wrangler' ||
-      lowerArgs.some((arg) => ['deploy', 'publish', 'apply', 'up', 'release', 'rollout'].includes(arg))
+      lowerArgs.some((arg) =>
+        ['deploy', 'publish', 'apply', 'up', 'release', 'rollout'].includes(arg),
+      )
     ) {
       if (tool !== 'vercel' || !action || !vercelSubcommands.has(action)) {
         out.touchesPublish = true;

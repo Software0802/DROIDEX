@@ -8,10 +8,18 @@ import { promisify } from 'node:util';
 import { PROJECT_PROTOCOL_VERSION, type ServerEvent } from '@droidex/protocol';
 
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
-import { plan as fixturePlan, start as fixtureStart, toolCaller } from '../testing/leadToolFixture.js';
+import {
+  plan as fixturePlan,
+  start as fixtureStart,
+  toolCaller,
+} from '../testing/leadToolFixture.js';
 import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
 import { createProjectCommandHandler } from './bridge.js';
-import { areTaskBoundConditionsSatisfied, isBlocked, reviewConflict } from './projectStateHelpers.js';
+import {
+  areTaskBoundConditionsSatisfied,
+  isBlocked,
+  reviewConflict,
+} from './projectStateHelpers.js';
 import { ProjectService } from './ProjectService.js';
 import type { AcceptanceCondition } from './types.js';
 
@@ -476,7 +484,11 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
     /CONDITIONS_UNSATISFIED/,
   );
   assert.equal(
-    isBlocked(service.find(created.id)!.tasks, { dependsOn: ['T1'] }, service.find(created.id)!.conditions),
+    isBlocked(
+      service.find(created.id)!.tasks,
+      { dependsOn: ['T1'] },
+      service.find(created.id)!.conditions,
+    ),
     true,
   );
 
@@ -520,7 +532,11 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
     leadSelfDeliverable: true,
   });
   assert.equal(
-    isBlocked(service.find(created.id)!.tasks, { dependsOn: ['T1'] }, service.find(created.id)!.conditions),
+    isBlocked(
+      service.find(created.id)!.tasks,
+      { dependsOn: ['T1'] },
+      service.find(created.id)!.conditions,
+    ),
     false,
   );
 
@@ -529,7 +545,10 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
   await runGit(integration.cwd, ['revert', '-m', '1', '--no-edit', realMergeCommit]);
   await service.refreshAcceptance(created.id);
   assert.equal(service.find(created.id)?.deliveryStages?.merge?.status, 'needs-check');
-  assert.equal(service.find(created.id)?.conditions?.find((c) => c.id === 'C2')?.status, 'needs-check');
+  assert.equal(
+    service.find(created.id)?.conditions?.find((c) => c.id === 'C2')?.status,
+    'needs-check',
+  );
   await runGit(integration.cwd, ['reset', '-q', '--hard', landed]);
 
   // D3: T1 is already `done`, then project.conditions.update adds/tightens a bound condition on T1 ->
@@ -547,9 +566,16 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
     ],
     clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   });
-  assert.equal(service.find(created.id)?.tasks.find((t) => t.id === 'T1')?.verificationStatus, 'stale-revision');
   assert.equal(
-    isBlocked(service.find(created.id)!.tasks, { dependsOn: ['T1'] }, service.find(created.id)!.conditions),
+    service.find(created.id)?.tasks.find((t) => t.id === 'T1')?.verificationStatus,
+    'stale-revision',
+  );
+  assert.equal(
+    isBlocked(
+      service.find(created.id)!.tasks,
+      { dependsOn: ['T1'] },
+      service.find(created.id)!.conditions,
+    ),
     true,
   );
 
@@ -617,7 +643,10 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
     sourceCommit,
     verified: true,
   });
-  assert.equal(service.find(created.id)?.tasks.find((t) => t.id === 'T3')?.assumptionsSnapshot, undefined);
+  assert.equal(
+    service.find(created.id)?.tasks.find((t) => t.id === 'T3')?.assumptionsSnapshot,
+    undefined,
+  );
   const planNow = await service.readPlan(created.id);
   assert.ok(planNow);
   await service.updatePlan(created.id, planNow.version, () => undefined, [
@@ -694,7 +723,13 @@ test('B3: start_agent auto-populates authorChain, bidirectional reviewConflict b
         state: 'working',
         workers: [
           { id: 'W1', label: 'builder', harness: 'codex', modelId: 'gpt-5.5', state: 'done' },
-          { id: 'W2', label: 'reviewer', harness: 'droid', modelId: 'claude-opus-5-6', state: 'done' },
+          {
+            id: 'W2',
+            label: 'reviewer',
+            harness: 'droid',
+            modelId: 'claude-opus-5-6',
+            state: 'done',
+          },
         ],
       },
     ],
@@ -710,12 +745,22 @@ test('B3: start_agent auto-populates authorChain, bidirectional reviewConflict b
       {
         id: 'T1',
         state: 'working',
-        workers: [{ id: 'W1', label: 'builder', harness: 'codex', modelId: 'gpt-5.5', state: 'done' }],
+        workers: [
+          { id: 'W1', label: 'builder', harness: 'codex', modelId: 'gpt-5.5', state: 'done' },
+        ],
       },
       {
         id: 'T2',
         state: 'working',
-        workers: [{ id: 'W2', label: 'reviewer', harness: 'droid', modelId: 'claude-opus-5-6', state: 'done' }],
+        workers: [
+          {
+            id: 'W2',
+            label: 'reviewer',
+            harness: 'droid',
+            modelId: 'claude-opus-5-6',
+            state: 'done',
+          },
+        ],
       },
     ],
     basePlan,
@@ -730,7 +775,9 @@ test('B3: start_agent auto-populates authorChain, bidirectional reviewConflict b
       {
         id: 'T1',
         state: 'working',
-        workers: [{ id: 'W1', label: 'builder', harness: 'droid', modelId: 'kimi-k3', state: 'done' }],
+        workers: [
+          { id: 'W1', label: 'builder', harness: 'droid', modelId: 'kimi-k3', state: 'done' },
+        ],
       },
     ],
     basePlan,
@@ -745,7 +792,9 @@ test('B3: start_agent auto-populates authorChain, bidirectional reviewConflict b
       {
         id: 'T1',
         state: 'working',
-        workers: [{ id: 'W1', label: 'builder', harness: 'codex', modelId: 'gpt-5.5', state: 'done' }],
+        workers: [
+          { id: 'W1', label: 'builder', harness: 'codex', modelId: 'gpt-5.5', state: 'done' },
+        ],
       },
     ],
     basePlan,
@@ -762,7 +811,13 @@ test('B3: start_agent auto-populates authorChain, bidirectional reviewConflict b
         state: 'working',
         workers: [
           { id: 'W1', label: 'builder', harness: 'codex', modelId: 'gpt-5.5', state: 'done' },
-          { id: 'W2', label: 'reviewer', harness: 'droid', modelId: 'claude-opus-5-6', state: 'done' },
+          {
+            id: 'W2',
+            label: 'reviewer',
+            harness: 'droid',
+            modelId: 'claude-opus-5-6',
+            state: 'done',
+          },
         ],
       },
     ],
@@ -796,6 +851,9 @@ test('B3: start_agent auto-populates authorChain, bidirectional reviewConflict b
   await h.waitForIdle();
 
   const t1 = projects.find(id)?.tasks.find((task) => task.id === 'T1');
-  assert.ok(t1?.authorChain && t1.authorChain.length >= 1, 'start_agent must record task.authorChain');
+  assert.ok(
+    t1?.authorChain && t1.authorChain.length >= 1,
+    'start_agent must record task.authorChain',
+  );
   assert.equal(t1.authorChain[0].tool, 'droid');
 });

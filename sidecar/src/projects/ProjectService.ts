@@ -498,11 +498,7 @@ export class ProjectService {
   }
 
   /** Refuses any authorization expansion or restriction change coming from an untrusted source. */
-  rejectUntrustedAuthorization(
-    _projectId: string,
-    source: UntrustedSource,
-    detail: string,
-  ): never {
+  rejectUntrustedAuthorization(_projectId: string, source: UntrustedSource, detail: string): never {
     throw new UntrustedAuthorizationError(
       source,
       `Refused authorization/rule change from untrusted source "${source}": ${detail}`,
@@ -701,7 +697,10 @@ export class ProjectService {
     );
     if (staged.batch && record) {
       for (const [gate, controller] of this.gateDeliveries) {
-        if (record.waiting.includes(gate) && !this.evaluateAction(projectId, gateControlledAction(gate)).allowed)
+        if (
+          record.waiting.includes(gate) &&
+          !this.evaluateAction(projectId, gateControlledAction(gate)).allowed
+        )
           controller.abort();
       }
     }
@@ -780,7 +779,9 @@ export class ProjectService {
     );
   }
 
-  retryPendingRestrictionSave(projectId: string): Promise<{ saved: boolean; ruleRevision: number }> {
+  retryPendingRestrictionSave(
+    projectId: string,
+  ): Promise<{ saved: boolean; ruleRevision: number }> {
     return this.change(async () => {
       const record = this.leadRecord(projectId);
       const built = this.restrictionCoordinator.buildRetrySaveRecord(record, this.now());
@@ -848,7 +849,10 @@ export class ProjectService {
   }
 
   /** Enforces strict cross-project boundaries for files, attachments, caches, waiting items, backups, and search. */
-  async assertResourceAccess(projectId: string, request: ProjectResourceAccessInput): Promise<void> {
+  async assertResourceAccess(
+    projectId: string,
+    request: ProjectResourceAccessInput,
+  ): Promise<void> {
     const scope = buildProjectScopeContext(
       this.record(projectId),
       this.records,
@@ -1157,9 +1161,7 @@ export class ProjectService {
         ...record,
         tasks: record.tasks.map((task) => ({
           ...task,
-          workers: task.workers.map((entry) =>
-            entry === current ? { ...entry, cleanup } : entry,
-          ),
+          workers: task.workers.map((entry) => (entry === current ? { ...entry, cleanup } : entry)),
         })),
         // A removed checkout is no longer one the cleanup preview has to judge.
         ...(cleanup.state === 'removed' && {
@@ -1451,11 +1453,7 @@ export class ProjectService {
       const record = this.leadRecord(projectId);
       this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
       const tasks = await this.tasksAt(record, planVersion);
-      let workingRecord = await refreshAcceptance(
-        { ...record, tasks },
-        this.library,
-        this.now(),
-      );
+      let workingRecord = await refreshAcceptance({ ...record, tasks }, this.library, this.now());
       // Saved even when the resolution is refused: the change is real either way.
       if (workingRecord.conditions !== record.conditions)
         workingRecord = await this.replace(workingRecord, checkCurrent);
@@ -1467,10 +1465,9 @@ export class ProjectService {
           this.now(),
         ).next;
       }
-      const hasVerifiedCondition =
-        (workingRecord.conditions ?? []).some(
-          (c) => c.boundTaskId === taskId && isConditionEffectivelySatisfied(c),
-        );
+      const hasVerifiedCondition = (workingRecord.conditions ?? []).some(
+        (c) => c.boundTaskId === taskId && isConditionEffectivelySatisfied(c),
+      );
       const task = validateTaskResolution({
         record: workingRecord,
         tasks: workingRecord.tasks,
@@ -1489,7 +1486,13 @@ export class ProjectService {
         ...workingRecord,
         tasks: workingRecord.tasks.map((t) => (t === task ? resolved : t)),
       };
-      const next = this.appendDeliveryEvent(base, 'task', `${taskId} resolved: ${summary}`, undefined, true);
+      const next = this.appendDeliveryEvent(
+        base,
+        'task',
+        `${taskId} resolved: ${summary}`,
+        undefined,
+        true,
+      );
       await this.writeLeadAfter(
         await this.replace(next, () => {
           checkCurrent();
@@ -1618,7 +1621,13 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent?.();
       const saved = await this.replace(
-        applyTaskCommitToRecord(this.leadRecord(projectId), taskId, commit, contributor, this.now()),
+        applyTaskCommitToRecord(
+          this.leadRecord(projectId),
+          taskId,
+          commit,
+          contributor,
+          this.now(),
+        ),
         checkCurrent,
       );
       await this.writeLead(saved);
@@ -1628,7 +1637,12 @@ export class ProjectService {
     });
   }
 
-  reviseTaskDoneWhen(projectId: string, taskId: string, newDoneWhen: string, reason = 'doneWhen changed') {
+  reviseTaskDoneWhen(
+    projectId: string,
+    taskId: string,
+    newDoneWhen: string,
+    reason = 'doneWhen changed',
+  ) {
     return this.change(async () => {
       const record = this.leadRecord(projectId);
       const { next, previousRevision, newRevision, invalidatedIds } = applyTaskRevisionBumpToRecord(
@@ -1640,7 +1654,11 @@ export class ProjectService {
       const existingPlanFile = await this.folder.readIfPresent(projectId, 'PLAN.md');
       const parsedPlan = existingPlanFile ? parsePlan(existingPlanFile.content) : undefined;
       let wrotePlan = false;
-      if (existingPlanFile && parsedPlan?.ok && parsedPlan.value.tasks.some((t) => t.id === taskId)) {
+      if (
+        existingPlanFile &&
+        parsedPlan?.ok &&
+        parsedPlan.value.tasks.some((t) => t.id === taskId)
+      ) {
         const rendered = renderPlan({
           goal: parsedPlan.value.goal,
           tasks: parsedPlan.value.tasks.map((spec) =>
@@ -1670,11 +1688,7 @@ export class ProjectService {
   ) {
     return this.change(async () => {
       checkCurrent?.();
-      const record = await refreshAcceptance(
-        this.leadRecord(projectId),
-        this.library,
-        this.now(),
-      );
+      const record = await refreshAcceptance(this.leadRecord(projectId), this.library, this.now());
       const verified = await this.verifiedEvidence(record, conditionId, evidence);
       checkCurrent?.();
       const applied = applyConditionEvidenceToRecord(record, conditionId, verified, this.now());
@@ -1691,7 +1705,12 @@ export class ProjectService {
     projectId: string,
     conditionId: string,
     input: MergeProofInput,
-    meta: { forTaskId?: string; forTaskRevision: number; forConditionRevision: number; note?: string },
+    meta: {
+      forTaskId?: string;
+      forTaskRevision: number;
+      forConditionRevision: number;
+      note?: string;
+    },
     checkCurrent?: () => void,
   ) {
     return this.change(async () => {
@@ -1815,7 +1834,10 @@ export class ProjectService {
       });
       return {
         ...admission,
-        ...(await this.bindWorker(next, taskId, bound, { ...launch, checkCurrent: checkWithRules })),
+        ...(await this.bindWorker(next, taskId, bound, {
+          ...launch,
+          checkCurrent: checkWithRules,
+        })),
       };
     });
   }
@@ -2987,7 +3009,8 @@ export class ProjectService {
         if (taken.length)
           this.leadBatches.set(projectId, { lead: record.lead.appSessionId, wakes: taken });
         const stagedDelivery = this.recoveryCoordinator.stateOf(record);
-        const deliveryChanged = stagedDelivery !== undefined && stagedDelivery !== record.leadDelivery;
+        const deliveryChanged =
+          stagedDelivery !== undefined && stagedDelivery !== record.leadDelivery;
         if (inbox.length !== record.inbox.length || deliveryChanged) {
           const next = deliveryChanged
             ? { ...record, inbox, leadDelivery: stagedDelivery }

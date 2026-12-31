@@ -382,7 +382,10 @@ test('trailing hard ban is never truncated, opposite decisions are distinguished
     ],
   });
   assert.equal(tightPacket.fitsHardRestrictions, true);
-  assert.ok(tightPacket.text.includes(trailingHardBan), 'trailing hard ban must never be truncated');
+  assert.ok(
+    tightPacket.text.includes(trailingHardBan),
+    'trailing hard ban must never be truncated',
+  );
   assert.ok(tightPacket.text.includes('不要外发任何日志'));
   // Opposite decisions are both visible and clearly labeled [REVOKED] vs [ACTIVE]!
   const fullPacket = await service.prepareLeadDeliveryPacket(created.id, {
@@ -437,7 +440,10 @@ test('trailing hard ban is never truncated, opposite decisions are distinguished
   });
   assert.equal(tooSmall.fitsHardRestrictions, false);
   assert.match(tooSmall.rejectionReason ?? '', /exceed packet budget/);
-  assert.equal((await service.confirmLeadDelivery(created.id, tooSmall.confirmationKey)).accepted, false);
+  assert.equal(
+    (await service.confirmLeadDelivery(created.id, tooSmall.confirmationKey)).accepted,
+    false,
+  );
   await assert.rejects(
     service.updatePlan(created.id, undefined, () => undefined, [
       {

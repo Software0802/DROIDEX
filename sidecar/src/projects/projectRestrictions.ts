@@ -85,7 +85,10 @@ export interface DetectedRestriction {
   clarificationPrompt?: string;
 }
 
-const EXPLICIT_PATTERNS: readonly { kind: Exclude<RestrictionKind, 'ambiguous-restriction'>; pattern: RegExp }[] = [
+const EXPLICIT_PATTERNS: readonly {
+  kind: Exclude<RestrictionKind, 'ambiguous-restriction'>;
+  pattern: RegExp;
+}[] = [
   {
     kind: 'local-only',
     pattern:
@@ -376,7 +379,10 @@ export function evaluateActionAgainstRestrictions(input: {
   }
 
   const summary = blockers
-    .map((rule) => `${rule.kind} (${rule.status}, rev ${String(rule.ruleRevision)}: "${rule.verbatim}")`)
+    .map(
+      (rule) =>
+        `${rule.kind} (${rule.status}, rev ${String(rule.ruleRevision)}: "${rule.verbatim}")`,
+    )
     .join('; ');
   return {
     allowed: false,
@@ -460,7 +466,10 @@ export class ProjectRestrictionCoordinator {
   private readonly overlays = new Map<string, SynchronousRuleOverlay>();
   private readonly liveOutcomes = new Map<string, TrackedActionOutcome[]>();
 
-  effectiveState(record: Readonly<ProjectRecord> | undefined, projectId: string): {
+  effectiveState(
+    record: Readonly<ProjectRecord> | undefined,
+    projectId: string,
+  ): {
     ruleRevision: number;
     restrictions: ProjectRestriction[];
     decisions: UserDecision[];
@@ -523,7 +532,10 @@ export class ProjectRestrictionCoordinator {
     else this.liveOutcomes.set(projectId, remaining);
   }
 
-  actionOutcomes(record: Readonly<ProjectRecord> | undefined, projectId: string): TrackedActionOutcome[] {
+  actionOutcomes(
+    record: Readonly<ProjectRecord> | undefined,
+    projectId: string,
+  ): TrackedActionOutcome[] {
     const persisted = record?.actionOutcomes ?? [];
     const live = this.liveOutcomes.get(projectId) ?? [];
     if (live.length === 0) return [...persisted];
@@ -657,7 +669,9 @@ export class ProjectRestrictionCoordinator {
         ? (savedRecord.userDecisions ?? []).map((entry) => entry.messageId)
         : [batch.messageId],
     );
-    overlay.restrictions = overlay.restrictions.filter((entry) => !persistedRestrictionIds.has(entry.id));
+    overlay.restrictions = overlay.restrictions.filter(
+      (entry) => !persistedRestrictionIds.has(entry.id),
+    );
     overlay.decisions = overlay.decisions.filter((entry) => !persistedDecisionIds.has(entry.id));
     for (const msgId of persistedMessageIds) overlay.pendingMessageIds.delete(msgId);
     if (overlay.restrictions.length === 0 && overlay.decisions.length === 0) {
@@ -880,7 +894,10 @@ export class ProjectRestrictionCoordinator {
     return { next, nextRevision, decision };
   }
 
-  buildRetrySaveRecord(record: ProjectRecord, now: number): { next: ProjectRecord; ruleRevision: number } | undefined {
+  buildRetrySaveRecord(
+    record: ProjectRecord,
+    now: number,
+  ): { next: ProjectRecord; ruleRevision: number } | undefined {
     const overlay = this.overlays.get(record.id);
     if (!overlay) return undefined;
     const existingDecisionIds = new Set((record.userDecisions ?? []).map((entry) => entry.id));

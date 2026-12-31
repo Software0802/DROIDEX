@@ -70,7 +70,10 @@ function estimateTokens(value: string): number {
  * Truncates only the middle of an oversized text on Unicode code-point boundaries
  * while ALWAYS preserving its tail, so UTF-8 characters are never broken.
  */
-function trimMiddlePreservingTail(text: string, maxBytes: number): { value: string; trimmed: boolean } {
+function trimMiddlePreservingTail(
+  text: string,
+  maxBytes: number,
+): { value: string; trimmed: boolean } {
   if (utf8Bytes(text) <= maxBytes) return { value: text, trimmed: false };
   const chars = Array.from(text);
   const marker = '\n...[middle trimmed; tail preserved verbatim]...\n';
@@ -172,7 +175,9 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
     const hardRestrictionLines = [
       '## Active Hard Restrictions (verbatim, never truncated)',
       ...(unsavedRestrictionHold
-        ? [`- [UNSAVED-HOLD] Persistence failed (${unsavedRestrictionHold}); mutating actions paused.`]
+        ? [
+            `- [UNSAVED-HOLD] Persistence failed (${unsavedRestrictionHold}); mutating actions paused.`,
+          ]
         : []),
       ...(activeRestrictions.length
         ? activeRestrictions.map((rule) => {
@@ -201,7 +206,9 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
         '',
         '## Active Hard Restrictions (verbatim, never truncated)',
         ...(unsavedRestrictionHold
-          ? [`- [UNSAVED-HOLD] Persistence failed (${unsavedRestrictionHold}); mutating actions paused.`]
+          ? [
+              `- [UNSAVED-HOLD] Persistence failed (${unsavedRestrictionHold}); mutating actions paused.`,
+            ]
           : []),
         ...activeRestrictions.map((rule) => renderRestrictionLine(rule, '')),
       ].join('\n'),
@@ -313,8 +320,12 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
         '## Decisions (current and superseded/revoked)',
         ...(decisions.length
           ? decisions.map((decision) => {
-              if (perDecisionLimit === undefined) return renderDecisionLine(decision, decision.verbatim);
-              const compacted = compactRestrictionVerbatimLossless(decision.verbatim, perDecisionLimit);
+              if (perDecisionLimit === undefined)
+                return renderDecisionLine(decision, decision.verbatim);
+              const compacted = compactRestrictionVerbatimLossless(
+                decision.verbatim,
+                perDecisionLimit,
+              );
               allLossless &&= compacted.fits;
               anyFillerTrimmed ||= compacted.trimmed;
               return renderDecisionLine(decision, compacted.value);
@@ -344,8 +355,7 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
       }
     }
     const decisionsFitComplete =
-      decisionBlock.allLossless &&
-      utf8Bytes(decisionBlock.text) + prefixBytes <= remainingBytes;
+      decisionBlock.allLossless && utf8Bytes(decisionBlock.text) + prefixBytes <= remainingBytes;
     if (decisionsFitComplete) {
       sections.push(decisionBlock.text);
       remainingBytes -= utf8Bytes(decisionBlock.text) + prefixBytes;
@@ -387,11 +397,15 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
     // Gaps & next steps.
     const gaps: string[] = [];
     for (const item of record.waiting) {
-      gaps.push(`- Waiting on user (${item.kind}${item.taskId ? `, ${item.taskId}` : ''}): ${item.text}`);
+      gaps.push(
+        `- Waiting on user (${item.kind}${item.taskId ? `, ${item.taskId}` : ''}): ${item.text}`,
+      );
     }
     for (const rule of activeRestrictions) {
       if (rule.status === 'pending-clarification') {
-        gaps.push(`- Needs clarification (${rule.id}): ${rule.clarificationPrompt ?? rule.verbatim}`);
+        gaps.push(
+          `- Needs clarification (${rule.id}): ${rule.clarificationPrompt ?? rule.verbatim}`,
+        );
       }
     }
     const openTasks = record.tasks.filter((task) => task.state !== 'done');
@@ -402,12 +416,16 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
     } else if (!record.tasks.length) {
       gaps.push('- Next steps: write PLAN.md and start verified tasks within active restrictions.');
     }
-    appendSection('gaps', ['## Gaps & Next Steps', ...(gaps.length ? gaps : ['- none'])].join('\n'));
+    appendSection(
+      'gaps',
+      ['## Gaps & Next Steps', ...(gaps.length ? gaps : ['- none'])].join('\n'),
+    );
   } else if (deltaEvents.length > 0) {
     const deltaLines = [
       `## Incremental Changes (since prior confirmed eventSeq; taskRevision=${String(taskRevision)})`,
       ...deltaEvents.map(
-        (ev) => `- [seq ${String(ev.seq)}, ${ev.kind}, rev ${String(ev.ruleRevision)}] ${ev.summary}`,
+        (ev) =>
+          `- [seq ${String(ev.seq)}, ${ev.kind}, rev ${String(ev.ruleRevision)}] ${ev.summary}`,
       ),
     ];
     appendSection('incremental-events', deltaLines.join('\n'), true);

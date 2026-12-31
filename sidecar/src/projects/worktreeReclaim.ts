@@ -4,6 +4,7 @@
  * The removal itself is the app's ordinary finished-worktree cleanup.
  */
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -11,6 +12,9 @@ import { promisify } from 'node:util';
 // The same rules for what a worktree may lose as the app's manual cleanup.
 import { finishedWorktree, worktrees } from '../../../electron/gitWorktrees.cjs';
 import { git } from '../gitWorktrees.js';
+import { mergeTargetRef } from './projectEvidence.js';
+import type { ProjectService } from './ProjectService.js';
+import type { ProjectWorker, WorkerCleanup } from './types.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -66,7 +70,7 @@ export async function restoreInterrupted(worktree: string, head: string): Promis
     .split('\n')
     .filter(Boolean);
   // Unstaged deletions only, which is what an unfinished removal leaves.
-  if (!changes.length || !changes.every((line) => /^D /.test(line.trimStart()))) return;
+  if (!changes.length || !changes.every((line) => line.trimStart().startsWith('D '))) return;
   await git(path, ['checkout', '--', '.']);
 }
 
@@ -191,4 +195,149 @@ async function processWorksIn(folder: string): Promise<boolean> {
   return listing
     .split('\n')
     .some((line) => line === `n${folder}` || line.startsWith(`n${folder}${sep}`));
+}
+
+/** Whether the user's standing words forbid reaching a remote for this Project. */
+export function restrictsNetwork(projects: ProjectService, projectId: string): boolean {
+  return projects
+    .activeRestrictions(projectId)
+    .some(
+      (rule) =>
+        rule.kind === 'no-network' ||
+        rule.kind === 'local-only' ||
+        rule.kind === 'ambiguous-restriction',
+    );
+}
+
+export interface ReclaimHost {
+  projects: ProjectService;
+  removeProjectWorktree(cwd: string, root: string): Promise<unknown>;
+  /** Resolves once any update of the checkout at `cwd` has finished. */
+  checkoutSettled(cwd: string): Promise<unknown>;
+  /** Holds off a restart of the worker until released; undefined while one runs. */
+  claimWorker(projectId: string, workerId: string): (() => void) | undefined;
+  isClosed(): boolean;
+}
+
+/** Removes the checkouts of finished tasks whose work has merged, one Project at a time. */
+export class MergedWorktreeCleanup {
+  private readonly running = new Map<string, Promise<void>>();
+
+  constructor(private readonly host: ReclaimHost) {}
+
+  /**
+   * A look that kept a checkout is repeated only when `again`: when a merge may
+   * since have happened.
+   */
+  reclaim(projectId: string, again: boolean): void {
+    const earlier = this.running.get(projectId) ?? Promise.resolve();
+    const next = earlier
+      .then(() => this.reclaimFinished(projectId, again))
+      .catch((error: unknown) => {
+        console.warn('Could not clean up merged Project worktrees:', error);
+      });
+    this.running.set(projectId, next);
+  }
+
+  /** Resolves once the cleanup asked for so far has settled. */
+  async settled(projectId: string): Promise<void> {
+    await this.running.get(projectId);
+  }
+
+  private reclaimable(projectId: string, again: boolean) {
+    const record = this.host.projects.find(projectId);
+    if (!record || record.archivedAt !== undefined || record.autoCleanup === false) return [];
+    const branches = `thread/project-${projectId.slice(0, 8)}-`;
+    return record.tasks
+      .filter((task) => task.state === 'done')
+      .flatMap((task) =>
+        task.workers
+          .filter(
+            (worker) =>
+              worker.state === 'done' &&
+              !worker.pendingStart &&
+              !worker.queuedLaunch &&
+              !!worker.worktree &&
+              // Only branches DROIDEX cut for this Project.
+              !!worker.branch?.startsWith(branches) &&
+              worker.cleanup?.state !== 'removed' &&
+              (again || worker.cleanup?.state !== 'kept'),
+          )
+          .map((worker) => ({ taskId: task.id, worker })),
+      );
+  }
+
+  private async reclaimFinished(projectId: string, again: boolean): Promise<void> {
+    if (this.host.isClosed() || !this.reclaimable(projectId, again).length) return;
+    const record = this.host.projects.find(projectId);
+    if (!record) return;
+    const branch = record.integrationBranch;
+    // A merge made on the forge shows here only once it is fetched. Only the
+    // remote ref moves: the lead's own checkout is not the sweep's to change.
+    if (again && branch && !restrictsNetwork(this.host.projects, projectId)) {
+      await this.host.checkoutSettled(record.cwd);
+      await fetchTarget(record.cwd, branch);
+    }
+    const target = await mergeTargetRef(record);
+    const targets = [target, ...(branch ? [`refs/remotes/origin/${branch}`] : [])];
+    for (const { taskId, worker } of this.reclaimable(projectId, again)) {
+      // A restart of this worker waits its turn, and so does this.
+      const release = this.host.claimWorker(projectId, worker.id);
+      if (!release) continue;
+      try {
+        await this.reclaimWorktree(projectId, record.cwd, targets, worker);
+      } catch (error) {
+        console.warn(`Could not clean up ${taskId}/${worker.id}'s worktree:`, error);
+      } finally {
+        release();
+      }
+    }
+  }
+
+  private async reclaimWorktree(
+    projectId: string,
+    repo: string,
+    targets: string[],
+    worker: ProjectWorker,
+  ): Promise<void> {
+    const { worktree, branch, cleanup } = worker;
+    if (!worktree || !branch) return;
+    const save = (next: WorkerCleanup) =>
+      this.host.projects.setWorkerCleanup(projectId, worker, next);
+    const forbidden = () =>
+      this.host.isClosed() ||
+      this.host.projects.find(projectId)?.autoCleanup === false ||
+      this.host.projects.unsavedRestrictionHold(projectId) !== undefined ||
+      this.host.projects
+        .activeRestrictions(projectId)
+        .some((rule) => rule.kind === 'no-delete' || rule.kind === 'ambiguous-restriction');
+    const finish = async (head: string, bytes: number) => {
+      await deleteReclaimedBranch(repo, branch, head);
+      await save({ state: 'removed', head, bytes, at: Date.now() });
+    };
+    if (!existsSync(worktree)) {
+      // Only a removal this started is finished here; a folder someone else
+      // removed leaves its branch as they left it.
+      if (cleanup?.state === 'removing') await finish(cleanup.head, cleanup.bytes);
+      return;
+    }
+    if (forbidden()) {
+      await save({ state: 'kept', reason: 'You asked that nothing be deleted.' });
+      return;
+    }
+    if (cleanup?.state === 'removing') await restoreInterrupted(worktree, cleanup.head);
+    const verdict = await inspectForReclaim({ repo, worktree, branch, targets });
+    if ('keep' in verdict) {
+      await save({ state: 'kept', reason: verdict.keep });
+      return;
+    }
+    const bytes = await folderBytes(worktree);
+    if (!(await save({ state: 'removing', head: verdict.head, bytes })) || forbidden()) return;
+    await this.host.removeProjectWorktree(worktree, repo);
+    if (existsSync(worktree)) {
+      await save({ state: 'kept', reason: 'A chat or process is using it, or it just changed.' });
+      return;
+    }
+    await finish(verdict.head, bytes);
+  }
 }

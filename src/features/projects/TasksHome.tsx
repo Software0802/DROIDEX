@@ -129,8 +129,13 @@ export function TasksHome({
         />
       )}
       {plan.error && (
-        <div role="alert" className="flex min-w-0 items-center gap-2 px-3 pt-4 text-caption text-danger">
-          <span className="min-w-0 flex-1 break-words">Couldn&apos;t read the plan: {plan.error}</span>
+        <div
+          role="alert"
+          className="flex min-w-0 items-center gap-2 px-3 pt-4 text-caption text-danger"
+        >
+          <span className="min-w-0 flex-1 break-words">
+            Couldn&apos;t read the plan: {plan.error}
+          </span>
           <Button size="sm" onClick={plan.retry}>
             Retry
           </Button>
@@ -357,7 +362,9 @@ function TaskMade({
 /** What became of the task's checkouts: the space given back, and why one stayed. */
 function cleanupNote(task: ProjectTaskView): string | undefined {
   const cleanups = task.workers.flatMap((worker) => worker.cleanup ?? []);
-  const removed = cleanups.flatMap((cleanup) => (cleanup.state === 'removed' ? [cleanup.bytes] : []));
+  const removed = cleanups.flatMap((cleanup) =>
+    cleanup.state === 'removed' ? [cleanup.bytes] : [],
+  );
   const kept = cleanups.flatMap((cleanup) => (cleanup.state === 'kept' ? [cleanup.reason] : []));
   const freed = removed.length
     ? `Worktree removed, ${formatBytes(removed.reduce((sum, bytes) => sum + bytes, 0))} freed`

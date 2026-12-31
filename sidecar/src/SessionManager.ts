@@ -92,7 +92,12 @@ import { SidebarSessions } from './sidebar/SidebarSessions.js';
 import type { OutsideCaller } from './sidebar/sessionCaller.js';
 import { SpawnedChats } from './sidebar/spawnedChats.js';
 import { ProjectSessions } from './projects/sessions.js';
-import { projectToolRole, type ProjectSessionTools } from './projects/projectSessionTools.js';
+import {
+  noteTimelineCompaction,
+  projectToolRole,
+  projectUserTurn,
+  type ProjectSessionTools,
+} from './projects/projectSessionTools.js';
 import type { ProjectService } from './projects/ProjectService.js';
 import type { LibraryService } from './library/LibraryService.js';
 import { captureTurnFiles, SessionFiles } from './library/libraryCapture.js';
@@ -900,11 +905,7 @@ export class SessionManager {
       readAgentTranscript: async (provider, source) =>
         this.providers[provider].readAgentTranscript?.(source),
       emit: (event) => {
-        if (event.type === 'event.appended' && event.event.kind === 'compaction') {
-          const summary = this.registry.resolveSummary(event.event.appSessionId);
-          if (summary && summary.provider !== DEFAULT_PROVIDER)
-            this.projectTools?.onSessionCompacted?.(event.event.appSessionId);
-        }
+        noteTimelineCompaction(this.projectTools, event, (id) => this.registry.resolveSummary(id));
         if (
           this.library &&
           event.type === 'event.appended' &&
@@ -1250,9 +1251,7 @@ export class SessionManager {
         this.modelSettings.hasActiveMutations(appSessionId) ||
         this.autonomyMutationTails.has(appSessionId),
       onSessionAvailable: this.onSessionAvailable,
-      onSessionCompacted: (appSessionId) => {
-        this.projectTools?.onSessionCompacted?.(appSessionId);
-      },
+      onSessionCompacted: (id) => this.projectTools?.onSessionCompacted?.(id),
       onScheduledCapacityChanged: () => {
         this.spawnedChats.capacityChanged();
         options.onScheduledCapacityChanged?.();
@@ -1707,7 +1706,6 @@ export class SessionManager {
     }
   }
 
-  /** A Project worker's merged checkout. Work in it, or a process, keeps it. */
   removeProjectWorktree(cwd: string, root: string) {
     return this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished');
   }
@@ -1918,7 +1916,7 @@ export class SessionManager {
           },
         });
       },
-      'session.send': async (cmd) => {
+      'session.send': (cmd) => {
         this.suggestions.sent(cmd.appSessionId, cmd.typed ? cmd.text : undefined);
         const resolved = resolveTurnAttachments(this.library, cmd.libraryAttachments);
         if (!resolved.ok) {
@@ -1930,21 +1928,20 @@ export class SessionManager {
           this.timeline.appendError(cmd.appSessionId, resolved.message);
           return;
         }
-        const userMessageId = randomUUID();
-        this.projectTools?.onUserMessageSubmitted?.(cmd.appSessionId, cmd.text, userMessageId);
-        const basePrompt = sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd);
-        const leadRecovery = await this.projectTools?.prepareLeadUserTurn?.(cmd.appSessionId, cmd.text, userMessageId);
-        const framed = leadRecovery ? { ...basePrompt, text: `${leadRecovery.packetText}\n\n${basePrompt.text}` } : basePrompt;
-        let confirmPromise: Promise<void> | undefined;
-        await this.sendFromUser(cmd, framed, {
-          onUserDelivery: (appSessionId) => {
-            this.projectTools?.heardUser(appSessionId, cmd.text, userMessageId);
-            if (leadRecovery) confirmPromise = leadRecovery.confirmDelivery();
-            this.computerUse.followUser(appSessionId, cmd.text);
+        const project = projectUserTurn(this.projectTools, cmd.appSessionId, cmd.text);
+        return this.sendFromUser(
+          cmd,
+          sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd),
+          {
+            onUserDelivery: (appSessionId) => {
+              project.delivered(appSessionId);
+              this.computerUse.followUser(appSessionId, cmd.text);
+            },
+            isCurrent: this.stillOrdinary(cmd.appSessionId),
           },
-          isCurrent: this.stillOrdinary(cmd.appSessionId),
-        }, resolved.attachments);
-        if (confirmPromise) await confirmPromise;
+          resolved.attachments,
+          project,
+        ).then(project.settled);
       },
       'session.repairApp': (cmd) =>
         this.lifecycle.send(
@@ -2293,24 +2290,27 @@ export class SessionManager {
     { text: prompt, fileBlock }: FramedPrompt,
     sender: Parameters<SessionLifecycle['send']>[5],
     files: readonly TurnAttachment[] = [],
+    project?: ReturnType<typeof projectUserTurn>,
   ): Promise<void> {
     const { appSessionId, mentions, canvasContext, withoutSimulator } = cmd;
     const stops = this.lifecycle.stopCount(appSessionId);
     // A harness takes a slash command by itself: a picture would only get in its way.
     const takesPicture = !withoutSimulator && !isSlashCommand(prompt);
-    return this.simulator.sendWithPicture(appSessionId, takesPicture, async (picture) => {
+    const send = async (picture?: TurnAttachment) => {
+      if (project?.ready) await project.ready;
       // A Stop takes back whatever was about to be sent.
       if (this.lifecycle.stopCount(appSessionId) !== stops) return;
       await this.lifecycle.send(
         appSessionId,
-        prompt,
+        project ? project.frame(prompt) : prompt,
         mentions,
         'steerId' in cmd ? cmd.steerId : undefined,
         canvasContext,
         { ...sender, fileBlocks: fileBlock && [fileBlock] },
         picture ? [...files, picture] : files,
       );
-    });
+    };
+    return this.simulator.sendWithPicture(appSessionId, takesPicture, send, project?.ready);
   }
 
   /** The chat's project folder, or null for a chat started outside a project. */

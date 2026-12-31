@@ -410,7 +410,6 @@ export function taskAuthorChain(task: ProjectTask | undefined): ContributorIdent
  * authors, because an author joined or was recorded after the review.
  */
 export function revalidateIndependentReviews(record: ProjectRecord, now: number): ProjectRecord {
-  let changed = false;
   const conditions = record.conditions?.map((condition): AcceptanceCondition => {
     if (condition.kind !== 'independent-review' || condition.status !== 'satisfied')
       return condition;
@@ -420,20 +419,21 @@ export function revalidateIndependentReviews(record: ProjectRecord, now: number)
     const chain = tasks.flatMap(taskAuthorChain);
     const stillIndependent = condition.evidence.some(({ reviewer }) => {
       if (!reviewer) return false;
-      return evaluateReviewIndependence({
-        authorChain: chain,
-        candidateReviewer: {
-          actorId: reviewer.actorId,
-          tool: reviewer.tool,
-          model: reviewer.model,
-          modelFamily: reviewer.modelFamily,
-          coveredCommit: 'covered',
-        },
-        currentCommit: 'covered',
-      }).allowed && !chain.some((author) => author.actorId === reviewer.workerId);
+      return (
+        evaluateReviewIndependence({
+          authorChain: chain,
+          candidateReviewer: {
+            actorId: reviewer.actorId,
+            tool: reviewer.tool,
+            model: reviewer.model,
+            modelFamily: reviewer.modelFamily,
+            coveredCommit: 'covered',
+          },
+          currentCommit: 'covered',
+        }).allowed && !chain.some((author) => author.actorId === reviewer.workerId)
+      );
     });
     if (stillIndependent) return condition;
-    changed = true;
     return {
       ...condition,
       status: 'needs-check',
@@ -441,6 +441,7 @@ export function revalidateIndependentReviews(record: ProjectRecord, now: number)
       updatedAt: now,
     };
   });
+  const changed = conditions?.some((condition, index) => condition !== record.conditions?.[index]);
   return changed ? { ...record, conditions } : record;
 }
 
@@ -653,9 +654,7 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
 
   const baseline = input.checkBaselineCommit?.trim();
   const baselineMatchesMerge =
-    !baseline ||
-    input.mergeCommit.startsWith(baseline) ||
-    baseline.startsWith(input.mergeCommit);
+    !baseline || input.mergeCommit.startsWith(baseline) || baseline.startsWith(input.mergeCommit);
   const checkCoverageStatus: MergeProofVerification['checkCoverageStatus'] =
     input.checkCoversMergeCommit === true && baselineMatchesMerge
       ? 'verified'
@@ -729,7 +728,11 @@ export async function verifyMergeProofInRepo(
 
   let resolvedMerge: string;
   try {
-    resolvedMerge = await safeGitReadOnly(repoCwd, ['rev-parse', '--verify', `${mergeCommit}^{commit}`]);
+    resolvedMerge = await safeGitReadOnly(repoCwd, [
+      'rev-parse',
+      '--verify',
+      `${mergeCommit}^{commit}`,
+    ]);
   } catch {
     return rejectedMergeProof(
       'GIT_OBJECT_NOT_FOUND',
@@ -740,8 +743,18 @@ export async function verifyMergeProofInRepo(
   let actualTree: string;
   let actualParents: string[];
   try {
-    actualTree = await safeGitReadOnly(repoCwd, ['rev-parse', '--verify', `${resolvedMerge}^{tree}`]);
-    const parentLine = await safeGitReadOnly(repoCwd, ['rev-list', '--parents', '-n', '1', resolvedMerge]);
+    actualTree = await safeGitReadOnly(repoCwd, [
+      'rev-parse',
+      '--verify',
+      `${resolvedMerge}^{tree}`,
+    ]);
+    const parentLine = await safeGitReadOnly(repoCwd, [
+      'rev-list',
+      '--parents',
+      '-n',
+      '1',
+      resolvedMerge,
+    ]);
     actualParents = parentLine.split(/\s+/).slice(1);
   } catch {
     return rejectedMergeProof(
@@ -787,7 +800,11 @@ export async function verifyMergeProofInRepo(
       );
     }
     try {
-      await safeGitReadOnly(repoCwd, ['rev-parse', '--verify', `${input.expectedSourceCommit}^{commit}`]);
+      await safeGitReadOnly(repoCwd, [
+        'rev-parse',
+        '--verify',
+        `${input.expectedSourceCommit}^{commit}`,
+      ]);
     } catch {
       return rejectedMergeProof(
         'GIT_OBJECT_NOT_FOUND',
@@ -1408,7 +1425,12 @@ export function applyTaskRevisionBumpToRecord(
     reason: string;
     now: number;
   },
-): { next: ProjectRecord; previousRevision: number; newRevision: number; invalidatedIds: string[] } {
+): {
+  next: ProjectRecord;
+  previousRevision: number;
+  newRevision: number;
+  invalidatedIds: string[];
+} {
   const task = record.tasks.find((t) => t.id === taskId);
   if (!task) throw new Error(`${taskId} is not in this Project.`);
   const previousRevision = task.taskRevision ?? 1;
@@ -1435,9 +1457,7 @@ export function applyTaskRevisionBumpToRecord(
       status: 'stale',
       boundTaskRevision: newRevision,
       invalidatedReason: options.reason,
-      staleHistory: staleEntry
-        ? [...(cond.staleHistory ?? []), staleEntry]
-        : cond.staleHistory,
+      staleHistory: staleEntry ? [...(cond.staleHistory ?? []), staleEntry] : cond.staleHistory,
       updatedAt: options.now,
     };
   });
@@ -1481,7 +1501,8 @@ export function invalidateConditionsForPlanChanges(
     const nextRev = nextTask.taskRevision ?? 1;
     if (nextRev > prevRev) bumpedTaskIds.set(nextTask.id, { prevRev, nextRev });
   }
-  if (bumpedTaskIds.size === 0) return { tasks: nextTasks, conditions: conditions ? [...conditions] : undefined };
+  if (bumpedTaskIds.size === 0)
+    return { tasks: nextTasks, conditions: conditions ? [...conditions] : undefined };
 
   const invalidatedTaskIds = new Set<string>();
   const nextConditions = conditions?.map((cond): AcceptanceCondition => {
@@ -1512,7 +1533,11 @@ export function invalidateConditionsForPlanChanges(
 
   const updatedTasks = nextTasks.map((t): ProjectTask => {
     if (!bumpedTaskIds.has(t.id)) return t;
-    if (invalidatedTaskIds.has(t.id) || t.verifiedAtTaskRevision !== undefined || t.state === 'done') {
+    if (
+      invalidatedTaskIds.has(t.id) ||
+      t.verifiedAtTaskRevision !== undefined ||
+      t.state === 'done'
+    ) {
       return { ...t, verificationStatus: 'stale-revision' };
     }
     return t;
@@ -1561,7 +1586,9 @@ export function applyTaskCommitToRecord(
       (c) => c.boundTaskId === taskId && c.status === 'satisfied' && !c.independentOfFixSource,
     );
   const newCommitsAfterVerification =
-    hadVerification && task.verifiedAtSourceCommit !== commit ? true : task.newCommitsAfterVerification;
+    hadVerification && task.verifiedAtSourceCommit !== commit
+      ? true
+      : task.newCommitsAfterVerification;
 
   const conditions = record.conditions?.map((cond): AcceptanceCondition => {
     if (cond.boundTaskId !== taskId || cond.independentOfFixSource || cond.status !== 'satisfied')
@@ -1588,20 +1615,21 @@ export function applyTaskCommitToRecord(
     };
   });
 
-  const tasks = record.tasks.map((t): ProjectTask =>
-    t.id === taskId
-      ? {
-          ...t,
-          currentSourceCommit: commit,
-          ...(nextChain.length ? { authorChain: nextChain } : {}),
-          ...(newCommitsAfterVerification
-            ? {
-                newCommitsAfterVerification: true,
-                verificationStatus: 'new-commits-after-verification',
-              }
-            : {}),
-        }
-      : t,
+  const tasks = record.tasks.map(
+    (t): ProjectTask =>
+      t.id === taskId
+        ? {
+            ...t,
+            currentSourceCommit: commit,
+            ...(nextChain.length ? { authorChain: nextChain } : {}),
+            ...(newCommitsAfterVerification
+              ? {
+                  newCommitsAfterVerification: true,
+                  verificationStatus: 'new-commits-after-verification',
+                }
+              : {}),
+          }
+        : t,
   );
 
   const matchingTaskRegs = (record.worktreeRegistrations ?? []).filter(
@@ -1655,7 +1683,9 @@ export function applyConditionEvidenceToRecord(
   if (!cond) throw new Error(`Acceptance condition ${conditionId} does not exist.`);
 
   if (!evidenceInput.verified || evidenceInput.kind === 'self-report') {
-    throw new Error('SELF_REPORT_NOT_VERIFICATION: Self-reports cannot satisfy acceptance criteria.');
+    throw new Error(
+      'SELF_REPORT_NOT_VERIFICATION: Self-reports cannot satisfy acceptance criteria.',
+    );
   }
   if (evidenceInput.readPermissionRevoked) {
     throw new Error(
@@ -1668,11 +1698,11 @@ export function applyConditionEvidenceToRecord(
     Boolean(evidenceInput.sourceCommit?.trim()) || Boolean(evidenceInput.candidateTree?.trim());
   const hasArtifactAnchor = Boolean(
     evidenceInput.libraryObjectId?.trim() &&
-      evidenceInput.libraryObjectVersion !== undefined &&
-      Number.isInteger(evidenceInput.libraryObjectVersion) &&
-      evidenceInput.libraryObjectVersion >= 1 &&
-      evidenceInput.contentSha256?.trim() &&
-      /^[a-f0-9]{64}$/i.test(evidenceInput.contentSha256.trim()),
+    evidenceInput.libraryObjectVersion !== undefined &&
+    Number.isInteger(evidenceInput.libraryObjectVersion) &&
+    evidenceInput.libraryObjectVersion >= 1 &&
+    evidenceInput.contentSha256?.trim() &&
+    /^[a-f0-9]{64}$/i.test(evidenceInput.contentSha256.trim()),
   );
   if (!hasGitAnchor && !hasArtifactAnchor) {
     throw new Error(
@@ -1682,10 +1712,7 @@ export function applyConditionEvidenceToRecord(
 
   const task = cond.boundTaskId ? record.tasks.find((t) => t.id === cond.boundTaskId) : undefined;
   const expectedTaskRevision = task?.taskRevision ?? cond.boundTaskRevision ?? 1;
-  if (
-    evidenceInput.forTaskRevision !== expectedTaskRevision &&
-    !cond.independentOfDoneWhenChange
-  ) {
+  if (evidenceInput.forTaskRevision !== expectedTaskRevision && !cond.independentOfDoneWhenChange) {
     throw new Error(
       `STALE_TASK_REVISION: Evidence targets task revision ${String(evidenceInput.forTaskRevision)} but current revision is ${String(expectedTaskRevision)}.`,
     );
@@ -1810,17 +1837,18 @@ export function applyConditionEvidenceToRecord(
     recordedAt: evidenceInput.recordedAt ?? now,
   };
 
-  const nextConditions = conditions.map((entry): AcceptanceCondition =>
-    entry.id === conditionId
-      ? {
-          ...entry,
-          status: 'satisfied',
-          boundTaskRevision: expectedTaskRevision,
-          evidence: [...entry.evidence, evidence],
-          invalidatedReason: undefined,
-          updatedAt: now,
-        }
-      : entry,
+  const nextConditions = conditions.map(
+    (entry): AcceptanceCondition =>
+      entry.id === conditionId
+        ? {
+            ...entry,
+            status: 'satisfied',
+            boundTaskRevision: expectedTaskRevision,
+            evidence: [...entry.evidence, evidence],
+            invalidatedReason: undefined,
+            updatedAt: now,
+          }
+        : entry,
   );
 
   // Clean undefined optional keys for strict Zod validation.
@@ -1847,7 +1875,9 @@ export function applyConditionEvidenceToRecord(
   });
 
   const worktreeRegistrations =
-    evidence.kind === 'verified-merge-proof' && evidence.sourceCommit && record.worktreeRegistrations
+    evidence.kind === 'verified-merge-proof' &&
+    evidence.sourceCommit &&
+    record.worktreeRegistrations
       ? record.worktreeRegistrations.map((reg) => {
           if (reg.sourceHead !== evidence.sourceCommit) return reg;
           if (cond.boundTaskId && reg.taskId && reg.taskId !== cond.boundTaskId) return reg;
@@ -1908,8 +1938,9 @@ export function applyMergeProofForConditionToRecord(
       const boundTaskId =
         meta.forTaskId ?? record.conditions?.find((c) => c.id === conditionId)?.boundTaskId;
       const tasks = boundTaskId
-        ? record.tasks.map((t): ProjectTask =>
-            t.id === boundTaskId ? { ...t, verificationStatus: 'stale-revision' } : t,
+        ? record.tasks.map(
+            (t): ProjectTask =>
+              t.id === boundTaskId ? { ...t, verificationStatus: 'stale-revision' } : t,
           )
         : record.tasks;
       const deliveryStages: DeliveryStagesState = {

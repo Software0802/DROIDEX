@@ -53,7 +53,10 @@ const CONDITION_KIND_OPTIONS: readonly SelectOption<ProjectConditionInput['kind'
   { value: 'custom', label: 'Custom' },
 ];
 
-type RecordableEvidenceKind = Exclude<ProjectConditionEvidenceInput['kind'], 'verified-merge-proof'>;
+type RecordableEvidenceKind = Exclude<
+  ProjectConditionEvidenceInput['kind'],
+  'verified-merge-proof'
+>;
 
 const EVIDENCE_KIND_OPTIONS: readonly SelectOption<RecordableEvidenceKind>[] = [
   { value: 'verified-repro', label: 'Verified reproduction' },
@@ -132,10 +135,8 @@ const STAGE_STATUS_LABELS: Record<string, string> = {
 };
 
 const RETAIN_REASON_LABELS: Record<string, string> = {
-  'external-borrowing-unverified':
-    'External borrowing unverified (external-borrowing-unverified)',
-  'external-package-inbound-link':
-    'External package inbound link (external-package-inbound-link)',
+  'external-borrowing-unverified': 'External borrowing unverified (external-borrowing-unverified)',
+  'external-package-inbound-link': 'External package inbound link (external-package-inbound-link)',
   'unmerged-to-target': 'Unmerged to target branch (unmerged-to-target)',
   'unpushed-commits-present': 'Unpushed commits present (unpushed-commits-present)',
   'non-origin-device': 'Non-origin device (non-origin-device)',
@@ -250,7 +251,9 @@ export function buildMergeProofVerifyInput(input: {
   forConditionRevision: number;
   note?: string;
   expectedRevision?: number;
-}): { ok: true; payload: Parameters<typeof verifyProjectMergeProof>[1] } | { ok: false; error: string } {
+}):
+  | { ok: true; payload: Parameters<typeof verifyProjectMergeProof>[1] }
+  | { ok: false; error: string } {
   const repo = input.repo.trim();
   const targetRef = input.targetRef.trim();
   const sourceCommit = input.sourceCommit.trim();
@@ -319,9 +322,7 @@ export function buildMergeProofVerifyInput(input: {
       forTaskRevision: Math.max(1, Math.trunc(input.forTaskRevision || 1)),
       forConditionRevision: Math.max(1, Math.trunc(input.forConditionRevision || 1)),
       ...(note ? { note } : {}),
-      ...(input.expectedRevision !== undefined
-        ? { expectedRevision: input.expectedRevision }
-        : {}),
+      ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
     },
   };
 }
@@ -699,9 +700,7 @@ export function ConditionEditorCard({
                 onChange={(selected) => {
                   const boundTaskId = selected === UNBOUND_TASK_VALUE ? null : selected;
                   onChangeDrafts(
-                    drafts.map((entry, idx) =>
-                      idx === index ? { ...entry, boundTaskId } : entry,
-                    ),
+                    drafts.map((entry, idx) => (idx === index ? { ...entry, boundTaskId } : entry)),
                   );
                 }}
               />
@@ -762,13 +761,7 @@ export function ConditionEditorCard({
         <Button variant="ghost" size="sm" disabled={saving} onClick={onCancel}>
           Cancel
         </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          loading={saving}
-          disabled={saving}
-          onClick={onSubmit}
-        >
+        <Button variant="primary" size="sm" loading={saving} disabled={saving} onClick={onSubmit}>
           Save
         </Button>
       </div>
@@ -1093,9 +1086,7 @@ function ConditionList({
               ) : (
                 <span>Project-level</span>
               )}
-              {condition.staleHistoryCount > 0 && (
-                <span>{condition.staleHistoryCount} stale</span>
-              )}
+              {condition.staleHistoryCount > 0 && <span>{condition.staleHistoryCount} stale</span>}
             </div>
             {scopeNote && (
               <p
@@ -1613,9 +1604,7 @@ export function RecordTaskCommitCard({
   }
   if (project.tasks.length === 0) {
     return (
-      <p className="rounded-lg bg-surface p-3 text-caption text-muted">
-        No tasks in the plan yet.
-      </p>
+      <p className="rounded-lg bg-surface p-3 text-caption text-muted">No tasks in the plan yet.</p>
     );
   }
 
@@ -2010,7 +1999,10 @@ function CleanupSection({ project, detail }: { project: ProjectView; detail: Pro
       </p>
 
       {error && (
-        <div role="alert" className="flex min-w-0 items-center gap-2 px-3 pb-2 text-caption text-danger">
+        <div
+          role="alert"
+          className="flex min-w-0 items-center gap-2 px-3 pb-2 text-caption text-danger"
+        >
           <span className="min-w-0 flex-1 break-words">Preview failed: {error}</span>
           <Button
             size="sm"
@@ -2066,7 +2058,8 @@ function CleanupSection({ project, detail }: { project: ProjectView; detail: Pro
                   )}
                   {entry.retainReasons.length > 0 && (
                     <p className="break-words text-caption text-secondary">
-                      Retain reasons: {entry.retainReasons.map(formatCleanupRetainReason).join('; ')}
+                      Retain reasons:{' '}
+                      {entry.retainReasons.map(formatCleanupRetainReason).join('; ')}
                     </p>
                   )}
                   {entry.evidenceLocations.length > 0 && (

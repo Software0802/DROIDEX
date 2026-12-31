@@ -833,7 +833,10 @@ export function leadTools(
         candidate_tree: bounded(128).optional(),
         library_object_id: bounded(200).optional(),
         library_object_version: z.number().int().min(1).optional(),
-        content_sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+        content_sha256: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/i)
+          .optional(),
         note: z.string().max(1_000).optional(),
         reviewer_candidate: projectReviewCandidateInputSchema.optional(),
         merge_proof: mergeClaim.optional(),

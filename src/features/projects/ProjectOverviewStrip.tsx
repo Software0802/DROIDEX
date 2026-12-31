@@ -43,8 +43,7 @@ export function formatRestrictionNotice(overview: ProjectOverviewView): {
     const count = overview.activeRestrictionCount;
     parts.push(`${String(count)} active ${count === 1 ? 'restriction' : 'restrictions'}`);
   }
-  if (overview.quarantinedCount > 0)
-    parts.push(`${String(overview.quarantinedCount)} quarantined`);
+  if (overview.quarantinedCount > 0) parts.push(`${String(overview.quarantinedCount)} quarantined`);
   if (parts.length === 0) return null;
   let tone: 'danger' | 'warning' | 'secondary' = 'secondary';
   if (overview.unsavedRestrictionHold) tone = 'danger';

@@ -255,7 +255,8 @@ export function ProjectPanel({
   } else {
     const artifact = artifacts.find(({ id }) => id === view.artifactId);
     title =
-      artifact?.title ?? (view.version !== undefined ? `Evidence v${String(view.version)}` : 'Output');
+      artifact?.title ??
+      (view.version !== undefined ? `Evidence v${String(view.version)}` : 'Output');
     if (artifact) {
       body = (
         <ArtifactView

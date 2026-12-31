@@ -9,7 +9,11 @@ import { PROJECT_PROTOCOL_VERSION, type ServerEvent } from '@droidex/protocol';
 import { isServerEvent } from '@droidex/protocol/wire';
 
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
-import { plan as fixturePlan, start as fixtureStart, toolCaller } from '../testing/leadToolFixture.js';
+import {
+  plan as fixturePlan,
+  start as fixtureStart,
+  toolCaller,
+} from '../testing/leadToolFixture.js';
 import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
 import { createProjectCommandHandler } from './bridge.js';
 import { ProjectRequestLedger } from './projectRequestLedger.js';
@@ -28,8 +32,10 @@ function stubRuntime(projects: ProjectService) {
     answerFailure: async () => undefined,
     recordAnswer: () => undefined,
     reclaimWorktrees: () => undefined,
-    setLead: (projectId: string, lead: { provider: 'claude' | 'codex' | 'droid'; modelId?: string }) =>
-      projects.setLead(projectId, lead),
+    setLead: (
+      projectId: string,
+      lead: { provider: 'claude' | 'codex' | 'droid'; modelId?: string },
+    ) => projects.setLead(projectId, lead),
     archive: (projectId: string, archived: boolean) => projects.archive(projectId, archived),
     delete: (projectId: string) => projects.delete(projectId),
   };
@@ -45,7 +51,11 @@ async function send(
   assert.equal(handled, true);
   assert.equal(events.length, before + 1);
   const event = events[events.length - 1];
-  assert.equal(isServerEvent(event), true, `Event failed wire validation: ${JSON.stringify(event)}`);
+  assert.equal(
+    isServerEvent(event),
+    true,
+    `Event failed wire validation: ${JSON.stringify(event)}`,
+  );
   return event;
 }
 
@@ -555,7 +565,12 @@ test('Group 6a product entrypoints: bridge commands & Lead MCP tools drive 0/2 -
   const mergeCommit = await runGit(integrationCwd, ['rev-parse', 'HEAD']);
 
   // Stop W1 so resolve_task is only gated by conditions.
-  await call('interrupt_agent', { task: 'T1', worker: worker.id, mode: 'end', reason: 'Work complete' });
+  await call('interrupt_agent', {
+    task: 'T1',
+    worker: worker.id,
+    mode: 'end',
+    reason: 'Work complete',
+  });
 
   // Compaction invalidates lead confirmation -> Lead MCP tools record_task_commit / record_condition_evidence / verify_merge_proof MUST be blocked!
   await runtime.notifyCompaction(leadId);

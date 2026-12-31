@@ -376,7 +376,11 @@ export async function captureWorktreeRegistration(input: {
 }): Promise<WorktreeRegistration> {
   const identity = await readDirectoryIdentity(input.worktreePath);
   const gitCommonDir = (
-    await gitReadOnly(identity.canonicalPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+    await gitReadOnly(identity.canonicalPath, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ])
   ).trim();
   const lockDigest =
     (await hashFileIfPresent(join(identity.canonicalPath, 'package-lock.json'))) ??
@@ -563,7 +567,9 @@ function parseLsofProcesses(stdout: string): WorktreeRunningProcess[] {
     } else if (tag === 'c' && currentPid !== undefined) {
       currentCmd = value || 'process';
       if (!byPid.has(currentPid)) {
-        const kind: WorktreeRunningProcess['kind'] = /node|vitest|jest|pytest|test/i.test(currentCmd)
+        const kind: WorktreeRunningProcess['kind'] = /node|vitest|jest|pytest|test/i.test(
+          currentCmd,
+        )
           ? 'test-runner'
           : /vite|next|webpack|preview/i.test(currentCmd)
             ? 'preview-server'
@@ -674,29 +680,49 @@ export async function probeWorktreeCleanupReadOnly(
   ]).catch(() => 'true');
   const isShallowHistory = shallowRaw.trim() === 'true';
 
-  const gitDirRaw = await gitReadOnly(actualCanonical, ['rev-parse', '--path-format=absolute', '--git-dir']).catch(
-    () => '',
-  );
+  const gitDirRaw = await gitReadOnly(actualCanonical, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-dir',
+  ]).catch(() => '');
   let hasIndexLock = beforeScan.hasLockFile;
   if (gitDirRaw.trim() && isAbsolute(gitDirRaw.trim())) {
     const lockStat = await lstat(join(gitDirRaw.trim(), 'index.lock')).catch(() => undefined);
     if (lockStat) hasIndexLock = true;
   }
 
-  const hasSubmodules = (await lstat(join(actualCanonical, '.gitmodules')).catch(() => undefined)) !== undefined;
+  const hasSubmodules =
+    (await lstat(join(actualCanonical, '.gitmodules')).catch(() => undefined)) !== undefined;
 
   // Check whether any reflog commit is unreachable from refs/heads / refs/remotes (private worktree reflog).
   let uniqueReflogEntries = 0;
   let uniqueReflogCommit: string | undefined;
-  const reflogRaw = await gitReadOnly(actualCanonical, ['reflog', 'show', 'HEAD', '--format=%H']).catch(
-    () => '',
-  );
-  const reflogShas = [...new Set(reflogRaw.split('\n').map((s) => s.trim()).filter(Boolean))];
+  const reflogRaw = await gitReadOnly(actualCanonical, [
+    'reflog',
+    'show',
+    'HEAD',
+    '--format=%H',
+  ]).catch(() => '');
+  const reflogShas = [
+    ...new Set(
+      reflogRaw
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
   if (reflogShas.length > 0) {
-    const reachableRaw = await gitReadOnly(actualCanonical, ['rev-list', '--branches', '--remotes']).catch(
-      () => '',
+    const reachableRaw = await gitReadOnly(actualCanonical, [
+      'rev-list',
+      '--branches',
+      '--remotes',
+    ]).catch(() => '');
+    const reachable = new Set(
+      reachableRaw
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
     );
-    const reachable = new Set(reachableRaw.split('\n').map((s) => s.trim()).filter(Boolean));
     for (const sha of reflogShas) {
       if (!reachable.has(sha)) {
         uniqueReflogEntries += 1;
@@ -706,7 +732,9 @@ export async function probeWorktreeCleanupReadOnly(
   }
 
   // Compare current HEAD against registered merged sourceHead (catches local commits on branches without @{upstream}).
-  const actualHead = (await gitReadOnly(actualCanonical, ['rev-parse', 'HEAD']).catch(() => '')).trim();
+  const actualHead = (
+    await gitReadOnly(actualCanonical, ['rev-parse', 'HEAD']).catch(() => '')
+  ).trim();
   const headDriftedFromSource = Boolean(actualHead) && actualHead !== registration.sourceHead;
 
   // Unpushed commits check against upstream if configured, AND against registered sourceHead when HEAD drifted.
@@ -780,8 +808,7 @@ export async function probeWorktreeCleanupReadOnly(
     hasNestedGitRepo: beforeScan.hasNestedGitRepo,
     hasActiveMountPoint: beforeScan.hasActiveMountPoint,
     hasSymlinkHazard: beforeScan.hasSymlinkHazard,
-    hasLockOrOpenFiles:
-      hasIndexLock || options.openFileHandlesDetected === true || osOpenHandles,
+    hasLockOrOpenFiles: hasIndexLock || options.openFileHandlesDetected === true || osOpenHandles,
     externalBorrowingScanned,
     externalPackageInboundLinks: inboundLinks,
     runningProcesses: [...(options.runningProcesses ?? []), ...osRunningProcesses],
@@ -858,10 +885,7 @@ export async function previewProjectWorktreesReadOnly(
             command: `worker:${worker.id} (${worker.state})`,
           });
         }
-        if (
-          worker.appSessionId &&
-          options.activeAutoFixSessionIds?.has(worker.appSessionId)
-        ) {
+        if (worker.appSessionId && options.activeAutoFixSessionIds?.has(worker.appSessionId)) {
           derivedProcesses.push({
             kind: 'autofix',
             command: `autofix:${worker.id}`,

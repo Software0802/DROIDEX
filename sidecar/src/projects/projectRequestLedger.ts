@@ -145,7 +145,7 @@ function parseLedgerEntry(value: unknown): LedgerRecord | undefined {
     return {
       requestId: candidate.requestId,
       commandHash: candidate.commandHash,
-      ...(projectId ?? legacyReceipt.projectId
+      ...((projectId ?? legacyReceipt.projectId)
         ? { projectId: projectId ?? legacyReceipt.projectId }
         : {}),
       receipt: legacyReceipt,
@@ -264,7 +264,9 @@ export class ProjectRequestLedger {
       receipt: PersistedLedgerReceipt,
       requestId: string,
     ) => Promise<ProjectBridgeReply>,
-  ): Promise<{ conflict: true } | { conflict: false; reply: ProjectBridgeReply; replayed: boolean }> {
+  ): Promise<
+    { conflict: true } | { conflict: false; reply: ProjectBridgeReply; replayed: boolean }
+  > {
     await this.ensureLoaded();
     const commandHash = hashProjectCommand(serializedCommand);
 

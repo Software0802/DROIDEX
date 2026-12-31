@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { lstat, readFile, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   mapHarnesses,
@@ -40,16 +39,18 @@ import { parseTranscriptLines } from '../sessionTranscript.js';
 import { failureOffer, moveChoices } from './failureOffers.js';
 import { parseBrief, parsePlan, parseTeamRouting, PROJECT_PROSE_GUIDE } from './formats.js';
 import {
+  actionKindFromCategories,
   approvalMerges,
   approvalRestrictionCategories,
   checkedOutBranch,
   classifyApproval,
   gatePrompts,
+  recordedPermissionPrompt,
   singleShellCommand,
   withoutOwnFolder,
   type ApprovalGate,
 } from './gateApproval.js';
-import type { GateKind, RestrictionCommandCategories } from './gateNet.js';
+import type { GateKind } from './gateNet.js';
 import type { ControlledActionKind } from './projectRestrictions.js';
 import { classifyHarnessFailure, type HarnessFailure } from './harnessFailures.js';
 import {
@@ -86,10 +87,11 @@ import type { LeadStatePacket } from './projectMessages.js';
 import { ProjectWakeQueue, type LeadPort } from './ProjectWakeQueue.js';
 import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
-import { classifyModelCost, rankHarnesses, routeTask } from './routing.js';
+import { limitReset, modelChoice, rankHarnesses, routeTask } from './routing.js';
 import { switchedEffort, type ProjectSessions } from './sessions.js';
 import {
   createThreadWorkspace,
+  readWorktreeChanges,
   removeThreadWorkspace,
   updateIntegrationCheckout,
   type ThreadWorkspace,
@@ -100,20 +102,12 @@ import type {
   ProjectRescue,
   ProjectWaiting,
   ProjectWorker,
-  WorkerCleanup,
   QueuedWorkerLaunch,
   WorkerFailure,
 } from './types.js';
 import type { WorkerToolPort } from './workerTools.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
-import { mergeTargetRef } from './projectEvidence.js';
-import { 
-  deleteReclaimedBranch,
-  fetchTarget,
-  folderBytes,
-  inspectForReclaim,
-  restoreInterrupted,
- } from './worktreeReclaim.js';
+import { MergedWorktreeCleanup, restrictsNetwork } from './worktreeReclaim.js';
 
 const runsRescue = (harness: ProviderKind) => harnessDefinition(harness).projects?.rescue === true;
 
@@ -190,6 +184,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private readonly leftWorking = new Set<string>();
   private readonly startingWorkers = new Set<string>();
   private readonly updatingCheckouts = new Map<string, Promise<void>>();
+  private readonly mergedWorktrees: MergedWorktreeCleanup;
   private readonly doneAutoFixes = new Map<
     string,
     { appSessionId: string; session?: ProjectSessionRef }
@@ -240,6 +235,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     private readonly prWatch?: PrWatchPort & Pick<PrWatchService, 'watching' | 'remove'>,
   ) {
     if (library) projects.useLibrary(library);
+    this.mergedWorktrees = new MergedWorktreeCleanup({
+      projects,
+      removeProjectWorktree: (cwd, root) => manager.removeProjectWorktree(cwd, root),
+      checkoutSettled: (cwd) =>
+        this.updatingCheckouts.get(cwd)?.catch(() => undefined) ?? Promise.resolve(),
+      claimWorker: (projectId, workerId) => this.claimWorker(projectId, workerId),
+      isClosed: () => this.closed,
+    });
     this.queue = new ProjectWakeQueue(
       projects,
       this,
@@ -261,8 +264,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private get sessions(): ProjectSessions {
     return this.manager.chatLaunches;
   }
-
-  private readonly reclaiming = new Map<string, Promise<void>>();
 
   /** Before any wake runs: finds the workers' worktrees and settles starts an earlier run left open. */
   async start(): Promise<void> {
@@ -291,131 +292,23 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
   }
 
-  /**
-   * Removes the checkouts of finished tasks whose work has merged. A look that
-   * kept one is repeated only when `again`: when a merge may since have happened.
-   */
+  private claimWorker(projectId: string, workerId: string): (() => void) | undefined {
+    const key = workspaceKey(projectId, workerId);
+    if (this.startingWorkers.has(key) || this.doneAutoFixes.has(key)) return undefined;
+    this.startingWorkers.add(key);
+    return () => {
+      this.startingWorkers.delete(key);
+    };
+  }
+
+  /** Removes the checkouts of finished tasks whose work has merged. */
   reclaimWorktrees(projectId: string, again = false): void {
-    const earlier = this.reclaiming.get(projectId) ?? Promise.resolve();
-    const next = earlier
-      .then(() => this.reclaimFinished(projectId, again))
-      .catch((error: unknown) => {
-        console.warn('Could not clean up merged Project worktrees:', error);
-      });
-    this.reclaiming.set(projectId, next);
+    this.mergedWorktrees.reclaim(projectId, again);
   }
 
   /** Resolves once the cleanup asked for so far has settled. */
-  async reclaimSettled(projectId: string): Promise<void> {
-    await this.reclaiming.get(projectId);
-  }
-
-  private reclaimable(projectId: string, again: boolean) {
-    const record = this.projects.find(projectId);
-    if (!record || record.archivedAt !== undefined || record.autoCleanup === false) return [];
-    const branches = `thread/project-${projectId.slice(0, 8)}-`;
-    return record.tasks
-      .filter((task) => task.state === 'done')
-      .flatMap((task) =>
-        task.workers
-          .filter(
-            (worker) =>
-              worker.state === 'done' &&
-              !worker.pendingStart &&
-              !worker.queuedLaunch &&
-              !!worker.worktree &&
-              // Only branches DROIDEX cut for this Project.
-              !!worker.branch?.startsWith(branches) &&
-              worker.cleanup?.state !== 'removed' &&
-              (again || worker.cleanup?.state !== 'kept'),
-          )
-          .map((worker) => ({ taskId: task.id, worker })),
-      );
-  }
-
-  private async reclaimFinished(projectId: string, again: boolean): Promise<void> {
-    if (this.closed || !this.reclaimable(projectId, again).length) return;
-    const record = this.projects.find(projectId);
-    if (!record) return;
-    const branch = record.integrationBranch;
-    // A merge made on the forge shows here only once it is fetched. Only the
-    // remote ref moves: the lead's own checkout is not the sweep's to change.
-    if (again && branch && !this.restrictsNetwork(projectId)) {
-      await this.updatingCheckouts.get(record.cwd)?.catch(() => undefined);
-      await fetchTarget(record.cwd, branch);
-    }
-    const target = await mergeTargetRef(record);
-    const targets = [target, ...(branch ? [`refs/remotes/origin/${branch}`] : [])];
-    for (const { taskId, worker } of this.reclaimable(projectId, again)) {
-      const key = workspaceKey(projectId, worker.id);
-      // A restart of this worker waits its turn, and so does this.
-      if (this.startingWorkers.has(key) || this.doneAutoFixes.has(key)) continue;
-      this.startingWorkers.add(key);
-      try {
-        await this.reclaimWorktree(projectId, record.cwd, targets, worker);
-      } catch (error) {
-        console.warn(`Could not clean up ${taskId}/${worker.id}'s worktree:`, error);
-      } finally {
-        this.startingWorkers.delete(key);
-      }
-    }
-  }
-
-  private async reclaimWorktree(
-    projectId: string,
-    repo: string,
-    targets: string[],
-    worker: ProjectWorker,
-  ): Promise<void> {
-    const { worktree, branch, cleanup } = worker;
-    if (!worktree || !branch) return;
-    const save = (next: WorkerCleanup) => this.projects.setWorkerCleanup(projectId, worker, next);
-    const forbidden = () =>
-      this.closed ||
-      this.projects.find(projectId)?.autoCleanup === false ||
-      this.projects.unsavedRestrictionHold(projectId) !== undefined ||
-      this.projects
-        .activeRestrictions(projectId)
-        .some((rule) => rule.kind === 'no-delete' || rule.kind === 'ambiguous-restriction');
-    const finish = async (head: string, bytes: number) => {
-      await deleteReclaimedBranch(repo, branch, head);
-      await save({ state: 'removed', head, bytes, at: Date.now() });
-    };
-    if (!existsSync(worktree)) {
-      // Only a removal this started is finished here; a folder someone else
-      // removed leaves its branch as they left it.
-      if (cleanup?.state === 'removing') await finish(cleanup.head, cleanup.bytes);
-      return;
-    }
-    if (forbidden()) {
-      await save({ state: 'kept', reason: 'You asked that nothing be deleted.' });
-      return;
-    }
-    if (cleanup?.state === 'removing') await restoreInterrupted(worktree, cleanup.head);
-    const verdict = await inspectForReclaim({ repo, worktree, branch, targets });
-    if ('keep' in verdict) {
-      await save({ state: 'kept', reason: verdict.keep });
-      return;
-    }
-    const bytes = await folderBytes(worktree);
-    if (!(await save({ state: 'removing', head: verdict.head, bytes })) || forbidden()) return;
-    await this.manager.removeProjectWorktree(worktree, repo);
-    if (existsSync(worktree)) {
-      await save({ state: 'kept', reason: 'A chat or process is using it, or it just changed.' });
-      return;
-    }
-    await finish(verdict.head, bytes);
-  }
-
-  private restrictsNetwork(projectId: string): boolean {
-    return this.projects
-      .activeRestrictions(projectId)
-      .some(
-        (rule) =>
-          rule.kind === 'no-network' ||
-          rule.kind === 'local-only' ||
-          rule.kind === 'ambiguous-restriction',
-      );
+  reclaimSettled(projectId: string): Promise<void> {
+    return this.mergedWorktrees.settled(projectId);
   }
 
   /**
@@ -1813,11 +1706,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       });
     }
     let confirmed = false;
-    if (
-      options.autoConfirmOnAccept !== false &&
-      receipt.status === 'accepted' &&
-      boundId
-    ) {
+    if (options.autoConfirmOnAccept !== false && receipt.status === 'accepted' && boundId) {
       const confirmation = await this.projects.confirmLeadDelivery(projectId, {
         ...packet.confirmationKey,
         recipientAppSessionId: boundId,
@@ -1832,13 +1721,18 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
    * is unconfirmed (e.g. after compaction or cold-start) or uses an unreliable compaction signal,
    * and confirms delivery once the turn actually reaches the lead chat.
    */
-  async prepareLeadUserTurn(
+  prepareLeadUserTurn(appSessionId: string, text: string, messageId: string) {
+    const projectId = this.ledBy(appSessionId);
+    if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return undefined;
+    return this.prepareLeadRecovery(projectId, appSessionId, text, messageId);
+  }
+
+  private async prepareLeadRecovery(
+    projectId: string,
     appSessionId: string,
     text: string,
     messageId: string,
-  ): Promise<{ packetText: string; confirmDelivery: () => Promise<void> } | undefined> {
-    const projectId = this.ledBy(appSessionId);
-    if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return undefined;
+  ) {
     await this.flushRestrictionSaves();
     await this.checkLeadSessionHealth(projectId);
     const check = this.projects.isLeadStateConfirmed(projectId, appSessionId);
@@ -2587,7 +2481,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           );
         workspace = { worktree: existing.worktree, branch: existing.branch };
       } else {
-        const skipRemoteFetch = this.restrictsNetwork(projectId);
+        const skipRemoteFetch = restrictsNetwork(this.projects, projectId);
         if (record.integrationBranch && !input.reviewBase && !skipRemoteFetch) {
           let update = this.updatingCheckouts.get(record.cwd);
           if (!update) {
@@ -3548,114 +3442,6 @@ function questionSummary({ questions }: SessionQuestion) {
     .join('\n');
 }
 
-function modelRank({ id, costTier }: ProviderStatus['models'][number]) {
-  const tier = costTier?.trim().toLowerCase();
-  if (tier === 'free' || tier === 'included') return 0;
-  if (tier === 'low') return 1;
-  if (tier === 'medium') return 2;
-  if (tier === 'high' || tier === 'priority') return 3;
-  const { cost } = classifyModelCost(id);
-  if (cost !== 'unknown') return ['free', 'low', 'medium', 'high'].indexOf(cost);
-  if (/haiku|mini|nano|flash/i.test(id)) return 1;
-  if (/opus|priority/i.test(id)) return 3;
-  return 2;
-}
-
-function modelChoice(status?: Pick<ProviderStatus, 'models' | 'defaultModelId'>, cheapest = false) {
-  let model =
-    status?.models.find(({ id }) => id === status.defaultModelId) ??
-    status?.models.find(({ isDefault }) => isDefault) ??
-    status?.models.at(0);
-  if (cheapest && status && model) {
-    let bestTier = Infinity;
-    let bestInput = Infinity;
-    let bestOutput = Infinity;
-    for (const candidate of status.models) {
-      const tier = modelRank(candidate);
-      if (tier > bestTier) continue;
-      const price = classifyModelCost(candidate.id);
-      const input = price.inputMicrousdPerMtok ?? Infinity;
-      const output = price.outputMicrousdPerMtok ?? Infinity;
-      if (tier === bestTier && (input > bestInput || (input === bestInput && output >= bestOutput)))
-        continue;
-      model = candidate;
-      bestTier = tier;
-      bestInput = input;
-      bestOutput = output;
-    }
-  }
-  return {
-    defaultModel: model?.id ?? status?.defaultModelId,
-    freeModel: !!model && modelRank(model) === 0,
-  };
-}
-
-function limitReset(row: Awaited<ReturnType<LeadToolPort['limits']>>['harnesses'][number]) {
-  const windows = [
-    { used: row.five_hour_used_pct, reset: row.five_hour_resets_at },
-    { used: row.weekly_used_pct, reset: row.weekly_resets_at },
-  ];
-  const exhausted = windows.filter(({ used }) => used !== null && used >= 100);
-  const resets = (exhausted.length ? exhausted : windows)
-    .map(({ reset }) => Date.parse(reset ?? ''))
-    .filter(Number.isFinite);
-  if (exhausted.length) return resets.length === exhausted.length ? Math.max(...resets) : undefined;
-  return resets.length ? Math.min(...resets) : undefined;
-}
-
-const readWorktreeChanges: LeadToolPort['workerChanges'] = async (worktree) => {
-  try {
-    const [committedAt, listing] = await Promise.all([
-      git(worktree, ['log', '-1', '--format=%ct'], 5_000),
-      git(
-        worktree,
-        [
-          '--no-optional-locks',
-          'status',
-          '--porcelain=v1',
-          '-z',
-          '--branch',
-          '--no-renames',
-          '-uall',
-        ],
-        5_000,
-      ),
-    ]);
-    const lastCommitAt = Number(committedAt) * 1_000;
-    if (!committedAt || !Number.isFinite(lastCommitAt)) return undefined;
-    const entries = listing.split('\0').slice(1).filter(Boolean);
-    let lastUncommittedChangeAt: number | undefined;
-    for (let i = 0; i < entries.length; i += 32) {
-      const times = await Promise.all(
-        entries.slice(i, i + 32).map(async (entry) => {
-          let path = join(worktree, entry.slice(3));
-          for (;;) {
-            try {
-              return (await lstat(path)).mtimeMs;
-            } catch (error) {
-              if (
-                path === worktree ||
-                !(
-                  error instanceof Error &&
-                  'code' in error &&
-                  (error.code === 'ENOENT' || error.code === 'ENOTDIR')
-                )
-              )
-                throw error;
-              // A deleted path has no timestamp. Its nearest remaining directory records the change.
-              path = dirname(path);
-            }
-          }
-        }),
-      );
-      lastUncommittedChangeAt = Math.max(lastUncommittedChangeAt ?? 0, ...times);
-    }
-    return { lastCommitAt, lastUncommittedChangeAt };
-  } catch {
-    return undefined;
-  }
-};
-
 /** A stopped worker's last session, from DROIDEX's copy or, for Droid, its own session file. */
 async function readWorkerTranscript(session: SessionSummary): Promise<TranscriptEvent[]> {
   const { appSessionId, provider, providerSessionId } = session;
@@ -3679,32 +3465,4 @@ function workspaceKey(projectId: string, workerId: string): string {
 
 function holdsPorts(task: ProjectWorker): boolean {
   return (task.resumeState ?? task.state) === 'working';
-}
-
-function actionKindFromCategories(cats: RestrictionCommandCategories): ControlledActionKind {
-  if (cats.touchesPublish) return 'publish_action';
-  if (cats.touchesMerge) return 'merge_action';
-  if (cats.touchesDelete) return 'delete_action';
-  if (cats.touchesCloud) return 'cloud_dispatch';
-  if (cats.touchesOutbound) return 'outbound_send';
-  return 'local_work';
-}
-
-/**
- * What a permission answer is kept under in the lead's chat: the gate or the
- * request, the file it names and the whole change, so two answers to changes
- * of one file never read alike.
- */
-function recordedPermissionPrompt(request: PermissionRequest, gateText?: string): string {
-  const path = request.detail.trim();
-  const diff = request.diff?.trim() ? request.diff : '';
-  if (gateText) {
-    const parts = [gateText];
-    if (path && !gateText.includes(path)) parts.push(path);
-    if (diff && !gateText.includes(diff) && !path.includes(diff)) parts.push(diff);
-    return parts.join('\n');
-  }
-  const title = request.title || 'A worker asks for permission';
-  const detail = path && diff && !path.includes(diff) ? `${path}\n${diff}` : path || diff;
-  return detail ? `${title}: ${detail}` : title;
 }

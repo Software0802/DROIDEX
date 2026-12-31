@@ -77,14 +77,14 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.read'), ...project }).strict(),
   z.object({ type: z.literal('project.detail.read'), ...project }).strict(),
   z.object({ type: z.literal('project.cleanup.preview'), ...project }).strict(),
-  z.object({ type: z.literal('project.rename'), ...projectWrite, name: z.string().max(200) }).strict(),
+  z
+    .object({ type: z.literal('project.rename'), ...projectWrite, name: z.string().max(200) })
+    .strict(),
   z
     .object({ type: z.literal('project.cleanup.set'), ...projectWrite, enabled: z.boolean() })
     .strict(),
   z.object({ type: z.literal('project.lead.set'), ...projectWrite, lead }).strict(),
-  z
-    .object({ type: z.literal('project.archive'), ...projectWrite, archived: z.boolean() })
-    .strict(),
+  z.object({ type: z.literal('project.archive'), ...projectWrite, archived: z.boolean() }).strict(),
   z.object({ type: z.literal('project.delete'), ...projectWrite }).strict(),
   z.object({ type: z.literal('project.files.list'), ...project }).strict(),
   z.object({ type: z.literal('project.message'), ...projectWrite, text: message }).strict(),

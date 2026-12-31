@@ -49,7 +49,9 @@ function makeRecord(overrides: Partial<ProjectRecord> & { cwd: string }): Projec
     ...(overrides.integrationBranch ? { integrationBranch: overrides.integrationBranch } : {}),
     ...(overrides.earlierLeads ? { earlierLeads: overrides.earlierLeads } : {}),
     ...(overrides.heldLead ? { heldLead: overrides.heldLead } : {}),
-    ...(overrides.downgradeProtection ? { downgradeProtection: overrides.downgradeProtection } : {}),
+    ...(overrides.downgradeProtection
+      ? { downgradeProtection: overrides.downgradeProtection }
+      : {}),
     ...(overrides.copiedProvenance ? { copiedProvenance: overrides.copiedProvenance } : {}),
     ...(overrides.archivedAt !== undefined ? { archivedAt: overrides.archivedAt } : {}),
   };
@@ -107,7 +109,9 @@ test('inspectReadOnly never writes back, repairs, or migrates anything on disk',
   );
 
   const before = await snapshotFiles(projectsRoot);
-  const storeInspection = await new ProjectStore(join(projectsRoot, 'records.json')).inspectReadOnly();
+  const storeInspection = await new ProjectStore(
+    join(projectsRoot, 'records.json'),
+  ).inspectReadOnly();
   const serviceInspection = await ProjectService.inspectReadOnly(projectsRoot);
   const after = await snapshotFiles(projectsRoot);
 
@@ -237,10 +241,7 @@ test('single damaged project, bad field, or duplicate id is quarantined while he
   const reasons = service.quarantinedProjects().map((q) => q.reason);
   assert.ok(reasons.includes('duplicate-id'));
   assert.ok(reasons.includes('invalid-schema'));
-  assert.equal(
-    service.quarantinedProjects().filter((q) => q.projectId === duplicateId).length,
-    2,
-  );
+  assert.equal(service.quarantinedProjects().filter((q) => q.projectId === duplicateId).length, 2);
 
   // Healthy project still saves normally; now add a second healthy project then corrupt its per-project file.
   const second = await service.create({
@@ -272,7 +273,11 @@ test('truncated records.json recovers latest per-project snapshots with cutoff, 
   const root = await tempRoot(t);
   const withSnapshots = join(root, 'with-snapshots');
   let clock = 1_700_000_010_000;
-  const service = await ProjectService.open(withSnapshots, () => undefined, () => clock);
+  const service = await ProjectService.open(
+    withSnapshots,
+    () => undefined,
+    () => clock,
+  );
   const created = await service.create({
     name: 'Recoverable',
     goal: 'Survive records.json truncation',
@@ -415,10 +420,7 @@ test('two repos with same task T1 stay strictly isolated across writes, waiting 
   );
 
   // Answering Project A's waiting item through Project B fails and does not touch Project A.
-  await assert.rejects(
-    service.answer(projB.id, waitA, 'Yes'),
-    /no longer waiting on you/,
-  );
+  await assert.rejects(service.answer(projB.id, waitA, 'Yes'), /no longer waiting on you/);
 
   // Reopen and verify T1 in both projects stayed completely separate.
   const reopened = await ProjectService.open(projectsRoot, () => undefined);
@@ -722,14 +724,13 @@ test('B5 real baseline 771d245a ProjectStore.load() opens v2 mirror cleanly (inc
   const legacyLoaded = await legacyStore.load();
 
   // Real baseline opens plain non-Git + ordinary Git cleanly; protected v2 project is held read-only out of mirror.
-  assert.deepEqual(
-    legacyLoaded.map((r) => r.id).sort(),
-    [plainFolder.id, ordinaryGit.id].sort(),
-  );
+  assert.deepEqual(legacyLoaded.map((r) => r.id).sort(), [plainFolder.id, ordinaryGit.id].sort());
 
   // Real baseline mutates plainFolder's name and saves records.json!
   const editedLegacy = legacyLoaded.map((r) =>
-    r.id === plainFolder.id ? { ...r, name: 'Renamed By 771d245a', updatedAt: r.updatedAt + 5_000 } : r,
+    r.id === plainFolder.id
+      ? { ...r, name: 'Renamed By 771d245a', updatedAt: r.updatedAt + 5_000 }
+      : r,
   );
   await legacyStore.save(editedLegacy);
 
@@ -756,7 +757,10 @@ test('F7: corrupt index rebuild never overwrites original records.legacy.backup.
 
   // Initial migration creates original 2-project backup.
   const service = await ProjectService.open(projectsRoot, () => undefined);
-  assert.equal(await readFile(join(projectsRoot, 'records.legacy.backup.json'), 'utf8'), originalLegacyJson);
+  assert.equal(
+    await readFile(join(projectsRoot, 'records.legacy.backup.json'), 'utf8'),
+    originalLegacyJson,
+  );
 
   // Protect project B so records.json mirror shrinks to 1 project (A only).
   await service.ingestTrustedUserMessage(b.id, {
@@ -804,5 +808,9 @@ test('F1: ProjectStore.save only rewrites the modified project record.json among
     const st = await stat(join(projectsRoot, id, 'record.json'));
     if (st.ino !== beforeInodes.get(id)) rewrittenCount += 1;
   }
-  assert.equal(rewrittenCount, 1, 'Expected only the single renamed project record.json to be rewritten');
+  assert.equal(
+    rewrittenCount,
+    1,
+    'Expected only the single renamed project record.json to be rewritten',
+  );
 });

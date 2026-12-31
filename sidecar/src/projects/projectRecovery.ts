@@ -327,7 +327,9 @@ export class ProjectRecoveryCoordinator {
     key: LeadDeliveryConfirmationKey;
     effectiveRuleRevision: number;
     now: number;
-  }): { ok: false; result: LeadDeliveryConfirmationResult } | { ok: true; nextState: LeadDeliveryState } {
+  }):
+    | { ok: false; result: LeadDeliveryConfirmationResult }
+    | { ok: true; nextState: LeadDeliveryState } {
     const { record, key, effectiveRuleRevision, now } = input;
     const state = this.stateOf(record);
     if (!state) return { ok: false, result: { accepted: false, reason: 'no-delivery-state' } };

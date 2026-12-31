@@ -296,8 +296,19 @@ export interface SessionLifecycleDependencies {
   onUserPrompt?: (appSessionId: string) => void;
   // Why a chat may take no new turn, such as a Project worker that has finished.
   refusedTurn?: (appSessionId: string) => string | undefined;
-  onTurnEnded?: (session: LiveSession, turn: TypedTurn | DelegatedTurn | undefined, error?: string) => void;
-  beforeFirstTurn?: ((session: SessionSummary, clientRef: string, canvas: SessionCreateCommand['canvas'], admission: SessionCreateAdmission) => Promise<void>) | undefined;
+  onTurnEnded?: (
+    session: LiveSession,
+    turn: TypedTurn | DelegatedTurn | undefined,
+    error?: string,
+  ) => void;
+  beforeFirstTurn?:
+    | ((
+        session: SessionSummary,
+        clientRef: string,
+        canvas: SessionCreateCommand['canvas'],
+        admission: SessionCreateAdmission,
+      ) => Promise<void>)
+    | undefined;
   onSessionAvailable?: ((appSessionId: string) => void) | undefined;
   onSessionCompacted?: ((appSessionId: string) => void) | undefined;
   // A scheduled runtime slot was released without a session closing.

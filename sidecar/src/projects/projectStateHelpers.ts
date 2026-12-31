@@ -440,7 +440,10 @@ export function checkPlanEdits(
       );
     if (old && state === 'done' && next.doneWhen !== old.doneWhen)
       throw new Error(`${task.id} is done; its done-when stays as it was.`);
-    if ((state === 'done' || task.workers.some(holdsSlot)) && isBlocked(record.tasks, next, record.conditions))
+    if (
+      (state === 'done' || task.workers.some(holdsSlot)) &&
+      isBlocked(record.tasks, next, record.conditions)
+    )
       throw new Error(`${task.id} has already started and cannot wait for unfinished work.`);
   }
 }
@@ -489,7 +492,10 @@ function isConditionList(
  * EVERY condition bound to `taskId` is effectively satisfied with valid evidence.
  */
 export function areTaskBoundConditionsSatisfied(
-  recordOrConditions: Pick<ProjectRecord, 'conditions'> | readonly AcceptanceCondition[] | undefined,
+  recordOrConditions:
+    | Pick<ProjectRecord, 'conditions'>
+    | readonly AcceptanceCondition[]
+    | undefined,
   taskId: string,
 ): boolean {
   const list: readonly AcceptanceCondition[] | undefined =
@@ -535,7 +541,8 @@ export function buildProjectOverview(
   if (record.waiting.length > 0) {
     nextWaitTarget = {
       kind: 'user',
-      label: record.waiting[0].text.slice(0, 120),
+      // Its first line only: a gate's command is for the user's card, and the Bot reads this.
+      label: record.waiting[0].text.split('\n', 1)[0].slice(0, 120),
       etaMs: null,
       etaUnknown: true,
     };
@@ -622,7 +629,9 @@ export function buildProjectOverview(
     activeRestrictionCount: ctx.activeRestrictions.length,
     ruleRevision: ctx.ruleRevision,
     ...(ctx.unsavedRestrictionHold ? { unsavedRestrictionHold: ctx.unsavedRestrictionHold } : {}),
-    hasNewCommitsAfterVerification: record.tasks.some((t) => t.newCommitsAfterVerification === true),
+    hasNewCommitsAfterVerification: record.tasks.some(
+      (t) => t.newCommitsAfterVerification === true,
+    ),
     ...(cleanupPreviewSummary ? { cleanupPreviewSummary } : {}),
     quarantinedCount: ctx.quarantinedCount,
     downgradeProtected: effectiveDowngradeProtection(record) !== undefined,
@@ -670,7 +679,9 @@ export function buildProjectDetail(
           }
         : {}),
       ...(cond.boundTaskId ? { boundTaskId: cond.boundTaskId } : {}),
-      ...(cond.boundTaskRevision !== undefined ? { boundTaskRevision: cond.boundTaskRevision } : {}),
+      ...(cond.boundTaskRevision !== undefined
+        ? { boundTaskRevision: cond.boundTaskRevision }
+        : {}),
       ...(cond.invalidatedReason ? { invalidatedReason: cond.invalidatedReason } : {}),
       evidenceCount: validEvidence.length,
       staleHistoryCount: cond.staleHistory?.length ?? 0,
@@ -1006,8 +1017,7 @@ export async function reconcileRecordsOnOpen(
       if (plan) {
         const tasks = reconcileTasks(record, plan);
         changed ||=
-          tasks.length !== record.tasks.length ||
-          tasks.some((task, i) => task !== record.tasks[i]);
+          tasks.length !== record.tasks.length || tasks.some((task, i) => task !== record.tasks[i]);
         record.tasks = tasks;
       }
       const lead = renderLead(record, plan);
@@ -1481,9 +1491,7 @@ export function buildOfferFailureWaiting(
 ): ProjectWaiting[] {
   const prior = record.waiting.find(
     (item) =>
-      item.kind === 'failure' &&
-      item.taskId === offer.taskId &&
-      item.workerId === offer.workerId,
+      item.kind === 'failure' && item.taskId === offer.taskId && item.workerId === offer.workerId,
   );
   const item: ProjectWaiting = {
     ...offer,

@@ -305,7 +305,8 @@ export async function assertProjectResourceAccess(
       const resolvedOtherRoots = await Promise.all(roots.map(resolveNoEscape));
       if (
         resolvedOtherRoots.some(
-          (otherRoot) => isPathInside(otherRoot, resolvedInput) || isPathInside(otherRoot, resolvedReal),
+          (otherRoot) =>
+            isPathInside(otherRoot, resolvedInput) || isPathInside(otherRoot, resolvedReal),
         )
       ) {
         throw new CrossProjectAccessError(

@@ -374,7 +374,10 @@ export const projectReviewCandidateInputSchema = z
     coveredTaskRevision: z.number().int().min(1).optional(),
     coveredObjectId: nonEmptyStr.optional(),
     coveredVersion: z.number().int().min(1).optional(),
-    coveredSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+    coveredSha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/i)
+      .optional(),
   })
   .strict();
 
@@ -463,7 +466,10 @@ export const projectConditionEvidenceInputSchema = z
     candidateTree: nonEmptyStr.optional(),
     libraryObjectId: nonEmptyStr.optional(),
     libraryObjectVersion: z.number().int().min(1).optional(),
-    contentSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+    contentSha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/i)
+      .optional(),
     note: z.string().max(1_000).optional(),
     reviewerCandidate: projectReviewCandidateInputSchema.optional(),
     mergeProofInput: projectMergeProofInputSchema.optional(),

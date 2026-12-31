@@ -706,10 +706,7 @@ test('F4, F5, F6 & F2(backend): mid-save blocked outcomes preserved; negated res
       }),
     RestrictionViolationError,
   );
-  assert.equal(
-    service.actionOutcomes(created.id).filter((o) => o.outcome === 'blocked').length,
-    1,
-  );
+  assert.equal(service.actionOutcomes(created.id).filter((o) => o.outcome === 'blocked').length, 1);
   allowSaveFinish.resolve();
   await savePromise;
   saveMock.mock.restore();

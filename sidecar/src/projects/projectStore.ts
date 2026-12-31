@@ -1013,7 +1013,7 @@ const TASK_FIELDS_LEGACY_DROPS = [
   'authorChain',
 ] as const;
 
-function copyMissing<T, K extends keyof T>(to: T, from: T, key: K) {
+function copyMissing<T>(to: T, from: T, key: keyof T) {
   if (to[key] === undefined && from[key] !== undefined) to[key] = from[key];
 }
 
@@ -1708,7 +1708,9 @@ export class ProjectStore {
     await writeFileAtomically(this.path, compatibleJson);
 
     const downgradeProtectedIds = inspection.envelopes
-      .filter((env) => (env.downgradeGuard ?? effectiveDowngradeProtection(env.record)) !== undefined)
+      .filter(
+        (env) => (env.downgradeGuard ?? effectiveDowngradeProtection(env.record)) !== undefined,
+      )
       .map((env) => env.projectId);
 
     const switchedAt = this.now();

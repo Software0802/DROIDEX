@@ -8,7 +8,11 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
-import { plan as fixturePlan, start as fixtureStart, toolCaller } from '../testing/leadToolFixture.js';
+import {
+  plan as fixturePlan,
+  start as fixtureStart,
+  toolCaller,
+} from '../testing/leadToolFixture.js';
 import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
 import {
   captureWorktreeRegistration,
@@ -266,7 +270,11 @@ test('cleanup-preview-worktrees: replays all 20 frozen cases (1 candidate, 16 re
       { moved: 0, deleted: 0, unregistered: 0, killedProcesses: 0, pruned: 0 },
       `${item.id}: side effects must be all zero`,
     );
-    assert.equal(result.fingerprintsUnchanged, true, `${item.id}: fingerprints must stay unchanged`);
+    assert.equal(
+      result.fingerprintsUnchanged,
+      true,
+      `${item.id}: fingerprints must stay unchanged`,
+    );
     if (item.expectedReason) {
       assert.ok(
         result.retainReasons.includes(item.expectedReason),
@@ -511,10 +519,7 @@ test('B6 (C6 + strict lsof + real start_agent auto-registration): core.fsmonitor
   assert.equal(existsSync(marker), false, 'core.fsmonitor script must NEVER run');
 
   // 2. Strict lsof interpretation: exit code 1 is complete ONLY when stderr is empty; warnings/errors force incomplete.
-  assert.equal(
-    interpretLsofProbeResult({ exitCode: 1, stdout: '', stderr: '' }).complete,
-    true,
-  );
+  assert.equal(interpretLsofProbeResult({ exitCode: 1, stdout: '', stderr: '' }).complete, true);
   assert.equal(
     interpretLsofProbeResult({
       exitCode: 1,

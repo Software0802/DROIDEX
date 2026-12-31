@@ -31,7 +31,7 @@ const authorWorkers = (record: ProjectRecord, taskId: string | undefined) =>
   record.tasks
     .filter((task) => taskId === undefined || task.id === taskId)
     .flatMap((task) => task.workers)
-    .filter((worker) => !isReviewerWorker(worker) && (worker.worktree || worker.branch));
+    .filter((worker) => !isReviewerWorker(worker) && (worker.worktree ?? worker.branch));
 
 async function commitOf(cwd: string, revision: string): Promise<string | undefined> {
   try {
@@ -91,7 +91,9 @@ export async function mergeTargetRef(record: ProjectRecord): Promise<string> {
   try {
     return await safeGitReadOnly(record.cwd, ['symbolic-ref', '--quiet', 'HEAD']);
   } catch {
-    throw new Error('MERGE_TARGET_UNKNOWN: This Project has no integration branch to verify against.');
+    throw new Error(
+      'MERGE_TARGET_UNKNOWN: This Project has no integration branch to verify against.',
+    );
   }
 }
 
@@ -238,7 +240,8 @@ export async function observedMergeInput(
   const cwd = record.cwd;
   const target = await mergeTargetRef(record);
   const claimed = input.actualTargetRef.replace(/^refs\/heads\//, '');
-  const expected = claimed === target.replace(/^refs\/heads\//, '') ? target : input.actualTargetRef;
+  const expected =
+    claimed === target.replace(/^refs\/heads\//, '') ? target : input.actualTargetRef;
   const [merge, parent, source] = await Promise.all(
     [input.mergeCommit ?? '', input.expectedTargetParent, input.expectedSourceCommit].map(
       (revision) => commitOf(cwd, revision),
@@ -268,7 +271,9 @@ export async function observedMergeInput(
   if (input.mergeMethod !== 'merge-commit') {
     let rebuilt: string | undefined;
     try {
-      rebuilt = lines(await safeGitReadOnly(cwd, ['merge-tree', '--write-tree', parent, source]))[0];
+      rebuilt = lines(
+        await safeGitReadOnly(cwd, ['merge-tree', '--write-tree', parent, source]),
+      )[0];
     } catch {
       // A conflict means this parent and source cannot produce the commit unaided.
     }
@@ -287,8 +292,7 @@ export async function observedMergeInput(
   return {
     ...observed,
     resultTree:
-      input.resultTree ??
-      (await safeGitReadOnly(cwd, ['rev-parse', `${merge}^{tree}`])).trim(),
+      input.resultTree ?? (await safeGitReadOnly(cwd, ['rev-parse', `${merge}^{tree}`])).trim(),
     mergeCommit: merge,
     expectedTargetParent: parent,
     expectedSourceCommit: source,
@@ -325,7 +329,8 @@ function outdated(
 }
 
 async function mergeGone(cwd: string, parent: string, commit: string, target: string) {
-  if (!(await isAncestor(cwd, commit, target))) return 'The merge is no longer on its target branch';
+  if (!(await isAncestor(cwd, commit, target)))
+    return 'The merge is no longer on its target branch';
   if (await revertedSince(cwd, parent, commit, target))
     return 'The merge was reverted on its target branch';
   return undefined;
@@ -380,7 +385,9 @@ async function movedSince(
   // A merged checkout may have been removed with its branch: nothing can move there.
   try {
     const target = await mergeTargetRef(record);
-    const merged = await Promise.all(accepted.map((entry) => isAncestor(record.cwd, entry, target)));
+    const merged = await Promise.all(
+      accepted.map((entry) => isAncestor(record.cwd, entry, target)),
+    );
     if (merged.every(Boolean)) return undefined;
   } catch {
     // No target to prove it against.
@@ -402,7 +409,8 @@ export async function refreshAcceptance(
     const task: ProjectTask | undefined = next.tasks.find(
       (entry) => entry.id === condition.boundTaskId,
     );
-    if (task && moved.commit) next = applyTaskCommitToRecord(next, task.id, moved.commit, undefined, now);
+    if (task && moved.commit)
+      next = applyTaskCommitToRecord(next, task.id, moved.commit, undefined, now);
     next = {
       ...next,
       conditions: next.conditions?.map((entry) =>

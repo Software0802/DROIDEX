@@ -315,9 +315,7 @@ function RoutingRationaleBody({
                   </div>
                   <span className="break-words tabular-nums text-muted">
                     Est. {formatBytes(entry.estimatedLogicalBytes)}
-                    {entry.retainReasons.length > 0
-                      ? ` · ${entry.retainReasons.join('; ')}`
-                      : ''}
+                    {entry.retainReasons.length > 0 ? ` · ${entry.retainReasons.join('; ')}` : ''}
                   </span>
                 </li>
               ))}

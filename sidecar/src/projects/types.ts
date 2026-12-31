@@ -50,7 +50,11 @@ export interface ProjectTask {
   verifiedAtTaskRevision?: number;
   verifiedAtSourceCommit?: string;
   newCommitsAfterVerification?: boolean;
-  verificationStatus?: 'unverified' | 'verified' | 'stale-revision' | 'new-commits-after-verification';
+  verificationStatus?:
+    | 'unverified'
+    | 'verified'
+    | 'stale-revision'
+    | 'new-commits-after-verification';
   authorChain?: ContributorIdentity[];
 }
 
@@ -200,12 +204,7 @@ export type TrustedUserSource =
   | 'structured';
 
 /** Untrusted channels that may NEVER expand permissions or revoke/weaken restrictions. */
-export type UntrustedSource =
-  | 'tool-output'
-  | 'repo-file'
-  | 'worker-report'
-  | 'bot'
-  | 'model-text';
+export type UntrustedSource = 'tool-output' | 'repo-file' | 'worker-report' | 'bot' | 'model-text';
 
 export type RestrictionKind =
   | 'local-only'
@@ -219,11 +218,7 @@ export type RestrictionKind =
 
 export type RestrictionStatus = 'active' | 'pending-clarification' | 'superseded' | 'revoked';
 
-export type RestrictionActionOutcome =
-  | 'blocked'
-  | 'already-sent'
-  | 'unknown'
-  | 'unconfirmed-stop';
+export type RestrictionActionOutcome = 'blocked' | 'already-sent' | 'unknown' | 'unconfirmed-stop';
 
 export type RestrictionScope = 'project' | `task:${string}`;
 

@@ -169,7 +169,7 @@ function NoteText({ project, path }: { project: ProjectView; path: string }) {
   );
 }
 
-function Instructions({
+export function Instructions({
   text,
   version,
   busy,

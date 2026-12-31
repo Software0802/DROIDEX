@@ -49,6 +49,8 @@ export interface Named {
   model?: string;
   harness?: ProviderKind;
   profile?: DroidProfile | 'main';
+  /** The Project's settings name it, so the work keeps its level and a spent allowance asks. */
+  project?: true;
 }
 
 interface RouteInput {

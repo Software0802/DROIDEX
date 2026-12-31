@@ -87,6 +87,7 @@ import {
   type NewProject,
   type ProjectService,
 } from './ProjectService.js';
+import { fromProject } from './projectPreferences.js';
 import { errorMessage } from './projectTools.js';
 import { privateState, type LeadStatePacket } from './projectMessages.js';
 import { ProjectWakeQueue, type LeadPort } from './ProjectWakeQueue.js';
@@ -1455,7 +1456,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   ): Promise<void> {
     const offerings = await this.desk.offerings();
     const settings = await this.projects.dispatch.read(offerings);
-    const route = this.projects.find(projectId)?.dispatch?.routes[worker.id];
+    const record = this.projects.find(projectId);
+    const route = record?.dispatch?.routes[worker.id];
     const { kind = 'implement', level = 'high', levelBy, modelBy, basis, redo } = route ?? {};
     const { harness, modelId, queuedLaunch } = worker;
     await this.projects.releaseWorker(projectId, worker.id, 'stopped', worker);
@@ -1475,6 +1477,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             harness,
             ...(modelBy !== 'named-harness' && { model: modelId }),
             profile: queuedLaunch?.profile,
+            ...fromProject(record, kind, harness, modelId),
           },
         }),
         result: {

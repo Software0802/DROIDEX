@@ -13,6 +13,8 @@ import {
 import {
   computerAccessSchema,
   projectAccessSchema,
+  projectModelsSchema,
+  projectNotifySchema,
   projectMarkSchema,
   reasoningEffortSchema,
   workerRouteSchema,
@@ -493,7 +495,13 @@ const stoppedStart = z.object({
       .object({ of: workerId, count: z.number().int().positive(), level: z.enum(WORK_LEVELS) })
       .optional(),
   }),
-  named: z.object({ ...named, harness: z.enum(PROVIDER_KINDS).optional() }).optional(),
+  named: z
+    .object({
+      ...named,
+      harness: z.enum(PROVIDER_KINDS).optional(),
+      project: z.literal(true).optional(),
+    })
+    .optional(),
   harness: z.enum(PROVIDER_KINDS),
   resetsAt: time.optional(),
   tasks: z.array(text),
@@ -517,6 +525,8 @@ const recordShape = {
   pinned: z.literal(true).optional(),
   mark: projectMarkSchema.optional(),
   pinnedNotes: z.array(text).optional(),
+  models: projectModelsSchema.optional(),
+  notify: projectNotifySchema.optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),
@@ -1047,6 +1057,8 @@ const RECORD_FIELDS_LEGACY_DROPS = [
   'pinned',
   'mark',
   'pinnedNotes',
+  'models',
+  'notify',
   'dispatch',
   'conditionRevision',
   'conditions',

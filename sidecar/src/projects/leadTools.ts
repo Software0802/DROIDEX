@@ -51,6 +51,7 @@ import {
   unsettledStartText,
   type ProjectService,
 } from './ProjectService.js';
+import { projectModel } from './projectPreferences.js';
 import type { MergeProofInput } from './projectProofs.js';
 import { otherProjectTools } from './otherProjects.js';
 import type { LEAD_TOOL_NAMES } from './projectMcpPolicy.js';
@@ -563,8 +564,20 @@ export function leadTools(
     const asked = shape
       ? withPlanned(input, shape, { spec, label, earlier: record.dispatch?.earlier?.[id] })
       : input;
-    const placed = shape && (await place(asked, shape, { task, plan, spec, label }));
-    if (placed && !placed.chosen) return stopStart(id, placed);
+    // The Project's own model, only where nothing more specific names one.
+    const set = shape && projectModel(record, shape, asked);
+    const placed =
+      shape &&
+      (await place(set ? { ...asked, ...set.named } : asked, shape, {
+        task,
+        plan,
+        spec,
+        label,
+      }).catch(set?.explain));
+    if (placed && !placed.chosen) {
+      // A spent allowance waits and asks; anything else is said of the setting that caused it.
+      return stopStart(id, placed).catch(placed.spent ? undefined : set?.explain);
+    }
     const pullRequestNote =
       record.integrationBranch &&
       (!placed || shipsChange(placed.shape.kind)) &&
@@ -585,12 +598,20 @@ export function leadTools(
       provider === 'claude' && asked.effort === 'ultra'
         ? { effort: 'xhigh' as const, ultracode: true }
         : asked;
-    const effort = workerEffort(
-      info,
-      model,
-      askedEffort ?? (placed && levelEffort(placed.level, placed.chosen.model)),
-      ultracode,
-    );
+    let effort: ReasoningEffort | undefined;
+    try {
+      effort = workerEffort(
+        info,
+        model,
+        askedEffort ??
+          set?.effort(model) ??
+          (placed && levelEffort(placed.level, placed.chosen.model)),
+        ultracode,
+      );
+    } catch (error) {
+      set?.explain(error);
+      throw error;
+    }
     const reservation = previous ?? projects.reserveWorkerId(projectId);
     const workerId = reservation.id;
     try {
@@ -718,7 +739,7 @@ export function leadTools(
   }
 
   async function place(
-    { model, harness, profile }: Named,
+    { model, harness, profile, project }: Named,
     shape: WorkShape,
     {
       task,
@@ -729,7 +750,8 @@ export function leadTools(
   ) {
     // Only Droid has profiles, so naming one alone names Droid.
     const only = harness ?? (profile && 'droid');
-    const named = model || only ? { model, harness: only, profile } : undefined;
+    const named =
+      model || only ? { model, harness: only, profile, ...(project && { project }) } : undefined;
     let reachable: Offering[] = [];
     if (only) {
       // Says why this harness or model cannot be used here; a spent allowance waits below instead.

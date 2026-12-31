@@ -39,6 +39,9 @@ export function useProjects(): ProjectsSnapshot {
   return useSyncExternalStore(subscribeProjects, getSnapshot, getSnapshot);
 }
 
+/** What has arrived, without asking for the list, for code that only narrows by it. */
+export const knownProjects = (): ProjectsSnapshot => snapshot;
+
 /** The Projects as last published, for code outside React. */
 export function readProjects(): ProjectsSnapshot {
   initialize();

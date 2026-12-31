@@ -90,6 +90,8 @@ function ledgerSessions(
     const summary = summaries.get(appSessionId);
     chat.harness = summary?.provider ?? chat.harness;
     const ids = [
+      // Codex logs under its thread id, which only the resume handle holds.
+      summary?.resumeId,
       summary?.providerSessionId ?? appSessionId,
       ...(summary?.compactedFromProviderSessionIds ?? []),
       ...port

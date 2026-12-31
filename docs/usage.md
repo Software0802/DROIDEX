@@ -202,8 +202,9 @@ current and replaced, to ledger sessions and sums `usage_event` for them when th
 page is read. Each ledger session belongs to one chat, so nothing counts twice,
 and no other Project's chat, Bot or ordinary chat is included.
 
-Claude Code is `claude-code` in the ledger, and Droid's session id there is
-derived from its settings file, not the Droid session id. A harness or task with
+Claude Code is `claude-code` in the ledger, Codex usage is filed under the
+thread id DROIDEX keeps as the resume handle, and Droid's under an id derived
+from its settings file. A harness or task with
 chats and no record reads "Not measured", never zero. Devin is not imported.
 
 

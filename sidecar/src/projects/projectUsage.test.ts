@@ -77,7 +77,8 @@ test('a Project counts each of its own records once, and nobody else’s', async
       ...rest,
     } as SessionSummary);
   chat('lead', 'claude');
-  chat('old-lead', 'codex', root, { providerSessionId: 'thread-old-lead' });
+  // A Codex chat's own ids never reach the ledger: its thread id is the resume handle.
+  chat('old-lead', 'codex', root, { providerSessionId: 'old-lead', resumeId: 'thread-old-lead' });
   // Compacted twice.
   chat('w1-new', 'claude', tree('T1'), {
     providerSessionId: 'w1-c',
@@ -86,7 +87,7 @@ test('a Project counts each of its own records once, and nobody else’s', async
   // Replaced by a restart: one on the Project's list, one only known by its worktree.
   chat('w1-listed', 'claude', tree('T1'));
   chat('w1-unlisted', 'claude', tree('T1'), { projectTools: 'worker' as never });
-  chat('w2', 'codex', tree('T2'), { providerSessionId: 'thread-w2' });
+  chat('w2', 'codex', tree('T2'), { providerSessionId: 'w2', resumeId: 'thread-w2' });
   chat('w3', 'devin', tree('T2'));
   chat('w4', 'droid', tree('T3'));
   chat('other-lead', 'claude');

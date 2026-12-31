@@ -110,6 +110,8 @@ function Usage({ project, usage }: { project: ProjectView; usage: ProjectUsage }
         bars={usage.parts.map(({ part, tokens }) => ({
           id: part,
           label: partNames.get(part) ?? part,
+          // Holds the other sections' icon column, so all the bars line up.
+          icon: <span className="size-3.5 shrink-0" />,
           tokens,
         }))}
       />

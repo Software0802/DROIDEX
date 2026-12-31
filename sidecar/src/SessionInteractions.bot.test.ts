@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 
@@ -205,7 +205,6 @@ test('no Bot reaches what another Bot saved or its folder, however the step name
     ['read', () => run('other', 'Read', { file_path: theirs })],
     ['read by a relative path', () => run('other', 'Read', { file_path: relative(own, theirs) })],
     ['read through a link', () => run('other', 'Read', { file_path: join(own, 'link.json') })],
-    ['read in another case', () => run('other', 'Read', { file_path: theirs.toUpperCase() })],
     ['grep the data', () => run('other', 'Grep', { pattern: 'x', path: droidexHistoryDir() })],
     ['glob by pattern', () => run('other', 'Glob', { pattern: `${store}/*.json` })],
     ['edit', () => run('edit', 'Edit', { file_path: theirs })],
@@ -248,6 +247,12 @@ test('no Bot reaches what another Bot saved or its folder, however the step name
       () => ask('other', { toolCallId: 's', kind: 'search', rawInput: { path: store } }),
     ],
   ];
+  // Only where the disk ignores case does another case name the same file.
+  if (existsSync(theirs.toUpperCase()))
+    refused.push([
+      'read in another case',
+      () => run('other', 'Read', { file_path: theirs.toUpperCase() }),
+    ]);
   const leaked: string[] = [];
   // Droid has one word for both refusals.
   for (const [name, step] of refused)

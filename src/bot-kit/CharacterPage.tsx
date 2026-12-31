@@ -11,7 +11,7 @@ import { HarnessMark } from '../components/bots/kit/BotCard';
 import { MoodMark } from '../components/bots/kit/MoodMark';
 import { STATUS, StatusIcon, type BotStatus } from '../components/bots/kit/status';
 import { MOOD_LABEL } from '../components/bots/moodLabels';
-import { bot } from '../features/bot/bot';
+import { useBotClient } from '../features/bot/bot';
 import { PROVIDER_LABELS } from '../features/providers/providerIdentity';
 import { Section, Specimen } from './Specimen';
 
@@ -114,6 +114,7 @@ function Named({ name, children }: { name: string; children: ReactNode }) {
 }
 
 function Looks({ snapshot }: { snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   const build = useRef<HTMLButtonElement>(null);
   const [yours, setYours] = useState<BotLook[]>([]);
   const look = lookOf(snapshot);

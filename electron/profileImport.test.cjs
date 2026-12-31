@@ -55,6 +55,11 @@ describe('importing an installed DROIDEX', { skip: !darwin }, () => {
       JSON.stringify({ automations: [{ title: 'Daily', enabled: true }] }),
     );
     write(path.join(old, 'agent-secrets.bin'), 'encrypted');
+    for (const file of ['bot.json', '0f0e0d0c-0b0a-4908-8706-050403020100.json']) {
+      const homeFolder = path.join(old, 'bot/home', file);
+      const bot = { paused: false, homeFolder, commitments: [{}] };
+      write(path.join(history, 'bot', file), JSON.stringify({ version: 2, bot }));
+    }
     fs.mkdirSync(history, { recursive: true });
     const db = new DatabaseSync(path.join(history, 'session-index.sqlite'));
     db.exec('CREATE TABLE app_sessions (app_session_id TEXT, cwd TEXT)');
@@ -86,7 +91,15 @@ describe('importing an installed DROIDEX', { skip: !darwin }, () => {
     assert.deepEqual([putAway.archivedAt, putAway.paused], [5, undefined]);
     assert.equal(JSON.parse(read(profile, 'automations.json')).automations[0].enabled, false);
     assert.equal(fs.existsSync(path.join(profile, 'agent-secrets.bin')), false);
+    const bots = fs.readdirSync(path.join(profile, 'history/bot'));
+    assert.equal(bots.length, 2);
+    for (const file of bots) {
+      const { bot } = JSON.parse(read(profile, 'history/bot', file));
+      assert.equal(bot.paused, true);
+      assert.equal(bot.homeFolder, path.join(profile, 'bot/home', file));
+    }
     const result = JSON.parse(read(profile, 'import-result.json'));
+    assert.equal(result.botPaused, true);
     assert.deepEqual(result.signIns, ['Passwords & keys']);
   });
 

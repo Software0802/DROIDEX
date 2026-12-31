@@ -310,7 +310,7 @@ export async function openClient(
   options?: BotClientOptions,
 ): Promise<{ transport: FakeBotTransport; client: BotClient }> {
   const transport = new FakeBotTransport();
-  const client = new BotClient(transport, options);
+  const client = new BotClient(transport, 'bot-1', options);
   const openPromise = client.open();
   transport.replySnapshot('bot.open', snapshotPatch);
   await openPromise;

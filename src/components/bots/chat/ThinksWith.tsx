@@ -1,3 +1,4 @@
+import { useBotClient } from '../../../features/bot/bot';
 import { useRef, useState } from 'react';
 import { BOT_HOME_HARNESSES, type BotLogin, type BotSnapshot } from '@droidex/protocol';
 import { PROVIDER_LABELS } from '../../../features/providers/providerIdentity';
@@ -38,6 +39,7 @@ function wantedSettings({ home }: BotSnapshot): { wanted?: HomeSettings; moving:
 
 /** What the bot itself runs on: the agent, its account, its model and how hard it thinks. */
 export function ThinksWith({ snapshot }: { snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   const { customize, delegation, home: current } = snapshot;
   const modelRow = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -56,7 +58,7 @@ export function ThinksWith({ snapshot }: { snapshot: BotSnapshot }) {
   const accounts = provider ? usable(customize, delegation.logins, provider) : [];
 
   const change = async (changes: HomeChanges) => {
-    const receipt = await attempt(saveHome(changes));
+    const receipt = await attempt(saveHome(bot, changes));
     if (receipt) setAsked(receipt.requestId);
   };
 

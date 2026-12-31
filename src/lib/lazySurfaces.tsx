@@ -55,7 +55,7 @@ export const LAZY_SURFACE_LOADERS = {
     return { default: mod.LibraryRoute };
   },
   profile: named(() => import('../features/profile/ProfilePage'), 'ProfilePage'),
-  botChat: () => import('../components/bots/chat/BotChat'),
+  botChat: () => import('../components/bots/BotsPage'),
   review: named(() => import('../components/environment/ReviewPanel'), 'ReviewPanel'),
   rightPanel: () => import('../components/RightPanel'),
   browser: named(

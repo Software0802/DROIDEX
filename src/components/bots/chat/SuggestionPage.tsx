@@ -1,3 +1,4 @@
+import { useBotClient } from '../../../features/bot/bot';
 import { useRef, useState } from 'react';
 import { CircleDashed, Lightbulb } from '@droidex/icons';
 import type { BotSuggestedTask, BotTaskSource } from '@droidex/protocol';
@@ -113,6 +114,7 @@ function ChatRow({ id, label }: { id: string; label: string }) {
 }
 
 function Answer({ task }: { task: BotSuggestedTask }) {
+  const bot = useBotClient();
   const { workspace, key } = task;
   return (
     <>
@@ -122,7 +124,7 @@ function Answer({ task }: { task: BotSuggestedTask }) {
         onClick={() => {
           // Where it leaves the list, or stays when it did not go.
           showPage({ kind: 'about' });
-          void handOver(task);
+          void handOver(bot, task);
         }}
       >
         Start task

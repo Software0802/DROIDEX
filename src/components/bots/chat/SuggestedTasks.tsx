@@ -1,3 +1,4 @@
+import { useBotClient } from '../../../features/bot/bot';
 import { useState } from 'react';
 import { Lightbulb } from '@droidex/icons';
 import type { BotSuggestedTask } from '@droidex/protocol';
@@ -39,13 +40,14 @@ export function SuggestedTasks() {
 }
 
 function SuggestedRow({ task }: { task: BotSuggestedTask }) {
+  const bot = useBotClient();
   const { workspace, key, title, why } = task;
   // It leaves the list by itself. One you took back comes again as a new task.
   const [start, setStart] = useState<{ task: BotSuggestedTask; went: boolean } | null>(null);
   const starting = start?.task === task;
   const press = async () => {
     setStart({ task, went: false });
-    setStart((await handOver(task)) ? { task, went: true } : null);
+    setStart((await handOver(bot, task)) ? { task, went: true } : null);
   };
   return (
     <li className="flex animate-fade-in items-center rounded-lg transition-colors duration-quick ease-out hover:bg-elevated">

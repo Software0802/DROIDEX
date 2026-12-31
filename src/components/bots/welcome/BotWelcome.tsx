@@ -1,3 +1,4 @@
+import { useBotClient } from '../../../features/bot/bot';
 import {
   useCallback,
   useEffect,
@@ -29,7 +30,7 @@ import { onTheTeam } from '../accounts';
 import { reactBot } from '../botReactions';
 import { lookOf, nameOf } from '../botView';
 import { whyNot } from '../chat/act';
-import { coverWithWelcome } from '../botChatOpen';
+import { coverWithWelcome } from '../welcomeCover';
 import { setBotUi, useBotUi } from '../chat/botUi';
 import { useBotEscape } from '../chat/useBotEscape';
 import { Crew } from './Crew';
@@ -90,6 +91,7 @@ export default function BotWelcome({
   onLeft?: () => void;
   onMet?: () => void;
 }) {
+  const bot = useBotClient();
   const root = useRef<HTMLDivElement>(null);
   const layout = useWelcomeLayout(root);
   const { phone } = layout;
@@ -129,7 +131,7 @@ export default function BotWelcome({
     setBotUi({ finishing: true });
     say('One moment, I’m settling in.');
     try {
-      await finishWelcome({
+      await finishWelcome(bot, {
         name: name.trim() || BOT_DEFAULT_NAME,
         look,
         delegation: { logins, quotaShare },

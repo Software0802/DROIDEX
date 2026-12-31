@@ -237,6 +237,7 @@ export type BotDelegation = z.infer<typeof botDelegationSchema>;
 export type BotQuotaLine = z.infer<typeof botQuotaLineSchema>;
 export type BotHarnessOption = z.infer<typeof botHarnessOptionSchema>;
 /** What the renderer sees of a decision. The Store keeps the durable record. */
+export type { BotRosterEntry } from './wire/bot.js';
 export type BotDecisionView = z.infer<typeof botDecisionViewSchema>;
 export type BotDecisionChoice = z.infer<typeof botDecisionChoiceSchema>;
 export type BotFileRef = z.infer<typeof botFileRefSchema>;
@@ -257,4 +258,7 @@ export type BotServerEvent =
   | (Omit<Extract<WireEvent, { type: 'bot.chat.page' }>, 'rows'> & { rows: TranscriptEvent[] })
   | (Omit<Extract<WireEvent, { type: 'bot.chat.live' }>, 'row'> & { row?: TranscriptEvent });
 /** A direct reply to one `bot.*` request; the others travel only on the ordered stream. */
-export type BotReply = Exclude<BotServerEvent, { type: 'bot.batch' | 'bot.chat.live' }>;
+export type BotReply = Exclude<
+  BotServerEvent,
+  { type: 'bot.batch' | 'bot.chat.live' | 'bot.rosterChanged' }
+>;

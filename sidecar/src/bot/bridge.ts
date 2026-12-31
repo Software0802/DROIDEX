@@ -4,14 +4,10 @@ import { botDecisionSettledSchema } from '@droidex/protocol/wire';
 import { errMsg } from '../errors.js';
 import type { BotRuntime } from './BotRuntime.js';
 import { BotMutationError, type BotService } from './BotService.js';
+import type { Bots, OpenBot } from './Bots.js';
 import { decisionView } from './decisions.js';
 
 const KEPT_REQUESTS = 128;
-
-export interface OpenBot {
-  runtime: BotRuntime;
-  service: BotService;
-}
 
 interface Request {
   command: BotCommand;
@@ -33,7 +29,7 @@ export interface BotCommandHandler {
  * starts.
  */
 export function createBotCommandHandler(
-  ready: () => Promise<OpenBot>,
+  ready: () => Promise<Bots>,
   isShuttingDown: () => boolean,
 ): BotCommandHandler {
   const requests = new Map<string, Request>();
@@ -54,7 +50,7 @@ export function createBotCommandHandler(
     if (requests.size >= KEPT_REQUESTS)
       return Promise.resolve(refused(requestId, 'Too many Bot requests are still running.'));
     const reply = ready()
-      .then((bot) => run(bot, command))
+      .then((bots) => runOnBots(bots, command))
       .catch((error: unknown) => failure(command, error));
     const request: Request = { command, reply, settled: false };
     requests.set(requestId, request);
@@ -71,7 +67,29 @@ export function createBotCommandHandler(
   };
 }
 
-async function run({ runtime, service }: OpenBot, command: BotCommand): Promise<BotReply> {
+async function runOnBots(bots: Bots, command: BotCommand): Promise<BotReply> {
+  const { requestId } = command;
+  const done: BotReply = { type: 'bot.result', requestId, ok: true, seq: 0 };
+  switch (command.type) {
+    case 'bot.list':
+      return { type: 'bot.roster', requestId, bots: bots.roster() };
+    case 'bot.create':
+      return { type: 'bot.created', requestId, botId: await bots.create(command) };
+    case 'bot.place':
+      await bots.place(command.botId, command);
+      return done;
+    case 'bot.remove':
+      await bots.remove(command.botId);
+      return done;
+    default:
+      return run(await bots.get(command.botId), command);
+  }
+}
+
+async function run(
+  { runtime, service }: OpenBot,
+  command: Exclude<BotCommand, { type: 'bot.list' | 'bot.create' | 'bot.place' | 'bot.remove' }>,
+): Promise<BotReply> {
   const { requestId } = command;
   const committed = async (seq: Promise<number>): Promise<BotReply> => ({
     type: 'bot.result',

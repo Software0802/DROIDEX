@@ -8,7 +8,6 @@ import { reactBot } from './botReactions';
 import { MOOD_LABEL } from './moodLabels';
 import { MoodMark } from './kit/MoodMark';
 import { useBotStatus } from './botStatus';
-import { BOT_ID } from './chat/botUi';
 import { recallBot } from './lastKnown';
 
 recallBot();
@@ -52,8 +51,8 @@ function useActs(mood: BotMood): boolean {
 }
 
 /**
- * The bot's own row, right under New chat: its face, its name, and one cue (a dot until you meet, how many texts you haven't
- * read, or what it is up to).
+ * The Bots' row, right under New chat: DROIDEX's own face, and one cue (a dot until you meet, how
+ * many texts you haven't read, or what it is up to).
  */
 export function SidebarBotRow({ onOpen }: { onOpen?: () => void }) {
   const chat = useBotStatus();
@@ -72,7 +71,7 @@ export function SidebarBotRow({ onOpen }: { onOpen?: () => void }) {
   } else meta = <MoodMark mood={chat.mood} />;
 
   const label = [
-    chat.name,
+    'Bots',
     chat.met ? MOOD_LABEL[chat.mood] : 'new',
     unread && `${String(chat.unread)} unread`,
   ]
@@ -85,16 +84,16 @@ export function SidebarBotRow({ onOpen }: { onOpen?: () => void }) {
       data-acts={acts || undefined}
       icon={
         <Suspense fallback={null}>
-          <BotAvatar look={chat.look} mood={chat.mood} size={FACE_PX} botId={BOT_ID} />
+          <BotAvatar look={chat.look} mood={chat.mood} size={FACE_PX} botId={chat.botId} />
         </Suspense>
       }
-      label={chat.name}
+      label="Bots"
       labelClassName={cn(unread && 'text-body-strong')}
       aria-label={label}
       meta={meta}
       active={open}
       onClick={() => {
-        reactBot(BOT_ID, { kind: 'greet' });
+        if (chat.botId) reactBot(chat.botId, { kind: 'greet' });
         openBotChat();
         onOpen?.();
       }}

@@ -28,11 +28,12 @@ import { OUTSIDE_SECRETS_NOTIFICATION } from '../lib/secrets';
 import { readProjects, subscribeProjects } from '../features/projects/client';
 import { projectChatIds } from '../features/projects/projectActivity';
 import {
-  BOT_CHAT,
   closeBotChat,
+  isBotChat,
   isBotChatOpen,
   onBotChatOpen,
   openBotChat,
+  shownBotChat,
 } from '../components/bots/botChatOpen';
 
 // A chat that finishes, fails or starts to wait on the user raises a card in the
@@ -47,7 +48,7 @@ function isProjectChat(session: SessionSummary): boolean {
 
 // A Project chat's banner opens its Project, which needs the Projects list.
 function canOpen(state: AppState, appSessionId: string): boolean {
-  if (appSessionId === BOT_CHAT) return true;
+  if (isBotChat(appSessionId)) return true;
   if (!Object.hasOwn(state.sessions, appSessionId)) return false;
   return !isProjectChat(state.sessions[appSessionId]) || readProjects().loaded;
 }
@@ -55,7 +56,7 @@ function canOpen(state: AppState, appSessionId: string): boolean {
 // Settings and the Bot's chat cover the chat without changing which one is open.
 export function isChatSeen(state: AppState, appSessionId: string): boolean {
   if (state.settingsOpen) return false;
-  if (appSessionId === BOT_CHAT) return isBotChatOpen();
+  if (isBotChat(appSessionId)) return isBotChatOpen() && appSessionId === shownBotChat();
   return !isBotChatOpen() && isChatInView(state, appSessionId);
 }
 
@@ -65,9 +66,10 @@ export function openChat(
   appSessionId: string,
 ): void {
   // It covers whatever is open behind it, even the very chat this opens.
-  if (appSessionId !== BOT_CHAT) closeBotChat();
-  if (appSessionId === BOT_CHAT) {
-    openBotChat();
+  const isBot = isBotChat(appSessionId);
+  if (!isBot) closeBotChat();
+  if (isBot) {
+    openBotChat(appSessionId);
   } else if (isProjectChat(state.sessions[appSessionId])) {
     // A chat replaced or deleted since has no Project to open.
     const project = readProjects().projects.find((entry) =>
@@ -254,7 +256,7 @@ export function useFinishNotifications(enabled: boolean): void {
       dismissChatCards(
         ({ appSessionId, status }) =>
           isChatSeen(state, appSessionId) ||
-          (appSessionId !== BOT_CHAT &&
+          (!isBotChat(appSessionId) &&
             (!Object.hasOwn(state.sessions, appSessionId) ||
               (status === 'failed'
                 ? state.sessions[appSessionId].phase !== 'failed'

@@ -174,9 +174,19 @@ orchestration (observing sessions, delivery, Home replacement) and writes
 only through `BotService`. Bot is not a Project and no shared worker core is
 extracted.
 
-Every DROIDEX has one Bot. It starts no session before the user opens it, and
-reads nothing of their chats before they have met it, which
-`profile.appearance` records.
+A DROIDEX has one Bot of its own and any number the user makes. Each has its
+own store file, `BotService` and `BotRuntime`, so one Bot's code never holds
+what another saved. `Bots` (`sidecar/src/bot/Bots.ts`) only finds the Bot a
+command or session names; nothing falls back to another Bot. They share one
+write queue, the account admission limits and the check that no two write to
+the same files. DROIDEX's own Bot starts no session before the user opens it,
+and reads nothing of their chats before they have met it, which
+`profile.appearance` records. Only it may watch every chat.
+
+A Bot reads Library memory and never writes it, so what one is told does not
+reach another. It lists and changes the automations it made and those the user
+made, never another Bot's. Removing a Bot ends what it was doing, turns off its
+automations and deletes its file; its folder and the files it made stay.
 
 ### 4.2 Children are Bot-owned top-level threads, hidden and guarded
 
@@ -977,9 +987,10 @@ src/features/bot/client.ts              renderer client and store for the contra
 
 ### 5.2 Store
 
-One JSON document, `bot/bot.json` under the history directory, version 1,
-written atomically; an unknown version is refused, never overwritten. Keyed
-by `botId` so more Bots later is additive. Settled commitments stay in the
+One JSON document a Bot under the history directory, written atomically; an
+unknown version is refused, never overwritten. DROIDEX's own stays at
+`bot/bot.json`, and every later one is `bot/<botId>.json`. A file that cannot be
+read leaves out only its own Bot. Settled commitments stay in the
 document until measured growth says otherwise.
 
 ```ts
@@ -1060,11 +1071,16 @@ flowchart LR
 
 Commands are validated in `sidecar/src/bridgeCommandValidation.ts` and carry
 `requestId`. Replays within a run return the first reply; effects are deduped
-by the ledger.
+by the ledger. Every command below also names its Bot with `botId`, except
+`bot.list` and `bot.create`.
 
 | Command | Reply |
 | --- | --- |
-| `bot.open` | `bot.snapshot`; creates the Bot on first call (4.12) |
+| `bot.list` | `bot.roster { bots }`; the same list is broadcast as `bot.rosterChanged` |
+| `bot.create { name, role, appearance }` | `bot.created { botId }` |
+| `bot.place { botId, pinned?, notifies? }` | `bot.result` |
+| `bot.remove { botId }` | `bot.result`; DROIDEX's own is refused |
+| `bot.open` | `bot.snapshot`; starts the Bot on first call (4.12) |
 | `bot.snapshot` | `bot.snapshot` (below) |
 | `bot.home.read { before? }` | `bot.home.page { messages, nextCursor }` across segments, with dividers |
 | `bot.home.send { text, task? }`, with `task` the suggested task it hands over | `bot.home.queued { messageId }`; later the message's delivery state in a batch. An attached file travels as an `@path` mention |

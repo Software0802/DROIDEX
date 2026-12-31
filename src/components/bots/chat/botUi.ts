@@ -3,10 +3,9 @@
 
 import { useSyncExternalStore } from 'react';
 import type { BotDecisionView, BotLook, TranscriptEvent } from '@droidex/protocol';
+import { onBotRemoved } from '../../../features/bot/bots';
+import { BOT_CHAT, onBotChatOpen, shownBotChat } from '../botChatOpen';
 import type { BotsMessage, YourMessage } from './thread';
-
-/** The face in the chat, the panel and the sidebar: they react as one. */
-export const BOT_ID = 'bot';
 
 export type PanelTab = 'activity' | 'files' | 'customize';
 
@@ -52,7 +51,7 @@ export interface BotUi {
   finishing: boolean;
 }
 
-let ui: BotUi = {
+const fresh = (): BotUi => ({
   panel: { open: false, tab: 'activity', page: { kind: 'about' } },
   folded: [],
   dialog: null,
@@ -65,14 +64,51 @@ let ui: BotUi = {
   yours: [],
   picked: null,
   finishing: false,
-};
+});
+
+/** Each Bot's own, so what you left open in one is not on another's screen. */
+const views = new Map<string, BotUi>();
+/** The shown Bot's, which every change from its screen goes to. */
+let ui = fresh();
+let shown = idOf(shownBotChat());
 const listeners = new Set<() => void>();
 
-export function setBotUi(patch: Partial<BotUi>): void {
-  ui = { ...ui, ...patch };
+function idOf(chat: string): string {
+  return chat.slice(BOT_CHAT.length + 1);
+}
+
+function announce(): void {
   listeners.forEach((listener) => {
     listener();
   });
+}
+
+onBotChatOpen(() => {
+  const next = idOf(shownBotChat());
+  if (next === shown) return;
+  views.set(shown, ui);
+  shown = next;
+  ui = views.get(next) ?? fresh();
+  announce();
+});
+
+onBotRemoved((botId) => {
+  views.delete(botId);
+});
+
+export function setBotUi(patch: Partial<BotUi>): void {
+  ui = { ...ui, ...patch };
+  announce();
+}
+
+export function readBotUiOf(botId: string): BotUi {
+  return botId === shown ? ui : (views.get(botId) ?? fresh());
+}
+
+/** For what finishes late, when another Bot may be on screen. */
+export function setBotUiOf(botId: string, patch: Partial<BotUi>): void {
+  if (botId === shown) setBotUi(patch);
+  else views.set(botId, { ...readBotUiOf(botId), ...patch });
 }
 
 export function setPanel(patch: Partial<BotUi['panel']>): void {
@@ -104,12 +140,14 @@ export function closeReading(): void {
   if (ui.reading !== null) setBotUi({ reading: null });
 }
 
-export function keepSettled(decision: BotDecisionView): void {
-  setBotUi({ settled: [...ui.settled.filter(({ id }) => id !== decision.id), decision] });
+export function keepSettled(botId: string, decision: BotDecisionView): void {
+  const { settled } = readBotUiOf(botId);
+  setBotUiOf(botId, { settled: [...settled.filter(({ id }) => id !== decision.id), decision] });
 }
 
-export function dropSettled(id: string): void {
-  setBotUi({ settled: ui.settled.filter((decision) => decision.id !== id) });
+export function dropSettled(botId: string, id: string): void {
+  const { settled } = readBotUiOf(botId);
+  setBotUiOf(botId, { settled: settled.filter((decision) => decision.id !== id) });
 }
 
 function subscribe(listener: () => void): () => void {

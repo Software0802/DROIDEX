@@ -90,6 +90,7 @@ import { activityDetail, activityRow, activityRows } from './views.js';
 import type { ArtifactOrigin } from './evidenceSchema.js';
 import {
   BotStore,
+  FIRST_BOT_FILE,
   activeChild,
   takesChildren,
   homeChanging,
@@ -323,11 +324,13 @@ function consumeAdmission(
   draft: BotRecord,
   login: string,
   reading: BotAdmissionSample,
+  elsewhere: readonly number[],
 ): BotAdmissionOutcome {
   if (draft.paused) return 'paused';
   const now = Date.now();
   const { admittedAt } = draft.admission;
-  const outcome = checkAdmission(draft.delegation, reading, admittedAt[login], now);
+  const used = [...elsewhere, ...(admittedAt[login] ?? [])];
+  const outcome = checkAdmission(draft.delegation, reading, used, now);
   if (outcome === 'admitted' && reading.kind === 'metered')
     admittedAt[login] = [...turnsSince(reading.observedAt, admittedAt[login]), now];
   return outcome;
@@ -889,8 +892,19 @@ export interface ChatHandover {
 }
 
 /** Owns the committed record. Mutation callbacks run synchronously on an isolated draft. */
+/** What the Bots of one DROIDEX share: one write at a time, and each other's writers and turns. */
+export interface BotPeers {
+  queue: { tail: Promise<void> };
+  /** The committed records of the other Bots, for the two checks that no Bot can make alone. */
+  others: (bot: BotService) => readonly Readonly<BotRecord>[];
+}
+
+function alone(): BotPeers {
+  return { queue: { tail: Promise.resolve() }, others: () => [] };
+}
+
 export class BotService {
-  private tail = Promise.resolve();
+  private closed = false;
   readonly projections: BotProjections = {
     projectFiles: () => [],
     projectHarnesses: () => undefined,
@@ -902,18 +916,56 @@ export class BotService {
     private readonly publish: (batch: BotBatch) => void,
     private bot: BotRecord,
     private readonly limits?: BotQuotaReader,
+    private readonly peers: BotPeers = alone(),
+    /** DROIDEX's own Bot, which alone hears of every chat of the user's and cannot be removed. */
+    readonly isFirst = true,
   ) {}
 
   static async open(
     historyDirectory: string,
     publish: (batch: BotBatch) => void,
     limits?: BotQuotaReader,
+    {
+      file = FIRST_BOT_FILE,
+      peers,
+      create,
+    }: { file?: string; peers?: BotPeers; create?: () => BotRecord } = {},
   ): Promise<BotService> {
-    const store = new BotStore(historyDirectory);
+    const store = new BotStore(historyDirectory, file);
     const saved = await store.load();
-    const service = new BotService(store, publish, saved ?? newBotRecord(), limits);
+    const service = new BotService(
+      store,
+      publish,
+      saved ?? (create ?? newBotRecord)(),
+      limits,
+      peers,
+      file === FIRST_BOT_FILE,
+    );
     if (!saved) await service.commit(undefined, service.bot);
     return service;
+  }
+
+  /** The user's pin, and whether they are told when this Bot writes. */
+  async setPlace({ pinned, notifies }: { pinned?: boolean; notifies?: boolean }): Promise<void> {
+    await this.mutate((draft) => {
+      if (pinned !== undefined) draft.pinnedAt = pinned ? Date.now() : null;
+      if (notifies === true) delete draft.notifies;
+      else if (notifies === false) draft.notifies = false;
+    });
+  }
+
+  /** Saved before anything of a removed Bot is stopped. */
+  async markRemoving(): Promise<void> {
+    await this.mutate((draft) => {
+      draft.removing = true;
+    });
+  }
+
+  /** Ends the record for good: whatever is still under way can no longer write it back. */
+  async remove(): Promise<void> {
+    this.closed = true;
+    await this.idle();
+    await this.store.delete();
   }
 
   snapshot(): BotSnapshot {
@@ -944,9 +996,9 @@ export class BotService {
   async idle(): Promise<void> {
     let tail: Promise<void>;
     do {
-      tail = this.tail;
+      tail = this.peers.queue.tail;
       await tail;
-    } while (tail !== this.tail);
+    } while (tail !== this.peers.queue.tail);
   }
 
   /** `requireSaved` rechecks, once the draft is on disk, what may have changed while it was written. */
@@ -954,7 +1006,8 @@ export class BotService {
     apply: (draft: BotRecord) => T,
     requireSaved?: () => void,
   ): Promise<{ value: T; seq: number }> {
-    const operation = this.tail.then(async () => {
+    const operation = this.peers.queue.tail.then(async () => {
+      if (this.closed) throw new BotMutationError('not-found', 'That Bot was removed.');
       const before = this.bot;
       const draft = structuredClone(before);
       const value = apply(draft);
@@ -963,7 +1016,7 @@ export class BotService {
       if (!isDeepStrictEqual(before, draft)) await this.commit(before, draft, requireSaved);
       return { value: structuredClone(value), seq: this.bot.seq };
     });
-    this.tail = operation.then(
+    this.peers.queue.tail = operation.then(
       () => undefined,
       () => undefined,
     );
@@ -1220,6 +1273,11 @@ export class BotService {
       if (existing) return existing;
       const previous = writerBefore(draft, child);
       if (!previous) requireOwnFiles(draft, child);
+      if (this.peers.others(this).some((other) => writerOnFilesOf(other, child)))
+        throw new BotMutationError(
+          'refused',
+          'An agent of another Bot is changing those files. Start this once it is done.',
+        );
       const userStopped = unreleasedUserStop(draft, child);
       if (userStopped) throw new UserStopError(userStopped);
       requireFreeJob(draft, child);
@@ -1236,7 +1294,8 @@ export class BotService {
         );
       }
       if (reading) {
-        const outcome = consumeAdmission(draft, loginKey(login), reading);
+        const key = loginKey(login);
+        const outcome = consumeAdmission(draft, key, reading, this.admittedElsewhere(key));
         if (outcome !== 'admitted') return outcome;
       }
       if (previous) takeOver(draft, previous, Date.now());
@@ -1561,7 +1620,7 @@ export class BotService {
   ): Promise<BotAdmissionOutcome> {
     const { value } = await this.mutate((draft) => {
       requireCurrent?.();
-      return consumeAdmission(draft, key, reading);
+      return consumeAdmission(draft, key, reading, this.admittedElsewhere(key));
     });
     return value;
   }
@@ -1583,6 +1642,21 @@ export class BotService {
     return outcome === 'at-line' || outcome === 'extra-usage';
   }
 
+  /** When turns were admitted on each login by any Bot: they spend the same plans. */
+  admittedAt(): Record<string, number[]> {
+    const records = [this.bot, ...this.peers.others(this)];
+    const logins = new Set(records.flatMap(({ admission }) => Object.keys(admission.admittedAt)));
+    return Object.fromEntries([...logins].map((login) => [login, this.admittedOn(login)]));
+  }
+
+  private admittedOn(login: string): number[] {
+    return [...this.admittedElsewhere(login), ...(this.bot.admission.admittedAt[login] ?? [])];
+  }
+
+  private admittedElsewhere(login: string): number[] {
+    return this.peers.others(this).flatMap(({ admission }) => admission.admittedAt[login] ?? []);
+  }
+
   /** This login's limits as admission would read them now; undefined when nothing reports them. */
   async readQuota(
     login: BotLogin,
@@ -1590,7 +1664,7 @@ export class BotService {
   ): Promise<HarnessLimitRow | undefined> {
     if (!this.limits) return undefined;
     const cached = await this.readQuotaRow(login, false);
-    const admittedAt = this.bot.admission.admittedAt[loginKey(login)];
+    const admittedAt = this.admittedOn(loginKey(login));
     const now = Date.now();
     const pools: BotDroidPool[] = pool === 'both' ? ['standard', 'core'] : [pool];
     const needsRefresh = pools.some((pool) => {
@@ -2371,6 +2445,11 @@ export class BotService {
   async followChats(follow: 'all' | 'watched', requireCurrent: () => void): Promise<void> {
     await this.mutate((draft) => {
       requireCurrent();
+      if (follow === 'all' && !this.isFirst)
+        throw new BotMutationError(
+          'refused',
+          'Only the first Bot hears of every chat of the user’s. Watch the ones you need.',
+        );
       if (follow === 'all') delete draft.watchedChatsOnly;
       else draft.watchedChatsOnly = true;
     });

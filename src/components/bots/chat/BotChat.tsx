@@ -1,7 +1,8 @@
+import type { BotClient } from '../../../features/bot/client';
 import { useEffect, useMemo, useRef, type PointerEvent, type ReactNode } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import type { BotSnapshot } from '@droidex/protocol';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient, useBotId } from '../../../features/bot/bot';
 import { useComposerFileDrop } from '../../../hooks/useComposerFileDrop';
 import { useWidth } from '../../../hooks/useWidth';
 import { toast } from '../../../lib/toast';
@@ -9,7 +10,7 @@ import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { accentStyle } from '../accents';
 import { BotAvatar } from '../BotAvatar';
-import { useBotStatus } from '../botStatus';
+import { useBotFace } from '../botFaces';
 import { accentOf } from '../botView';
 import { whyNot } from './act';
 import { BotComposer } from './BotComposer';
@@ -17,11 +18,11 @@ import { BotFace, BotTopRow } from './BotHeader';
 import { BotLinks } from './BotLinks';
 import { BotPanel } from './BotPanel';
 import { BotThread } from './BotThread';
-import { useWelcomeCover } from '../botChatOpen';
+import { useWelcomeCover } from '../welcomeCover';
 import { closePanel, closeReading, useBotUi, type PanelPage } from './botUi';
 import { CharacterDialog } from './CharacterDialog';
 import { InstructionsDialog } from './InstructionsDialog';
-import { CHAT_DRAFT, useAddFiles } from './draft';
+import { chatDraft, useAddFiles } from './draft';
 import { useOpenPage } from './LivePage';
 import { closePageWindow } from './pageControl';
 import { PageWindow } from './PageWindow';
@@ -31,26 +32,34 @@ import { threadEntries } from './thread';
 import BotWelcome from '../welcome/BotWelcome';
 
 /** The first time, this also has Bot pick what it runs on. */
-function open() {
+function open(bot: BotClient) {
   bot.open().catch((error: unknown) => {
     // With nothing to show yet, the chat itself says so.
     if (bot.getState().snapshot) toast.error(whyNot(error));
   });
 }
 
-/** The bot's chat, filling the main pane: you text it like a person. */
+/** One Bot's chat: you text it like a person. */
 export default function BotChat({ phoneNav }: { phoneNav?: ReactNode }) {
   const snapshot = useBot((state) => state.snapshot);
   const failure = useBot(({ status, error }) => (status === 'error' ? error : null));
 
-  useEffect(open, []);
+  const bot = useBotClient();
+  useEffect(() => {
+    open(bot);
+  }, [bot]);
 
   return (
     <div className="relative min-h-0 min-w-0 flex-1 phone:pt-safe">
       {snapshot ? (
         <Conversation snapshot={snapshot} />
       ) : (
-        <NotHereYet failure={failure} onRetry={open} />
+        <NotHereYet
+          failure={failure}
+          onRetry={() => {
+            open(bot);
+          }}
+        />
       )}
       {phoneNav && <PhoneNav>{phoneNav}</PhoneNav>}
     </div>
@@ -59,7 +68,7 @@ export default function BotChat({ phoneNav }: { phoneNav?: ReactNode }) {
 
 /** The phone's way out, over the chat and its welcome but never over the open panel. */
 function PhoneNav({ children }: { children: ReactNode }) {
-  const { met } = useBotStatus();
+  const { met } = useBotFace();
   const { panel } = useBotUi();
   if (met && panel.open) return null;
   return (
@@ -71,7 +80,7 @@ function PhoneNav({ children }: { children: ReactNode }) {
 
 /** While it loads, which can take a moment after launch, and when it could not. */
 function NotHereYet({ failure, onRetry }: { failure: string | null; onRetry: () => void }) {
-  const { name, look } = useBotStatus();
+  const { name, look } = useBotFace();
   const face = <BotAvatar look={look} mood={failure ? 'stuck' : 'thinking'} size={72} />;
   return (
     <div className="flex h-full min-w-0 flex-1 items-center justify-center px-6">
@@ -94,9 +103,11 @@ function NotHereYet({ failure, onRetry }: { failure: string | null; onRetry: () 
 }
 
 function Conversation({ snapshot }: { snapshot: BotSnapshot }) {
+  const botId = useBotId();
+  const draftId = chatDraft(botId);
   const { panel, dialog, pageWindow, settled, inApp } = useBotUi();
   const welcome = useWelcomeCover();
-  const met = useBotStatus().met;
+  const met = useBotFace().met;
   const meetsHere = !met && welcome === null;
   const saved = useBot((state) => state.homeMessages);
   const sending = useBot((state) => state.homeSending);
@@ -127,7 +138,7 @@ function Conversation({ snapshot }: { snapshot: BotSnapshot }) {
     [],
   );
 
-  const drop = useComposerFileDrop(useAddFiles(CHAT_DRAFT));
+  const drop = useComposerFileDrop(useAddFiles(draftId));
   const root = useRef<HTMLDivElement>(null);
   const width = useWidth(root);
   const panelWidth = panelWidthFor(panel.page, width);

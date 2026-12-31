@@ -27,7 +27,8 @@ import { startOutsideEndpoint } from './secrets/outsideEndpoint.js';
 import { createSecretsChannel } from './secrets/secretsChannel.js';
 import { createDesktopImageChannel } from './canvas/desktopImageChannel.js';
 import { canvasDir, droidexHistoryDir, droidexUserDataDir } from './droidexPaths.js';
-import type { BotCommandHandler, OpenBot } from './bot/bridge.js';
+import type { BotCommandHandler } from './bot/bridge.js';
+import type { Bots } from './bot/Bots.js';
 import { readRemovalIntents } from './worktreeRemovalIntents.js';
 import { canvasShutdownReply, shutdownCanvas, shutdownSidecar } from './shutdown.js';
 import type { BotCommand, BotReply, ClientCommand } from '@droidex/protocol';
@@ -64,7 +65,7 @@ const library = new LibraryService(droidexUserDataDir());
 // eslint-disable-next-line prefer-const -- assigned once after the canvas boot closure exists.
 let manager: SessionManager;
 let automationManager: AutomationManager | null = null;
-let openBot: OpenBot | undefined;
+let openBots: Bots | undefined;
 const usage = new UsageWorkerClient({
   workerData: {
     databasePath: join(droidexUserDataDir(), 'usage.sqlite'),
@@ -113,7 +114,7 @@ function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: Proj
       openProjectRuntime = runtime;
       projects.onChange((id) => {
         prWatch.reconcile();
-        openBot?.runtime.news.projectChanged(id);
+        openBots?.projectChanged(id);
       });
       prWatch.reconcile();
       return { projects, runtime };
@@ -200,8 +201,8 @@ const server = startBridgeServer({
     server.broadcast({ type: 'pr_watch.snapshot', prWatches: prWatch.snapshot() });
   },
   workingSessionCount: () => manager.workingSessionCount(),
-  reportWakesDue: () => manager.reportWakesDue() + (openBot?.runtime.wakesDue() ?? 0),
-  reminders: () => openBot?.runtime.remindersAhead(),
+  reportWakesDue: () => manager.reportWakesDue() + (openBots?.wakesDue() ?? 0),
+  reminders: () => openBots?.remindersAhead(),
   getProfileUsage: async () => {
     await usageSessions.queue([], true);
     return await usage.snapshot();
@@ -286,7 +287,7 @@ manager = new SessionManager(
   (event) => {
     if (event.type === 'session.created') void usageSessions.queue([event.session.appSessionId]);
     manager.chatLaunches.observe(event);
-    openBot?.runtime.observe(event);
+    openBots?.observe(event);
     if (event.type === 'event.appended') followOpened(event.event);
     if (event.type === 'session.updated' && !event.session.streaming)
       prWatch.available(event.session.appSessionId);
@@ -709,70 +710,78 @@ const outsideSecrets = startOutsideEndpoint(
   (caller) => manager.outsideSessionTools(caller),
 );
 
-// At boot Bot settles what the last run left in flight and keeps queued work
+// At boot each Bot settles what the last run left in flight and keeps queued work
 // moving with Home closed; a failed start is tried again on the next `bot.*`
 // command.
-let botReady: Promise<OpenBot> | undefined;
-function loadBot(): Promise<OpenBot> {
-  botReady ??= startBot().catch((error: unknown) => {
-    botReady = undefined;
+let botsReady: Promise<Bots> | undefined;
+function loadBots(): Promise<Bots> {
+  botsReady ??= startBots().catch((error: unknown) => {
+    botsReady = undefined;
     throw error;
   });
-  return botReady;
+  return botsReady;
 }
-void loadBot().catch((error: unknown) => {
+void loadBots().catch((error: unknown) => {
   console.error('Bot did not start:', error);
 });
 
-async function startBot(): Promise<OpenBot> {
-  openBot ??= await createBot();
+async function startBots(): Promise<Bots> {
+  openBots ??= await createBots();
   if (shuttingDown) throw new Error('DROIDEX is shutting down.');
-  await openBot.runtime.start();
-  return openBot;
+  await openBots.start();
+  return openBots;
 }
 
-async function createBot(): Promise<OpenBot> {
-  const [{ BotService }, { BotRuntime, sessionManagerHomeHost, sessionManagerInteractions }] =
+async function createBots(): Promise<Bots> {
+  const [{ Bots }, { BotRuntime, sessionManagerHomeHost, sessionManagerInteractions }] =
     await Promise.all([
-      import('./bot/BotService.js'),
+      import('./bot/Bots.js'),
       import('./bot/BotRuntime.js'),
       // Bot has tools for them. A failure is logged where they load.
       loadAutomationManager().catch(() => undefined),
       loadProjects().catch(() => undefined),
     ]);
-  const service = await BotService.open(
-    droidexHistoryDir(),
-    (batch) => {
-      server.broadcast(batch);
-      openBot?.runtime.committed();
+  const bots = await Bots.load({
+    historyDirectory: droidexHistoryDir(),
+    publish: (event) => {
+      server.broadcast(event);
     },
-    manager.harnessLimits,
-  );
-  const runtime = new BotRuntime(
-    service,
-    sessionManagerHomeHost(
-      manager,
-      () =>
-        openProjects && openProjectRuntime
-          ? { projects: openProjects, runtime: openProjectRuntime }
-          : undefined,
-      loadCanvasWorkspace,
-    ),
-    library,
-    sessionManagerInteractions(manager),
-    prWatch,
-  );
-  manager.serveBot = (appSessionId, role) => runtime.serve(appSessionId, role);
+    limits: manager.harnessLimits,
+    createRuntime: (service, place) =>
+      new BotRuntime(
+        service,
+        sessionManagerHomeHost(
+          manager,
+          () =>
+            openProjects && openProjectRuntime
+              ? { projects: openProjects, runtime: openProjectRuntime }
+              : undefined,
+          loadCanvasWorkspace,
+          place,
+        ),
+        library,
+        sessionManagerInteractions(manager),
+        prWatch,
+      ),
+    disableAutomations: async (botId) => {
+      await (await loadAutomationManager()).disableOfBot(botId);
+    },
+    // The desktop app holds it for as long as this process runs.
+    keepAwake: (isOn) => {
+      process.send?.({ type: 'bot.keepAwake', isOn });
+    },
+  });
+  manager.serveBot = (appSessionId, role) => bots.serve(appSessionId, role);
   manager.botTurnEnded = (appSessionId, reply, error) => {
-    runtime.chatTurnEnded(appSessionId, reply, error);
+    bots.chatTurnEnded(appSessionId, reply, error);
   };
   manager.chatsSeen = (chats) => {
-    runtime.news.seen(chats);
+    bots.chatsSeen(chats);
   };
-  manager.projectInteractions.allowBotStep = (chat, approval) => runtime.allowStep(chat, approval);
+  manager.projectInteractions.allowBotStep = (chat, approval) => bots.allowStep(chat, approval);
   manager.projectInteractions.consumeBotGrant = (chat, approval) =>
-    runtime.consumeGrant(chat, approval);
-  return { runtime, service };
+    bots.consumeGrant(chat, approval);
+  return bots;
 }
 
 function isBotCommand(command: ClientCommand): command is BotCommand {
@@ -782,7 +791,7 @@ function isBotCommand(command: ClientCommand): command is BotCommand {
 let botCommands: Promise<BotCommandHandler> | undefined;
 async function handleBotCommand(command: BotCommand): Promise<BotReply> {
   botCommands ??= import('./bot/bridge.js').then((bridge) =>
-    bridge.createBotCommandHandler(loadBot, () => shuttingDown),
+    bridge.createBotCommandHandler(loadBots, () => shuttingDown),
   );
   return (await botCommands).handle(command);
 }
@@ -798,7 +807,7 @@ async function shutdown(): Promise<void> {
   // The usage worker's delayed start must never fire into a settling shutdown;
   // its own stage only runs after sessions drain, which is far too late.
   clearTimeout(usageStartTimer);
-  openBot?.runtime.stop();
+  openBots?.stop();
   const savedWatches = prWatch.close();
   stopReconciliationTimer();
   void outsideSecrets.close();
@@ -820,8 +829,8 @@ async function shutdown(): Promise<void> {
       shutdownSessions: async () => {
         await Promise.all([manager.shutdown(), savedWatches, settleBotCommands()]);
         // Closing Home's session settles what was being handed to it.
-        await Promise.race([openBot?.runtime.settled(), delay(2_000)]);
-        await openBot?.service.idle();
+        await Promise.race([openBots?.settled(), delay(2_000)]);
+        await openBots?.idle();
       },
       shutdownAutomations: async () => {
         const running = automationReady;

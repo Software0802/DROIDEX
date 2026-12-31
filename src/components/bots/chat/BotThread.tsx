@@ -1,8 +1,9 @@
+import type { BotClient } from '../../../features/bot/client';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowDown } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient, useBotId } from '../../../features/bot/bot';
 import { SPRING, TRANSITION, prefersReducedMotion } from '../../../lib/motion';
 import { Button } from '../../ui/Button';
 import { cn } from '../../ui/cn';
@@ -10,12 +11,12 @@ import { ScrollEdgeFade } from '../../ui/ScrollEdgeFade';
 import { useScrolling } from '../../ui/useScrolling';
 import { BotAvatar } from '../BotAvatar';
 import { reactBot } from '../botReactions';
-import { useBotStatus } from '../botStatus';
+import { useBotFace } from '../botFaces';
 import { modelNameOf, nameOf } from '../botView';
 import { attempt } from './act';
 import { BotTextBubble, BubbleRow, TextBubble } from './BotBubble';
 import type { BubbleTools } from './BubbleActions';
-import { BOT_ID, closeReading, read, setBotUi, useBotUi, type Reading } from './botUi';
+import { closeReading, read, setBotUi, useBotUi, type Reading } from './botUi';
 import { dayName, formatTime } from './chatTime';
 import { DecisionItem } from './DecisionItem';
 import { JobCard } from './JobCard';
@@ -104,7 +105,7 @@ export function BotThread({
   const [openedAt] = useState(() => Date.now());
   useScrolling(scrollRef);
   const loaded = useBot((state) => state.homeLoaded);
-  const { met } = useBotStatus();
+  const { met } = useBotFace();
   const loadOlder = useOlder(scrollRef);
   const { reading } = useBotUi();
 
@@ -245,6 +246,7 @@ function NothingYet({ name }: { name: string }) {
 
 /** Fetches the messages before these, and keeps the ones you were reading in place as they land. */
 function useOlder(scrollRef: { current: HTMLElement | null }) {
+  const bot = useBotClient();
   const firstId = useBot((state) => state.homeMessages.at(0)?.id);
   const cursor = useBot((state) => state.homeNextCursor);
   const loading = useRef(false);
@@ -284,7 +286,8 @@ function RunView({
   /** Your texts that say how far they got. */
   receipts: readonly string[];
 }) {
-  const { look, mood } = useBotStatus();
+  const botId = useBotId();
+  const { look, mood } = useBotFace();
   const now = run.entries.at(-1);
   const typing = now?.kind === 'doing' && now.doing === 'typing';
   const isArriving = ({ at }: ThreadEntry) => at === null || at > openedAt;
@@ -330,7 +333,7 @@ function RunView({
                   mood={latest ? mood : 'idle'}
                   size={28}
                   badge={false}
-                  botId={latest ? BOT_ID : undefined}
+                  botId={latest ? botId : undefined}
                   talking={latest && typing}
                   followPointer={latest}
                 />
@@ -380,6 +383,8 @@ function EntryView({
   answering: boolean;
   receipt: boolean;
 }) {
+  const botId = useBotId();
+  const bot = useBotClient();
   switch (entry.kind) {
     case 'doing':
       return <DoingBubble doing={entry.doing} first={placement.first} />;
@@ -433,7 +438,7 @@ function EntryView({
             at={at}
             from="you"
             reaction={message.reaction}
-            tools={{ ...toolsForYours(id, snapshot), onOpen: openerOf({ text, message }) }}
+            tools={{ ...toolsForYours(bot, id, snapshot), onOpen: openerOf({ text, message }) }}
           >
             <div className="flex min-w-0 flex-col items-end gap-1">
               <SentFiles pasted={pasted} files={files} library={library} />
@@ -468,7 +473,7 @@ function EntryView({
             react: {
               current: message.reaction,
               onReact: (reaction) => {
-                if (reaction) reactBot(BOT_ID, { kind: reaction === '👎' ? 'wince' : 'hop' });
+                if (reaction) reactBot(botId, { kind: reaction === '👎' ? 'wince' : 'hop' });
                 void attempt(bot.reactToMessage({ messageId: id, reaction }));
               },
             },
@@ -488,7 +493,7 @@ function openerOf(reading: Reading): (() => void) | undefined {
   };
 }
 
-function toolsForYours(id: string, { home }: BotSnapshot): BubbleTools {
+function toolsForYours(bot: BotClient, id: string, { home }: BotSnapshot): BubbleTools {
   return {
     onReply: () => {
       setBotUi({ replyTo: id });

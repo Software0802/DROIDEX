@@ -1,3 +1,4 @@
+import { useBotClient } from '../../../features/bot/bot';
 import { useRef, useState } from 'react';
 import {
   BOT_HARNESSES,
@@ -57,6 +58,7 @@ function Work({
   team: BotLogin[];
   snapshot: BotSnapshot;
 }) {
+  const bot = useBotClient();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { customize, delegation } = snapshot;
@@ -67,7 +69,7 @@ function Work({
     // Any save has open approvals ask again, so the choice it already has is none.
     if (login ? pin && isFor(pin, login) : !pin) return;
     const others = delegation.pins.filter((one) => one !== pin);
-    void attempt(saveDelegation({ pins: login ? [...others, { kind, login }] : others }));
+    void attempt(saveDelegation(bot, { pins: login ? [...others, { kind, login }] : others }));
   };
   return (
     <>

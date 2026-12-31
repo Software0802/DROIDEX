@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BOT_DEFAULT_NAME,
@@ -555,6 +555,13 @@ const recordSchema = botSnapshotSchema
     holds: z.object({ all: holdSchema.optional(), updates: holdSchema.optional() }).strict(),
     /** The user message Home heard last, which a commitment saved in its turn answers. */
     lastUserMessageId: z.string().min(1).optional(),
+    createdAt: counter.optional(),
+    /** When the user pinned it. Absent, only DROIDEX's own Bot is pinned; null is unpinned. */
+    pinnedAt: counter.nullable().optional(),
+    /** Absent, the user is told when it writes. */
+    notifies: z.literal(false).optional(),
+    /** Set before anything of a removed Bot is stopped, so a restart finishes the removal. */
+    removing: z.literal(true).optional(),
   })
   .strict();
 
@@ -613,12 +620,17 @@ export function newBotRecord(): BotRecord {
   };
 }
 
+export const botStoreDirectory = (historyDirectory: string) => join(historyDirectory, 'bot');
+
+/** DROIDEX's own Bot, the only one there was before there could be several, keeps its file. */
+export const FIRST_BOT_FILE = 'bot.json';
+
 /** The committed file is the only recovery source. Interrupted temporary writes are ignored. */
 export class BotStore {
   readonly path: string;
 
-  constructor(historyDirectory: string) {
-    this.path = join(historyDirectory, 'bot', 'bot.json');
+  constructor(historyDirectory: string, file = FIRST_BOT_FILE) {
+    this.path = join(botStoreDirectory(historyDirectory), file);
   }
 
   async load(): Promise<BotRecord | undefined> {
@@ -644,6 +656,10 @@ export class BotStore {
         { cause },
       );
     }
+  }
+
+  async delete(): Promise<void> {
+    await rm(this.path, { force: true });
   }
 
   async save(bot: BotRecord): Promise<BotRecord> {

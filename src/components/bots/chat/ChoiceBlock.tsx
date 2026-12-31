@@ -1,3 +1,4 @@
+import { useBotClient } from '../../../features/bot/bot';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, CornerDownLeft } from '@droidex/icons';
@@ -47,6 +48,7 @@ export function ChoiceBlock({
   last: boolean;
   arriving: boolean;
 }) {
+  const bot = useBotClient();
   const [blinking, setBlinking] = useState<string | null>(null);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const { question, options, recommendation } = subject;
@@ -61,7 +63,7 @@ export function ChoiceBlock({
       setBlinking(option);
       window.setTimeout(() => {
         setBlinking(null);
-        void settle(decision, { kind: 'option', option });
+        void settle(bot, decision, { kind: 'option', option });
       }, BLINK_MS * 2);
     },
     [decision],

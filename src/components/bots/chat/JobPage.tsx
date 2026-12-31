@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { BotActivityRow, BotSnapshot } from '@droidex/protocol';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient } from '../../../features/bot/bot';
 import type { ComposerHandle } from '../../composer/ComposerEditor';
 import { Button } from '../../ui/Button';
 import { cn } from '../../ui/cn';
@@ -92,6 +92,7 @@ function targetOf(job: BotActivityRow, command: TargetedCommand) {
 }
 
 function JobButtons({ job }: { job: BotActivityRow }) {
+  const bot = useBotClient();
   const pause = targetOf(job, 'pause');
   const resume = targetOf(job, 'resume');
   const cancel = targetOf(job, 'cancel');
@@ -131,6 +132,7 @@ function JobButtons({ job }: { job: BotActivityRow }) {
 }
 
 function JobFiles({ id, count }: { id: string; count: number }) {
+  const bot = useBotClient();
   const files = useBot((state) => state.files);
   useEffect(() => {
     // Without the list the job still shows, just not its files.
@@ -151,6 +153,7 @@ function JobFiles({ id, count }: { id: string; count: number }) {
 
 /** A word to the bot about this job, wherever the conversation is by now. */
 function Steer({ job, botName }: { job: BotActivityRow; botName: string }) {
+  const bot = useBotClient();
   const field = useRef<ComposerHandle>(null);
   const target = targetOf(job, 'steer');
   if (!target) return null;

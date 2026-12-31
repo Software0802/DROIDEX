@@ -51,7 +51,13 @@ import {
 } from './botStore.js';
 import { childBrief } from './botGuidance.js';
 import { branchBase, branchOf, continuedBranch, namesPr, prBase, pushBranch } from './childBase.js';
-import { folderKind, FolderGrantError, isNamedByUser, isScratchFolder } from './childFolder.js';
+import {
+  folderKind,
+  FolderGrantError,
+  isNamedByUser,
+  isScratchFolder,
+  requireNotAnotherBots,
+} from './childFolder.js';
 import { requireChildDispatch, requireChildScope } from './childScope.js';
 import { unreleasedUserStop } from './commitments.js';
 import type { BotWatches } from './watches.js';
@@ -294,7 +300,7 @@ export class BotChildLauncher {
       limits: limits.flat().filter((row) => row !== undefined),
       delegation,
       paused: current.paused,
-      admittedAt: current.admission.admittedAt,
+      admittedAt: this.service.admittedAt(),
       activeCounts,
       continuityLogins,
       authorHarness:
@@ -458,7 +464,9 @@ export class BotChildLauncher {
 
   /** What the folder is, once Bot may work there. Throws when that is still the user's to say. */
   async enterFolder(folder: string, requireCurrent: () => void) {
-    const isScratch = isScratchFolder(folder);
+    const own = this.service.peek(({ homeFolder }) => homeFolder);
+    requireNotAnotherBots(folder, own);
+    const isScratch = isScratchFolder(folder, own);
     // Home may name a new one, since none of the user's files are there.
     if (isScratch) await mkdir(folder, { recursive: true });
     const kind = await folderKind(folder);

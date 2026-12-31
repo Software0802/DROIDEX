@@ -16,9 +16,12 @@ import {
 } from '@droidex/protocol';
 import { appearanceOf } from '../components/bots/botView';
 import { CURATED_LOOKS } from '../components/bots/chat/curatedLooks';
-import { bot } from '../features/bot/bot';
+import { clientOf, setRoster } from '../features/bot/bots';
+import { BOT_CHAT, chooseBotChat } from '../components/bots/botChatOpen';
 import type { BotClient, BotClientState } from '../features/bot/client';
 import { SAMPLE_AGENTS } from './sampleBots';
+
+export const SAMPLE_BOT_ID = 'bot-1';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -178,7 +181,7 @@ const CUSTOMIZE: BotSnapshot['customize'] = SAMPLE_AGENTS.flatMap(({ provider, m
 });
 
 const SNAPSHOT: BotSnapshot = {
-  botId: 'bot-1',
+  botId: SAMPLE_BOT_ID,
   seq: 0,
   paused: false,
   profile: { appearance: appearanceOf(CURATED_LOOKS[0], 'blue'), revision: 0 },
@@ -487,5 +490,9 @@ const sample: Partial<BotClient> = {
 };
 
 export function startSampleBot(): void {
-  Object.assign(bot, sample);
+  Object.assign(clientOf(SAMPLE_BOT_ID), sample);
+  setRoster([
+    { botId: SAMPLE_BOT_ID, isFirst: true, pinnedAt: null, notifies: true, createdAt: 0 },
+  ]);
+  chooseBotChat(`${BOT_CHAT}:${SAMPLE_BOT_ID}`);
 }

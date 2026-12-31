@@ -4,7 +4,7 @@ import { AUTOMATION_MCP_SERVER_NAME } from './permissionPolicy.js';
 
 export function createAutomationMcpServer(
   appSessionIdForTool: () => string | undefined,
-  { forBot = false } = {},
+  { botId }: { botId?: string } = {},
 ) {
   const appSessionId = () => {
     const id = appSessionIdForTool();
@@ -15,6 +15,6 @@ export function createAutomationMcpServer(
   return createSdkMcpServer({
     name: AUTOMATION_MCP_SERVER_NAME,
     version: '1.0.0',
-    tools: createAutomationMcpTools({ appSessionId, forBot }),
+    tools: createAutomationMcpTools({ appSessionId, botId }),
   });
 }

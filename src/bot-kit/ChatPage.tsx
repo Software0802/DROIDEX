@@ -17,7 +17,7 @@ import type { YourMessage } from '../components/bots/chat/thread';
 import type { ComposerHandle } from '../components/composer/ComposerEditor';
 import { BotText } from '../components/transcript/BotText';
 import { Button } from '../components/ui/Button';
-import { bot } from '../features/bot/bot';
+import { useBotClient } from '../features/bot/bot';
 import { LONG_REPLY, QUESTION } from './sampleBot';
 import { Section, Specimen } from './Specimen';
 
@@ -35,6 +35,7 @@ const LINKED = `The [login fix](droidex:job/c_login) is ready. It runs in \`refr
 - once, however many tabs are open`;
 
 export function ChatPage({ snapshot }: { snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   return (
     <>
       <Section

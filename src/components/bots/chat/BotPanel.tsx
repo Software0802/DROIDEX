@@ -1,3 +1,4 @@
+import { useBotId } from '../../../features/bot/bot';
 import { useRef } from 'react';
 import { motion } from 'framer-motion';
 import { AlertTriangle, Pencil } from '@droidex/icons';
@@ -10,11 +11,10 @@ import { Tabs } from '../../ui/SegmentedControl';
 import { cn } from '../../ui/cn';
 import { useScrolling } from '../../ui/useScrolling';
 import { BotAvatar } from '../BotAvatar';
-import { useBotStatus } from '../botStatus';
+import { useBotFace } from '../botFaces';
 import { ActivityTab } from './ActivityTab';
 import { FACE_FLIGHT, FACE_LAYOUT_ID, PanelToggle } from './BotHeader';
 import {
-  BOT_ID,
   closePanel,
   openDialog,
   setPanel,
@@ -69,7 +69,7 @@ export function BotPanel({
   overlay: boolean;
 }) {
   const still = prefersReducedMotion();
-  const { name } = useBotStatus();
+  const { name } = useBotFace();
   const { page } = useBotUi().panel;
   const title = PAGE_TITLE[page.kind];
   useBotEscape(closePanel);
@@ -141,7 +141,8 @@ function Page({ page, snapshot }: { page: PanelPage; snapshot: BotSnapshot }) {
 }
 
 function About({ snapshot }: { snapshot: BotSnapshot }) {
-  const { name, look, mood } = useBotStatus();
+  const botId = useBotId();
+  const { name, look, mood } = useBotFace();
   const { tab } = useBotUi().panel;
   const scrollRef = useRef<HTMLDivElement>(null);
   useScrolling(scrollRef);
@@ -158,7 +159,7 @@ function About({ snapshot }: { snapshot: BotSnapshot }) {
           }}
           className="flex rounded-full"
         >
-          <BotAvatar look={look} mood={mood} size={72} botId={BOT_ID} interactive />
+          <BotAvatar look={look} mood={mood} size={72} botId={botId} interactive />
         </motion.button>
         <h2 className="mt-1 max-w-full text-heading text-primary">
           <button

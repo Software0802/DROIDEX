@@ -2582,6 +2582,8 @@ export class BotService {
       draft.intents.push({ ...key, state: 'delivered' });
       const now = Date.now();
       if (reminderId) requireReminder(draft, reminderId);
+      if (!reminderId && !schedule)
+        throw new BotMutationError('refused', 'Say when it should come.');
       const watch = saveUserReminder(draft, { id, text, schedule }, now);
       const did = reminderId ? 'changed your reminder' : 'set you a reminder';
       const off = watch.state === 'off' ? ' It is switched off.' : '';

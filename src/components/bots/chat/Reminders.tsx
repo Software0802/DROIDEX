@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Plus, Trash } from '@droidex/icons';
 import {
   BOT_REMINDER_TEXT_LIMIT,
@@ -25,7 +25,12 @@ export function Reminders({ snapshot }: { snapshot: BotSnapshot }) {
   /** The one being written: `new`, or the id of one that is set. */
   const [editing, setEditing] = useState<string | null>(null);
   const [calendar, setCalendar] = useState(false);
+  const add = useRef<HTMLButtonElement>(null);
+  /** The row whose form just closed, which takes the focus back. */
+  const [closed, setClosed] = useState<string | null>(null);
   const close = () => {
+    if (editing === 'new') add.current?.focus();
+    setClosed(editing);
     setEditing(null);
   };
   return (
@@ -46,6 +51,7 @@ export function Reminders({ snapshot }: { snapshot: BotSnapshot }) {
             </Button>
           )}
           <Button
+            ref={add}
             variant="ghost"
             size="sm"
             icon={Plus}
@@ -68,6 +74,7 @@ export function Reminders({ snapshot }: { snapshot: BotSnapshot }) {
               <ReminderRow
                 key={reminder.id}
                 reminder={reminder}
+                focused={closed === reminder.id}
                 onEdit={() => {
                   setEditing(reminder.id);
                 }}
@@ -97,7 +104,15 @@ export function Reminders({ snapshot }: { snapshot: BotSnapshot }) {
   );
 }
 
-function ReminderRow({ reminder, onEdit }: { reminder: BotReminder; onEdit: () => void }) {
+function ReminderRow({
+  reminder,
+  focused,
+  onEdit,
+}: {
+  reminder: BotReminder;
+  focused: boolean;
+  onEdit: () => void;
+}) {
   const bot = useBotClient();
   const { id, at, repeat, off } = reminder;
   const { title } = headingOf(reminder);
@@ -126,6 +141,7 @@ function ReminderRow({ reminder, onEdit }: { reminder: BotReminder; onEdit: () =
       </span>
       <button
         type="button"
+        autoFocus={focused}
         aria-label={`Edit: ${title}`}
         aria-description={when()}
         onClick={onEdit}

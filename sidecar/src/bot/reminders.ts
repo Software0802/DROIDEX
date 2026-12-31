@@ -83,8 +83,7 @@ export function saveUserReminder(
   now: number,
 ): TimeWatch {
   const known = draft.watches.find((watch) => watch.watchId === id);
-  if (!known) {
-    if (!schedule) throw new Error('Say when it should come.');
+  if (!known && schedule) {
     const at = firstAt(schedule, now, now);
     const watch: TimeWatch = {
       watchId: id,

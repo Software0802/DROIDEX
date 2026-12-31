@@ -409,7 +409,8 @@ line in `text`. The command leaves the view when the gate does. Both answer with
 `project.tell` sends the user's words to every worker at work in one Project,
 past the lead, and answers with who got them in `told`: `sent`, `maybe` (it may
 have landed, so it is never sent again) or `failed`. Sending the same
-`messageId` again reaches only those that failed. The lead's chat keeps a row of
+`messageId` again reaches only those that failed, and a `retry` the sidecar no
+longer remembers the first send of is refused. The lead's chat keeps a row of
 what was sent, and the lead is not woken. These words do not add a Project
 restriction. Every
 command but the list carries a `requestId`: the same request sent again gets its

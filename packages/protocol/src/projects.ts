@@ -284,6 +284,8 @@ export type ProjectCommand =
       projectId: string;
       messageId: string;
       text: string;
+      /** Refused when the sidecar no longer remembers the first send. */
+      retry?: boolean;
       clientProtocolVersion?: number;
     }
   /** Answers a "Waiting on you" item with one of its options, or the user's own words. */

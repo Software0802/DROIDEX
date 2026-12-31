@@ -10,25 +10,29 @@ export type TellRuntime = Pick<
   'messageWorker' | 'currentAssignment' | 'keepInLeadChat'
 >;
 
+interface Message {
+  projectId: string;
+  messageId: string;
+  text: string;
+  /** Only the workers the first send failed to reach. */
+  retry?: boolean | undefined;
+}
+
 /**
  * Sends the user's words to everyone at work in one Project. Calls with the
  * same message id run one after another and only retry those not reached, so a
- * repeated command never reaches a worker twice.
+ * repeated command does not reach a worker twice.
  */
 export function createTeller() {
   const sends = new Map<string, Promise<ProjectTold[] | undefined>>();
   return (
     projects: ProjectService,
     runtime: TellRuntime,
-    projectId: string,
-    messageId: string,
-    text: string,
+    message: Message,
   ): Promise<ProjectTold[]> => {
-    const key = JSON.stringify([projectId, messageId]);
+    const key = JSON.stringify([message.projectId, message.messageId]);
     const earlier = sends.get(key) ?? Promise.resolve(undefined);
-    const told = earlier.then((before) =>
-      deliver(projects, runtime, projectId, messageId, text, before),
-    );
+    const told = earlier.then((before) => deliver(projects, runtime, message, before));
     sends.set(
       key,
       told.catch(() => earlier),
@@ -40,11 +44,12 @@ export function createTeller() {
 async function deliver(
   projects: ProjectService,
   runtime: TellRuntime,
-  projectId: string,
-  messageId: string,
-  text: string,
+  { projectId, messageId, text, retry }: Message,
   before: ProjectTold[] | undefined,
 ): Promise<ProjectTold[]> {
+  // A restart forgets who already has it, and sending to everyone could repeat it.
+  if (retry && !before)
+    throw new Error('DROIDEX restarted since this was sent. Check the worker chats first.');
   const record = projects.find(projectId);
   if (!record) throw new Error('This project no longer exists.');
   if (record.archivedAt !== undefined) throw new Error('This project is archived.');

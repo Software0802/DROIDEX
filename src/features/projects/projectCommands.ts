@@ -109,6 +109,7 @@ export async function tellProject(
   projectId: string,
   messageId: string,
   text: string,
+  retry: boolean,
 ): Promise<ProjectTold[]> {
   const { told } = await requestProject(
     'project.result',
@@ -118,6 +119,7 @@ export async function tellProject(
       projectId,
       messageId,
       text,
+      retry,
       clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
     }),
     null,

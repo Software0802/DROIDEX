@@ -13,6 +13,26 @@ const HEARD: Record<ProjectTold['outcome'], string> = {
   failed: 'Not received',
 };
 
+function Reached({ told }: { told: ProjectTold[] }) {
+  return (
+    <ul role="status" className="flex max-h-40 flex-col gap-2 overflow-y-auto">
+      {told.map((entry) => (
+        <li key={entry.workerId} className="flex flex-col">
+          <span className="truncate text-body text-primary">{entry.title}</span>
+          <span
+            className={
+              entry.outcome === 'failed' ? 'text-caption text-danger' : 'text-caption text-muted'
+            }
+          >
+            {HEARD[entry.outcome]}
+            {entry.error ? `: ${entry.error}` : ''}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** One message to everyone at work in the project, without going through the lead. */
 export function TellWorkers({ project }: { project: ProjectView }) {
   const anchorRef = useRef<HTMLButtonElement>(null);
@@ -44,7 +64,7 @@ export function TellWorkers({ project }: { project: ProjectView }) {
     setSending(true);
     setError(null);
     try {
-      const reached = await tellProject(project.id, messageId.current, words);
+      const reached = await tellProject(project.id, messageId.current, words, told !== null);
       if (reached.every((entry) => entry.outcome === 'sent')) {
         reset();
         setOpen(false);
@@ -104,25 +124,7 @@ export function TellWorkers({ project }: { project: ProjectView }) {
             }}
             className="w-full resize-none rounded-md bg-field px-3 py-2 text-body text-primary transition-colors duration-150 ease-out placeholder:text-muted hover:bg-active"
           />
-          {told && (
-            <ul role="status" className="flex max-h-40 flex-col gap-2 overflow-y-auto">
-              {told.map((entry) => (
-                <li key={entry.workerId} className="flex flex-col">
-                  <span className="truncate text-body text-primary">{entry.title}</span>
-                  <span
-                    className={
-                      entry.outcome === 'failed'
-                        ? 'text-caption text-danger'
-                        : 'text-caption text-muted'
-                    }
-                  >
-                    {HEARD[entry.outcome]}
-                    {entry.error ? `: ${entry.error}` : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          {told && <Reached told={told} />}
           {error && (
             <p role="alert" className="text-caption text-danger">
               {error}

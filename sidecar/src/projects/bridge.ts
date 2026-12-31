@@ -100,7 +100,13 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.files.list'), ...project }).strict(),
   z.object({ type: z.literal('project.message'), ...projectWrite, text: message }).strict(),
   z
-    .object({ type: z.literal('project.tell'), ...projectWrite, messageId: id, text: message })
+    .object({
+      type: z.literal('project.tell'),
+      ...projectWrite,
+      messageId: id,
+      text: message,
+      retry: z.boolean().optional(),
+    })
     .strict(),
   z
     .object({
@@ -507,8 +513,7 @@ async function runCommand(
         return { type: 'project.result', requestId, ok: true };
       case 'project.tell': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
-        const { projectId, messageId, text } = command;
-        const told = await tell(projects, runtime, projectId, messageId, text);
+        const told = await tell(projects, runtime, command);
         return { type: 'project.result', requestId, ok: true, told };
       }
       case 'project.answer': {

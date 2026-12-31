@@ -1,16 +1,15 @@
-import type { ProjectPlan, ProviderKind } from '@droidex/protocol';
+import type { DispatchSettings, ProjectPlan, ProviderKind } from '@droidex/protocol';
 
+import { harnessNames as names } from '../providers/harnessNames.js';
+import { roomFor, type Offering } from './dispatchRouting.js';
+import { moveOffers } from './dispatchStops.js';
 import { MAX_WAKE_MINUTES, reviewConflict } from './ProjectService.js';
 import { localTime } from './projectTools.js';
-import type { rankHarnesses } from './routing.js';
-import type { FailureChoice, ProjectTask } from './types.js';
-import { harnessNames as names } from '../providers/harnessNames.js';
+import type { FailureChoice, ProjectRecord, ProjectWorker } from './types.js';
 
-type Ranked = ReturnType<typeof rankHarnesses>['options'][number];
-
-/** A failure item's one-tap options and what each does: up to four harnesses, the wait, then keeping it paused. */
+/** A failure item's one-tap options and what each does: up to four models, the wait, then keeping it paused. */
 export function failureOffer(
-  harnesses: readonly { label: string; choice: FailureChoice }[],
+  models: readonly { label: string; choice: FailureChoice }[],
   reset?: { harness: ProviderKind; at: number },
 ) {
   const wait =
@@ -23,7 +22,7 @@ export function failureOffer(
         ]
       : [];
   const offered = [
-    ...harnesses.slice(0, 4),
+    ...models.slice(0, 4),
     ...wait,
     { label: 'Keep it paused', choice: { kind: 'keep-paused' as const } },
   ];
@@ -33,29 +32,51 @@ export function failureOffer(
   };
 }
 
-/** Ranked harnesses a paused worker can move to: not the one it is on, nor one that would review its own build. */
-export function moveChoices(
-  ranked: readonly Ranked[],
-  from: ProviderKind,
-  review: {
-    tasks: readonly ProjectTask[];
+/** Where a stopped worker's task can go on: routed as its own kind of work, without the harness it stopped on. */
+export function moveTargets(
+  record: Readonly<ProjectRecord>,
+  {
+    plan,
+    spec,
+    worker,
+    from = worker.harness,
+    settings,
+    offerings,
+  }: {
     plan: ProjectPlan;
     spec: ProjectPlan['tasks'][number];
-    label: string;
+    worker: ProjectWorker;
+    from?: ProviderKind;
+    settings: DispatchSettings;
+    offerings: readonly Offering[];
   },
-) {
-  const { tasks, plan, spec, label } = review;
-  return ranked
-    .filter(
-      ({ harness }) => harness !== from && !reviewConflict(tasks, plan, spec, { label, harness }),
-    )
-    .map(({ harness, model, profile, reason }) => ({
-      label: reason,
-      choice: {
-        kind: 'move' as const,
-        harness,
-        model,
-        ...(profile && profile !== 'main' && { profile }),
-      },
-    }));
+): Offering[] {
+  const { label } = worker;
+  const open = offerings.filter(
+    ({ harness, model }) =>
+      harness !== from &&
+      !reviewConflict(record.tasks, plan, spec, { label, harness, modelId: model.id }),
+  );
+  const { kind = 'implement', level = 'high', basis } = record.dispatch?.routes[worker.id] ?? {};
+  return moveOffers(
+    { shape: { kind, level, basis }, settings, offerings: open },
+    roomFor(level, settings.levels, open),
+  );
+}
+
+export function modelLabel({ harness, model }: Pick<Offering, 'harness' | 'model'>) {
+  const label = `${names[harness]} · ${model.displayName}`;
+  return label.length > 40 ? `${label.slice(0, 39)}…` : label;
+}
+
+export function moveChoices(targets: readonly Offering[]) {
+  return targets.map(({ harness, model, profile }) => ({
+    label: `Run on ${modelLabel({ harness, model })}`,
+    choice: {
+      kind: 'move' as const,
+      harness,
+      model: model.id,
+      ...(profile && { profile }),
+    },
+  }));
 }

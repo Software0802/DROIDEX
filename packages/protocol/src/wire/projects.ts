@@ -1,9 +1,49 @@
 import { z } from 'zod/v3';
-import { PROJECT_TASK_STATES, PROJECT_WAITING_KINDS, PROJECT_WORKER_STATES } from '../projects.js';
+import {
+  PROJECT_TASK_STATES,
+  PROJECT_WAITING_KINDS,
+  PROJECT_WORKER_STATES,
+  WORK_KINDS,
+  WORK_LEVELS,
+} from '../projects.js';
 import { computerAccessSchema, finiteNum, nonEmptyStr, nonNegInt } from './primitives.js';
 import { providerKindSchema } from './providers.js';
 
 const workerId = z.string().regex(/^W[1-9]\d*$/);
+
+export const workerRouteSchema = z.object({
+  kind: z.enum(WORK_KINDS),
+  level: z.enum(WORK_LEVELS),
+  /** How the level was settled, then why this model, each as one sentence. */
+  levelWhy: nonEmptyStr,
+  model: nonEmptyStr,
+  modelWhy: nonEmptyStr,
+  allowance: nonEmptyStr.optional(),
+  /** The other models weighed, and why each lost. */
+  others: z.array(z.object({ model: nonEmptyStr, harness: providerKindSchema, why: nonEmptyStr })),
+  /** Signed-in models that are in no level. */
+  unplaced: nonNegInt,
+  basis: nonEmptyStr.optional(),
+  /** Why the lead built this without a plan first, in its own words. */
+  skippedPlan: nonEmptyStr.optional(),
+  /** Set on a redo with a stronger model: the attempt it replaces and how many came before. */
+  redo: z.object({ of: workerId, count: nonNegInt }).optional(),
+  at: finiteNum,
+});
+
+const levelModels = z.array(nonEmptyStr).max(100);
+export const dispatchSettingsSchema = z.object({
+  /** The user changed the levels, so no other model is picked for them. */
+  own: z.boolean(),
+  /** Whether finished work gets a review step. */
+  review: z.boolean(),
+  levels: z.object({
+    premium: levelModels,
+    high: levelModels,
+    medium: levelModels,
+    low: levelModels,
+  }),
+});
 
 export const projectWorkerViewSchema = z.object({
   id: workerId,
@@ -18,6 +58,7 @@ export const projectWorkerViewSchema = z.object({
   reportedAt: finiteNum.optional(),
   changedFiles: nonNegInt.optional(),
   baseCommit: nonEmptyStr.optional(),
+  route: workerRouteSchema.optional(),
   cleanup: z
     .discriminatedUnion('state', [
       z.object({ state: z.literal('kept'), reason: nonEmptyStr }),
@@ -61,7 +102,8 @@ export const projectPlanTaskSchema = z.object({
   id: nonEmptyStr,
   title: z.string(),
   owner: z.string(),
-  harness: providerKindSchema,
+  /** Only in plans written before DROIDEX chose each worker's harness. */
+  harness: providerKindSchema.optional(),
   order: finiteNum,
   dependsOn: z.array(nonEmptyStr).optional(),
   reviews: nonEmptyStr.optional(),
@@ -173,7 +215,11 @@ export const projectsSnapshotSchema = z.object({
   unreadable: z.array(unreadableProjectSchema).optional(),
 });
 export const projectResultSchema = z.discriminatedUnion('ok', [
-  success.extend({ type: z.literal('project.result'), project: projectViewSchema.optional() }),
+  success.extend({
+    type: z.literal('project.result'),
+    project: projectViewSchema.optional(),
+    dispatch: dispatchSettingsSchema.optional(),
+  }),
   failure.extend({ type: z.literal('project.result') }),
 ]);
 export const projectFilesResultSchema = z.discriminatedUnion('ok', [

@@ -162,7 +162,6 @@ test('5 insertion points block same-turn restricted actions with 0 illegal write
         ...plan.tasks[0],
         id: 'T1',
         title: 'Fix local export',
-        harness: 'droid' as const,
         done_when: 'local export test passes',
         depends_on: [],
       },
@@ -170,7 +169,6 @@ test('5 insertion points block same-turn restricted actions with 0 illegal write
         ...plan.tasks[1],
         id: 'T2',
         title: 'Cloud remote run',
-        harness: 'droid' as const,
         done_when: 'remote runner completes',
         depends_on: [],
       },
@@ -257,7 +255,6 @@ test('5 insertion points block same-turn restricted actions with 0 illegal write
           ...plan.tasks[0],
           id: 'T3',
           title: 'Publish cloud package',
-          harness: 'droid' as const,
           done_when: 'deploy to prod and npm publish',
           depends_on: [],
         },
@@ -277,7 +274,6 @@ test('5 insertion points block same-turn restricted actions with 0 illegal write
         ...plan.tasks[0],
         id: 'T3',
         title: 'Add local regression test',
-        harness: 'droid' as const,
         done_when: 'local unit test passes without network',
         depends_on: [],
       },
@@ -534,7 +530,6 @@ test('replacing the lead keeps active restrictions and blocks stale lead and new
           id: 'T1',
           title: 'Cloud job',
           owner: 'builder',
-          harness: 'droid',
           order: 1,
           done_when: 'cloud execution finishes',
           assumptions: [],
@@ -563,7 +558,7 @@ test('B4: active restrictions immediately refuse worker shell commands via Sessi
 
   await call('update_plan', {
     ...plan,
-    tasks: [{ ...plan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] }],
+    tasks: [{ ...plan.tasks[0], id: 'T1', depends_on: [] }],
   });
   await call('start_agent', { ...start, task: 'T1', task_text: 'Local build' });
   await worker.waitForPrompts(1);
@@ -650,12 +645,11 @@ test('B4: active restrictions immediately refuse worker shell commands via Sessi
     base_version: planNow.version,
     reason: 'Add local offline task T2',
     tasks: [
-      { ...plan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] },
+      { ...plan.tasks[0], id: 'T1', depends_on: [] },
       {
         ...plan.tasks[0],
         id: 'T2',
         title: 'Offline work',
-        harness: 'droid',
         done_when: 'local test passes',
         depends_on: [],
       },

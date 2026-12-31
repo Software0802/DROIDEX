@@ -560,7 +560,7 @@ test('B6 (C6 + strict lsof + real start_agent auto-registration): core.fsmonitor
   const call = toolCaller(lead);
   await call('update_plan', {
     ...fixturePlan,
-    tasks: [{ ...fixturePlan.tasks[0], id: 'T1', harness: 'droid', depends_on: [] }],
+    tasks: [{ ...fixturePlan.tasks[0], id: 'T1', depends_on: [] }],
   });
   await call('start_agent', { ...fixtureStart, task: 'T1', task_text: 'Build feature' });
   await w1.waitForPrompts(1);

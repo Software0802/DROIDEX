@@ -6,6 +6,7 @@ import {
   type ServerEvent,
 } from '@droidex/protocol';
 import {
+  dispatchSettingsSchema,
   projectConditionEvidenceInputSchema,
   projectMergeProofInputSchema,
   projectTaskCommitContributorSchema,
@@ -79,6 +80,15 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.cleanup.preview'), ...project }).strict(),
   z
     .object({ type: z.literal('project.rename'), ...projectWrite, name: z.string().max(200) })
+    .strict(),
+  z.object({ type: z.literal('project.dispatch.read'), ...requestId }).strict(),
+  z
+    .object({
+      type: z.literal('project.dispatch.set'),
+      ...requestId,
+      levels: dispatchSettingsSchema.shape.levels.strict().nullable().optional(),
+      review: z.boolean().optional(),
+    })
     .strict(),
   z
     .object({ type: z.literal('project.cleanup.set'), ...projectWrite, enabled: z.boolean() })
@@ -181,6 +191,7 @@ interface Projects {
 
 const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.read',
+  'project.dispatch.read',
   'project.detail.read',
   'project.cleanup.preview',
   'project.files.list',
@@ -436,6 +447,15 @@ async function runCommand(
         const project = await projects.rename(command.projectId, command.name);
         return { type: 'project.result', requestId, ok: true, project };
       }
+      case 'project.dispatch.read': {
+        const dispatch = await projects.dispatch.read();
+        return { type: 'project.result', requestId, ok: true, dispatch };
+      }
+      case 'project.dispatch.set': {
+        const { levels, review } = command;
+        const dispatch = await projects.dispatch.save({ levels, review });
+        return { type: 'project.result', requestId, ok: true, dispatch };
+      }
       case 'project.cleanup.set': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
@@ -486,7 +506,7 @@ async function runCommand(
         let prompt = item?.text;
         const options: readonly string[] = item?.options ?? [];
         const tapped = options.includes(answer);
-        if (item?.kind === 'failure' && item.choices)
+        if (item?.kind === 'failure' && (item.choices || tapped))
           await runtime.answerFailure(projectId, waitingId, answer);
         else if (item?.kind !== 'gate') await projects.answer(projectId, waitingId, answer);
         else if (answer === 'Approve' || answer === 'Deny')

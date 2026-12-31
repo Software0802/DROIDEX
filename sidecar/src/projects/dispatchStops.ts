@@ -1,0 +1,272 @@
+import { randomUUID } from 'node:crypto';
+import { WORK_LEVEL_LABELS, type WorkerRoute } from '@droidex/protocol';
+import { harnessNames as names } from '../providers/harnessNames.js';
+import {
+  offeringKey,
+  routeWork,
+  type Named,
+  type Offering,
+  type RouteResult,
+  type WorkShape,
+} from './dispatchRouting.js';
+import { localTime } from './projectTools.js';
+import type { ProjectRecord, StoppedStart } from './types.js';
+
+type Unrouted = Extract<RouteResult, { chosen?: undefined }>;
+type Request = Omit<Parameters<typeof routeWork>[0], 'shape'> & {
+  taskId: string;
+  shape: WorkShape;
+};
+
+/** Work that keeps to what the user asked for, so no other model is offered for it. */
+const keepsRoute = ({ named, shape }: Pick<StoppedStart, 'named' | 'shape'>) =>
+  named !== undefined || shape.asked === true || shape.redo !== undefined;
+
+const groupOf = (stop: Pick<StoppedStart, 'level' | 'named' | 'shape'>) =>
+  JSON.stringify([
+    stop.level,
+    stop.named?.harness,
+    stop.named?.model,
+    stop.named?.profile,
+    keepsRoute(stop),
+  ]);
+
+const stopsOf = (record: Readonly<ProjectRecord>) => record.dispatch?.stops ?? [];
+
+/** Routes work, using the model the user already chose for starts this allowance stops. */
+export function placeWork(
+  record: Readonly<ProjectRecord>,
+  { taskId, ...request }: Request,
+): RouteResult {
+  const result = routeWork(request);
+  if (result.chosen || result.cause !== 'spent' || keepsRoute(request)) return result;
+  const held = stopsOf(record).find(
+    (stop) => stop.level === result.level && !keepsRoute(stop) && typeof stop.answer === 'object',
+  );
+  if (!held || typeof held.answer !== 'object') return result;
+  // Without a reset to hold it until, the choice covers only the tasks it was made for.
+  if (held.resetsAt === undefined && !held.tasks.includes(taskId)) return result;
+  const again = routeWork({ ...request, named: held.answer });
+  if (!again.chosen) return result;
+  const why = `You chose it while ${heldBy(held)} was spent.`;
+  return { ...again, route: { ...again.route, modelWhy: why } };
+}
+
+const heldBy = ({ harness, level }: Pick<StoppedStart, 'harness' | 'level'>) =>
+  `the ${names[harness]} allowance for ${WORK_LEVEL_LABELS[level].toLowerCase()} work`;
+
+/** The stop a start asked again belongs to, so a redo or a request for the strongest models still stands. */
+export const stopFor = (record: Readonly<ProjectRecord>, taskId: string) =>
+  stopsOf(record).find((stop) => stop.tasks.includes(taskId));
+
+export function addStop(
+  record: ProjectRecord,
+  {
+    taskId,
+    shape,
+    named,
+    result,
+    now,
+  }: { taskId: string; shape: WorkShape; named?: Named; result: Unrouted; now: number },
+): ProjectRecord {
+  if (!result.spent) return record;
+  const room = result.room.slice(0, 3).map((offering) => ({
+    harness: offering.harness,
+    model: offering.model.id,
+    name: offering.model.displayName,
+  }));
+  const fresh: StoppedStart = {
+    id: randomUUID(),
+    level: result.level,
+    shape,
+    ...(named && { named }),
+    harness: result.spent.harness,
+    ...(result.spent.resetsAt !== undefined && { resetsAt: result.spent.resetsAt }),
+    tasks: [taskId],
+    room,
+    createdAt: now,
+  };
+  // A task waits in one place: where its latest start stopped.
+  const others = stopsOf(record).map((stop) => ({
+    ...stop,
+    tasks: stop.tasks.filter((id) => id !== taskId),
+  }));
+  const joined = others.find((stop) => groupOf(stop) === groupOf(fresh));
+  if (!joined) return withStops(record, [...others, fresh]);
+  const { answer, ...group } = joined;
+  return withStops(
+    record,
+    others.map((stop) =>
+      stop === joined
+        ? {
+            ...group,
+            harness: fresh.harness,
+            resetsAt: fresh.resetsAt,
+            room,
+            tasks: [...stop.tasks, taskId],
+            // The model the user chose is spent too, so they are asked again.
+            ...(answer === 'wait' && { answer }),
+          }
+        : stop,
+    ),
+  );
+}
+
+const asks = (stop: StoppedStart) =>
+  stop.answer === undefined && !keepsRoute(stop) && stop.room.length > 0;
+
+const runOn = (name: string) => {
+  const label = `Run on ${name}`;
+  return label.length > 40 ? `${label.slice(0, 39)}…` : label;
+};
+
+export function stopOptions(
+  stop: StoppedStart,
+): { label: string; answer: StoppedStart['answer'] }[] {
+  return [
+    ...stop.room.slice(0, 2).map(({ harness, model, name }) => ({
+      label: runOn(name),
+      answer: { harness, model },
+    })),
+    { label: `Wait for ${names[stop.harness]}`, answer: 'wait' as const },
+  ];
+}
+
+const titleOf = (record: Readonly<ProjectRecord>, taskId: string) =>
+  record.tasks.find((task) => task.id === taskId)?.title ?? taskId;
+
+function cardText(record: ProjectRecord, stop: StoppedStart) {
+  const by = heldBy(stop);
+  const reset = stop.resetsAt === undefined ? '.' : `; it resets ${localTime(stop.resetsAt)}.`;
+  const covers =
+    stop.resetsAt === undefined
+      ? 'Running them on another model covers only these tasks.'
+      : 'Your choice also covers later work it stops until then.';
+  return `${by[0].toUpperCase()}${by.slice(1)} is spent${reset} Stopped: ${stop.tasks.map((id) => titleOf(record, id)).join(', ')}. ${covers}`;
+}
+
+/** Saves the stops that still matter and keeps one card per question they ask. */
+export function withStops(record: ProjectRecord, stops: readonly StoppedStart[]): ProjectRecord {
+  const open = new Set(record.tasks.filter(({ state }) => state !== 'done').map(({ id }) => id));
+  const kept = stops
+    .map((stop) => ({ ...stop, tasks: stop.tasks.filter((id) => open.has(id)) }))
+    .filter(
+      ({ tasks, answer, resetsAt }) =>
+        tasks.length > 0 || (typeof answer === 'object' && resetsAt !== undefined),
+    );
+  const known = new Set([...stopsOf(record), ...stops].map(({ id }) => id));
+  const cards = new Map(
+    kept.filter(asks).map((stop) => [
+      stop.id,
+      {
+        id: stop.id,
+        kind: 'failure' as const,
+        text: cardText(record, stop),
+        options: stopOptions(stop).map(({ label }) => label),
+        createdAt: stop.createdAt,
+      },
+    ]),
+  );
+  // A card that says the same stays the same object: lead tools read a new one as a change.
+  const waiting = record.waiting.flatMap((item) => {
+    if (!known.has(item.id)) return [item];
+    const card = cards.get(item.id);
+    cards.delete(item.id);
+    if (!card) return [];
+    const same =
+      item.kind === 'failure' &&
+      item.text === card.text &&
+      item.options.join('\n') === card.options.join('\n');
+    return [same ? item : card];
+  });
+  return {
+    ...record,
+    dispatch: { routes: record.dispatch?.routes ?? {}, stops: kept },
+    waiting: [...waiting, ...cards.values()],
+  };
+}
+
+/** Drops finished tasks from the stops as the Project is saved. */
+export const settledStops = (record: ProjectRecord) =>
+  record.dispatch?.stops.length ? withStops(record, record.dispatch.stops) : record;
+
+/** A worker started: why it runs where it does is saved, and its task no longer waits. */
+export function withRoute(
+  record: ProjectRecord,
+  taskId: string,
+  workerId: string,
+  route: WorkerRoute | undefined,
+): ProjectRecord {
+  if (!route && !record.dispatch) return record;
+  const routes = { ...record.dispatch?.routes, ...(route && { [workerId]: route }) };
+  const stops = stopsOf(record).map((stop) => ({
+    ...stop,
+    tasks: stop.tasks.filter((id) => id !== taskId),
+  }));
+  return withStops({ ...record, dispatch: { routes, stops: [...stopsOf(record)] } }, stops);
+}
+
+const listed = (record: ProjectRecord, stop: StoppedStart) =>
+  stop.tasks.map((id) => `${titleOf(record, id)} (${id})`).join(', ');
+
+export function answerStop(record: ProjectRecord, stopId: string, answer: string) {
+  const stop = stopsOf(record).find(({ id }) => id === stopId);
+  const choice = stop && stopOptions(stop).find(({ label }) => label === answer)?.answer;
+  if (!stop || !choice) return undefined;
+  const stops = stopsOf(record).map((each) => (each === stop ? { ...stop, answer: choice } : each));
+  const tell =
+    choice === 'wait'
+      ? `The user chose to wait for ${heldBy(stop)}. Leave ${listed(record, stop)} until DROIDEX tells you it is back.`
+      : `The user chose ${stop.room.find(({ model }) => model === choice.model)?.name ?? choice.model} while ${heldBy(stop)} is spent. Start ${listed(record, stop)} again with start_agent, without naming a model; DROIDEX runs it there.`;
+  return { record: withStops(record, stops), tell };
+}
+
+/** Ends the stops whose allowance is back and names the tasks still to start. */
+export function endStops(record: ProjectRecord, isBack: (stop: StoppedStart) => boolean) {
+  const back = stopsOf(record).filter(isBack);
+  if (!back.length) return undefined;
+  const tell = back
+    .filter(({ tasks }) => tasks.length > 0)
+    .map((stop) => {
+      const start = stop.answer === 'wait' ? 'Start each of' : 'Start the ones still wanted of';
+      const by = heldBy(stop);
+      return `${by[0].toUpperCase()}${by.slice(1)} is back. ${start} the tasks it stopped, with the same start_agent fields as before: ${listed(record, stop)}.`;
+    })
+    .join('\n');
+  return {
+    record: withStops(
+      record,
+      stopsOf(record).filter((stop) => !back.includes(stop)),
+    ),
+    tell,
+  };
+}
+
+/** Whether a start like the stopped ones would find a model now, without the user's stand-in. */
+export const wouldRoute = (
+  stop: StoppedStart,
+  request: Omit<Request, 'taskId' | 'shape' | 'named'>,
+) => routeWork({ ...request, shape: stop.shape, named: stop.named }).chosen !== undefined;
+
+/** When each model last took work, over every Project. */
+export function lastUsed(records: readonly Readonly<ProjectRecord>[]): Map<string, number> {
+  const used = new Map<string, number>();
+  for (const { tasks, dispatch } of records)
+    for (const { id, harness, modelId } of tasks.flatMap(({ workers }) => workers)) {
+      const at = dispatch?.routes[id]?.at;
+      if (at === undefined || !modelId) continue;
+      const key = `${harness}/${modelId}`;
+      used.set(key, Math.max(at, used.get(key) ?? 0));
+    }
+  return used;
+}
+
+/** Up to two models a stopped worker can move to: where its work routes without them, then room elsewhere. */
+export function moveOffers(
+  request: Omit<Parameters<typeof routeWork>[0], 'named'>,
+  room: readonly Offering[],
+): Offering[] {
+  const routed = routeWork(request).chosen;
+  const rest = room.filter((offering) => !routed || offeringKey(offering) !== offeringKey(routed));
+  return [...(routed ? [routed] : []), ...rest].slice(0, 2);
+}

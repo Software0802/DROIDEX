@@ -18,6 +18,8 @@ import type {
   projectMergeProofInputSchema,
   projectConditionEvidenceInputSchema,
   projectTaskCommitContributorSchema,
+  workerRouteSchema,
+  dispatchSettingsSchema,
 } from './wire/projects.js';
 import type { ProviderKind } from './harnesses.js';
 
@@ -61,6 +63,7 @@ export const PROJECT_TOOL_SETS = [
   'lead-6',
   'lead-7',
   'lead-8',
+  'lead-9',
   'worker-1',
   'worker-2',
   'worker-3',
@@ -74,6 +77,37 @@ export type ProjectToolSet = (typeof PROJECT_TOOL_SETS)[number];
 export function isProjectToolSet(value: unknown): value is ProjectToolSet {
   return PROJECT_TOOL_SETS.some((set) => set === value);
 }
+
+/** How much model a piece of work needs, strongest first. */
+export const WORK_LEVELS = ['premium', 'high', 'medium', 'low'] as const;
+export type WorkLevel = (typeof WORK_LEVELS)[number];
+
+/** The levels as people read them. */
+export const WORK_LEVEL_LABELS: Readonly<Record<WorkLevel, string>> = {
+  premium: 'On demand',
+  high: 'Hard',
+  medium: 'Normal',
+  low: 'Simple',
+};
+
+export const WORK_KINDS = [
+  'plan',
+  'research',
+  'reproduce',
+  'review',
+  'implement',
+  'fix',
+  'chore',
+  'operation',
+  'retrieval',
+] as const;
+export type WorkKind = (typeof WORK_KINDS)[number];
+
+/** Why a worker runs on its model, saved when the model was chosen. */
+export type WorkerRoute = z.infer<typeof workerRouteSchema>;
+
+/** Which models each level may use, as `harness/model`, for every Project. */
+export type DispatchSettings = z.infer<typeof dispatchSettingsSchema>;
 
 export const PROJECT_WORKER_STATES = [
   'queued',
@@ -161,6 +195,19 @@ export type ProjectCommand =
       type: 'project.cleanup.preview';
       requestId: string;
       projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.dispatch.read';
+      requestId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.dispatch.set';
+      requestId: string;
+      /** Null returns to the starting levels. */
+      levels?: DispatchSettings['levels'] | null;
+      review?: boolean;
       clientProtocolVersion?: number;
     }
   | {

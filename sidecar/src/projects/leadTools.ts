@@ -1,11 +1,15 @@
 import {
   DROID_PROFILES,
   PROJECT_HARNESSES,
+  WORK_KINDS,
+  WORK_LEVELS,
+  WORK_LEVEL_LABELS,
   catalogModel,
   type DroidProfile,
   type ModelInfo,
   type ProviderKind,
   type ReasoningEffort,
+  type WorkerRoute,
 } from '@droidex/protocol';
 import {
   projectMergeProofInputSchema,
@@ -21,16 +25,28 @@ import type { HarnessLimits } from '../providers/harnessLimits.js';
 import type { LibraryService } from '../library/LibraryService.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
 import { workerFolder } from './projectFolder.js';
-import { parsePlan, parseTeamRouting, PROJECT_PROSE_GUIDE, type Brief } from './formats.js';
+import { parsePlan, PROJECT_PROSE_GUIDE, type Brief } from './formats.js';
+import {
+  levelEffort,
+  levelFor,
+  matchesName,
+  nextLevelUp,
+  type Named,
+  type Offering,
+  type RouteResult,
+  type WorkShape,
+} from './dispatchRouting.js';
+import { addStop, placeWork, stopFor } from './dispatchStops.js';
+import { shipsChange, stepLine } from './workSteps.js';
 import type { ApprovalGate } from './gateApproval.js';
 import type { PullRequestPort } from './pullRequests.js';
-import { failureOffer, moveChoices } from './failureOffers.js';
-import { routeTask } from './routing.js';
+import { failureOffer, moveChoices, moveTargets } from './failureOffers.js';
 import { effortFor } from './sessions.js';
 import {
   isBlocked,
   checkReview,
   MAX_WAKE_MINUTES,
+  reviewConflict,
   unsettledStartText,
   type ProjectService,
 } from './ProjectService.js';
@@ -97,13 +113,16 @@ interface HarnessLimit {
 export interface LeadToolPort {
   readonly turn?: { readonly identity: symbol; readonly autoFix: boolean; announce(): void };
   prWatch?: PrWatchPort;
-  library?: Pick<LibraryService, 'searchArtifacts'> & {
+  library?: Pick<LibraryService, 'searchArtifacts' | 'resolveObjectFile'> & {
     memory: Pick<LibraryService['memory'], 'search' | 'sharesGlobal'>;
   };
   isCurrent(): boolean;
   userMessages(): readonly { id: string; text: string }[];
   limits: HarnessLimits['read'];
-  availability(): Promise<Parameters<typeof routeTask>[0]['availability']>;
+  /** Every model a signed-in account can run now, with what that account has left. */
+  offerings(): Promise<Offering[]>;
+  /** Whether this turn began with the user's own words. */
+  userTurn(): boolean;
   limit(provider: ProviderKind, profile?: DroidProfile): Promise<HarnessLimit>;
   harness(
     provider: ProviderKind,
@@ -166,15 +185,48 @@ const startInput = z.object({
       'Give this worker a two- to four-word title that makes sense on a button, like "Add auth tests", with no IDs or role names such as "T2 tests" or "tester".',
     ),
   role: line(WORKER_LABEL_LIMIT).optional(),
-  harness: harness.optional(),
+  kind: z
+    .enum(WORK_KINDS)
+    .optional()
+    .describe(
+      'What the work is, required for a new worker. plan, retrieval, research and reproduce find something out and ship nothing; implement, fix and chore ship a change; operation is a named effect. DROIDEX picks the model from it.',
+    ),
+  basis: task
+    .optional()
+    .describe(
+      'The finished task whose report specifies this work, or whose reproduction it fixes. Its report goes into this worker’s brief. Name it only when that task carries it.',
+    ),
+  skipped_plan_because: line(200)
+    .optional()
+    .describe(
+      'For a direct build without a basis: which of the tests for skipping a plan passed. The user sees it.',
+    ),
+  level: z
+    .enum(WORK_LEVELS)
+    .optional()
+    .describe(
+      'Only when this work is clearly harder or simpler than its kind. premium counts only in a turn where the user asked for the strongest model for it.',
+    ),
+  escalate_from: worker.describe(
+    'Redo this task one level up, after the user asked for a stronger model. Name the worker whose attempt it replaces.',
+  ),
+  harness: harness
+    .optional()
+    .describe(
+      'Only when the user asked for this harness. Otherwise leave it out and DROIDEX picks.',
+    ),
   review_of: worker.describe(
     'Review a worker on this task in a fresh checkout from its branch head.',
   ),
-  model: bounded(80).optional(),
+  model: bounded(120)
+    .optional()
+    .describe(
+      'Only a model the user asked for, as its id or harness/id. It is used or waited for, never swapped. Otherwise leave it out.',
+    ),
   effort: reasoningEffortSchema
     .optional()
     .describe(
-      'The reasoning level. When the user named one for this model or this kind of work, pass exactly that, for small steps such as opening or merging a pull request too. Leave it out for high. check_limits with a harness lists each model’s levels.',
+      'The reasoning level. When the user named one for this model or this kind of work, pass exactly that, for small steps such as opening or merging a pull request too. Leave it out otherwise; the work’s level sets it. check_limits with a harness lists each model’s levels.',
     ),
   ultracode: z
     .boolean()
@@ -242,7 +294,6 @@ const planInput = z.object({
             'Give this task a plain title that makes sense on a button, like "Add auth tests", with no IDs or role names such as "T2 tests" or "tester".',
           ),
           owner: text(WORKER_LABEL_LIMIT),
-          harness,
           order: z
             .number()
             .int()
@@ -253,7 +304,7 @@ const planInput = z.object({
             .array(task)
             .optional()
             .describe(
-              'Only tasks whose verified results this task needs. Omit to keep existing dependencies, or use [] for independent work.',
+              'Only tasks whose verified results this task needs. Required for a new task; [] declares none. Omit to keep an existing task’s dependencies.',
             ),
           reviews: task.optional(),
           done_when: text(300),
@@ -410,7 +461,9 @@ export function leadTools(
     if (task.pendingQuestion)
       throw new Error(`${id} is waiting on your question to the user. Start it after the answer.`);
     const previous = input.worker ? select(task, input.worker)?.worker : undefined;
-    const provider = input.harness ?? previous?.harness ?? spec.harness;
+    // Only Droid has profiles, so naming one alone names Droid.
+    const only = input.harness ?? (input.profile && 'droid');
+    const profile = previous && launchProfile(input.harness ?? previous.harness, input.profile);
     const label =
       input.role?.trim() ??
       previous?.label ??
@@ -420,9 +473,14 @@ export function leadTools(
         throw new Error(
           `${previous.id} is ${previous.state}. Only a paused or done worker can restart.`,
         );
-      if (provider !== previous.harness || label !== previous.label || input.review_of)
+      if (
+        (input.harness && input.harness !== previous.harness) ||
+        label !== previous.label ||
+        input.review_of ||
+        input.escalate_from
+      )
         throw new Error(
-          `Restart ${previous.id} in its own worktree as ${previous.label} on ${names[previous.harness]}. Omit role, harness and review_of.`,
+          `Restart ${previous.id} in its own worktree as ${previous.label} on ${names[previous.harness]}. Omit role, harness, review_of and escalate_from.`,
         );
     }
     // The switch can change while the new chat opens. Check again at admission.
@@ -462,24 +520,36 @@ export function leadTools(
       const diff = source.baseCommit ? `; git diff ${source.baseCommit} shows them` : '';
       reviewNote = `Review ${source.id}'s committed changes read-only${diff}. Report your findings. Do not commit or push.`;
     }
-    checkReview(record.tasks, plan, spec, { label, harness: provider });
     const pullRequestNote =
       record.integrationBranch &&
       `Open pull requests against ${record.integrationBranch}, the Project's integration branch.`;
     const words = briefWords(input, record, port);
-    const profile = launchProfile(provider, input.profile);
-    const info = await port.harness(provider, profile);
+    const placed = previous
+      ? undefined
+      : await place({ ...input, harness: only }, { task, plan, spec, label });
+    if (placed && !placed.chosen) return stopStart(id, placed);
+    const provider = placed?.chosen.harness ?? previous?.harness;
+    if (!provider) throw new Error(`${id} has no worker to restart.`);
+    const login = placed ? placed.chosen.profile : profile;
+    const info = await port.harness(provider, login);
     current();
-    const model = workerModel(provider, info, input.model);
+    const model = placed
+      ? placed.chosen.model.id
+      : workerModel(provider, info, input.model ?? previous?.modelId);
     checkReview(current().tasks, plan, spec, { label, harness: provider, modelId: model });
     // A Codex lead started by 1.7.18 or earlier keeps that version's tool fields,
     // where Claude's Ultracode was the level `ultra`. Remove this when upgrades
     // from those versions are no longer supported.
-    const { effort: level, ultracode } =
+    const { effort: asked, ultracode } =
       provider === 'claude' && input.effort === 'ultra'
         ? { effort: 'xhigh' as const, ultracode: true }
         : input;
-    const effort = workerEffort(info, model, level, ultracode);
+    const effort = workerEffort(
+      info,
+      model,
+      asked ?? (placed && levelEffort(placed.level, placed.chosen.model)),
+      ultracode,
+    );
     const reservation = previous ?? projects.reserveWorkerId(projectId);
     const workerId = reservation.id;
     try {
@@ -496,7 +566,7 @@ export function leadTools(
           label,
           harness: provider,
           model,
-          profile,
+          profile: login,
           queue,
           restart: !!previous,
           effort,
@@ -506,6 +576,11 @@ export function leadTools(
         reviewBase,
         title: input.title?.trim(),
         previous,
+        route: placed && {
+          ...placed.route,
+          ...(input.skipped_plan_because && { skippedPlan: input.skipped_plan_because.trim() }),
+          at: Date.now(),
+        },
         planVersion: plan.version,
         baseVersion,
         checkCurrent: checkStart,
@@ -518,8 +593,16 @@ export function leadTools(
             task: input.task_text,
             'done when': spec.doneWhen,
             context:
-              [reviewNote, pullRequestNote, input.context?.trim()].filter(Boolean).join('\n') ||
-              'none',
+              [
+                placed && stepLine(placed.shape.kind, placed.shape.basis !== undefined),
+                reviewNote,
+                attemptNote(task, input.escalate_from),
+                pullRequestNote,
+                input.context?.trim(),
+                placed?.shape.basis && (await basisNote(placed.shape.basis)),
+              ]
+                .filter(Boolean)
+                .join('\n') || 'none',
             'already decided': input.already_decided?.trim() ? input.already_decided : 'none',
             'may touch': input.may_touch.map((glob) => `- ${glob}`).join('\n') || 'none',
             'needs a yes': 'merge to main, deploy, delete, spend, send outside, change goal',
@@ -529,6 +612,7 @@ export function leadTools(
       });
       if (!started) throw new Error(`${id} was not admitted. Try starting it again.`);
       const { result, queuePosition } = started;
+      if (input.escalate_from) await closeAttempt(task, input.escalate_from);
       return {
         task: id,
         worker: workerId,
@@ -536,6 +620,7 @@ export function leadTools(
         harness: provider,
         model,
         effort,
+        ...(placed && { why: `${placed.route.levelWhy} ${placed.route.modelWhy}` }),
         ...(ultracode ? { ultracode: true } : {}),
         worktree: result.worktree,
         branch: result.branch,
@@ -548,6 +633,182 @@ export function leadTools(
     } finally {
       if ('release' in reservation) reservation.release();
     }
+  }
+
+  /** What the lead said this work is, checked against what the user and the Project say. */
+  function shapeOf(input: z.infer<typeof startInput>, task: ProjectTask): WorkShape {
+    const record = current();
+    const waiting = stopFor(record, task.id)?.shape;
+    const basis = record.tasks.find((entry) => entry.id === input.basis);
+    const rests = basis?.state === 'done' || basis?.workers.some((w) => w.state === 'done');
+    const attempt = task.workers.find((w) => w.id === input.escalate_from);
+    const route = attempt && record.dispatch?.routes[attempt.id];
+    const kind = input.review_of ? 'review' : (input.kind ?? waiting?.kind ?? route?.kind);
+    if (!kind)
+      throw new Error(
+        'Nothing was started. Name its kind: plan, retrieval, research or reproduce for work that finds something out and ships nothing; implement, fix or chore for work that ships a change; operation for a named effect.',
+      );
+    const shape: WorkShape = {
+      kind,
+      ...(basis && rests && { basis: basis.id }),
+      ...(input.level && { level: input.level }),
+      ...(input.level === 'premium' && (port.userTurn() || waiting?.asked) && { asked: true }),
+    };
+    if (!input.escalate_from) return shape;
+    if (waiting?.redo?.of === input.escalate_from) return waiting;
+    if (!port.userTurn())
+      throw new Error('Only the user asks for a stronger model. Suggest it to them first.');
+    if (!attempt?.started)
+      throw new Error(
+        `${input.escalate_from} never ran on ${task.id}, so there is nothing to redo.`,
+      );
+    const count = (route?.redo?.count ?? 0) + 1;
+    if (count > 2)
+      throw new Error(
+        `${task.id} was already redone twice with stronger models. Try another approach.`,
+      );
+    const level = nextLevelUp(route?.level ?? 'high');
+    if (!level) throw new Error(`${attempt.id} already ran at the strongest level.`);
+    return {
+      kind: route?.kind ?? kind,
+      ...(route?.basis && { basis: route.basis }),
+      redo: { of: attempt.id, count, level },
+    };
+  }
+
+  async function place(
+    input: z.infer<typeof startInput>,
+    {
+      task,
+      plan,
+      spec,
+      label,
+    }: Pick<Awaited<ReturnType<typeof taskFor>>, 'task' | 'plan' | 'spec'> & { label: string },
+  ) {
+    const shape = shapeOf(input, task);
+    const { model, harness: only, profile } = input;
+    const named = model || only ? { model, harness: only, profile } : undefined;
+    let reachable: Offering[] = [];
+    if (only) {
+      // Says why this harness or model cannot be used here; a spent allowance waits below instead.
+      const info = await port.harness(only, launchProfile(only, profile));
+      const bare = model?.startsWith(`${only}/`) ? model.slice(only.length + 1) : model;
+      workerModel(only, { ...info, overLimit: false }, bare);
+      if (info.available)
+        reachable = info.models.map((entry) => ({
+          harness: only,
+          ...(profile && profile !== 'main' && { profile }),
+          model: entry,
+          isDefault: entry.id === info.defaultModel,
+          allowance: {
+            band: 'unknown',
+            spent: info.overLimit,
+            priority: 0,
+            ...(info.resetAt !== undefined && { resetsAt: info.resetAt }),
+          },
+        }));
+    }
+    const [settings, listed] = await Promise.all([projects.dispatch.read(), port.offerings()]);
+    // A login nobody can read yet takes no work by itself, but it does when the user names it.
+    const offerings = listed.some((entry) => matchesName(entry, { harness: only, profile }))
+      ? listed
+      : [...listed, ...reachable];
+    if (model && !offerings.some((offering) => matchesName(offering, { model, harness: only })))
+      throw new Error(
+        `No signed-in harness offers ${model}. check_limits lists each one’s models.`,
+      );
+    const record = current();
+    const placed = placeWork(record, {
+      taskId: task.id,
+      shape,
+      named,
+      settings,
+      offerings,
+      lastUsed: projects.modelsLastUsed(),
+      refuse: ({ harness, model }) =>
+        reviewConflict(record.tasks, plan, spec, { label, harness, modelId: model.id }),
+    });
+    return { ...placed, shape, named };
+  }
+
+  /** What a finished step established, for the worker that builds on it. */
+  async function basisNote(id: string) {
+    const task = current().tasks.find((entry) => entry.id === id);
+    const worker = task?.workers.findLast((w) => w.state === 'done' || w.lastReport);
+    const handoff = worker && (await projects.readHandoff(projectId, id, worker.id));
+    const record = current();
+    const docs = (port.library?.searchArtifacts({ projectId, includeArchived: false }) ?? [])
+      .filter(({ appSessionId }) => appSessionId && appSessionId === worker?.appSessionId)
+      .flatMap(({ id: doc, title }) => {
+        const file = port.library?.resolveObjectFile(doc);
+        return file ? [`- ${title}: ${file.path}`] : [];
+      });
+    return [
+      `This work is grounded in ${id} "${task?.title ?? id}", whose answer is the spec for it. What that task established:`,
+      task?.resolvedSummary,
+      handoff && cut(handoff.content, 6_000),
+      docs.length > 0 && `Read the files it saved whole before you start:\n${docs.join('\n')}`,
+      worker?.branch &&
+        shipsChange(record.dispatch?.routes[worker.id]?.kind) &&
+        `Its work is on branch ${worker.branch} in this repository (worktrees share refs: git log ${worker.branch}); start from it when the task builds on it.`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  /** A start with no model to run on: a spent allowance waits, and anything else is said at once. */
+  async function stopStart(
+    id: string,
+    stopped: Extract<RouteResult, { chosen?: undefined }> & { shape: WorkShape; named?: Named },
+  ) {
+    const words = WORK_LEVEL_LABELS[stopped.level].toLowerCase();
+    if (stopped.cause === 'none-placed')
+      throw new Error(
+        `The user has no model in the level for ${words} work, and no reset changes that. Ask them to add one in Settings, or start it at another level if they agree.`,
+      );
+    if (!stopped.spent)
+      throw new Error(
+        `No model for ${words} work can take ${id} now: ${levelFor(stopped.shape).why} check_limits shows which harnesses are signed in. For a review, the builder’s own harness does not count.`,
+      );
+    await projects.changeStops(
+      projectId,
+      (record) => ({
+        record: addStop(record, {
+          taskId: id,
+          shape: stopped.shape,
+          named: stopped.named,
+          result: stopped,
+          now: Date.now(),
+        }),
+      }),
+      current,
+    );
+    const { harness: by, resetsAt } = stopped.spent;
+    const stop = stopFor(current(), id);
+    const asked = current().waiting.some((item) => item.id === stop?.id);
+    let next = 'DROIDEX tells you when it is back. Do not start it again before that.';
+    if (asked)
+      next =
+        'The user was asked whether to wait or use another model. DROIDEX tells you what they chose.';
+    return {
+      task: id,
+      state: 'waiting for allowance',
+      reason: `The ${names[by]} allowance for ${words} work is spent${resetsAt === undefined ? '' : ` until ${localTime(resetsAt)}`}.`,
+      next,
+    };
+  }
+
+  /** The replaced attempt stops, with its worktree, branch and handoff kept. */
+  async function closeAttempt(task: ProjectTask, id: string) {
+    const attempt = current()
+      .tasks.find((entry) => entry.id === task.id)
+      ?.workers.find((w) => w.id === id);
+    if (!attempt || attempt.state === 'stopped') return;
+    if (canMessage(attempt) && attempt.appSessionId)
+      await port.interruptWorker(attempt.appSessionId, 'end', 'Replaced by a stronger model.');
+    await projects.releaseWorker(projectId, attempt.id, 'stopped', attempt, () => {
+      current();
+    });
   }
 
   async function modelLevels(provider: ProviderKind, profile: DroidProfile | 'main' | null) {
@@ -975,23 +1236,6 @@ export function leadTools(
       },
     ),
     define(
-      'route',
-      'Rank harnesses for a PLAN.md task using TEAM.md preferences, usage and model cost.',
-      z.object({ task }),
-      async ({ task: taskId }, record) => {
-        const { plan } = await taskFor(record, taskId);
-        current(record);
-        const [files, { harnesses }, availability] = await Promise.all([
-          projects.readTeam(projectId, taskId, 'team'),
-          port.limits(),
-          port.availability(),
-        ]);
-        current(record);
-        const team = { routing: parseTeamRouting(files.at(0)?.content ?? '') };
-        return routeTask({ taskId, plan, team, limits: harnesses, availability });
-      },
-    ),
-    define(
       'check_limits',
       'Check sign-in, usage windows and reset times for one or all harnesses, including each enabled Droid login. With a harness, also list its models and their reasoning levels.',
       z.object({ harness: harness.optional() }),
@@ -1146,7 +1390,7 @@ export function leadTools(
     ),
     define(
       'move_task',
-      'Offer the user a one-tap move of a paused task to another harness. Nothing moves until they tap.',
+      'Offer the user a one-tap move of a paused task to another harness, on models DROIDEX picks. Nothing moves until they tap.',
       z.object({ task, note: text(300).describe(PROJECT_PROSE_GUIDE) }),
       async ({ task: id, note }, record, turn) => {
         const owner = currentTurn(turn);
@@ -1163,21 +1407,13 @@ export function leadTools(
           throw new Error(
             `${id}'s HANDOFF.md is stale. Run rescue first; offer the move once it is fresh.`,
           );
-        const [files, { harnesses }, availability] = await Promise.all([
-          projects.readTeam(projectId, id, 'team'),
-          port.limits(),
-          port.availability(),
+        const [settings, offerings] = await Promise.all([
+          projects.dispatch.read(),
+          port.offerings(),
         ]);
         current(record);
-        const team = { routing: parseTeamRouting(files.at(0)?.content ?? '') };
-        const routed = routeTask({ taskId: id, plan, team, limits: harnesses, availability });
         const offer = failureOffer(
-          moveChoices(routed.options, worker.harness, {
-            tasks: record.tasks,
-            plan,
-            spec,
-            label: worker.label,
-          }),
+          moveChoices(moveTargets(record, { plan, spec, worker, settings, offerings })),
         );
         const waitingId = await projects.offerFailure(
           projectId,
@@ -1260,12 +1496,15 @@ export function leadTools(
             };
           }),
         );
+        const { review } = await projects.dispatch.read();
+        current(record);
         const delivery = projects.leadDeliveryState(projectId);
         const confirmed = projects.isLeadStateConfirmed(projectId, record.lead.appSessionId);
         return {
           plan_version: plan?.version ?? null,
           running,
           limit: null,
+          review_step: review ? 'on' : 'off',
           rule_revision: projects.effectiveRuleRevision(projectId),
           unsaved_restriction_hold: projects.unsavedRestrictionHold(projectId) ?? null,
           delivery_state: delivery
@@ -1334,6 +1573,13 @@ export function leadTools(
             .map((entry) => `${entry.id} ${entry.title} ${entry.done_when}`),
         ].join('\n');
         projects.assertActionAllowed(projectId, { kind: 'update_plan', text: planSummary });
+        const undeclared = input.tasks.find(
+          ({ id, depends_on: needs }) => !needs && !record.tasks.some((entry) => entry.id === id),
+        );
+        if (undeclared)
+          throw new Error(
+            `Nothing was changed. ${undeclared.id} is new, so declare its depends_on in this call; [] declares none.`,
+          );
         const result = await projects.updatePlan(
           projectId,
           input.base_version,
@@ -1352,10 +1598,10 @@ export function leadTools(
     ),
     define(
       'remember',
-      'Add or replace one TEAM.md line. Never store secrets. Routing reads kind: harness, harness.',
+      'Add or replace one TEAM.md line. Never store secrets.',
       z.object({
-        section: z.enum(['rules', 'decisions', 'routing']),
-        text: text(300).describe(`For a rule or a decision: ${PROJECT_PROSE_GUIDE}`),
+        section: z.enum(['rules', 'decisions']),
+        text: text(300).describe(PROJECT_PROSE_GUIDE),
         replaces: bounded(300).optional(),
       }),
       async ({ section, text, replaces }) => {
@@ -1471,6 +1717,7 @@ export async function launchWorker(
     reviewBase,
     title,
     previous,
+    route,
     planVersion,
     baseVersion,
     checkCurrent,
@@ -1481,6 +1728,8 @@ export async function launchWorker(
     reviewBase?: string;
     title?: string;
     previous?: ProjectWorker;
+    /** Why this model; a worker that restarts on its own keeps the one it has. */
+    route?: WorkerRoute;
     planVersion: string;
     baseVersion?: string;
     checkCurrent: () => void;
@@ -1524,6 +1773,7 @@ export async function launchWorker(
         harness: settings.harness,
         model: settings.model,
         moved: settings.moved,
+        route,
         checkCurrent,
       });
       settle = admission.settle;
@@ -1591,12 +1841,12 @@ export function workerModel(
   const name = names[provider];
   if (!info.available)
     throw new Error(
-      `${name} is ${info.reason ? `unavailable: ${info.reason}` : 'not installed or not signed in here.'} Ask route for another harness.`,
+      `${name} is ${info.reason ? `unavailable: ${info.reason}` : 'not installed or not signed in here.'} Leave harness out and DROIDEX picks one that is.`,
     );
   if (info.overLimit) {
     const until = info.resetAt === undefined ? '' : ` until ${localTime(info.resetAt)}`;
     throw new Error(
-      `${name} is past its usage limit${until}. Ask route for another harness, or set_wake for the reset.`,
+      `${name} is past its usage limit${until}. Use set_wake for the reset, or offer the user another harness with move_task.`,
     );
   }
   if (requested === undefined || requested === info.defaultModel) return info.defaultModel;
@@ -1626,6 +1876,20 @@ export function workerEffort(
       } If the user asked for ${asked}, tell them what you use instead.`,
     );
   return effortFor(row, asked);
+}
+
+/** What a redo reads about the attempt it replaces. */
+function attemptNote(task: ProjectTask, id: string | undefined) {
+  const attempt = id && task.workers.find((w) => w.id === id);
+  if (!attempt) return undefined;
+  return [
+    `This redoes ${attempt.id}'s attempt, which did not settle the task.`,
+    attempt.lastReport && `It reported: ${cut(attempt.lastReport, 300)}`,
+    attempt.branch && `Its work is kept on the branch ${attempt.branch}.`,
+    attempt.pullRequestUrl && `Its pull request: ${attempt.pullRequestUrl}`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 function workerAnswer(

@@ -135,7 +135,7 @@ export async function runningWorker(t: TestContext) {
   const call = toolCaller(lead);
   await call('update_plan', {
     ...plan,
-    tasks: plan.tasks.slice(0, 2).map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks.slice(0, 2),
   });
   await call('start_agent', start);
   await worker.waitForPrompts(1);
@@ -175,9 +175,9 @@ export async function leadWithLimits(t: TestContext, limits?: HarnessLimits) {
   const call = toolCaller(server);
   await call('update_plan', {
     ...plan,
-    tasks: plan.tasks.slice(0, 2).map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks.slice(0, 2),
   });
-  return { call, h, projects, id };
+  return { call, h, runtime, projects, id };
 }
 
 export function altWorker(name: string, calls: RecordedCall[]) {
@@ -266,14 +266,16 @@ export async function queuedWorker(t: TestContext, missingLaunch: boolean, limit
     tasks: [...plan.tasks, { ...plan.tasks[0], id: 'T5' }, { ...plan.tasks[0], id: 'T6' }].map(
       (task) => ({
         ...task,
-        harness: task.id === 'T6' ? 'devin' : 'droid',
         depends_on: ['T5', 'T6'].includes(task.id) ? ['T1'] : [],
       }),
     ),
   });
   const worker = new FakeFactorySession('worker', {}, h.calls);
   h.runtime.createQueue.push(worker);
-  assert.match(await call('start_agent', { ...start, task: 'T5' }), /"state":"queued"/);
+  assert.match(
+    await call('start_agent', { ...start, task: 'T5', harness: 'droid' }),
+    /"state":"queued"/,
+  );
   const task = (taskId: string) =>
     projects.find(id)?.tasks.find(({ id }) => id === taskId)?.workers[0];
   async function finishDependency() {

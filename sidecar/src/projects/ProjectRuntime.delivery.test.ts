@@ -9,10 +9,10 @@ import { PrWatchService } from '../pullRequests/PrWatchService.js';
 import { PrWatchStore } from '../pullRequests/prWatchStore.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { writeProviderConversation } from '../testing/historyCharacterizationSupport.js';
-import { end, plan, start, testLimits, toolCaller } from '../testing/leadToolFixture.js';
+import { end, plan, start, toolCaller } from '../testing/leadToolFixture.js';
 import { projectRuntime, runningWorker } from '../testing/projectRuntimeFixture.js';
 import { errorEvents } from '../testing/sessionManagerTestContext.js';
-import { classifyModelCost } from './routing.js';
+import { classifyModelCost } from './leadModel.js';
 
 test('a refused or failed Auto-fix leaves the slot and range available for retry', async (t) => {
   const { h, runtime, projects, id } = await projectRuntime([
@@ -297,7 +297,6 @@ test('paused and queued workers cannot bypass dependencies with a manual turn', 
     base_version: (await projects.readPlan(id))?.version,
     tasks: plan.tasks.map((task) => ({
       ...task,
-      harness: 'droid',
       depends_on: task.id === 'T1' ? ['T2'] : [],
     })),
   });
@@ -722,47 +721,14 @@ test('Codex worker escalations reach a gate and MCP questions reach the lead', a
   await flush();
 });
 
-test('rescue prefers Haiku over a pricier low-cost Mini with an earlier reset', async (t) => {
-  const limits = testLimits((provider) => ({
-    meters: [
-      {
-        id: 'five',
-        window: 'five_hour',
-        usedPercent: 20,
-        resetsAt: Date.now() + (provider === 'codex' ? 60_000 : 600_000),
-      },
-    ],
-  }));
-  const { h, runtime } = await projectRuntime([], limits);
-  t.after(async () => {
-    runtime.close();
-    await h.dispose();
-  });
-  let model = 'claude-haiku-5-5';
-  let rival = 'gpt-5.4-mini';
-  t.mock.method(h.manager.chatLaunches, 'catalog', async () => [
-    { provider: 'codex', readiness: 'ready', defaultModelId: rival, models: [] },
-    { provider: 'claude', readiness: 'ready', defaultModelId: model, models: [] },
-    {
-      provider: 'devin',
-      readiness: 'ready',
-      defaultModelId: 'auto',
-      models: [{ id: 'auto', costTier: 'free' }],
-    },
-  ]);
-  const choice = await runtime['rescueHarness']();
-  assert.equal(choice?.model, 'claude-haiku-5-5');
-  assert.equal(choice.cost, 'low');
-  rival = 'gpt-5.4';
+test('model prices place aliases, dated names and later releases', () => {
   for (const [alias, rate] of [
     ['haiku', 100_000],
     ['claude-haiku-4-5', 1_000_000],
   ] as const) {
-    model = alias;
     const price = classifyModelCost(alias);
     assert.equal(price.cost, 'low');
     assert.equal(price.inputMicrousdPerMtok, rate);
-    assert.equal((await runtime['rescueHarness']())?.model, alias);
   }
   assert.equal(classifyModelCost('claude-sonnet-5-6').cost, 'medium');
   assert.equal(classifyModelCost('claude-opus-5-6').cost, 'high');

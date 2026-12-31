@@ -1,12 +1,17 @@
+import { randomUUID } from 'node:crypto';
+
 import { PROJECT_STORAGE_FORMAT_VERSION } from './projectIsolation.js';
 import type {
   ProjectDowngradeProtection,
+  ProjectRecord,
   ProjectRestriction,
   RestrictionActionOutcome,
   RestrictionKind,
   RestrictionScope,
+  TrackedActionOutcome,
   TrustedUserSource,
   UntrustedSource,
+  UserDecision,
 } from './types.js';
 
 export const TRUSTED_USER_SOURCES: readonly TrustedUserSource[] = [
@@ -347,4 +352,429 @@ export function syncDowngradeProtection(
     pendingIntents,
     updatedAt: now,
   };
+}
+
+export const ACTION_OUTCOME_LIMIT = 200;
+
+export interface TrustedUserMessageInput {
+  text: string;
+  source: TrustedUserSource;
+  messageId?: string;
+  scope?: RestrictionScope;
+  structuredRestrictions?: readonly {
+    kind: RestrictionKind;
+    scope?: RestrictionScope;
+    status?: 'active' | 'pending-clarification';
+    clarificationPrompt?: string;
+  }[];
+}
+
+export interface TrustedUserMessageResult {
+  messageId: string;
+  ruleRevision: number;
+  addedRestrictions: ProjectRestriction[];
+  decision?: UserDecision;
+  deduplicated: boolean;
+}
+
+export interface StagedRestrictionBatch {
+  messageId: string;
+  ruleRevision: number;
+  restrictions: ProjectRestriction[];
+  decision: UserDecision;
+}
+
+interface SynchronousRuleOverlay {
+  ruleRevision: number;
+  restrictions: ProjectRestriction[];
+  decisions: UserDecision[];
+  pendingMessageIds: Set<string>;
+  saveFailedError?: string;
+}
+
+/** Owns synchronous restriction overlays, staging/settlement, clarification, and live audit outcomes. */
+export class ProjectRestrictionCoordinator {
+  private readonly overlays = new Map<string, SynchronousRuleOverlay>();
+  private readonly liveOutcomes = new Map<string, TrackedActionOutcome[]>();
+
+  effectiveState(record: Readonly<ProjectRecord> | undefined, projectId: string): {
+    ruleRevision: number;
+    restrictions: ProjectRestriction[];
+    decisions: UserDecision[];
+    unsavedHoldError?: string;
+  } {
+    const overlay = this.overlays.get(projectId);
+    const baseRev = record?.ruleRevision ?? 0;
+    const ruleRevision = overlay ? Math.max(baseRev, overlay.ruleRevision) : baseRev;
+    const restrictions = [...(record?.restrictions ?? [])];
+    if (overlay) {
+      const known = new Set(restrictions.map((entry) => entry.id));
+      for (const entry of overlay.restrictions) if (!known.has(entry.id)) restrictions.push(entry);
+    }
+    const decisions = [...(record?.userDecisions ?? [])];
+    if (overlay) {
+      const known = new Set(decisions.map((entry) => entry.id));
+      for (const entry of overlay.decisions) if (!known.has(entry.id)) decisions.push(entry);
+    }
+    return {
+      ruleRevision,
+      restrictions,
+      decisions,
+      ...(overlay?.saveFailedError ? { unsavedHoldError: overlay.saveFailedError } : {}),
+    };
+  }
+
+  unsavedHold(projectId: string): string | undefined {
+    return this.overlays.get(projectId)?.saveFailedError;
+  }
+
+  getOverlay(projectId: string): SynchronousRuleOverlay | undefined {
+    return this.overlays.get(projectId);
+  }
+
+  clearOverlay(projectId: string): void {
+    this.overlays.delete(projectId);
+  }
+
+  appendLiveOutcome(projectId: string, outcome: TrackedActionOutcome): void {
+    const list = this.liveOutcomes.get(projectId) ?? [];
+    list.push(outcome);
+    if (list.length > ACTION_OUTCOME_LIMIT) list.splice(0, list.length - ACTION_OUTCOME_LIMIT);
+    this.liveOutcomes.set(projectId, list);
+  }
+
+  clearLiveOutcomes(projectId: string): void {
+    this.liveOutcomes.delete(projectId);
+  }
+
+  actionOutcomes(record: Readonly<ProjectRecord> | undefined, projectId: string): TrackedActionOutcome[] {
+    const persisted = record?.actionOutcomes ?? [];
+    const live = this.liveOutcomes.get(projectId) ?? [];
+    if (live.length === 0) return [...persisted];
+    const seen = new Set(persisted.map((item) => item.id));
+    return [...persisted, ...live.filter((item) => !seen.has(item.id))];
+  }
+
+  mergeOutcomes(record: Readonly<ProjectRecord>, projectId: string): TrackedActionOutcome[] {
+    return this.actionOutcomes(record, projectId).slice(-ACTION_OUTCOME_LIMIT);
+  }
+
+  stageTrustedInput(
+    record: Readonly<ProjectRecord> | undefined,
+    projectId: string,
+    input: TrustedUserMessageInput,
+    now: number,
+  ): { messageId: string; deduplicated: boolean; batch?: StagedRestrictionBatch } {
+    if (!isTrustedUserSource(input.source)) {
+      throw new UntrustedAuthorizationError(
+        String(input.source),
+        `Source "${String(input.source)}" is not a trusted user input channel.`,
+      );
+    }
+    if (!record || record.archivedAt !== undefined) {
+      throw new Error(
+        record
+          ? 'This Project was archived. Nothing was changed.'
+          : 'This Project was deleted. Nothing was changed.',
+      );
+    }
+    const messageId = input.messageId ?? randomUUID();
+    const existingOverlay = this.overlays.get(projectId);
+    if (
+      existingOverlay?.pendingMessageIds.has(messageId) ||
+      record.userDecisions?.some((entry) => entry.messageId === messageId)
+    ) {
+      return { messageId, deduplicated: true };
+    }
+
+    const detected: (DetectedRestriction & { scope?: RestrictionScope })[] =
+      input.structuredRestrictions !== undefined
+        ? input.structuredRestrictions.map((item) => ({
+            kind: item.kind,
+            status: item.status ?? 'active',
+            ...(item.scope ? { scope: item.scope } : {}),
+            ...(item.clarificationPrompt ? { clarificationPrompt: item.clarificationPrompt } : {}),
+          }))
+        : extractRestrictionsFromUserText(input.text);
+    if (detected.length === 0) return { messageId, deduplicated: false };
+
+    const state = this.effectiveState(record, projectId);
+    const nextRevision = state.ruleRevision + 1;
+    const defaultScope: RestrictionScope = input.scope ?? 'project';
+    const restrictions: ProjectRestriction[] = detected.map((entry) => ({
+      id: randomUUID(),
+      verbatim: input.text,
+      messageId,
+      source: input.source,
+      scope: entry.scope ?? defaultScope,
+      kind: entry.kind,
+      ruleRevision: nextRevision,
+      status: entry.status,
+      ...(entry.clarificationPrompt ? { clarificationPrompt: entry.clarificationPrompt } : {}),
+      createdAt: now,
+      updatedAt: now,
+    }));
+    const decision: UserDecision = {
+      id: randomUUID(),
+      verbatim: input.text,
+      messageId,
+      source: input.source,
+      scope: defaultScope,
+      kind: 'restriction',
+      ruleRevision: nextRevision,
+      status: restrictions.some((entry) => entry.status === 'pending-clarification')
+        ? 'pending-clarification'
+        : 'active',
+      restrictionIds: restrictions.map((entry) => entry.id),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const overlay: SynchronousRuleOverlay = existingOverlay ?? {
+      ruleRevision: nextRevision,
+      restrictions: [],
+      decisions: [],
+      pendingMessageIds: new Set(),
+    };
+    overlay.ruleRevision = Math.max(overlay.ruleRevision, nextRevision);
+    overlay.restrictions.push(...restrictions);
+    overlay.decisions.push(decision);
+    overlay.pendingMessageIds.add(messageId);
+    this.overlays.set(projectId, overlay);
+
+    return {
+      messageId,
+      deduplicated: false,
+      batch: { messageId, ruleRevision: nextRevision, restrictions, decision },
+    };
+  }
+
+  settleOverlay(projectId: string, batch: StagedRestrictionBatch, error?: unknown): void {
+    const overlay = this.overlays.get(projectId);
+    if (!overlay) return;
+    if (error !== undefined) {
+      overlay.saveFailedError = error instanceof Error ? error.message : String(error);
+      return;
+    }
+    const persistedIds = new Set(batch.restrictions.map((entry) => entry.id));
+    overlay.restrictions = overlay.restrictions.filter((entry) => !persistedIds.has(entry.id));
+    overlay.decisions = overlay.decisions.filter((entry) => entry.id !== batch.decision.id);
+    overlay.pendingMessageIds.delete(batch.messageId);
+    if (overlay.restrictions.length === 0 && overlay.decisions.length === 0) {
+      this.overlays.delete(projectId);
+    } else {
+      delete overlay.saveFailedError;
+    }
+  }
+
+  applyBatchToRecord(
+    record: ProjectRecord,
+    batch: StagedRestrictionBatch,
+    now: number,
+  ): ProjectRecord {
+    const existingDecisions = record.userDecisions ?? [];
+    if (existingDecisions.some((entry) => entry.messageId === batch.messageId)) return record;
+    const restrictions = [...(record.restrictions ?? []), ...batch.restrictions];
+    const userDecisions = [...existingDecisions, batch.decision];
+    const ruleRevision = Math.max(record.ruleRevision ?? 0, batch.ruleRevision);
+    const tasks = record.tasks.map((task) => {
+      const workers = task.workers.map((worker) => {
+        if (!worker.commandGrants?.length) return worker;
+        const kept = worker.commandGrants.filter(
+          (grant) =>
+            evaluateActionAgainstRestrictions({
+              projectId: record.id,
+              ruleRevision,
+              restrictions,
+              action: { kind: 'approve_gate', workerId: worker.id, text: grant.command },
+            }).allowed,
+        );
+        if (kept.length === worker.commandGrants.length) return worker;
+        const updated = { ...worker };
+        if (kept.length) updated.commandGrants = kept;
+        else delete updated.commandGrants;
+        return updated;
+      });
+      return workers.some((w, i) => w !== task.workers[i]) ? { ...task, workers } : task;
+    });
+    const downgradeProtection = syncDowngradeProtection(
+      record.downgradeProtection,
+      restrictions,
+      ruleRevision,
+      now,
+    );
+    const next: ProjectRecord = {
+      ...record,
+      tasks,
+      ruleRevision,
+      userDecisions,
+      restrictions,
+      actionOutcomes: this.mergeOutcomes(record, record.id),
+    };
+    if (downgradeProtection) next.downgradeProtection = downgradeProtection;
+    else delete next.downgradeProtection;
+    return next;
+  }
+
+  buildGoalRestrictions(
+    projectId: string,
+    goal: string,
+    now: number,
+  ): Pick<
+    ProjectRecord,
+    'ruleRevision' | 'restrictions' | 'userDecisions' | 'downgradeProtection'
+  > {
+    const detected = extractRestrictionsFromUserText(goal);
+    if (detected.length === 0) return {};
+    const goalMessageId = `goal:${projectId}`;
+    const restrictions: ProjectRestriction[] = detected.map((entry) => ({
+      id: randomUUID(),
+      verbatim: goal,
+      messageId: goalMessageId,
+      source: 'project.create',
+      scope: 'project',
+      kind: entry.kind,
+      ruleRevision: 1,
+      status: entry.status,
+      ...(entry.clarificationPrompt ? { clarificationPrompt: entry.clarificationPrompt } : {}),
+      createdAt: now,
+      updatedAt: now,
+    }));
+    const userDecisions: UserDecision[] = [
+      {
+        id: randomUUID(),
+        verbatim: goal,
+        messageId: goalMessageId,
+        source: 'project.create',
+        scope: 'project',
+        kind: 'restriction',
+        ruleRevision: 1,
+        status: restrictions.some((entry) => entry.status === 'pending-clarification')
+          ? 'pending-clarification'
+          : 'active',
+        restrictionIds: restrictions.map((entry) => entry.id),
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+    const downgradeProtection = syncDowngradeProtection(undefined, restrictions, 1, now);
+    return {
+      ruleRevision: 1,
+      restrictions,
+      userDecisions,
+      ...(downgradeProtection ? { downgradeProtection } : {}),
+    };
+  }
+
+  buildClarificationUpdate(
+    record: ProjectRecord,
+    restrictionId: string,
+    input: {
+      decision: 'confirm-block' | 'narrow' | 'revoke';
+      source: TrustedUserSource;
+      verbatim: string;
+      messageId?: string;
+      narrowedKinds?: readonly Exclude<RestrictionKind, 'ambiguous-restriction'>[];
+    },
+    effectiveRuleRevision: number,
+    now: number,
+  ): { next: ProjectRecord; nextRevision: number; decision: UserDecision } {
+    if (!isTrustedUserSource(input.source)) {
+      throw new UntrustedAuthorizationError(
+        String(input.source),
+        `Untrusted source "${String(input.source)}" cannot clarify or change restrictions.`,
+      );
+    }
+    const current = (record.restrictions ?? []).find((entry) => entry.id === restrictionId);
+    if (!current) throw new Error(`Restriction ${restrictionId} was not found.`);
+    const nextRevision = Math.max(record.ruleRevision ?? 0, effectiveRuleRevision) + 1;
+    const messageId = input.messageId ?? randomUUID();
+    const added: ProjectRestriction[] = [];
+    const updated = (record.restrictions ?? []).map((entry): ProjectRestriction => {
+      if (entry.id !== restrictionId) return entry;
+      if (input.decision === 'confirm-block')
+        return { ...entry, status: 'active', ruleRevision: nextRevision, updatedAt: now };
+      if (input.decision === 'revoke') return { ...entry, status: 'revoked', updatedAt: now };
+      return { ...entry, status: 'superseded', updatedAt: now };
+    });
+    if (input.decision === 'narrow') {
+      for (const kind of input.narrowedKinds ?? []) {
+        added.push({
+          id: randomUUID(),
+          verbatim: input.verbatim,
+          messageId,
+          source: input.source,
+          scope: current.scope,
+          kind,
+          ruleRevision: nextRevision,
+          status: 'active',
+          supersedesId: restrictionId,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+    const restrictions = [...updated, ...added];
+    const decision: UserDecision = {
+      id: randomUUID(),
+      verbatim: input.verbatim,
+      messageId,
+      source: input.source,
+      scope: current.scope,
+      kind: input.decision === 'revoke' ? 'revocation' : 'clarification',
+      ruleRevision: nextRevision,
+      status: input.decision === 'revoke' ? 'revoked' : 'active',
+      supersedesId: restrictionId,
+      restrictionIds: added.length ? added.map((entry) => entry.id) : [restrictionId],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const downgradeProtection = syncDowngradeProtection(
+      record.downgradeProtection,
+      restrictions,
+      nextRevision,
+      now,
+    );
+    const next: ProjectRecord = {
+      ...record,
+      ruleRevision: nextRevision,
+      restrictions,
+      userDecisions: [...(record.userDecisions ?? []), decision],
+    };
+    if (downgradeProtection) next.downgradeProtection = downgradeProtection;
+    else delete next.downgradeProtection;
+    return { next, nextRevision, decision };
+  }
+
+  buildRetrySaveRecord(record: ProjectRecord, now: number): { next: ProjectRecord; ruleRevision: number } | undefined {
+    const overlay = this.overlays.get(record.id);
+    if (!overlay) return undefined;
+    const existingDecisionIds = new Set((record.userDecisions ?? []).map((entry) => entry.id));
+    const existingRestrictionIds = new Set((record.restrictions ?? []).map((entry) => entry.id));
+    const restrictions = [
+      ...(record.restrictions ?? []),
+      ...overlay.restrictions.filter((entry) => !existingRestrictionIds.has(entry.id)),
+    ];
+    const userDecisions = [
+      ...(record.userDecisions ?? []),
+      ...overlay.decisions.filter((entry) => !existingDecisionIds.has(entry.id)),
+    ];
+    const ruleRevision = Math.max(record.ruleRevision ?? 0, overlay.ruleRevision);
+    const downgradeProtection = syncDowngradeProtection(
+      record.downgradeProtection,
+      restrictions,
+      ruleRevision,
+      now,
+    );
+    const next: ProjectRecord = {
+      ...record,
+      ruleRevision,
+      restrictions,
+      userDecisions,
+      actionOutcomes: this.mergeOutcomes(record, record.id),
+    };
+    if (downgradeProtection) next.downgradeProtection = downgradeProtection;
+    else delete next.downgradeProtection;
+    return { next, ruleRevision };
+  }
 }

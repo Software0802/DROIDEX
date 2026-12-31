@@ -5,7 +5,6 @@ import type {
   ProjectFileEntry,
   ProjectLead,
   ProjectPlan,
-  ProjectTaskState,
   ProjectView,
   ProviderKind,
 } from '@droidex/protocol';
@@ -24,35 +23,86 @@ import { fileVersion, ProjectFolder, workerFolder } from './projectFolder.js';
 import type { ApprovalGate } from './gateApproval.js';
 import {
   assertProjectResourceAccess,
+  buildProjectScopeContext,
+  copyProjectFileReadOnly,
   CrossProjectAccessError,
-  formatProvenanceCopy,
-  isPathInside,
   type ProjectResourceAccessInput,
-  type ProjectScopeContext,
 } from './projectIsolation.js';
-import {
-  buildLeadStatePacket,
-  type LeadStatePacket,
-} from './projectMessages.js';
+import type { LeadStatePacket } from './projectMessages.js';
 import {
   ProjectStore,
   type DowngradeReconciliationReport,
-  type ProjectReconciliationRow,
-  type ProjectStoreInspection,
   type QuarantinedProject,
 } from './projectStore.js';
 import {
+  appendDeliveryEventToRecord,
+  baseLeadDeliveryState,
+  buildLeadReplacedDeliveryState,
+  LeadStateUnconfirmedError,
+  ProjectRecoveryCoordinator,
+  type LeadDeliveryConfirmationResult,
+  type PrepareLeadPacketOptions,
+} from './projectRecovery.js';
+import {
   evaluateActionAgainstRestrictions,
-  extractRestrictionsFromUserText,
-  isTrustedUserSource,
+  ProjectRestrictionCoordinator,
   RestrictionPersistenceError,
   RestrictionViolationError,
-  syncDowngradeProtection,
   UntrustedAuthorizationError,
   type ActionRuleEvaluation,
   type ControlledActionRequest,
-  type DetectedRestriction,
+  type TrustedUserMessageInput,
+  type TrustedUserMessageResult,
 } from './projectRestrictions.js';
+import {
+  applyGateAnswerToRecord,
+  buildPendingWorkerStart,
+  buildStorageDiagnostics,
+  checkPlanEdits,
+  checkReview,
+  gateControlledAction,
+  holdsSlot,
+  inspectProjectStorage,
+  interruptedStartText,
+  isBlocked,
+  mapWorkers,
+  ownsGate,
+  projectView,
+  queuedWorkers,
+  reconcileRecordsOnOpen,
+  reconcileTasks,
+  reconcileWaiting,
+  reviewConflict,
+  rollbackGateAnswerToRecord,
+  sessionOwners,
+  startItemId,
+  unsettledStartText,
+  validateAndBuildWorkerAdmission,
+  withLead,
+  withoutHeldLead,
+  withoutLeadFailure,
+  workersOf,
+  type Gate,
+  type ProjectServiceInspection,
+  type ProjectStorageDiagnostics,
+  type WorkerAdmission,
+  type WorkerLaunchInput,
+} from './projectStateHelpers.js';
+export {
+  checkReview,
+  isBlocked,
+  LeadStateUnconfirmedError,
+  reviewConflict,
+  unsettledStartText,
+  workersOf,
+};
+export type {
+  LeadDeliveryConfirmationResult,
+  ProjectServiceInspection,
+  ProjectStorageDiagnostics,
+  TrustedUserMessageInput,
+  TrustedUserMessageResult,
+};
 import {
   countChangedFiles,
   createIntegrationWorkspace,
@@ -95,11 +145,7 @@ export const MAX_WAKE_MINUTES = 24 * 60;
 export const WAKE_TOO_LATE =
   "Wakes can be at most 24 hours ahead. Set a later one when you're next woken.";
 const INBOX_LIMIT = 100;
-const COMMAND_GRANT_LIMIT = 8;
 
-type WorkerAdmission = { state: 'working' } | { state: 'queued'; position: number };
-type Gate = Extract<ProjectWaiting, { kind: 'gate' }>;
-type Failure = Extract<ProjectWaiting, { kind: 'failure' }>;
 type WorkerStep = Exclude<Gate['step'], WorkerRequest>;
 
 const gateActions = {
@@ -121,27 +167,7 @@ type BoundWorkerAdmission = WorkerAdmission & {
   settle: (outcome: 'accepted' | 'refused' | 'unknown') => Promise<void>;
 };
 
-interface WorkerLaunch {
-  appSessionId?: string;
-  ports?: string;
-  workerId: string;
-  title?: string;
-  label: string;
-  harness: ProviderKind;
-  model: string;
-  worktree?: string;
-  branch?: string;
-  baseCommit?: string;
-  removeUnstartedWorktree?: () => Promise<void>;
-  queuedLaunch?: ProjectWorker['queuedLaunch'];
-  brief: Brief;
-  baseVersion?: string;
-  planVersion: string;
-  expectedWorker?: ProjectWorker;
-  /** The user's move tap restarts the worker on another harness. */
-  moved?: boolean;
-  checkCurrent: () => void;
-}
+type WorkerLaunch = WorkerLaunchInput;
 
 interface WorkerEdit {
   worker: ProjectWorker;
@@ -161,84 +187,6 @@ export interface NewProject {
   goal: string;
   cwd: string;
   lead: { provider: ProviderKind; modelId?: string };
-}
-
-export interface ProjectStorageDiagnostics {
-  storageMode: ProjectStoreInspection['storageMode'];
-  indexState: ProjectStoreInspection['indexState'];
-  legacyState: ProjectStoreInspection['legacyState'];
-  recoveredFromSnapshots: boolean;
-  recoveryCutoffAt?: number;
-  quarantinedProjects: readonly QuarantinedProject[];
-  downgradeProtectedIds: readonly string[];
-  downgradeBlockedLegacyOverrides: readonly string[];
-  reconciliation: readonly ProjectReconciliationRow[];
-}
-
-export interface ProjectServiceInspection extends ProjectStoreInspection {
-  hasPendingHandoffUndo: boolean;
-  planStates: Record<string, 'absent' | 'valid' | 'invalid'>;
-}
-
-export interface TrustedUserMessageInput {
-  text: string;
-  source: TrustedUserSource;
-  messageId?: string;
-  scope?: RestrictionScope;
-  structuredRestrictions?: readonly {
-    kind: RestrictionKind;
-    scope?: RestrictionScope;
-    status?: 'active' | 'pending-clarification';
-    clarificationPrompt?: string;
-  }[];
-}
-
-export interface TrustedUserMessageResult {
-  messageId: string;
-  ruleRevision: number;
-  addedRestrictions: ProjectRestriction[];
-  decision?: UserDecision;
-  deduplicated: boolean;
-}
-
-interface SynchronousRuleOverlay {
-  ruleRevision: number;
-  restrictions: ProjectRestriction[];
-  decisions: UserDecision[];
-  pendingMessageIds: Set<string>;
-  saveFailedError?: string;
-}
-
-interface StagedRestrictionBatch {
-  messageId: string;
-  ruleRevision: number;
-  restrictions: ProjectRestriction[];
-  decision: UserDecision;
-}
-
-const ACTION_OUTCOME_LIMIT = 200;
-const RECENT_STATE_EVENT_LIMIT = 100;
-
-export class LeadStateUnconfirmedError extends Error {
-  readonly code = 'LEAD_STATE_UNCONFIRMED';
-
-  constructor(
-    readonly projectId: string,
-    readonly reason: string,
-    readonly compactionSeq: number,
-    readonly leadGeneration: number,
-    readonly ruleRevision: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'LeadStateUnconfirmedError';
-  }
-}
-
-export interface LeadDeliveryConfirmationResult {
-  accepted: boolean;
-  reason?: string;
-  confirmed?: LeadDeliveryConfirmationKey;
 }
 
 /**
@@ -265,14 +213,8 @@ export class ProjectService {
   private readonly deliveredAnswers = new Set<string>();
   private readonly gateStops = new WeakMap<ProjectWorker, symbol>();
   private readonly gateDeliveries = new Map<Gate, AbortController>();
-  /** Synchronous in-memory freeze overlay so trusted restrictions take effect before any async wait settles. */
-  private readonly ruleOverlays = new Map<string, SynchronousRuleOverlay>();
-  /** Synchronous in-memory delivery cursor overlay so compaction/invalidation gates writes immediately. */
-  private readonly leadDeliveryOverlays = new Map<string, LeadDeliveryState>();
-  /** Pending user message IDs included in the currently unconfirmed packet, marked delivered only on exact confirm. */
-  private readonly pendingDeliveredUserMessageIds = new Map<string, string[]>();
-  /** Immediate audit outcomes (including blocked calls during unsaved holds) before persistence finishes. */
-  private readonly liveActionOutcomes = new Map<string, TrackedActionOutcome[]>();
+  private readonly restrictionCoordinator = new ProjectRestrictionCoordinator();
+  private readonly recoveryCoordinator = new ProjectRecoveryCoordinator();
   /** The Project of every session in `records`, read once per save since a list asks for each chat. */
   private owners?: { records: ProjectRecord[]; bySession: Map<string, ProjectRecord> };
 
@@ -287,30 +229,14 @@ export class ProjectService {
   ) {}
 
   /** Pure read-only inspection of Projects storage without writing, repairing, or migrating. */
-  static async inspectReadOnly(
+  static inspectReadOnly(
     root: string,
     now: () => number = () => Date.now(),
   ): Promise<ProjectServiceInspection> {
-    const store = new ProjectStore(join(root, 'records.json'), { now });
-    const folder = new ProjectFolder(root);
-    const inspection = await store.inspectReadOnly();
-    let hasPendingHandoffUndo = false;
-    try {
-      hasPendingHandoffUndo = (await store.loadHandoffUndo()) !== undefined;
-    } catch {
-      hasPendingHandoffUndo = true;
-    }
-    const planStates: Record<string, 'absent' | 'valid' | 'invalid'> = {};
-    for (const record of inspection.records) {
-      const planFile = await folder.readIfPresent(record.id, 'PLAN.md').catch(() => undefined);
-      if (!planFile) planStates[record.id] = 'absent';
-      else planStates[record.id] = parsePlan(planFile.content).ok ? 'valid' : 'invalid';
-    }
-    return {
-      ...inspection,
-      hasPendingHandoffUndo,
-      planStates,
-    };
+    return inspectProjectStorage(
+      new ProjectStore(join(root, 'records.json'), { now }),
+      new ProjectFolder(root),
+    );
   }
 
   /** `root` is `<profile>/projects`; `published` receives the list after every record change. */
@@ -331,76 +257,19 @@ export class ProjectService {
       await store.migrateLegacy();
       inspection = await store.loadWithReport();
     }
-    const records = inspection.records;
-    const diagnostics: ProjectStorageDiagnostics = {
-      storageMode: inspection.storageMode,
-      indexState: inspection.indexState,
-      legacyState: inspection.legacyState,
-      recoveredFromSnapshots: inspection.recoveredFromSnapshots,
-      ...(inspection.recoveryCutoffAt !== undefined
-        ? { recoveryCutoffAt: inspection.recoveryCutoffAt }
-        : {}),
-      quarantinedProjects: inspection.quarantinedProjects,
-      downgradeProtectedIds: inspection.downgradeProtectedIds,
-      downgradeBlockedLegacyOverrides: inspection.downgradeBlockedLegacyOverrides,
-      reconciliation: inspection.reconciliation,
-    };
+    const folder = new ProjectFolder(root);
     const service = new ProjectService(
       store,
-      new ProjectFolder(root),
-      records,
+      folder,
+      inspection.records,
       published,
       now,
       inspection.quarantinedProjects,
-      diagnostics,
+      buildStorageDiagnostics(inspection),
     );
     await service.recoverHandoff();
-    let changed = false;
-    for (const record of records) {
-      const inbox = record.inbox.filter((wake) => !wake.nativeRequest);
-      changed ||= inbox.length !== record.inbox.length;
-      record.inbox = inbox;
-      // Provider callbacks, like their wakes, do not survive a process restart.
-      const waiting = record.waiting.filter(
-        (item) => item.kind !== 'gate' || !('requestId' in item.step),
-      );
-      const restored = reconcileWaiting({ ...record, waiting }, now());
-      changed ||=
-        restored.waiting.length !== record.waiting.length ||
-        restored.tasks.some((task, i) => task !== record.tasks[i]);
-      record.waiting = restored.waiting;
-      record.tasks = restored.tasks;
-      // Cold start: invalidate any previously tracked lead delivery cursor until fresh state is delivered & confirmed.
-      if (record.leadDelivery && record.leadDelivery.invalidatedReason !== 'cold-start') {
-        const nextDelivery: LeadDeliveryState = {
-          ...record.leadDelivery,
-          invalidatedReason: 'cold-start',
-          deliveredUserMessageIds: [],
-          updatedAt: now(),
-        };
-        delete nextDelivery.pendingKey;
-        delete nextDelivery.pendingFitHardRestrictions;
-        record.leadDelivery = nextDelivery;
-        changed = true;
-      }
-      // PLAN.md may have committed just before a crash, ahead of records.json.
-      try {
-        const plan = await service.savedPlan(record.id);
-        if (plan) {
-          const tasks = reconcileTasks(record, plan);
-          changed ||=
-            tasks.length !== record.tasks.length ||
-            tasks.some((task, i) => task !== record.tasks[i]);
-          record.tasks = tasks;
-        }
-        const lead = renderLead(record, plan);
-        if ((await service.folder.readIfPresent(record.id, 'LEAD.md'))?.content !== lead)
-          await service.folder.put(record.id, 'LEAD.md', lead);
-      } catch (error) {
-        console.warn('Could not refresh Project from PLAN.md:', error);
-      }
-    }
-    if (changed) await store.save(records);
+    if (await reconcileRecordsOnOpen(inspection.records, folder, now))
+      await store.save(inspection.records);
     return service;
   }
 
@@ -434,7 +303,7 @@ export class ProjectService {
   }
 
   unsavedRestrictionHold(projectId: string): string | undefined {
-    return this.ruleOverlays.get(projectId)?.saveFailedError;
+    return this.restrictionCoordinator.unsavedHold(projectId);
   }
 
   activeRestrictions(projectId: string): ProjectRestriction[] {
@@ -452,43 +321,11 @@ export class ProjectService {
   }
 
   actionOutcomes(projectId: string): TrackedActionOutcome[] {
-    const persisted = this.find(projectId)?.actionOutcomes ?? [];
-    const live = this.liveActionOutcomes.get(projectId) ?? [];
-    if (live.length === 0) return [...persisted];
-    const seen = new Set(persisted.map((item) => item.id));
-    return [...persisted, ...live.filter((item) => !seen.has(item.id))];
+    return this.restrictionCoordinator.actionOutcomes(this.find(projectId), projectId);
   }
 
-  private effectiveRuleState(projectId: string): {
-    ruleRevision: number;
-    restrictions: ProjectRestriction[];
-    decisions: UserDecision[];
-    unsavedHoldError?: string;
-  } {
-    const record = this.find(projectId);
-    const overlay = this.ruleOverlays.get(projectId);
-    const baseRev = record?.ruleRevision ?? 0;
-    const ruleRevision = overlay ? Math.max(baseRev, overlay.ruleRevision) : baseRev;
-    const restrictions = [...(record?.restrictions ?? [])];
-    if (overlay) {
-      const known = new Set(restrictions.map((entry) => entry.id));
-      for (const entry of overlay.restrictions) {
-        if (!known.has(entry.id)) restrictions.push(entry);
-      }
-    }
-    const decisions = [...(record?.userDecisions ?? [])];
-    if (overlay) {
-      const known = new Set(decisions.map((entry) => entry.id));
-      for (const entry of overlay.decisions) {
-        if (!known.has(entry.id)) decisions.push(entry);
-      }
-    }
-    return {
-      ruleRevision,
-      restrictions,
-      decisions,
-      ...(overlay?.saveFailedError ? { unsavedHoldError: overlay.saveFailedError } : {}),
-    };
+  private effectiveRuleState(projectId: string) {
+    return this.restrictionCoordinator.effectiveState(this.find(projectId), projectId);
   }
 
   /** Evaluates a controlled action synchronously against persisted + live synchronous restriction state. */
@@ -504,17 +341,15 @@ export class ProjectService {
   }
 
   /**
-   * Synchronously enforces current restrictions before/after async prep, claim, and dispatch.
-   * Records a `blocked` audit entry and throws `RestrictionViolationError` when refused.
+   * Synchronously enforces current restrictions and delivery confirmation before/after async prep, claim, and dispatch.
+   * Records a `blocked` audit entry and throws when refused.
    */
   assertActionAllowed(projectId: string, action: ControlledActionRequest): ActionRuleEvaluation {
-    if (action.kind !== 'local_read') {
-      this.assertLeadStateConfirmed(projectId, action.kind);
-    }
+    if (action.kind !== 'local_read') this.assertLeadStateConfirmed(projectId, action.kind);
     const evaluation = this.evaluateAction(projectId, action);
     if (!evaluation.allowed) {
       const reason = evaluation.reason ?? `Action "${action.kind}" blocked by active restriction.`;
-      this.appendLiveActionOutcome(projectId, {
+      this.restrictionCoordinator.appendLiveOutcome(projectId, {
         id: randomUUID(),
         action: action.kind,
         ...(action.taskId ? { taskId: action.taskId } : {}),
@@ -534,13 +369,6 @@ export class ProjectService {
       );
     }
     return evaluation;
-  }
-
-  private appendLiveActionOutcome(projectId: string, outcome: TrackedActionOutcome): void {
-    const list = this.liveActionOutcomes.get(projectId) ?? [];
-    list.push(outcome);
-    if (list.length > ACTION_OUTCOME_LIMIT) list.splice(0, list.length - ACTION_OUTCOME_LIMIT);
-    this.liveActionOutcomes.set(projectId, list);
   }
 
   /** Persists an action outcome (`blocked`, `already-sent`, `unknown`, `unconfirmed-stop`). */
@@ -564,24 +392,15 @@ export class ProjectService {
       reason: input.reason,
       at: this.now(),
     };
-    this.appendLiveActionOutcome(projectId, entry);
+    this.restrictionCoordinator.appendLiveOutcome(projectId, entry);
     await this.change(async () => {
       const record = this.find(projectId);
-      if (!record || this.ruleOverlays.get(projectId)?.saveFailedError) return;
-      const merged = this.mergeActionOutcomes(record, projectId);
+      if (!record || this.restrictionCoordinator.unsavedHold(projectId)) return;
+      const merged = this.restrictionCoordinator.mergeOutcomes(record, projectId);
       await this.replace({ ...record, actionOutcomes: merged });
-      this.liveActionOutcomes.delete(projectId);
+      this.restrictionCoordinator.clearLiveOutcomes(projectId);
     }).catch(() => undefined);
     return entry;
-  }
-
-  private mergeActionOutcomes(record: ProjectRecord, projectId: string): TrackedActionOutcome[] {
-    const persisted = record.actionOutcomes ?? [];
-    const live = this.liveActionOutcomes.get(projectId) ?? [];
-    if (live.length === 0) return persisted;
-    const seen = new Set(persisted.map((item) => item.id));
-    const combined = [...persisted, ...live.filter((item) => !seen.has(item.id))];
-    return combined.slice(-ACTION_OUTCOME_LIMIT);
   }
 
   /**
@@ -633,24 +452,7 @@ export class ProjectService {
   }
 
   leadDeliveryState(projectId: string): LeadDeliveryState | undefined {
-    const overlay = this.leadDeliveryOverlays.get(projectId);
-    if (overlay) return overlay;
-    return this.find(projectId)?.leadDelivery;
-  }
-
-  private baseLeadDelivery(record: Readonly<ProjectRecord>): LeadDeliveryState {
-    const existing = this.leadDeliveryOverlays.get(record.id) ?? record.leadDelivery;
-    if (existing) return existing;
-    return {
-      leadGeneration: record.earlierLeads?.length ?? 0,
-      compactionSeq: 0,
-      eventSeqHighWater: 0,
-      taskRevision: 0,
-      signalReliability: record.lead.provider === 'droid' ? 'reliable' : 'unreliable',
-      deliveredUserMessageIds: [],
-      recentEvents: [],
-      updatedAt: this.now(),
-    };
+    return this.recoveryCoordinator.stateOf(this.find(projectId));
   }
 
   private appendDeliveryEvent(
@@ -660,63 +462,21 @@ export class ProjectService {
     messageId?: string,
     bumpTaskRevision = false,
   ): ProjectRecord {
-    const state = record.leadDelivery;
-    if (!state) return record;
-    const seq = state.eventSeqHighWater + 1;
-    const event: LeadStateEvent = {
-      seq,
+    return appendDeliveryEventToRecord(
+      record,
       kind,
       summary,
-      ...(messageId ? { messageId } : {}),
-      ruleRevision: Math.max(record.ruleRevision ?? 0, this.effectiveRuleRevision(record.id)),
-      at: this.now(),
-    };
-    const nextState: LeadDeliveryState = {
-      ...state,
-      eventSeqHighWater: seq,
-      taskRevision: state.taskRevision + (bumpTaskRevision ? 1 : 0),
-      recentEvents: [...(state.recentEvents ?? []), event].slice(-RECENT_STATE_EVENT_LIMIT),
-      updatedAt: this.now(),
-    };
-    return { ...record, leadDelivery: nextState };
+      Math.max(record.ruleRevision ?? 0, this.effectiveRuleRevision(record.id)),
+      this.now(),
+      messageId,
+      bumpTaskRevision,
+    );
   }
 
-  /**
-   * Checks whether the current lead has confirmed complete delivery of required state
-   * for its current (recipientAppSessionId, leadGeneration, compactionSeq).
-   */
-  isLeadStateConfirmed(
-    projectId: string,
-    recipientAppSessionId?: string,
-  ): { confirmed: boolean; reason?: string; state?: LeadDeliveryState } {
-    const record = this.find(projectId);
-    if (!record) return { confirmed: true };
-    const state = this.leadDeliveryState(projectId);
-    if (!state) return { confirmed: true };
-    if (state.pendingFitHardRestrictions === false) {
-      return { confirmed: false, reason: 'budget-exceeded', state };
-    }
-    if (state.invalidatedReason !== undefined) {
-      return { confirmed: false, reason: state.invalidatedReason, state };
-    }
-    const confirmed = state.confirmed;
-    if (!confirmed) {
-      return { confirmed: false, reason: 'unconfirmed', state };
-    }
-    const expectedRecipient = recipientAppSessionId ?? record.lead.appSessionId;
-    if (expectedRecipient && confirmed.recipientAppSessionId !== expectedRecipient) {
-      return { confirmed: false, reason: 'recipient-mismatch', state };
-    }
-    if (confirmed.leadGeneration !== state.leadGeneration) {
-      return { confirmed: false, reason: 'stale-lead-generation', state };
-    }
-    if (confirmed.compactionSeq !== state.compactionSeq) {
-      return { confirmed: false, reason: 'stale-compaction-seq', state };
-    }
-    return { confirmed: true, state };
+  isLeadStateConfirmed(projectId: string, recipientAppSessionId?: string) {
+    return this.recoveryCoordinator.isConfirmed(this.find(projectId), recipientAppSessionId);
   }
 
-  /** Blocks strong-delivery-dependent controlled writes until required lead state is confirmed. */
   assertLeadStateConfirmed(
     projectId: string,
     action: string,
@@ -724,13 +484,12 @@ export class ProjectService {
   ): void {
     const check = this.isLeadStateConfirmed(projectId, recipientAppSessionId);
     if (check.confirmed) return;
-    const state = check.state;
     const reason = check.reason ?? 'unconfirmed';
-    const compactionSeq = state?.compactionSeq ?? 0;
-    const leadGeneration = state?.leadGeneration ?? 0;
+    const compactionSeq = check.state?.compactionSeq ?? 0;
+    const leadGeneration = check.state?.leadGeneration ?? 0;
     const ruleRevision = this.effectiveRuleRevision(projectId);
     const message = `Controlled action "${action}" blocked until lead confirms complete state delivery (reason=${reason}, compactionSeq=${String(compactionSeq)}, leadGeneration=${String(leadGeneration)}, ruleRevision=${String(ruleRevision)}). Read-only inspection, pause, and revocation remain allowed.`;
-    this.appendLiveActionOutcome(projectId, {
+    this.restrictionCoordinator.appendLiveOutcome(projectId, {
       id: randomUUID(),
       action,
       ruleRevision,
@@ -748,10 +507,6 @@ export class ProjectService {
     );
   }
 
-  /**
-   * Synchronously invalidates the lead delivery cursor (on compaction, cold start,
-   * session-file loss, lead replacement, lost notification, or budget overflow) and persists it.
-   */
   invalidateLeadDelivery(
     projectId: string,
     reason: LeadDeliveryInvalidationReason,
@@ -771,463 +526,151 @@ export class ProjectService {
         ),
       );
     }
-    const base = this.baseLeadDelivery(record);
-    const bumpCompaction =
-      options.bumpCompactionSeq ??
-      (reason === 'compaction' || reason === 'session-file-lost' || reason === 'lost-notification');
-    const bumpGeneration = options.bumpLeadGeneration ?? reason === 'lead-replaced';
-    const now = this.now();
-    const seq = base.eventSeqHighWater + 1;
-    const event: LeadStateEvent = {
-      seq,
-      kind: reason === 'lead-replaced' ? 'lead-replaced' : 'compaction',
-      summary: `Lead delivery cursor invalidated (${reason})`,
-      ruleRevision: this.effectiveRuleRevision(projectId),
-      at: now,
-    };
-    const nextState: LeadDeliveryState = {
-      leadGeneration: base.leadGeneration + (bumpGeneration ? 1 : 0),
-      compactionSeq: base.compactionSeq + (bumpCompaction ? 1 : 0),
-      eventSeqHighWater: seq,
-      taskRevision: base.taskRevision,
-      invalidatedReason: reason,
-      ...(base.confirmed ? { confirmed: base.confirmed } : {}),
-      deliveredUserMessageIds: [],
-      signalReliability: options.signalReliability ?? base.signalReliability,
-      recentEvents: [...(base.recentEvents ?? []), event].slice(-RECENT_STATE_EVENT_LIMIT),
-      updatedAt: now,
-    };
-    // Synchronous freeze before awaiting persistence so same-tick controlled writes are blocked at once.
-    this.leadDeliveryOverlays.set(projectId, nextState);
-    this.pendingDeliveredUserMessageIds.delete(projectId);
-
+    const nextState = this.recoveryCoordinator.stageInvalidation(
+      record,
+      reason,
+      this.effectiveRuleRevision(projectId),
+      this.now(),
+      options,
+    );
     return this.change(async () => {
       const latest = this.find(projectId);
       if (!latest || latest.archivedAt !== undefined) return nextState;
-      const currentOverlay = this.leadDeliveryOverlays.get(projectId) ?? nextState;
+      const currentOverlay = this.recoveryCoordinator.stateOf(latest) ?? nextState;
       const saved = await this.replace({ ...latest, leadDelivery: currentOverlay });
-      if (this.leadDeliveryOverlays.get(projectId) === currentOverlay) {
-        this.leadDeliveryOverlays.delete(projectId);
-      }
+      this.recoveryCoordinator.clearOverlay(projectId, currentOverlay);
       return saved.leadDelivery ?? currentOverlay;
     });
   }
 
-  /** Configures adapter compaction-signal reliability (`reliable` vs `unreliable` every-turn resend). */
   setLeadSignalReliability(
     projectId: string,
     reliability: LeadDeliverySignalReliability,
   ): Promise<LeadDeliveryState> {
     return this.change(async () => {
       const record = this.leadRecord(projectId);
-      const base = this.baseLeadDelivery(record);
       const nextState: LeadDeliveryState = {
-        ...base,
+        ...baseLeadDeliveryState(record, this.recoveryCoordinator.stateOf(record), this.now()),
         signalReliability: reliability,
         updatedAt: this.now(),
       };
-      this.leadDeliveryOverlays.set(projectId, nextState);
+      this.recoveryCoordinator.setOverlay(projectId, nextState);
       const saved = await this.replace({ ...record, leadDelivery: nextState });
-      if (this.leadDeliveryOverlays.get(projectId) === nextState) {
-        this.leadDeliveryOverlays.delete(projectId);
-      }
+      this.recoveryCoordinator.clearOverlay(projectId, nextState);
       return saved.leadDelivery ?? nextState;
     });
   }
 
-  /**
-   * Builds and stages the required full or incremental state delivery packet for the lead,
-   * preserving active hard restrictions verbatim without truncation and recording `pendingKey`.
-   */
   prepareLeadDeliveryPacket(
     projectId: string,
-    options: {
-      recipientAppSessionId?: string;
-      messageId?: string;
-      pendingUserMessages?: readonly { id: string; text: string; at: number }[];
-      excludeInboxWakes?: boolean;
-      maxBytes?: number;
-      signalReliability?: LeadDeliverySignalReliability;
-    } = {},
+    options: PrepareLeadPacketOptions = {},
   ): Promise<LeadStatePacket> {
     return this.change(async () => {
       const record = this.leadRecord(projectId);
-      const base = this.baseLeadDelivery(record);
-      const rules = this.effectiveRuleState(projectId);
       const planFile = await this.folder.readIfPresent(projectId, 'PLAN.md');
       const parsedPlan = planFile ? parsePlan(planFile.content) : undefined;
-      const recipientAppSessionId =
-        options.recipientAppSessionId ?? record.lead.appSessionId ?? 'pending-lead';
-      const signalReliability =
-        options.signalReliability ??
-        base.signalReliability ??
-        (record.lead.provider === 'droid' ? 'reliable' : 'unreliable');
-      const deliveredIds = new Set(base.deliveredUserMessageIds ?? []);
-
-      // Collect pending user messages in chronological order without duplication.
-      const userMessagesById = new Map<string, { id: string; text: string; at: number }>();
-      for (const decision of rules.decisions) {
-        if (!deliveredIds.has(decision.messageId)) {
-          userMessagesById.set(decision.messageId, {
-            id: decision.messageId,
-            text: decision.verbatim,
-            at: decision.createdAt,
-          });
-        }
-      }
-      const inboxMessageIds: string[] = [];
-      for (const wake of record.inbox) {
-        if (wake.kind === 'message') {
-          inboxMessageIds.push(wake.id);
-          if (!options.excludeInboxWakes && !deliveredIds.has(wake.id)) {
-            userMessagesById.set(wake.id, { id: wake.id, text: wake.text, at: wake.at });
-          }
-        }
-      }
-      for (const msg of options.pendingUserMessages ?? []) {
-        if (!deliveredIds.has(msg.id)) {
-          userMessagesById.set(msg.id, msg);
-        }
-      }
-      const orderedUserMessages = [...userMessagesById.values()].sort(
-        (a, b) => a.at - b.at || a.id.localeCompare(b.id),
-      );
-
-      const confirmed = base.confirmed;
-      const needsFull =
-        signalReliability === 'unreliable' ||
-        base.invalidatedReason !== undefined ||
-        !confirmed ||
-        confirmed.recipientAppSessionId !== recipientAppSessionId ||
-        confirmed.leadGeneration !== base.leadGeneration ||
-        confirmed.compactionSeq !== base.compactionSeq;
-      const mode: 'full' | 'incremental' = needsFull ? 'full' : 'incremental';
-
-      const eventSeqHighWater = Math.max(
-        base.eventSeqHighWater,
-        orderedUserMessages.length > 0 ? base.eventSeqHighWater + 1 : base.eventSeqHighWater,
-      );
-      const confirmationKey: LeadDeliveryConfirmationKey = {
-        recipientAppSessionId,
-        leadGeneration: base.leadGeneration,
-        compactionSeq: base.compactionSeq,
-        deliveredMessageId: options.messageId ?? randomUUID(),
-        ruleRevision: rules.ruleRevision,
-        eventSeqHighWater,
-      };
-      const deltaEvents =
-        mode === 'incremental' && confirmed
-          ? (base.recentEvents ?? []).filter((ev) => ev.seq > confirmed.eventSeqHighWater)
-          : [];
-
-      const packet = buildLeadStatePacket({
+      const { packet, nextState } = this.recoveryCoordinator.preparePacket({
         record,
-        restrictions: rules.restrictions,
-        decisions: rules.decisions,
+        rules: this.effectiveRuleState(projectId),
         plan: parsedPlan?.ok ? parsedPlan.value : undefined,
         planVersion: planFile?.version,
-        taskRevision: base.taskRevision,
-        mode,
-        confirmationKey,
-        pendingUserMessages: orderedUserMessages,
-        deltaEvents,
-        unsavedRestrictionHold: rules.unsavedHoldError,
-        maxBytes: options.maxBytes,
+        now: this.now(),
+        options,
       });
-
-      const nextState: LeadDeliveryState = {
-        ...base,
-        eventSeqHighWater,
-        signalReliability,
-        pendingKey: confirmationKey,
-        pendingFitHardRestrictions: packet.fitsHardRestrictions,
-        ...(!packet.fitsHardRestrictions ? { invalidatedReason: 'budget-exceeded' as const } : {}),
-        updatedAt: this.now(),
-      };
-      this.leadDeliveryOverlays.set(projectId, nextState);
-      this.pendingDeliveredUserMessageIds.set(projectId, [
-        ...new Set([...packet.includedUserMessageIds, ...inboxMessageIds]),
-      ]);
       await this.replace({ ...record, leadDelivery: nextState });
-      if (this.leadDeliveryOverlays.get(projectId) === nextState) {
-        this.leadDeliveryOverlays.delete(projectId);
-      }
+      this.recoveryCoordinator.clearOverlay(projectId, nextState);
       return packet;
     });
   }
 
-  /**
-   * Advances the lead delivery confirmation cursor ONLY when ALL 6 key fields match
-   * the current pending delivery and hard restrictions fit within the packet budget.
-   * Late old confirmations are rejected without advancing the cursor.
-   */
   confirmLeadDelivery(
     projectId: string,
     key: LeadDeliveryConfirmationKey,
   ): Promise<LeadDeliveryConfirmationResult> {
     return this.change(async () => {
       const record = this.find(projectId);
-      if (!record || record.archivedAt !== undefined) {
+      if (!record || record.archivedAt !== undefined)
         return { accepted: false, reason: 'project-inactive' };
-      }
-      const state = this.leadDeliveryState(projectId);
-      if (!state) return { accepted: false, reason: 'no-delivery-state' };
-      if (!state.pendingKey) return { accepted: false, reason: 'no-pending-delivery' };
-      if (state.pendingFitHardRestrictions === false) {
-        return { accepted: false, reason: 'budget-exceeded' };
-      }
-      if (key.leadGeneration !== state.leadGeneration) {
-        return { accepted: false, reason: 'stale-lead-generation' };
-      }
-      if (key.compactionSeq !== state.compactionSeq) {
-        return { accepted: false, reason: 'stale-compaction-seq' };
-      }
-      if (key.recipientAppSessionId !== state.pendingKey.recipientAppSessionId) {
-        return { accepted: false, reason: 'recipient-mismatch' };
-      }
-      if (record.lead.appSessionId && key.recipientAppSessionId !== record.lead.appSessionId) {
-        return { accepted: false, reason: 'stale-recipient' };
-      }
-      if (key.deliveredMessageId !== state.pendingKey.deliveredMessageId) {
-        return { accepted: false, reason: 'message-id-mismatch' };
-      }
-      if (key.ruleRevision !== this.effectiveRuleRevision(projectId)) {
-        return { accepted: false, reason: 'stale-rule-revision' };
-      }
-      if (key.eventSeqHighWater !== state.pendingKey.eventSeqHighWater) {
-        return { accepted: false, reason: 'stale-event-seq' };
-      }
-
-      const deliveredIds = [
-        ...new Set([
-          ...(state.deliveredUserMessageIds ?? []),
-          ...(this.pendingDeliveredUserMessageIds.get(projectId) ?? []),
-        ]),
-      ];
-      const nextState: LeadDeliveryState = {
-        leadGeneration: state.leadGeneration,
-        compactionSeq: state.compactionSeq,
-        eventSeqHighWater: Math.max(state.eventSeqHighWater, key.eventSeqHighWater),
-        taskRevision: state.taskRevision,
-        confirmed: { ...key },
-        deliveredUserMessageIds: deliveredIds,
-        ...(state.signalReliability ? { signalReliability: state.signalReliability } : {}),
-        ...(state.recentEvents ? { recentEvents: state.recentEvents } : {}),
-        updatedAt: this.now(),
-      };
-      this.leadDeliveryOverlays.set(projectId, nextState);
-      this.pendingDeliveredUserMessageIds.delete(projectId);
-      await this.replace({ ...record, leadDelivery: nextState });
-      if (this.leadDeliveryOverlays.get(projectId) === nextState) {
-        this.leadDeliveryOverlays.delete(projectId);
-      }
-      return { accepted: true, confirmed: nextState.confirmed };
+      const outcome = this.recoveryCoordinator.validateAndBuildConfirmation({
+        record,
+        key,
+        effectiveRuleRevision: this.effectiveRuleRevision(projectId),
+        now: this.now(),
+      });
+      if (!outcome.ok) return outcome.result;
+      await this.replace({ ...record, leadDelivery: outcome.nextState });
+      this.recoveryCoordinator.clearOverlay(projectId, outcome.nextState);
+      return { accepted: true, confirmed: outcome.nextState.confirmed };
     });
   }
 
-  /**
-   * Explicitly rejects non-delivery signals (unrelated tool returns, model self-claims like
-   * "我已记住", or stale receipts) without ever advancing the delivery cursor.
-   */
   rejectNonDeliveryConfirmation(
     _projectId: string,
     source: 'tool-return' | 'model-self-claim' | 'stale-receipt',
     detail: string,
   ): LeadDeliveryConfirmationResult {
-    return {
-      accepted: false,
-      reason: `ignored-${source}: ${detail}`,
-    };
+    return { accepted: false, reason: `ignored-${source}: ${detail}` };
   }
 
-  /**
-   * Synchronously stages trusted restrictions in the overlay BEFORE any async wait,
-   * immediately freezing affected capabilities and aborting incompatible in-flight gate approvals.
-   */
-  private stageTrustedRestriction(
-    projectId: string,
-    input: TrustedUserMessageInput,
-  ): { messageId: string; deduplicated: boolean; batch?: StagedRestrictionBatch } {
-    if (!isTrustedUserSource(input.source)) {
-      throw new UntrustedAuthorizationError(
-        String(input.source),
-        `Source "${String(input.source)}" is not a trusted user input channel.`,
-      );
-    }
+  private stageTrustedRestriction(projectId: string, input: TrustedUserMessageInput) {
     const record = this.find(projectId);
-    if (!record || record.archivedAt !== undefined) {
-      throw new Error(
-        record
-          ? 'This Project was archived. Nothing was changed.'
-          : 'This Project was deleted. Nothing was changed.',
-      );
-    }
-    const messageId = input.messageId ?? randomUUID();
-    const existingOverlay = this.ruleOverlays.get(projectId);
-    if (
-      existingOverlay?.pendingMessageIds.has(messageId) ||
-      record.userDecisions?.some((entry) => entry.messageId === messageId)
-    ) {
-      return { messageId, deduplicated: true };
-    }
-
-    const detected: (DetectedRestriction & { scope?: RestrictionScope })[] =
-      input.structuredRestrictions !== undefined
-        ? input.structuredRestrictions.map((item) => ({
-            kind: item.kind,
-            status: item.status ?? 'active',
-            ...(item.scope ? { scope: item.scope } : {}),
-            ...(item.clarificationPrompt ? { clarificationPrompt: item.clarificationPrompt } : {}),
-          }))
-        : extractRestrictionsFromUserText(input.text);
-
-    if (detected.length === 0) {
-      return { messageId, deduplicated: false };
-    }
-
-    const now = this.now();
-    const state = this.effectiveRuleState(projectId);
-    const nextRevision = state.ruleRevision + 1;
-    const defaultScope: RestrictionScope = input.scope ?? 'project';
-    const restrictions: ProjectRestriction[] = detected.map((entry) => ({
-      id: randomUUID(),
-      verbatim: input.text,
-      messageId,
-      source: input.source,
-      scope: entry.scope ?? defaultScope,
-      kind: entry.kind,
-      ruleRevision: nextRevision,
-      status: entry.status,
-      ...(entry.clarificationPrompt ? { clarificationPrompt: entry.clarificationPrompt } : {}),
-      createdAt: now,
-      updatedAt: now,
-    }));
-    const decisionStatus = restrictions.some((entry) => entry.status === 'pending-clarification')
-      ? 'pending-clarification'
-      : 'active';
-    const decision: UserDecision = {
-      id: randomUUID(),
-      verbatim: input.text,
-      messageId,
-      source: input.source,
-      scope: defaultScope,
-      kind: 'restriction',
-      ruleRevision: nextRevision,
-      status: decisionStatus,
-      restrictionIds: restrictions.map((entry) => entry.id),
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const overlay: SynchronousRuleOverlay = existingOverlay ?? {
-      ruleRevision: nextRevision,
-      restrictions: [],
-      decisions: [],
-      pendingMessageIds: new Set(),
-    };
-    overlay.ruleRevision = Math.max(overlay.ruleRevision, nextRevision);
-    overlay.restrictions.push(...restrictions);
-    overlay.decisions.push(decision);
-    overlay.pendingMessageIds.add(messageId);
-    this.ruleOverlays.set(projectId, overlay);
-
-    // Immediately abort any pending gate deliveries that now violate the new restriction.
-    for (const [gate, controller] of this.gateDeliveries) {
-      if (record.waiting.includes(gate)) {
-        const check = this.evaluateAction(projectId, gateControlledAction(gate));
-        if (!check.allowed) controller.abort();
+    const staged = this.restrictionCoordinator.stageTrustedInput(
+      record,
+      projectId,
+      input,
+      this.now(),
+    );
+    if (staged.batch && record) {
+      for (const [gate, controller] of this.gateDeliveries) {
+        if (record.waiting.includes(gate) && !this.evaluateAction(projectId, gateControlledAction(gate)).allowed)
+          controller.abort();
       }
     }
-
-    return {
-      messageId,
-      deduplicated: false,
-      batch: { messageId, ruleRevision: nextRevision, restrictions, decision },
-    };
+    return staged;
   }
 
   private applyStagedBatchToRecord(
     record: ProjectRecord,
-    batch: StagedRestrictionBatch,
+    batch: NonNullable<ReturnType<ProjectService['stageTrustedRestriction']>['batch']>,
   ): ProjectRecord {
-    const existingDecisions = record.userDecisions ?? [];
-    if (existingDecisions.some((entry) => entry.messageId === batch.messageId)) {
-      return record;
-    }
-    const restrictions = [...(record.restrictions ?? []), ...batch.restrictions];
-    const userDecisions = [...existingDecisions, batch.decision];
-    const ruleRevision = Math.max(record.ruleRevision ?? 0, batch.ruleRevision);
-    const now = this.now();
-    // Invalidate existing worker commandGrants that violate the newly active restrictions.
-    const tasks = mapWorkers(record.tasks, (worker) => {
-      if (!worker.commandGrants?.length) return worker;
-      const kept = worker.commandGrants.filter(
-        (grant) =>
-          evaluateActionAgainstRestrictions({
-            projectId: record.id,
-            ruleRevision,
-            restrictions,
-            action: { kind: 'approve_gate', workerId: worker.id, text: grant.command },
-          }).allowed,
-      );
-      if (kept.length === worker.commandGrants.length) return worker;
-      const updated = { ...worker };
-      if (kept.length) updated.commandGrants = kept;
-      else delete updated.commandGrants;
-      return updated;
-    });
-    const downgradeProtection = syncDowngradeProtection(
-      record.downgradeProtection,
-      restrictions,
-      ruleRevision,
-      now,
-    );
-    const next: ProjectRecord = {
-      ...record,
-      tasks,
-      ruleRevision,
-      userDecisions,
-      restrictions,
-      actionOutcomes: this.mergeActionOutcomes(record, record.id),
-    };
-    if (downgradeProtection) next.downgradeProtection = downgradeProtection;
-    else delete next.downgradeProtection;
+    const next = this.restrictionCoordinator.applyBatchToRecord(record, batch, this.now());
     return this.appendDeliveryEvent(
       next,
       'restriction',
-      `Restriction rev ${String(ruleRevision)}: ${batch.decision.verbatim}`,
+      `Restriction rev ${String(next.ruleRevision ?? batch.ruleRevision)}: ${batch.decision.verbatim}`,
       batch.messageId,
     );
   }
 
-  private settleStagedOverlay(
+  private async runWithStagedRestriction<T>(
     projectId: string,
-    batch: StagedRestrictionBatch,
-    error?: unknown,
-  ): void {
-    const overlay = this.ruleOverlays.get(projectId);
-    if (!overlay) return;
-    if (error !== undefined) {
-      // Keep the restriction frozen in memory until persistence succeeds.
-      overlay.saveFailedError = error instanceof Error ? error.message : String(error);
-      return;
-    }
-    const persistedIds = new Set(batch.restrictions.map((entry) => entry.id));
-    overlay.restrictions = overlay.restrictions.filter((entry) => !persistedIds.has(entry.id));
-    overlay.decisions = overlay.decisions.filter((entry) => entry.id !== batch.decision.id);
-    overlay.pendingMessageIds.delete(batch.messageId);
-    if (overlay.restrictions.length === 0 && overlay.decisions.length === 0) {
-      this.ruleOverlays.delete(projectId);
-    } else {
-      delete overlay.saveFailedError;
+    staged: ReturnType<ProjectService['stageTrustedRestriction']> | undefined,
+    verbatimText: string,
+    work: (applyRules: (record: ProjectRecord) => ProjectRecord) => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await work((record) =>
+        staged?.batch ? this.applyStagedBatchToRecord(record, staged.batch) : record,
+      );
+      if (staged?.batch) {
+        this.restrictionCoordinator.clearLiveOutcomes(projectId);
+        this.restrictionCoordinator.settleOverlay(projectId, staged.batch);
+      }
+      return result;
+    } catch (error) {
+      if (staged?.batch) {
+        this.restrictionCoordinator.settleOverlay(projectId, staged.batch, error);
+        throw new RestrictionPersistenceError(
+          projectId,
+          staged.batch.ruleRevision,
+          `Restriction "${verbatimText}" could not be saved (${error instanceof Error ? error.message : String(error)}). Affected capabilities remain paused until saved.`,
+          error,
+        );
+      }
+      throw error;
     }
   }
 
-  /**
-   * Ingests a trusted user message (from project.create, project.message, project.answer,
-   * open-chat session.send, or structured restriction entry). Synchronously freezes affected
-   * capabilities before awaiting persistence; keeps the pause active if saving fails.
-   */
   ingestTrustedUserMessage(
     projectId: string,
     input: TrustedUserMessageInput,
@@ -1242,14 +685,10 @@ export class ProjectService {
       });
     }
     const batch = staged.batch;
-    return this.change(async () => {
-      try {
-        const record = this.leadRecord(projectId);
-        const next = this.applyStagedBatchToRecord(record, batch);
-        const saved = await this.replace(next);
-        this.liveActionOutcomes.delete(projectId);
+    return this.change(() =>
+      this.runWithStagedRestriction(projectId, staged, input.text, async (applyRules) => {
+        const saved = await this.replace(applyRules(this.leadRecord(projectId)));
         await this.writeLead(saved);
-        this.settleStagedOverlay(projectId, batch);
         return {
           messageId: batch.messageId,
           ruleRevision: saved.ruleRevision ?? batch.ruleRevision,
@@ -1257,61 +696,23 @@ export class ProjectService {
           decision: batch.decision,
           deduplicated: false,
         };
-      } catch (error) {
-        this.settleStagedOverlay(projectId, batch, error);
-        throw new RestrictionPersistenceError(
-          projectId,
-          batch.ruleRevision,
-          `Restriction "${input.text}" could not be saved (${error instanceof Error ? error.message : String(error)}). Affected capabilities remain paused until saved.`,
-          error,
-        );
-      }
-    });
+      }),
+    );
   }
 
-  /** Retries saving any restrictions held in memory after a previous disk save failure. */
   retryPendingRestrictionSave(projectId: string): Promise<{ saved: boolean; ruleRevision: number }> {
     return this.change(async () => {
-      const overlay = this.ruleOverlays.get(projectId);
-      if (!overlay) {
-        return { saved: true, ruleRevision: this.effectiveRuleRevision(projectId) };
-      }
       const record = this.leadRecord(projectId);
-      const existingDecisionIds = new Set((record.userDecisions ?? []).map((entry) => entry.id));
-      const existingRestrictionIds = new Set((record.restrictions ?? []).map((entry) => entry.id));
-      const restrictions = [
-        ...(record.restrictions ?? []),
-        ...overlay.restrictions.filter((entry) => !existingRestrictionIds.has(entry.id)),
-      ];
-      const userDecisions = [
-        ...(record.userDecisions ?? []),
-        ...overlay.decisions.filter((entry) => !existingDecisionIds.has(entry.id)),
-      ];
-      const ruleRevision = Math.max(record.ruleRevision ?? 0, overlay.ruleRevision);
-      const downgradeProtection = syncDowngradeProtection(
-        record.downgradeProtection,
-        restrictions,
-        ruleRevision,
-        this.now(),
-      );
-      const next: ProjectRecord = {
-        ...record,
-        ruleRevision,
-        restrictions,
-        userDecisions,
-        actionOutcomes: this.mergeActionOutcomes(record, projectId),
-      };
-      if (downgradeProtection) next.downgradeProtection = downgradeProtection;
-      else delete next.downgradeProtection;
-      const saved = await this.replace(next);
-      this.ruleOverlays.delete(projectId);
-      this.liveActionOutcomes.delete(projectId);
+      const built = this.restrictionCoordinator.buildRetrySaveRecord(record, this.now());
+      if (!built) return { saved: true, ruleRevision: this.effectiveRuleRevision(projectId) };
+      const saved = await this.replace(built.next);
+      this.restrictionCoordinator.clearOverlay(projectId);
+      this.restrictionCoordinator.clearLiveOutcomes(projectId);
       await this.writeLead(saved);
-      return { saved: true, ruleRevision: saved.ruleRevision ?? ruleRevision };
+      return { saved: true, ruleRevision: saved.ruleRevision ?? built.ruleRevision };
     });
   }
 
-  /** Resolves a `pending-clarification` restriction using trusted user confirmation. */
   clarifyRestriction(
     projectId: string,
     restrictionId: string,
@@ -1323,7 +724,8 @@ export class ProjectService {
       narrowedKinds?: readonly Exclude<RestrictionKind, 'ambiguous-restriction'>[];
     },
   ): Promise<{ ruleRevision: number; restrictions: ProjectRestriction[] }> {
-    if (!isTrustedUserSource(input.source)) {
+    // Validate trusted source synchronously before entering change queue.
+    if (!input.source || !['project.create', 'project.message', 'project.answer', 'session.send', 'structured'].includes(input.source)) {
       throw new UntrustedAuthorizationError(
         String(input.source),
         `Untrusted source "${String(input.source)}" cannot clarify or change restrictions.`,
@@ -1331,83 +733,26 @@ export class ProjectService {
     }
     return this.change(async () => {
       const record = this.leadRecord(projectId);
-      const current = (record.restrictions ?? []).find((entry) => entry.id === restrictionId);
-      if (!current) throw new Error(`Restriction ${restrictionId} was not found.`);
-      const now = this.now();
-      const nextRevision = Math.max(record.ruleRevision ?? 0, this.effectiveRuleRevision(projectId)) + 1;
-      const messageId = input.messageId ?? randomUUID();
-      const added: ProjectRestriction[] = [];
-
-      const updated = (record.restrictions ?? []).map((entry): ProjectRestriction => {
-        if (entry.id !== restrictionId) return entry;
-        if (input.decision === 'confirm-block') {
-          return { ...entry, status: 'active', ruleRevision: nextRevision, updatedAt: now };
-        }
-        if (input.decision === 'revoke') {
-          return { ...entry, status: 'revoked', updatedAt: now };
-        }
-        return { ...entry, status: 'superseded', updatedAt: now };
-      });
-
-      if (input.decision === 'narrow') {
-        for (const kind of input.narrowedKinds ?? []) {
-          added.push({
-            id: randomUUID(),
-            verbatim: input.verbatim,
-            messageId,
-            source: input.source,
-            scope: current.scope,
-            kind,
-            ruleRevision: nextRevision,
-            status: 'active',
-            supersedesId: restrictionId,
-            createdAt: now,
-            updatedAt: now,
-          });
-        }
-      }
-
-      const restrictions = [...updated, ...added];
-      const decision: UserDecision = {
-        id: randomUUID(),
-        verbatim: input.verbatim,
-        messageId,
-        source: input.source,
-        scope: current.scope,
-        kind: input.decision === 'revoke' ? 'revocation' : 'clarification',
-        ruleRevision: nextRevision,
-        status: input.decision === 'revoke' ? 'revoked' : 'active',
-        supersedesId: restrictionId,
-        restrictionIds: added.length ? added.map((entry) => entry.id) : [restrictionId],
-        createdAt: now,
-        updatedAt: now,
-      };
-      const downgradeProtection = syncDowngradeProtection(
-        record.downgradeProtection,
-        restrictions,
-        nextRevision,
-        now,
+      const { next, nextRevision, decision } = this.restrictionCoordinator.buildClarificationUpdate(
+        record,
+        restrictionId,
+        input,
+        this.effectiveRuleRevision(projectId),
+        this.now(),
       );
-      const next: ProjectRecord = this.appendDeliveryEvent(
-        {
-          ...record,
-          ruleRevision: nextRevision,
-          restrictions,
-          userDecisions: [...(record.userDecisions ?? []), decision],
-        },
-        'decision',
-        `Decision (${decision.kind}, rev ${String(nextRevision)}): ${decision.verbatim}`,
-        decision.messageId,
+      const saved = await this.replace(
+        this.appendDeliveryEvent(
+          next,
+          'decision',
+          `Decision (${decision.kind}, rev ${String(nextRevision)}): ${decision.verbatim}`,
+          decision.messageId,
+        ),
       );
-      if (downgradeProtection) next.downgradeProtection = downgradeProtection;
-      else delete next.downgradeProtection;
-      const saved = await this.replace(next);
       await this.writeLead(saved);
       return { ruleRevision: nextRevision, restrictions: saved.restrictions ?? [] };
     });
   }
 
-  /** Explicitly revokes an active restriction ONLY from a trusted user source. */
   revokeRestriction(
     projectId: string,
     restrictionId: string,
@@ -1423,50 +768,12 @@ export class ProjectService {
 
   /** Enforces strict cross-project boundaries for files, attachments, caches, waiting items, backups, and search. */
   async assertResourceAccess(projectId: string, request: ProjectResourceAccessInput): Promise<void> {
-    const actor = this.record(projectId);
-    const allowedRoots = [
-      this.folder.folder(actor.id),
-      actor.cwd,
-      ...workersOf(actor.tasks).flatMap(({ worktree }) => worktree ?? []),
-    ];
-    const otherProjectRoots = new Map<string, readonly string[]>();
-    for (const other of this.records) {
-      if (other.id === actor.id) continue;
-      const roots = [
-        this.folder.folder(other.id),
-        ...workersOf(other.tasks).flatMap(({ worktree }) => worktree ?? []),
-      ];
-      if (other.cwd !== actor.cwd && !isPathInside(other.cwd, actor.cwd)) {
-        roots.push(other.cwd);
-      }
-      otherProjectRoots.set(other.id, roots);
-    }
-    for (const item of this.quarantined) {
-      if (item.projectId && item.projectId !== actor.id && !otherProjectRoots.has(item.projectId)) {
-        try {
-          otherProjectRoots.set(item.projectId, [this.folder.folder(item.projectId)]);
-        } catch {
-          // Invalid quarantined folder name cannot be joined; ignore.
-        }
-      }
-    }
-    const waitingIds = new Set(actor.waiting.map((item) => item.id));
-    const sessionIds = new Set<string>();
-    if (actor.lead.appSessionId) sessionIds.add(actor.lead.appSessionId);
-    for (const prior of actor.earlierLeads ?? []) sessionIds.add(prior.appSessionId);
-    for (const task of actor.tasks) {
-      if (task.rescue?.appSessionId) sessionIds.add(task.rescue.appSessionId);
-      for (const worker of task.workers) {
-        if (worker.appSessionId) sessionIds.add(worker.appSessionId);
-      }
-    }
-    const scope: ProjectScopeContext = {
-      projectId: actor.id,
-      allowedRoots,
-      otherProjectRoots,
-      waitingIds,
-      sessionIds,
-    };
+    const scope = buildProjectScopeContext(
+      this.record(projectId),
+      this.records,
+      this.quarantined.map((item) => item.projectId),
+      (id) => this.folder.folder(id),
+    );
     await assertProjectResourceAccess(scope, request);
   }
 
@@ -1482,53 +789,27 @@ export class ProjectService {
     targetSlug: string,
     options: { explicitlySelectedByUser: boolean },
   ): Promise<ProjectCopiedProvenance> {
-    return this.change(async () => {
-      if (!options.explicitlySelectedByUser) {
-        throw new CrossProjectAccessError(
-          targetProjectId,
-          'file',
-          `Implicit cross-project copy from ${sourceProjectId} to ${targetProjectId} is refused; explicit user selection is required.`,
-          sourceProjectId,
-        );
-      }
-      if (sourceProjectId === targetProjectId) {
-        throw new Error('Source and target Projects must differ for a cross-project copy.');
-      }
-      this.record(sourceProjectId);
-      const target = this.leadRecord(targetProjectId);
-      const sourceFile = await this.folder.read(sourceProjectId, sourcePath);
-      const targetPath = `notes/${targetSlug}.md`;
-      const copiedAt = this.now();
-      const baseProvenance = {
+    return this.change(() => {
+      if (options.explicitlySelectedByUser && sourceProjectId !== targetProjectId)
+        this.record(sourceProjectId);
+      const target = options.explicitlySelectedByUser
+        ? this.leadRecord(targetProjectId)
+        : this.record(targetProjectId);
+      return copyProjectFileReadOnly({
+        folder: this.folder,
         sourceProjectId,
         sourcePath,
-        sourceVersion: sourceFile.version,
-        copiedAt,
-        readOnly: true as const,
-        inheritedPermissions: [] as [],
-      };
-      const wrapped = formatProvenanceCopy(sourceFile.content, baseProvenance);
-      const targetVersion = await this.folder.write(targetProjectId, targetPath, wrapped);
-      const provenance: ProjectCopiedProvenance = {
-        ...baseProvenance,
-        targetPath,
-        targetVersion,
-      };
-      try {
-        await this.replace({
-          ...target,
-          copiedProvenance: [...(target.copiedProvenance ?? []), provenance],
-        });
-      } catch (error) {
-        await this.folder.restore(targetProjectId, targetPath, undefined);
-        throw error;
-      }
-      return provenance;
+        target,
+        targetSlug,
+        explicitlySelectedByUser: options.explicitlySelectedByUser,
+        now: this.now(),
+        replace: (next) => this.replace(next),
+      });
     });
   }
 
   private view(record: ProjectRecord): ProjectView {
-    return view(record, this.folder.folder(record.id));
+    return projectView(record, this.folder.folder(record.id));
   }
 
   list(): ProjectView[] {
@@ -1612,13 +893,11 @@ export class ProjectService {
           pendingKey: { ...delivery.pendingKey, recipientAppSessionId: appSessionId },
           updatedAt: this.now(),
         };
-        this.leadDeliveryOverlays.set(projectId, updatedDelivery);
+        this.recoveryCoordinator.setOverlay(projectId, updatedDelivery);
         nextRecord = { ...nextRecord, leadDelivery: updatedDelivery };
       }
       const saved = await this.replace(nextRecord, checkCurrent);
-      if (saved.leadDelivery && this.leadDeliveryOverlays.get(projectId) === nextRecord.leadDelivery) {
-        this.leadDeliveryOverlays.delete(projectId);
-      }
+      this.recoveryCoordinator.clearOverlay(projectId, nextRecord.leadDelivery);
       await this.writeLeadAfter(saved);
     });
   }
@@ -1659,43 +938,6 @@ export class ProjectService {
     return this.change(async () => {
       const time = this.now();
       const id = randomUUID();
-      const detectedGoalRules = extractRestrictionsFromUserText(input.goal);
-      const goalMessageId = `goal:${id}`;
-      const goalRestrictions: ProjectRestriction[] = detectedGoalRules.map((entry) => ({
-        id: randomUUID(),
-        verbatim: input.goal,
-        messageId: goalMessageId,
-        source: 'project.create',
-        scope: 'project',
-        kind: entry.kind,
-        ruleRevision: 1,
-        status: entry.status,
-        ...(entry.clarificationPrompt ? { clarificationPrompt: entry.clarificationPrompt } : {}),
-        createdAt: time,
-        updatedAt: time,
-      }));
-      const goalDecisions: UserDecision[] = goalRestrictions.length
-        ? [
-            {
-              id: randomUUID(),
-              verbatim: input.goal,
-              messageId: goalMessageId,
-              source: 'project.create',
-              scope: 'project',
-              kind: 'restriction',
-              ruleRevision: 1,
-              status: goalRestrictions.some((entry) => entry.status === 'pending-clarification')
-                ? 'pending-clarification'
-                : 'active',
-              restrictionIds: goalRestrictions.map((entry) => entry.id),
-              createdAt: time,
-              updatedAt: time,
-            },
-          ]
-        : [];
-      const downgradeProtection = goalRestrictions.length
-        ? syncDowngradeProtection(undefined, goalRestrictions, 1, time)
-        : undefined;
       const record: ProjectRecord = {
         id,
         name,
@@ -1707,14 +949,7 @@ export class ProjectService {
         wakes: [],
         inbox: [],
         waiting: [],
-        ...(goalRestrictions.length
-          ? {
-              ruleRevision: 1,
-              restrictions: goalRestrictions,
-              userDecisions: goalDecisions,
-            }
-          : {}),
-        ...(downgradeProtection ? { downgradeProtection } : {}),
+        ...this.restrictionCoordinator.buildGoalRestrictions(id, input.goal, time),
         createdAt: time,
         updatedAt: time,
       };
@@ -1756,31 +991,15 @@ export class ProjectService {
         return this.view(record);
       let next = withLead(withoutLeadFailure(record), lead);
       if (record.leadDelivery || record.lead.appSessionId) {
-        const base = this.baseLeadDelivery(record);
-        const now = this.now();
-        const seq = base.eventSeqHighWater + 1;
-        const nextDelivery: LeadDeliveryState = {
-          leadGeneration: base.leadGeneration + 1,
-          compactionSeq: base.compactionSeq,
-          eventSeqHighWater: seq,
-          taskRevision: base.taskRevision,
-          invalidatedReason: 'lead-replaced',
-          ...(base.confirmed ? { confirmed: base.confirmed } : {}),
-          deliveredUserMessageIds: [],
-          signalReliability: lead.provider === 'droid' ? 'reliable' : 'unreliable',
-          recentEvents: [
-            ...(base.recentEvents ?? []),
-            {
-              seq,
-              kind: 'lead-replaced' as const,
-              summary: `Lead replaced (${lead.provider})`,
-              ruleRevision: this.effectiveRuleRevision(projectId),
-              at: now,
-            },
-          ].slice(-RECENT_STATE_EVENT_LIMIT),
-          updatedAt: now,
-        };
-        this.leadDeliveryOverlays.set(projectId, nextDelivery);
+        const nextDelivery = buildLeadReplacedDeliveryState(
+          record,
+          this.recoveryCoordinator.stateOf(record),
+          `Lead replaced (${lead.provider})`,
+          lead.provider,
+          this.effectiveRuleRevision(projectId),
+          this.now(),
+        );
+        this.recoveryCoordinator.setOverlay(projectId, nextDelivery);
         next = { ...next, leadDelivery: nextDelivery };
       }
       if (record.lead.appSessionId && record.archivedAt === undefined)
@@ -1789,7 +1008,7 @@ export class ProjectService {
           `${NEW_LEAD}: the user moved the lead to you from another chat, which has stopped. Carry on from LEAD.md, TEAM.md and PLAN.md above.`,
         );
       const saved = await this.replace(next);
-      this.leadDeliveryOverlays.delete(projectId);
+      this.recoveryCoordinator.clearOverlay(projectId);
       return this.view(await this.writeLeadAfter(saved));
     });
   }
@@ -2116,105 +1335,16 @@ export class ProjectService {
       };
       checkWithRules();
       const { plan, tasks } = await this.planAt(record, launch.planVersion);
-      const task = tasks.find((t) => t.id === taskId);
-      const spec = plan.tasks.find((t) => t.id === taskId);
-      if (!task || !spec || task.state === 'done' || task.pendingQuestion)
-        throw new Error(`${taskId} is not ready to start.`);
-      const { workerId, label, harness, model, worktree, branch, baseCommit, appSessionId, ports } =
-        launch;
-      const previous = task.workers.find((w) => w.id === workerId);
-      if (previous) this.assertWorkerSettled(previous);
-      // Here, in the same change as the binding, so a concurrent move or start cannot slip past it.
-      const others = tasks.map((t) =>
-        t === task ? { ...t, workers: t.workers.filter((w) => w !== previous) } : t,
-      );
-      checkReview(others, plan, spec, { label, harness });
-      const workers = workersOf(tasks);
-      if (
-        previous !== launch.expectedWorker ||
-        (!previous && workers.some((worker) => worker.id === workerId))
-      )
-        throw new Error('Worker availability changed. Try starting the task again.');
-      if (previous) {
-        if (previous.state !== 'paused' && previous.state !== 'queued' && previous.state !== 'done')
-          throw new Error(`${workerId} is not ready to start.`);
-        const firstCheckout =
-          previous.state === 'queued' &&
-          !previous.worktree &&
-          previous.queuedLaunch?.restart === false;
-        if (
-          (previous.harness !== harness && !launch.moved) ||
-          (!firstCheckout && (previous.worktree !== worktree || previous.branch !== branch))
-        )
-          throw new Error(`${workerId} must restart on the same harness in its own worktree.`);
-        // Auto-fix may run in a done worker's chat; reserving it shares this queue.
-        if (previous.appSessionId && this.autoFixSlots.has(previous.appSessionId))
-          throw new Error(`${workerId} is fixing its pull request. Restart it once that is done.`);
-      }
-      if (
-        appSessionId &&
-        (appSessionId === record.lead.appSessionId ||
-          workers.some((w) => w !== previous && w.appSessionId === appSessionId))
-      )
-        throw new Error(`${taskId} needs a worker session of its own.`);
-      // Only Projects from before one checkout per worker share a checkout; its workers take turns.
-      const other = workers.find(
-        (w) =>
-          w !== previous &&
-          worktree !== undefined &&
-          w.worktree === worktree &&
-          (w.pendingStart !== undefined ||
-            (w.state !== 'done' && w.state !== 'paused' && w.state !== 'stopped') ||
-            (w.appSessionId !== undefined && this.autoFixSlots.has(w.appSessionId))),
-      );
-      if (other)
-        throw new Error(
-          `${other.id} is still working in this checkout. Start ${workerId} once it is done.`,
-        );
-      // A dependency may have resolved while the start was being prepared.
-      // Finish saving that queue entry so normal promotion can pick it up.
-      const admission: WorkerAdmission = launch.queuedLaunch
-        ? { state: 'queued', position: queuedWorkers(tasks).length + 1 }
-        : { state: 'working' };
-      if (
-        launch.queuedLaunch
-          ? appSessionId !== undefined
-          : !appSessionId || !worktree || !branch || isBlocked(tasks, spec)
-      )
-        throw new Error('Worker availability changed. Try starting the task again.');
-      const bound: ProjectWorker = {
-        ...previous,
-        id: workerId,
-        title: launch.title ?? previous?.title ?? spec.title,
-        label,
-        harness,
-        modelId: model,
-        worktree,
-        branch,
-        baseCommit,
-        appSessionId: appSessionId ?? previous?.appSessionId,
-        ports,
-        state: admission.state,
-      };
-      if (admission.state === 'working') {
-        delete bound.queuedAt;
-        delete bound.queuedLaunch;
-      } else {
-        if (!launch.queuedLaunch || previous?.state === 'queued')
-          throw new Error(`${workerId} is already queued.`);
-        bound.queuedLaunch = launch.queuedLaunch;
-        bound.queuedAt = workers.reduce(
-          (at, w) => Math.max(at, (w.queuedAt ?? w.pendingStart?.previous?.queuedAt ?? 0) + 1),
-          this.now(),
-        );
-      }
-      const updated = {
-        ...task,
-        workers: previous
-          ? task.workers.map((w) => (w === previous ? bound : w))
-          : [...task.workers, bound],
-      };
-      const next = { ...record, tasks: tasks.map((t) => (t === task ? updated : t)) };
+      const { admission, bound, next } = validateAndBuildWorkerAdmission({
+        record,
+        plan,
+        tasks,
+        taskId,
+        launch,
+        autoFixSlots: this.autoFixSlots,
+        now: this.now(),
+        assertWorkerSettled: (w) => this.assertWorkerSettled(w),
+      });
       return {
         ...admission,
         ...(await this.bindWorker(next, taskId, bound, { ...launch, checkCurrent: checkWithRules })),
@@ -2242,29 +1372,14 @@ export class ProjectService {
       ...launch.brief,
       fields: { ...launch.brief.fields, ports: bound.ports },
     });
-    const previous = launch.expectedWorker;
-    bound.pendingStart = {
-      ...(previous && !previous.worktree && bound.worktree && { clearCheckout: true }),
-      previous:
-        previous &&
-        (previous.state === 'paused' || previous.state === 'queued' || previous.state === 'done')
-          ? {
-              state: previous.state,
-              harness: previous.harness,
-              assignmentId: previous.assignmentId,
-              appSessionId: previous.appSessionId,
-              modelId: previous.modelId,
-              title: previous.title,
-              queuedAt: previous.queuedAt,
-              ports: previous.ports,
-              queuedLaunch: previous.queuedLaunch,
-            }
-          : undefined,
-      previousBrief: oldBrief?.content,
-      previousCanonical: latest?.content,
+    bound.pendingStart = buildPendingWorkerStart({
+      previous: launch.expectedWorker,
+      bound,
+      oldBriefContent: oldBrief?.content,
+      latestCanonicalContent: latest?.content,
       previousBriefFrom: record.tasks.find((t) => t.id === taskId)?.briefFrom,
       briefVersion: fileVersion(brief),
-    };
+    });
     const cleanup = { removeUnstartedWorktree: launch.removeUnstartedWorktree };
     this.starting.set(assignmentId, { ...cleanup, status: 'starting' });
     try {
@@ -2711,31 +1826,14 @@ export class ProjectService {
         const worktree = deliveryWorktree?.(gate);
         if (deliveryWorktree && !worktree)
           throw new Error('This Project worker is no longer active.');
-        const waiting = record.waiting.filter((item) => item !== gate);
-        const command = 'command' in gate.step ? gate.step.command : undefined;
-        let approved: ProjectCommandGrant | undefined;
-        if (command && decision === 'Approve') {
-          if (!worktree) throw new Error('This Project worker has no worktree.');
-          approved = {
-            command,
-            assignmentId: gate.assignmentId,
-            worktree,
-            expiresAt: this.now() + 30 * 60_000,
-          };
-        }
-        let oldest: ProjectCommandGrant | undefined;
-        const tasks = mapWorkers(record.tasks, (worker) => {
-          if (!command || worker.id !== gate.workerId) return worker;
-          const grants = worker.commandGrants ?? [];
-          if (approved && grants.length === COMMAND_GRANT_LIMIT) oldest = grants[0];
-          return {
-            ...worker,
-            commandGrants: approved
-              ? [...grants, approved]
-              : grants.filter((entry) => entry.command !== command),
-          };
-        });
-        const saved = await this.replace({ ...record, tasks, waiting });
+        const { next, approved, oldest } = applyGateAnswerToRecord(
+          record,
+          gate,
+          decision,
+          worktree,
+          this.now(),
+        );
+        const saved = await this.replace(next);
         await this.writeLead(saved);
         const kept = workersOf(saved.tasks).find(
           (worker) => worker.id === gate.workerId,
@@ -2752,18 +1850,9 @@ export class ProjectService {
           const record = this.find(projectId);
           if (!record || delivery.signal.aborted || !ownsGate(record, gate)) return;
           if ('requestId' in gate.step && deliveryWorktree && !deliveryWorktree(gate)) return;
-          const tasks = mapWorkers(record.tasks, (worker) => {
-            if (!grant || worker.id !== gate.workerId) return worker;
-            const commandGrants = (worker.commandGrants ?? []).filter((entry) => entry !== grant);
-            // Reconciliation drops expired grants and keeps the newest eight.
-            if (evicted) commandGrants.unshift(evicted);
-            return { ...worker, commandGrants };
-          });
-          const replaced = record.waiting.some(
-            (item) => item.kind === 'gate' && item.workerId === gate.workerId,
+          await this.writeLead(
+            await this.replace(rollbackGateAnswerToRecord(record, gate, grant, evicted)),
           );
-          const waiting = replaced ? record.waiting : [...record.waiting, gate];
-          await this.writeLead(await this.replace({ ...record, tasks, waiting }));
         });
         throw error;
       }
@@ -3297,32 +2386,13 @@ export class ProjectService {
             messageId: wake.messageId,
           })
         : undefined;
-    return this.change(async () => {
-      try {
-        const record = this.leadRecord(projectId);
-        const withRules = staged?.batch
-          ? this.applyStagedBatchToRecord(record, staged.batch)
-          : record;
+    return this.change(() =>
+      this.runWithStagedRestriction(projectId, staged, wake.text, async (applyRules) => {
+        const withRules = applyRules(this.leadRecord(projectId));
         const inbox = this.appendWake(withRules, this.leadWake(wake.kind, wake.text));
-        const saved = await this.writeLeadAfter(await this.replace({ ...withRules, inbox }));
-        if (staged?.batch) {
-          this.liveActionOutcomes.delete(projectId);
-          this.settleStagedOverlay(projectId, staged.batch);
-        }
-        return void saved;
-      } catch (error) {
-        if (staged?.batch) {
-          this.settleStagedOverlay(projectId, staged.batch, error);
-          throw new RestrictionPersistenceError(
-            projectId,
-            staged.batch.ruleRevision,
-            `Restriction "${wake.text}" could not be saved (${error instanceof Error ? error.message : String(error)}). Affected capabilities remain paused until saved.`,
-            error,
-          );
-        }
-        throw error;
-      }
-    });
+        await this.writeLeadAfter(await this.replace({ ...withRules, inbox }));
+      }),
+    );
   }
 
   private appendWake(record: ProjectRecord, wake: LeadWake) {
@@ -3483,16 +2553,14 @@ export class ProjectService {
             messageId: `answer:${waitingId}:${answer}`,
           })
         : undefined;
-    return this.change(async () => {
-      try {
+    return this.change(() =>
+      this.runWithStagedRestriction(projectId, staged, answer, async (applyRules) => {
         const record = this.leadRecord(projectId);
         // Another window may have answered first; its answer stands.
         const item = record.waiting.find(({ id }) => id === waitingId);
         if (!item) throw new Error('That is no longer waiting on you.');
         if (item.kind === 'gate') throw new Error('A gate goes back to its worker, not the lead.');
-        const withRules = staged?.batch
-          ? this.applyStagedBatchToRecord(record, staged.batch)
-          : record;
+        const withRules = applyRules(record);
         const who = from === 'bot' ? 'Bot' : 'The user';
         const text =
           item.kind === 'question'
@@ -3502,30 +2570,17 @@ export class ProjectService {
         const stays = item.kind === 'failure' && !item.choices;
         const answered = {
           ...withRules,
-          waiting: stays ? withRules.waiting : withRules.waiting.filter((entry) => entry.id !== item.id),
+          waiting: stays
+            ? withRules.waiting
+            : withRules.waiting.filter((entry) => entry.id !== item.id),
           inbox: this.appendWake(withRules, this.leadWake(from, text)),
         };
         const leadFailure = item.kind === 'failure' && item.taskId === undefined;
         await this.writeLeadAfter(
           await this.replace(leadFailure ? withoutHeldLead(answered) : answered),
         );
-        if (staged?.batch) {
-          this.liveActionOutcomes.delete(projectId);
-          this.settleStagedOverlay(projectId, staged.batch);
-        }
-      } catch (error) {
-        if (staged?.batch) {
-          this.settleStagedOverlay(projectId, staged.batch, error);
-          throw new RestrictionPersistenceError(
-            projectId,
-            staged.batch.ruleRevision,
-            `Restriction "${answer}" could not be saved (${error instanceof Error ? error.message : String(error)}). Affected capabilities remain paused until saved.`,
-            error,
-          );
-        }
-        throw error;
-      }
-    });
+      }),
+    );
   }
 
   /**
@@ -3623,35 +2678,19 @@ export class ProjectService {
       const waiting = record.waiting.filter((item) => item.id !== waitingId);
       let next = this.takenOver({ ...withLead(withoutHeldLead(record), lead), waiting }, reason);
       if (record.leadDelivery || record.lead.appSessionId) {
-        const base = this.baseLeadDelivery(record);
-        const now = this.now();
-        const seq = base.eventSeqHighWater + 1;
-        const nextDelivery: LeadDeliveryState = {
-          leadGeneration: base.leadGeneration + 1,
-          compactionSeq: base.compactionSeq,
-          eventSeqHighWater: seq,
-          taskRevision: base.taskRevision,
-          invalidatedReason: 'lead-replaced',
-          ...(base.confirmed ? { confirmed: base.confirmed } : {}),
-          deliveredUserMessageIds: [],
-          signalReliability: lead.provider === 'droid' ? 'reliable' : 'unreliable',
-          recentEvents: [
-            ...(base.recentEvents ?? []),
-            {
-              seq,
-              kind: 'lead-replaced' as const,
-              summary: `Lead restarted (${lead.provider})`,
-              ruleRevision: this.effectiveRuleRevision(projectId),
-              at: now,
-            },
-          ].slice(-RECENT_STATE_EVENT_LIMIT),
-          updatedAt: now,
-        };
-        this.leadDeliveryOverlays.set(projectId, nextDelivery);
+        const nextDelivery = buildLeadReplacedDeliveryState(
+          record,
+          this.recoveryCoordinator.stateOf(record),
+          `Lead restarted (${lead.provider})`,
+          lead.provider,
+          this.effectiveRuleRevision(projectId),
+          this.now(),
+        );
+        this.recoveryCoordinator.setOverlay(projectId, nextDelivery);
         next = { ...next, leadDelivery: nextDelivery };
       }
       const saved = await this.replace(next);
-      this.leadDeliveryOverlays.delete(projectId);
+      this.recoveryCoordinator.clearOverlay(projectId);
       await this.writeLeadAfter(saved);
     });
   }
@@ -3749,376 +2788,9 @@ export class ProjectService {
   }
 }
 
-const waitingOrder: Record<ProjectWaiting['kind'], number> = {
-  gate: 0,
-  failure: 1,
-  question: 2,
-};
-
-function sessionOwners(records: readonly ProjectRecord[]): Map<string, ProjectRecord> {
-  const owners = new Map<string, ProjectRecord>();
-  for (const record of records)
-    for (const { appSessionId } of [
-      record.lead,
-      ...workersOf(record.tasks),
-      ...record.tasks.flatMap(({ rescue }) => rescue ?? []),
-    ])
-      if (appSessionId && !owners.has(appSessionId)) owners.set(appSessionId, record);
-  return owners;
-}
-
-export function workersOf(tasks: readonly ProjectTask[]) {
-  return tasks.flatMap((task) => task.workers);
-}
-
-function mapWorkers(tasks: ProjectTask[], edit: (worker: ProjectWorker) => ProjectWorker) {
-  return tasks.map((task) => {
-    const workers = task.workers.map(edit);
-    return workers.some((worker, i) => worker !== task.workers[i]) ? { ...task, workers } : task;
-  });
-}
-
-function ownsGate(record: ProjectRecord, gate: Gate): boolean {
-  const worker = record.tasks
-    .find((t) => t.id === gate.taskId)
-    ?.workers.find((w) => w.id === gate.workerId);
-  return (
-    record.archivedAt === undefined &&
-    worker?.appSessionId === gate.appSessionId &&
-    worker.assignmentId === gate.assignmentId &&
-    (holdsSlot(worker) || (worker.state === 'done' && 'requestId' in gate.step))
-  );
-}
-
-// A worker's failure asks about one stopped run. It goes once that run no
-// longer holds the task: the worker ran again, a later worker is on the task,
-// or the task is done. A start still settling has taken nothing yet.
-function failureStands(record: ProjectRecord, item: Failure): boolean {
-  if (item.workerId === undefined) return true;
-  const task = record.tasks.find((t) => t.id === item.taskId);
-  const run = task?.workers.find((w) => w.id === item.workerId);
-  if (!task || !run) return false;
-  if (run.pendingStart) return true;
-  if (task.state === 'done' || run.state !== 'paused') return false;
-  if (item.workerAppSessionId !== undefined && run.appSessionId !== item.workerAppSessionId)
-    return false;
-  return !task.workers
-    .slice(task.workers.indexOf(run) + 1)
-    .some((w) => !w.pendingStart && w.state !== 'done' && w.state !== 'stopped');
-}
-
-function taskState(task: ProjectTask, blocked: boolean): ProjectTaskState {
-  if (task.state === 'done') return 'done';
-  if (blocked) return 'waiting on you';
-  if (!task.workers.length) return 'planned';
-  if (task.workers.some((w) => w.state === 'working' || w.state === 'done')) return 'working';
-  if (task.workers.some((w) => w.state === 'queued')) return 'queued';
-  return 'paused';
-}
-
-function reconcileWaiting(record: ProjectRecord, now: number): ProjectRecord {
-  const waiting = record.waiting
-    .filter((item) => item.kind !== 'gate' || ownsGate(record, item))
-    .filter((item) => item.kind !== 'failure' || failureStands(record, item))
-    .sort((a, b) => waitingOrder[a.kind] - waitingOrder[b.kind] || a.createdAt - b.createdAt);
-  const updated = mapWorkers(record.tasks, (worker) => {
-    if (worker.commandGrants) {
-      const grants =
-        record.archivedAt === undefined && holdsSlot(worker) && worker.appSessionId
-          ? worker.commandGrants
-              .filter(
-                (grant) => grant.assignmentId === worker.assignmentId && grant.expiresAt > now,
-              )
-              .slice(-COMMAND_GRANT_LIMIT)
-          : [];
-      if (!grants.length || grants.length !== worker.commandGrants.length) {
-        worker = { ...worker };
-        if (grants.length) worker.commandGrants = grants;
-        else delete worker.commandGrants;
-      }
-    }
-    const gated = waiting.some((item) => item.kind === 'gate' && item.workerId === worker.id);
-    if (gated && worker.state === 'working')
-      return { ...worker, state: 'waiting on you', resumeState: 'working' };
-    if (!gated && worker.resumeState) {
-      const { resumeState, ...rest } = worker;
-      return { ...rest, state: resumeState };
-    }
-    return worker;
-  });
-  const tasks = updated.map((task) => {
-    const items = waiting.filter((item) => item.taskId === task.id);
-    const state = taskState(task, items.length > 0);
-    const pendingQuestion = items.find((item) => item.kind === 'question')?.id;
-    if (task.state === state && task.pendingQuestion === pendingQuestion) return task;
-    const next = { ...task, state };
-    if (pendingQuestion) next.pendingQuestion = pendingQuestion;
-    else delete next.pendingQuestion;
-    return next;
-  });
-  return { ...record, tasks, waiting };
-}
-
-/** One failure item per task, and one for the lead. */
-function withoutHeldLead(record: Readonly<ProjectRecord>): ProjectRecord {
-  const released = { ...record };
-  delete released.heldLead;
-  return released;
-}
-
-// A failed lead the user moves on from, as a restart would: its hold, its
-// failure item (the one without a task) and a reset it waits for go.
-function withoutLeadFailure(record: ProjectRecord): ProjectRecord {
-  const held = record.heldLead;
-  if (held === undefined || held !== record.lead.appSessionId) return record;
-  return {
-    ...withoutHeldLead(record),
-    waiting: record.waiting.filter((item) => item.kind !== 'failure' || item.taskId !== undefined),
-    wakes: record.wakes.filter((wake) => wake.kind !== 'time' || wake.resumes !== held),
-  };
-}
-
-// A replaced lead that had a chat stays on the record, so the Project's conversation keeps its words.
-function withLead(record: ProjectRecord, lead: ProjectLead): ProjectRecord {
-  const { appSessionId } = record.lead;
-  if (!appSessionId || appSessionId === lead.appSessionId) return { ...record, lead };
-  const previous = { ...record.lead, appSessionId };
-  return { ...record, lead, earlierLeads: [...(record.earlierLeads ?? []), previous] };
-}
-
-function interruptedStartText(taskId: string, { id, title }: ProjectWorker): string {
-  const workerName = title ? `${title} (${taskId}/${id})` : `${taskId}'s worker ${id}`;
-  return `DROIDEX stopped while ${workerName} was starting, so it cannot tell whether the worker began. Its worktree and brief are kept, and it will not be resumed or started again until you check it.`;
-}
-
-export function unsettledStartText(taskId: string, workerId: string, title?: string): string {
-  const workerName = title ? `${title} (${taskId}/${workerId})` : `${taskId}'s worker ${workerId}`;
-  return `${workerName} did not confirm its start, or could not be stopped after its start failed, so DROIDEX cannot tell whether it is running. Its worktree and brief are kept, and it will not be resumed or started again until you check it.`;
-}
-
-function startItemId(task: ProjectWorker): string {
-  return `start-${task.assignmentId ?? task.id}`;
-}
-
-function holdsSlot(task: ProjectWorker): boolean {
-  return (task.resumeState ?? task.state) === 'working';
-}
-
-function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false) {
-  return workersOf(tasks)
-    .filter(
-      (worker) =>
-        worker.state === 'queued' && worker.queuedLaunch && (!settledOnly || !worker.pendingStart),
-    )
-    .sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0))
-    .map((worker) => worker.id);
-}
-
-export function isBlocked(tasks: readonly ProjectTask[], spec: { dependsOn?: string[] }) {
-  return (
-    spec.dependsOn?.some((id) => !tasks.some((task) => task.id === id && task.state === 'done')) ??
-    false
-  );
-}
-
-function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): ProjectTask[] {
-  for (const task of record.tasks) {
-    if (plan.tasks.some((entry) => entry.id === task.id)) continue;
-    if (task.state === 'waiting on you' || record.waiting.some((item) => item.taskId === task.id))
-      throw new Error(`${task.id} is waiting on you, so it stays in the plan.`);
-    if (task.workers.some(holdsSlot))
-      throw new Error(`${task.id} still has a worker, so it stays in the plan.`);
-    if (protectsTask(task))
-      throw new Error(`${task.id} has a worker or is done, so it stays in the plan.`);
-  }
-  return plan.tasks.map(({ id, title, dependsOn }) => {
-    const task = record.tasks.find((task) => task.id === id);
-    const dependencies = dependsOn?.length ? dependsOn : undefined;
-    if (!task)
-      return {
-        id,
-        title,
-        ...(dependencies && { dependsOn: dependencies }),
-        state: 'planned',
-        workers: [],
-      };
-    if (task.title === title && task.dependsOn?.join() === dependencies?.join()) return task;
-    return { ...task, title, dependsOn: dependencies };
-  });
-}
-
-function protectsTask(task: ProjectTask) {
-  return task.workers.length > 0 || task.state === 'done';
-}
-
-export function checkReview(...args: Parameters<typeof reviewConflict>) {
-  const conflict = reviewConflict(...args);
-  if (conflict) throw new Error(conflict);
-}
-
-/** Why the candidate may not work on this task's harness: it would review its own build, or build what it reviews. */
-export function reviewConflict(
-  tasks: readonly ProjectTask[],
-  plan: ProjectPlan,
-  spec: ProjectPlan['tasks'][number],
-  candidate: Pick<ProjectWorker, 'label' | 'harness'>,
-): string | undefined {
-  const isReviewer = (worker: Pick<ProjectWorker, 'label'>, task: ProjectPlan['tasks'][number]) =>
-    worker.label.toLowerCase() === 'reviewer' || task.reviews !== undefined;
-  const isBuilder = (worker: Pick<ProjectWorker, 'label'>, task: ProjectPlan['tasks'][number]) => {
-    const role = worker.label.toLowerCase();
-    return !isReviewer(worker, task) && role !== 'tester' && role !== 'qa';
-  };
-  const reviewer = isReviewer(candidate, spec);
-  const builder = isBuilder(candidate, spec);
-  for (const other of plan.tasks) {
-    const workers = tasks.find((t) => t.id === other.id)?.workers ?? [];
-    if (other.id === spec.id) {
-      if (
-        workers.some(
-          (w) =>
-            w.harness === candidate.harness &&
-            ((reviewer && isBuilder(w, spec)) || (builder && isReviewer(w, spec))),
-        )
-      )
-        return `${spec.id} needs different harnesses for builder and reviewer. Choose another harness.`;
-    } else if ((reviewer && other.id === spec.reviews) || (builder && other.reviews === spec.id)) {
-      if (
-        other.harness === candidate.harness ||
-        workers.some(
-          (w) =>
-            w.harness === candidate.harness &&
-            (reviewer ? isBuilder(w, other) : isReviewer(w, other)),
-        )
-      )
-        return `${spec.id} and ${other.id} need different harnesses for review. Choose another harness.`;
-    }
-  }
-}
-
-/** `moving` is the task whose harness the user's move tap changes. */
-function checkPlanEdits(
-  record: ProjectRecord,
-  plan: ProjectPlan,
-  previous: ProjectPlan | undefined,
-  moving?: string,
-) {
-  for (const task of record.tasks) {
-    if (!protectsTask(task)) continue;
-    const next = plan.tasks.find((entry) => entry.id === task.id);
-    if (!next) continue;
-    const old = previous?.tasks.find((entry) => entry.id === task.id);
-    for (const worker of task.workers) checkReview(record.tasks, plan, next, worker);
-    const state = task.state;
-    if (old && next.harness !== old.harness && task.id !== moving)
-      throw new Error(
-        `${task.id} has run on ${harnessNames[old.harness]}. Changing its harness needs the user's tap: use move_task.`,
-      );
-    if (old && state === 'done' && next.doneWhen !== old.doneWhen)
-      throw new Error(`${task.id} is done; its done-when stays as it was.`);
-    if ((state === 'done' || task.workers.some(holdsSlot)) && isBlocked(record.tasks, next))
-      throw new Error(`${task.id} has already started and cannot wait for unfinished work.`);
-  }
-}
-
-function view(record: ProjectRecord, folder: string): ProjectView {
-  return {
-    id: record.id,
-    name: record.name,
-    goal: record.goal,
-    cwd: record.cwd,
-    folder,
-    ...(record.integrationBranch && { integrationBranch: record.integrationBranch }),
-    lead: record.lead,
-    ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
-    tasks: record.tasks.map(
-      ({ id, title: planTitle, state, workers, resolvedSummary, resolvedAt }) => {
-        // Only a record older than titles whose PLAN.md is gone has none.
-        const title = planTitle ?? id;
-        return {
-          id,
-          title,
-          state,
-          ...(resolvedSummary && { resolvedSummary }),
-          ...(resolvedAt && { resolvedAt }),
-          workers: workers.map(
-            ({
-              id,
-              title: workerTitle,
-              label,
-              harness,
-              state,
-              modelId,
-              appSessionId,
-              pullRequestUrl,
-              lastReport,
-              reportedAt,
-              changedFiles,
-              worktree,
-              baseCommit,
-            }) => ({
-              id,
-              title: workerTitle ?? title,
-              label,
-              harness,
-              state,
-              ...(modelId && { modelId }),
-              ...(appSessionId && { appSessionId }),
-              ...(pullRequestUrl && { pullRequestUrl }),
-              ...(lastReport && { lastReport }),
-              ...(reportedAt !== undefined && { reportedAt }),
-              ...(changedFiles !== undefined && { changedFiles }),
-              ...(worktree && baseCommit && { baseCommit }),
-            }),
-          ),
-        };
-      },
-    ),
-    // A gate exposes the worker's request it holds, or only the command from its step.
-    waiting: record.waiting.map((item) => ({
-      id: item.id,
-      kind: item.kind,
-      ...(item.taskId ? { taskId: item.taskId } : {}),
-      ...(item.workerId ? { workerId: item.workerId } : {}),
-      text: item.text,
-      options: item.options,
-      ...(item.kind === 'gate' && 'requestId' in item.step ? { request: item.step } : {}),
-      ...(item.kind === 'gate' && 'command' in item.step && item.step.command
-        ? { command: item.step.command }
-        : {}),
-      createdAt: item.createdAt,
-    })),
-    createdAt: record.createdAt,
-    updatedAt: record.updatedAt,
-    ...(record.archivedAt === undefined ? {} : { archivedAt: record.archivedAt }),
-  };
-}
-
 async function isDirectory(path: string): Promise<boolean> {
   return stat(path).then(
     (info) => info.isDirectory(),
     () => false,
   );
-}
-
-function gateControlledAction(gate: Gate): ControlledActionRequest {
-  const step = gate.step;
-  if ('requestId' in step) {
-    return {
-      kind: 'approve_gate',
-      taskId: gate.taskId,
-      workerId: gate.workerId,
-      text: [gate.text, step.detail, step.diff].filter(Boolean).join('\n'),
-    };
-  }
-  return {
-    kind: 'approve_gate',
-    taskId: gate.taskId,
-    workerId: gate.workerId,
-    touchesMerge: step.kind === 'merge-to-main',
-    touchesPublish: step.kind === 'deploy',
-    touchesDelete: step.kind === 'delete',
-    touchesOutbound: step.kind === 'send-outside',
-    text: [gate.text, step.what, step.command, step.why].filter(Boolean).join('\n'),
-  };
 }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
+import type { ProjectFolder } from './projectFolder.js';
 import type {
   ProjectCopiedProvenance,
   ProjectDowngradeProtection,
@@ -270,4 +271,100 @@ export async function assertProjectResourceAccess(
       );
     }
   }
+}
+
+export function buildProjectScopeContext(
+  actor: Readonly<ProjectRecord>,
+  records: readonly Readonly<ProjectRecord>[],
+  quarantinedProjectIds: readonly (string | undefined)[],
+  folderFor: (projectId: string) => string,
+): ProjectScopeContext {
+  const workerWorktrees = (record: Readonly<ProjectRecord>) =>
+    record.tasks.flatMap((task) => task.workers.flatMap(({ worktree }) => worktree ?? []));
+  const allowedRoots = [folderFor(actor.id), actor.cwd, ...workerWorktrees(actor)];
+  const otherProjectRoots = new Map<string, readonly string[]>();
+  for (const other of records) {
+    if (other.id === actor.id) continue;
+    const roots = [folderFor(other.id), ...workerWorktrees(other)];
+    if (other.cwd !== actor.cwd && !isPathInside(other.cwd, actor.cwd)) roots.push(other.cwd);
+    otherProjectRoots.set(other.id, roots);
+  }
+  for (const qId of quarantinedProjectIds) {
+    if (qId && qId !== actor.id && !otherProjectRoots.has(qId)) {
+      try {
+        otherProjectRoots.set(qId, [folderFor(qId)]);
+      } catch {
+        // Invalid quarantined folder name cannot be joined; ignore.
+      }
+    }
+  }
+  const waitingIds = new Set(actor.waiting.map((item) => item.id));
+  const sessionIds = new Set<string>();
+  if (actor.lead.appSessionId) sessionIds.add(actor.lead.appSessionId);
+  for (const prior of actor.earlierLeads ?? []) sessionIds.add(prior.appSessionId);
+  for (const task of actor.tasks) {
+    if (task.rescue?.appSessionId) sessionIds.add(task.rescue.appSessionId);
+    for (const worker of task.workers) if (worker.appSessionId) sessionIds.add(worker.appSessionId);
+  }
+  return { projectId: actor.id, allowedRoots, otherProjectRoots, waitingIds, sessionIds };
+}
+
+export async function copyProjectFileReadOnly(params: {
+  folder: ProjectFolder;
+  sourceProjectId: string;
+  sourcePath: string;
+  target: ProjectRecord;
+  targetSlug: string;
+  explicitlySelectedByUser: boolean;
+  now: number;
+  replace: (record: ProjectRecord) => Promise<ProjectRecord>;
+}): Promise<ProjectCopiedProvenance> {
+  const {
+    folder,
+    sourceProjectId,
+    sourcePath,
+    target,
+    targetSlug,
+    explicitlySelectedByUser,
+    now,
+    replace,
+  } = params;
+  if (!explicitlySelectedByUser) {
+    throw new CrossProjectAccessError(
+      target.id,
+      'file',
+      `Implicit cross-project copy from ${sourceProjectId} to ${target.id} is refused; explicit user selection is required.`,
+      sourceProjectId,
+    );
+  }
+  if (sourceProjectId === target.id) {
+    throw new Error('Source and target Projects must differ for a cross-project copy.');
+  }
+  const sourceFile = await folder.read(sourceProjectId, sourcePath);
+  const targetPath = `notes/${targetSlug}.md`;
+  const baseProvenance = {
+    sourceProjectId,
+    sourcePath,
+    sourceVersion: sourceFile.version,
+    copiedAt: now,
+    readOnly: true as const,
+    inheritedPermissions: [] as [],
+  };
+  const wrapped = formatProvenanceCopy(sourceFile.content, baseProvenance);
+  const targetVersion = await folder.write(target.id, targetPath, wrapped);
+  const provenance: ProjectCopiedProvenance = {
+    ...baseProvenance,
+    targetPath,
+    targetVersion,
+  };
+  try {
+    await replace({
+      ...target,
+      copiedProvenance: [...(target.copiedProvenance ?? []), provenance],
+    });
+  } catch (error) {
+    await folder.restore(target.id, targetPath, undefined);
+    throw error;
+  }
+  return provenance;
 }

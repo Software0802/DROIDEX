@@ -733,7 +733,7 @@ export class BotRuntime {
     files?: string[],
   ): Promise<string> {
     const tasks = this.host.suggestions?.botTasks;
-    const { botId } = this.service.readRecord();
+    const botId = this.service.peek((bot) => bot.botId);
     const found =
       task && tasks?.find(task.workspace, task.key, { botId, isFirst: this.service.isFirst });
     const handed = task && { ...task, brief: found && handedOver(task.workspace, found) };

@@ -192,8 +192,16 @@ test('no Bot reaches what another Bot saved or its folder, however the step name
     });
   };
   const bash = (command: string) => run('exec', 'Bash', { command });
+  const ask = (kind: PermissionKind, raw: Record<string, unknown>) =>
+    interactions.requestApproval({
+      request: {
+        ...{ appSessionId: 'home', requestId: `step-${String(asked++)}`, kind, raw },
+        ...{ canAlwaysAllow: false, title: '', detail: '' },
+      },
+      confirmationType: kind,
+    });
 
-  const refused: [string, () => Promise<string>][] = [
+  const refused: [string, () => unknown][] = [
     ['read', () => run('other', 'Read', { file_path: theirs })],
     ['read by a relative path', () => run('other', 'Read', { file_path: relative(own, theirs) })],
     ['read through a link', () => run('other', 'Read', { file_path: join(own, 'link.json') })],
@@ -218,9 +226,32 @@ test('no Bot reaches what another Bot saved or its folder, however the step name
     ['rm its neighbour', () => bash('rm -rf ../Two-*')],
     ['rm above them', () => bash(`rm -rf '${dirname(homes)}'`)],
     ['find from above', () => bash(`find '${droidexHistoryDir()}' -name '*.json'`)],
+    ['the automations file', () => bash(`cat '${join(droidexUserDataDir(), 'automations.json')}'`)],
+    [
+      'the suggested tasks',
+      () => bash(`sqlite3 '${join(droidexUserDataDir(), 'suggested-tasks.sqlite')}' 'DELETE'`),
+    ],
+    ['the suggested tasks by a pattern', () => bash(`rm '${droidexUserDataDir()}'/suggested-*`)],
+    // As Droid, Codex and the ACP harnesses word their requests.
+    [
+      'as Droid asks',
+      () => harness.permissionHandler({ id: 'home' })(permissionInput('d', `cat '${theirs}'`)),
+    ],
+    ['as Codex asks to run', () => ask('exec', { command: `/bin/zsh -lc "cat '${theirs}'"` })],
+    ['as Codex asks to change', () => ask('edit', { changes: [{ path: theirs, kind: 'update' }] })],
+    [
+      'as ACP asks',
+      () => ask('other', { toolCallId: 't', kind: 'read', locations: [{ path: theirs }] }),
+    ],
+    [
+      'as ACP searches',
+      () => ask('other', { toolCallId: 's', kind: 'search', rawInput: { path: store } }),
+    ],
   ];
   const leaked: string[] = [];
-  for (const [name, step] of refused) if ((await step()) !== 'refuse') leaked.push(name);
+  // Droid has one word for both refusals.
+  for (const [name, step] of refused)
+    if (!['refuse', 'cancel'].includes(String(await step()))) leaked.push(name);
   assert.deepEqual(leaked, []);
   assert.equal(approvalRequests(harness.emitted).length, 0);
 

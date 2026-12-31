@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
-import { basename, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { droidexHistoryDir } from '../droidexPaths.js';
+import { droidexHistoryDir, droidexUserDataDir } from '../droidexPaths.js';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { gatePrompts, type GateApproval } from '../projects/gateApproval.js';
 import { shellCommands, type ShellCommand } from '../projects/gateNet.js';
@@ -16,13 +16,25 @@ export interface BotData {
   folder?: string;
 }
 
+/** Every Bot's automations and suggested tasks are in these, so no Bot's steps touch them. */
+const SHARED_FILES = [
+  'automations.json',
+  'suggested-tasks.sqlite',
+  'suggested-tasks.sqlite-wal',
+  'suggested-tasks.sqlite-shm',
+];
+
 /**
  * Whether a step names what another Bot saved or its folder, to read, change or
  * delete it. A command is read, never confined: a path it only puts together
  * while it runs goes unseen.
  */
 export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: string): boolean {
-  const roots = [canonicalPath(botStoreDirectory(droidexHistoryDir())), botFolder()];
+  const roots = [
+    botStoreDirectory(droidexHistoryDir()),
+    botFolder(),
+    ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
+  ].map(canonicalPath);
   const record = own.record && canonicalPath(own.record);
   const folder = own.folder && canonicalPath(own.folder);
   const isOwn = (path: string) => path === record || (!!folder && pathWithin(folder, path));
@@ -43,7 +55,7 @@ export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: str
       const anyDepth = patterns.indexOf('**');
       const compared = Math.min(below.length, anyDepth < 0 ? patterns.length : anyDepth);
       if (!patterns.slice(0, compared).every((part, i) => matches(part, below[i]))) return false;
-      return deep || anyDepth >= 0 || patterns.length > below.length;
+      return deep || anyDepth >= 0 || patterns.length >= below.length;
     });
   };
 

@@ -187,6 +187,8 @@ type HarnessCliCommand = Extract<ClientCommand, { type: `harness.cli.${string}` 
 export class HarnessCliInstaller {
   private readonly busy = new Set<HarnessCliProvider>();
   private readonly updateErrors = new Map<HarnessCliProvider, string>();
+  private reportsStarted = 0;
+  private lastReported = 0;
 
   constructor(
     private readonly emit: (event: HarnessCliEvent) => void,
@@ -211,7 +213,11 @@ export class HarnessCliInstaller {
   }
 
   private async report(): Promise<void> {
+    const order = ++this.reportsStarted;
     const clis = await Promise.all(HARNESS_CLI_PROVIDERS.map((provider) => this.state(provider)));
+    // One slow CLI can hold a check past a newer one, whose report must stand.
+    if (order < this.lastReported) return;
+    this.lastReported = order;
     this.emit({ type: 'harness.cli.report', clis });
   }
 

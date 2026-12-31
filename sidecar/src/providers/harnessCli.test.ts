@@ -217,3 +217,53 @@ echo 1.0.0
     ['first'],
   );
 });
+
+test('a check that outlasts a finished update does not bring back the old version', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'harness-update-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cli = join(dir, 'cli');
+  execFileSync('mkfifo', ['ready', 'resume'], { cwd: dir });
+  await writeFile(join(dir, 'version'), '1.0.0\n');
+  // The first version query reads 1.0.0, then waits.
+  await writeFile(
+    cli,
+    `#!/bin/sh
+cd "$(dirname "$0")"
+if [ "$1" != "--version" ]; then echo 1.1.0 > version; exit 0; fi
+read version < version
+if mkdir probe 2>/dev/null; then
+  echo ready > ready
+  read reply < resume
+fi
+echo "$version"
+`,
+    { mode: 0o755 },
+  );
+  for (const provider of HARNESS_CLI_PROVIDERS) {
+    const key = HARNESSES[provider].cli.pathEnv;
+    const previous = process.env[key];
+    process.env[key] = cli;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const events: ServerEvent[] = [];
+  const installer = new HarnessCliInstaller(
+    (event) => events.push(event),
+    () => Promise.resolve(),
+  );
+  const check = installer.handle({ type: 'harness.cli.check' });
+  try {
+    await readFile(join(dir, 'ready'));
+    await installer.handle({ type: 'harness.cli.update', provider: 'devin' });
+  } finally {
+    await writeFile(join(dir, 'resume'), '');
+    await check;
+  }
+  const report = events.findLast((event) => event.type === 'harness.cli.report');
+  assert.deepEqual(
+    report?.clis.map((entry) => entry.installed && entry.version),
+    HARNESS_CLI_PROVIDERS.map(() => '1.1.0'),
+  );
+});

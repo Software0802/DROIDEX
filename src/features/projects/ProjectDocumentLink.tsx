@@ -56,7 +56,7 @@ export function ProjectDocumentLink({
             open();
           }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' && event.key !== ' ') return;
+            if (event.key !== 'Enter') return;
             event.preventDefault();
             open();
           }}

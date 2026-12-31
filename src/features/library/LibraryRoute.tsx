@@ -17,7 +17,6 @@ export function LibraryRoute({ workspaceScopes }: { workspaceScopes: readonly Wo
         : null,
       draftChat: current.draftChat,
       libraryVisit: current.libraryVisit,
-      models: current.models,
     }),
     shallowEqual,
   );
@@ -55,12 +54,6 @@ export function LibraryRoute({ workspaceScopes }: { workspaceScopes: readonly Wo
       key={state.libraryVisit}
       projects={projects}
       workspaceScopes={workspaceScopes}
-      defaultProvider={state.activeSession?.provider}
-      defaultModelId={
-        state.activeSession?.modelId ??
-        state.models.find((model) => model.isDefault)?.id ??
-        state.models.at(0)?.id
-      }
       defaultCwd={newChatCwd || undefined}
       onAddArtifactToChat={handleAddArtifactToChat}
       onOpenSession={handleOpenSession}

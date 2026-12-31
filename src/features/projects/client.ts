@@ -37,6 +37,10 @@ export function readProjects(): ProjectsSnapshot {
   return snapshot;
 }
 
+/** Archived by the user. One an import paused stays in the list, waiting for them. */
+export const isPutAway = ({ archivedAt, paused }: ProjectView) =>
+  archivedAt !== undefined && !paused;
+
 export function useProject(projectId: string): ProjectView | undefined {
   return useProjects().projects.find((project) => project.id === projectId);
 }
@@ -48,7 +52,7 @@ export function lastSidebarProjectRows(): number {
 }
 
 function rememberSidebarRows(projects: ProjectView[]): void {
-  const live = projects.filter((project) => project.archivedAt === undefined).length;
+  const live = projects.filter((project) => !isPutAway(project)).length;
   // The archived ones fold into one row.
   const rows = live + (live < projects.length ? 1 : 0);
   try {

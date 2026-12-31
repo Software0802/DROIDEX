@@ -394,6 +394,7 @@ export class ProjectService {
     return this.change(async () => {
       const record = this.record(projectId);
       const next = { ...(archived ? withoutLeadFailure(record) : record) };
+      delete next.paused;
       if (archived) {
         next.archivedAt = this.now();
         // An archived Project wakes no one.
@@ -2531,6 +2532,7 @@ function view(record: ProjectRecord, folder: string): ProjectView {
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     ...(record.archivedAt === undefined ? {} : { archivedAt: record.archivedAt }),
+    ...(record.paused && { paused: true }),
   };
 }
 

@@ -33,6 +33,7 @@ import { ChatDraftContext, useEditChatDraft } from '../composer-drafts/chatDraft
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../providers/providerIdentity';
 import { messageProject, setProjectLead, type ProjectLeadChoice } from './projectCommands';
 import { answeredWords, answerRecorded, recordedAnswer } from './givenAnswers';
+import { ContinueProject } from './ContinueProject';
 import { AnsweredPrompt, InlinePrompts, type GivenAnswer } from './InlinePrompts';
 import { LeadPicker, useLeadModel } from './LeadPicker';
 import { shownTranscripts } from './projectFeed';
@@ -224,11 +225,19 @@ export function LeadChat({
           <div className={`${COLUMN} flex flex-1 flex-col justify-center gap-2 py-6`}>
             <EmptyState
               icon={Project}
-              title={archived ? 'This project is archived' : 'The lead is getting ready'}
+              title={
+                project.paused
+                  ? 'This project is paused'
+                  : archived
+                    ? 'This project is archived'
+                    : 'The lead is getting ready'
+              }
               description={
-                archived
-                  ? 'Unarchive it from its menu to wake the lead again.'
-                  : 'It reads the goal and writes a plan first. Anything you send reaches it then.'
+                project.paused
+                  ? 'It came with your import and waits for you.'
+                  : archived
+                    ? 'Unarchive it from its menu to wake the lead again.'
+                    : 'It reads the goal and writes a plan first. Anything you send reaches it then.'
               }
             />
             {notes.map((note) => (
@@ -238,7 +247,11 @@ export function LeadChat({
           </div>
         </div>
       )}
-      {archived ? (
+      {project.paused ? (
+        <div className={`${COLUMN} shrink-0 pb-5`}>
+          <ContinueProject project={project} />
+        </div>
+      ) : archived ? (
         parts.length > 0 && (
           <p className={`${COLUMN} shrink-0 pb-5 text-center text-caption text-muted`}>
             Unarchive the project to message the lead.

@@ -172,6 +172,7 @@ if (window.matchMedia(PHONE_QUERY).matches) {
 }
 const LazyPhoneNavDrawer = lazy(() => import('./components/PhoneNavDrawer'));
 const LazySimulatorOpener = lazy(() => import('./components/simulator/SimulatorOpener'));
+const LazyImportFinished = lazy(() => import('./components/onboarding/ImportFinished'));
 const LazyPublicProfileKeeper = lazy(() =>
   import('./features/profile/PublicProfileKeeper').then((module) => ({
     default: module.PublicProfileKeeper,
@@ -1473,6 +1474,7 @@ function AppShell() {
       {!isRemoteClient() && !embedded && (
         <Suspense fallback={null}>
           <LazyPublicProfileKeeper />
+          <LazyImportFinished />
         </Suspense>
       )}
       {!embedded && !isRemoteClient() && onboard.ready && <Announcements afterSetup={showWizard} />}

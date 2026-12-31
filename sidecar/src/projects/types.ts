@@ -196,4 +196,6 @@ export interface ProjectRecord {
   createdAt: number;
   updatedAt: number;
   archivedAt?: number;
+  /** Archived by an import, with its wakes and inbox kept, until the user continues it. */
+  paused?: true;
 }

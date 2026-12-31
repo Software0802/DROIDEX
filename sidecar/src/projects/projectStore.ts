@@ -251,6 +251,7 @@ const recordSchema = z
     createdAt: time,
     updatedAt: time,
     archivedAt: time.optional(),
+    paused: z.literal(true).optional(),
   })
   .strict();
 

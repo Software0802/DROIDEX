@@ -7,6 +7,7 @@ import {
 } from '@droidex/protocol';
 import {
   dispatchSettingsSchema,
+  projectMarkSchema,
   projectConditionEvidenceInputSchema,
   projectMergeProofInputSchema,
   projectTaskCommitContributorSchema,
@@ -87,6 +88,7 @@ const commandSchema = z.discriminatedUnion('type', [
       goal: z.string().max(20_000),
       cwd: z.string().min(1).max(4_096),
       lead,
+      mark: projectMarkSchema.optional(),
     })
     .strict(),
   z.object({ type: z.literal('project.read'), ...project }).strict(),
@@ -94,6 +96,14 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.cleanup.preview'), ...project }).strict(),
   z
     .object({ type: z.literal('project.rename'), ...projectWrite, name: z.string().max(200) })
+    .strict(),
+  z
+    .object({
+      type: z.literal('project.look.set'),
+      ...projectWrite,
+      pinned: z.boolean().optional(),
+      mark: projectMarkSchema.optional(),
+    })
     .strict(),
   z.object({ type: z.literal('project.dispatch.read'), ...requestId }).strict(),
   z
@@ -434,13 +444,14 @@ async function runCommand(
     const { projects, runtime } = await ready();
     switch (command.type) {
       case 'project.create': {
-        const { name, goal, cwd, lead } = command;
+        const { name, goal, cwd, lead, mark } = command;
         const { provider, modelId } = lead;
         const project = await projects.create({
           name,
           goal,
           cwd,
           lead: modelId === undefined ? { provider } : { provider, modelId },
+          mark,
         });
         // The goal is the user's first message, and it starts the lead.
         if (goal.trim())
@@ -481,6 +492,13 @@ async function runCommand(
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
         const project = await projects.rename(command.projectId, command.name);
+        return { type: 'project.result', requestId, ok: true, project };
+      }
+      case 'project.look.set': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        const { pinned, mark } = command;
+        const project = await projects.setLook(command.projectId, { pinned, mark });
         return { type: 'project.result', requestId, ok: true, project };
       }
       case 'project.dispatch.read': {

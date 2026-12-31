@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Check, RefreshCw } from '@droidex/icons';
 import {
   BOT_EYES,
@@ -12,13 +12,8 @@ import {
 } from '@droidex/protocol';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
+import { Radios } from '../ui/Radios';
 import { BotAvatar } from './BotAvatar';
-
-function optionName(option: string | null): string {
-  if (option === null) return 'None';
-  const words = option.replace('-', ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
 
 /** Every part of a bot's look, each picked by seeing the bot wear it. */
 export function BotLookPickers({
@@ -147,72 +142,6 @@ function PickerRow<T extends string | null>({
       <Radios label={legend} options={options} value={value} onPick={onPick} className="mt-1 gap-1">
         {children}
       </Radios>
-    </div>
-  );
-}
-
-/** Options side by side, each picked by seeing it. */
-export function Radios<T extends string | null>({
-  label,
-  options,
-  value,
-  onPick,
-  className,
-  round = false,
-  children,
-}: {
-  label: string;
-  options: readonly T[];
-  value: T;
-  onPick: (option: T) => void;
-  className: string;
-  /** Each option is a circle. */
-  round?: boolean;
-  children: (option: T, picked: boolean) => ReactNode;
-}) {
-  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const picked = Math.max(0, options.indexOf(value));
-
-  // A radio group: the arrows move the choice and the focus together.
-  const onKeyDown = (event: KeyboardEvent) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-    if (step === undefined) return;
-    event.preventDefault();
-    const next = (picked + step + options.length) % options.length;
-    onPick(options[next]);
-    buttons.current[next]?.focus();
-  };
-
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className={cn('flex flex-wrap', className)}
-      onKeyDown={onKeyDown}
-    >
-      {options.map((option, index) => (
-        <button
-          key={option ?? 'none'}
-          ref={(button) => {
-            buttons.current[index] = button;
-          }}
-          type="button"
-          role="radio"
-          aria-checked={index === picked}
-          aria-label={optionName(option)}
-          title={optionName(option)}
-          tabIndex={index === picked ? 0 : -1}
-          onClick={() => {
-            onPick(option);
-          }}
-          className={cn(
-            'group focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus-ring',
-            round ? 'rounded-full focus-visible:outline-offset-2' : 'rounded-lg',
-          )}
-        >
-          {children(option, index === picked)}
-        </button>
-      ))}
     </div>
   );
 }

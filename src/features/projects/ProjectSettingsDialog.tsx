@@ -14,7 +14,14 @@ import { Row, RowCaret } from '../../components/ui/Row';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
 import { useProject } from './client';
 import { formatBytes } from './formatBytes';
-import { readProjectDetail, renameProject, setProjectCleanup } from './projectCommands';
+import {
+  readProjectDetail,
+  renameProject,
+  setProjectCleanup,
+  setProjectLook,
+} from './projectCommands';
+import { projectMark } from './ProjectMarkBadge';
+import { ProjectMarkPicker } from './ProjectMarkPicker';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
 
 const LIMIT_STATE_LABELS: Record<ProjectDetailView['routingRationale']['limitState'], string> = {
@@ -142,6 +149,12 @@ function GeneralPage({ project }: { project: ProjectView }) {
           Save
         </Button>
       </form>
+      <ProjectMarkPicker
+        value={projectMark(project)}
+        onChange={(mark) => {
+          void change(() => setProjectLook(project.id, { mark }));
+        }}
+      />
       {error && (
         <p role="alert" className="text-body text-danger">
           {error}

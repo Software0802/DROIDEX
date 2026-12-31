@@ -837,6 +837,8 @@ export function projectView(
     ...(record.paused && { paused: true }),
     ...(record.autoCleanup === false && { autoCleanup: false }),
     ...(record.access && { access: record.access }),
+    ...(record.pinned && { pinned: true }),
+    ...(record.mark && { mark: record.mark }),
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
     tasks: record.tasks.map(

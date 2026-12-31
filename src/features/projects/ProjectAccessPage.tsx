@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Project } from '@droidex/icons';
+import { ChevronDown } from '@droidex/icons';
 import {
   SEALED_PROJECT_ACCESS,
   type ProjectAccessChange,
@@ -19,6 +19,7 @@ import { SectionHeader } from '../../components/ui/SectionHeader';
 import { useRoster } from '../bot/bots';
 import { isPutAway, useProjects } from './client';
 import { setProjectAccess } from './projectCommands';
+import { MARK_COLOURS, MARK_ICONS, projectMark, ProjectMarkBadge } from './ProjectMarkBadge';
 
 /** Another Project or a Bot, and how far into this Project it reaches. */
 interface Outsider {
@@ -85,12 +86,12 @@ export function ProjectAccessPage({ project }: { project: ProjectView }) {
       // An archived one is still listed while it is let in, to take that back.
       .filter(({ id }) => id !== project.id)
       .filter((other) => !isPutAway(other) || other.id in access.projects)
-      .map(({ id, name }) => ({
-        id,
+      .map((other) => ({
+        id: other.id,
         kind: 'project' as const,
-        name,
-        mark: <Project className="size-icon-md" />,
-        reach: access.projects[id] ?? 'none',
+        name: other.name,
+        mark: <ProjectMarkBadge project={other} />,
+        reach: access.projects[other.id] ?? 'none',
       })),
     ...roster.map(({ botId, error }) => {
       const face = faces.get(botId);
@@ -114,7 +115,7 @@ export function ProjectAccessPage({ project }: { project: ProjectView }) {
 
   return (
     <>
-      <Seal name={project.name} outsiders={outsiders} />
+      <Seal project={project} outsiders={outsiders} />
       <section>
         <SectionHeader title="Who can reach this project" />
         <div className="-mx-3">
@@ -224,7 +225,10 @@ function ReachMenu({
 const NEIGHBOURS = 6;
 
 /** The Project inside its border, whole while nothing outside reaches it. */
-function Seal({ name, outsiders }: { name: string; outsiders: Outsider[] }) {
+function Seal({ project, outsiders }: { project: ProjectView; outsiders: Outsider[] }) {
+  const { name } = project;
+  const { icon, hue } = projectMark(project);
+  const Glyph = MARK_ICONS[icon];
   const inside = outsiders.filter(({ reach }) => reach !== 'none');
   const sealed = inside.length === 0;
   const drawn = [...inside, ...outsiders.filter(({ reach }) => reach === 'none')].slice(
@@ -257,7 +261,7 @@ function Seal({ name, outsiders }: { name: string; outsiders: Outsider[] }) {
             strokeDasharray={sealed ? undefined : '5 5'}
             className={sealed ? undefined : 'text-warning'}
           />
-          <Project x="24" y="24" width="24" height="24" />
+          <Glyph x="24" y="24" width="24" height="24" style={{ color: MARK_COLOURS[hue] }} />
         </svg>
         {side(drawn.slice(half))}
       </div>

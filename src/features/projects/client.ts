@@ -60,9 +60,12 @@ export function lastSidebarProjectRows(): number {
 }
 
 function rememberSidebarRows(projects: ProjectView[]): void {
-  const live = projects.filter((project) => !isPutAway(project)).length;
-  // The archived ones fold into one row.
-  const rows = live + (live < projects.length ? 1 : 0);
+  const live = projects.filter((project) => !isPutAway(project));
+  // The archived ones fold into one row, and the Pinned heading takes another.
+  const rows =
+    live.length +
+    (live.length < projects.length ? 1 : 0) +
+    (live.some((project) => project.pinned) ? 1 : 0);
   try {
     getLocalStorage()?.setItem(SIDEBAR_ROWS_KEY, String(rows));
   } catch {

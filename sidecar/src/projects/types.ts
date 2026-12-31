@@ -3,6 +3,7 @@ import type {
   PermissionRequest,
   ProjectAccess,
   ProjectLead,
+  ProjectMark,
   StartedLead,
   ProjectTaskState,
   ProjectWorkerView,
@@ -546,6 +547,10 @@ export interface ProjectRecord {
   autoCleanup?: false;
   /** Written with each new Project. Absent, it is closed to everyone but its own chats. */
   access?: ProjectAccess;
+  /** Listed above the other Projects in the sidebar. */
+  pinned?: true;
+  /** Unset until the user picks one; the interface then derives one from the id. */
+  mark?: ProjectMark;
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];

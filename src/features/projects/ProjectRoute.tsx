@@ -27,6 +27,7 @@ import { useProjects } from './client';
 import { readProjectPlan } from './projectCommands';
 import { LeadChat } from './LeadChat';
 import { PANEL_WIDTH, ProjectPanel, type PanelView } from './ProjectPanel';
+import { ProjectMarkBadge } from './ProjectMarkBadge';
 import { ProjectMenu } from './ProjectMenu';
 import { TellWorkers } from './TellWorkers';
 import { useProjectOutputs } from './projectOutputs';
@@ -381,7 +382,8 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
             className="window-strip flex items-center gap-1 pr-2"
             style={{ paddingLeft: leadPx }}
           >
-            <h1 className="min-w-0 truncate text-body-strong text-primary">{project.name}</h1>
+            <ProjectMarkBadge project={project} />
+            <h1 className="ml-1 min-w-0 truncate text-body-strong text-primary">{project.name}</h1>
             {archived && <Badge>{project.paused ? 'Paused' : 'Archived'}</Badge>}
             <span className="flex-1" />
             {headerControls}

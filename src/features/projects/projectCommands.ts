@@ -6,6 +6,7 @@ import {
   type ProjectConditionInput,
   type ProjectDetailView,
   type ProjectMergeProofInput,
+  type ProjectMark,
   type ProjectPlan,
   type ProjectTaskCommitContributorInput,
   type ProjectTold,
@@ -25,6 +26,7 @@ export async function createProject(input: {
   goal: string;
   cwd: string;
   lead: ProjectLeadChoice;
+  mark: ProjectMark;
 }): Promise<ProjectView> {
   const reply = await requestProject(
     'project.result',
@@ -46,6 +48,19 @@ export async function renameProject(projectId: string, name: string): Promise<vo
     requestId,
     projectId,
     name,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  }));
+}
+
+export async function setProjectLook(
+  projectId: string,
+  look: { pinned?: boolean; mark?: ProjectMark },
+): Promise<void> {
+  await requestProject('project.result', (requestId) => ({
+    type: 'project.look.set',
+    requestId,
+    projectId,
+    ...look,
     clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }

@@ -1,9 +1,25 @@
 import { useRef, useState, type RefObject } from 'react';
-import { Archive, ArchiveRestore, Ellipsis, FolderOpen, Settings, Trash } from '@droidex/icons';
+import {
+  Archive,
+  ArchiveRestore,
+  Chat,
+  Ellipsis,
+  FolderOpen,
+  Pin,
+  PinOff,
+  Settings,
+  Trash,
+} from '@droidex/icons';
 import type { ProjectView } from '@droidex/protocol';
 import { useBusyAction } from '../../hooks/useBusyAction';
-import { useStoreApi, useStoreDispatch, type AppState } from '../../hooks/useStore';
+import {
+  useStoreApi,
+  useStoreDispatch,
+  useStoreSelector,
+  type AppState,
+} from '../../hooks/useStore';
 import { openProject } from '../../lib/desktop';
+import { sessionIsUnread } from '../../lib/sessions';
 import { toast } from '../../lib/toast';
 import { Button } from '../../components/ui/Button';
 import { Dialog, DialogActions, DialogTitle } from '../../components/ui/Dialog';
@@ -12,7 +28,7 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import type { AnchorPoint } from '../../components/ui/usePopoverPosition';
 import { livePage, tabPage } from '../tabs/tabStrip';
 import { isPutAway, readProjects } from './client';
-import { archiveProject, deleteProject } from './projectCommands';
+import { archiveProject, deleteProject, setProjectLook } from './projectCommands';
 import { ProjectSettingsDialog } from './ProjectSettingsDialog';
 
 /** What the menu opens: the settings, or the question before archiving (or
@@ -63,8 +79,9 @@ export function ProjectMenu({ project }: { project: ProjectView }) {
   );
 }
 
-/* A Project's actions, under a "…" button or at a right-click: its settings,
-   its folder on disk, archiving it and deleting it. */
+/* A Project's actions, under a "…" button or at a right-click: pinning it,
+   marking its lead's replies read or unread, its settings, its folder on disk,
+   archiving it and deleting it. */
 export function ProjectActionsMenu({
   project,
   open,
@@ -72,6 +89,7 @@ export function ProjectActionsMenu({
   anchorPoint,
   onClose,
   onChoose,
+  onPin,
 }: {
   project: ProjectView;
   open: boolean;
@@ -79,8 +97,21 @@ export function ProjectActionsMenu({
   anchorPoint?: AnchorPoint;
   onClose: () => void;
   onChoose: (kind: ProjectDialogKind) => void;
+  /** The sidebar moves the row, and follows it with the focus. */
+  onPin?: (pinned: boolean) => void;
 }) {
   const archived = isPutAway(project);
+  const dispatch = useStoreDispatch();
+  const leadId = project.lead.appSessionId;
+  // The lead chat there is something to mark on: none yet, or one on screen, is none.
+  const lead = useStoreSelector((state) => {
+    const chat = leadId ? state.sessions[leadId] : undefined;
+    return chat && !state.projectFeeds.includes(chat.appSessionId) ? chat : undefined;
+  });
+  const unread = useStoreSelector(
+    (state) => !!lead && sessionIsUnread(lead, null, state.sessionLastSeen[lead.appSessionId]),
+  );
+  const pinned = project.pinned === true;
   return (
     <Menu
       open={open}
@@ -93,6 +124,36 @@ export function ProjectActionsMenu({
         event.preventDefault();
       }}
     >
+      {!archived && (
+        <Menu.Item
+          icon={pinned ? PinOff : Pin}
+          onSelect={() => {
+            onPin?.(!pinned);
+            setProjectLook(project.id, { pinned: !pinned }).catch((error: unknown) => {
+              toast.error(
+                `Couldn't ${pinned ? 'unpin' : 'pin'} the project: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            });
+          }}
+        >
+          {pinned ? 'Unpin' : 'Pin'}
+        </Menu.Item>
+      )}
+      {lead && (
+        <Menu.Item
+          icon={Chat}
+          onSelect={() => {
+            dispatch({
+              type: 'CHAT_SEEN_AT',
+              appSessionId: lead.appSessionId,
+              // Just before its last reply reads as unread.
+              seenAt: unread ? Date.now() : lead.updatedAt - 1,
+            });
+          }}
+        >
+          {unread ? 'Mark as read' : 'Mark as unread'}
+        </Menu.Item>
+      )}
       <Menu.Item
         icon={Settings}
         onSelect={() => {

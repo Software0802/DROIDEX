@@ -1762,7 +1762,11 @@ export class SessionLifecycle {
       liveSession.session === session &&
       liveSession.canvasTurn === canvasTurn
     ) {
-      if (outcome === true && prompt.onUserDelivery && liveSession.summary.permissionReview)
+      if (
+        outcome === true &&
+        (prompt.onUserDelivery || prompt.onQuestionRow) &&
+        liveSession.summary.permissionReview
+      )
         this.dependencies.registry.updateSummary(appSessionId, { permissionReview: undefined });
       canvasTurn?.addSteer(prompt.canvasContext);
     }

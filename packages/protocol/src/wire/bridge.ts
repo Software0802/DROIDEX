@@ -31,6 +31,7 @@ import {
   projectFileResultSchema,
   projectFilesResultSchema,
   projectPlanResultSchema,
+  projectWorkerPlanResultSchema,
   projectResultSchema,
   projectsSnapshotSchema,
 } from './projects.js';
@@ -596,6 +597,7 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
   'project.result': projectResultSchema,
   'project.files.result': projectFilesResultSchema,
   'project.plan.result': projectPlanResultSchema,
+  'project.worker.plan.result': projectWorkerPlanResultSchema,
   'project.file.result': projectFileResultSchema,
   'project.detail.result': projectDetailResultSchema,
   'project.cleanup.preview.result': projectCleanupPreviewResultSchema,

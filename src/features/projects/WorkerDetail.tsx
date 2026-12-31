@@ -25,6 +25,7 @@ import { unreadable } from './waitingEntries';
 import { ownCheckout, useWorkerCheckout } from './useWorkerCheckout';
 import { WorkerChanges } from './WorkerChanges';
 import { WorkerPullRequestCard } from './WorkerPullRequestCard';
+import { WorkerSteps } from './WorkerSteps';
 
 /* One worker in the panel: where it stands, then its handoff, what it changed
    and its pull request, then its conversation with its own composer, where
@@ -66,9 +67,20 @@ export function WorkerDetail({
   });
   const checkout = useWorkerCheckout(ownCheckout(session, worker));
 
-  // Its handoff, changes and pull request, above its conversation in one scroll.
+  // Only a running worker shows a live cue, even while a last turn winds down.
+  const live = running && session !== undefined && sessionIsLive(session);
+
+  // Its to-do list, handoff, changes and pull request, above its conversation in one scroll.
   const head = (
     <div className="flex flex-col px-2">
+      {session && (
+        <WorkerSteps
+          key={session.appSessionId}
+          projectId={project.id}
+          appSessionId={session.appSessionId}
+          live={live}
+        />
+      )}
       <HandoffSummary
         project={project}
         path={handoffPath(taskId, worker.id)}
@@ -93,8 +105,7 @@ export function WorkerDetail({
         <ChatDraftContext.Provider value={running ? editDraft : null}>
           <SessionFeed
             parts={parts}
-            // Only a running worker shows a live cue, even while a last turn winds down.
-            live={running && sessionIsLive(session)}
+            live={live}
             cwd={session.cwd}
             compact
             className="min-w-0 px-5 pb-3"

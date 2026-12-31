@@ -110,6 +110,7 @@ function handleEvent(event: ServerEvent): void {
     case 'project.files.result':
     case 'project.plan.result':
     case 'project.file.result':
+    case 'project.worker.plan.result':
     case 'project.detail.result':
     case 'project.cleanup.preview.result': {
       const waiter = pending.get(event.requestId);

@@ -305,6 +305,14 @@ export const projectPlanResultSchema = z.discriminatedUnion('ok', [
   success.extend({ type: z.literal('project.plan.result'), plan: projectPlanSchema.nullable() }),
   failure.extend({ type: z.literal('project.plan.result') }),
 ]);
+export const projectWorkerPlanResultSchema = z.discriminatedUnion('ok', [
+  success.extend({
+    type: z.literal('project.worker.plan.result'),
+    /** The `todos` snapshot text; null when the worker never listed steps. */
+    todos: z.string().nullable(),
+  }),
+  failure.extend({ type: z.literal('project.worker.plan.result') }),
+]);
 export const projectFileResultSchema = z.discriminatedUnion('ok', [
   success.extend({
     type: z.literal('project.file.result'),
@@ -629,6 +637,7 @@ export const projectEventSchema = z.union([
   projectResultSchema,
   projectFilesResultSchema,
   projectPlanResultSchema,
+  projectWorkerPlanResultSchema,
   projectFileResultSchema,
   projectDetailResultSchema,
   projectCleanupPreviewResultSchema,

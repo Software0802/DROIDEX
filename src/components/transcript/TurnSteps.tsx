@@ -29,7 +29,7 @@ function sameTodoItems(left: readonly TodoItem[], right: readonly TodoItem[]): b
 }
 
 // A complete plan from the chat itself; an agent's plan is its own.
-function isPlanUpdate(event: TranscriptEvent): boolean {
+export function isPlanUpdate(event: TranscriptEvent): boolean {
   return (
     event.role === 'primary' &&
     event.kind === 'tool_call' &&
@@ -111,8 +111,14 @@ export default memo(function TurnSteps({
   );
 });
 
-function PlanList({ steps }: { steps: readonly TodoItem[] }) {
-  const activeIndex = activeTodoIndex(steps);
+export function PlanList({
+  steps,
+  activeIndex = activeTodoIndex(steps),
+}: {
+  steps: readonly TodoItem[];
+  /** The step shown as being worked on; -1 when nobody is working. */
+  activeIndex?: number;
+}) {
   return (
     <ol>
       {steps.map((step, index) => (

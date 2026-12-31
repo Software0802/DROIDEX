@@ -437,9 +437,13 @@ const usageStartTimer = setTimeout(() => {
 }, USAGE_WORKER_START_DELAY_MS);
 usageStartTimer.unref();
 
-const handleProjectCommand = createProjectCommandHandler(loadProjectRuntime, (event) => {
-  server.broadcast(event);
-});
+const handleProjectCommand = createProjectCommandHandler(
+  loadProjectRuntime,
+  (event) => {
+    server.broadcast(event);
+  },
+  { readPlan: (appSessionId) => manager.timeline.plan(appSessionId) },
+);
 async function startTidySession(prompt: string, model: TidyModel): Promise<void> {
   await manager.startChat({
     type: 'session.create',

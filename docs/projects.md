@@ -368,6 +368,10 @@ worker's checkout) are left out. Opening one shows it in the panel; Open full
 size shows it over the Project, where it can be edited, and closing it leads back
 to the panel.
 
+A worker's page opens with its to-do list, which follows the agent's own list
+and stays after it is done. A worker that has listed nothing reads "No steps
+yet".
+
 ## In the sidebar
 
 The sidebar lists every Project under a Projects heading that folds like the
@@ -395,7 +399,9 @@ its row, focus moves to the next row, else the previous one, else New project.
 with `project.result`; `project.files.list` with `project.files.result`;
 `project.dispatch.read` and `project.dispatch.set` with the work levels in
 `project.result`; `project.plan.read` with `project.plan.result`, PLAN.md parsed or null before
-the first plan; and `project.file.read` and `project.file.write` with
+the first plan; `project.worker.plan.read` with `project.worker.plan.result`, a
+worker's newest to-do list read from its stored chat, for one older than the
+history the window holds; and `project.file.read` and `project.file.write` with
 `project.file.result`. `project.message` queues the user's message for the
 lead's next wake. `project.answer` answers a "Waiting on you" item. Approve or
 Deny goes straight to the worker that asked for approval. DROIDEX carries out

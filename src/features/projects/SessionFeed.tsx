@@ -162,7 +162,10 @@ export function SessionFeed({
           density={state.toolActivity.density}
           inlineDiffs={state.toolActivity.inlineDiffs}
           pendingSteers={pendingSteers}
-          turnSteps={latest && <TurnSteps key={latest} appSessionId={latest} plan />}
+          // A head shows the plan itself.
+          turnSteps={
+            head === undefined && latest && <TurnSteps key={latest} appSessionId={latest} plan />
+          }
           inProject
           dividers={placed.dividers}
           initialPinned={head === undefined}

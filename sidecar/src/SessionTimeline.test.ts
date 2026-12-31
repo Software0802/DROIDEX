@@ -329,6 +329,44 @@ test('an open session reads its own transcript before the history index knows th
   assert.equal(await newest(), 'Checking the path.');
 });
 
+test('a reopened chat finds its own to-do list, however far back it was sent', async (t) => {
+  const profile = mkdtempSync(join(tmpdir(), 'droidex-profile-'));
+  const previous = process.env.DROIDEX_USER_DATA_DIR;
+  process.env.DROIDEX_USER_DATA_DIR = profile;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DROIDEX_USER_DATA_DIR;
+    else process.env.DROIDEX_USER_DATA_DIR = previous;
+    rmSync(profile, { recursive: true, force: true });
+  });
+  const ids = ['worker-a', 'worker-b'];
+  const summaries = ids.map((id) => summary(id, id, { provider: 'codex' }));
+  const harness = createHarness({
+    summaries,
+    loaders: { resolveChain: () => [], openTranscriptWindow: loadOpenTranscriptWindow },
+  });
+  for (const started of summaries) {
+    const id = started.appSessionId;
+    const file = new ProviderTranscriptFile(id, () => started);
+    harness.timeline.useTranscript(id, file);
+    await file.appendPrompt('Port the client.');
+    if (id === 'worker-a') {
+      file.append({
+        ...transcript('list', id),
+        kind: 'tool_call',
+        toolName: 'TodoWrite',
+        toolArgs: { todos: '1. [in_progress] Port the client' },
+      });
+    }
+    // More than the largest history page, so the list is only reached by paging back.
+    for (let index = 0; index < 1_700; index += 1)
+      file.append(transcript(`${id}-${String(index)}`, id));
+    await file.flush();
+  }
+
+  assert.equal(await harness.timeline.plan('worker-a'), '1. [in_progress] Port the client');
+  assert.equal(await harness.timeline.plan('worker-b'), null);
+});
+
 test('an open Droid session reads the file its runtime writes before the index knows it', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'droidex-droid-live-'));
   t.after(() => {

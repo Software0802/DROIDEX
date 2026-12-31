@@ -83,7 +83,7 @@ import {
   type ProjectService,
 } from './ProjectService.js';
 import { errorMessage } from './projectTools.js';
-import type { LeadStatePacket } from './projectMessages.js';
+import { privateState, type LeadStatePacket } from './projectMessages.js';
 import { ProjectWakeQueue, type LeadPort } from './ProjectWakeQueue.js';
 import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
@@ -1121,11 +1121,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       (item) => requested === undefined || item.requestId === requested,
     );
     if (!permission) return;
-    const { gate, summary, requestId } = permission;
+    const { gate, requestId } = permission;
     const worker = this.findWorker(appSessionId);
     if (!worker) return;
     const { projectId, taskId } = worker;
-    void this.openPromptGate(projectId, taskId, worker.worker, requestId, gate, summary);
+    void this.openPromptGate(projectId, taskId, worker.worker, requestId, gate);
   }
 
   private async openPromptGate(
@@ -1134,7 +1134,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     task: ProjectWorker,
     requestId: string,
     gate: Exclude<ApprovalGate, 'none'>,
-    summary: string,
   ): Promise<void> {
     const { appSessionId: appSessionId, assignmentId } = task;
     if (!appSessionId || !assignmentId) return;
@@ -1186,14 +1185,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
     for (let attempt = 0; pending(); attempt++) {
       try {
-        await this.projects.openPromptGate(
-          projectId,
-          taskId,
-          task,
-          approval.request,
-          gate,
-          summary,
-        );
+        await this.projects.openPromptGate(projectId, taskId, task, approval.request, gate);
         return;
       } catch (error) {
         if (!pending()) return;
@@ -1693,7 +1685,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const receipt = await this.wakeLead(
       projectId,
       record.lead,
-      packet.text,
+      privateState(packet.text),
       options.isCurrent ?? (() => this.isActive(projectId)),
       false,
       false,
@@ -2100,7 +2092,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           error: packet.rejectionReason ?? 'Required project state exceeds packet budget.',
         };
       }
-      promptToSend = `${prompt}\n\n${packet.text}`;
+      promptToSend = `${prompt}\n\n${privateState(packet.text)}`;
     }
     const permissionReview =
       !!wakes?.length &&

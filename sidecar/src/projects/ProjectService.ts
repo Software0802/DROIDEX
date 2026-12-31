@@ -203,6 +203,20 @@ export function gateAsk(text: string): string {
   return /^.*? (?:wants to [a-z ]+|needs your approval)/.exec(text)?.[0] ?? 'A step needs approval';
 }
 
+// A held step's first line is the wait line, which the Project and the Bot read, so
+// it says what and why in plain words. The command is for the approval card only.
+function heldStepText(who: string, gate: Exclude<ApprovalGate, 'none'>, detail: string): string {
+  if (gate === 'unreadable')
+    return `${who} needs your approval: DROIDEX could not tell what this step would do.`;
+  // The whole request where it holds the command, so the card shows it once.
+  const command = detail.includes(gate.detail) ? detail : gate.detail;
+  return [
+    `${who} wants to ${gateActions[gate.kind]}, which only you can allow.`,
+    `Command: ${command.trim().replaceAll('\n', ' ⏎ ')}`,
+    'Why: DROIDEX stops an agent before this kind of step so you can check it first.',
+  ].join('\n');
+}
+
 type BoundWorkerAdmission = WorkerAdmission & {
   brief: string;
   settle: (outcome: 'accepted' | 'refused' | 'unknown') => Promise<void>;
@@ -2236,7 +2250,6 @@ export class ProjectService {
     worker: ProjectWorker,
     { requestId, detail, diff, access }: WorkerRequest,
     gate: Exclude<ApprovalGate, 'none'>,
-    summary: string,
   ) {
     return this.change(async () => {
       const record = this.find(projectId);
@@ -2256,10 +2269,7 @@ export class ProjectService {
       const workerName = current.title
         ? `${current.title} (${taskId}/${workerId})`
         : `${taskId}/${workerId}`;
-      const text =
-        gate === 'unreadable'
-          ? `${workerName} needs your approval. Review the harness request: ${summary}`
-          : `${workerName} wants to ${gateActions[gate.kind]}: ${summary.includes(gate.detail) ? summary : gate.detail}`;
+      const text = heldStepText(workerName, gate, detail);
       await this.addGate(record, {
         taskId,
         workerId,

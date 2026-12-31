@@ -138,7 +138,6 @@ test('restart drops live permission gates but keeps an explicit request for the 
     task.workers[0],
     { requestId: 'request', detail: '' },
     'unreadable',
-    'Tool',
   );
   await second('request_gate', step);
   assert.equal(service.leadRecord(id).waiting.length, 2);

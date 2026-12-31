@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ProjectPlan } from '@droidex/protocol';
 
 import { PROJECT_PROSE_GUIDE } from './formats.js';
@@ -460,6 +461,21 @@ export function wakePrompt(wakes: readonly LeadWake[], stateSummary?: string): s
     '',
     ...wakes.map((wake) => `${HEADING[wake.kind]} (wake ${wake.id}):\n${wake.text}\n`),
   ].join('\n');
+}
+
+// The state packet is for the model alone. It travels inside the prompt, so it is
+// marked for the chat to cut out, live and replayed. The random tag keeps words
+// quoted inside the packet from closing it early.
+export function privateState(packet: string): string {
+  const tag = randomUUID().slice(0, 8);
+  return `<droidex-project-state ${tag}>\n${packet}\n</droidex-project-state ${tag}>`;
+}
+
+const PRIVATE_STATE =
+  /\n*<droidex-project-state ([0-9a-f]{8})>\n\[DROIDEX PROJECT STATE [\s\S]*?\n<\/droidex-project-state \1>\n*/g;
+
+export function withoutProjectState(prompt: string): string {
+  return prompt.replace(PRIVATE_STATE, '');
 }
 
 /** The wake of a lead that takes over, without the Project's files ProjectRuntime.wakeLead sends ahead of it. */

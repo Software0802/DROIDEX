@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSessionLineEvents } from './sessionTranscriptParser.js';
+import { parseSessionLineEvents, userPromptDisplay } from './sessionTranscriptParser.js';
 import type { TranscriptEvent } from '@droidex/protocol';
 import { storedNoticeLine } from './sessionNotices.js';
 import { formatBranchPrompt } from './branchPrompt.js';
 import { formatSideChatPrompt } from './sideChatPrompt.js';
+import { privateState } from './projects/projectMessages.js';
 import { promptWithTurnAttachments } from './providers/turnAttachments.js';
 
 function messageLine(opts: {
@@ -215,6 +216,14 @@ test('a prompt wrapped in DROIDEX guidance, side-chat answers or pinned frames r
   assert.equal(app?.text, 'Use this');
   assert.deepEqual(app?.sideChatReplies, ['Sort by date first.', 'Then by name.']);
   assert.deepEqual(app?.canvasFrames, ['Pricing · Compact']);
+});
+
+test('a Project state packet sent with a prompt never shows in the chat', () => {
+  const state = privateState(
+    '[DROIDEX PROJECT STATE (RECOVERY)]\ncwd: /Users/someone/repo\n</droidex-project-state>',
+  );
+  for (const stored of [`${state}\n\nShip it`, `Ship it\n\n${state}`])
+    assert.equal(userPromptDisplay(stored).text, 'Ship it');
 });
 
 test('a stored prompt shows its tagged kit components as chips, with their options and their kit named once there are two', () => {

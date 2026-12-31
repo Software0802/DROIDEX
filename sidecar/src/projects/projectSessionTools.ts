@@ -6,6 +6,7 @@ import { isSlashCommand } from '../providers/catalog.js';
 import { DEFAULT_PROVIDER } from '../providers/providerKind.js';
 
 import type { ProjectRole } from './projectMcpPolicy.js';
+import { privateState } from './projectMessages.js';
 import type { ProjectRecord } from './types.js';
 
 const ROLES = ['lead', 'worker', 'rescue'] as const;
@@ -112,7 +113,8 @@ export function projectUserTurn(
     ready: preparing?.then((found) => {
       recovery = found;
     }),
-    frame: (prompt: string) => (recovery ? `${recovery.packetText}\n\n${prompt}` : prompt),
+    frame: (prompt: string) =>
+      recovery ? `${privateState(recovery.packetText)}\n\n${prompt}` : prompt,
     delivered: (to: string) => {
       tools?.heardUser(to, text, messageId);
       confirmed = recovery?.confirmDelivery();

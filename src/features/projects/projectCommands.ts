@@ -1,4 +1,12 @@
-import type { ProjectPlan, ProjectView, ProviderKind } from '@droidex/protocol';
+import {
+  PROJECT_PROTOCOL_VERSION,
+  type ProjectCleanupPreviewEntry,
+  type ProjectConditionInput,
+  type ProjectDetailView,
+  type ProjectPlan,
+  type ProjectView,
+  type ProviderKind,
+} from '@droidex/protocol';
 import { requestProject } from './client';
 
 export interface ProjectLeadChoice {
@@ -97,5 +105,82 @@ export function readProjectFile(projectId: string, path: string) {
     requestId,
     projectId,
     path,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
+}
+
+export async function readProjectDetail(projectId: string): Promise<ProjectDetailView> {
+  return (
+    await requestProject('project.detail.result', (requestId) => ({
+      type: 'project.detail.read',
+      requestId,
+      projectId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).detail;
+}
+
+export async function previewProjectCleanup(
+  projectId: string,
+): Promise<ProjectCleanupPreviewEntry[]> {
+  return (
+    await requestProject('project.cleanup.preview.result', (requestId) => ({
+      type: 'project.cleanup.preview',
+      requestId,
+      projectId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).previews;
+}
+
+export async function updateProjectConditions(
+  projectId: string,
+  expectedRevision: number,
+  conditions: ProjectConditionInput[],
+): Promise<ProjectView | undefined> {
+  return (
+    await requestProject('project.result', (requestId) => ({
+      type: 'project.conditions.update',
+      requestId,
+      projectId,
+      expectedRevision,
+      conditions,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).project;
+}
+
+export async function decideProjectRestriction(
+  projectId: string,
+  input: {
+    expectedRevision: number;
+    restrictionId: string;
+    decision: 'confirm-block' | 'narrow' | 'revoke';
+    verbatim: string;
+  },
+): Promise<ProjectView | undefined> {
+  return (
+    await requestProject('project.result', (requestId) => ({
+      type: 'project.restriction.decide',
+      requestId,
+      projectId,
+      ...input,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).project;
+}
+
+export async function retryProjectRestrictionSave(
+  projectId: string,
+  expectedRevision?: number,
+): Promise<ProjectView | undefined> {
+  return (
+    await requestProject('project.result', (requestId) => ({
+      type: 'project.restriction.retry_save',
+      requestId,
+      projectId,
+      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).project;
 }

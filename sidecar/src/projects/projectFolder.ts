@@ -25,6 +25,10 @@ export function fileVersion(content: string): string {
 export class ProjectFolder {
   constructor(private readonly root: string) {}
 
+  rootDir(): string {
+    return this.root;
+  }
+
   async notes(projectId: string) {
     const directory = join(this.folder(projectId), 'notes');
     const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {

@@ -1,13 +1,19 @@
-import type {
-  ProjectLead,
-  ProjectPlan,
-  ProjectTaskState,
-  ProjectView,
-  ProviderKind,
+import {
+  PROJECT_PROTOCOL_VERSION,
+  type ProjectCleanupPreviewEntry,
+  type ProjectConditionInput,
+  type ProjectDetailView,
+  type ProjectLead,
+  type ProjectOverviewView,
+  type ProjectPlan,
+  type ProjectTaskState,
+  type ProjectView,
+  type ProviderKind,
 } from '@droidex/protocol';
 
 import { harnessNames } from '../providers/harnessNames.js';
 import { parsePlan, renderLead, type Brief } from './formats.js';
+import type { WorktreeCleanupPreviewResult } from './projectCleanupPreview.js';
 import type { ProjectFolder } from './projectFolder.js';
 import { checkWorkerModelFamilyConflict, isTaskRevisionSpecChanged } from './projectProofs.js';
 import type { ControlledActionRequest } from './projectRestrictions.js';
@@ -18,12 +24,18 @@ import type {
   QuarantinedProject,
 } from './projectStore.js';
 import type {
+  AcceptanceCondition,
   LeadDeliveryState,
   ProjectCommandGrant,
   ProjectRecord,
+  ProjectRestriction,
   ProjectTask,
   ProjectWaiting,
+  ProjectWake,
   ProjectWorker,
+  TrackedActionOutcome,
+  UserDecision,
+  WakeRequest,
 } from './types.js';
 
 export const COMMAND_GRANT_LIMIT = 8;
@@ -379,7 +391,311 @@ export function checkPlanEdits(
   }
 }
 
-export function projectView(record: ProjectRecord, folder: string): ProjectView {
+export interface ProjectProjectionContext {
+  ruleRevision: number;
+  activeRestrictions: readonly ProjectRestriction[];
+  allRestrictions?: readonly ProjectRestriction[];
+  decisions?: readonly UserDecision[];
+  actionOutcomes?: readonly TrackedActionOutcome[];
+  unsavedRestrictionHold?: string;
+  leadDelivery?: LeadDeliveryState;
+  leadDeliveryConfirmed?: boolean;
+  quarantinedCount: number;
+  cleanupPreviews?: readonly WorktreeCleanupPreviewResult[];
+}
+
+export function conditionRevisionHighWater(record: Readonly<ProjectRecord>): number {
+  return (record.conditions ?? []).reduce((max, c) => Math.max(max, c.conditionRevision), 0);
+}
+
+export function buildProjectOverview(
+  record: Readonly<ProjectRecord>,
+  ctx: Pick<
+    ProjectProjectionContext,
+    | 'ruleRevision'
+    | 'activeRestrictions'
+    | 'unsavedRestrictionHold'
+    | 'quarantinedCount'
+    | 'cleanupPreviews'
+  >,
+): ProjectOverviewView {
+  const conditions = record.conditions ?? [];
+  const satisfiedConditions = conditions.filter((c) => c.status === 'satisfied');
+  const latestEvidenceEntry = satisfiedConditions
+    .flatMap((c) =>
+      c.evidence
+        .filter((ev) => ev.verified && !ev.readPermissionRevoked)
+        .map((ev) => ({ conditionId: c.id, ev })),
+    )
+    .sort((a, b) => b.ev.recordedAt - a.ev.recordedAt)[0];
+
+  const needsClarification = ctx.activeRestrictions.some(
+    (r) => r.status === 'pending-clarification',
+  );
+  const needsUserDecision = record.waiting.length > 0 || needsClarification;
+
+  let nextWaitTarget: ProjectOverviewView['nextWaitTarget'];
+  if (record.waiting.length > 0) {
+    nextWaitTarget = {
+      kind: 'user',
+      label: record.waiting[0].text.slice(0, 120),
+      etaMs: null,
+      etaUnknown: true,
+    };
+  } else if (needsClarification) {
+    nextWaitTarget = {
+      kind: 'user',
+      label: 'Awaiting user clarification on ambiguous restriction',
+      etaMs: null,
+      etaUnknown: true,
+    };
+  } else {
+    const activeWorker = workersOf(record.tasks).find(
+      (w) => w.state === 'working' || w.state === 'queued',
+    );
+    const timeWake = record.wakes
+      .filter((w): w is Extract<ProjectWake, { kind: 'time' }> => w.kind === 'time')
+      .sort((a, b) => a.at - b.at)[0];
+    if (activeWorker) {
+      nextWaitTarget = {
+        kind: activeWorker.label.toLowerCase() === 'reviewer' ? 'reviewer' : 'worker',
+        label: activeWorker.title ?? activeWorker.id,
+        etaMs: null,
+        etaUnknown: true,
+      };
+    } else if (timeWake) {
+      nextWaitTarget = {
+        kind: 'wake',
+        label: timeWake.note || 'Scheduled wake',
+        etaMs: timeWake.at,
+        etaUnknown: false,
+      };
+    } else {
+      nextWaitTarget = {
+        kind: 'none',
+        label: 'No active wait',
+        etaMs: null,
+        etaUnknown: true,
+      };
+    }
+  }
+
+  const cleanupPreviewSummary = ctx.cleanupPreviews
+    ? {
+        eligibleCount: ctx.cleanupPreviews.filter((p) => p.verdict === 'eligible-candidate').length,
+        retainCount: ctx.cleanupPreviews.filter((p) => p.verdict === 'retain').length,
+        unverifiableCount: ctx.cleanupPreviews.filter((p) => p.verdict === 'unverifiable-retain')
+          .length,
+      }
+    : undefined;
+
+  return {
+    protocolVersion: PROJECT_PROTOCOL_VERSION,
+    conditionsSatisfied: satisfiedConditions.length,
+    conditionsTotal: conditions.length,
+    ...(latestEvidenceEntry
+      ? {
+          latestVerifiedEvidence: {
+            conditionId: latestEvidenceEntry.conditionId,
+            kind: latestEvidenceEntry.ev.kind,
+            summary:
+              latestEvidenceEntry.ev.note ??
+              latestEvidenceEntry.ev.sourceCommit ??
+              latestEvidenceEntry.ev.libraryObjectId ??
+              latestEvidenceEntry.ev.kind,
+            ...(latestEvidenceEntry.ev.libraryObjectId
+              ? { openRef: `library:${latestEvidenceEntry.ev.libraryObjectId}` }
+              : latestEvidenceEntry.ev.sourceCommit
+                ? { openRef: `commit:${latestEvidenceEntry.ev.sourceCommit}` }
+                : {}),
+            recordedAt: latestEvidenceEntry.ev.recordedAt,
+          },
+        }
+      : {}),
+    nextWaitTarget,
+    needsUserDecision,
+    activeRestrictionCount: ctx.activeRestrictions.length,
+    ruleRevision: ctx.ruleRevision,
+    ...(ctx.unsavedRestrictionHold ? { unsavedRestrictionHold: ctx.unsavedRestrictionHold } : {}),
+    hasNewCommitsAfterVerification: record.tasks.some((t) => t.newCommitsAfterVerification === true),
+    ...(cleanupPreviewSummary ? { cleanupPreviewSummary } : {}),
+    quarantinedCount: ctx.quarantinedCount,
+    downgradeProtected: Boolean(record.downgradeProtection),
+  };
+}
+
+export function toProtocolCleanupPreviewEntry(
+  entry: WorktreeCleanupPreviewResult,
+): ProjectCleanupPreviewEntry {
+  return {
+    canonicalPath: entry.canonicalPath,
+    branch: entry.branch,
+    verdict: entry.verdict,
+    allowedToDeleteInBatch1: false,
+    missingPermission: entry.missingPermission,
+    retainReasons: [...entry.retainReasons],
+    evidenceLocations: [...entry.evidenceLocations],
+    estimatedLogicalBytes: entry.estimatedLogicalBytes,
+    actualReclaimedBytesReported: null,
+    recheckTrigger: entry.recheckTrigger,
+    fingerprintsUnchanged: entry.fingerprintsUnchanged,
+    errorCode: entry.errorCode,
+  };
+}
+
+export function buildProjectDetail(
+  record: Readonly<ProjectRecord>,
+  ctx: ProjectProjectionContext,
+): ProjectDetailView {
+  const conditions = (record.conditions ?? []).map((cond) => {
+    const validEvidence = cond.evidence.filter((ev) => !ev.readPermissionRevoked);
+    const revokedEvidencePending = cond.evidence.some((ev) => ev.readPermissionRevoked === true);
+    const latest = validEvidence.at(-1);
+    return {
+      id: cond.id,
+      title: cond.title,
+      kind: cond.kind,
+      conditionRevision: cond.conditionRevision,
+      status: revokedEvidencePending ? ('needs-check' as const) : cond.status,
+      ...(cond.boundTaskId ? { boundTaskId: cond.boundTaskId } : {}),
+      ...(cond.boundTaskRevision !== undefined ? { boundTaskRevision: cond.boundTaskRevision } : {}),
+      ...(cond.invalidatedReason ? { invalidatedReason: cond.invalidatedReason } : {}),
+      evidenceCount: validEvidence.length,
+      staleHistoryCount: cond.staleHistory?.length ?? 0,
+      revokedEvidencePending,
+      ...(latest
+        ? {
+            latestEvidence: {
+              id: latest.id,
+              kind: latest.kind,
+              forTaskRevision: latest.forTaskRevision,
+              forConditionRevision: latest.forConditionRevision,
+              ...(latest.sourceCommit ? { sourceCommit: latest.sourceCommit } : {}),
+              ...(latest.libraryObjectId ? { libraryObjectId: latest.libraryObjectId } : {}),
+              ...(latest.libraryObjectVersion !== undefined
+                ? { libraryObjectVersion: latest.libraryObjectVersion }
+                : {}),
+              ...(latest.note ? { note: latest.note } : {}),
+              recordedAt: latest.recordedAt,
+            },
+          }
+        : {}),
+      updatedAt: cond.updatedAt,
+    };
+  });
+
+  const stages = record.deliveryStages;
+  return {
+    projectId: record.id,
+    protocolVersion: PROJECT_PROTOCOL_VERSION,
+    ruleRevision: ctx.ruleRevision,
+    conditionRevision: conditionRevisionHighWater(record),
+    hasGit: record.hasGit !== false,
+    conditions,
+    deliveryStages: {
+      check: stages?.check
+        ? {
+            status: stages.check.status,
+            ...(stages.check.summary ? { summary: stages.check.summary } : {}),
+            ...(stages.check.commit ? { commit: stages.check.commit } : {}),
+            updatedAt: stages.check.updatedAt,
+          }
+        : null,
+      merge: stages?.merge
+        ? {
+            status: stages.merge.status,
+            ...(stages.merge.summary ? { summary: stages.merge.summary } : {}),
+            ...(stages.merge.commit ? { commit: stages.merge.commit } : {}),
+            ...(stages.merge.targetRef ? { targetRef: stages.merge.targetRef } : {}),
+            updatedAt: stages.merge.updatedAt,
+          }
+        : null,
+      package: stages?.package
+        ? {
+            status: stages.package.status,
+            ...(stages.package.summary ? { summary: stages.package.summary } : {}),
+            updatedAt: stages.package.updatedAt,
+          }
+        : null,
+      release: stages?.release
+        ? {
+            status: stages.release.status,
+            ...(stages.release.summary ? { summary: stages.release.summary } : {}),
+            updatedAt: stages.release.updatedAt,
+          }
+        : null,
+    },
+    decisions: (ctx.decisions ?? record.userDecisions ?? []).map((d) => ({
+      id: d.id,
+      verbatim: d.verbatim,
+      messageId: d.messageId,
+      source: d.source,
+      scope: d.scope,
+      kind: d.kind,
+      ruleRevision: d.ruleRevision,
+      status: d.status,
+      ...(d.supersedesId ? { supersedesId: d.supersedesId } : {}),
+      createdAt: d.createdAt,
+      updatedAt: d.updatedAt,
+    })),
+    restrictions: (ctx.allRestrictions ?? record.restrictions ?? []).map((r) => ({
+      id: r.id,
+      verbatim: r.verbatim,
+      messageId: r.messageId,
+      source: r.source,
+      scope: r.scope,
+      kind: r.kind,
+      ruleRevision: r.ruleRevision,
+      status: r.status,
+      ...(r.supersedesId ? { supersedesId: r.supersedesId } : {}),
+      ...(r.clarificationPrompt ? { clarificationPrompt: r.clarificationPrompt } : {}),
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    })),
+    actionOutcomes: (ctx.actionOutcomes ?? record.actionOutcomes ?? []).map((o) => ({
+      id: o.id,
+      action: o.action,
+      ...(o.taskId ? { taskId: o.taskId } : {}),
+      ...(o.workerId ? { workerId: o.workerId } : {}),
+      ruleRevision: o.ruleRevision,
+      outcome: o.outcome,
+      reason: o.reason,
+      at: o.at,
+    })),
+    leadDelivery: ctx.leadDelivery
+      ? {
+          confirmed: ctx.leadDeliveryConfirmed === true,
+          leadGeneration: ctx.leadDelivery.leadGeneration,
+          compactionSeq: ctx.leadDelivery.compactionSeq,
+          eventSeqHighWater: ctx.leadDelivery.eventSeqHighWater,
+          ...(ctx.leadDelivery.invalidatedReason
+            ? { invalidatedReason: ctx.leadDelivery.invalidatedReason }
+            : {}),
+          ...(ctx.leadDelivery.signalReliability
+            ? { signalReliability: ctx.leadDelivery.signalReliability }
+            : {}),
+          updatedAt: ctx.leadDelivery.updatedAt,
+        }
+      : null,
+    routingRationale: {
+      summary: `Lead on ${harnessNames[record.lead.provider]}${record.lead.modelId ? ` (${record.lead.modelId})` : ''}; routing stays read-only until explicit start.`,
+      limitReadAt: null,
+      limitState: 'unknown',
+    },
+    cleanupPreview: (ctx.cleanupPreviews ?? []).map(toProtocolCleanupPreviewEntry),
+    diagnostics: {
+      quarantinedCount: ctx.quarantinedCount,
+      downgradeProtected: Boolean(record.downgradeProtection),
+      ...(ctx.unsavedRestrictionHold ? { unsavedRestrictionHold: ctx.unsavedRestrictionHold } : {}),
+    },
+  };
+}
+
+export function projectView(
+  record: ProjectRecord,
+  folder: string,
+  overview?: ProjectOverviewView,
+): ProjectView {
   return {
     id: record.id,
     name: record.name,
@@ -444,6 +760,7 @@ export function projectView(record: ProjectRecord, folder: string): ProjectView 
         : {}),
       createdAt: item.createdAt,
     })),
+    ...(overview ? { overview } : {}),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     ...(record.archivedAt === undefined ? {} : { archivedAt: record.archivedAt }),
@@ -841,4 +1158,118 @@ export function buildFinishedWorkerStartTasks(params: {
     };
   });
   return { tasks: nextTasks, removed };
+}
+
+export function buildUpdatedConditionsWithRevision(
+  record: Readonly<ProjectRecord>,
+  expectedRevision: number,
+  inputs: readonly ProjectConditionInput[],
+  now: number,
+): AcceptanceCondition[] {
+  const currentRev = conditionRevisionHighWater(record);
+  if (expectedRevision !== currentRev) {
+    throw new Error(
+      `REVISION_CONFLICT: Expected condition revision ${String(expectedRevision)}, but current revision is ${String(currentRev)}.`,
+    );
+  }
+  const existingById = new Map((record.conditions ?? []).map((c) => [c.id, c]));
+  const nextRev = currentRev + 1;
+  return inputs.map((item) => {
+    const prior = existingById.get(item.id);
+    const changed =
+      !prior ||
+      prior.title !== item.title ||
+      prior.kind !== item.kind ||
+      prior.boundTaskId !== item.boundTaskId;
+    if (!prior) {
+      return {
+        id: item.id,
+        title: item.title,
+        kind: item.kind,
+        conditionRevision: nextRev,
+        status: 'pending',
+        ...(item.boundTaskId ? { boundTaskId: item.boundTaskId } : {}),
+        ...(item.independentOfFixSource ? { independentOfFixSource: true } : {}),
+        ...(item.independentOfDoneWhenChange ? { independentOfDoneWhenChange: true } : {}),
+        evidence: [],
+        updatedAt: now,
+      };
+    }
+    if (!changed) return prior;
+    return {
+      ...prior,
+      title: item.title,
+      kind: item.kind,
+      ...(item.boundTaskId ? { boundTaskId: item.boundTaskId } : {}),
+      conditionRevision: nextRev,
+      status: prior.status === 'satisfied' ? 'stale' : prior.status,
+      ...(prior.status === 'satisfied'
+        ? {
+            invalidatedReason: 'Acceptance condition specification updated',
+            staleHistory: [
+              ...(prior.staleHistory ?? []),
+              {
+                conditionRevision: prior.conditionRevision,
+                taskRevision: prior.boundTaskRevision ?? 1,
+                invalidatedAt: now,
+                reason: 'Acceptance condition specification updated',
+                evidence: prior.evidence,
+              },
+            ],
+          }
+        : {}),
+      updatedAt: now,
+    };
+  });
+}
+
+export function buildNextWakesList(params: {
+  record: Readonly<ProjectRecord>;
+  wake: WakeRequest & { id?: string };
+  now: number;
+  maxWakeMinutes: number;
+  wakeTooLate: string;
+  storedWakeLimit: number;
+  newId: string;
+}): { wakes: ProjectWake[]; stored: ProjectWake } {
+  const { record, wake, now, maxWakeMinutes, wakeTooLate, storedWakeLimit, newId } = params;
+  if (wake.kind === 'time' && wake.at > now + maxWakeMinutes * 60_000) throw new Error(wakeTooLate);
+  const replaces = (known: ProjectWake) =>
+    known.id === wake.id ||
+    (wake.kind === 'pull-request' && known.kind === 'pull-request' && known.url === wake.url);
+  const prior = record.wakes.find(replaces);
+  const kept = record.wakes.filter((known) => !replaces(known));
+  const leadWakes = kept.filter((known) => known.kind !== 'time' || !known.resumes);
+  if (!(wake.kind === 'time' && wake.resumes) && leadWakes.length >= storedWakeLimit)
+    throw new Error('This Project already has 5 wakes set. They clear when they fire.');
+  const stored: ProjectWake = { ...wake, id: wake.id ?? prior?.id ?? newId };
+  if (
+    stored.kind === 'pull-request' &&
+    prior?.kind === 'pull-request' &&
+    prior.url === stored.url &&
+    prior.seen
+  )
+    stored.seen ??= prior.seen;
+  return { wakes: [...kept, stored], stored };
+}
+
+export function buildOfferFailureWaiting(
+  record: Readonly<ProjectRecord>,
+  offer: Omit<Extract<ProjectWaiting, { kind: 'failure' }>, 'id' | 'kind' | 'createdAt'>,
+  id: string,
+  now: number,
+): ProjectWaiting[] {
+  const prior = record.waiting.find(
+    (item) =>
+      item.kind === 'failure' &&
+      item.taskId === offer.taskId &&
+      item.workerId === offer.workerId,
+  );
+  const item: ProjectWaiting = {
+    ...offer,
+    id,
+    kind: 'failure',
+    createdAt: prior?.createdAt ?? now,
+  };
+  return [...record.waiting.filter((entry) => entry !== prior), item];
 }

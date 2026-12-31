@@ -76,6 +76,43 @@ export const projectLeadSchema = z.object({
 
 export const startedLeadSchema = projectLeadSchema.extend({ appSessionId: nonEmptyStr });
 
+export const projectOverviewEvidenceSchema = z.object({
+  conditionId: nonEmptyStr,
+  kind: nonEmptyStr,
+  summary: z.string(),
+  openRef: nonEmptyStr.optional(),
+  recordedAt: finiteNum,
+});
+
+export const projectOverviewNextWaitSchema = z.object({
+  kind: z.enum(['user', 'worker', 'reviewer', 'wake', 'none']),
+  label: z.string(),
+  etaMs: finiteNum.nullable(),
+  etaUnknown: z.boolean(),
+});
+
+export const projectOverviewSchema = z.object({
+  protocolVersion: nonNegInt,
+  conditionsSatisfied: nonNegInt,
+  conditionsTotal: nonNegInt,
+  latestVerifiedEvidence: projectOverviewEvidenceSchema.optional(),
+  nextWaitTarget: projectOverviewNextWaitSchema,
+  needsUserDecision: z.boolean(),
+  activeRestrictionCount: nonNegInt,
+  ruleRevision: nonNegInt,
+  unsavedRestrictionHold: nonEmptyStr.optional(),
+  hasNewCommitsAfterVerification: z.boolean(),
+  cleanupPreviewSummary: z
+    .object({
+      eligibleCount: nonNegInt,
+      retainCount: nonNegInt,
+      unverifiableCount: nonNegInt,
+    })
+    .optional(),
+  quarantinedCount: nonNegInt,
+  downgradeProtected: z.boolean(),
+});
+
 export const projectViewSchema = z
   .object({
     id: nonEmptyStr,
@@ -88,6 +125,7 @@ export const projectViewSchema = z
     earlierLeads: z.array(startedLeadSchema).optional(),
     tasks: z.array(projectTaskViewSchema),
     waiting: z.array(projectWaitingSchema),
+    overview: projectOverviewSchema.optional(),
     createdAt: finiteNum,
     updatedAt: finiteNum,
     archivedAt: finiteNum.optional(),
@@ -138,10 +176,186 @@ export const projectFileResultSchema = z.discriminatedUnion('ok', [
   failure.extend({ type: z.literal('project.file.result') }),
 ]);
 
+export const projectCleanupPreviewEntrySchema = z.object({
+  canonicalPath: nonEmptyStr,
+  branch: nonEmptyStr,
+  verdict: z.enum(['eligible-candidate', 'retain', 'unverifiable-retain']),
+  allowedToDeleteInBatch1: z.literal(false),
+  missingPermission: z.literal('separate-delete-authorization').nullable(),
+  retainReasons: z.array(z.string()),
+  evidenceLocations: z.array(z.string()),
+  estimatedLogicalBytes: nonNegInt,
+  actualReclaimedBytesReported: z.null(),
+  recheckTrigger: nonEmptyStr,
+  fingerprintsUnchanged: z.boolean(),
+  errorCode: nonEmptyStr.nullable(),
+});
+
+export const projectDetailConditionSchema = z.object({
+  id: nonEmptyStr,
+  title: nonEmptyStr,
+  kind: z.enum([
+    'reproduction',
+    'fix-verification',
+    'independent-review',
+    'merge-proof',
+    'report-delivery',
+    'custom',
+  ]),
+  conditionRevision: nonNegInt,
+  status: z.enum(['pending', 'satisfied', 'stale', 'needs-check']),
+  boundTaskId: nonEmptyStr.optional(),
+  boundTaskRevision: nonNegInt.optional(),
+  invalidatedReason: nonEmptyStr.optional(),
+  evidenceCount: nonNegInt,
+  staleHistoryCount: nonNegInt,
+  revokedEvidencePending: z.boolean(),
+  latestEvidence: z
+    .object({
+      id: nonEmptyStr,
+      kind: nonEmptyStr,
+      forTaskRevision: nonNegInt,
+      forConditionRevision: nonNegInt,
+      sourceCommit: nonEmptyStr.optional(),
+      libraryObjectId: nonEmptyStr.optional(),
+      libraryObjectVersion: nonNegInt.optional(),
+      note: z.string().optional(),
+      recordedAt: finiteNum,
+    })
+    .optional(),
+  updatedAt: finiteNum,
+});
+
+export const projectDetailViewSchema = z.object({
+  projectId: nonEmptyStr,
+  protocolVersion: nonNegInt,
+  ruleRevision: nonNegInt,
+  conditionRevision: nonNegInt,
+  hasGit: z.boolean(),
+  conditions: z.array(projectDetailConditionSchema),
+  deliveryStages: z.object({
+    check: z
+      .object({
+        status: nonEmptyStr,
+        summary: z.string().optional(),
+        commit: nonEmptyStr.optional(),
+        updatedAt: finiteNum,
+      })
+      .nullable(),
+    merge: z
+      .object({
+        status: nonEmptyStr,
+        summary: z.string().optional(),
+        commit: nonEmptyStr.optional(),
+        targetRef: nonEmptyStr.optional(),
+        updatedAt: finiteNum,
+      })
+      .nullable(),
+    package: z
+      .object({ status: nonEmptyStr, summary: z.string().optional(), updatedAt: finiteNum })
+      .nullable(),
+    release: z
+      .object({ status: nonEmptyStr, summary: z.string().optional(), updatedAt: finiteNum })
+      .nullable(),
+  }),
+  decisions: z.array(
+    z.object({
+      id: nonEmptyStr,
+      verbatim: nonEmptyStr,
+      messageId: nonEmptyStr,
+      source: nonEmptyStr,
+      scope: nonEmptyStr,
+      kind: z.enum(['restriction', 'clarification', 'revocation', 'note']),
+      ruleRevision: nonNegInt,
+      status: z.enum(['active', 'pending-clarification', 'superseded', 'revoked']),
+      supersedesId: nonEmptyStr.optional(),
+      createdAt: finiteNum,
+      updatedAt: finiteNum,
+    }),
+  ),
+  restrictions: z.array(
+    z.object({
+      id: nonEmptyStr,
+      verbatim: nonEmptyStr,
+      messageId: nonEmptyStr,
+      source: nonEmptyStr,
+      scope: nonEmptyStr,
+      kind: nonEmptyStr,
+      ruleRevision: nonNegInt,
+      status: z.enum(['active', 'pending-clarification', 'superseded', 'revoked']),
+      supersedesId: nonEmptyStr.optional(),
+      clarificationPrompt: z.string().optional(),
+      createdAt: finiteNum,
+      updatedAt: finiteNum,
+    }),
+  ),
+  actionOutcomes: z.array(
+    z.object({
+      id: nonEmptyStr,
+      action: nonEmptyStr,
+      taskId: nonEmptyStr.optional(),
+      workerId: nonEmptyStr.optional(),
+      ruleRevision: nonNegInt,
+      outcome: z.enum(['blocked', 'already-sent', 'unknown', 'unconfirmed-stop']),
+      reason: z.string(),
+      at: finiteNum,
+    }),
+  ),
+  leadDelivery: z
+    .object({
+      confirmed: z.boolean(),
+      leadGeneration: nonNegInt,
+      compactionSeq: nonNegInt,
+      eventSeqHighWater: nonNegInt,
+      invalidatedReason: nonEmptyStr.optional(),
+      signalReliability: z.enum(['reliable', 'unreliable']).optional(),
+      updatedAt: finiteNum,
+    })
+    .nullable(),
+  routingRationale: z.object({
+    summary: z.string(),
+    limitReadAt: finiteNum.nullable(),
+    limitState: z.enum(['known', 'stale', 'unknown']),
+  }),
+  cleanupPreview: z.array(projectCleanupPreviewEntrySchema),
+  diagnostics: z.object({
+    quarantinedCount: nonNegInt,
+    downgradeProtected: z.boolean(),
+    unsavedRestrictionHold: nonEmptyStr.optional(),
+  }),
+});
+
+export const projectDetailResultSchema = z.discriminatedUnion('ok', [
+  success.extend({
+    type: z.literal('project.detail.result'),
+    detail: projectDetailViewSchema,
+  }),
+  failure.extend({ type: z.literal('project.detail.result') }),
+]);
+
+export const projectCleanupPreviewResultSchema = z.discriminatedUnion('ok', [
+  success.extend({
+    type: z.literal('project.cleanup.preview.result'),
+    projectId: nonEmptyStr,
+    readOnly: z.literal(true),
+    sideEffects: z.object({
+      moved: z.literal(0),
+      deleted: z.literal(0),
+      unregistered: z.literal(0),
+      killedProcesses: z.literal(0),
+      pruned: z.literal(0),
+    }),
+    previews: z.array(projectCleanupPreviewEntrySchema),
+  }),
+  failure.extend({ type: z.literal('project.cleanup.preview.result') }),
+]);
+
 export const projectEventSchema = z.union([
   projectsSnapshotSchema,
   projectResultSchema,
   projectFilesResultSchema,
   projectPlanResultSchema,
   projectFileResultSchema,
+  projectDetailResultSchema,
+  projectCleanupPreviewResultSchema,
 ]);

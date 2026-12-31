@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type {
+  ProjectConditionInput,
+  ProjectDetailView,
   ProjectFileEntry,
   ProjectLead,
   ProjectPlan,
@@ -69,10 +71,16 @@ import {
 import {
   applyGateAnswerToRecord,
   buildFinishedWorkerStartTasks,
+  buildNextWakesList,
+  buildOfferFailureWaiting,
   buildPendingWorkerStart,
+  buildProjectDetail,
+  buildProjectOverview,
   buildStorageDiagnostics,
+  buildUpdatedConditionsWithRevision,
   checkPlanEdits,
   checkReview,
+  conditionRevisionHighWater,
   gateControlledAction,
   holdsSlot,
   inspectProjectStorage,
@@ -826,8 +834,63 @@ export class ProjectService {
     });
   }
 
+  requestLedgerPath(): string {
+    return join(this.folder.rootDir(), 'request-ledger.json');
+  }
+
+  conditionRevision(projectId: string): number {
+    return conditionRevisionHighWater(this.record(projectId));
+  }
+
+  async readDetail(projectId: string): Promise<ProjectDetailView> {
+    const record = this.record(projectId);
+    const cleanupPreviews = await this.previewWorktreeCleanup(projectId).catch(() => []);
+    const delivery = this.leadDeliveryState(projectId);
+    const confirmed = this.isLeadStateConfirmed(projectId, record.lead.appSessionId).confirmed;
+    return buildProjectDetail(record, {
+      ruleRevision: this.effectiveRuleRevision(projectId),
+      activeRestrictions: this.activeRestrictions(projectId),
+      allRestrictions: this.allRestrictions(projectId),
+      decisions: this.userDecisions(projectId),
+      actionOutcomes: this.actionOutcomes(projectId),
+      unsavedRestrictionHold: this.unsavedRestrictionHold(projectId),
+      leadDelivery: delivery,
+      leadDeliveryConfirmed: confirmed,
+      quarantinedCount: this.quarantined.length,
+      cleanupPreviews,
+    });
+  }
+
+  updateConditionsWithRevision(
+    projectId: string,
+    expectedRevision: number,
+    inputs: readonly ProjectConditionInput[],
+  ): Promise<ProjectView> {
+    return this.change(async () => {
+      const record = this.leadRecord(projectId);
+      const conditions = buildUpdatedConditionsWithRevision(
+        record,
+        expectedRevision,
+        inputs,
+        this.now(),
+      );
+      const saved = await this.replace({ ...record, conditions });
+      await this.writeLead(saved);
+      return this.view(saved);
+    });
+  }
+
   private view(record: ProjectRecord): ProjectView {
-    return projectView(record, this.folder.folder(record.id));
+    return projectView(
+      record,
+      this.folder.folder(record.id),
+      buildProjectOverview(record, {
+        ruleRevision: this.effectiveRuleRevision(record.id),
+        activeRestrictions: this.activeRestrictions(record.id),
+        unsavedRestrictionHold: this.unsavedRestrictionHold(record.id),
+        quarantinedCount: this.quarantined.length,
+      }),
+    );
   }
 
   list(): ProjectView[] {
@@ -2381,27 +2444,17 @@ export class ProjectService {
           text: `${wake.url} ${wake.note}`,
         });
       }
-      if (wake.kind === 'time' && wake.at > this.now() + MAX_WAKE_MINUTES * 60_000)
-        throw new Error(WAKE_TOO_LATE);
-      const replaces = (known: ProjectWake) =>
-        known.id === wake.id ||
-        (wake.kind === 'pull-request' && known.kind === 'pull-request' && known.url === wake.url);
-      const prior = record.wakes.find(replaces);
-      const kept = record.wakes.filter((known) => !replaces(known));
-      // A failure's reset wake is DROIDEX's, so it never crowds out the lead's own.
-      const leadWakes = kept.filter((known) => known.kind !== 'time' || !known.resumes);
-      if (!(wake.kind === 'time' && wake.resumes) && leadWakes.length >= STORED_WAKE_LIMIT)
-        throw new Error('This Project already has 5 wakes set. They clear when they fire.');
-      const stored = { ...wake, id: wake.id ?? prior?.id ?? randomUUID() };
-      if (
-        stored.kind === 'pull-request' &&
-        prior?.kind === 'pull-request' &&
-        prior.url === stored.url &&
-        prior.seen
-      )
-        stored.seen ??= prior.seen;
+      const { wakes, stored } = buildNextWakesList({
+        record,
+        wake,
+        now: this.now(),
+        maxWakeMinutes: MAX_WAKE_MINUTES,
+        wakeTooLate: WAKE_TOO_LATE,
+        storedWakeLimit: STORED_WAKE_LIMIT,
+        newId: randomUUID(),
+      });
       await this.writeLeadAfter(
-        await this.replace({ ...record, wakes: [...kept, stored] }, () => {
+        await this.replace({ ...record, wakes }, () => {
           checkCurrent?.();
           if (stored.kind === 'time' && !allowDue && stored.at <= this.now())
             throw new Error('The wake must be in the future.');
@@ -2696,21 +2749,8 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.leadRecord(projectId);
-      // A fresh id, so a tap on the item it replaces cannot carry out this one.
       const id = randomUUID();
-      const prior = record.waiting.find(
-        (item) =>
-          item.kind === 'failure' &&
-          item.taskId === offer.taskId &&
-          item.workerId === offer.workerId,
-      );
-      const item: ProjectWaiting = {
-        ...offer,
-        id,
-        kind: 'failure',
-        createdAt: prior?.createdAt ?? this.now(),
-      };
-      const waiting = [...record.waiting.filter((entry) => entry !== prior), item];
+      const waiting = buildOfferFailureWaiting(record, offer, id, this.now());
       await this.writeLeadAfter(await this.replace({ ...record, waiting }, checkCurrent));
       return id;
     });

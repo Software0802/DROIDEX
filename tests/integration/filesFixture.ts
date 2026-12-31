@@ -79,6 +79,8 @@ export async function openFiles(page: Page, disk: Disk) {
       ...files,
       listEditors: async () => [],
       editorIcon: async () => null,
+      // Loads lazily, so it can mount after this is installed.
+      getProfileImportResult: async () => null,
       // Every disk root is a worktree of one repository, so a session can move between them.
       gitWorktrees: async () =>
         Object.keys(window.filesDisk).map((path, index) => ({

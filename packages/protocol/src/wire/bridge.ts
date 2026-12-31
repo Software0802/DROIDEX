@@ -26,6 +26,8 @@ import {
 } from '../harnessLists.js';
 import { BOT_TASK_KINDS, GUESS_OUTCOMES, TASK_SEARCHES } from '../suggestions.js';
 import {
+  projectCleanupPreviewResultSchema,
+  projectDetailResultSchema,
   projectFileResultSchema,
   projectFilesResultSchema,
   projectPlanResultSchema,
@@ -595,6 +597,8 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
   'project.files.result': projectFilesResultSchema,
   'project.plan.result': projectPlanResultSchema,
   'project.file.result': projectFileResultSchema,
+  'project.detail.result': projectDetailResultSchema,
+  'project.cleanup.preview.result': projectCleanupPreviewResultSchema,
   'pr_watch.snapshot': z.object({ prWatches: z.array(prWatchSchema) }),
   'pr_watch.updated': z
     .object({ prUrl: nonEmptyStr, watch: prWatchSchema.nullable() })

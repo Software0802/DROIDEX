@@ -45,8 +45,17 @@ export async function projectRuntime(
       refusedTurn(appSessionId, projectTools) {
         return observer.runtime?.refusedTurn(appSessionId, projectTools);
       },
-      heardUser(appSessionId, text) {
-        observer.runtime?.heardUser(appSessionId, text);
+      onUserMessageSubmitted(appSessionId, text, messageId) {
+        observer.runtime?.onUserMessageSubmitted(appSessionId, text, messageId);
+      },
+      async prepareLeadUserTurn(appSessionId, text, messageId) {
+        return observer.runtime?.prepareLeadUserTurn(appSessionId, text, messageId);
+      },
+      onSessionCompacted(appSessionId) {
+        void observer.runtime?.notifyCompaction(appSessionId);
+      },
+      heardUser(appSessionId, text, messageId) {
+        observer.runtime?.heardUser(appSessionId, text, messageId);
       },
     },
     onEvent: (event) => {
@@ -85,6 +94,7 @@ export async function projectRuntime(
       interruptProjectTurn: (id) => h.manager.interruptProjectTurn(id),
       answerQuestion: (...args) => h.manager.answerQuestion(...args),
       setChatModel: (...args) => h.manager.setChatModel(...args),
+      removeProjectWorktree: (cwd, root) => h.manager.removeProjectWorktree(cwd, root),
       turnsContinuedAtStart: () => h.manager.turnsContinuedAtStart(),
       whenSessionsKnown: () => historyLoaded.promise.then(() => h.manager.whenSessionsKnown()),
     },

@@ -100,8 +100,16 @@ async function wakeQueue(
   t.after(async () => {
     queue.close();
     t.mock.timers.reset();
-    // A save the queue began just before close() may still be landing.
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    // A save the queue began just before close() may still be landing. Retried
+    // here: `rm`'s own retries can hold the mocked setTimeout and never fire.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await rm(root, { recursive: true, force: true });
+      } catch (error) {
+        if (attempt === 50) throw error;
+        await new Promise((resolve) => realSetTimeout(resolve, 20));
+      }
+    }
   });
   /** Waits, in real time, for the asynchronous work behind the mocked clock to settle on `done`. */
   async function until(done: () => boolean) {

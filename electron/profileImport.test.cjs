@@ -45,6 +45,11 @@ describe('importing an installed DROIDEX', { skip: !darwin }, () => {
         { id: 'b', cwd: '/repo', tasks: [], archivedAt: 5 },
       ]),
     );
+    // One that older versions must not write is only in its own file.
+    write(
+      path.join(old, 'projects/c/record.json'),
+      JSON.stringify({ formatVersion: 2, record: { id: 'c', cwd: '/repo', tasks: [] } }),
+    );
     write(
       path.join(old, 'automations.json'),
       JSON.stringify({ automations: [{ title: 'Daily', enabled: true }] }),
@@ -68,6 +73,9 @@ describe('importing an installed DROIDEX', { skip: !darwin }, () => {
     await stage(profile);
     assert.equal(read(profile, 'mine.json'), 'mine');
     finish(profile);
+    const own = JSON.parse(read(profile, 'projects/c/record.json')).record;
+    assert.equal(own.paused, true);
+    assert.equal(typeof own.archivedAt, 'number');
 
     assert.deepEqual([tree(old), tree(history)], before);
     const [active, putAway] = records();
@@ -136,6 +144,6 @@ describe('importing an installed DROIDEX', { skip: !darwin }, () => {
     fs.renameSync(`${profile}.import`, profile);
     finish(profile);
     finish(profile);
-    assert.equal(JSON.parse(read(profile, 'import-result.json')).projects, 1);
+    assert.equal(JSON.parse(read(profile, 'import-result.json')).projects, 2);
   });
 });

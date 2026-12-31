@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { harnessDefinition, type ProviderKind } from '@droidex/protocol';
+import { harnessDefinition, type PermissionRequest, type ProviderKind } from '@droidex/protocol';
 import { effectivePermissionToolUses } from '../automations/permissionPolicy.js';
 import { COMPUTER_USE_CONFIRMATION } from '../computerUse/computerUsePolicy.js';
 import { CONNECTOR_CONFIRMATION } from '../connectors/connectorPolicy.js';
@@ -10,11 +10,14 @@ import { SIMULATOR_CONFIRMATION } from '../simulator/simulatorPolicy.js';
 import { objectValue, stringValue, trimmedString, uniqueStrings } from '../values.js';
 import {
   classifyGatePrompt,
+  classifyRestrictionCategories,
   type GateContext,
   type GateKind,
   type GatePrompt,
   type PullRequestMerge,
+  type RestrictionCommandCategories,
 } from './gateNet.js';
+import type { ControlledActionKind } from './projectRestrictions.js';
 
 function gitBranch(dir: string, ref: 'HEAD' | 'refs/remotes/origin/HEAD'): string | undefined {
   let root: string;
@@ -340,6 +343,35 @@ export function classifyApproval(approval: GateApproval, context: GateContext): 
   return result;
 }
 
+export function approvalRestrictionCategories(
+  approval: GateApproval,
+  context: GateContext,
+): RestrictionCommandCategories {
+  const merged: RestrictionCommandCategories = {
+    touchesCloud: false,
+    touchesOutbound: false,
+    touchesNetwork: false,
+    touchesDelete: false,
+    touchesMerge: false,
+    touchesPublish: false,
+  };
+  for (const prompt of gatePrompts(approval)) {
+    const cats = classifyRestrictionCategories(prompt, {
+      ...context,
+      cwd: prompt.cwd ?? context.cwd,
+    });
+    merged.touchesCloud ||= cats.touchesCloud;
+    merged.touchesOutbound ||= cats.touchesOutbound;
+    merged.touchesNetwork ||= cats.touchesNetwork;
+    merged.touchesDelete ||= cats.touchesDelete;
+    merged.touchesMerge ||= cats.touchesMerge;
+    merged.touchesPublish ||= cats.touchesPublish;
+    if (cats.unverified) merged.unverified = true;
+    if (!merged.detail && cats.detail) merged.detail = cats.detail;
+  }
+  return merged;
+}
+
 /**
  * The pull requests a step merges, for `mergesElsewhere` to look up, when no gate
  * holds what else it does. Undefined when one does, and none when no gate holds it at all.
@@ -351,4 +383,32 @@ export function approvalMerges(
   if (classifyApproval(approval, context) === 'none') return [];
   const mergeNotes = { merges: [], mayHaveSwitched: false };
   if (classifyApproval(approval, { ...context, mergeNotes }) === 'none') return mergeNotes.merges;
+}
+
+export function actionKindFromCategories(cats: RestrictionCommandCategories): ControlledActionKind {
+  if (cats.touchesPublish) return 'publish_action';
+  if (cats.touchesMerge) return 'merge_action';
+  if (cats.touchesDelete) return 'delete_action';
+  if (cats.touchesCloud) return 'cloud_dispatch';
+  if (cats.touchesOutbound) return 'outbound_send';
+  return 'local_work';
+}
+
+/**
+ * What a permission answer is kept under in the lead's chat: the gate or the
+ * request, the file it names and the whole change, so two answers to changes
+ * of one file never read alike.
+ */
+export function recordedPermissionPrompt(request: PermissionRequest, gateText?: string): string {
+  const path = request.detail.trim();
+  const diff = request.diff?.trim() ? request.diff : '';
+  if (gateText) {
+    const parts = [gateText];
+    if (path && !gateText.includes(path)) parts.push(path);
+    if (diff && !gateText.includes(diff) && !path.includes(diff)) parts.push(diff);
+    return parts.join('\n');
+  }
+  const title = request.title || 'A worker asks for permission';
+  const detail = path && diff && !path.includes(diff) ? `${path}\n${diff}` : path || diff;
+  return detail ? `${title}: ${detail}` : title;
 }

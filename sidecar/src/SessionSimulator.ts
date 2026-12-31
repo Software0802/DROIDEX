@@ -80,11 +80,13 @@ export class SessionSimulator {
     appSessionId: string,
     isWanted: boolean,
     send: (picture?: TurnPicture) => Promise<void>,
+    first?: Promise<void>,
   ): Promise<void> {
     const before = this.waiting.get(appSessionId);
     const picture = isWanted && this.ask ? this.takePicture(appSessionId, this.ask) : undefined;
-    if (!before && !picture) return send();
-    const ready = Promise.all([picture, before]);
+    if (!before && !picture && !first) return send();
+    // `send` reports a failed `first`; the queue behind it goes on either way.
+    const ready = Promise.all([picture, before, first?.catch(() => undefined)]);
     this.waiting.set(appSessionId, ready);
     const [taken] = await ready;
     if (this.waiting.get(appSessionId) === ready) this.waiting.delete(appSessionId);

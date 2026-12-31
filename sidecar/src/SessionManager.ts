@@ -92,7 +92,12 @@ import { SidebarSessions } from './sidebar/SidebarSessions.js';
 import type { OutsideCaller } from './sidebar/sessionCaller.js';
 import { SpawnedChats } from './sidebar/spawnedChats.js';
 import { ProjectSessions } from './projects/sessions.js';
-import { projectToolRole, type ProjectSessionTools } from './projects/projectSessionTools.js';
+import {
+  noteTimelineCompaction,
+  projectToolRole,
+  projectUserTurn,
+  type ProjectSessionTools,
+} from './projects/projectSessionTools.js';
 import type { ProjectService } from './projects/ProjectService.js';
 import type { LibraryService } from './library/LibraryService.js';
 import { captureTurnFiles, SessionFiles } from './library/libraryCapture.js';
@@ -900,6 +905,7 @@ export class SessionManager {
       readAgentTranscript: async (provider, source) =>
         this.providers[provider].readAgentTranscript?.(source),
       emit: (event) => {
+        noteTimelineCompaction(this.projectTools, event, (id) => this.registry.resolveSummary(id));
         if (
           this.library &&
           event.type === 'event.appended' &&
@@ -1245,6 +1251,7 @@ export class SessionManager {
         this.modelSettings.hasActiveMutations(appSessionId) ||
         this.autonomyMutationTails.has(appSessionId),
       onSessionAvailable: this.onSessionAvailable,
+      onSessionCompacted: (id) => this.projectTools?.onSessionCompacted?.(id),
       onScheduledCapacityChanged: () => {
         this.spawnedChats.capacityChanged();
         options.onScheduledCapacityChanged?.();
@@ -1699,6 +1706,10 @@ export class SessionManager {
     }
   }
 
+  removeProjectWorktree(cwd: string, root: string) {
+    return this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished');
+  }
+
   private async removeWorktree(
     root: string,
     cwd: string,
@@ -1917,18 +1928,20 @@ export class SessionManager {
           this.timeline.appendError(cmd.appSessionId, resolved.message);
           return;
         }
+        const project = projectUserTurn(this.projectTools, cmd.appSessionId, cmd.text);
         return this.sendFromUser(
           cmd,
           sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd),
           {
             onUserDelivery: (appSessionId) => {
-              this.projectTools?.heardUser(appSessionId, cmd.text);
+              project.delivered(appSessionId);
               this.computerUse.followUser(appSessionId, cmd.text);
             },
             isCurrent: this.stillOrdinary(cmd.appSessionId),
           },
           resolved.attachments,
-        );
+          project,
+        ).then(project.settled);
       },
       'session.repairApp': (cmd) =>
         this.lifecycle.send(
@@ -2277,24 +2290,27 @@ export class SessionManager {
     { text: prompt, fileBlock }: FramedPrompt,
     sender: Parameters<SessionLifecycle['send']>[5],
     files: readonly TurnAttachment[] = [],
+    project?: ReturnType<typeof projectUserTurn>,
   ): Promise<void> {
     const { appSessionId, mentions, canvasContext, withoutSimulator } = cmd;
     const stops = this.lifecycle.stopCount(appSessionId);
     // A harness takes a slash command by itself: a picture would only get in its way.
     const takesPicture = !withoutSimulator && !isSlashCommand(prompt);
-    return this.simulator.sendWithPicture(appSessionId, takesPicture, async (picture) => {
+    const send = async (picture?: TurnAttachment) => {
+      if (project?.ready) await project.ready;
       // A Stop takes back whatever was about to be sent.
       if (this.lifecycle.stopCount(appSessionId) !== stops) return;
       await this.lifecycle.send(
         appSessionId,
-        prompt,
+        project ? project.frame(prompt) : prompt,
         mentions,
         'steerId' in cmd ? cmd.steerId : undefined,
         canvasContext,
         { ...sender, fileBlocks: fileBlock && [fileBlock] },
         picture ? [...files, picture] : files,
       );
-    });
+    };
+    return this.simulator.sendWithPicture(appSessionId, takesPicture, send, project?.ready);
   }
 
   /** The chat's project folder, or null for a chat started outside a project. */

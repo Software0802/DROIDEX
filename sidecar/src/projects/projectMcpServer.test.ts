@@ -26,6 +26,8 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     'pr_status',
     ...watchTools,
     'read_handoff',
+    'record_condition_evidence',
+    'record_task_commit',
     'remember',
     'rescue',
     'resolve_task',
@@ -33,6 +35,7 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     'set_wake',
     'start_agent',
     'update_plan',
+    'verify_merge_proof',
   ]);
   for (const { name } of server.tools) {
     assert.ok(shouldAutoApproveProjectTool('droidex-project', name, 'lead'));
@@ -184,8 +187,8 @@ test('HTTP exposes flat Codex-safe schemas and refuses bad inputs in one plain t
   const { server } = await project(t);
   const client = await connect(t, server);
   const { tools } = await client.listTools();
-  assert.equal(projectToolSet('lead'), 'lead-7');
-  assert.equal(tools.length, 21);
+  assert.equal(projectToolSet('lead'), 'lead-8');
+  assert.equal(tools.length, 24);
   for (const { inputSchema } of tools) {
     assert.doesNotMatch(
       JSON.stringify(inputSchema),

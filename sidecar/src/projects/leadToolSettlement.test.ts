@@ -434,6 +434,8 @@ test('a refused queue admission withdraws its brief', async (t) => {
     dependsOn: ['T1'],
     state: 'planned',
     workers: [],
+    taskRevision: 1,
+    doneWhenSnapshot: 'Tests pass',
   });
 });
 

@@ -25,6 +25,7 @@ async function projects(t: TestContext) {
     answerGate: () => Promise.reject(new Error('No gates in these tests.')),
     answerFailure: () => Promise.reject(new Error('No failure choices in these tests.')),
     recordAnswer: () => undefined,
+    reclaimWorktrees: () => undefined,
     // These leads have no chat, so a new lead always waits for its next wake.
     setLead: (...args: Parameters<ProjectService['setLead']>) =>
       service.then((projects) => projects.setLead(...args)),

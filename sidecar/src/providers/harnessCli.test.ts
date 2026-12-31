@@ -1,12 +1,26 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HARNESSES, HARNESS_CLI_PROVIDERS, type ServerEvent } from '@droidex/protocol';
 import { buildInstallCommand } from '../CliInstaller.js';
 import { HarnessCliInstaller, locateInstall } from './harnessCli.js';
+
+// A fake CLI that runs `hold` connects here and waits until the test drops the connection.
+async function cliGate(t: TestContext) {
+  const server = createServer();
+  t.after(() => server.close());
+  const held = new Promise<Socket>((resolve) => server.once('connection', resolve));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') assert.fail('expected a TCP address');
+  const connect = `require('net').connect(${address.port}, '127.0.0.1').resume()`;
+  return { hold: `'${process.execPath}' -e "${connect}"`, held };
+}
 
 test('each harness installs through its documented installers', () => {
   const script = buildInstallCommand('claude', 'script');
@@ -172,15 +186,14 @@ test('a second updater cannot start while the first reads its final version', as
   const dir = await mkdtemp(join(tmpdir(), 'harness-update-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cli = join(dir, 'cli');
-  execFileSync('mkfifo', ['ready', 'resume'], { cwd: dir });
+  const { hold, held } = await cliGate(t);
   await writeFile(
     cli,
     `#!/bin/sh
 cd "$(dirname "$0")"
 if [ "$1" != "--version" ]; then echo update >> runs; exit 0; fi
 if [ -f runs ] && mkdir probe 2>/dev/null; then
-  echo ready > ready
-  read reply < resume
+  ${hold}
 fi
 echo 1.0.0
 `,
@@ -203,11 +216,11 @@ echo 1.0.0
   const update = (requestId: string) =>
     installer.handle({ type: 'harness.cli.update', provider: 'devin', requestId });
   const first = update('first');
+  const connection = await held;
   try {
-    await readFile(join(dir, 'ready'));
     await update('second');
   } finally {
-    await writeFile(join(dir, 'resume'), '');
+    connection.destroy();
     await first;
   }
   assert.equal(await readFile(join(dir, 'runs'), 'utf8'), 'update\n');
@@ -222,7 +235,7 @@ test('a check that outlasts a finished update does not bring back the old versio
   const dir = await mkdtemp(join(tmpdir(), 'harness-update-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cli = join(dir, 'cli');
-  execFileSync('mkfifo', ['ready', 'resume'], { cwd: dir });
+  const { hold, held } = await cliGate(t);
   await writeFile(join(dir, 'version'), '1.0.0\n');
   // The first version query reads 1.0.0, then waits.
   await writeFile(
@@ -232,8 +245,7 @@ cd "$(dirname "$0")"
 if [ "$1" != "--version" ]; then echo 1.1.0 > version; exit 0; fi
 read version < version
 if mkdir probe 2>/dev/null; then
-  echo ready > ready
-  read reply < resume
+  ${hold}
 fi
 echo "$version"
 `,
@@ -254,11 +266,11 @@ echo "$version"
     () => Promise.resolve(),
   );
   const check = installer.handle({ type: 'harness.cli.check' });
+  const connection = await held;
   try {
-    await readFile(join(dir, 'ready'));
     await installer.handle({ type: 'harness.cli.update', provider: 'devin' });
   } finally {
-    await writeFile(join(dir, 'resume'), '');
+    connection.destroy();
     await check;
   }
   const report = events.findLast((event) => event.type === 'harness.cli.report');

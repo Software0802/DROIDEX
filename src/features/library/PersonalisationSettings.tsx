@@ -22,11 +22,10 @@ const EVERY_HARNESS = new Intl.ListFormat('en', { type: 'conjunction' }).format(
 export function PersonalisationSettings() {
   const dispatch = useStoreDispatch();
   const { projects } = useProjects();
-  const { workspaceCwds, activeSession, models } = useStoreSelector(
+  const { workspaceCwds, activeSession } = useStoreSelector(
     (state) => ({
       workspaceCwds: state.workspaceCwds,
       activeSession: state.activeAppSessionId ? state.sessions[state.activeAppSessionId] : null,
-      models: state.models,
     }),
     shallowEqual,
   );
@@ -55,9 +54,6 @@ export function PersonalisationSettings() {
     () => workspaceCwds.map((cwd) => ({ cwd, executionCwds: [cwd] })),
     [workspaceCwds],
   );
-
-  const defaultModelId =
-    activeSession?.modelId ?? models.find((model) => model.isDefault)?.id ?? models.at(0)?.id;
 
   const handleSaveMemory = (draft: Parameters<typeof saveMemory>[0]) =>
     saveMemory(draft, () => {
@@ -226,8 +222,6 @@ export function PersonalisationSettings() {
 
       {importOpen && (
         <MemoryImportDialog
-          defaultProvider={activeSession?.provider}
-          defaultModelId={defaultModelId}
           defaultCwd={activeSession?.cwd ?? workspaceCwds[0]}
           onImported={(result) => {
             void refresh();

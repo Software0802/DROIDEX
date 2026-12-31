@@ -21,6 +21,7 @@ import type {
   botQuotaLineSchema,
   botReminderSchema,
   botServerEventTable,
+  botSkillsSchema,
   botSnapshotSchema,
   botTidySchema,
 } from './wire/bot.js';
@@ -251,6 +252,9 @@ export type BotActivityDetail = z.infer<typeof botActivityDetailSchema>;
 export type BotHomeMessage = z.infer<typeof botHomeMessageSchema>;
 export type BotMemory = z.infer<typeof botMemorySchema>;
 export type BotTidy = z.infer<typeof botTidySchema>;
+export type BotSkills = z.infer<typeof botSkillsSchema>;
+export type BotPinnedSkill = BotSkills['pinned'][number];
+export type BotSkillProblem = NonNullable<BotPinnedSkill['problem']>;
 export type BotReminder = z.infer<typeof botReminderSchema>;
 export type BotSnapshot = z.infer<typeof botSnapshotSchema>;
 export type BotEvent = z.infer<typeof botEventSchema>;

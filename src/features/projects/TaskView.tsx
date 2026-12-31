@@ -66,7 +66,7 @@ export function TaskView({
   onOpenConditions?: () => void;
 }) {
   const spec = plan.value?.tasks.find(({ id }) => id === task.id);
-  const { builders, reviewers, reviews, plannedReviews } = taskSteps(project, plan.value, task);
+  const { runs, reviewed, reviews, plannedReviews } = taskSteps(project, plan.value, task);
   const need = useTasksNeedingYou(project).get(task.id);
   const answers = useAnswers();
   const leadRunning = useStoreSelector((state) => leadIsRunning(project, state.sessions));
@@ -117,16 +117,12 @@ export function TaskView({
             assumptions={spec?.assumptions ?? []}
             onOpen={onOpenBrief}
           />
-          {reviews === undefined &&
-            (builders.length ? (
-              builders.map((worker) => (
-                <WorkerStep key={worker.id} title="Build" worker={worker} onOpen={onOpenWorker} />
-              ))
-            ) : (
-              <Step mark={<Mark status="ready" />} title="Build" says={notStarted} />
-            ))}
-          {reviewers.map((worker) => (
-            <WorkerStep key={worker.id} title="Review" worker={worker} onOpen={onOpenWorker} />
+          {reviews === undefined && !runs.some(({ title }) => title !== 'Review') && (
+            <Step mark={<Mark status="ready" />} title="Build" says={notStarted} />
+          )}
+          {/* In the order they were started, so a rebuild reads after the review that asked for it. */}
+          {runs.map(({ title, worker }) => (
+            <WorkerStep key={worker.id} title={title} worker={worker} onOpen={onOpenWorker} />
           ))}
           {plannedReviews.map((review) => (
             <Step
@@ -140,17 +136,17 @@ export function TaskView({
               label={`Open ${review.title}`}
             />
           ))}
-          {reviews !== undefined && !reviewers.length && (
+          {reviews !== undefined && !reviewed && (
             <Step mark={<Mark status="ready" />} title="Review" says={notStarted} />
           )}
-          {reviews === undefined && !reviewers.length && !plannedReviews.length && (
+          {reviews === undefined && !reviewed && !plannedReviews.length && (
             <Step
               mark={<Minus aria-hidden="true" className="size-icon-sm text-muted" />}
               title="Review"
               says={plan.value === undefined ? 'Reading the plan…' : 'No review was arranged'}
             />
           )}
-          <PullRequestSteps project={project} workers={[...builders, ...reviewers]} />
+          <PullRequestSteps project={project} workers={runs.map(({ worker }) => worker)} />
           <Step
             mark={
               <Mark
@@ -384,8 +380,8 @@ function PullRequestStep({ cwd, pr }: { cwd: string; pr: ShownPullRequest }) {
   const kind = state ? prKind({ state, isDraft: detail?.isDraft ?? pr.isDraft }) : undefined;
   const checks = detail?.checks ?? checksRollup(watch?.checks) ?? pr.checks;
   const open = kind === 'open' || kind === 'draft';
-  const conflicted = open && detail?.mergeable === 'CONFLICTING';
-  const changes = open && detail?.reviewDecision === 'CHANGES_REQUESTED';
+  const conflicted = open && detail?.mergeable === 'conflicting';
+  const changes = open && detail?.reviewDecision === 'changes_requested';
   const words = [
     kind ? prKindLabel(kind) : loading ? 'Reading from GitHub…' : 'State not read yet',
     detail?.baseRefName &&

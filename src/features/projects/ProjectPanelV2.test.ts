@@ -201,6 +201,25 @@ test('TasksHome overview strip renders unified English copy, unknown time, new c
     /2 active restrictions · 1 quarantined/,
     /The lead is checking the result|Waiting for the lead/,
   ]);
+  assertMatchesAll(
+    wrapStore(
+      createElement(TasksHome, {
+        project: sampleProject(),
+        plan,
+        artifacts: [],
+        outputsError: 'Library offline',
+        state: TASKS_HOME_START,
+        onState: NOOP,
+        offsetRef: { current: 0 },
+        needsYouRef: createRef<HTMLElement>(),
+        onOpenTask: NOOP,
+        onOpenWorker: NOOP,
+        onOpenArtifact: NOOP,
+        onShowOutputs: NOOP,
+      }),
+    ),
+    [/project-outputs-error/, /Couldn&#x27;t load outputs: Library offline/],
+  );
   assert.ok(html.indexOf('Verify zero-network fallback') < html.indexOf('Done <span'));
   assert.equal(
     renderToStaticMarkup(

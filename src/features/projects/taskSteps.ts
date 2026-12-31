@@ -7,10 +7,10 @@ import type {
 } from '@droidex/protocol';
 
 export interface TaskSteps {
-  /** Workers that build the task; a review task has none. */
-  builders: ProjectWorkerView[];
-  /** Workers that review it: its own reviewers and those of the plan tasks that review it. */
-  reviewers: ProjectWorkerView[];
+  /** The task's workers in the order they started, then those of the plan tasks that review it. */
+  runs: { title: string; worker: ProjectWorkerView }[];
+  /** One of the runs is a review. */
+  reviewed: boolean;
   /** The task this one reviews, by title, when the plan says so. */
   reviews: string | undefined;
   /** Plan tasks that are to review this one and have no worker yet. */
@@ -24,19 +24,20 @@ export function taskSteps(
   task: ProjectTaskView,
 ): TaskSteps {
   const spec = plan?.tasks.find(({ id }) => id === task.id);
-  const isReviewer = (worker: ProjectWorkerView) =>
-    spec?.reviews !== undefined || worker.label.toLowerCase() === 'reviewer';
-  const reviewers = task.workers.filter(isReviewer);
+  const runs = task.workers.map((worker) => {
+    const reviewer = spec?.reviews !== undefined || worker.label.toLowerCase() === 'reviewer';
+    return { title: reviewer ? 'Review' : 'Build', worker };
+  });
   const plannedReviews: ProjectPlanTask[] = [];
   for (const other of plan?.tasks ?? []) {
     if (other.reviews !== task.id) continue;
     const workers = project.tasks.find(({ id }) => id === other.id)?.workers ?? [];
-    if (workers.length) reviewers.push(...workers);
+    if (workers.length) runs.push(...workers.map((worker) => ({ title: 'Review', worker })));
     else plannedReviews.push(other);
   }
   return {
-    builders: task.workers.filter((worker) => !isReviewer(worker)),
-    reviewers,
+    runs,
+    reviewed: runs.some(({ title }) => title === 'Review'),
     reviews:
       spec?.reviews === undefined
         ? undefined

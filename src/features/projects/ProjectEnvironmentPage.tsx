@@ -115,7 +115,10 @@ function Branches({
           {shortName(base)} no longer exists, so new tasks cannot start. Choose another branch.
         </p>
       ) : (
-        <p className="pt-2 text-caption text-muted">Tasks already started keep their worktree.</p>
+        <p className="pt-2 text-caption text-muted">
+          Tasks already started keep their worktree. A task started from another branch does not
+          have what was merged into the project branch unless that branch has it.
+        </p>
       )}
     </section>
   );
@@ -149,7 +152,9 @@ function Folders({
           <Folder className="size-icon-md shrink-0 text-muted" />
           <span className="min-w-0 flex-1">
             <span className="block break-all text-body text-primary">{folder}</span>
-            <span className="block text-caption text-muted">The project’s own</span>
+            <span className="block text-caption text-muted">
+              The project’s own. Each task works on a copy of it.
+            </span>
           </span>
         </li>
         {folders.map(({ path, missing }) => (

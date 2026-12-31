@@ -4,9 +4,10 @@ import { join, relative } from 'node:path';
 import test from 'node:test';
 
 import { git } from '../gitWorktrees.js';
+import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { start } from '../testing/leadToolFixture.js';
 import { runningWorker } from '../testing/projectRuntimeFixture.js';
-import { environmentChanged, readEnvironment, startingPoint } from './projectEnvironment.js';
+import { readEnvironment, startingPoint } from './projectEnvironment.js';
 
 // Temporary folders are open to every member, so a folder to guard cannot be one.
 async function guardedFolder(t: test.TestContext) {
@@ -41,11 +42,12 @@ async function editingWorker(t: test.TestContext) {
     });
   const review = (path: string) =>
     interactions.requiresApprovalReview?.('edit', step(path), 'observation');
-  return { ...context, worktree, edit, review };
+  return { ...context, worktree, edit, review, interactions };
 }
 
 test('a worker’s edit outside its folders waits for the user, once for each step', async (t) => {
-  const { record, edit, review, flush, runtime, id, worktree } = await editingWorker(t);
+  const { record, edit, review, flush, runtime, id, worktree, interactions } =
+    await editingWorker(t);
   const outside = join(await guardedFolder(t), 'notes.txt');
   await symlink(await guardedFolder(t), join(worktree, 'linked'));
 
@@ -53,6 +55,16 @@ test('a worker’s edit outside its folders waits for the user, once for each st
   assert.equal(await edit('src/a.ts'), 'proceed_once');
   assert.equal(await edit('/tmp/scratch.txt'), 'proceed_once');
   assert.equal(review('src/a.ts'), false);
+  // Reading outside is not changing it: no step that only reads is ever held.
+  const elsewhere = { file_path: outside, path: outside };
+  for (const toolName of ['Read', 'Grep', 'Glob'])
+    assert.equal(
+      interactions.requiresApprovalReview?.('other', { toolName, input: elsewhere }, 'observation'),
+      false,
+      toolName,
+    );
+  const acpRead = { toolCallId: 'r', kind: 'read', locations: [{ path: outside }] };
+  assert.equal(interactions.requiresApprovalReview?.('other', acpRead, 'observation'), false);
   for (const path of [outside, relative(worktree, outside), 'linked/b.ts'])
     assert.equal(review(path), true, path);
 
@@ -68,7 +80,7 @@ test('a worker’s edit outside its folders waits for the user, once for each st
 });
 
 test('an added folder reaches members from their next start, and a lost one is said', async (t) => {
-  const { projects, id, record, call, edit, review, worktree } = await editingWorker(t);
+  const { h, projects, id, record, call, edit, review, worktree } = await editingWorker(t);
   const added = await guardedFolder(t);
   await projects.setPreferences(id, { kind: 'add-folder', path: added });
   // The member already working keeps what it started with.
@@ -80,13 +92,29 @@ test('an added folder reaches members from their next start, and a lost one is s
   );
   await assert.rejects(
     projects.setPreferences(id, { kind: 'add-folder', path: join(record().cwd, '.') }),
-    /already part of/,
+    /inside the Project/,
   );
+
+  // The next member to start has it.
+  const next = new FakeFactorySession('next', {}, h.calls);
+  h.runtime.createQueue.push(next);
+  await call('start_agent', { ...start, task: 'T2' });
+  await next.waitForPrompts(1);
+  const second = record().tasks[1].workers[0];
+  assert.ok(second.appSessionId);
+  const nextReview = h.manager.interactions
+    .interactionsFor({ id: second.appSessionId })
+    .requiresApprovalReview?.(
+      'edit',
+      { toolName: 'Edit', input: { file_path: join(added, 'a.txt') } },
+      'observation',
+    );
+  assert.equal(nextReview, false);
 
   await rename(added, `${added}-moved`);
   t.after(() => rm(`${added}-moved`, { recursive: true, force: true }));
   assert.deepEqual((await readEnvironment(record())).folders, [{ path: added, missing: true }]);
-  await call('start_agent', { ...start, task: 'T2' }, /moved or removed/);
+  await call('start_agent', { ...start, task: 'T1' }, /moved or removed/);
   assert.equal(await edit(join(worktree, 'still-here.ts')), 'proceed_once');
 
   await projects.setPreferences(id, { kind: 'remove-folder', path: added });
@@ -94,18 +122,36 @@ test('an added folder reaches members from their next start, and a lost one is s
 });
 
 test('new tasks start from the chosen branch, and never from another when it is gone', async (t) => {
-  const { record, h } = await editingWorker(t);
-  // The fixture's folder becomes a repository after its Project is made.
-  const repo = { ...record(), hasGit: undefined };
-  assert.equal(await startingPoint(repo, true), undefined);
-  await git(h.home, ['branch', 'release']);
+  const { h, projects, id, record, call } = await editingWorker(t);
+  await git(h.home, ['checkout', '-q', '-b', 'release']);
+  await git(h.home, [
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@example.invalid',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'Release work',
+  ]);
+  const tip = await git(h.home, ['rev-parse', 'HEAD']);
+  await git(h.home, ['checkout', '-q', '--detach', 'HEAD~1']);
   await assert.rejects(
-    environmentChanged(repo, { kind: 'base', branch: 'refs/heads/nothing' }),
+    projects.setPreferences(id, { kind: 'base', branch: 'refs/heads/nothing' }),
     /not a branch/,
   );
-  const chosen = await environmentChanged(repo, { kind: 'base', branch: 'refs/heads/release' });
-  assert.equal(await startingPoint(chosen, true), 'refs/heads/release');
+  await projects.setPreferences(id, { kind: 'base', branch: 'refs/heads/release' });
+
+  const next = new FakeFactorySession('next', {}, h.calls);
+  h.runtime.createQueue.push(next);
+  await call('start_agent', { ...start, task: 'T2' });
+  await next.waitForPrompts(1);
+  const { worktree } = record().tasks[1].workers[0];
+  assert.ok(worktree);
+  assert.equal(await git(worktree, ['rev-parse', 'HEAD']), tip);
+
   await git(h.home, ['branch', '-D', 'release']);
-  await assert.rejects(startingPoint(chosen, true), /release, which no longer exists/);
-  assert.equal((await readEnvironment(chosen)).baseMissing, true);
+  await assert.rejects(startingPoint(record(), true), /release, which no longer exists/);
+  assert.equal((await readEnvironment(record())).baseMissing, true);
 });

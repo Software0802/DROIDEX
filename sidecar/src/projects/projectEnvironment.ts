@@ -3,8 +3,10 @@ import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import type { ProjectEnvironment, ProjectEnvironmentChange } from '@droidex/protocol';
 
+import { effectivePermissionToolUses } from '../automations/permissionPolicy.js';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { git } from '../gitWorktrees.js';
+import { objectValue } from '../values.js';
 import { gatePrompts, type GateApproval, type MemberGate } from './gateApproval.js';
 import type { ProjectRecord } from './types.js';
 
@@ -14,7 +16,7 @@ import type { ProjectRecord } from './types.js';
 
 const MAX_EXTRA_FOLDERS = 20;
 /** The checkouts' own branches, which DROIDEX cuts for members. */
-const MEMBER_BRANCH = /^refs\/heads\/(?:thread\/|project-[0-9a-f]{8}-)/;
+const MEMBER_BRANCH = /^refs\/(?:heads|remotes\/origin)\/(?:thread\/|project-[0-9a-f]{8}-)/;
 const REMOTE = 'refs/remotes/origin/';
 
 /** Still the folder the user chose: not moved, removed or swapped for a link elsewhere. */
@@ -27,8 +29,9 @@ function isStillThere(folder: string): boolean {
 }
 
 async function branchesOf(record: ProjectRecord): Promise<string[]> {
-  if (record.hasGit === false) return [];
-  const refs = await git(record.cwd, ['for-each-ref', '--format=%(refname)', 'refs/heads', REMOTE]);
+  // A folder outside Git has none to offer.
+  const list = ['for-each-ref', '--format=%(refname)', 'refs/heads', REMOTE];
+  const refs = await git(record.cwd, list).catch(() => '');
   return (
     refs
       .split('\n')
@@ -56,7 +59,9 @@ export async function environmentChanged(
     const folder = canonicalPath(change.path);
     if (!isStillThere(folder)) throw new Error(`${change.path} is not a folder on this computer.`);
     if (pathWithin(canonicalPath(record.cwd), folder))
-      throw new Error('That folder is already part of the Project’s own folder.');
+      throw new Error(
+        'That folder is inside the Project’s own folder, which each task works on as its own copy.',
+      );
     next = folders.includes(folder) ? folders : [...folders, folder];
     if (next.length > MAX_EXTRA_FOLDERS)
       throw new Error(`A Project can use ${String(MAX_EXTRA_FOLDERS)} added folders at most.`);
@@ -127,6 +132,23 @@ function requireFolders(folders: readonly string[]): void {
     );
 }
 
+const WRITES = new Set<unknown>(['edit', 'create', 'apply_patch']);
+
+/**
+ * The part of a step that writes files. A read names its file too, and the gates
+ * list it as they list an edit, so what writes is told by the step's own kind.
+ */
+function writing(approval: GateApproval): GateApproval | undefined {
+  const raw = objectValue(approval.request.raw);
+  if (!raw || !Array.isArray(raw.toolUses))
+    return WRITES.has(approval.request.kind) ? approval : undefined;
+  const toolUses = effectivePermissionToolUses(raw).filter((use) =>
+    WRITES.has(objectValue(use.details)?.type),
+  );
+  if (!toolUses.length) return undefined;
+  return { ...approval, request: { ...approval.request, raw: { ...raw, toolUses } } };
+}
+
 /**
  * The gate on a file edit outside the folders a member may change: its own
  * checkout, the temporary folders, `own` and the Project's added folders. Only
@@ -138,19 +160,17 @@ function outsideEdit(
   folders: readonly string[],
   own: readonly string[],
 ): Exclude<MemberGate, 'none' | 'unreadable'> | undefined {
+  const step = writing(approval);
+  if (!step) return undefined;
   const roots = [worktree, tmpdir(), '/tmp', ...own]
     .map(canonicalPath)
     .concat(folders.filter(isStillThere));
   const outside = new Set<string>();
-  for (const { toolKind, filePaths, cwd } of gatePrompts(approval)) {
+  for (const { toolKind, filePaths, cwd } of gatePrompts(step)) {
     if (toolKind !== 'edit') continue;
     for (const path of filePaths ?? []) {
-      const real = canonicalPath(
-        resolve(
-          cwd ?? worktree,
-          path.replace(/^~(?=\/|$)/, () => homedir()),
-        ),
-      );
+      const named = path.replace(/^~(?=\/|$)/, () => homedir());
+      const real = canonicalPath(resolve(cwd ?? worktree, named));
       if (!roots.some((root) => pathWithin(root, real))) outside.add(real);
     }
   }

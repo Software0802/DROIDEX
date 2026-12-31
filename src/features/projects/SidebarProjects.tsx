@@ -25,9 +25,10 @@ import { CountBadge } from '../../components/ui/Badge';
 import { LazyBoundary } from '../../components/ui/LazyBoundary';
 import { Row, RowCaret } from '../../components/ui/Row';
 import { Spinner } from '../../components/ui/Spinner';
+import { StatusText } from '../../components/ui/StatusText';
 import { Tooltip } from '../../components/ui/Tooltip';
 import type { AnchorPoint } from '../../components/ui/usePopoverPosition';
-import { lastSidebarProjectRows, useProjects } from './client';
+import { isPutAway, lastSidebarProjectRows, useProjects } from './client';
 import type { ProjectDialogKind } from './ProjectMenu';
 import { projectIsBusy, projectIsWatching, projectSessionIds } from './projectActivity';
 import { gatedRequests, workerPermissions } from './workerPermissions';
@@ -142,8 +143,8 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
 
   const open = !state.collapsed;
   const hidden = isEmbedded() || (projects.length === 0 && !error && expected === 0);
-  const live = projects.filter((project) => project.archivedAt === undefined);
-  const archived = projects.filter((project) => project.archivedAt !== undefined);
+  const live = projects.filter((project) => !isPutAway(project));
+  const archived = projects.filter(isPutAway);
   const listed = showArchived ? [...live, ...archived] : live;
   const menuProject = menu && listed.find((project) => project.id === menu.projectId);
   // Archived or deleted meanwhile, maybe in another window: the menu goes with its row.
@@ -250,6 +251,7 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
                   />
                 </Tooltip>
               )}
+              {project.paused && <StatusText>Paused</StatusText>}
               {count > 0 && (
                 <CountBadge size="sm" tone="new" aria-hidden="true">
                   {count}

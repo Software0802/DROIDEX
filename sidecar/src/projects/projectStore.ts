@@ -608,6 +608,7 @@ const recordShape = {
   createdAt: time,
   updatedAt: time,
   archivedAt: time.optional(),
+  paused: z.literal(true).optional(),
 };
 
 const KNOWN_RECORD_KEYS = new Set<string>(Object.keys(recordShape));
@@ -982,6 +983,8 @@ export function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Recor
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     ...(record.archivedAt !== undefined ? { archivedAt: record.archivedAt } : {}),
+    // Only an import writes it, and only builds that know it read an import.
+    ...(record.paused !== undefined ? { paused: record.paused } : {}),
   };
 }
 

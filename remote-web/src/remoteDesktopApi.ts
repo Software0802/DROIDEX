@@ -167,6 +167,10 @@ export function createRemoteDesktopApi(
         ? (connection.call('editProfile', [profile]) as Promise<RemoteState>)
         : Promise.reject(new Error('Remote setup is only available on your laptop.')),
     setupRemoteAuthenticator: laptopOnly('Remote setup'),
+    getProfileImport: laptopOnly('Importing from DROIDEX'),
+    startProfileImport: laptopOnly('Importing from DROIDEX'),
+    getProfileImportResult: laptopOnly('Importing from DROIDEX'),
+    dismissProfileImportResult: laptopOnly('Importing from DROIDEX'),
     confirmRemoteAuthenticator: laptopOnly('Remote setup'),
     decideRemoteRequest: (id, approved) =>
       connection.call('decideRemoteRequest', [id, approved]) as Promise<RemoteState>,

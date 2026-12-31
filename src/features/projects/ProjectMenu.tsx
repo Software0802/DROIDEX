@@ -11,7 +11,7 @@ import { Menu } from '../../components/ui/Menu';
 import { Tooltip } from '../../components/ui/Tooltip';
 import type { AnchorPoint } from '../../components/ui/usePopoverPosition';
 import { livePage, tabPage } from '../tabs/tabStrip';
-import { readProjects } from './client';
+import { isPutAway, readProjects } from './client';
 import { archiveProject, deleteProject } from './projectCommands';
 import { ProjectSettingsDialog } from './ProjectSettingsDialog';
 
@@ -80,7 +80,7 @@ export function ProjectActionsMenu({
   onClose: () => void;
   onChoose: (kind: ProjectDialogKind) => void;
 }) {
-  const archived = project.archivedAt !== undefined;
+  const archived = isPutAway(project);
   return (
     <Menu
       open={open}
@@ -156,7 +156,7 @@ function confirmation(project: ProjectView, kind: 'archive' | 'delete') {
       action: 'Delete project',
       run: () => deleteProject(project.id),
     };
-  if (project.archivedAt === undefined)
+  if (!isPutAway(project))
     return {
       title: `Archive ${project.name}?`,
       body: 'Its lead and workers stop, and messages the lead has not read yet are dropped. Its plan, notes and chats stay.',

@@ -367,7 +367,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
             style={{ paddingLeft: leadPx }}
           >
             <h1 className="min-w-0 truncate text-body-strong text-primary">{project.name}</h1>
-            {archived && <Badge>Archived</Badge>}
+            {archived && <Badge>{project.paused ? 'Paused' : 'Archived'}</Badge>}
             <span className="flex-1" />
             {headerControls}
             {!panelOpen && (

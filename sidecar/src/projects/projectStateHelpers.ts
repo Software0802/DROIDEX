@@ -815,6 +815,7 @@ export function projectView(
     cwd: record.cwd,
     folder,
     ...(record.integrationBranch && { integrationBranch: record.integrationBranch }),
+    ...(record.paused && { paused: true }),
     ...(record.autoCleanup === false && { autoCleanup: false }),
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),

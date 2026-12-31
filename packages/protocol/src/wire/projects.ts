@@ -138,6 +138,8 @@ export const projectViewSchema = z
     createdAt: finiteNum,
     updatedAt: finiteNum,
     archivedAt: finiteNum.optional(),
+    /** Archived by an import until the user continues it, rather than put away by them. */
+    paused: z.literal(true).optional(),
   })
   .refine((project) => {
     const leadIds = (project.earlierLeads ?? []).map((lead) => lead.appSessionId);

@@ -159,7 +159,7 @@ export class MemoryLearning {
   }
 
   mayLearnIn(cwd: string | undefined): boolean {
-    return this.memory.sharesGlobal({ ...this.model(), cwd });
+    return this.memory.sharesGlobal({ cwd });
   }
 
   /** What memory holds that bears on chats in this workspace. Nothing personal goes to the model. */

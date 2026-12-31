@@ -228,7 +228,7 @@ export class LibraryMemory {
     this.refusals = new MemoryRefusals(store);
   }
 
-  sharesGlobal(target: MemoryTarget | undefined): boolean {
+  sharesGlobal(target?: MemoryTarget): boolean {
     return sharesGlobal(readSharing(this.store), target);
   }
 

@@ -1,29 +1,21 @@
 import { useRef, useState } from 'react';
 import { ChevronDown } from '@droidex/icons';
-import {
-  LISTED_HARNESSES,
-  type LibrarySnapshot,
-  type MemorySharing,
-  type ProjectView,
-} from '@droidex/protocol';
+import type { LibrarySnapshot, MemorySharing, ProjectView } from '@droidex/protocol';
 import { SettingRow } from '../../components/settingsKit';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Menu } from '../../components/ui/Menu';
 import { SectionHeader } from '../../components/ui/SectionHeader';
-import { shallowEqual, useStoreSelector } from '../../hooks/useStore';
+import { useStoreSelector } from '../../hooks/useStore';
 import { toast } from '../../lib/toast';
-import { PROVIDER_LABELS, providerModelCatalog } from '../providers/providerIdentity';
 import { updateLibraryProfile } from './libraryClient';
 
 function SharingRow({
-  label,
   options,
   selected,
   saving,
   onChange,
 }: {
-  label: string;
   options: Map<string, string>;
   selected: string[] | null;
   saving: boolean;
@@ -31,7 +23,7 @@ function SharingRow({
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
-  const name = `Share global memory with ${label.toLowerCase()}`;
+  const name = 'Share global memory with projects and folders';
   const keys = new Set([...options.keys(), ...(selected ?? [])]);
   const title = (key: string) => options.get(key) ?? key;
   const summary = selected?.length ? `${String(selected.length)} selected` : 'None';
@@ -41,10 +33,10 @@ function SharingRow({
   };
   return (
     <SettingRow
-      label={label}
+      label="Projects and folders"
       description={
         selected?.length ? (
-          <span className="break-words">{selected.map(title).join(', ')}</span>
+          <span className="break-all">{selected.map(title).join(', ')}</span>
         ) : undefined
       }
     >
@@ -80,7 +72,7 @@ function SharingRow({
         </Menu.Item>
         {keys.size === 0 && (
           <Menu.Item disabled onSelect={() => undefined}>
-            No {label.toLowerCase()} available
+            No projects or folders available
           </Menu.Item>
         )}
         {Array.from(keys, (key) => {
@@ -106,7 +98,7 @@ function SharingRow({
 }
 
 export function MemorySharingSettings({
-  sharing = { projects: null, models: null },
+  sharing = { projects: null },
   projects,
   onSnapshot,
 }: {
@@ -115,26 +107,13 @@ export function MemorySharingSettings({
   onSnapshot: (snapshot: LibrarySnapshot) => void;
 }) {
   const [saving, setSaving] = useState(false);
-  const { workspaceCwds, models, providerStatuses } = useStoreSelector(
-    (state) => ({
-      workspaceCwds: state.workspaceCwds,
-      models: state.models,
-      providerStatuses: state.providerStatuses,
-    }),
-    shallowEqual,
-  );
+  const workspaceCwds = useStoreSelector((state) => state.workspaceCwds);
   const places = new Map<string, string>();
   for (const project of projects) places.set(`project:${project.id}`, `Project · ${project.name}`);
   for (const cwd of workspaceCwds) places.set(`folder:${cwd}`, cwd);
-  const choices = new Map<string, string>();
-  for (const provider of LISTED_HARNESSES) {
-    for (const model of providerModelCatalog(provider, models, providerStatuses)) {
-      choices.set(`${provider}:${model.id}`, `${PROVIDER_LABELS[provider]} · ${model.displayName}`);
-    }
-  }
-  const save = (memorySharing: Partial<MemorySharing>) => {
+  const save = (projects: string[] | null) => {
     setSaving(true);
-    updateLibraryProfile({ memorySharing })
+    updateLibraryProfile({ memorySharing: { projects } })
       .then(onSnapshot)
       .catch((error: unknown) =>
         toast.error(error instanceof Error ? error.message : 'Could not save memory sharing.'),
@@ -148,33 +127,16 @@ export function MemorySharingSettings({
     <section>
       <SectionHeader
         title="Global memory sharing"
-        description="DROIDEX shares your profile and preferences only when both lists allow it. Existing chats and their agents can keep earlier context, even after a model switch. Start a new chat for a clean history."
+        description="Share your profile and preferences across models in the places you choose. Select None to stop sharing. Existing chats and their agents can keep earlier context. Start a new chat for a clean history."
       />
       <Card>
-        <SharingRow
-          label="Projects and folders"
-          options={places}
-          selected={sharing.projects}
-          saving={saving}
-          onChange={(projects) => {
-            save({ projects });
-          }}
-        />
-        <SharingRow
-          label="Models"
-          options={choices}
-          selected={sharing.models}
-          saving={saving}
-          onChange={(models) => {
-            save({ models });
-          }}
-        />
+        <SharingRow options={places} selected={sharing.projects} saving={saving} onChange={save} />
       </Card>
-      {(sharing.models ?? sharing.projects) && (
+      {sharing.projects && (
         <p className="mt-2 text-body text-muted">
-          A folder covers ordinary chats in that folder. Projects are separate. Unknown targets are
-          blocked when restricted. Tidying runs outside projects. These limits leave workspace
-          rules, team rules and native memory unchanged.
+          A folder covers ordinary chats in that exact folder. Projects and other worktrees are
+          separate. Tidying requires All. Workspace rules, team rules and native memory stay
+          unchanged.
         </p>
       )}
     </section>

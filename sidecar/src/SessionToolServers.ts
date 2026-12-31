@@ -87,7 +87,6 @@ export interface SessionToolServersDependencies {
   serveBot: () => ServeBotSession | undefined;
   projectFolder: (id: string) => string | null;
   summary: (id: string) => SessionSummary | undefined;
-  memoryTargetKnown: (id: string) => boolean;
 }
 
 const ignoreError = (): undefined => undefined;
@@ -313,7 +312,7 @@ export class SessionToolServers {
               provider: summary.provider,
               modelId: summary.modelId,
               everywhere: this.d.isBotSession(sessionId),
-              unknownTarget: !ref.isCurrent() || !this.d.memoryTargetKnown(sessionId),
+              unknownTarget: !ref.isCurrent(),
             }
           : undefined;
       },

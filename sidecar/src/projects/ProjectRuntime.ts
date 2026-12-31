@@ -107,7 +107,6 @@ type Manager = Pick<
   | 'projectInteractions'
   | 'appendStoredStatus'
   | 'setChatModel'
-  | 'memoryTargetKnown'
 > & {
   readonly chatLaunches: ProjectSessions;
 };
@@ -1519,10 +1518,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     };
     return {
       isCurrent,
-      memoryTarget: () =>
-        isCurrent() && this.manager.memoryTargetKnown(session.id)
-          ? this.sessions.get(session.id)
-          : undefined,
       library: this.library,
       prWatch: this.prWatch,
       userMessages: () => this.wakes.get(projectId)?.messages ?? [],

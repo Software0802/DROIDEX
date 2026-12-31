@@ -65,11 +65,11 @@ test('library_search returns only active Project artifacts and applicable non-pe
   assert.equal(library.memory.find(entry.id)?.readCount, 0);
 
   library.memory.remember({ ...fact, scope: 'preference', text: 'Global launch rule' });
-  library.updateProfile({ memorySharing: { projects: [`project:${id}`], models: ['codex:blue'] } });
+  library.updateProfile({ memorySharing: { projects: ['project:another', `folder:${root}`] } });
   assert.deepEqual(await search(), { artifacts, memory });
-  port.memoryTarget = () => ({ provider: 'codex', modelId: 'blue' });
+  library.updateProfile({ memorySharing: { projects: [`project:${id}`] } });
   assert.equal((await search()).memory.length, 2);
-  port.memoryTarget = () => ({ provider: 'codex', modelId: 'red' });
+  library.updateProfile({ memorySharing: { projects: [] } });
   assert.deepEqual(await search(), { artifacts, memory });
 });
 

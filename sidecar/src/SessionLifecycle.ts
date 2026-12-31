@@ -51,6 +51,7 @@ import { launchGuidance, toolGuide } from './toolGuide.js';
 import { MANAGED_BY_BOT } from './ownedSession.js';
 import { isCurrentBotToolSet } from './bot/botMcpServer.js';
 
+import type { LibraryService } from './library/LibraryService.js';
 import type { SessionRegistry } from './SessionRegistry.js';
 import type { PrimaryAutomaticCompactionTarget, SessionCompaction } from './SessionCompaction.js';
 import type { SessionEventFlow } from './SessionEventFlow.js';
@@ -107,7 +108,7 @@ const SEND_NOW_INTERRUPT_WAIT_MS = 5_000;
 
 export type SessionCreateCommand = Extract<ClientCommand, { type: 'session.create' }> & {
   /** Background material may no longer be shareable when the first turn starts. */
-  allowPrompt?: (summary: SessionSummary) => boolean;
+  allowPrompt?: () => boolean;
   /** Set when the user typed the first prompt. */
   onUserDelivery?: SessionPrompt['onUserDelivery'];
   /** The Library files the first prompt carries, already resolved to exact versions. */
@@ -318,30 +319,7 @@ export interface SessionLifecycleDependencies {
   providerStatus?: (kind: ProviderKind) => ProviderStatus | undefined;
   // The Library's context for a chat outside any Project: its memory header,
   // outputs folder and the harness's own memory switch.
-  prepareSessionLaunch?: (input: {
-    appSessionId?: string;
-    provider: ProviderKind;
-    modelId?: string;
-    cwd?: string;
-    runtimeCwd?: string;
-  }) => {
-    bindSession?: (appSessionId: string) => void;
-    systemPromptAppend?: string;
-    extraEnv?: Record<string, string>;
-    disableNativeMemory?: boolean;
-  };
-  restoreSessionLaunch?: (input: {
-    appSessionId: string;
-    provider: ProviderKind;
-    modelId?: string;
-    unknownTarget?: boolean;
-    cwd?: string;
-    runtimeCwd?: string;
-  }) => {
-    systemPromptAppend?: string;
-    extraEnv?: Record<string, string>;
-    disableNativeMemory?: boolean;
-  };
+  library?: Pick<LibraryService, 'prepareLaunch' | 'restoreLaunch'>;
   registry: SessionRegistry<LiveSession>;
   ensureConnected: () => void;
   whenSessionHistoryReady: () => Promise<void>;
@@ -644,7 +622,7 @@ export class SessionLifecycle {
     kind: ProviderKind;
     runtimeCwd: string;
     appDesignSystem?: Awaited<ReturnType<typeof readDesignSystemManifest>>;
-    launchContext?: ReturnType<NonNullable<SessionLifecycleDependencies['prepareSessionLaunch']>>;
+    launchContext?: ReturnType<LibraryService['prepareLaunch']>;
     interactionMode: ReturnType<typeof createInteractionModeForCommand>;
     autonomy: ReturnType<typeof requireAutonomyForCommand>;
     primary: ReturnType<typeof createModelDefaultsForProvider>;
@@ -829,10 +807,9 @@ export class SessionLifecycle {
           ? undefined
           : withoutUnusableMemory(
               launch.kind,
-              d.prepareSessionLaunch?.({
+              d.library?.prepareLaunch({
                 appSessionId: requestedAppSessionId,
                 provider: launch.kind,
-                modelId: launch.primary.modelId,
                 cwd: appCwd,
                 runtimeCwd,
               }),
@@ -864,7 +841,7 @@ export class SessionLifecycle {
       this.requireOpenAdmission();
 
       const appSessionId = requestedAppSessionId ?? providerSession.providerSessionId;
-      launchContext?.bindSession?.(appSessionId);
+      launchContext?.bindSession(appSessionId);
       const summary = this.finalizeCreatedSummary({
         command,
         launch,
@@ -949,7 +926,6 @@ export class SessionLifecycle {
       // A chat can open with nothing to say: voice mode creates the session so
       // the conversation has a thread to attach to, and the first request
       // arrives spoken. Driving an empty prompt would run a turn about nothing.
-      const { allowPrompt } = command;
       const prompt = branch
         ? sessionPrompt(branch.prompt)
         : {
@@ -960,8 +936,8 @@ export class SessionLifecycle {
               command.canvasContext,
               command.attachments,
             ),
+            isCurrent: command.allowPrompt,
             onUserDelivery: command.onUserDelivery,
-            ...(allowPrompt && { isCurrent: () => allowPrompt(liveSession.summary) }),
           };
       if (startedBy) {
         // The starter's access is read again when the provider takes the prompt.
@@ -1183,7 +1159,7 @@ export class SessionLifecycle {
     ref: { id: string; purpose?: SessionSummary['sessionPurpose'] };
     runtimeCwd: string;
     appDesignSystem?: Awaited<ReturnType<typeof readDesignSystemManifest>>;
-    restoredContext?: ReturnType<NonNullable<SessionLifecycleDependencies['restoreSessionLaunch']>>;
+    restoredContext?: ReturnType<LibraryService['restoreLaunch']>;
     mcp: StartedLocalMcpResources;
     extraEnv?: Readonly<Record<string, string>>;
   }): Parameters<Provider['resume']>[1] {
@@ -1379,14 +1355,9 @@ export class SessionLifecycle {
           ? undefined
           : withoutUnusableMemory(
               kind,
-              d.restoreSessionLaunch?.({
+              d.library?.restoreLaunch({
                 appSessionId,
                 provider: kind,
-                modelId: historical?.modelId,
-                unknownTarget:
-                  !historical ||
-                  d.hasActiveSettingsChanges(appSessionId) ||
-                  d.registry.resolveSummary(appSessionId)?.modelId !== historical.modelId,
                 cwd: historical?.workspaceKind === 'none' ? undefined : historical?.cwd,
                 runtimeCwd,
               }),

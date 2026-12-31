@@ -19,7 +19,6 @@ import {
   type LibraryHarnessKey,
   type LibrarySnapshot,
   type LibraryUserProfile,
-  type LibraryProfilePatch,
   type MemoryEntry,
   type MemoryHeaderPreview,
   type ProviderKind,
@@ -580,7 +579,6 @@ export interface TurnAttachmentResolution {
 
 interface SessionLaunch extends MemoryTarget {
   runtimeCwd?: string;
-  unknownTarget?: boolean;
   appSessionId?: string;
   provider: ProviderKind;
 }
@@ -1195,7 +1193,7 @@ export class LibraryService {
     const systemPromptAppend = takesHeader(provider)
       ? this.previewHeader({
           provider,
-          shareGlobal: this.memory.sharesGlobal(target.unknownTarget ? undefined : target),
+          shareGlobal: this.memory.sharesGlobal(target),
           projectId: ctx.projectId,
           workspaceKey: ctx.workspaceKey,
         }).text
@@ -1251,7 +1249,7 @@ export class LibraryService {
     return this.cachedProfile;
   }
 
-  updateProfile(patch: LibraryProfilePatch): LibraryUserProfile {
+  updateProfile(patch: Partial<Omit<LibraryUserProfile, 'updatedAt'>>): LibraryUserProfile {
     const current = this.getProfile();
     const next: LibraryUserProfile = {
       memorySharing: current.memorySharing,

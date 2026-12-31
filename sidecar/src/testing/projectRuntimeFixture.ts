@@ -84,7 +84,6 @@ export async function projectRuntime(
       retireSession: (id) => h.manager.retireSession(id),
       interruptProjectTurn: (id) => h.manager.interruptProjectTurn(id),
       answerQuestion: (...args) => h.manager.answerQuestion(...args),
-      memoryTargetKnown: (id) => h.manager.memoryTargetKnown(id),
       setChatModel: (...args) => h.manager.setChatModel(...args),
       turnsContinuedAtStart: () => h.manager.turnsContinuedAtStart(),
       whenSessionsKnown: () => historyLoaded.promise.then(() => h.manager.whenSessionsKnown()),

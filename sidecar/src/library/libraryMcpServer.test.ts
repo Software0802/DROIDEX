@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -207,7 +207,7 @@ describe('Library MCP security boundaries', () => {
 });
 
 it('checks the current target on every global read, including id and replacement lookups', async () => {
-  const cwd = createTempDir('memory-sharing-');
+  const cwd = realpathSync(createTempDir('memory-sharing-'));
   const service = new LibraryService(cwd);
   try {
     const fact = { kind: 'fact', workspaceKey: cwd, sourceKind: 'agent' } as const;
@@ -224,6 +224,10 @@ it('checks the current target on every global read, including id and replacement
       text: 'Unbound marker',
     });
     const target = { cwd, provider: 'codex', modelId: 'blue' } as const;
+    const worktree = join(cwd, '.worktrees', 'feature');
+    mkdirSync(join(cwd, '.git'));
+    mkdirSync(worktree, { recursive: true });
+    writeFileSync(join(worktree, '.git'), `gitdir: ${join(cwd, '.git', 'worktrees', 'feature')}`);
     let current:
       | { cwd?: string; provider?: 'codex' | 'claude'; modelId?: string; unknownTarget?: boolean }
       | undefined = target;
@@ -236,16 +240,16 @@ it('checks the current target on every global read, including id and replacement
       (await callMcpTool(server, 'memory_search', { query: 'marker' })).text;
     assert.match(await search(), /Private marker/);
     service.updateProfile({
-      memorySharing: { projects: [`folder:${cwd}`], models: ['codex:blue'] },
+      memorySharing: { projects: [`folder:${cwd}`] },
     });
+    current = { ...target, provider: 'claude', modelId: 'red' };
     assert.match(await search(), /Private marker/);
     for (current of [
       undefined,
-      { cwd },
+      {},
       { ...target, unknownTarget: true },
       { ...target, cwd: '/other' },
-      { ...target, provider: 'claude' },
-      { ...target, modelId: 'red' },
+      { ...target, cwd: worktree },
     ] as const)
       assert.doesNotMatch(await search(), /Private marker|Unbound marker/);
     assert.match(await search(), /Local marker/);
@@ -264,7 +268,7 @@ it('checks the current target on every global read, including id and replacement
     );
     assert.equal(service.memory.find(id)?.status, 'active');
     assert.equal(service.memory.find(id)?.readCount, 2);
-    current = target;
+    current = { cwd };
     assert.match((await callMcpTool(server, 'memory_get', { id })).text, /Private marker/);
   } finally {
     service.close();

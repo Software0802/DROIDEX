@@ -11,7 +11,7 @@ import type {
   LibraryCommand,
   LibraryEvent,
   LibrarySnapshot,
-  LibraryProfilePatch,
+  LibraryUserProfile,
   MemoryEntry,
   MemoryGroupTarget,
   MemoryHeaderPreview,
@@ -521,7 +521,9 @@ export function fetchMemoryHeaderPreview(options?: {
   ).then((reply) => reply.preview);
 }
 
-export function updateLibraryProfile(patch: LibraryProfilePatch): Promise<LibrarySnapshot> {
+export function updateLibraryProfile(
+  patch: Partial<Omit<LibraryUserProfile, 'updatedAt'>>,
+): Promise<LibrarySnapshot> {
   return requestSnapshot(
     (requestId) => ({ type: 'library.profile.update', requestId, patch }),
     'Timed out saving profile.',

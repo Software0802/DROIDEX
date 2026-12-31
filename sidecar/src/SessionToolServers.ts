@@ -293,7 +293,7 @@ export class SessionToolServers {
     return [
       ...(projectsKnown ? [sessions] : []),
       ...(library ? [library] : []),
-      createAutomationMcpServer(appSessionId, { botId: home.botId }),
+      createAutomationMcpServer(appSessionId, { bot: home }),
     ];
   }
 

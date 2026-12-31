@@ -1236,6 +1236,7 @@ export class BotRuntime {
     return {
       home: {
         botId: bot.botId,
+        isFirst: this.service.isFirst,
         name: () => this.service.peek(botName),
         said: (words) => this.service.peek((bot) => userWords(bot, words)),
         sent: (chat) => this.news.follow(chat, 'You messaged it.'),

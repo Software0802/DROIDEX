@@ -1,6 +1,6 @@
 import { Check } from '@droidex/icons';
 import { PROJECT_HUES, PROJECT_ICONS, type ProjectMark } from '@droidex/protocol';
-import { Radios } from '../../components/bots/BotLookPickers';
+import { Radios } from '../../components/ui/Radios';
 import { cn } from '../../components/ui/cn';
 import { MARK_COLOURS, MARK_ICONS } from './ProjectMarkBadge';
 

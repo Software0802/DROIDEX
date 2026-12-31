@@ -55,6 +55,7 @@ import { projectModel } from './projectPreferences.js';
 import type { MergeProofInput } from './projectProofs.js';
 import { otherProjectTools } from './otherProjects.js';
 import type { LEAD_TOOL_NAMES } from './projectMcpPolicy.js';
+import { leadRemembered, tidyLines, tidyMemory } from './projectTidy.js';
 import {
   bounded,
   artifactKind,
@@ -1674,7 +1675,44 @@ export function leadTools(
       async ({ section, text, replaces }) => {
         if (/[\r\n]/.test(text) || (replaces && /[\r\n]/.test(replaces)))
           throw new Error('Write one line; TEAM.md keeps one rule per line.');
-        return projects.remember(projectId, section, text.trim(), replaces, current);
+        const write = () => projects.remember(projectId, section, text.trim(), replaces, current);
+        if (section === 'rules') return write();
+        const change = { text: text.trim(), replaces, asked: port.userTurn() };
+        return leadRemembered(projects, projectId, change, write);
+      },
+    ),
+    define(
+      'tidy_memory',
+      'Tidy the Project memory when DROIDEX asks. Without changes it lists the lines you may change; with them it applies all or none. An empty list means nothing needs changing.',
+      z.object({
+        changes: z
+          .array(
+            z
+              .object({
+                lines: z.array(z.string().min(1)).min(1).max(50),
+                replacement: text(300).describe(PROJECT_PROSE_GUIDE).optional(),
+                move_to_note: z.boolean().optional(),
+              })
+              .strict(),
+          )
+          .max(100)
+          .optional(),
+      }),
+      async ({ changes }) => {
+        if (!changes) return tidyLines(projects, projectId);
+        if (changes.some(({ replacement }) => replacement && /[\r\n]/.test(replacement)))
+          throw new Error('Write one line; TEAM.md keeps one rule per line.');
+        projects.assertLeadStateConfirmed(projectId, 'remember');
+        return tidyMemory(
+          projects,
+          projectId,
+          changes.map(({ lines, replacement, move_to_note: toNote }) => ({
+            lines,
+            replacement: replacement?.trim(),
+            toNote,
+          })),
+          current,
+        );
       },
     ),
     define(

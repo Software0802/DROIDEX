@@ -231,7 +231,7 @@ export function Instructions({
   );
 }
 
-function Memory({
+export function Memory({
   notes,
   busy,
   save,

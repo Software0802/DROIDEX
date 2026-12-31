@@ -73,6 +73,7 @@ export const PROJECT_TOOL_SETS = [
   'lead-7',
   'lead-8',
   'lead-9',
+  'lead-10',
   'worker-1',
   'worker-2',
   'worker-3',
@@ -195,7 +196,16 @@ export type ProjectContextChange =
   /** One entry a line, replacing TEAM.md's rules. */
   | { kind: 'instructions'; text: string; baseVersion: string }
   | { kind: 'remember'; text: string }
-  | { kind: 'forget'; text: string };
+  | { kind: 'forget'; text: string }
+  /** How often memory is tidied; null is never. */
+  | { kind: 'tidy-every'; days: ProjectTidyDays | null }
+  | { kind: 'tidy-now' }
+  | { kind: 'tidy-undo' }
+  /** Brings back a line a tidy-up or the lead took out. */
+  | { kind: 'restore'; text: string };
+
+export const PROJECT_TIDY_DAYS = [1, 3, 7] as const;
+export type ProjectTidyDays = (typeof PROJECT_TIDY_DAYS)[number];
 
 export type ProjectView = z.infer<typeof projectViewSchema>;
 

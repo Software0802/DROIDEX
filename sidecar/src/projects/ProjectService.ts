@@ -94,6 +94,7 @@ import {
   type TrustedUserMessageResult,
 } from './projectRestrictions.js';
 import { changedPreferences } from './projectPreferences.js';
+import { newTidy } from './projectTidy.js';
 import {
   applyGateAnswerToRecord,
   areTaskBoundConditionsSatisfied,
@@ -1189,6 +1190,7 @@ export class ProjectService {
         cwd: integration?.folder ?? input.cwd,
         ...(integration ? { integrationBranch: integration.branch } : { hasGit: false }),
         access: SEALED_PROJECT_ACCESS,
+        tidy: newTidy(time),
         lead: input.lead,
         ...(input.mark && { mark: input.mark }),
         tasks: [],
@@ -1226,7 +1228,7 @@ export class ProjectService {
     });
   }
 
-  /** Saves a change to the starts a spent allowance stopped, and wakes the lead with `tell`. */
+  /** Saves a change to a Project not archived, to its stops or tidy-up; `tell` wakes the lead. */
   changeStops(
     projectId: string,
     change: (record: ProjectRecord) => { record: ProjectRecord; tell?: string } | undefined,

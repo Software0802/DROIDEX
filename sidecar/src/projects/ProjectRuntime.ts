@@ -89,7 +89,7 @@ import {
 } from './ProjectService.js';
 import { fromProject } from './projectPreferences.js';
 import { errorMessage } from './projectTools.js';
-import { privateState, type LeadStatePacket } from './projectMessages.js';
+import { privateState, TIDY_HEADING, type LeadStatePacket } from './projectMessages.js';
 import { ProjectWakeQueue, type LeadPort } from './ProjectWakeQueue.js';
 import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
@@ -2161,12 +2161,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       }
       promptToSend = `${prompt}\n\n${privateState(packet.text)}`;
     }
-    const permissionReview =
+    // Permission reviews and memory tidy-ups are DROIDEX's upkeep, with nothing for the user.
+    const quiet =
       !!wakes?.length &&
       wakes.every(
-        ({ nativeRequest }) =>
-          nativeRequest &&
-          this.reviews.get(nativeRequest.requestId)?.appSessionId === nativeRequest.appSessionId,
+        ({ text, nativeRequest }) =>
+          text.startsWith(TIDY_HEADING) ||
+          (nativeRequest &&
+            this.reviews.get(nativeRequest.requestId)?.appSessionId === nativeRequest.appSessionId),
       );
     const receipt = await this.wakeLead(
       projectId,
@@ -2174,7 +2176,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       promptToSend,
       isCurrent,
       autoFix,
-      permissionReview,
+      quiet,
     );
     const boundId = this.projects.find(projectId)?.lead.appSessionId;
     if (boundId) {
@@ -2212,7 +2214,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     text: string,
     isCurrent: () => boolean,
     autoFix: boolean,
-    permissionReview: boolean,
+    quiet: boolean,
   ): Promise<AutomationDeliveryReceipt> {
     // The wake belongs to the lead chosen now: a lead replaced meanwhile must not take it.
     let owner = lead.appSessionId;
@@ -2237,7 +2239,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       return this.sessions.deliver(owner, text, ownsWake, {
         wakingProjectLead: true,
         autoFix,
-        ...(permissionReview && { permissionReview: true }),
+        ...(quiet && { permissionReview: true }),
       });
     if (autoFix) return { status: 'cancelled' };
     // A new chat for a lead that ran before carries on from the Project's files.

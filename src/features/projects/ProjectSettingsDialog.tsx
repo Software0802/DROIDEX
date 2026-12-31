@@ -1,5 +1,5 @@
 import { lazy, useState } from 'react';
-import { Bell, Gauge, Lock, Settings, X } from '@droidex/icons';
+import { Bell, Brain, Gauge, Lock, Settings, X } from '@droidex/icons';
 import type { ProjectDetailView, ProjectView } from '@droidex/protocol';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
@@ -24,6 +24,7 @@ import { projectMark } from './ProjectMarkBadge';
 import { ProjectMarkPicker } from './ProjectMarkPicker';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
 import { ProjectInstructions } from './ProjectInstructions';
+import { ProjectMemoryPage } from './ProjectMemoryPage';
 import { ProjectModels } from './ProjectModels';
 import { ProjectNotificationsPage } from './ProjectNotificationsPage';
 
@@ -53,12 +54,13 @@ const ProjectUsagePage = lazy(async () => ({
 
 const PAGES = {
   general: { label: 'General', icon: Settings, Page: GeneralPage },
+  memory: { label: 'Memory', icon: Brain, Page: ProjectMemoryPage },
   access: { label: 'Access', icon: Lock, Page: ProjectAccessPage },
   notifications: { label: 'Notifications', icon: Bell, Page: ProjectNotificationsPage },
   usage: { label: 'Usage', icon: Gauge, Page: ProjectUsagePage },
 } as const;
 
-const PAGE_ORDER = ['general', 'access', 'notifications', 'usage'] as const;
+const PAGE_ORDER = ['general', 'memory', 'access', 'notifications', 'usage'] as const;
 
 /* The Project's own settings. The lead's harness and model remain the
    composer's to pick, and archiving and deleting live in the Project's menu. */

@@ -2,10 +2,8 @@ import type { PrWatchEvent, ServerEvent, TimedPullRequestUpdate } from '@droidex
 import { withPullRequestUpdates } from '../lib/pullRequestNews';
 import type { ReactNode } from 'react';
 import {
-  createContext,
   lazy,
   Suspense,
-  useContext,
   useEffect,
   useLayoutEffect,
   useCallback,
@@ -13,7 +11,6 @@ import {
   useReducer,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 import { bridge } from '../lib/bridge';
 import type { ChatExecutionMode } from '../lib/chatWorkspace';
@@ -177,6 +174,7 @@ import {
 import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideSecrets';
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
 import { createPromptPreparations } from './promptPreparations';
+import { StoreContext, type StoreContextValue } from './storeContext';
 import { loadPromptQueue } from './promptQueueStorage';
 import {
   holdInterruptedQueues,
@@ -225,6 +223,8 @@ import {
 } from './storeSessionRestore';
 
 export type { ImagePasteQuality } from '../lib/images';
+export type { StoreContextValue } from './storeContext';
+export { useStoreApi, useStoreDispatch, useStoreSelector } from './storeContext';
 
 /** What a design draft's next prompt owes Canvas (spec §4). */
 export interface CanvasDraft {
@@ -1919,17 +1919,6 @@ function reduceAction(state: AppState, action: Action): AppState {
   );
 }
 
-interface StoreContextValue {
-  preparations: ReturnType<typeof createPromptPreparations>;
-  getState: () => AppState;
-  subscribe: (listener: () => void) => () => void;
-  dispatch: React.Dispatch<Action>;
-}
-
-export type { StoreContextValue };
-
-const StoreContext = createContext<StoreContextValue | null>(null);
-
 // Usage and context readings rewrite the sessions map on streaming frames,
 // but they are not a session-list change worth snapshotting. Keep the input
 // reference stable across telemetry-only commits so the debounced snapshot
@@ -2171,61 +2160,6 @@ export function StaticStoreProvider({
     dispatch,
   }));
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
-}
-
-function useStoreContext(): StoreContextValue {
-  const context = useContext(StoreContext);
-  if (!context) throw new Error('useStore must be used within StoreProvider');
-  return context;
-}
-
-export function useStoreApi(): Pick<StoreContextValue, 'getState' | 'subscribe' | 'preparations'> {
-  return useStoreContext();
-}
-
-export function useStoreDispatch(): React.Dispatch<Action> {
-  return useStoreContext().dispatch;
-}
-
-export function useStoreSelector<Selected>(
-  selector: (state: AppState) => Selected,
-  isEqual: (left: Selected, right: Selected) => boolean = Object.is,
-): Selected {
-  const store = useStoreContext();
-  const committedSelectionRef = useRef<{ hasValue: false } | { hasValue: true; value: Selected }>({
-    hasValue: false,
-  });
-  const getSelection = useMemo(() => {
-    let hasMemo = false;
-    let memoizedState: AppState;
-    let memoizedSelection: Selected;
-    return () => {
-      const nextState = store.getState();
-      if (!hasMemo) {
-        hasMemo = true;
-        memoizedState = nextState;
-        const nextSelection = selector(nextState);
-        const committed = committedSelectionRef.current;
-        if (committed.hasValue && isEqual(committed.value, nextSelection)) {
-          memoizedSelection = committed.value;
-          return committed.value;
-        }
-        memoizedSelection = nextSelection;
-        return nextSelection;
-      }
-      if (Object.is(memoizedState, nextState)) return memoizedSelection;
-      const nextSelection = selector(nextState);
-      memoizedState = nextState;
-      if (isEqual(memoizedSelection, nextSelection)) return memoizedSelection;
-      memoizedSelection = nextSelection;
-      return nextSelection;
-    };
-  }, [isEqual, selector, store]);
-  const selection = useSyncExternalStore(store.subscribe, getSelection, getSelection);
-  useEffect(() => {
-    committedSelectionRef.current = { hasValue: true, value: selection };
-  }, [selection]);
-  return selection;
 }
 
 export function shallowEqual<T extends Record<string, unknown>>(left: T, right: T): boolean {

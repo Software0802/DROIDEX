@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { browserTranscriptReferencesFromDesignReferences } from '@droidex/protocol';
-import { useStoreApi, useStoreDispatch, type AppState } from '../../hooks/useStore';
+import { useStoreApi, useStoreDispatch } from '../../hooks/storeContext';
+import type { AppState } from '../../hooks/useStore';
 import { promptWithCanvasPins } from '../../features/canvas/framePins';
 import { toLibraryAttachmentRefs } from '../../features/library/stagedLibraryArtifacts';
 import { isAppUpdateInstalling } from '../../lib/appUpdate';

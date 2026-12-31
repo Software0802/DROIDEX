@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Download, RefreshCw, Search, Skill, X } from '@droidex/icons';
-import type { MemoryImportCategory, MemoryImportSource, ProviderKind } from '@droidex/protocol';
+import type { MemoryImportCategory, MemoryImportSource } from '@droidex/protocol';
 import { ModelIcon } from '../../components/ModelIcon';
 import { PROVIDER_MARKS } from '../providers/providerIdentity';
 import { Badge } from '../../components/ui/Badge';
@@ -11,7 +11,9 @@ import { Input } from '../../components/ui/Field';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { formatFileSize } from '../../lib/fileSize';
+import { shallowEqual, useStoreSelector } from '../../hooks/useStore';
 import { toast } from '../../lib/toast';
+import { useDraftHarness } from '../new-chat/useDraftHarness';
 import {
   installDroidexMemorySkill,
   runLibraryImport,
@@ -20,8 +22,6 @@ import {
 import { IMPORT_CATEGORY_LABELS } from './libraryFormat';
 
 interface MemoryImportDialogProps {
-  defaultProvider?: ProviderKind;
-  defaultModelId?: string;
   defaultCwd?: string;
   onImported: (result: { importedCount: number; sessionId?: string }) => void;
   onClose: () => void;
@@ -43,13 +43,15 @@ function recommendedPaths(sources: readonly MemoryImportSource[]): Set<string> {
   );
 }
 
-export function MemoryImportDialog({
-  defaultProvider,
-  defaultModelId,
-  defaultCwd,
-  onImported,
-  onClose,
-}: MemoryImportDialogProps) {
+export function MemoryImportDialog({ defaultCwd, onImported, onClose }: MemoryImportDialogProps) {
+  const draftHarness = useDraftHarness();
+  const { provider, modelId } = useStoreSelector((state) => {
+    const active = state.activeAppSessionId ? state.sessions[state.activeAppSessionId] : undefined;
+    return {
+      provider: active?.provider ?? draftHarness,
+      modelId: active ? active.modelId : state.harnessModels[draftHarness].modelId,
+    };
+  }, shallowEqual);
   const [sources, setSources] = useState<MemoryImportSource[]>([]);
   const [maxAgentBytes, setMaxAgentBytes] = useState(128 * 1024);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -156,11 +158,11 @@ export function MemoryImportDialog({
       const result = await runLibraryImport({
         sourcePaths: paths,
         mode,
-        provider: defaultProvider,
-        modelId: defaultModelId,
+        provider,
+        modelId: modelId ?? undefined,
         cwd: defaultCwd,
       });
-      if (result.sessionId) {
+      if (mode === 'agent') {
         toast.success('Read-only import session started. Distilled rules will be added to memory.');
       } else {
         toast.success(

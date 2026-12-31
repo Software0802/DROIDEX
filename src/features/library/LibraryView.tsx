@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Download, Plus, RefreshCw } from '@droidex/icons';
-import type { ArtifactRecord, MemoryEntry, ProjectView, ProviderKind } from '@droidex/protocol';
+import type { ArtifactRecord, MemoryEntry, ProjectView } from '@droidex/protocol';
 import type { WorkspaceScope } from '../../lib/workspaces';
 import { CountBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -30,8 +30,6 @@ type LibraryTab = 'memory' | 'artifacts' | 'changes';
 interface LibraryViewProps {
   projects: readonly ProjectView[];
   workspaceScopes: readonly WorkspaceScope[];
-  defaultProvider?: ProviderKind;
-  defaultModelId?: string;
   defaultCwd?: string;
   onAddArtifactToChat: (artifact: ArtifactRecord, content?: string) => void;
   onOpenSession?: (sessionId: string) => void;
@@ -41,8 +39,6 @@ interface LibraryViewProps {
 export function LibraryView({
   projects,
   workspaceScopes,
-  defaultProvider,
-  defaultModelId,
   defaultCwd,
   onAddArtifactToChat,
   onOpenSession,
@@ -489,8 +485,6 @@ export function LibraryView({
 
       {importOpen && (
         <MemoryImportDialog
-          defaultProvider={defaultProvider}
-          defaultModelId={defaultModelId}
           defaultCwd={defaultCwd}
           onImported={(result) => {
             void refresh();

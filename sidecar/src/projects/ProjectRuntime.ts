@@ -107,7 +107,13 @@ import type {
 import type { WorkerToolPort } from './workerTools.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
 import { mergeTargetRef } from './projectEvidence.js';
-import { deleteReclaimedBranch, folderBytes, inspectForReclaim } from './worktreeReclaim.js';
+import { 
+  deleteReclaimedBranch,
+  fetchTarget,
+  folderBytes,
+  inspectForReclaim,
+  restoreInterrupted,
+ } from './worktreeReclaim.js';
 
 const runsRescue = (harness: ProviderKind) => harnessDefinition(harness).projects?.rescue === true;
 
@@ -332,15 +338,18 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const record = this.projects.find(projectId);
     if (!record) return;
     const branch = record.integrationBranch;
-    // A merge made on the forge shows here only once it is fetched.
-    if (again && branch && !this.restrictsNetwork(projectId))
-      await updateIntegrationCheckout(record.cwd, branch);
+    // A merge made on the forge shows here only once it is fetched. Only the
+    // remote ref moves: the lead's own checkout is not the sweep's to change.
+    if (again && branch && !this.restrictsNetwork(projectId)) {
+      await this.updatingCheckouts.get(record.cwd)?.catch(() => undefined);
+      await fetchTarget(record.cwd, branch);
+    }
     const target = await mergeTargetRef(record);
     const targets = [target, ...(branch ? [`refs/remotes/origin/${branch}`] : [])];
     for (const { taskId, worker } of this.reclaimable(projectId, again)) {
       const key = workspaceKey(projectId, worker.id);
       // A restart of this worker waits its turn, and so does this.
-      if (this.startingWorkers.has(key)) continue;
+      if (this.startingWorkers.has(key) || this.doneAutoFixes.has(key)) continue;
       this.startingWorkers.add(key);
       try {
         await this.reclaimWorktree(projectId, record.cwd, targets, worker);
@@ -382,6 +391,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       await save({ state: 'kept', reason: 'You asked that nothing be deleted.' });
       return;
     }
+    if (cleanup?.state === 'removing') await restoreInterrupted(worktree, cleanup.head);
     const verdict = await inspectForReclaim({ repo, worktree, branch, targets });
     if ('keep' in verdict) {
       await save({ state: 'kept', reason: verdict.keep });

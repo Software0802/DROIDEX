@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { Collapse } from '../../components/ui/Collapse';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components/ui/Dialog';
 import { Field, Input } from '../../components/ui/Field';
+import { SettingRow } from '../../components/settingsKit';
 import { Switch } from '../../components/Switch';
 import { Row, RowCaret } from '../../components/ui/Row';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
@@ -98,15 +99,15 @@ export function ProjectSettingsDialog({
               }}
             />
           </Field>
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-body text-primary">Remove merged worktrees</p>
-              <p className="text-caption text-secondary">
-                Frees their disk space once a finished task’s work is in the Project branch.
-                Anything unsaved keeps them.
-              </p>
-            </div>
-            <Switch label="Remove merged worktrees" checked={cleanup} onChange={toggleCleanup} />
+          {/* The row brings its own inset, which the dialog body already has. */}
+          <div className="-mx-4">
+            <SettingRow
+              label="Remove merged worktrees"
+              description="Frees their disk space once a finished task’s work is in the Project branch. Anything unsaved keeps them."
+              switchControl
+            >
+              <Switch label="Remove merged worktrees" checked={cleanup} onChange={toggleCleanup} />
+            </SettingRow>
           </div>
           {error && (
             <p role="alert" className="text-body text-danger">

@@ -97,7 +97,8 @@ test('a removal stopped halfway finishes, and later work starts from the merged 
   const head = await git(worktree, ['rev-parse', 'HEAD']);
   const [worker] = projects.leadRecord(id).tasks[0].workers;
   await projects.setWorkerCleanup(id, worker, { state: 'removing', head, bytes: 5 });
-  await git(h.home, ['worktree', 'remove', worktree]);
+  // Killed partway through: some tracked files are already gone.
+  await rm(join(worktree, 'export.txt'));
   await projects.setAutoCleanup(id, true);
   await look();
   assert.equal(cleanup()?.state, 'removed');

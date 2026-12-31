@@ -855,7 +855,8 @@ export function projectView(
               ...(lastReport && { lastReport }),
               ...(reportedAt !== undefined && { reportedAt }),
               ...(changedFiles !== undefined && { changedFiles }),
-              ...(worktree && baseCommit && { baseCommit }),
+              // Its chat has moved, where a diff from this base would show others' work.
+              ...(worktree && baseCommit && cleanup?.state !== 'removed' && { baseCommit }),
               ...(cleanup?.state === 'kept' && { cleanup }),
               ...(cleanup?.state === 'removed' && {
                 cleanup: { state: cleanup.state, bytes: cleanup.bytes },

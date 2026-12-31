@@ -1161,6 +1161,12 @@ export class ProjectService {
             entry === current ? { ...entry, cleanup } : entry,
           ),
         })),
+        // A removed checkout is no longer one the cleanup preview has to judge.
+        ...(cleanup.state === 'removed' && {
+          worktreeRegistrations: record.worktreeRegistrations?.filter(
+            (entry) => entry.branch !== current.branch,
+          ),
+        }),
       });
       return true;
     });

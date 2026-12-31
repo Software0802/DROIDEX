@@ -28,6 +28,9 @@ export interface ReclaimCandidate {
 export async function inspectForReclaim(candidate: ReclaimCandidate): Promise<ReclaimVerdict> {
   const { repo, worktree, branch, targets } = candidate;
   const path = await realpath(worktree);
+  // Without its own Git link, commands here would answer for the repository around it.
+  if (!(await isOwnCheckout(path)))
+    return { keep: 'A removal stopped partway. Delete the folder once you have looked at it.' };
   const checkouts = await listCheckouts(repo);
   const own = checkouts.find((checkout) => checkout.path === path);
   if (!own) return { keep: 'Git no longer lists it as a worktree.' };
@@ -45,6 +48,36 @@ export async function inspectForReclaim(candidate: ReclaimCandidate): Promise<Re
   }
   if (await processWorksIn(path)) return { keep: 'A process is working in it.' };
   return { head };
+}
+
+async function isOwnCheckout(path: string): Promise<boolean> {
+  const top = await git(path, ['rev-parse', '--show-toplevel']).catch(() => '');
+  return top !== '' && (await realpath(top)) === path;
+}
+
+/**
+ * Puts back tracked files a removal had already deleted when it was stopped, so
+ * the checkout can be judged again. Anything changed or added is left alone.
+ */
+export async function restoreInterrupted(worktree: string, head: string): Promise<void> {
+  const path = await realpath(worktree);
+  if (!(await isOwnCheckout(path)) || (await git(path, ['rev-parse', 'HEAD'])) !== head) return;
+  const changes = (await git(path, ['status', '--porcelain', '--untracked-files=normal']))
+    .split('\n')
+    .filter(Boolean);
+  // Unstaged deletions only, which is what an unfinished removal leaves.
+  if (!changes.length || !changes.every((line) => /^D /.test(line.trimStart()))) return;
+  await git(path, ['checkout', '--', '.']);
+}
+
+export async function fetchTarget(repo: string, branch: string): Promise<void> {
+  // Offline, or before the branch is first pushed, the local branch still answers.
+  await git(repo, [
+    'fetch',
+    '--quiet',
+    'origin',
+    `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+  ]).catch(() => undefined);
 }
 
 /** Deletes the branch only while it still names the commit that was checked. */

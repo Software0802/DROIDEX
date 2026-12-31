@@ -51,7 +51,7 @@ export function ProjectMarkBadge({ project }: { project: Pick<ProjectView, 'id' 
     <span
       aria-hidden="true"
       data-project-mark={`${icon} ${hue}`}
-      className="flex size-5 shrink-0 items-center justify-center rounded-sm"
+      className="flex size-icon-lg shrink-0 items-center justify-center rounded-md"
       style={{ color: colour, background: `color-mix(in srgb, ${colour} 14%, transparent)` }}
     >
       <Glyph className="size-icon-sm" />

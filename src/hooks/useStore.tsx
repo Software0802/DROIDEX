@@ -1199,10 +1199,13 @@ function reduceChatOrg(state: AppState, action: Action): AppState | undefined {
   }
 }
 
-function abandonForks(state: AppState): AppState {
-  const refs = Object.keys(state.pendingForks);
-  if (!refs.length) return state;
-  return { ...refs.reduce(withFailedSideChatStart, state), pendingForks: {} };
+function abandonForks(state: AppState, resent?: ReadonlySet<string>): AppState {
+  const pendingForks: AppState['pendingForks'] = {};
+  for (const [ref, fork] of Object.entries(state.pendingForks)) {
+    if (resent?.has(ref)) pendingForks[ref] = fork;
+    else state = withFailedSideChatStart(state, ref);
+  }
+  return { ...state, pendingForks };
 }
 
 function reduceSetConnection(state: AppState, action: ActionOf<'SET_CONNECTION'>): AppState {
@@ -1863,7 +1866,7 @@ function reduceWorkspaceAndPrefs(state: AppState, action: Action): AppState | un
 function reduceCoreDomainAction(state: AppState, action: Action): AppState | undefined {
   if (action.type === 'BATCH') return reduceStoreActionBatch(state, action.actions, reducer);
   if (action.type === 'SETTINGS_UPDATES_UNANSWERED')
-    return reduceAgentSettings(abandonForks(state), action);
+    return reduceAgentSettings(abandonForks(state, action.resentRequestIds), action);
   if (isActionIn(action, SIDE_CHAT_ACTIONS)) return reduceSideChats(state, action);
   if (isActionIn(action, CHILD_SESSION_ACTIONS)) return reduceChildSession(state, action);
   if (isActionIn(action, QUEUE_ACTIONS)) return reduceQueue(state, action);

@@ -1241,6 +1241,9 @@ export class SessionManager {
         this.modelSettings.hasActiveMutations(appSessionId) ||
         this.autonomyMutationTails.has(appSessionId),
       onSessionAvailable: this.onSessionAvailable,
+      onSessionCompacted: (appSessionId) => {
+        this.projectTools?.onSessionCompacted?.(appSessionId);
+      },
       onScheduledCapacityChanged: () => {
         this.spawnedChats.capacityChanged();
         options.onScheduledCapacityChanged?.();

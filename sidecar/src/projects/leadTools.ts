@@ -1008,12 +1008,24 @@ export function leadTools(
             };
           }),
         );
+        const delivery = projects.leadDeliveryState(projectId);
+        const confirmed = projects.isLeadStateConfirmed(projectId, record.lead.appSessionId);
         return {
           plan_version: plan?.version ?? null,
           running,
           limit: null,
           rule_revision: projects.effectiveRuleRevision(projectId),
           unsaved_restriction_hold: projects.unsavedRestrictionHold(projectId) ?? null,
+          delivery_state: delivery
+            ? {
+                confirmed: confirmed.confirmed,
+                invalidated_reason: delivery.invalidatedReason ?? null,
+                compaction_seq: delivery.compactionSeq,
+                lead_generation: delivery.leadGeneration,
+                event_seq_high_water: delivery.eventSeqHighWater,
+                signal_reliability: delivery.signalReliability ?? null,
+              }
+            : null,
           active_restrictions: projects.activeRestrictions(projectId).map((rule) => ({
             id: rule.id,
             kind: rule.kind,

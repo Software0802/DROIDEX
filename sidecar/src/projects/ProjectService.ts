@@ -31,6 +31,10 @@ import {
   type ProjectScopeContext,
 } from './projectIsolation.js';
 import {
+  buildLeadStatePacket,
+  type LeadStatePacket,
+} from './projectMessages.js';
+import {
   ProjectStore,
   type DowngradeReconciliationReport,
   type ProjectReconciliationRow,
@@ -55,6 +59,11 @@ import {
   removeThreadWorkspace,
 } from './threadWorkspace.js';
 import type {
+  LeadDeliveryConfirmationKey,
+  LeadDeliveryInvalidationReason,
+  LeadDeliverySignalReliability,
+  LeadDeliveryState,
+  LeadStateEvent,
   LeadWake,
   ProjectCommandGrant,
   ProjectCopiedProvenance,
@@ -208,6 +217,29 @@ interface StagedRestrictionBatch {
 }
 
 const ACTION_OUTCOME_LIMIT = 200;
+const RECENT_STATE_EVENT_LIMIT = 100;
+
+export class LeadStateUnconfirmedError extends Error {
+  readonly code = 'LEAD_STATE_UNCONFIRMED';
+
+  constructor(
+    readonly projectId: string,
+    readonly reason: string,
+    readonly compactionSeq: number,
+    readonly leadGeneration: number,
+    readonly ruleRevision: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'LeadStateUnconfirmedError';
+  }
+}
+
+export interface LeadDeliveryConfirmationResult {
+  accepted: boolean;
+  reason?: string;
+  confirmed?: LeadDeliveryConfirmationKey;
+}
 
 /**
  * Owns the Project records and folders and is the only writer of either.
@@ -235,6 +267,10 @@ export class ProjectService {
   private readonly gateDeliveries = new Map<Gate, AbortController>();
   /** Synchronous in-memory freeze overlay so trusted restrictions take effect before any async wait settles. */
   private readonly ruleOverlays = new Map<string, SynchronousRuleOverlay>();
+  /** Synchronous in-memory delivery cursor overlay so compaction/invalidation gates writes immediately. */
+  private readonly leadDeliveryOverlays = new Map<string, LeadDeliveryState>();
+  /** Pending user message IDs included in the currently unconfirmed packet, marked delivered only on exact confirm. */
+  private readonly pendingDeliveredUserMessageIds = new Map<string, string[]>();
   /** Immediate audit outcomes (including blocked calls during unsaved holds) before persistence finishes. */
   private readonly liveActionOutcomes = new Map<string, TrackedActionOutcome[]>();
   /** The Project of every session in `records`, read once per save since a list asks for each chat. */
@@ -334,6 +370,19 @@ export class ProjectService {
         restored.tasks.some((task, i) => task !== record.tasks[i]);
       record.waiting = restored.waiting;
       record.tasks = restored.tasks;
+      // Cold start: invalidate any previously tracked lead delivery cursor until fresh state is delivered & confirmed.
+      if (record.leadDelivery && record.leadDelivery.invalidatedReason !== 'cold-start') {
+        const nextDelivery: LeadDeliveryState = {
+          ...record.leadDelivery,
+          invalidatedReason: 'cold-start',
+          deliveredUserMessageIds: [],
+          updatedAt: now(),
+        };
+        delete nextDelivery.pendingKey;
+        delete nextDelivery.pendingFitHardRestrictions;
+        record.leadDelivery = nextDelivery;
+        changed = true;
+      }
       // PLAN.md may have committed just before a crash, ahead of records.json.
       try {
         const plan = await service.savedPlan(record.id);
@@ -459,6 +508,9 @@ export class ProjectService {
    * Records a `blocked` audit entry and throws `RestrictionViolationError` when refused.
    */
   assertActionAllowed(projectId: string, action: ControlledActionRequest): ActionRuleEvaluation {
+    if (action.kind !== 'local_read') {
+      this.assertLeadStateConfirmed(projectId, action.kind);
+    }
     const evaluation = this.evaluateAction(projectId, action);
     if (!evaluation.allowed) {
       const reason = evaluation.reason ?? `Action "${action.kind}" blocked by active restriction.`;
@@ -578,6 +630,414 @@ export class ProjectService {
       source,
       `Refused authorization/rule change from untrusted source "${source}": ${detail}`,
     );
+  }
+
+  leadDeliveryState(projectId: string): LeadDeliveryState | undefined {
+    const overlay = this.leadDeliveryOverlays.get(projectId);
+    if (overlay) return overlay;
+    return this.find(projectId)?.leadDelivery;
+  }
+
+  private baseLeadDelivery(record: Readonly<ProjectRecord>): LeadDeliveryState {
+    const existing = this.leadDeliveryOverlays.get(record.id) ?? record.leadDelivery;
+    if (existing) return existing;
+    return {
+      leadGeneration: record.earlierLeads?.length ?? 0,
+      compactionSeq: 0,
+      eventSeqHighWater: 0,
+      taskRevision: 0,
+      signalReliability: record.lead.provider === 'droid' ? 'reliable' : 'unreliable',
+      deliveredUserMessageIds: [],
+      recentEvents: [],
+      updatedAt: this.now(),
+    };
+  }
+
+  private appendDeliveryEvent(
+    record: ProjectRecord,
+    kind: LeadStateEvent['kind'],
+    summary: string,
+    messageId?: string,
+    bumpTaskRevision = false,
+  ): ProjectRecord {
+    const state = record.leadDelivery;
+    if (!state) return record;
+    const seq = state.eventSeqHighWater + 1;
+    const event: LeadStateEvent = {
+      seq,
+      kind,
+      summary,
+      ...(messageId ? { messageId } : {}),
+      ruleRevision: Math.max(record.ruleRevision ?? 0, this.effectiveRuleRevision(record.id)),
+      at: this.now(),
+    };
+    const nextState: LeadDeliveryState = {
+      ...state,
+      eventSeqHighWater: seq,
+      taskRevision: state.taskRevision + (bumpTaskRevision ? 1 : 0),
+      recentEvents: [...(state.recentEvents ?? []), event].slice(-RECENT_STATE_EVENT_LIMIT),
+      updatedAt: this.now(),
+    };
+    return { ...record, leadDelivery: nextState };
+  }
+
+  /**
+   * Checks whether the current lead has confirmed complete delivery of required state
+   * for its current (recipientAppSessionId, leadGeneration, compactionSeq).
+   */
+  isLeadStateConfirmed(
+    projectId: string,
+    recipientAppSessionId?: string,
+  ): { confirmed: boolean; reason?: string; state?: LeadDeliveryState } {
+    const record = this.find(projectId);
+    if (!record) return { confirmed: true };
+    const state = this.leadDeliveryState(projectId);
+    if (!state) return { confirmed: true };
+    if (state.pendingFitHardRestrictions === false) {
+      return { confirmed: false, reason: 'budget-exceeded', state };
+    }
+    if (state.invalidatedReason !== undefined) {
+      return { confirmed: false, reason: state.invalidatedReason, state };
+    }
+    const confirmed = state.confirmed;
+    if (!confirmed) {
+      return { confirmed: false, reason: 'unconfirmed', state };
+    }
+    const expectedRecipient = recipientAppSessionId ?? record.lead.appSessionId;
+    if (expectedRecipient && confirmed.recipientAppSessionId !== expectedRecipient) {
+      return { confirmed: false, reason: 'recipient-mismatch', state };
+    }
+    if (confirmed.leadGeneration !== state.leadGeneration) {
+      return { confirmed: false, reason: 'stale-lead-generation', state };
+    }
+    if (confirmed.compactionSeq !== state.compactionSeq) {
+      return { confirmed: false, reason: 'stale-compaction-seq', state };
+    }
+    return { confirmed: true, state };
+  }
+
+  /** Blocks strong-delivery-dependent controlled writes until required lead state is confirmed. */
+  assertLeadStateConfirmed(
+    projectId: string,
+    action: string,
+    recipientAppSessionId?: string,
+  ): void {
+    const check = this.isLeadStateConfirmed(projectId, recipientAppSessionId);
+    if (check.confirmed) return;
+    const state = check.state;
+    const reason = check.reason ?? 'unconfirmed';
+    const compactionSeq = state?.compactionSeq ?? 0;
+    const leadGeneration = state?.leadGeneration ?? 0;
+    const ruleRevision = this.effectiveRuleRevision(projectId);
+    const message = `Controlled action "${action}" blocked until lead confirms complete state delivery (reason=${reason}, compactionSeq=${String(compactionSeq)}, leadGeneration=${String(leadGeneration)}, ruleRevision=${String(ruleRevision)}). Read-only inspection, pause, and revocation remain allowed.`;
+    this.appendLiveActionOutcome(projectId, {
+      id: randomUUID(),
+      action,
+      ruleRevision,
+      outcome: 'blocked',
+      reason: message,
+      at: this.now(),
+    });
+    throw new LeadStateUnconfirmedError(
+      projectId,
+      reason,
+      compactionSeq,
+      leadGeneration,
+      ruleRevision,
+      message,
+    );
+  }
+
+  /**
+   * Synchronously invalidates the lead delivery cursor (on compaction, cold start,
+   * session-file loss, lead replacement, lost notification, or budget overflow) and persists it.
+   */
+  invalidateLeadDelivery(
+    projectId: string,
+    reason: LeadDeliveryInvalidationReason,
+    options: {
+      bumpCompactionSeq?: boolean;
+      bumpLeadGeneration?: boolean;
+      signalReliability?: LeadDeliverySignalReliability;
+    } = {},
+  ): Promise<LeadDeliveryState> {
+    const record = this.find(projectId);
+    if (!record || record.archivedAt !== undefined) {
+      return Promise.reject(
+        new Error(
+          record
+            ? 'This Project was archived. Nothing was changed.'
+            : 'This Project was deleted. Nothing was changed.',
+        ),
+      );
+    }
+    const base = this.baseLeadDelivery(record);
+    const bumpCompaction =
+      options.bumpCompactionSeq ??
+      (reason === 'compaction' || reason === 'session-file-lost' || reason === 'lost-notification');
+    const bumpGeneration = options.bumpLeadGeneration ?? reason === 'lead-replaced';
+    const now = this.now();
+    const seq = base.eventSeqHighWater + 1;
+    const event: LeadStateEvent = {
+      seq,
+      kind: reason === 'lead-replaced' ? 'lead-replaced' : 'compaction',
+      summary: `Lead delivery cursor invalidated (${reason})`,
+      ruleRevision: this.effectiveRuleRevision(projectId),
+      at: now,
+    };
+    const nextState: LeadDeliveryState = {
+      leadGeneration: base.leadGeneration + (bumpGeneration ? 1 : 0),
+      compactionSeq: base.compactionSeq + (bumpCompaction ? 1 : 0),
+      eventSeqHighWater: seq,
+      taskRevision: base.taskRevision,
+      invalidatedReason: reason,
+      ...(base.confirmed ? { confirmed: base.confirmed } : {}),
+      deliveredUserMessageIds: [],
+      signalReliability: options.signalReliability ?? base.signalReliability,
+      recentEvents: [...(base.recentEvents ?? []), event].slice(-RECENT_STATE_EVENT_LIMIT),
+      updatedAt: now,
+    };
+    // Synchronous freeze before awaiting persistence so same-tick controlled writes are blocked at once.
+    this.leadDeliveryOverlays.set(projectId, nextState);
+    this.pendingDeliveredUserMessageIds.delete(projectId);
+
+    return this.change(async () => {
+      const latest = this.find(projectId);
+      if (!latest || latest.archivedAt !== undefined) return nextState;
+      const currentOverlay = this.leadDeliveryOverlays.get(projectId) ?? nextState;
+      const saved = await this.replace({ ...latest, leadDelivery: currentOverlay });
+      if (this.leadDeliveryOverlays.get(projectId) === currentOverlay) {
+        this.leadDeliveryOverlays.delete(projectId);
+      }
+      return saved.leadDelivery ?? currentOverlay;
+    });
+  }
+
+  /** Configures adapter compaction-signal reliability (`reliable` vs `unreliable` every-turn resend). */
+  setLeadSignalReliability(
+    projectId: string,
+    reliability: LeadDeliverySignalReliability,
+  ): Promise<LeadDeliveryState> {
+    return this.change(async () => {
+      const record = this.leadRecord(projectId);
+      const base = this.baseLeadDelivery(record);
+      const nextState: LeadDeliveryState = {
+        ...base,
+        signalReliability: reliability,
+        updatedAt: this.now(),
+      };
+      this.leadDeliveryOverlays.set(projectId, nextState);
+      const saved = await this.replace({ ...record, leadDelivery: nextState });
+      if (this.leadDeliveryOverlays.get(projectId) === nextState) {
+        this.leadDeliveryOverlays.delete(projectId);
+      }
+      return saved.leadDelivery ?? nextState;
+    });
+  }
+
+  /**
+   * Builds and stages the required full or incremental state delivery packet for the lead,
+   * preserving active hard restrictions verbatim without truncation and recording `pendingKey`.
+   */
+  prepareLeadDeliveryPacket(
+    projectId: string,
+    options: {
+      recipientAppSessionId?: string;
+      messageId?: string;
+      pendingUserMessages?: readonly { id: string; text: string; at: number }[];
+      excludeInboxWakes?: boolean;
+      maxBytes?: number;
+      signalReliability?: LeadDeliverySignalReliability;
+    } = {},
+  ): Promise<LeadStatePacket> {
+    return this.change(async () => {
+      const record = this.leadRecord(projectId);
+      const base = this.baseLeadDelivery(record);
+      const rules = this.effectiveRuleState(projectId);
+      const planFile = await this.folder.readIfPresent(projectId, 'PLAN.md');
+      const parsedPlan = planFile ? parsePlan(planFile.content) : undefined;
+      const recipientAppSessionId =
+        options.recipientAppSessionId ?? record.lead.appSessionId ?? 'pending-lead';
+      const signalReliability =
+        options.signalReliability ??
+        base.signalReliability ??
+        (record.lead.provider === 'droid' ? 'reliable' : 'unreliable');
+      const deliveredIds = new Set(base.deliveredUserMessageIds ?? []);
+
+      // Collect pending user messages in chronological order without duplication.
+      const userMessagesById = new Map<string, { id: string; text: string; at: number }>();
+      for (const decision of rules.decisions) {
+        if (!deliveredIds.has(decision.messageId)) {
+          userMessagesById.set(decision.messageId, {
+            id: decision.messageId,
+            text: decision.verbatim,
+            at: decision.createdAt,
+          });
+        }
+      }
+      const inboxMessageIds: string[] = [];
+      for (const wake of record.inbox) {
+        if (wake.kind === 'message') {
+          inboxMessageIds.push(wake.id);
+          if (!options.excludeInboxWakes && !deliveredIds.has(wake.id)) {
+            userMessagesById.set(wake.id, { id: wake.id, text: wake.text, at: wake.at });
+          }
+        }
+      }
+      for (const msg of options.pendingUserMessages ?? []) {
+        if (!deliveredIds.has(msg.id)) {
+          userMessagesById.set(msg.id, msg);
+        }
+      }
+      const orderedUserMessages = [...userMessagesById.values()].sort(
+        (a, b) => a.at - b.at || a.id.localeCompare(b.id),
+      );
+
+      const confirmed = base.confirmed;
+      const needsFull =
+        signalReliability === 'unreliable' ||
+        base.invalidatedReason !== undefined ||
+        !confirmed ||
+        confirmed.recipientAppSessionId !== recipientAppSessionId ||
+        confirmed.leadGeneration !== base.leadGeneration ||
+        confirmed.compactionSeq !== base.compactionSeq;
+      const mode: 'full' | 'incremental' = needsFull ? 'full' : 'incremental';
+
+      const eventSeqHighWater = Math.max(
+        base.eventSeqHighWater,
+        orderedUserMessages.length > 0 ? base.eventSeqHighWater + 1 : base.eventSeqHighWater,
+      );
+      const confirmationKey: LeadDeliveryConfirmationKey = {
+        recipientAppSessionId,
+        leadGeneration: base.leadGeneration,
+        compactionSeq: base.compactionSeq,
+        deliveredMessageId: options.messageId ?? randomUUID(),
+        ruleRevision: rules.ruleRevision,
+        eventSeqHighWater,
+      };
+      const deltaEvents =
+        mode === 'incremental' && confirmed
+          ? (base.recentEvents ?? []).filter((ev) => ev.seq > confirmed.eventSeqHighWater)
+          : [];
+
+      const packet = buildLeadStatePacket({
+        record,
+        restrictions: rules.restrictions,
+        decisions: rules.decisions,
+        plan: parsedPlan?.ok ? parsedPlan.value : undefined,
+        planVersion: planFile?.version,
+        taskRevision: base.taskRevision,
+        mode,
+        confirmationKey,
+        pendingUserMessages: orderedUserMessages,
+        deltaEvents,
+        unsavedRestrictionHold: rules.unsavedHoldError,
+        maxBytes: options.maxBytes,
+      });
+
+      const nextState: LeadDeliveryState = {
+        ...base,
+        eventSeqHighWater,
+        signalReliability,
+        pendingKey: confirmationKey,
+        pendingFitHardRestrictions: packet.fitsHardRestrictions,
+        ...(!packet.fitsHardRestrictions ? { invalidatedReason: 'budget-exceeded' as const } : {}),
+        updatedAt: this.now(),
+      };
+      this.leadDeliveryOverlays.set(projectId, nextState);
+      this.pendingDeliveredUserMessageIds.set(projectId, [
+        ...new Set([...packet.includedUserMessageIds, ...inboxMessageIds]),
+      ]);
+      await this.replace({ ...record, leadDelivery: nextState });
+      if (this.leadDeliveryOverlays.get(projectId) === nextState) {
+        this.leadDeliveryOverlays.delete(projectId);
+      }
+      return packet;
+    });
+  }
+
+  /**
+   * Advances the lead delivery confirmation cursor ONLY when ALL 6 key fields match
+   * the current pending delivery and hard restrictions fit within the packet budget.
+   * Late old confirmations are rejected without advancing the cursor.
+   */
+  confirmLeadDelivery(
+    projectId: string,
+    key: LeadDeliveryConfirmationKey,
+  ): Promise<LeadDeliveryConfirmationResult> {
+    return this.change(async () => {
+      const record = this.find(projectId);
+      if (!record || record.archivedAt !== undefined) {
+        return { accepted: false, reason: 'project-inactive' };
+      }
+      const state = this.leadDeliveryState(projectId);
+      if (!state) return { accepted: false, reason: 'no-delivery-state' };
+      if (!state.pendingKey) return { accepted: false, reason: 'no-pending-delivery' };
+      if (state.pendingFitHardRestrictions === false) {
+        return { accepted: false, reason: 'budget-exceeded' };
+      }
+      if (key.leadGeneration !== state.leadGeneration) {
+        return { accepted: false, reason: 'stale-lead-generation' };
+      }
+      if (key.compactionSeq !== state.compactionSeq) {
+        return { accepted: false, reason: 'stale-compaction-seq' };
+      }
+      if (key.recipientAppSessionId !== state.pendingKey.recipientAppSessionId) {
+        return { accepted: false, reason: 'recipient-mismatch' };
+      }
+      if (record.lead.appSessionId && key.recipientAppSessionId !== record.lead.appSessionId) {
+        return { accepted: false, reason: 'stale-recipient' };
+      }
+      if (key.deliveredMessageId !== state.pendingKey.deliveredMessageId) {
+        return { accepted: false, reason: 'message-id-mismatch' };
+      }
+      if (key.ruleRevision !== this.effectiveRuleRevision(projectId)) {
+        return { accepted: false, reason: 'stale-rule-revision' };
+      }
+      if (key.eventSeqHighWater !== state.pendingKey.eventSeqHighWater) {
+        return { accepted: false, reason: 'stale-event-seq' };
+      }
+
+      const deliveredIds = [
+        ...new Set([
+          ...(state.deliveredUserMessageIds ?? []),
+          ...(this.pendingDeliveredUserMessageIds.get(projectId) ?? []),
+        ]),
+      ];
+      const nextState: LeadDeliveryState = {
+        leadGeneration: state.leadGeneration,
+        compactionSeq: state.compactionSeq,
+        eventSeqHighWater: Math.max(state.eventSeqHighWater, key.eventSeqHighWater),
+        taskRevision: state.taskRevision,
+        confirmed: { ...key },
+        deliveredUserMessageIds: deliveredIds,
+        ...(state.signalReliability ? { signalReliability: state.signalReliability } : {}),
+        ...(state.recentEvents ? { recentEvents: state.recentEvents } : {}),
+        updatedAt: this.now(),
+      };
+      this.leadDeliveryOverlays.set(projectId, nextState);
+      this.pendingDeliveredUserMessageIds.delete(projectId);
+      await this.replace({ ...record, leadDelivery: nextState });
+      if (this.leadDeliveryOverlays.get(projectId) === nextState) {
+        this.leadDeliveryOverlays.delete(projectId);
+      }
+      return { accepted: true, confirmed: nextState.confirmed };
+    });
+  }
+
+  /**
+   * Explicitly rejects non-delivery signals (unrelated tool returns, model self-claims like
+   * "我已记住", or stale receipts) without ever advancing the delivery cursor.
+   */
+  rejectNonDeliveryConfirmation(
+    _projectId: string,
+    source: 'tool-return' | 'model-self-claim' | 'stale-receipt',
+    detail: string,
+  ): LeadDeliveryConfirmationResult {
+    return {
+      accepted: false,
+      reason: `ignored-${source}: ${detail}`,
+    };
   }
 
   /**
@@ -732,7 +1192,12 @@ export class ProjectService {
     };
     if (downgradeProtection) next.downgradeProtection = downgradeProtection;
     else delete next.downgradeProtection;
-    return next;
+    return this.appendDeliveryEvent(
+      next,
+      'restriction',
+      `Restriction rev ${String(ruleRevision)}: ${batch.decision.verbatim}`,
+      batch.messageId,
+    );
   }
 
   private settleStagedOverlay(
@@ -923,12 +1388,17 @@ export class ProjectService {
         nextRevision,
         now,
       );
-      const next: ProjectRecord = {
-        ...record,
-        ruleRevision: nextRevision,
-        restrictions,
-        userDecisions: [...(record.userDecisions ?? []), decision],
-      };
+      const next: ProjectRecord = this.appendDeliveryEvent(
+        {
+          ...record,
+          ruleRevision: nextRevision,
+          restrictions,
+          userDecisions: [...(record.userDecisions ?? []), decision],
+        },
+        'decision',
+        `Decision (${decision.kind}, rev ${String(nextRevision)}): ${decision.verbatim}`,
+        decision.messageId,
+      );
       if (downgradeProtection) next.downgradeProtection = downgradeProtection;
       else delete next.downgradeProtection;
       const saved = await this.replace(next);
@@ -1134,9 +1604,22 @@ export class ProjectService {
         lead.modelId !== opened.modelId
       )
         throw new Error("This Project's lead changed while its chat was starting.");
-      await this.writeLeadAfter(
-        await this.replace(withLead(record, { ...record.lead, appSessionId }), checkCurrent),
-      );
+      let nextRecord = withLead(record, { ...record.lead, appSessionId });
+      const delivery = this.leadDeliveryState(projectId);
+      if (delivery?.pendingKey?.recipientAppSessionId === 'pending-lead') {
+        const updatedDelivery: LeadDeliveryState = {
+          ...delivery,
+          pendingKey: { ...delivery.pendingKey, recipientAppSessionId: appSessionId },
+          updatedAt: this.now(),
+        };
+        this.leadDeliveryOverlays.set(projectId, updatedDelivery);
+        nextRecord = { ...nextRecord, leadDelivery: updatedDelivery };
+      }
+      const saved = await this.replace(nextRecord, checkCurrent);
+      if (saved.leadDelivery && this.leadDeliveryOverlays.get(projectId) === nextRecord.leadDelivery) {
+        this.leadDeliveryOverlays.delete(projectId);
+      }
+      await this.writeLeadAfter(saved);
     });
   }
 
@@ -1272,12 +1755,42 @@ export class ProjectService {
       if (record.lead.provider === lead.provider && record.lead.modelId === lead.modelId)
         return this.view(record);
       let next = withLead(withoutLeadFailure(record), lead);
+      if (record.leadDelivery || record.lead.appSessionId) {
+        const base = this.baseLeadDelivery(record);
+        const now = this.now();
+        const seq = base.eventSeqHighWater + 1;
+        const nextDelivery: LeadDeliveryState = {
+          leadGeneration: base.leadGeneration + 1,
+          compactionSeq: base.compactionSeq,
+          eventSeqHighWater: seq,
+          taskRevision: base.taskRevision,
+          invalidatedReason: 'lead-replaced',
+          ...(base.confirmed ? { confirmed: base.confirmed } : {}),
+          deliveredUserMessageIds: [],
+          signalReliability: lead.provider === 'droid' ? 'reliable' : 'unreliable',
+          recentEvents: [
+            ...(base.recentEvents ?? []),
+            {
+              seq,
+              kind: 'lead-replaced' as const,
+              summary: `Lead replaced (${lead.provider})`,
+              ruleRevision: this.effectiveRuleRevision(projectId),
+              at: now,
+            },
+          ].slice(-RECENT_STATE_EVENT_LIMIT),
+          updatedAt: now,
+        };
+        this.leadDeliveryOverlays.set(projectId, nextDelivery);
+        next = { ...next, leadDelivery: nextDelivery };
+      }
       if (record.lead.appSessionId && record.archivedAt === undefined)
         next = this.takenOver(
           next,
           `${NEW_LEAD}: the user moved the lead to you from another chat, which has stopped. Carry on from LEAD.md, TEAM.md and PLAN.md above.`,
         );
-      return this.view(await this.writeLeadAfter(await this.replace(next)));
+      const saved = await this.replace(next);
+      this.leadDeliveryOverlays.delete(projectId);
+      return this.view(await this.writeLeadAfter(saved));
     });
   }
 
@@ -1449,7 +1962,14 @@ export class ProjectService {
       checkCurrent,
     );
     try {
-      await this.replace({ ...record, tasks }, checkCurrent);
+      const updatedRecord = this.appendDeliveryEvent(
+        { ...record, tasks },
+        'plan',
+        `Plan updated (${String(tasks.length)} tasks)`,
+        undefined,
+        true,
+      );
+      await this.replace(updatedRecord, checkCurrent);
     } catch (error) {
       await this.folder.restore(record.id, 'PLAN.md', previous);
       throw error;
@@ -1533,9 +2053,16 @@ export class ProjectService {
         resolvedSummary: summary,
         resolvedAt: this.now(),
       };
+      const next = this.appendDeliveryEvent(
+        { ...record, tasks: tasks.map((t) => (t === task ? resolved : t)) },
+        'task',
+        `${taskId} resolved: ${summary}`,
+        undefined,
+        true,
+      );
       await this.writeLeadAfter(
         await this.replace(
-          { ...record, tasks: tasks.map((t) => (t === task ? resolved : t)) },
+          next,
           () => {
             checkCurrent();
             this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
@@ -3094,11 +3621,38 @@ export class ProjectService {
       if (!record.waiting.some((item) => item.id === waitingId))
         throw new Error('That is no longer waiting on you.');
       const waiting = record.waiting.filter((item) => item.id !== waitingId);
-      await this.writeLeadAfter(
-        await this.replace(
-          this.takenOver({ ...withLead(withoutHeldLead(record), lead), waiting }, reason),
-        ),
-      );
+      let next = this.takenOver({ ...withLead(withoutHeldLead(record), lead), waiting }, reason);
+      if (record.leadDelivery || record.lead.appSessionId) {
+        const base = this.baseLeadDelivery(record);
+        const now = this.now();
+        const seq = base.eventSeqHighWater + 1;
+        const nextDelivery: LeadDeliveryState = {
+          leadGeneration: base.leadGeneration + 1,
+          compactionSeq: base.compactionSeq,
+          eventSeqHighWater: seq,
+          taskRevision: base.taskRevision,
+          invalidatedReason: 'lead-replaced',
+          ...(base.confirmed ? { confirmed: base.confirmed } : {}),
+          deliveredUserMessageIds: [],
+          signalReliability: lead.provider === 'droid' ? 'reliable' : 'unreliable',
+          recentEvents: [
+            ...(base.recentEvents ?? []),
+            {
+              seq,
+              kind: 'lead-replaced' as const,
+              summary: `Lead restarted (${lead.provider})`,
+              ruleRevision: this.effectiveRuleRevision(projectId),
+              at: now,
+            },
+          ].slice(-RECENT_STATE_EVENT_LIMIT),
+          updatedAt: now,
+        };
+        this.leadDeliveryOverlays.set(projectId, nextDelivery);
+        next = { ...next, leadDelivery: nextDelivery };
+      }
+      const saved = await this.replace(next);
+      this.leadDeliveryOverlays.delete(projectId);
+      await this.writeLeadAfter(saved);
     });
   }
 

@@ -245,6 +245,64 @@ const actionOutcomeSchema = z
   })
   .strict();
 
+const leadDeliveryKeySchema = z
+  .object({
+    recipientAppSessionId: text,
+    leadGeneration: z.number().int().nonnegative(),
+    compactionSeq: z.number().int().nonnegative(),
+    deliveredMessageId: text,
+    ruleRevision: z.number().int().nonnegative(),
+    eventSeqHighWater: z.number().int().nonnegative(),
+  })
+  .strict();
+
+const leadStateEventSchema = z
+  .object({
+    seq: z.number().int().nonnegative(),
+    kind: z.enum([
+      'goal',
+      'user-message',
+      'restriction',
+      'decision',
+      'plan',
+      'task',
+      'compaction',
+      'lead-replaced',
+    ]),
+    summary: text,
+    messageId: text.optional(),
+    ruleRevision: z.number().int().nonnegative(),
+    at: time,
+  })
+  .strict();
+
+const leadDeliveryStateSchema = z
+  .object({
+    leadGeneration: z.number().int().nonnegative(),
+    compactionSeq: z.number().int().nonnegative(),
+    eventSeqHighWater: z.number().int().nonnegative(),
+    taskRevision: z.number().int().nonnegative(),
+    invalidatedReason: z
+      .enum([
+        'initial',
+        'compaction',
+        'cold-start',
+        'session-file-lost',
+        'lead-replaced',
+        'lost-notification',
+        'budget-exceeded',
+      ])
+      .optional(),
+    pendingKey: leadDeliveryKeySchema.optional(),
+    pendingFitHardRestrictions: z.boolean().optional(),
+    confirmed: leadDeliveryKeySchema.optional(),
+    deliveredUserMessageIds: z.array(text).optional(),
+    signalReliability: z.enum(['reliable', 'unreliable']).optional(),
+    recentEvents: z.array(leadStateEventSchema).optional(),
+    updatedAt: time,
+  })
+  .strict();
+
 const recordShape = {
   id: z.string().uuid(),
   name: text,
@@ -367,6 +425,7 @@ const recordShape = {
   userDecisions: z.array(userDecisionSchema).optional(),
   restrictions: z.array(restrictionSchema).optional(),
   actionOutcomes: z.array(actionOutcomeSchema).optional(),
+  leadDelivery: leadDeliveryStateSchema.optional(),
   downgradeProtection: downgradeProtectionSchema.optional(),
   copiedProvenance: z.array(copiedProvenanceSchema).optional(),
   createdAt: time,

@@ -48,6 +48,9 @@ export async function projectRuntime(
       onUserMessageSubmitted(appSessionId, text, messageId) {
         observer.runtime?.onUserMessageSubmitted(appSessionId, text, messageId);
       },
+      onSessionCompacted(appSessionId) {
+        void observer.runtime?.notifyCompaction(appSessionId);
+      },
       heardUser(appSessionId, text, messageId) {
         observer.runtime?.heardUser(appSessionId, text, messageId);
       },

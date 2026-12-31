@@ -75,6 +75,7 @@ import {
   type ProjectService,
 } from './ProjectService.js';
 import { errorMessage } from './projectTools.js';
+import type { LeadStatePacket } from './projectMessages.js';
 import { ProjectWakeQueue, type LeadPort } from './ProjectWakeQueue.js';
 import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
@@ -192,6 +193,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private readonly workerTurns = new Map<string, WorkerTurn>();
   /** In-flight trusted restriction persistence writes, tracked for deterministic flush/reconcile. */
   private readonly pendingRestrictionSaves = new Set<Promise<void>>();
+  /** Last observed providerSessionId for each Project lead, used to detect missed compaction notifications. */
+  private readonly observedLeadProviderSessions = new Map<
+    string,
+    { appSessionId: string; providerSessionId?: string }
+  >();
 
   private readonly gh: GhRunner = ghRunner();
 
@@ -1203,6 +1209,135 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
   }
 
+  /**
+   * Handles a compaction notification (wired from SessionLifecycle.settleAfterCompaction or
+   * called explicitly). Immediately invalidates the lead's delivery cursor and increments compactionSeq.
+   */
+  async notifyCompaction(appSessionId: string): Promise<void> {
+    const projectId = this.ledBy(appSessionId);
+    if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return;
+    await this.projects.invalidateLeadDelivery(projectId, 'compaction');
+    const summary = this.sessions.get(appSessionId);
+    this.observedLeadProviderSessions.set(projectId, {
+      appSessionId,
+      providerSessionId: summary?.providerSessionId,
+    });
+  }
+
+  /**
+   * Checks whether the bound lead's session disappeared, its transcript file vanished on disk,
+   * or its providerSessionId rotated silently (lost compaction notification).
+   */
+  async checkLeadSessionHealth(
+    projectId: string,
+    options: { verifyDiskFile?: boolean } = {},
+  ): Promise<'ok' | 'session-file-lost' | 'lost-notification'> {
+    const record = this.projects.find(projectId);
+    const appSessionId = record?.lead.appSessionId;
+    if (!record || !appSessionId || record.archivedAt !== undefined) return 'ok';
+    const summary = this.sessions.get(appSessionId);
+    if (!summary) {
+      if (record.leadDelivery || this.observedLeadProviderSessions.has(projectId)) {
+        await this.projects.invalidateLeadDelivery(projectId, 'session-file-lost');
+        this.observedLeadProviderSessions.delete(projectId);
+        return 'session-file-lost';
+      }
+      return 'ok';
+    }
+    if (options.verifyDiskFile && summary.provider === 'droid' && summary.providerSessionId) {
+      const file = sessionFilePath(summary.providerSessionId);
+      const exists = file
+        ? await stat(file).then(
+            (info) => info.isFile(),
+            () => false,
+          )
+        : false;
+      if (!exists) {
+        await this.projects.invalidateLeadDelivery(projectId, 'session-file-lost');
+        return 'session-file-lost';
+      }
+    }
+    const previous = this.observedLeadProviderSessions.get(projectId);
+    if (
+      previous &&
+      previous.appSessionId === appSessionId &&
+      previous.providerSessionId &&
+      summary.providerSessionId &&
+      previous.providerSessionId !== summary.providerSessionId
+    ) {
+      this.observedLeadProviderSessions.set(projectId, {
+        appSessionId,
+        providerSessionId: summary.providerSessionId,
+      });
+      await this.projects.invalidateLeadDelivery(projectId, 'lost-notification');
+      return 'lost-notification';
+    }
+    this.observedLeadProviderSessions.set(projectId, {
+      appSessionId,
+      providerSessionId: summary.providerSessionId,
+    });
+    return 'ok';
+  }
+
+  /**
+   * Explicitly builds and delivers the required recovery or incremental state packet to the lead.
+   * When `autoConfirmOnAccept` is false, the caller must confirm the exact 6-tuple via `projects.confirmLeadDelivery`.
+   */
+  async deliverRecoveryState(
+    projectId: string,
+    options: {
+      maxBytes?: number;
+      autoConfirmOnAccept?: boolean;
+      isCurrent?: () => boolean;
+      pendingUserMessages?: readonly { id: string; text: string; at: number }[];
+    } = {},
+  ): Promise<{ packet: LeadStatePacket; receipt: AutomationDeliveryReceipt; confirmed: boolean }> {
+    await this.checkLeadSessionHealth(projectId);
+    const record = this.projects.leadRecord(projectId);
+    const packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
+      recipientAppSessionId: record.lead.appSessionId,
+      maxBytes: options.maxBytes,
+      pendingUserMessages: options.pendingUserMessages,
+    });
+    if (!packet.fitsHardRestrictions) {
+      return {
+        packet,
+        receipt: {
+          status: 'unavailable',
+          error: packet.rejectionReason ?? 'Hard restrictions exceed packet budget.',
+        },
+        confirmed: false,
+      };
+    }
+    const receipt = await this.wakeLead(
+      projectId,
+      record.lead,
+      packet.text,
+      options.isCurrent ?? (() => this.isActive(projectId)),
+      false,
+    );
+    const boundId = this.projects.find(projectId)?.lead.appSessionId;
+    if (boundId) {
+      this.observedLeadProviderSessions.set(projectId, {
+        appSessionId: boundId,
+        providerSessionId: this.sessions.get(boundId)?.providerSessionId,
+      });
+    }
+    let confirmed = false;
+    if (
+      options.autoConfirmOnAccept !== false &&
+      receipt.status === 'accepted' &&
+      boundId
+    ) {
+      const confirmation = await this.projects.confirmLeadDelivery(projectId, {
+        ...packet.confirmationKey,
+        recipientAppSessionId: boundId,
+      });
+      confirmed = confirmation.accepted;
+    }
+    return { packet, receipt, confirmed };
+  }
+
   /** What the user types to the lead are their words too, as a wake's messages are. */
   heardUser(appSessionId: string, text: string, messageId?: string): void {
     const projectId = this.ledBy(appSessionId);
@@ -1456,9 +1591,43 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     isCurrent: () => boolean,
     autoFix = false,
   ): Promise<AutomationDeliveryReceipt> {
+    await this.checkLeadSessionHealth(projectId);
     const record = this.projects.leadRecord(projectId);
     const messages = record.inbox.filter((wake) => wake.kind === 'message');
-    const receipt = await this.wakeLead(projectId, record.lead, prompt, isCurrent, autoFix);
+    const needsTrackedPacket =
+      !autoFix &&
+      (this.projects.leadDeliveryState(projectId) !== undefined ||
+        this.projects.activeRestrictions(projectId).length > 0 ||
+        this.projects.userDecisions(projectId).length > 0);
+    let packet: LeadStatePacket | undefined;
+    let promptToSend = prompt;
+    if (needsTrackedPacket) {
+      packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
+        recipientAppSessionId: record.lead.appSessionId,
+        excludeInboxWakes: true,
+      });
+      if (!packet.fitsHardRestrictions) {
+        return {
+          status: 'unavailable',
+          error: packet.rejectionReason ?? 'Hard restrictions exceed packet budget.',
+        };
+      }
+      promptToSend = `${prompt}\n\n${packet.text}`;
+    }
+    const receipt = await this.wakeLead(projectId, record.lead, promptToSend, isCurrent, autoFix);
+    const boundId = this.projects.find(projectId)?.lead.appSessionId;
+    if (boundId) {
+      this.observedLeadProviderSessions.set(projectId, {
+        appSessionId: boundId,
+        providerSessionId: this.sessions.get(boundId)?.providerSessionId,
+      });
+    }
+    if (packet && receipt.status === 'accepted' && boundId) {
+      await this.projects.confirmLeadDelivery(projectId, {
+        ...packet.confirmationKey,
+        recipientAppSessionId: boundId,
+      });
+    }
     // A lead that may have taken the wake may quote its messages. A wake of
     // reports alone keeps the user's last words, typed in its chat or queued.
     if (receipt.status === 'accepted' || receipt.status === 'unknown')

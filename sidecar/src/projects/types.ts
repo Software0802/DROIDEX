@@ -275,6 +275,60 @@ export interface ProjectCopiedProvenance {
   inheritedPermissions: [];
 }
 
+/** Exact 6-tuple binding lead session, generation, compaction epoch, message, rule revision, and event watermark. */
+export interface LeadDeliveryConfirmationKey {
+  recipientAppSessionId: string;
+  leadGeneration: number;
+  compactionSeq: number;
+  deliveredMessageId: string;
+  ruleRevision: number;
+  eventSeqHighWater: number;
+}
+
+export type LeadDeliveryInvalidationReason =
+  | 'initial'
+  | 'compaction'
+  | 'cold-start'
+  | 'session-file-lost'
+  | 'lead-replaced'
+  | 'lost-notification'
+  | 'budget-exceeded';
+
+export type LeadDeliverySignalReliability = 'reliable' | 'unreliable';
+
+export interface LeadStateEvent {
+  seq: number;
+  kind:
+    | 'goal'
+    | 'user-message'
+    | 'restriction'
+    | 'decision'
+    | 'plan'
+    | 'task'
+    | 'compaction'
+    | 'lead-replaced';
+  summary: string;
+  messageId?: string;
+  ruleRevision: number;
+  at: number;
+}
+
+/** Persistent delivery cursor and invalidation state for the Project lead chat. */
+export interface LeadDeliveryState {
+  leadGeneration: number;
+  compactionSeq: number;
+  eventSeqHighWater: number;
+  taskRevision: number;
+  invalidatedReason?: LeadDeliveryInvalidationReason;
+  pendingKey?: LeadDeliveryConfirmationKey;
+  pendingFitHardRestrictions?: boolean;
+  confirmed?: LeadDeliveryConfirmationKey;
+  deliveredUserMessageIds?: string[];
+  signalReliability?: LeadDeliverySignalReliability;
+  recentEvents?: LeadStateEvent[];
+  updatedAt: number;
+}
+
 export interface ProjectRecord {
   /** A UUID, which also names the Project folder. */
   id: string;
@@ -303,6 +357,8 @@ export interface ProjectRecord {
   restrictions?: ProjectRestriction[];
   /** Tracked controlled-action outcomes (blocked, already-sent, unknown, unconfirmed-stop). */
   actionOutcomes?: TrackedActionOutcome[];
+  /** Persistent lead state delivery cursor, compaction sequence, and confirmation state. */
+  leadDelivery?: LeadDeliveryState;
   /** Present when active v2 restrictions or pending intents must block legacy v1 blind writes. */
   downgradeProtection?: ProjectDowngradeProtection;
   /** Explicit read-only copies imported from other Projects; never grants permissions on the source Project. */

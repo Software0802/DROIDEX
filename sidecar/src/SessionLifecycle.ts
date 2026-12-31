@@ -311,6 +311,7 @@ export interface SessionLifecycleDependencies {
       ) => Promise<void>)
     | undefined;
   onSessionAvailable?: ((appSessionId: string) => void) | undefined;
+  onSessionCompacted?: ((appSessionId: string) => void) | undefined;
   // A scheduled runtime slot was released without a session closing.
   onScheduledCapacityChanged?: (() => void) | undefined;
   provider: (kind: ProviderKind) => Provider;
@@ -2061,6 +2062,7 @@ export class SessionLifecycle {
     previousLiveSession?: LiveSession,
   ): Promise<void> {
     if (this.dependencies.isShutdownStarted()) return;
+    this.dependencies.onSessionCompacted?.(appSessionId);
     const liveSession = this.dependencies.registry.getLive(appSessionId);
     if (!liveSession) {
       if (previousLiveSession && previousLiveSession.turn.closeMode !== 'discard-pending') {

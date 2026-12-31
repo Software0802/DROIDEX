@@ -352,6 +352,11 @@ manager = new SessionManager(
           runtime.onUserMessageSubmitted(appSessionId, text, messageId);
         });
       },
+      onSessionCompacted: (appSessionId) => {
+        whenProjectsOpen((runtime) => {
+          void runtime.notifyCompaction(appSessionId);
+        });
+      },
       heardUser: (appSessionId, text, messageId) => {
         whenProjectsOpen((runtime) => {
           runtime.heardUser(appSessionId, text, messageId);

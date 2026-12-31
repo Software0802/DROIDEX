@@ -65,6 +65,8 @@ export interface ProjectSessionTools {
    * immediately freezes and persists any new restriction before delivery/wake.
    */
   onUserMessageSubmitted?(appSessionId: string, text: string, messageId?: string): void;
+  /** The lead's session compacted; invalidate its delivery cursor before any further controlled write. */
+  onSessionCompacted?(appSessionId: string): void;
   /** The user typed into a chat; a lead may pass these words on as the user's. */
   heardUser(appSessionId: string, text: string, messageId?: string): void;
 }

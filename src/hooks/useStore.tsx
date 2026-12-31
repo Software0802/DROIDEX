@@ -2061,7 +2061,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Verbose per-event logging runs on every streaming token and eagerly
         // deep-clones + redacts the whole event, so keep it to dev builds only;
         // production strips this branch entirely.
-        if (import.meta.env.DEV) console.log('[bridge]', ev.type, sanitizeForLog(ev));
+        if ('env' in import.meta && import.meta.env.DEV) {
+          console.log('[bridge]', ev.type, sanitizeForLog(ev));
+        }
         applyHistoryServerEvent(ev);
         const toastMessage = toastMessageForEvent(ev);
         if (toastMessage !== undefined) toast.error(toastMessage);

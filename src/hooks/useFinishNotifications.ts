@@ -184,7 +184,9 @@ export function useFinishNotifications(enabled: boolean): void {
           from: { provider },
           body,
           ...(status && { status }),
-          open: () => openChat(store.getState(), dispatch, appSessionId),
+          open: () => {
+            openChat(store.getState(), dispatch, appSessionId);
+          },
         });
       } else {
         void notify(title, body, { silent, appSessionId }).catch(() => {

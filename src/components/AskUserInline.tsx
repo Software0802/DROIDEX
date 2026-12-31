@@ -270,7 +270,8 @@ export function QuestionCard({
     // A focused row or button takes Enter as its own click.
     if (event.key === 'Enter' && event.target === event.currentTarget) {
       event.preventDefault();
-      next();
+      // Enter held on a pager arrow repeats here once the arrow turns off; only a new press answers.
+      if (!event.repeat) next();
       return;
     }
     handleChoiceKeys(event);

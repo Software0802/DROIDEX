@@ -48,10 +48,11 @@ export function ProjectDocumentLink({
           onMouseDown={({ clientX, clientY }) => {
             pressed.current = { x: clientX, y: clientY };
           }}
-          onClick={({ detail, clientX, clientY }) => {
+          onClick={({ currentTarget, detail, clientX, clientY }) => {
             // Dragging within the label ends with a click, too.
             const start = pressed.current;
             if (detail && start && Math.hypot(clientX - start.x, clientY - start.y) >= 4) return;
+            currentTarget.focus({ preventScroll: true });
             open();
           }}
           onKeyDown={(event) => {

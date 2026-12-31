@@ -9,7 +9,7 @@ import {
   type RouteResult,
   type WorkShape,
 } from './dispatchRouting.js';
-import { localTime } from './projectTools.js';
+import { localTime } from './localTime.js';
 import type { ProjectRecord, StoppedStart } from './types.js';
 
 type Unrouted = Extract<RouteResult, { chosen?: undefined }>;

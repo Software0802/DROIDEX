@@ -60,7 +60,8 @@ import {
   WORKER_LABEL_LIMIT,
   workerId,
 } from './projectInputs.js';
-import { cut, errorMessage, localTime, minutesAgo, projectTool, tooSoon } from './projectTools.js';
+import { localTime } from './localTime.js';
+import { cut, errorMessage, minutesAgo, projectTool, tooSoon } from './projectTools.js';
 import type {
   ProjectRecord,
   ProjectTask,

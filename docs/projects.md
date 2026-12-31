@@ -58,9 +58,9 @@ is empty. Unknown keys and text outside a field are refused.
 `PLAN.md` has a `goal:` line and one or more task sections, with no upper
 limit. Done tasks stay in the plan, and the lead adds tasks whenever the user
 brings more work, so a Project can run for days. Each task names its
-owner role, its harness, an order (tasks with the same order may run at once),
-a check for when it is done and its assumptions. A task may review another,
-on a different harness:
+owner role, an order (its place in the list), the tasks it depends on, a check
+for when it is done and its assumptions. A task may review another. Older plans
+also name a `harness`; it still loads and no longer decides who works:
 
 ```markdown
 # PLAN
@@ -70,7 +70,6 @@ goal: Ship the release notes for 1.8
 ## T1: Draft the notes
 
 owner: writer
-harness: claude
 order: 1
 done when: docs/releases/v1.8.0.md lists every merged PR
 assumptions:
@@ -80,8 +79,8 @@ assumptions:
 ## T2: Review the draft
 
 owner: reviewer
-harness: codex
 order: 2
+depends on: T1
 reviews: T1
 done when: every review comment is answered
 assumptions: none
@@ -89,8 +88,9 @@ assumptions: none
 
 `TEAM.md` has exactly the sections `## Rules`, `## Decisions` and `## Routing`,
 each a list of `- ` lines with nothing under it when empty. A routing entry reads `- <kind of task>: <harness>, <harness>`,
-preferred first, each harness once. A new Project starts with the three
-sections empty.
+preferred first, each harness once. DROIDEX keeps that section so older files
+load, and picks models by [work level](#choosing-the-model) instead. A new
+Project starts with the three sections empty.
 
 `tasks/T<n>/BRIEF.md` opens with `# T<n>: <title>` and has `goal`, `your words`,
 `task`, `done when`, `context`, `already decided`, `may touch`, `needs a yes` and
@@ -103,9 +103,60 @@ has a `question`. It may also carry `check`, `summary`, `changed`, `decisions`,
 `tried and dropped`, `left` and `gotchas`.
 
 `LEAD.md` opens with `# LEAD: <name>` and shows the status, the goal, the integration branch when there is one, each
-planned task with its harness, state and handoff path, what waits on the user
+planned task with its state and handoff path, what waits on the user
 and the next wake. A question the lead asked shows its `waiting_id`. It reminds
 the lead to use titles when writing for the user.
+
+## Splitting work
+
+The lead's splitting instructions come from
+[Infinitary](https://github.com/infinitary-labs/infinitary-apps) v0.8.24 (MIT,
+see `NOTICE`), in `sidecar/src/projects/workSteps.ts`. In short: an ask that
+takes one step is one task; a feature or an unclear ask gets a read-only plan
+first, and the user approves it; separate pieces must each be worth merging on
+their own and are never cut along files or layers; a bug is reproduced, then
+fixed. The model judges all of that.
+
+DROIDEX enforces what can be checked:
+
+- Every new worker names its `kind`: plan, research, reproduce, review,
+  implement, fix, chore, operation or retrieval.
+- Every new task declares `depends_on`, `[]` for none, and a cycle is refused.
+- A task whose dependencies are not all resolved queues. It starts by itself
+  once they are, on a branch cut from the updated integration branch.
+- `basis` names a finished task this one builds on. Its summary, handoff and
+  saved documents go into the brief. A basis that is not finished is ignored.
+
+## Choosing the model
+
+The levels, their order and the waiting also follow Infinitary. Each piece of
+work has a level, settled by the first of these that applies: a model the user
+named, the strongest models because the user asked for them, a redo, the level
+the lead declared, and otherwise the kind of work.
+
+| Level     | Shown as  | Work that lands there                                | Then tries        |
+| --------- | --------- | ---------------------------------------------------- | ----------------- |
+| `premium` | On demand | only what the user asks for                          | high, medium, low |
+| `high`    | Hard      | plan, research, reproduce, review, implement and fix | medium            |
+| `medium`  | Normal    | operation; implement and fix on a finished basis     | high, low         |
+| `low`     | Simple    | retrieval and chore                                  | medium, high      |
+
+Within a level, the model whose allowance has the most to spend before its reset
+goes first. The levels and their models are one file for every Project,
+`projects/dispatch.json`; it also holds the switch for the review step, which is
+off to begin with.
+
+When every model a level reaches has spent its allowance, nothing starts. The
+user gets one card per level with up to two models that have room, and the
+choice to wait. The answer covers later starts at that level until the
+allowance resets, when the lead is told which work can start.
+
+A redo with a stronger model happens only when the user asks. `escalate_from`
+starts a new worker one level up, at most twice for a task, and the earlier
+attempt keeps its branch.
+
+A worker's view carries its `route`: the kind, the level and why, the model and
+why, the other models weighed, and the allowance at that moment.
 
 ## Running and resolving tasks
 
@@ -115,12 +166,12 @@ and branch. Pass `title` to give the worker a display name on one line of up to
 its task's `PLAN.md` title and a restarted worker keeps its current title on restart.
 Use plain words that make sense on a button for both plan and worker titles.
 For example, use “Add auth tests” in place of “T2 tests” or “tester”.
-Pass `effort` to set the reasoning level; without it a worker runs at high.
+Pass `effort` to set the reasoning level; without it the work level sets it.
 `start_agent` refuses a level the model does not list, and `check_limits` with a
 harness lists each model's levels.
 For a review, pass `review_of` with the builder's worker ID on the same task,
-such as `W1`, and choose a different harness. The reviewer gets a fresh worktree
-and branch at the builder's branch head. Builders commit their changes before
+such as `W1`; the builder's own harness is left out. The reviewer gets a fresh
+worktree and branch at the builder's branch head. Builders commit their changes before
 reporting done. Reviewers work read-only and report their findings without
 committing or pushing. For fixes, pass `worker` with the builder's ID to restart
 the paused or done builder in its existing worktree.
@@ -278,7 +329,8 @@ its row, focus moves to the next row, else the previous one, else New project.
 `project.read`, `project.rename`, `project.lead.set`, `project.archive` and
 `project.delete` answer
 with `project.result`; `project.files.list` with `project.files.result`;
-`project.plan.read` with `project.plan.result`, PLAN.md parsed or null before
+`project.dispatch.read` and `project.dispatch.set` with the work levels in
+`project.result`; `project.plan.read` with `project.plan.result`, PLAN.md parsed or null before
 the first plan; and `project.file.read` and `project.file.write` with
 `project.file.result`. `project.message` queues the user's message for the
 lead's next wake. `project.answer` answers a "Waiting on you" item. Approve or

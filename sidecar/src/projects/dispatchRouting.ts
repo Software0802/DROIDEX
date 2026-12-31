@@ -12,7 +12,7 @@ import {
 } from '@droidex/protocol';
 import { harnessNames as names } from '../providers/harnessNames.js';
 import { ALLOWANCE_BANDS, type Allowance } from './dispatchQuota.js';
-import { localTime } from './projectTools.js';
+import { localTime } from './localTime.js';
 
 /*
  * How Project work gets its model. The levels, their starting models, the order

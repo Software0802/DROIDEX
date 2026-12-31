@@ -4,7 +4,7 @@ import { harnessNames as names } from '../providers/harnessNames.js';
 import { roomFor, type Offering } from './dispatchRouting.js';
 import { moveOffers } from './dispatchStops.js';
 import { MAX_WAKE_MINUTES, reviewConflict } from './ProjectService.js';
-import { localTime } from './projectTools.js';
+import { localTime } from './localTime.js';
 import type { FailureChoice, ProjectRecord, ProjectWorker } from './types.js';
 
 /** A failure item's one-tap options and what each does: up to four models, the wait, then keeping it paused. */

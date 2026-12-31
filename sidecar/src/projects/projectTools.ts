@@ -98,13 +98,3 @@ export function cut(content: string, limit: number) {
   const ending = '\n[Content cut to fit the limit.]';
   return characters.slice(0, Math.max(0, limit - ending.length)).join('') + ending;
 }
-
-export function localTime(at: number) {
-  const date = new Date(at);
-  const today = date.toDateString() === new Date().toDateString();
-  return date.toLocaleString('en-US', {
-    ...(!today && { month: 'short', day: 'numeric' }),
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}

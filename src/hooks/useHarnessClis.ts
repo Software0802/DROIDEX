@@ -48,14 +48,13 @@ export function useHarnessCliUpdate(cli: HarnessCliState) {
     }
 
     function onReport(next?: HarnessCliState) {
+      // Reports can predate the click. The matching completion checks both versions.
       if (
         !cli.installed ||
         !next?.installed ||
         next.path !== cli.path ||
         next.source !== cli.source ||
-        next.version !== cli.version ||
-        next.updating !== Boolean(pending.current) ||
-        (!next.updating && next.updateError)
+        (!pending.current && next.version !== cli.version)
       ) {
         finish();
       }

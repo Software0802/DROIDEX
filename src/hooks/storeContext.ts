@@ -8,10 +8,11 @@ import {
   type Dispatch,
 } from 'react';
 import type { createPromptPreparations } from './promptPreparations';
-import type { Action, AppState } from './useStore';
+import type { Action, AppState, useDraftSubmissions } from './useStore';
 
 export interface StoreContextValue {
   preparations: ReturnType<typeof createPromptPreparations>;
+  submissions: ReturnType<typeof useDraftSubmissions>[0];
   getState: () => AppState;
   subscribe: (listener: () => void) => () => void;
   dispatch: Dispatch<Action>;
@@ -25,7 +26,7 @@ function useStoreContext(): StoreContextValue {
   return context;
 }
 
-export function useStoreApi(): Pick<StoreContextValue, 'getState' | 'subscribe' | 'preparations'> {
+export function useStoreApi(): Omit<StoreContextValue, 'dispatch'> {
   return useStoreContext();
 }
 

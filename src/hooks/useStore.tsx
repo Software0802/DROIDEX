@@ -1920,6 +1920,43 @@ function reduceAction(state: AppState, action: Action): AppState {
   );
 }
 
+interface DraftSubmission {
+  key: ComposerDraftKey;
+}
+
+// A split pane can unmount and come back before a send finishes. The window
+// holds each submission until the store publishes its draft reset.
+export function useDraftSubmissions(state: React.RefObject<AppState>) {
+  const [pending] = useState(() => new Set<DraftSubmission>());
+  const [settled, setSettled] = useState<DraftSubmission[]>([]);
+  const [submissions] = useState(() => {
+    const has = (key: ComposerDraftKey) => {
+      // The first chat may claim this tile while the next prompt is preparing.
+      const aliases = state.current.composerDraftAliases;
+      return [...pending].some(
+        (entry) => (aliases[entry.key] ?? entry.key) === (aliases[key] ?? key),
+      );
+    };
+    return {
+      has,
+      begin(key: ComposerDraftKey) {
+        if (has(key)) return;
+        const entry = { key };
+        pending.add(entry);
+        return () => {
+          setSettled((entries) => [...entries, entry]);
+        };
+      },
+    };
+  });
+  useLayoutEffect(() => {
+    if (!settled.length) return;
+    for (const entry of settled) pending.delete(entry);
+    setSettled((entries) => entries.filter((entry) => !settled.includes(entry)));
+  }, [pending, settled]);
+  return [submissions, settled] as const;
+}
+
 // Usage and context readings rewrite the sessions map on streaming frames,
 // but they are not a session-list change worth snapshotting. Keep the input
 // reference stable across telemetry-only commits so the debounced snapshot
@@ -1940,6 +1977,7 @@ const QueuedPromptDeliveries = lazy(() => import('../components/composer/QueuedP
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, reduceDispatch] = useReducer(reducer, initialState);
   const stateRef = useRef(state);
+  const [submissions, settled] = useDraftSubmissions(stateRef);
   const listenersRef = useRef(new Set<() => void>());
   const bridgeActionBatcherRef = useRef<StreamingPublicationBatcher<Action> | null>(null);
   const [preparations] = useState(createPromptPreparations);
@@ -1957,6 +1995,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [store] = useState<StoreContextValue>(() => ({
     preparations,
     getState: () => stateRef.current,
+    submissions,
     subscribe: (listener) => {
       listenersRef.current.add(listener);
       return () => {
@@ -1980,8 +2019,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     // Closes the perf receive→commit leg for events reduced by this commit.
     noteStoreCommitted();
-    for (const listener of listenersRef.current) listener();
   }, [state]);
+  useLayoutEffect(() => {
+    for (const listener of listenersRef.current) listener();
+  }, [state, settled]);
 
   const persistedStateRef = useRef(state);
   useEffect(() => {
@@ -2167,10 +2208,12 @@ export function StaticStoreProvider({
   children: ReactNode;
 }) {
   const stateRef = useRef(state);
+  const [submissions] = useDraftSubmissions(stateRef);
   stateRef.current = state;
   const [store] = useState<StoreContextValue>(() => ({
     getState: () => stateRef.current,
     preparations: createPromptPreparations(),
+    submissions,
     subscribe: () => () => undefined,
     dispatch,
   }));

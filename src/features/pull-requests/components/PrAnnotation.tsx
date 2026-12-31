@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode, type RefObject } from 'react';
 import { Pencil, Trash } from '@droidex/icons';
 
 import { CompactComposer } from '../../../components/composer/CompactComposer';
@@ -13,62 +13,111 @@ import './pullRequest.css';
 
 const MAX_HEIGHT = 160;
 
-// What the inline editor is annotating: the line, and whether it edits an
-// existing note or drafts a new one.
+// What the inline editor is annotating: the line, whether it edits an
+// existing note or drafts a new one, the in-progress text, and whether a
+// refused save has surfaced inline validation.
 export interface PrAnnotationEditingState {
   path: string;
   target: DiffLineTarget;
   annotationId: string | null;
+  body: string;
+  showValidation: boolean;
+}
+
+export interface PrAnnotationEditorActions {
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  onChangeBody: (body: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onBlurEmpty: () => void;
 }
 
 // The inline note editor, anchored under the diff line it annotates: the same
 // small composer as design mode's quick prompt. Enter saves, Shift+Enter adds
-// a line, Escape backs out, and focus leaving an empty editor closes it.
+// a line, Escape or Cancel backs out, and focus leaving an empty editor closes it.
 function PrAnnotationEditor({
-  initialBody,
+  body,
   line,
   submitLabel,
+  error,
+  textareaRef,
+  onChange,
   onSave,
   onCancel,
+  onBlurEmpty,
 }: {
-  initialBody: string;
+  body: string;
   line: number;
   submitLabel: string;
-  onSave: (body: string) => void;
+  error: string | null;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  onChange: (body: string) => void;
+  onSave: () => void;
   onCancel: () => void;
+  onBlurEmpty: () => void;
 }) {
-  const [body, setBody] = useState(initialBody);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const errorId = useId();
 
   useEffect(() => {
     const node = textareaRef.current;
     if (!node) return;
     node.focus();
     node.setSelectionRange(node.value.length, node.value.length);
-  }, []);
+  }, [textareaRef]);
+
+  useEffect(() => {
+    const node = textareaRef.current;
+    if (!node) return;
+    if (error) {
+      node.setAttribute('aria-invalid', 'true');
+      node.setAttribute('aria-describedby', errorId);
+    } else {
+      node.removeAttribute('aria-invalid');
+      node.removeAttribute('aria-describedby');
+    }
+  }, [error, errorId, textareaRef]);
 
   return (
     <div
+      data-pr-note-editor
       className="pr-note-enter"
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.key === 'Process') {
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
       onBlur={(event) => {
         if (body.trim() || event.currentTarget.contains(event.relatedTarget)) return;
-        onCancel();
+        onBlurEmpty();
       }}
     >
       <CompactComposer
         textareaRef={textareaRef}
         value={body}
-        onChange={setBody}
-        onSend={() => {
-          onSave(body);
-        }}
+        onChange={onChange}
+        onSend={onSave}
         onEscape={onCancel}
         canSend={body.trim().length > 0}
         placeholder={`Add a note on line ${String(line)}`}
         label={`Note on line ${String(line)}`}
         sendLabel={submitLabel}
         maxHeight={MAX_HEIGHT}
+        status={
+          <Button variant="ghost" size="sm" shape="round" onClick={onCancel}>
+            Cancel
+          </Button>
+        }
       />
+      {error ? (
+        <p id={errorId} role="alert" className="px-3.5 pt-2 text-caption tabular-nums text-danger">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -143,10 +192,10 @@ export function PrAnchoredContent({
   annotations,
   comments,
   editing,
+  editingError,
+  editorActions,
   onEditNote,
   onRemoveNote,
-  onSaveEditor,
-  onCancelEditor,
 }: {
   side: DiffLineSide;
   line: number;
@@ -154,10 +203,10 @@ export function PrAnchoredContent({
   annotations: PrLineAnnotation[];
   comments: PrComment[];
   editing: PrAnnotationEditingState | null;
+  editingError: string | null;
+  editorActions: PrAnnotationEditorActions;
   onEditNote: (note: PrLineAnnotation) => void;
   onRemoveNote: (id: string) => void;
-  onSaveEditor: (state: PrAnnotationEditingState, body: string) => void;
-  onCancelEditor: (state: PrAnnotationEditingState) => void;
 }) {
   const pieces: ReactNode[] = [];
   for (const comment of comments) {
@@ -166,7 +215,7 @@ export function PrAnchoredContent({
   }
   for (const note of annotations) {
     if (!isNoteAtLine(note, side, line)) continue;
-    if (editing?.annotationId === note.id) continue;
+    if (editing?.annotationId === note.id || isEditingAtLine(editing, path, side, line)) continue;
     pieces.push(
       <PrAnnotationCard
         key={`n-${note.id}`}
@@ -181,21 +230,20 @@ export function PrAnchoredContent({
     );
   }
   if (isEditingAtLine(editing, path, side, line)) {
-    const existing = editing.annotationId
-      ? annotations.find((note) => note.id === editing.annotationId)
-      : null;
+    const hasExisting =
+      editing.annotationId !== null || annotations.some((note) => isNoteAtLine(note, side, line));
     pieces.push(
       <PrAnnotationEditor
-        key="editor"
+        key={`editor-${editing.path}-${diffLineAnchorKey(editing.target.side, editing.target.line)}`}
+        body={editing.body}
         line={editing.target.line}
-        initialBody={existing?.body ?? ''}
-        submitLabel={editing.annotationId ? 'Save note' : 'Add note'}
-        onSave={(body) => {
-          onSaveEditor(editing, body);
-        }}
-        onCancel={() => {
-          onCancelEditor(editing);
-        }}
+        submitLabel={hasExisting ? 'Save note' : 'Add note'}
+        error={editingError}
+        textareaRef={editorActions.textareaRef}
+        onChange={editorActions.onChangeBody}
+        onSave={editorActions.onSave}
+        onCancel={editorActions.onCancel}
+        onBlurEmpty={editorActions.onBlurEmpty}
       />,
     );
   }

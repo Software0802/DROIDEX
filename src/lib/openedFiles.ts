@@ -9,7 +9,7 @@ export interface OpenedImage {
 
 /** One file, or pictures to step through. */
 export type FilesToOpen =
-  | { kind: 'file'; path: string; name: string }
+  | { kind: 'file'; path: string; name: string; workspaceRoot?: string }
   | { kind: 'images'; images: OpenedImage[]; index: number };
 
 /** What the File tab shows. Opening the same thing again is a new `opening`, read afresh. */

@@ -1,4 +1,4 @@
-import { createContext, type ComponentType } from 'react';
+import { createContext, type ComponentType, type ReactNode } from 'react';
 import type { TranscriptEvent } from '@droidex/protocol';
 import type { ProjectToolLabel } from '../../lib/tools';
 import type { FeedItem } from '../chatFeed';
@@ -28,6 +28,7 @@ export const ProjectTranscript = createContext<
   | (ProjectSteps & {
       labelTool: ProjectToolLabel;
       notices: ProjectNotices;
+      DocumentLink: ComponentType<{ path: string; cwd?: string; children: ReactNode }>;
       Update: ComponentType<{ call: TranscriptEvent; result: TranscriptEvent | undefined }>;
       /** A lead's steps with its workers, said as one agent speaking to another. */
       AgentSteps: ComponentType<{ events: TranscriptEvent[]; live: boolean }>;

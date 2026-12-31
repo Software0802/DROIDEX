@@ -1,6 +1,53 @@
 import { expect, test } from '@playwright/test';
 import { PROJECT, openProject, LEAD } from './projectsFixture';
 
+test('Project document links preview the clicked file and cannot bypass workspace denial', async ({
+  page,
+}) => {
+  const { appSessionId } = LEAD;
+  const bridge = await openProject(page, {
+    project: { ...PROJECT, lead: { provider: 'droid', appSessionId } },
+    lead: { session: LEAD, transcript: [] },
+  });
+  await page.evaluate(() => {
+    Reflect.set(window, 'droidex', {
+      attachmentPreview: async (path: string) => ({
+        category: 'text',
+        previewable: true,
+        text: path,
+        totalSize: path.length,
+      }),
+      filesAuthorizeRoot: async () => {
+        throw new Error('Files access was not authorized.');
+      },
+    });
+  });
+  bridge.emit({
+    type: 'event.appended',
+    event: {
+      id: 'reply',
+      appSessionId,
+      sourceSessionId: appSessionId,
+      role: 'primary',
+      kind: 'text',
+      ts: 1,
+      text: '[Plan]( /tmp/实施包.md) [Start](/tmp/开工%20提示.txt) [Notes](docs/notes.md)',
+    },
+  });
+  const chat = page.getByRole('region', { name: 'Project chat' });
+  const dialog = page.getByRole('dialog');
+  await chat.getByText('Plan', { exact: true }).click();
+  await expect(dialog).toContainText('/tmp/实施包.md');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await chat.getByText('Start', { exact: true }).press('Enter');
+  await expect(dialog).toContainText('/tmp/开工 提示.txt');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await chat.getByText('Notes', { exact: true }).click();
+  await expect(dialog).toContainText('Files access was not authorized.');
+});
+
 test('words typed while a message is on its way to the lead stay in the composer', async ({
   page,
 }) => {

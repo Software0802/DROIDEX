@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from '@droidex/icons';
 import {
   SEALED_PROJECT_ACCESS,
+  type BotRosterEntry,
   type ProjectAccessChange,
   type ProjectReach,
   type ProjectView,
@@ -79,7 +80,10 @@ export function ProjectAccessPage({ project }: { project: ProjectView }) {
   const roster = useRoster();
   const faces = useBotFaces();
   const access = project.access ?? SEALED_PROJECT_ACCESS;
-  if (!roster) return <p className="text-body text-muted">Loading…</p>;
+  // Until the list of Bots is read, those let in still show, to take that back.
+  const bots: Pick<BotRosterEntry, 'botId' | 'error'>[] = roster
+    ? [...roster]
+    : Object.keys(access.bots).map((botId) => ({ botId }));
 
   const outsiders: Outsider[] = [
     ...projects
@@ -93,12 +97,12 @@ export function ProjectAccessPage({ project }: { project: ProjectView }) {
         mark: <ProjectMarkBadge project={other} />,
         reach: access.projects[other.id] ?? 'none',
       })),
-    ...roster.map(({ botId, error }) => {
+    ...bots.map(({ botId, error }) => {
       const face = faces.get(botId);
       return {
         id: botId,
         kind: 'bot' as const,
-        name: error ? 'A Bot that could not be read' : (face?.name ?? 'Loading…'),
+        name: error ? 'A Bot that could not be read' : (face?.name ?? 'A Bot'),
         mark: face && <BotAvatar look={face.look} mood="idle" size={20} badge={false} />,
         reach: access.bots[botId] ?? 'none',
       };
@@ -141,6 +145,7 @@ export function ProjectAccessPage({ project }: { project: ProjectView }) {
             />
           ))}
         </div>
+        {!roster && <p className="text-body text-muted">Your Bots are still loading.</p>}
       </section>
       <section>
         <SectionHeader title="What this project can use" />

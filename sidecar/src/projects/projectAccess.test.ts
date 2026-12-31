@@ -483,6 +483,8 @@ test('Projects from before grants stay open to the first Bot alone, once', async
   const reach = (service: typeof upgraded, projectId = id) =>
     ['first', 'second'].map((botId) => service.reach(projectId, { by: 'bot', botId }));
   assert.deepEqual(reach(upgraded), ['message', 'none']);
+  // The settings show the same.
+  assert.deepEqual(upgraded.read(id).access?.bots, { first: 'message' });
   assert.equal(upgraded.reach(id, { by: 'chat' }), 'none');
   const later = await upgraded.create({ ...start, name: 'After' });
   assert.deepEqual(reach(upgraded, later.id), ['none', 'none']);

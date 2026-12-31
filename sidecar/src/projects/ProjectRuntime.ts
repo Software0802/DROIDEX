@@ -64,6 +64,7 @@ import {
   workerModel,
   type LeadToolPort,
 } from './leadTools.js';
+import { leadWords } from './leadWords.js';
 import { mergesElsewhere } from './mergeBases.js';
 import { parsePortRange, portRangeEnv, PortRanges, type PortRange } from './portRanges.js';
 import { captureWorktreeRegistration } from './projectCleanupPreview.js';
@@ -2306,6 +2307,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         return sessions.currentTurn(session.id);
       },
       library: this.library,
+      leadSaid: async (id) => leadWords(await this.transcript(id)),
       prWatch: this.prWatch,
       userMessages: () => this.wakes.get(projectId)?.messages ?? [],
       limits: (provider) => this.manager.harnessLimits.read(provider),

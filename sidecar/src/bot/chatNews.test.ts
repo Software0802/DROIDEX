@@ -28,6 +28,7 @@ async function follow(t: TestContext, met = true) {
   const host: ChatNewsHost = {
     newsId: (chat) => (chat === 'lead' ? 'p' : chat === 'worker' ? undefined : chat),
     find: (id) => (id === 'gone' ? undefined : { id, isProject: id === 'p', activeAt: active[id] }),
+    mayRead: () => true,
     lastAsked: () => asked.at,
     isSeen: (id) => seen.has(id),
     read: (id) => Promise.resolve(reads[id]),

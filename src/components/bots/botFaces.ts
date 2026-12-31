@@ -6,7 +6,7 @@ import { readBotStatus, type BotStatus } from './botStatus';
 /** Who each Bot is and how it is doing, for everything on the Bots' screens that draws it. */
 export type BotFace = Omit<BotStatus, 'usage' | 'share' | 'botId'>;
 
-const faces = new Map<string, BotFace>();
+let faces: ReadonlyMap<string, BotFace> = new Map();
 const listeners = new Set<() => void>();
 
 function announce() {
@@ -19,12 +19,12 @@ export function publishBotFace(botId: string, next: BotFace): void {
   const last = faces.get(botId);
   const keys = Object.keys(next) as (keyof BotFace)[];
   if (last && keys.every((key) => next[key] === last[key])) return;
-  faces.set(botId, next);
+  faces = new Map(faces).set(botId, next);
   announce();
 }
 
 onBotRemoved((botId) => {
-  faces.delete(botId);
+  faces = new Map([...faces].filter(([id]) => id !== botId));
   announce();
 });
 
@@ -49,4 +49,9 @@ export function subscribeBotFaces(listener: () => void): () => void {
 export function useBotFace(botId?: string): BotFace {
   const own = useBotId();
   return useSyncExternalStore(subscribeBotFaces, () => readBotFace(botId ?? own));
+}
+
+/** The faces read so far, by Bot, for a list that needs all of them at once. */
+export function useBotFaces(): ReadonlyMap<string, BotFace> {
+  return useSyncExternalStore(subscribeBotFaces, () => faces);
 }

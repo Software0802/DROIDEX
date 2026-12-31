@@ -102,7 +102,7 @@ it('keeps compatible rules active when saving without replacesId', () => {
     assert.equal(second.replaced, undefined);
     assert.equal(service.memory.get(first.entry.id)?.status, 'active');
     assert.equal(service.memory.get(second.entry.id)?.status, 'active');
-    const hits = service.memory.search({ projectId: 'A', query: 'payment' });
+    const hits = service.memory.search({ projectIds: ['A'], query: 'payment' });
     assert.deepEqual(
       new Set(hits.map((hit) => hit.id)),
       new Set([first.entry.id, second.entry.id]),

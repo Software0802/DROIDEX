@@ -45,6 +45,7 @@ import {
   scanMemoryImportSources,
 } from './libraryImport.js';
 import { runWorkspaceBackfill } from './libraryBackfill.js';
+import { reachableArtifacts, type LibraryReach } from './libraryReach.js';
 import {
   captureFile,
   capturedTitle,
@@ -52,6 +53,8 @@ import {
   filesUnder,
   MAX_ARTIFACT_FILE_BYTES,
   type ArtifactOrigin,
+  type ArtifactOwner,
+  type OwnerOf,
 } from './libraryCapture.js';
 import {
   CASE_INSENSITIVE_PATHS,
@@ -140,6 +143,8 @@ export interface SaveArtifactInput {
   modelId?: string;
   projectId?: string;
   projectTitle?: string;
+  /** The Bot whose Home or agent saved it. */
+  botId?: string;
   threadTitle?: string;
   tags?: string[];
   designLink?: ArtifactDesignLink;
@@ -596,6 +601,8 @@ interface SearchArtifactsInput {
   provider?: ProviderKind;
   includeArchived?: boolean;
   limit?: number;
+  /** What the agent that searches may see. The user, who sees all, has none. */
+  reach?: LibraryReach;
 }
 
 interface ArtifactRow {
@@ -613,6 +620,7 @@ interface ArtifactRow {
   model_id: string | null;
   project_id: string | null;
   project_title: string | null;
+  bot_id: string | null;
   thread_title: string | null;
   tags_json: string;
   preview_text: string;
@@ -1065,8 +1073,32 @@ export class LibraryService {
     });
   }
 
-  runBackfill(projectTitles: ReadonlyMap<string, string> = new Map()) {
-    return runWorkspaceBackfill(this, projectTitles);
+  runBackfill(
+    projectTitles: ReadonlyMap<string, string> = new Map(),
+    ownerOf: OwnerOf = () => ({}),
+  ) {
+    return runWorkspaceBackfill(this, projectTitles, ownerOf);
+  }
+
+  /** Files and team memory saved before each kept its owner get it, from the chat or name they hold. */
+  claimOwners(ownerOf: OwnerOf, projects: ReadonlyMap<string, string>): void {
+    this.tx(() => {
+      const chats = this.store
+        .stmt(
+          'SELECT DISTINCT app_session_id AS chat FROM artifacts WHERE project_id IS NULL AND bot_id IS NULL AND app_session_id IS NOT NULL',
+        )
+        .all() as { chat: string }[];
+      for (const { chat } of chats) {
+        const { projectId, projectTitle, botId } = ownerOf(chat);
+        if (projectId ?? botId)
+          this.store
+            .stmt(
+              'UPDATE artifacts SET project_id = ?, project_title = COALESCE(?, project_title), bot_id = ? WHERE app_session_id = ? AND project_id IS NULL AND bot_id IS NULL',
+            )
+            .run(projectId ?? null, projectTitle ?? null, botId ?? null, chat);
+      }
+    });
+    this.memory.claimTeamEntries(projects);
   }
 
   onChange(listener: (info?: { skipAutoTidy?: boolean }) => void): () => void {
@@ -1652,9 +1684,11 @@ export class LibraryService {
         if (!existing && normalizedSourcePath) {
           existing = this.store
             .stmt(
-              'SELECT * FROM artifacts WHERE source_path = ? AND project_id IS ? AND archived = 0 ORDER BY updated_at DESC LIMIT 1',
+              'SELECT * FROM artifacts WHERE source_path = ? AND project_id IS ? AND bot_id IS ? AND archived = 0 ORDER BY updated_at DESC LIMIT 1',
             )
-            .get(normalizedSourcePath, input.projectId ?? null) as ArtifactRow | undefined;
+            .get(normalizedSourcePath, input.projectId ?? null, input.botId ?? null) as
+            | ArtifactRow
+            | undefined;
         }
       }
 
@@ -1838,8 +1872,8 @@ export class LibraryService {
       this.store
         .stmt(
           `INSERT INTO artifacts
-            (id, kind, title, mime_type, ext, size_bytes, content_hash, source_path, author_kind, app_session_id, provider, model_id, project_id, project_title, thread_title, tags_json, preview_text, design_link_json, change_link_json, version_count, current_version, pinned, archived, is_upload, is_project_file, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 0, 0, ?, ?, ?, ?)`,
+            (id, kind, title, mime_type, ext, size_bytes, content_hash, source_path, author_kind, app_session_id, provider, model_id, project_id, project_title, bot_id, thread_title, tags_json, preview_text, design_link_json, change_link_json, version_count, current_version, pinned, archived, is_upload, is_project_file, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 0, 0, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -1856,6 +1890,7 @@ export class LibraryService {
           input.modelId ?? null,
           input.projectId ?? null,
           input.projectTitle ?? null,
+          input.botId ?? null,
           input.threadTitle ?? null,
           JSON.stringify(tags),
           previewText,
@@ -1924,13 +1959,16 @@ export class LibraryService {
     const previous = own ?? (unscoped === 'deleted' ? undefined : unscoped);
     const projectId = input.tags?.includes('project') ? input.projectId : undefined;
     let content: Buffer | undefined;
-    // A Project capture prefers its own card, then an unattributed one; a chat
-    // capture never joins a Project's card; a startup scan matches any card.
-    const scope = input.projectId
-      ? 'AND (project_id = ? OR (project_id IS NULL AND app_session_id IS NULL))'
+    // A Project's or a Bot's capture prefers its own card, then an unattributed
+    // one; a chat capture never joins either's card; a startup scan matches any.
+    const owner = input.projectId ?? input.botId;
+    const ownedBy = input.projectId ? 'project_id' : 'bot_id';
+    const scope = owner
+      ? `AND (${ownedBy} = ? OR (project_id IS NULL AND bot_id IS NULL AND app_session_id IS NULL))`
       : input.appSessionId
-        ? 'AND project_id IS NULL'
+        ? 'AND project_id IS NULL AND bot_id IS NULL'
         : '';
+    const ownFirst = owner ? `(${ownedBy} IS NULL), ` : '';
     // Archived artifacts keep their paths so unarchiving can resume capture.
     const mappedId = this.metaValue(`${PROJECT_SOURCE_PREFIX}${path}`);
     let row = mappedId
@@ -1938,18 +1976,16 @@ export class LibraryService {
           .stmt(
             `SELECT * FROM artifacts
              WHERE (source_path = ? OR id = ?) ${scope}
-             ORDER BY archived, ${input.projectId ? '(project_id IS NULL), ' : ''}updated_at DESC LIMIT 1`,
+             ORDER BY archived, ${ownFirst}updated_at DESC LIMIT 1`,
           )
-          .get(path, mappedId, ...(input.projectId ? [input.projectId] : [])) as
-          | ArtifactRow
-          | undefined)
+          .get(path, mappedId, ...(owner ? [owner] : [])) as ArtifactRow | undefined)
       : (this.store
           .stmt(
             `SELECT * FROM artifacts
              WHERE source_path = ? ${scope}
-             ORDER BY archived, ${input.projectId ? '(project_id IS NULL), ' : ''}updated_at DESC LIMIT 1`,
+             ORDER BY archived, ${ownFirst}updated_at DESC LIMIT 1`,
           )
-          .get(path, ...(input.projectId ? [input.projectId] : [])) as ArtifactRow | undefined);
+          .get(path, ...(owner ? [owner] : [])) as ArtifactRow | undefined);
     // A startup scan knows no owner, so a card deleted in any scope stays deleted for it.
     if (!row && !input.projectId && !input.appSessionId && this.deletedInProject(path)) return;
     if (!row && projectId) {
@@ -1983,10 +2019,11 @@ export class LibraryService {
         row.thread_title = input.threadTitle ?? null;
         row.project_id = input.projectId ?? row.project_id;
         row.project_title = input.projectTitle ?? row.project_title;
+        row.bot_id = input.botId ?? row.bot_id;
         this.tx(() => {
           this.store
             .stmt(
-              'UPDATE artifacts SET app_session_id=?,provider=?,model_id=?,thread_title=?,project_id=?,project_title=?,title=? WHERE id=?',
+              'UPDATE artifacts SET app_session_id=?,provider=?,model_id=?,thread_title=?,project_id=?,project_title=?,bot_id=?,title=? WHERE id=?',
             )
             .run(
               row.app_session_id,
@@ -1995,6 +2032,7 @@ export class LibraryService {
               row.thread_title,
               row.project_id,
               row.project_title,
+              row.bot_id,
               row.title,
               row.id,
             );
@@ -2092,7 +2130,7 @@ export class LibraryService {
     return captured;
   }
 
-  outputSessions(): Map<string, ArtifactOrigin> {
+  outputSessions(): Map<string, ArtifactOrigin & { appSessionId: string }> {
     const rows = this.store
       .stmt('SELECT outputs_dir, app_session_id, project_id FROM session_context')
       .all();
@@ -2130,7 +2168,7 @@ export class LibraryService {
       .get(input.canvasId, input.frameId) as ArtifactRow | undefined;
   }
 
-  captureFrame(input: ArtifactDesignLink, capturedAt?: number): boolean {
+  captureFrame(input: ArtifactDesignLink, owner: ArtifactOwner, capturedAt?: number): boolean {
     if (!input.revision) return false;
     const key = `backfill:canvas:${input.canvasId}:${input.frameId}`;
     const previous = this.metaValue(key);
@@ -2142,6 +2180,10 @@ export class LibraryService {
       undefined,
     );
     const renamed = existing && existing.title !== link?.frameName;
+    if (existing && !existing.project_id && !existing.bot_id && (owner.projectId ?? owner.botId))
+      this.store
+        .stmt('UPDATE artifacts SET project_id = ?, project_title = ?, bot_id = ? WHERE id = ?')
+        .run(owner.projectId ?? null, owner.projectTitle ?? null, owner.botId ?? null, existing.id);
     if (link?.revision === input.revision) {
       if (!existing || renamed || existing.title === input.frameName) return false;
       this.store
@@ -2153,6 +2195,7 @@ export class LibraryService {
     }
     this.linkDesignArtifact({
       ...input,
+      ...owner,
       capturedAt,
       title: renamed ? existing.title : input.frameName,
     });
@@ -2171,6 +2214,7 @@ export class LibraryService {
     modelId?: string;
     projectId?: string;
     projectTitle?: string;
+    botId?: string;
   }): ArtifactRecord {
     return this.saveArtifact({
       title: input.title ?? (input.frameName || 'Canvas frame'),
@@ -2182,6 +2226,7 @@ export class LibraryService {
       modelId: input.modelId,
       projectId: input.projectId,
       projectTitle: input.projectTitle,
+      botId: input.botId,
       designLink: {
         canvasId: input.canvasId,
         frameId: input.frameId,
@@ -2650,6 +2695,11 @@ export class LibraryService {
       baseClauses.push('a.project_id = ?');
       baseParams.push(input.projectId);
     }
+    if (input.reach) {
+      const { sql, params } = reachableArtifacts(input.reach);
+      baseClauses.push(sql);
+      baseParams.push(...params);
+    }
     if (input.provider) {
       baseClauses.push('a.provider = ?');
       baseParams.push(input.provider);
@@ -2726,6 +2776,16 @@ export class LibraryService {
       if (sortBy === 'size') return b.sizeBytes - a.sizeBytes || b.updatedAt - a.updatedAt;
       return b.updatedAt - a.updatedAt;
     });
+  }
+
+  /** For an agent's tools: an artifact it may not read answers like one that is not there. */
+  requireReachable(requestedId: string, reach: LibraryReach): ArtifactOwner {
+    const { sql, params } = reachableArtifacts(reach);
+    const row = this.store
+      .stmt(`SELECT a.* FROM artifacts a WHERE a.id = ? AND ${sql}`)
+      .get(this.liveId(requestedId), ...params) as ArtifactRow | undefined;
+    if (!row) throw new Error('Artifact not found.');
+    return { projectId: row.project_id ?? undefined, botId: row.bot_id ?? undefined };
   }
 
   readArtifact(requestedId: string, version?: number): ArtifactContentResponse {

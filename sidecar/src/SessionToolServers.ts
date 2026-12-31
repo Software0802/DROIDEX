@@ -23,7 +23,9 @@ import type { ImportProjectImage } from './canvas/desktopImageChannel.js';
 import type { KitPreviews } from './canvas/kitPreviews.js';
 import type { ComputerUse } from './computerUse/ComputerUse.js';
 import { isChatServer } from './connectors/sharedServers.js';
+import type { LibraryReach } from './library/libraryReach.js';
 import type { LibraryService } from './library/LibraryService.js';
+import type { ProjectService } from './projects/ProjectService.js';
 import type { ProjectRole } from './projects/projectMcpPolicy.js';
 import type {
   ProjectMcpServerResource,
@@ -78,6 +80,8 @@ export interface SessionToolServersDependencies {
   >;
   loadConfiguredMcpServers: (cwd: string | undefined) => McpServerConfig[];
   projectsKnown: () => Promise<boolean>;
+  /** Absent while Projects cannot open, when every Project stays closed. */
+  projects: () => Pick<ProjectService, 'libraryReach' | 'visitorOf'> | undefined;
   taskSuggester: (cwd: string | undefined) => TaskSuggester | undefined;
   /** For Bot, which names the folder with each task. */
   suggestedTasks: TaskSuggester;
@@ -268,7 +272,7 @@ export class SessionToolServers {
       await Promise.all([
         import('./automations/automationMcpServer.js'),
         import('./sessionsMcpServer.js'),
-        this.libraryMcpServer(ref),
+        this.libraryMcpServer(ref, home.botId),
         this.d.projectsKnown(),
       ]);
     const appSessionId = () => ref.id;
@@ -297,7 +301,17 @@ export class SessionToolServers {
     ];
   }
 
-  private async libraryMcpServer(ref: ProjectSessionRef) {
+  /** What the chat's Library tools see now: a Bot's Home comes with its Bot. */
+  private libraryReach(id: string, botId?: string): LibraryReach {
+    const projects = this.d.projects();
+    if (!projects)
+      return { projectIds: [], botId, unowned: true, personalMemory: true, workspaceMemory: true };
+    return projects.libraryReach(
+      botId === undefined ? projects.visitorOf(id) : { by: 'bot', botId },
+    );
+  }
+
+  private async libraryMcpServer(ref: ProjectSessionRef, botId?: string) {
     if (!this.d.library) return undefined;
     const { createLibraryMcpServer } = await import('./library/libraryMcpServer.js');
     return createLibraryMcpServer(
@@ -317,6 +331,7 @@ export class SessionToolServers {
             }
           : undefined;
       },
+      () => this.libraryReach(ref.id, botId),
       ref.clientRef,
     );
   }

@@ -254,6 +254,7 @@ function tookStop(stop: Promise<void>): Promise<boolean> {
 
 /** What differs between the hosts of two Bots. */
 export interface BotPlace {
+  botId: string;
   isFirst: boolean;
   /** Keeps a later Bot's folder apart from any other of the same name. */
   folderSuffix: string;
@@ -264,7 +265,7 @@ export function sessionManagerHomeHost(
   manager: SessionManager,
   projects: () => OpenProjects | undefined,
   canvases: () => Promise<CanvasWorkspace>,
-  { folderSuffix, keepAwake }: BotPlace,
+  { botId, folderSuffix, keepAwake }: BotPlace,
 ): BotHomeHost {
   /** Its open session, unless it is closing. */
   const openSession = (id: string) => {
@@ -279,7 +280,11 @@ export function sessionManagerHomeHost(
   const leadSaid = async (id: string) => leadWords(await latest(id));
   const chatSaid = async (id: string) => transcriptEnding(await latest(id)).reply;
   return {
-    news: chatNewsHost(manager, () => projects()?.projects, { isWorking, chatSaid, leadSaid }),
+    news: chatNewsHost(manager, () => projects()?.projects, botId, {
+      isWorking,
+      chatSaid,
+      leadSaid,
+    }),
     projects,
     leadSaid: async (id) => (await leadSaid(id)).slice(-LAST_REPLY_CHARS),
     startUserChat: userChatStarter(manager, canvases),

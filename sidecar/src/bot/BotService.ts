@@ -118,7 +118,7 @@ import {
   helpersOf,
 } from './botStore.js';
 import { pushBranch } from './childBase.js';
-import { isFree, newsIn } from './childDeliveries.js';
+import { isFree, newsBeingTold, newsIn } from './childDeliveries.js';
 import { isLoginEnabled } from './botRoles.js';
 import { hasCurrentTools, lowerHelpers } from './childScope.js';
 import { holdHome, releaseHome, shownHold } from './homeHolds.js';
@@ -2481,6 +2481,21 @@ export class BotService {
           else draft.chatWatches = draft.chatWatches.filter((item) => item !== watch);
         }
       }
+    });
+  }
+
+  /** Drops the watches on a chat or Project, and the news of it that Home has not read yet. */
+  async forgetChat(chat: string): Promise<void> {
+    const isAbout = ({ key }: { key?: string }) =>
+      key === `chat:${chat}` || key?.startsWith(`chat:${chat}:`) === true;
+    if (
+      !this.peek((bot) => bot.inbox.some(isAbout) || bot.chatWatches.some((w) => w.chat === chat))
+    )
+      return;
+    await this.mutate((draft) => {
+      const claimed = newsBeingTold(draft);
+      draft.chatWatches = draft.chatWatches.filter((watch) => watch.chat !== chat);
+      draft.inbox = draft.inbox.filter((item) => !isAbout(item) || claimed.has(item.id));
     });
   }
 

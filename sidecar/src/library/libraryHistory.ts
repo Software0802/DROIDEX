@@ -4,7 +4,12 @@ import type { SessionSummary } from '@droidex/protocol';
 import { resolveSessionChain, sessionFilePath } from '../history.js';
 import { SessionTranscriptReader } from '../sessionTranscript.js';
 import type { LibraryService } from './LibraryService.js';
-import { RECENT_FILES_MS, SessionFiles } from './libraryCapture.js';
+import {
+  RECENT_FILES_MS,
+  SessionFiles,
+  type ArtifactOwner,
+  type OwnerOf,
+} from './libraryCapture.js';
 
 interface SessionSource {
   appSessionIds(): string[];
@@ -14,7 +19,7 @@ interface SessionSource {
 export async function captureRecentHistory(
   library: LibraryService,
   sessions: SessionSource,
-  projectFor: (id: string) => { id: string; title: string } | undefined,
+  ownerOf: OwnerOf,
   stopped: () => boolean,
 ) {
   const since = Date.now() - RECENT_FILES_MS;
@@ -53,7 +58,7 @@ export async function captureRecentHistory(
           summary,
           segment,
           path,
-          projectFor(appSessionId),
+          ownerOf(appSessionId),
           since,
           current,
         );
@@ -77,7 +82,7 @@ export async function captureTranscript(
   summary: SessionSummary,
   segment: string,
   path: string,
-  project: { id: string; title: string } | undefined,
+  owner: ArtifactOwner,
   since: number,
   current: () => boolean,
 ): Promise<number> {
@@ -96,7 +101,7 @@ export async function captureTranscript(
     await setImmediate();
     if (!current()) return 0;
   }
-  const count = files.capture(library, summary, project, since);
+  const count = files.capture(library, summary, owner, since);
   library.setMetaKey(key, stamp);
   return count;
 }

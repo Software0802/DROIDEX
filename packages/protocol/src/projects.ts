@@ -7,6 +7,7 @@ import type {
   projectPlanTaskSchema,
   projectPlanSchema,
   projectLeadSchema,
+  projectAccessSchema,
   startedLeadSchema,
   projectOverviewSchema,
   projectViewSchema,
@@ -149,6 +150,29 @@ export type StartedLead = z.infer<typeof startedLeadSchema>;
 
 export type ProjectOverviewView = z.infer<typeof projectOverviewSchema>;
 
+export type ProjectAccess = z.infer<typeof projectAccessSchema>;
+
+/** `message` also reaches its lead, and lets a Bot rename, hand over and archive the Project. */
+export type ProjectReach = 'none' | 'read' | 'message';
+
+/** A Project no one opened: neither other Projects, Bots nor chats reach it. */
+export const SEALED_PROJECT_ACCESS: ProjectAccess = {
+  projects: {},
+  bots: {},
+  personalMemory: true,
+  workspaceMemory: true,
+  library: false,
+};
+
+export type ProjectAccessChange =
+  | { kind: 'project'; projectId: string; reach: ProjectReach }
+  | { kind: 'bot'; botId: string; reach: ProjectReach }
+  | {
+      kind: 'use';
+      use: 'personalMemory' | 'workspaceMemory' | 'library';
+      enabled: boolean;
+    };
+
 export type ProjectView = z.infer<typeof projectViewSchema>;
 
 export type ProjectDetailView = z.infer<typeof projectDetailViewSchema>;
@@ -253,6 +277,14 @@ export type ProjectCommand =
       projectId: string;
       pinned?: boolean;
       mark?: ProjectMark;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.access.set';
+      requestId: string;
+      projectId: string;
+      change: ProjectAccessChange;
       expectedRevision?: number;
       clientProtocolVersion?: number;
     }

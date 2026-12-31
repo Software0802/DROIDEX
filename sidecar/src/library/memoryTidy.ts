@@ -1,6 +1,7 @@
 import type { MemoryEntry, MemoryTidyState, ProviderKind } from '@droidex/protocol';
 import type { LibraryDatabase } from './libraryDatabase.js';
 import type { LibraryMemory } from './LibraryMemory.js';
+import { isProjectEntry } from './libraryReach.js';
 
 /** Marks the chat a tidy-up runs in, so its memory tools are held to tidying. */
 export const TIDY_CLIENT_REF_PREFIX = 'library-tidy:';
@@ -31,7 +32,8 @@ export function isTidySession(clientRef: string | undefined): boolean {
 /**
  * The opt-in pass in which a model the user chose merges, rewrites and retires
  * what agents wrote to memory. It never reaches entries the user wrote or
- * imported, or personal ones, and every change it makes can be undone.
+ * imported, personal ones or a Project's own, and every change it makes can be
+ * undone.
  */
 export class MemoryTidy {
   constructor(
@@ -113,7 +115,7 @@ export class MemoryTidy {
   /** Throws unless a tidy-up may change the entry. */
   requireTidyable(idOrPrefix: string): void {
     const entry = this.memory.find(idOrPrefix);
-    if (!entry) throw new Error('Memory entry not found.');
+    if (!entry || isProjectEntry(entry)) throw new Error('Memory entry not found.');
     if (entry.sourceKind !== 'agent' || entry.personal) {
       throw new Error(
         'A tidy-up may only change non-personal memories that agents wrote. Leave this one as it is.',
@@ -129,7 +131,7 @@ export class MemoryTidy {
   private candidates(): MemoryEntry[] {
     return this.memory
       .list('active')
-      .filter((entry) => entry.sourceKind === 'agent' && !entry.personal)
+      .filter((entry) => entry.sourceKind === 'agent' && !entry.personal && !isProjectEntry(entry))
       .slice(0, MAX_TIDY_ENTRIES);
   }
 
@@ -137,7 +139,8 @@ export class MemoryTidy {
     const row = this.store.db
       .prepare(
         `SELECT COUNT(*) AS count FROM memories
-         WHERE status = 'active' AND source_kind = 'agent' AND personal = 0 AND rowid > ?`,
+         WHERE status = 'active' AND source_kind = 'agent' AND personal = 0
+           AND (scope != 'team' OR (project_id IS NULL AND project_title IS NULL)) AND rowid > ?`,
       )
       .get(afterRow) as { count: number };
     return row.count;

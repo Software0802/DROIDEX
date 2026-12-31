@@ -107,6 +107,7 @@ export const noChatsOrProjects: Pick<
   news: {
     newsId: () => undefined,
     find: () => undefined,
+    mayRead: () => true,
     lastAsked: () => undefined,
     isSeen: () => false,
     read: () => Promise.resolve(undefined),
@@ -122,7 +123,7 @@ export const homeHostOf = (manager: SessionManager) =>
     manager,
     () => undefined,
     () => Promise.reject(new Error('No canvases here.')),
-    { isFirst: true, folderSuffix: '', keepAwake: () => undefined },
+    { botId: 'bot', isFirst: true, folderSuffix: '', keepAwake: () => undefined },
   );
 
 export function fakeHost(

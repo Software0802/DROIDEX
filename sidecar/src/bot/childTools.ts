@@ -402,6 +402,7 @@ async function saveArtifact(
       content,
       sourcePath: path,
       botDestination: destination,
+      botId: service.peek((bot) => bot.botId),
       authorKind: 'agent',
       appSessionId: child.appSessionId,
       provider: child.settings.login.provider,

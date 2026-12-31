@@ -1,14 +1,18 @@
-import { useRef, useState } from 'react';
+import { lazy, useState } from 'react';
+import { Lock, Settings, X } from '@droidex/icons';
 import type { ProjectDetailView, ProjectView } from '@droidex/protocol';
+import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
 import { Button } from '../../components/ui/Button';
 import { Collapse } from '../../components/ui/Collapse';
-import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components/ui/Dialog';
+import { Dialog, DialogTitle } from '../../components/ui/Dialog';
 import { Field, Input } from '../../components/ui/Field';
+import { LazyBoundary } from '../../components/ui/LazyBoundary';
 import { SettingRow } from '../../components/settingsKit';
 import { Switch } from '../../components/Switch';
 import { Row, RowCaret } from '../../components/ui/Row';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
+import { useProject } from './client';
 import { formatBytes } from './formatBytes';
 import {
   readProjectDetail,
@@ -35,122 +39,152 @@ const CLEANUP_VERDICT_LABELS: Record<
   'unverifiable-retain': 'Unverifiable — retain',
 };
 
-/* The Project's name and mark, and a quiet read-only routing rationale section.
-   The lead's harness and model remain the composer's to pick, and archiving
-   and deleting live in the Project's menu. */
+// It draws the Bots, which nothing else about a Project needs.
+const ProjectAccessPage = lazy(async () => ({
+  default: (await import('./ProjectAccessPage')).ProjectAccessPage,
+}));
+
+const PAGES = {
+  general: { label: 'General', icon: Settings, Page: GeneralPage },
+  access: { label: 'Access', icon: Lock, Page: ProjectAccessPage },
+} as const;
+
+/* The Project's own settings. The lead's harness and model remain the
+   composer's to pick, and archiving and deleting live in the Project's menu. */
 export function ProjectSettingsDialog({
-  project,
+  project: opened,
   onClose,
-  detailOverride,
 }: {
   project: ProjectView;
   onClose: () => void;
-  /** Optional injected read state for deterministic rendering tests. */
-  detailOverride?: ProjectRead<ProjectDetailView>;
 }) {
+  // The opener may hold the Project as it was when it opened this.
+  const project = useProject(opened.id) ?? opened;
+  const [shown, setShown] = useState<keyof typeof PAGES>('general');
+  const { label, Page } = PAGES[shown];
+
+  return (
+    // One height for every page, so the window does not jump between them.
+    <Dialog size="content" onClose={onClose} className="relative h-dialog-expanded">
+      <DialogTitle className="truncate pr-10">{project.name} settings</DialogTitle>
+      <div className="absolute right-3 top-3">
+        <Button variant="ghost" size="sm" icon={X} aria-label="Close" onClick={onClose} />
+      </div>
+      <div className="mt-4 flex min-h-0 flex-1 gap-6 phone:flex-col phone:gap-3">
+        <nav aria-label="Settings" className="-mx-3 flex w-44 shrink-0 flex-col phone:w-auto">
+          {(['general', 'access'] as const).map((page) => {
+            const { label: name, icon: Icon } = PAGES[page];
+            return (
+              <Row
+                key={page}
+                icon={<Icon className="size-icon-md" />}
+                label={name}
+                active={page === shown}
+                aria-current={page === shown ? 'page' : undefined}
+                onClick={() => {
+                  setShown(page);
+                }}
+              />
+            );
+          })}
+        </nav>
+        <section
+          aria-label={label}
+          className="-mr-6 flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto pb-1 pl-3 pr-6"
+        >
+          <LazyBoundary
+            error={
+              <p role="alert" className="text-body text-danger">
+                This page could not load. Reload the window to try again.
+              </p>
+            }
+          >
+            <Page project={project} />
+          </LazyBoundary>
+        </section>
+      </div>
+    </Dialog>
+  );
+}
+
+function GeneralPage({ project }: { project: ProjectView }) {
   const [name, setName] = useState(project.name);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useBusyAction();
   const [error, setError] = useState<string>();
   const [rationaleOpen, setRationaleOpen] = useState(true);
-  const nameRef = useRef<HTMLInputElement>(null);
-  const liveDetail = useProjectRead(project.id, project.updatedAt, readProjectDetail);
-  const detail = detailOverride ?? liveDetail;
-  const renamed = name.trim() !== project.name;
-  const worn = projectMark(project);
-  const [mark, setMark] = useState(worn);
-  const remarked = mark.icon !== worn.icon || mark.hue !== worn.hue;
-  const changed = renamed || remarked;
-  const [cleanup, setCleanup] = useState(project.autoCleanup !== false);
+  const detail = useProjectRead(project.id, project.updatedAt, readProjectDetail);
 
-  const toggleCleanup = (enabled: boolean) => {
-    setCleanup(enabled);
-    setError(undefined);
-    setProjectCleanup(project.id, enabled).catch((toggleError: unknown) => {
-      setCleanup(!enabled);
-      setError(toggleError instanceof Error ? toggleError.message : String(toggleError));
-    });
-  };
-
-  const save = async () => {
-    setBusy(true);
+  const change = async (request: () => Promise<void>) => {
     setError(undefined);
     try {
-      if (renamed) await renameProject(project.id, name.trim());
-      if (remarked) await setProjectLook(project.id, { mark });
-      onClose();
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
-      setBusy(false);
+      await request();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
 
   return (
-    <Dialog
-      size="form"
-      onClose={onClose}
-      dismissible={!busy}
-      initialFocusRef={nameRef}
-      aria-busy={busy}
-    >
+    <>
       <form
-        className="flex min-h-0 flex-col"
+        className="flex items-end gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && name.trim() && changed) void save();
+          void run(() => change(() => renameProject(project.id, name.trim())));
         }}
       >
-        <DialogTitle>Project settings</DialogTitle>
-        <DialogBody className="flex flex-col gap-4">
-          <Field label="Name">
-            <Input
-              ref={nameRef}
-              value={name}
-              maxLength={200}
-              onChange={(event) => {
-                setName(event.target.value);
-              }}
-            />
-          </Field>
-          <ProjectMarkPicker value={mark} onChange={setMark} />
-          {/* The row brings its own inset, which the dialog body already has. */}
-          <div className="-mx-4">
-            <SettingRow
-              label="Remove merged worktrees"
-              description="Frees their disk space once a finished task’s work is in the Project branch. Anything unsaved keeps them."
-              switchControl
-            >
-              <Switch label="Remove merged worktrees" checked={cleanup} onChange={toggleCleanup} />
-            </SettingRow>
-          </div>
-          {error && (
-            <p role="alert" className="text-body text-danger">
-              {error}
-            </p>
-          )}
-          <RoutingRationaleSection
-            project={project}
-            detail={detail}
-            open={rationaleOpen}
-            onToggle={() => {
-              setRationaleOpen((current) => !current);
+        <Field label="Name" className="min-w-0 flex-1">
+          <Input
+            value={name}
+            maxLength={200}
+            onChange={(event) => {
+              setName(event.target.value);
             }}
           />
-        </DialogBody>
-        <DialogActions>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={busy}
-            disabled={busy || !name.trim() || !changed}
-          >
-            Save
-          </Button>
-        </DialogActions>
+        </Field>
+        <Button
+          type="submit"
+          loading={busy}
+          disabled={busy || !name.trim() || name.trim() === project.name}
+        >
+          Save
+        </Button>
       </form>
-    </Dialog>
+      <ProjectMarkPicker
+        value={projectMark(project)}
+        onChange={(mark) => {
+          void change(() => setProjectLook(project.id, { mark }));
+        }}
+      />
+      {error && (
+        <p role="alert" className="text-body text-danger">
+          {error}
+        </p>
+      )}
+      {/* The row brings its own inset, which the page already has. */}
+      <div className="-mx-4">
+        <SettingRow
+          label="Remove merged worktrees"
+          description="Frees their disk space once a finished task’s work is in the Project branch. Anything unsaved keeps them."
+          switchControl
+        >
+          <Switch
+            label="Remove merged worktrees"
+            checked={project.autoCleanup !== false}
+            onChange={(enabled) => {
+              void change(() => setProjectCleanup(project.id, enabled));
+            }}
+          />
+        </SettingRow>
+      </div>
+      <RoutingRationaleSection
+        project={project}
+        detail={detail}
+        open={rationaleOpen}
+        onToggle={() => {
+          setRationaleOpen((current) => !current);
+        }}
+      />
+    </>
   );
 }
 
@@ -186,7 +220,7 @@ export function RoutingRationaleSection({
     <section
       aria-label="Routing rationale"
       data-testid="project-routing-rationale"
-      className="flex min-w-0 flex-col rounded-lg bg-surface p-2"
+      className="-mx-3 flex min-w-0 flex-col"
     >
       <Row
         label="Routing rationale"

@@ -150,6 +150,10 @@ export class CanvasWorkspace {
     return this.heads.attachedCanvasId(appSessionId);
   }
 
+  attachedChats(canvasId: string): readonly string[] {
+    return this.heads.find(canvasId)?.attachedAppSessionIds ?? [];
+  }
+
   /** A canvas an earlier DROIDEX made for a chat that has none of its own now. */
   outdatedCanvas(appSessionId: string): OutdatedCanvas | null {
     return this.heads.outdatedCanvas(appSessionId);

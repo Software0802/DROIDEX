@@ -1,13 +1,20 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
-import { captureFile, profileFiles, RECENT_FILES_MS } from './libraryCapture.js';
+import {
+  captureFile,
+  profileFiles,
+  RECENT_FILES_MS,
+  type ArtifactOwner,
+  type OwnerOf,
+} from './libraryCapture.js';
 import type { LibraryService } from './LibraryService.js';
 interface CanvasManifestLite {
   canvasId?: string;
   name?: string;
   removing?: boolean;
   updatedAt?: number;
+  attachedAppSessionIds?: string[];
   designs?: {
     designId?: string;
     name?: string;
@@ -17,10 +24,19 @@ interface CanvasManifestLite {
   }[];
 }
 
+/** A canvas one ordinary chat works on too is no longer a Project's or a Bot's alone. */
+export function canvasOwner(chats: readonly string[], ownerOf: OwnerOf): ArtifactOwner {
+  const owners = chats.map(ownerOf);
+  const isOwned = owners.every(({ projectId, botId }) => projectId ?? botId);
+  return isOwned ? (owners.at(0) ?? {}) : {};
+}
+
 export async function runWorkspaceBackfill(
   library: LibraryService,
   projects: ReadonlyMap<string, string>,
+  ownerOf: OwnerOf,
 ) {
+  library.claimOwners(ownerOf, projects);
   let artifactsAdded = 0;
 
   // 1. Existing Canvas boards & frames -> Design artifacts
@@ -46,6 +62,7 @@ export async function runWorkspaceBackfill(
           }
           if (manifest.removing) continue;
           const canvasId = manifest.canvasId?.trim() ? manifest.canvasId : entry.name;
+          const owner = canvasOwner(manifest.attachedAppSessionIds ?? [], ownerOf);
           for (const frame of manifest.designs ?? []) {
             const revision = frame.revisionId ?? frame.lastWorkingRevisionId;
             if (!frame.designId || frame.hidden || !revision) continue;
@@ -57,6 +74,7 @@ export async function runWorkspaceBackfill(
                   [frame.name?.trim(), manifest.name?.trim()].find(Boolean) ?? 'Canvas design',
                 revision,
               },
+              owner,
               manifest.updatedAt ?? Math.trunc(statSync(manifestPath).mtimeMs),
             );
             if (linked) artifactsAdded++;
@@ -80,7 +98,9 @@ export async function runWorkspaceBackfill(
     });
     batch.length = 0;
   };
-  for (const [file, origin] of profileFiles(library, Date.now() - RECENT_FILES_MS, projects)) {
+  for (const [file, origin] of profileFiles(library, Date.now() - RECENT_FILES_MS, projects, {
+    ownerOf,
+  })) {
     if (library.closed) break;
     batch.push([library, file, origin, realRoots]);
     if (batch.length >= 24) {

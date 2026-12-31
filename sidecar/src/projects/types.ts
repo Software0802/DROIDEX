@@ -1,6 +1,7 @@
 import type {
   DroidProfile,
   PermissionRequest,
+  ProjectAccess,
   ProjectLead,
   ProjectMark,
   StartedLead,
@@ -544,6 +545,8 @@ export interface ProjectRecord {
   integrationBranch?: string;
   /** Set only when the user turned off removing merged checkouts. */
   autoCleanup?: false;
+  /** Written with each new Project. Absent, it is closed to everyone but its own chats. */
+  access?: ProjectAccess;
   /** Listed above the other Projects in the sidebar. */
   pinned?: true;
   /** Unset until the user picks one; the interface then derives one from the id. */

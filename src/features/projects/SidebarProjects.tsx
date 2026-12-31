@@ -25,7 +25,6 @@ import { CountBadge } from '../../components/ui/Badge';
 import { LazyBoundary } from '../../components/ui/LazyBoundary';
 import { Row, RowCaret } from '../../components/ui/Row';
 import { Spinner } from '../../components/ui/Spinner';
-import { StatusText } from '../../components/ui/StatusText';
 import { Tooltip } from '../../components/ui/Tooltip';
 import type { AnchorPoint } from '../../components/ui/usePopoverPosition';
 import { isPutAway, lastSidebarProjectRows, useProjects } from './client';
@@ -91,10 +90,11 @@ function NewProject({ open, onClose }: { open: boolean; onClose: () => void }) {
 // With no Projects yet, starting one is a row among the sidebar's own
 // destinations; a heading over nothing would hold a band of empty space.
 export function SidebarNewProject({ onNavigate }: { onNavigate?: () => void }) {
-  const { projects, loaded, error } = useProjects();
+  const { projects, unreadable, loaded, error } = useProjects();
   const [creating, setCreating] = useState(false);
   const [expected] = useState(lastSidebarProjectRows);
-  if (isEmbedded() || projects.length > 0 || error || (!loaded && expected > 0)) return null;
+  if (isEmbedded() || projects.length + unreadable.length > 0 || error || (!loaded && expected > 0))
+    return null;
   return (
     <>
       <Row
@@ -120,7 +120,7 @@ export function SidebarNewProject({ onNavigate }: { onNavigate?: () => void }) {
 // The sidebar's Projects: the live ones, then the archived ones folded away.
 export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
   const dispatch = useStoreDispatch();
-  const { projects, loaded, error } = useProjects();
+  const { projects, unreadable, loaded, error } = useProjects();
   const [lastRows] = useState(lastSidebarProjectRows);
   const expected = loaded || error ? 0 : lastRows;
   const state = useStoreSelector(selectSidebarState, shallowEqual);
@@ -142,7 +142,8 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
   }, [dialog]);
 
   const open = !state.collapsed;
-  const hidden = isEmbedded() || (projects.length === 0 && !error && expected === 0);
+  const hidden =
+    isEmbedded() || (projects.length + unreadable.length === 0 && !error && expected === 0);
   const live = projects.filter((project) => !isPutAway(project));
   const archived = projects.filter(isPutAway);
   const listed = showArchived ? [...live, ...archived] : live;
@@ -251,7 +252,7 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
                   />
                 </Tooltip>
               )}
-              {project.paused && <StatusText>Paused</StatusText>}
+              {project.paused && 'Paused'}
               {count > 0 && (
                 <CountBadge size="sm" tone="new" aria-hidden="true">
                   {count}
@@ -339,6 +340,24 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
                 />
               ))}
             {open && live.map(row)}
+            {open &&
+              unreadable.map(({ id, name }) => {
+                const click = (event: MouseEvent) => {
+                  openProject(event, id);
+                };
+                return (
+                  <Row
+                    key={id}
+                    icon={<Project className="size-icon-md" />}
+                    label={name}
+                    meta="Can’t open"
+                    aria-current={activeProjectId === id ? 'page' : undefined}
+                    active={activeProjectId === id}
+                    onClick={click}
+                    onAuxClick={click}
+                  />
+                );
+              })}
             {open && archived.length > 0 && (
               <>
                 <Row

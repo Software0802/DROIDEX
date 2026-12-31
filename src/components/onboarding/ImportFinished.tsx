@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { desktopApi } from '../../lib/desktop';
 import type { ProfileImportResult } from '../../lib/desktopContract';
+import { useProjects } from '../../features/projects/client';
 import { Button } from '../ui/Button';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../ui/Dialog';
 
@@ -27,7 +28,10 @@ export default function ImportFinished() {
   useEffect(() => {
     void desktopApi()?.getProfileImportResult().then(setResult);
   }, []);
-  if (!result) return null;
+  const { projects, unreadable, loaded, error } = useProjects();
+  // What came over is told by what this app could read, so it waits for that.
+  if (!result || !(loaded || error)) return null;
+  const paused = projects.filter((project) => project.paused).length;
   const off = heldBack(result);
   const close = () => {
     setResult(null);
@@ -41,15 +45,25 @@ export default function ImportFinished() {
           It would start working on their tasks by itself, in the same folders as this app. Keep its
           data, though: pictures in older chats are still read from there.
         </Part>
-        {result.projects > 0 && (
+        {paused > 0 && (
           <Part
-            title={
-              result.projects === 1
-                ? '1 project is paused'
-                : `${String(result.projects)} projects are paused`
-            }
+            title={paused === 1 ? '1 project is paused' : `${String(paused)} projects are paused`}
           >
             Open a project and choose Continue to start its queued tasks and reminders.
+          </Part>
+        )}
+        {(unreadable.length > 0 || error) && (
+          <Part title="Projects this version could not read">
+            {error ?? (
+              <ul>
+                {unreadable.map(({ id, name, reason }) => (
+                  <li key={id}>
+                    {name}: {reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p>The old DROIDEX still has them, unchanged.</p>
           </Part>
         )}
         {off.length > 0 && (

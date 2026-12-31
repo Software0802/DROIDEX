@@ -12,6 +12,7 @@ import type {
   projectDetailViewSchema,
   projectCleanupPreviewEntrySchema,
   projectFileEntrySchema,
+  unreadableProjectSchema,
   projectEventSchema,
   projectReviewCandidateInputSchema,
   projectMergeProofInputSchema,
@@ -111,6 +112,7 @@ export type ProjectDetailView = z.infer<typeof projectDetailViewSchema>;
 
 export type ProjectCleanupPreviewEntry = z.infer<typeof projectCleanupPreviewEntrySchema>;
 
+export type UnreadableProject = z.infer<typeof unreadableProjectSchema>;
 export type ProjectFileEntry = z.infer<typeof projectFileEntrySchema>;
 
 export interface ProjectConditionInput {

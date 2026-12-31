@@ -10,6 +10,7 @@ import type {
   ProjectPlan,
   ProjectView,
   ProviderKind,
+  UnreadableProject,
 } from '@droidex/protocol';
 
 import {
@@ -55,6 +56,7 @@ import {
   verifyReviewer,
   type ArtifactSource,
 } from './projectEvidence.js';
+import { unreadableProjects } from './unreadableProjects.js';
 import {
   ProjectStore,
   type DowngradeReconciliationReport,
@@ -244,6 +246,8 @@ export interface NewProject {
   lead: { provider: ProviderKind; modelId?: string };
 }
 
+type ProjectsPublished = (projects: ProjectView[], unreadable: UnreadableProject[]) => void;
+
 /**
  * Owns the Project records and folders and is the only writer of either.
  * Changes run one at a time, so a file version check and the write after it
@@ -283,7 +287,7 @@ export class ProjectService {
     private readonly store: ProjectStore,
     private readonly folder: ProjectFolder,
     private records: ProjectRecord[],
-    private readonly published: (projects: ProjectView[]) => void,
+    private readonly published: ProjectsPublished,
     private readonly now: () => number,
     private readonly quarantined: readonly QuarantinedProject[],
     private readonly diagnostics: ProjectStorageDiagnostics,
@@ -303,7 +307,7 @@ export class ProjectService {
   /** `root` is `<profile>/projects`; `published` receives the list after every record change. */
   static async open(
     root: string,
-    published: (projects: ProjectView[]) => void,
+    published: ProjectsPublished,
     now: () => number = () => Date.now(),
   ): Promise<ProjectService> {
     const store = new ProjectStore(join(root, 'records.json'), { now });
@@ -340,6 +344,10 @@ export class ProjectService {
 
   quarantinedProjects(): readonly QuarantinedProject[] {
     return this.quarantined;
+  }
+
+  unreadable(): UnreadableProject[] {
+    return unreadableProjects(this.quarantined, this.store.quarantinedLegacyPath);
   }
 
   storageDiagnostics(): ProjectStorageDiagnostics {
@@ -3256,7 +3264,7 @@ export class ProjectService {
     for (const [gate, delivery] of this.gateDeliveries)
       if (!records.some((record) => ownsGate(record, gate))) delivery.abort();
     try {
-      this.published(this.list());
+      this.published(this.list(), this.unreadable());
     } catch (error) {
       console.warn('Project saved but its snapshot could not be published:', error);
     }

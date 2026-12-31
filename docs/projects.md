@@ -260,6 +260,10 @@ other sidebar sections; the fold survives a restart. New project sits beside the
 heading, outside the fold. Archived Projects fold away under Archived, closed by
 default. A Project's worker chats stay in its Tasks panel.
 
+A saved Project this version cannot read keeps its row, marked Can't open. Its
+page says why and where the data still is; DROIDEX never changes that data. The
+notice after an import lists these Projects too.
+
 Each Project row has the same menu as the open Project's "…" button: a "…"
 button on hover or keyboard focus, or a right-click on the row. It opens the
 settings (the name), the project folder, Archive (Unarchive on an archived row)

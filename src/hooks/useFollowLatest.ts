@@ -20,6 +20,11 @@ export function useFollowLatest(startPinned = true) {
     followLatest();
   }, [followLatest]);
 
+  // What stands around the scroller can change with what it shows. A composer whose
+  // field is empty until its editor mounts lends its height for a moment, which moves
+  // the end up; taken from here, that is not the reader scrolling up.
+  useLayoutEffect(followLatest);
+
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const content = scroll?.firstElementChild;
@@ -27,6 +32,7 @@ export function useFollowLatest(startPinned = true) {
 
     const onScroll = () => {
       const { scrollTop, clientHeight, scrollHeight } = scroll;
+      const movedUp = scrollTop < lastScrollTop.current;
       pinned.current = nextPinnedState({
         wasPinned: pinned.current,
         previousScrollTop: lastScrollTop.current,
@@ -34,6 +40,7 @@ export function useFollowLatest(startPinned = true) {
         distanceFromEnd: scrollHeight - scrollTop - clientHeight,
       });
       lastScrollTop.current = scrollTop;
+      if (!movedUp) followLatest();
     };
     scroll.addEventListener('scroll', onScroll, { passive: true });
     const observer = new ResizeObserver(followLatest);

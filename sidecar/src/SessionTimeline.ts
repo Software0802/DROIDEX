@@ -26,7 +26,11 @@ import { answerText, type QuestionOutcome } from './providers/interactions.js';
 import type { ProviderAgentTranscriptSource } from './providers/session.js';
 import { StreamingDeltaCoalescer, streamingEventOwner } from './streamingDeltaCoalescer.js';
 import { answeredByOf } from './bot/answeredBy.js';
-import { DEFAULT_HISTORY_WINDOW, type TranscriptWindow } from './historyTranscriptWindow.js';
+import {
+  DEFAULT_HISTORY_WINDOW,
+  type TranscriptWindow,
+  type TranscriptWindowOptions,
+} from './historyTranscriptWindow.js';
 import { userPromptDisplay } from './sessionTranscriptParser.js';
 import { hotPathMetrics } from './telemetry/hotPathMetrics.js';
 import { uniqueStrings } from './values.js';
@@ -469,19 +473,33 @@ export class SessionTimeline {
     const summary = this.dependencies.registry.resolveSummary(appSessionId);
     if (!summary) throw new Error(`Session history not found for ${appSessionId}`);
     const providerSessionId = summary.providerSessionId ?? summary.appSessionId;
+    const options = { cursor, limit, fullText };
+    return (await this.storedWindow(summary.appSessionId, providerSessionId, options)).window;
+  }
+
+  private async storedWindow(
+    appSessionId: string,
+    providerSessionId: string,
+    options: TranscriptWindowOptions,
+  ): Promise<{ chain: string[]; window: TranscriptWindow }> {
     // An open session's file joins the history index only when the session
     // closes, so until then it is read where it is written.
     const openFile =
-      this.transcripts.path(summary.appSessionId) ??
-      this.dependencies.liveSessionFile?.(providerSessionId);
+      this.transcripts.path(appSessionId) ?? this.dependencies.liveSessionFile?.(providerSessionId);
     // Lines still in the write queue land before either file is read.
-    await this.transcripts.written(summary.appSessionId);
-    const chain = this.loaders.resolveChain(summary.appSessionId, providerSessionId);
-    const options = { cursor, limit, fullText };
+    const writing = this.transcripts.written(appSessionId);
+    if (writing) await writing;
+    const chain = this.loaders.resolveChain(appSessionId, providerSessionId);
     if (chain.length > 0)
-      return this.loaders.transcriptWindow(summary.appSessionId, chain, options);
-    if (openFile) return this.loaders.openTranscriptWindow(summary.appSessionId, openFile, options);
-    throw new Error(`Session history not found for ${providerSessionId}`);
+      return {
+        chain,
+        window: await this.loaders.transcriptWindow(appSessionId, chain, options),
+      };
+    if (!openFile) throw new Error(`Session history not found for ${providerSessionId}`);
+    return {
+      chain,
+      window: await this.loaders.openTranscriptWindow(appSessionId, openFile, options),
+    };
   }
 
   /** The newest page as far as the chat has got, so a message still being written ends it. */
@@ -842,14 +860,12 @@ export class SessionTimeline {
     turnOutline?: TranscriptTurnOutline[];
     pullRequestUpdates?: TimedPullRequestUpdate[];
   }> {
-    const chain = this.loaders.resolveChain(appSessionId, providerSessionId);
-    if (chain.length === 0) throw new Error(`Session history not found for ${providerSessionId}`);
-    const window = await this.loaders.transcriptWindow(appSessionId, chain, {
+    const { chain, window } = await this.storedWindow(appSessionId, providerSessionId, {
       ...historyWindowOptions(cursor, limit),
       ...(includePullRequestUpdates ? { includePullRequestUpdates: true } : {}),
     });
     const news = window.pullRequestUpdates ? { pullRequestUpdates: window.pullRequestUpdates } : {};
-    if (!cursor && window.olderCursor && this.loaders.attachTurnOutline) {
+    if (!cursor && chain.length > 0 && window.olderCursor && this.loaders.attachTurnOutline) {
       try {
         const outlined = await this.loaders.attachTurnOutline(
           appSessionId,

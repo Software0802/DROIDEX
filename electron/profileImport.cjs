@@ -235,31 +235,40 @@ function moveAddresses(db, tables, move) {
 
 /**
  * Moves and pauses every Project, both in the shared list and in each Project's own
- * file: a Project that older versions must not write is only in the latter.
+ * file: a Project that older versions must not write is only in the latter. One in a
+ * shape this version does not know is copied as it is, and the app says it cannot read it.
  */
 function holdProjects(folder, move) {
-  const held = new Set();
+  const items = (value) => (Array.isArray(value) ? value : []);
   const hold = (record) => {
+    if (typeof record?.cwd !== 'string') return;
     record.cwd = move(record.cwd);
-    for (const worker of record.tasks.flatMap((task) => task.workers))
-      if (worker.worktree) worker.worktree = move(worker.worktree);
+    for (const worker of items(record.tasks).flatMap((task) => items(task?.workers)))
+      if (typeof worker?.worktree === 'string') worker.worktree = move(worker.worktree);
     if (record.archivedAt !== undefined) return;
     record.archivedAt = Date.now();
     record.paused = true;
-    held.add(record.id);
+  };
+  const read = (file) => {
+    try {
+      return readJson(file);
+    } catch (error) {
+      if (error instanceof SyntaxError) return undefined;
+      throw error;
+    }
   };
   const list = path.join(folder, 'records.json');
-  const records = readJson(list) ?? [];
+  const records = items(read(list));
   records.forEach(hold);
   if (records.length) writeJson(list, records);
   for (const entry of exists(folder) ? fs.readdirSync(folder, { withFileTypes: true }) : []) {
     const file = path.join(folder, entry.name, 'record.json');
     if (!entry.isDirectory() || !exists(file)) continue;
-    const saved = readJson(file);
+    const saved = read(file);
+    if (!saved) continue;
     hold(saved.record ?? saved);
     writeJson(file, saved);
   }
-  return held.size;
 }
 
 /** Points the copy at its own folders and holds everything that would start by itself. */
@@ -281,7 +290,7 @@ function prepare(staged, from, profile) {
     }
   });
 
-  const held = holdProjects(at('projects'), move);
+  holdProjects(at('projects'), move);
 
   const automations = readJson(at('automations.json'));
   const automationsOff = [];
@@ -333,7 +342,7 @@ function prepare(staged, from, profile) {
     completed: true,
     localAppAutoUpdate: false,
   });
-  return { projects: held, automationsOff, botPaused, autoFixesOff: autoFixesOff ?? 0 };
+  return { automationsOff, botPaused, autoFixesOff: autoFixesOff ?? 0 };
 }
 
 const available = (from, profile) =>

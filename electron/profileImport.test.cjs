@@ -122,6 +122,19 @@ describe('importing an installed DROIDEX', { skip: !darwin }, () => {
     assert.equal(records().length, 2);
   });
 
+  it('brings over the rest beside projects in a shape it does not know', async () => {
+    const [known] = JSON.parse(read(old, 'projects/records.json'));
+    const list = [known, { id: 'x', cwd: '/repo', tasks: { T1: {} } }, { id: 'y', name: 'Y' }];
+    write(path.join(old, 'projects/records.json'), JSON.stringify(list));
+    write(path.join(old, 'projects/d/record.json'), '{"formatVersion":2,"record":');
+    await stage(profile);
+    finish(profile);
+    assert.equal(records()[0].paused, true);
+    assert.deepEqual(records()[1].tasks, { T1: {} });
+    assert.deepEqual(records()[2], { id: 'y', name: 'Y' });
+    assert.equal(read(profile, 'projects/d/record.json'), '{"formatVersion":2,"record":');
+  });
+
   it('never uses a copy that was cut off', () => {
     write(path.join(`${profile}.import`, 'projects/records.json'), '[]');
     finish(profile);
@@ -144,6 +157,6 @@ describe('importing an installed DROIDEX', { skip: !darwin }, () => {
     fs.renameSync(`${profile}.import`, profile);
     finish(profile);
     finish(profile);
-    assert.equal(JSON.parse(read(profile, 'import-result.json')).projects, 2);
+    assert.deepEqual(JSON.parse(read(profile, 'import-result.json')).automationsOff, ['Daily']);
   });
 });

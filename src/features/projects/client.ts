@@ -1,11 +1,19 @@
 import { useSyncExternalStore } from 'react';
-import type { ProjectCommand, ProjectEvent, ProjectView, ServerEvent } from '@droidex/protocol';
+import type {
+  ProjectCommand,
+  ProjectEvent,
+  ProjectView,
+  ServerEvent,
+  UnreadableProject,
+} from '@droidex/protocol';
 import { bridge } from '../../lib/bridge';
 import { getLocalStorage } from '../../lib/localStorage';
 
 /** The Projects the sidecar last published; `loaded` stays false until its first list arrives. */
 export interface ProjectsSnapshot {
   projects: ProjectView[];
+  /** Saved ones this version cannot read, listed with the reason. */
+  unreadable: UnreadableProject[];
   loaded: boolean;
   error: string | null;
 }
@@ -18,7 +26,7 @@ type Success<Type extends Reply['type']> = Extract<Reply, { type: Type; ok: true
 // place until the list arrives instead of pushing the chats down with it.
 const SIDEBAR_ROWS_KEY = 'droid-sidebar-project-rows';
 
-let snapshot: ProjectsSnapshot = { projects: [], loaded: false, error: null };
+let snapshot: ProjectsSnapshot = { projects: [], unreadable: [], loaded: false, error: null };
 let initialized = false;
 const listeners = new Set<() => void>();
 const pending = new Map<
@@ -86,10 +94,12 @@ function publish(next: ProjectsSnapshot): void {
 
 function handleEvent(event: ServerEvent): void {
   switch (event.type) {
-    case 'projects.snapshot':
-      publish({ projects: event.projects, loaded: true, error: null });
-      rememberSidebarRows(event.projects);
+    case 'projects.snapshot': {
+      const { projects, unreadable = [] } = event;
+      publish({ projects, unreadable, loaded: true, error: null });
+      rememberSidebarRows(projects);
       return;
+    }
     case 'connection':
       if (event.status === 'connected') bridge.send({ type: 'projects.list' });
       return;

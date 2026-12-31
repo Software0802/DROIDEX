@@ -90,9 +90,12 @@ function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: Proj
       import('./projects/ProjectRuntime.js'),
       import('./projects/pullRequests.js'),
     ]);
-    const projects = await ProjectService.open(join(droidexUserDataDir(), 'projects'), (views) => {
-      server.broadcast({ type: 'projects.snapshot', projects: views });
-    });
+    const projects = await ProjectService.open(
+      join(droidexUserDataDir(), 'projects'),
+      (views, unreadable) => {
+        server.broadcast({ type: 'projects.snapshot', projects: views, unreadable });
+      },
+    );
     const runtime = new ProjectRuntime(
       projects,
       manager,

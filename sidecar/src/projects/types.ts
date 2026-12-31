@@ -451,6 +451,33 @@ export interface DeliveryStagesState {
   release?: DeliveryStageEntry;
 }
 
+export interface WorktreeBorrowingRelation {
+  borrowerPath: string;
+  linkKind: string;
+  targetSubpath: string;
+}
+
+/** Persistent ownership & identity metadata for read-only worktree cleanup preview (5.7). */
+export interface WorktreeRegistration {
+  id: string;
+  projectId: string;
+  taskId?: string;
+  workerId?: string;
+  originDeviceId: string;
+  repoRoot: string;
+  gitCommonDir: string;
+  canonicalPath: string;
+  directoryIdentity: string;
+  creationEpoch: number;
+  branch: string;
+  sourceHead: string;
+  mergeProofRef?: string;
+  lockfileEnvDigest?: string;
+  managedManifest?: string[];
+  borrowingRelations?: WorktreeBorrowingRelation[];
+  registeredAt: number;
+}
+
 export interface ProjectRecord {
   /** A UUID, which also names the Project folder. */
   id: string;
@@ -491,6 +518,8 @@ export interface ProjectRecord {
   downgradeProtection?: ProjectDowngradeProtection;
   /** Explicit read-only copies imported from other Projects; never grants permissions on the source Project. */
   copiedProvenance?: ProjectCopiedProvenance[];
+  /** Ownership metadata for managed worktrees used by origin-device read-only cleanup preview. */
+  worktreeRegistrations?: WorktreeRegistration[];
   createdAt: number;
   updatedAt: number;
   archivedAt?: number;

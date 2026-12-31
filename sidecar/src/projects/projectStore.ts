@@ -410,6 +410,38 @@ const deliveryStagesStateSchema = z
   })
   .strict();
 
+const worktreeRegistrationSchema = z
+  .object({
+    id: text,
+    projectId: z.string().uuid(),
+    taskId: text.optional(),
+    workerId: workerId.optional(),
+    originDeviceId: text,
+    repoRoot: text,
+    gitCommonDir: text,
+    canonicalPath: text,
+    directoryIdentity: text,
+    creationEpoch: z.number().int().positive(),
+    branch: text,
+    sourceHead: text,
+    mergeProofRef: text.optional(),
+    lockfileEnvDigest: text.optional(),
+    managedManifest: z.array(text).optional(),
+    borrowingRelations: z
+      .array(
+        z
+          .object({
+            borrowerPath: text,
+            linkKind: text,
+            targetSubpath: text,
+          })
+          .strict(),
+      )
+      .optional(),
+    registeredAt: time,
+  })
+  .strict();
+
 const recordShape = {
   id: z.string().uuid(),
   name: text,
@@ -549,6 +581,7 @@ const recordShape = {
   leadDelivery: leadDeliveryStateSchema.optional(),
   downgradeProtection: downgradeProtectionSchema.optional(),
   copiedProvenance: z.array(copiedProvenanceSchema).optional(),
+  worktreeRegistrations: z.array(worktreeRegistrationSchema).optional(),
   createdAt: time,
   updatedAt: time,
   archivedAt: time.optional(),

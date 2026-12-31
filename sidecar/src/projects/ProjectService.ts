@@ -28,6 +28,11 @@ import {
   CrossProjectAccessError,
   type ProjectResourceAccessInput,
 } from './projectIsolation.js';
+import {
+  previewProjectWorktreesReadOnly,
+  type WorktreeCleanupPreviewResult,
+  type WorktreeRunningProcess,
+} from './projectCleanupPreview.js';
 import type { LeadStatePacket } from './projectMessages.js';
 import {
   applyConditionEvidenceToRecord,
@@ -146,6 +151,8 @@ import type {
   UserDecision,
   WakeRequest,
   WorkerRequest,
+  WorktreeBorrowingRelation,
+  WorktreeRegistration,
 } from './types.js';
 import { harnessNames } from '../providers/harnessNames.js';
 
@@ -1348,6 +1355,32 @@ export class ProjectService {
       if (next) await this.writeLeadAfter(await this.replace(next));
       return verification;
     });
+  }
+
+  registerWorktree(projectId: string, registration: WorktreeRegistration) {
+    return this.change(async () => {
+      const record = this.leadRecord(projectId);
+      const existing = (record.worktreeRegistrations ?? []).filter(
+        (item) => item.canonicalPath !== registration.canonicalPath,
+      );
+      const saved = await this.replace({
+        ...record,
+        worktreeRegistrations: [...existing, registration],
+      });
+      return saved.worktreeRegistrations ?? [];
+    });
+  }
+
+  previewWorktreeCleanup(
+    projectId: string,
+    options?: {
+      currentDeviceId?: string;
+      runningProcessesByPath?: ReadonlyMap<string, readonly WorktreeRunningProcess[]>;
+      externalLinksByPath?: ReadonlyMap<string, readonly WorktreeBorrowingRelation[]>;
+      occupancyProbeComplete?: boolean;
+    },
+  ): Promise<WorktreeCleanupPreviewResult[]> {
+    return previewProjectWorktreesReadOnly(this.record(projectId), options);
   }
 
   reserveWorkerId(projectId: string) {

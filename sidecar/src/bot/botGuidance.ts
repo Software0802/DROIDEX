@@ -256,7 +256,8 @@ export function settingsNotice(bot: HomeSettings): string {
 
 /** Leads the next turn of a runtime that was given other skills, or other words of them. */
 export function skillsNotice(skills: string): string {
-  return fromDroidex(`The skills you always load changed.\n\n${skills}`);
+  // Not through fromDroidex, which would encode the skills' own code. `skillsGuidance` fences them.
+  return `<droidex>\nThe skills you always load changed.\n\n${skills}\n</droidex>`;
 }
 
 /** Leads the very first turn, when Bot and the user know nothing of each other. */

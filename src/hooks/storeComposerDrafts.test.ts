@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { organized } from '../test/chatOrganization';
 import type { SkillInfo } from '@droidex/protocol';
-import { activeDraftTileId } from '../features/tabs/tabNavigation';
+import { activeDraftTileId, draftScope } from '../features/tabs/tabNavigation';
 import { loadTabStrip } from '../features/tabs/tabStorage';
 import type { ComposerDraft, ComposerDraftPatch } from '../features/composer-drafts/composerDrafts';
 import { settleComposerDraftLifecycle } from '../features/composer-drafts/composerDraftLifecycle';
@@ -18,7 +18,7 @@ import {
 } from '../features/composer-drafts/composerDraftWriter';
 import { withLocalStorageMap } from '../test/localStorage';
 import { sessionSummary } from '../test/sessionSummary';
-import { draftScope, type FirstPromptDraft } from './storeComposerDrafts';
+import { type FirstPromptDraft } from './storeComposerDrafts';
 import { createPromptPreparations } from './promptPreparations';
 import { persistStoreChanges } from './storePersistence';
 import { initialState, reducer, type Action, type AppState } from './useStore';

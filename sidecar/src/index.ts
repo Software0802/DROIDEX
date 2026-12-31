@@ -490,7 +490,7 @@ const handleLibraryCommand = createLibraryCommandHandler({
   startImportAgentSession: async ({ sourcePaths, provider, modelId, cwd }) => {
     if (!library.memory.sharesGlobal({ cwd }))
       throw new Error(
-        `Global memory sharing does not include ${cwd || 'chats without a folder'}, so Sort with agent cannot save preferences there. Change Global memory sharing or use Instant local.`,
+        `Global memory sharing does not include ${cwd ? `the folder ${cwd}` : 'chats without a folder'}, so Sort with agent cannot save preferences there. Change Global memory sharing or use Instant local.`,
       );
     const clientRef = `library-import:${Date.now().toString(36)}`;
     const prompt = buildAgentImportPrompt(sourcePaths);

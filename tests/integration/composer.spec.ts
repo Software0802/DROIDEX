@@ -68,8 +68,7 @@ async function sendFirstPrompt(page: Page) {
     .poll(() => submissions)
     .toMatchObject([{ type: 'session.create', goal: 'ship **now**' }]);
   await expect(composer).not.toContainText('ship now');
-  if (!openChat || !finishFirstTurn || !send)
-    throw new Error('The test chat did not start a turn');
+  if (!openChat || !finishFirstTurn || !send) throw new Error('The test chat did not start a turn');
   return { composer, submissions, openChat, finishFirstTurn, send };
 }
 

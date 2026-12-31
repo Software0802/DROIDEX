@@ -32,7 +32,6 @@ import { desktopApi, pickFiles, listFiles, isDesktop, pathForFile } from '../lib
 import type { FeedbackReportRequest } from '../lib/desktopContract';
 import { pathsInSequence } from '../hooks/attachmentStaging';
 import type { ComposerDraftImage } from '../features/composer-drafts/composerDrafts';
-import { draftScope } from '../hooks/storeComposerDrafts';
 import { composerDraftKey } from '../features/composer-drafts/composerDrafts';
 import { useComposerDraft } from './composer/useComposerDraft';
 import { useVoiceControls } from '../features/voice/VoiceProvider';
@@ -43,7 +42,7 @@ import { isDrawableImage } from '../lib/images';
 import { partitionImagePaths } from '../lib/localImage';
 import { isDurableAttachmentPath } from '../lib/fileKind';
 import { useAppUpdateInstalling } from '../lib/appUpdate';
-import { activeDraftTileId } from '../features/tabs/tabNavigation';
+import { activeDraftTileId, draftScope } from '../features/tabs/tabNavigation';
 import { activeProduct } from '../features/tabs/tabStrip';
 import {
   chatWorktreeName,

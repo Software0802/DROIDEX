@@ -1,6 +1,5 @@
-import { draftScope } from '../../hooks/storeComposerDrafts';
 import type { AppState, StoreContextValue } from '../../hooks/useStore';
-import { draftTiles } from '../tabs/tabNavigation';
+import { draftScope, draftTiles } from '../tabs/tabNavigation';
 import { reconcilePersistedComposerDrafts } from './composerDraftReconciliation';
 import { listSessions } from '../../lib/commands';
 import { composerDraftHydrationMarks, type ComposerDraftHydrationMarks } from './composerDrafts';

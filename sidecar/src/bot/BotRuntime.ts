@@ -560,7 +560,8 @@ function nextHomeInput(bot: BotRecord, now: number) {
   if (bot.home.queued.length > 0) {
     const heldUp = bot.holds.updates?.reason !== undefined && heldUntil(bot, 'updates') > now;
     const items = heldUp
-      ? newsForHome(bot)
+      ? // Never a tidy-up, which would pass the usage line with the user's message.
+        newsForHome(bot).filter(({ source }) => source !== 'tidy')
       : bot.inbox.filter((item) => item.to === undefined && isControlNotice(item));
     const { text: words, fileBlocks } = userTurn(
       bot.home.queued.map(({ messageId, text, files }) => {
@@ -577,10 +578,13 @@ function nextHomeInput(bot: BotRecord, now: number) {
   }
   const news = newsForHome(bot);
   if (news.length === 0 || heldUntil(bot, 'updates') > now) return undefined;
+  // A tidy-up is a turn of its own, after any other news.
+  const others = news.filter(({ source }) => source !== 'tidy');
+  const items = others.length > 0 ? others : news;
   return {
     messageIds: [],
-    itemIds: news.map(({ id }) => id),
-    text: inboxDigest(news, bot.commitments),
+    itemIds: items.map(({ id }) => id),
+    text: inboxDigest(items, bot.commitments),
   };
 }
 
@@ -1111,6 +1115,7 @@ export class BotRuntime {
     };
     if (error === undefined) {
       this.failures = 0;
+      this.service.finishTidy().catch(failed);
       // Home works again, so what waited is checked against its account anew.
       if (this.service.peek(({ holds }) => holds.updates))
         this.service.endHomeHold('updates').catch(failed);
@@ -1566,6 +1571,8 @@ export class BotRuntime {
       deliveryId,
       messageIds,
       memoryRevision: claim.memory.userRevision,
+      // What the user sends during a tidy-up waits for a turn of its own.
+      ...(claim.tidy?.run && { declinedSteer: true }),
       ...(sourceMessageId && { sourceMessageId }),
     };
     const work = openWork(claim, this.host.isWorking);

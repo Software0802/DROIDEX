@@ -62,6 +62,16 @@ import type { AppAnswer } from './appUse.js';
 import type { ChatNewsLine } from './chatNews.js';
 import { editedMemory, forget, remember } from './botMemory.js';
 import {
+  claimTidy,
+  failTidy,
+  finishTidy,
+  setTidySchedule,
+  startTidy,
+  tidyStep,
+  tidyView,
+  undoTidy,
+} from './botTidy.js';
+import {
   addDivider,
   addFailureNotice,
   addHomeMessage,
@@ -466,6 +476,7 @@ function snapshotFields(bot: BotRecord) {
     profile: bot.profile,
     instructions: bot.instructions,
     memory: bot.memory,
+    tidy: tidyView(bot),
     home: {
       ...bot.home,
       queued: bot.home.queued.filter(({ messageId }) => !isHandedOver(bot, messageId)),
@@ -766,6 +777,7 @@ function requestKey(
     | ['steer', string, string]
     | ['settings', BotHomeSettingsCommand['changes']]
     | ['reminder', ...unknown[]]
+    | ['tidy', number | string | null]
     | ['stop' | 'pause' | 'resume' | 'restart']
 ): EffectKey {
   return {
@@ -843,6 +855,8 @@ function settleDelivery(
   delete draft.delivery;
   if (outcome === 'held') {
     if (delivery.steered) return;
+    // Home never had it, so nothing failed: the tidy-up waits with the rest.
+    delete draft.tidy?.run;
     endTurn(draft.home);
     if (retry) holdHome(draft, 'all', retry);
     return;
@@ -1032,6 +1046,8 @@ export class BotService {
       const value = apply(draft);
       recordStatusChanges(before, draft, Date.now());
       noteStandstills(draft, Date.now());
+      // However its turn ended, a tidy-up that did not finish changed nothing.
+      if (!draft.home.busy) failTidy(draft, Date.now());
       if (!isDeepStrictEqual(before, draft)) await this.commit(before, draft, requireSaved);
       return { value: structuredClone(value), seq: this.bot.seq };
     });
@@ -1125,23 +1141,91 @@ export class BotService {
     return seq;
   }
 
-  /** Home's own note. Returns its id. `requireCurrent` sees the memory it would change. */
+  /**
+   * Home's own note. Returns its id. `requireCurrent` sees the memory it would
+   * change, and `turn` is the delivery that calls, which may be a tidy-up.
+   */
   async remember(
     text: string,
     id: string | undefined,
     requireCurrent: (memory: BotRecord['memory']) => void,
+    turn?: string,
   ): Promise<string> {
-    const { value } = await this.mutate(({ memory }) => {
-      requireCurrent(memory);
-      return remember(memory, text, id, Date.now());
+    const { value } = await this.mutate((draft) => {
+      requireCurrent(draft.memory);
+      const { run } = draft.tidy ?? {};
+      if (!run || run.deliveryId !== turn) return remember(draft.memory, text, id, Date.now());
+      if (id === undefined) throw new Error('A tidy-up adds no new note.');
+      return tidyStep(draft.memory, run, (copy) => remember(copy, text, id, Date.now()));
     });
     return value;
   }
 
-  async forget(id: string, requireCurrent: (memory: BotRecord['memory']) => void): Promise<void> {
-    await this.mutate(({ memory }) => {
-      requireCurrent(memory);
-      forget(memory, id);
+  async forget(
+    id: string,
+    requireCurrent: (memory: BotRecord['memory']) => void,
+    turn?: string,
+  ): Promise<void> {
+    await this.mutate((draft) => {
+      requireCurrent(draft.memory);
+      const { run } = draft.tidy ?? {};
+      if (!run || run.deliveryId !== turn) forget(draft.memory, id);
+      else
+        tidyStep(draft.memory, run, (copy) => {
+          forget(copy, id);
+        });
+    });
+  }
+
+  /** The notes as the calling turn has them. */
+  notes(turn?: string): BotRecord['memory']['items'] {
+    const { run } = this.bot.tidy ?? {};
+    return run && run.deliveryId === turn ? run.items : this.bot.memory.items;
+  }
+
+  async setTidy(everyDays: number | null, requestId?: string): Promise<number> {
+    return this.tidyControl(requestId, ['tidy', everyDays], (draft) => {
+      setTidySchedule(draft, everyDays, Date.now());
+    });
+  }
+
+  async tidyNow(requestId?: string): Promise<number> {
+    return this.tidyControl(requestId, ['tidy', 'now'], (draft) => {
+      if (draft.paused)
+        throw new BotMutationError('refused', 'This Bot is paused. Resume it, then tidy up.');
+      startTidy(draft, Date.now());
+    });
+  }
+
+  async undoTidy(requestId?: string): Promise<number> {
+    return this.tidyControl(requestId, ['tidy', 'undo'], (draft) => {
+      try {
+        undoTidy(draft);
+      } catch (error) {
+        throw new BotMutationError('refused', errMsg(error));
+      }
+    });
+  }
+
+  /** One of the user's tidy-up controls. A command sent again does nothing. */
+  private async tidyControl(
+    requestId: string = randomUUID(),
+    input: ['tidy', number | string | null],
+    apply: (draft: BotRecord) => void,
+  ): Promise<number> {
+    const key = requestKey(requestId, ...input);
+    const { seq } = await this.mutate((draft) => {
+      if (findIntent(draft, key)) return;
+      draft.intents.push({ ...key, state: 'delivered' });
+      apply(draft);
+    });
+    return seq;
+  }
+
+  /** The Home turn ended well. */
+  async finishTidy(): Promise<void> {
+    await this.mutate((draft) => {
+      finishTidy(draft, Date.now());
     });
   }
 
@@ -2052,7 +2136,11 @@ export class BotService {
       releaseHome(draft, 'all');
       releaseHome(draft, 'updates');
       if (replaces !== undefined)
-        tellToCarryOn(draft, interrupted, 'The user moved you to another harness or account.');
+        tellToCarryOn(
+          draft,
+          interrupted && !draft.tidy?.run,
+          'The user moved you to another harness or account.',
+        );
     }, requireCurrent);
   }
 
@@ -2093,7 +2181,7 @@ export class BotService {
         text: 'Restarted',
       } as const;
       addHomeMessage(draft, { ...notice, segment: segment.appSessionId });
-      tellToCarryOn(draft, busy, 'The user restarted you.');
+      tellToCarryOn(draft, busy && !draft.tidy?.run, 'The user restarted you.');
       return replaced;
     });
     return value;
@@ -2185,6 +2273,12 @@ export class BotService {
   ): Promise<void> {
     await this.mutate((draft) => {
       const now = Date.now();
+      // A tidy-up is not work to go on with: it starts over on its own schedule.
+      if (draft.tidy?.run) {
+        failTidy(draft, now);
+        holdHome(draft, 'updates', { until: retryAt, reason: failure.text });
+        return;
+      }
       addFailureNotice(draft, failure, now);
       tellHome(
         draft,
@@ -2292,6 +2386,7 @@ export class BotService {
         return false;
       draft.delivery = claim;
       draft.home.busy = true;
+      claimTidy(draft, claim);
       if (!background && !claim.steered) draft.home.answering = claim.messageIds;
       releaseHome(draft, 'all');
       if (background) releaseHome(draft, 'updates');
@@ -2358,7 +2453,7 @@ export class BotService {
   /** Ends a turn DROIDEX closed in the middle of, and has Home go on with it. */
   async recoverHomeTurn(): Promise<void> {
     await this.mutate((draft) => {
-      if (draft.home.busy)
+      if (draft.home.busy && !draft.tidy?.run)
         tellHome(draft, 'turn', `DROIDEX closed before your last turn ended. ${GO_ON}`, Date.now());
       endTurn(draft.home);
     });
@@ -2651,6 +2746,8 @@ export class BotService {
    */
   async fireDue(now: number, isWorking: (chat: string) => boolean): Promise<void> {
     await this.mutate((draft) => {
+      const { dueAt } = draft.tidy ?? {};
+      if (!draft.paused && dueAt !== undefined && dueAt <= now) startTidy(draft, now);
       tellStandstills(draft, now, isWorking);
       for (const watch of draft.watches) {
         if (watch.state !== 'active') continue;

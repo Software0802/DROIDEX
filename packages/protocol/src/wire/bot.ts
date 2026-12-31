@@ -24,6 +24,7 @@ import {
   BOT_REMINDER_REPEATS,
   BOT_REMINDER_TEXT_LIMIT,
   BOT_RESULT_CODES,
+  BOT_TIDY_MAX_DAYS,
   BOT_TIMELINE_KINDS,
   BOT_TOOL_ROLES,
   isBotReaction,
@@ -154,9 +155,35 @@ const botInstructionsSchema = z.object({
 
 /** What Bot wrote down to keep across conversations. The user can read, change and delete all of it. */
 export const botMemorySchema = z.object({
-  items: z.array(z.object({ id: wireId, text: text(BOT_MEMORY_ITEM_LIMIT), at }).strict()),
+  items: z.array(
+    z
+      .object({
+        id: wireId,
+        text: text(BOT_MEMORY_ITEM_LIMIT),
+        at,
+        /** The user wrote these words, so a tidy-up leaves them as they are. */
+        by: z.literal('user').optional(),
+      })
+      .strict(),
+  ),
   revision,
 });
+
+/** How Bot tidies its own memory. */
+export const botTidySchema = z
+  .object({
+    /** Absent, it tidies only when the user asks. */
+    everyDays: z.number().int().min(1).max(BOT_TIDY_MAX_DAYS).optional(),
+    nextAt: at.optional(),
+    lastAt: at.optional(),
+    /** One waits for its turn or is under way. */
+    running: z.literal(true).optional(),
+    /** The last one did not finish, and the notes are as they were. */
+    failed: z.literal(true).optional(),
+    /** The notes the last one changed can be brought back. */
+    undo: z.literal(true).optional(),
+  })
+  .strict();
 
 /** A time Bot set to come back at: for the user, or to go on with a commitment. */
 export const botReminderSchema = z.object({
@@ -550,6 +577,7 @@ export const botSnapshotSchema = z.object({
   profile: botProfileSchema,
   instructions: botInstructionsSchema,
   memory: botMemorySchema,
+  tidy: botTidySchema,
   home: botHomeSchema,
   delegation: botDelegationSchema,
   rules: z.object({ items: z.array(botRuleSchema), revision }),
@@ -571,6 +599,7 @@ export const botEventSchema = z.discriminatedUnion('kind', [
         profile: true,
         instructions: true,
         memory: true,
+        tidy: true,
         home: true,
         delegation: true,
         rules: true,
@@ -698,6 +727,16 @@ export const botCommandSchema = z.discriminatedUnion('type', [
       ),
     })
     .strict(),
+  /** A number is the days between tidy-ups of Bot's memory; null is no tidying on its own. */
+  z
+    .object({
+      type: z.literal('bot.tidy.set'),
+      ...request,
+      everyDays: z.number().int().min(1).max(BOT_TIDY_MAX_DAYS).nullable(),
+    })
+    .strict(),
+  z.object({ type: z.literal('bot.tidy.now'), ...request }).strict(),
+  z.object({ type: z.literal('bot.tidy.undo'), ...request }).strict(),
   z.object({ type: z.literal('bot.reminder.cancel'), ...request, reminderId: wireId }).strict(),
   /**
    * A new one, or with `reminderId` another wording for one that is set. A `schedule` gives it a

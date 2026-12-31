@@ -172,17 +172,18 @@ export function homeToolHandlers(context: HomeToolContext): Record<string, BotTo
     react: (input) => react(context, input as { emoji: string }),
     memory_list: () => {
       context.requireCurrent();
-      return Promise.resolve(context.service.peek(({ memory }) => memory.items));
+      return Promise.resolve(context.service.notes(context.turn()?.deliveryId));
     },
     memory_save: async (input) => {
       const { text, id } = input as { text: string; id?: string };
       // A new note overwrites nothing the user wrote.
       const requireCurrent = id === undefined ? context.requireCurrent : memoryAsRead(context);
-      return { id: await context.service.remember(text, id, requireCurrent) };
+      const turn = context.turn()?.deliveryId;
+      return { id: await context.service.remember(text, id, requireCurrent, turn) };
     },
     memory_forget: async (input) => {
       const { id } = input as { id: string };
-      await context.service.forget(id, memoryAsRead(context));
+      await context.service.forget(id, memoryAsRead(context), context.turn()?.deliveryId);
       return { id, forgotten: true };
     },
     ask_user: (input) => askUser(context, input as unknown as AskUserInput),

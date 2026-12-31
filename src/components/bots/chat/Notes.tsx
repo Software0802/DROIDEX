@@ -12,34 +12,39 @@ import { lookOf, nameOf } from '../botView';
 import { OpensMark } from '../kit/BotCard';
 import { attempt } from './act';
 import { groupByDay } from './chatTime';
+import { MemoryTidy, TidyNow } from './MemoryTidy';
 import { SettingsGroup } from './SettingsGroup';
 
 const countOf = (notes: number) => `${String(notes)} ${notes === 1 ? 'note' : 'notes'}`;
 
-/** What the bot wrote down about you: the last of it here, and all of it on its own page. */
+/** What the bot wrote down about you: how it tidies it, the last of it here, and all of it on its own page. */
 export function Notes({ snapshot }: { snapshot: BotSnapshot }) {
   const { items } = snapshot.memory;
   const [open, setOpen] = useState(false);
   const last = [...items].sort((a, b) => b.at - a.at).at(0);
-  if (items.length === 0 && !open) return null;
   return (
-    <SettingsGroup title="Remembers">
-      <Card className="mt-1 transition-colors duration-quick hover:bg-raised-hover">
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          onClick={() => {
-            setOpen(true);
-          }}
-          className="flex w-full items-center gap-3 rounded-lg p-3 text-left focus-visible:-outline-offset-2"
-        >
-          <span className="min-w-0 flex-1">
-            <span className="line-clamp-2 text-body text-primary">{last?.text}</span>
-            <span className="mt-1 block text-caption text-secondary">{countOf(items.length)}</span>
-          </span>
-          <OpensMark />
-        </button>
-      </Card>
+    <SettingsGroup title="Memory" action={<TidyNow snapshot={snapshot} />}>
+      <MemoryTidy snapshot={snapshot} />
+      {items.length > 0 && (
+        <Card className="mt-1 transition-colors duration-quick hover:bg-raised-hover">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setOpen(true);
+            }}
+            className="flex w-full items-center gap-3 rounded-lg p-3 text-left focus-visible:-outline-offset-2"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-2 text-body text-primary">{last?.text}</span>
+              <span className="mt-1 block text-caption text-secondary">
+                {items.length === 1 ? '1 note' : `Latest of ${countOf(items.length)}`}
+              </span>
+            </span>
+            <OpensMark />
+          </button>
+        </Card>
+      )}
       {open && (
         <NotesPage
           snapshot={snapshot}

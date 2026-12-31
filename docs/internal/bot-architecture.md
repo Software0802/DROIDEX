@@ -867,6 +867,17 @@ user" settings block on the next delivered turn when the revision changed.
 - **The user's edit wins.** `bot.memory.update` replaces the list at its
   revision, and Home is told with its next turn. Home's own saves are already in
   its conversation and cause no notice.
+- **Tidying.** Every 1 to 14 days, or when the user asks, the Bot tidies its own
+  notes in a background turn of its own, which waits like any other while the
+  Bot is paused or its account is at the usage line. Its memory tools change a
+  copy, which takes the notes' place only when the turn ends well, so a failed,
+  stopped or cut-short one changes nothing and is tried again after 15 minutes,
+  1, 4 and then 12 hours. It changes at most a fifth of the notes (at least one),
+  never one the user wrote (`by: "user"`), and adds none. Fewer than four notes,
+  or none changed since the last one, count as tidied without a turn. A change by
+  the user during it voids it. The notes it rewrote or dropped are kept until the
+  next one, and the user can bring them back. A new Bot tidies every 3 days; one
+  that was there before only once the user switches it on.
 - **Reactions.** Each message holds one reaction from the other side. Home
   reacts with `react`, which can be its whole answer. The user's reaction
   reaches Home like the use of a control: with their next words, or on its own
@@ -1097,6 +1108,7 @@ by the ledger. Every command below also names its Bot with `botId`, except
 | `bot.profile.update { expectedRevision, name?, personality?, appearance?, reset? }` | `bot.result` |
 | `bot.instructions.update { expectedRevision, text }` | `bot.result`; a conflict returns the current text and revision |
 | `bot.memory.update { expectedRevision, items: [{ id?, text }] }` | `bot.result`; replaces the whole list |
+| `bot.tidy.set { everyDays }` (`null` is off), `bot.tidy.now`, `bot.tidy.undo` | `bot.result`; 4.13 |
 | `bot.reminder.cancel { reminderId }` | `bot.result` |
 | `bot.reminder.save { reminderId?, text, schedule? }`, `bot.reminder.switch { reminderId, on }` | `bot.result` |
 | `bot.delegation.update`, `bot.rules.update` (each with `expectedRevision`) | `bot.result` |
@@ -1112,7 +1124,7 @@ by the ledger. Every command below also names its Bot with `botId`, except
 A stale `revision` or `epoch` returns `current` and changes nothing.
 
 **Snapshot.** `botId`, `seq`, profile with revision and instruction limit,
-memory with its revision, reminders Home has not taken up (the next one first),
+memory with its revision, how it is tidied, reminders Home has not taken up (the next one first),
 Home (generation, active segment, confirmed and pending settings, switching,
 busy, queued messages, what it waits for), Customize options per harness and role
 (whether it can take it and why not, effective scope, models with advertised efforts and

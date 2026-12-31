@@ -22,6 +22,7 @@ import type {
   botReminderSchema,
   botServerEventTable,
   botSnapshotSchema,
+  botTidySchema,
 } from './wire/bot.js';
 
 // DROIDEX Bot: one persistent agent that owns the user's outcomes as
@@ -38,6 +39,8 @@ export const BOT_QUIET_REPLY = 'NO_MESSAGE';
 /** One thing Bot remembers, and everything it remembers together: all of it is in each Home prompt. */
 export const BOT_MEMORY_ITEM_LIMIT = 500;
 export const BOT_MEMORY_LIMIT = 12_000;
+/** The longest wait between two tidy-ups of Bot's memory. */
+export const BOT_TIDY_MAX_DAYS = 14;
 
 /** How often a reminder comes back: at the same local time, or every so many minutes. */
 export const BOT_REMINDER_REPEATS = ['daily', 'weekdays', 'weekly'] as const;
@@ -247,6 +250,7 @@ export type BotActivityRow = z.infer<typeof botActivityRowSchema>;
 export type BotActivityDetail = z.infer<typeof botActivityDetailSchema>;
 export type BotHomeMessage = z.infer<typeof botHomeMessageSchema>;
 export type BotMemory = z.infer<typeof botMemorySchema>;
+export type BotTidy = z.infer<typeof botTidySchema>;
 export type BotReminder = z.infer<typeof botReminderSchema>;
 export type BotSnapshot = z.infer<typeof botSnapshotSchema>;
 export type BotEvent = z.infer<typeof botEventSchema>;

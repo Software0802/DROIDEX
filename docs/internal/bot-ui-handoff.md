@@ -169,7 +169,8 @@ On mount: `refresh()`. Harness sign-in and usage are read with a snapshot; signi
 |---|---|---|
 | Name, personality, appearance | `snapshot.profile` | `updateProfile({ expectedRevision, changes })` |
 | Instructions | `snapshot.instructions` `{ text, limit, revision }` | `updateInstructions({ expectedRevision, text })` |
-| Memory | `snapshot.memory` `{ items[{ id, text, at }], revision }` | `updateMemory({ expectedRevision, items })` |
+| Memory | `snapshot.memory` `{ items[{ id, text, at, by? }], revision }` | `updateMemory({ expectedRevision, items })` |
+| Tidying | `snapshot.tidy` `{ everyDays?, nextAt?, lastAt?, running?, failed?, undo? }` | `setTidy(everyDays or null)`, `tidyNow()`, `undoTidy()` |
 | Scheduled | `snapshot.reminders[]` | `saveReminder`, `switchReminder(id, on)`, `cancelReminder(id)` |
 | Home harness, model, effort | `snapshot.home`, `snapshot.customize` | `updateHomeSettings` |
 | Delegation | `snapshot.delegation`, `snapshot.customize`, `snapshot.quota` | `updateDelegation({ expectedRevision, delegation })` |

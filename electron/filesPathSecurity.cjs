@@ -61,7 +61,13 @@ async function canonicalPath(input, workspaceRoot) {
 async function canonicalDocumentPath(input, root) {
   assertString(root, 'workspaceRoot');
   const target = await fsp.realpath(input);
-  const workspace = await fsp.stat(root, { bigint: true });
+  let workspace;
+  try {
+    workspace = await fsp.stat(root, { bigint: true });
+  } catch (err) {
+    if (err.code === 'ENOENT') return target;
+    throw err;
+  }
   if (!workspace.isDirectory()) throw new Error('not a directory');
   if (process.platform !== 'darwin' || !escapesRoot(path.relative(root, target))) return target;
 

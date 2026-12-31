@@ -60,6 +60,14 @@ test('an unresolved document cannot be classified as an external attachment', as
   await assert.rejects(canonicalPath(missing, rootReal), { code: 'ENOENT' });
 });
 
+test('a missing workspace still requires the external document to resolve', async () => {
+  const absentRoot = path.join(rootReal, 'missing');
+  const file = path.join(outside, 'handoff.md');
+  await assert.rejects(canonicalPath(file, absentRoot), { code: 'ENOENT', path: file });
+  await fsp.writeFile(file, 'handoff');
+  assert.equal(await canonicalPath(file, absentRoot), await fsp.realpath(file));
+});
+
 test('root access registry resolves only opaque tokens for authorized canonical roots', async () => {
   const registry = createRootAccessRegistry();
   const token = await registry.authorize(root);

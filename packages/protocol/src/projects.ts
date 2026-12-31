@@ -118,7 +118,8 @@ export interface ProjectConditionInput {
     | 'merge-proof'
     | 'report-delivery'
     | 'custom';
-  boundTaskId?: string;
+  /** Task id to bind this condition to; pass `null` to unbind to project-level scope. */
+  boundTaskId?: string | null;
   independentOfFixSource?: boolean;
   independentOfDoneWhenChange?: boolean;
 }

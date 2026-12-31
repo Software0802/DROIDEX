@@ -1079,8 +1079,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         if (!plan || !parsedPlan?.ok || !spec || !brief || !parsedBrief?.ok)
           throw new Error(`${id}'s queued brief or plan is missing or invalid.`);
 
-        const tasks = this.projects.leadRecord(projectId).tasks;
-        if (isBlocked(tasks, spec)) return;
+        const latestRecord = this.projects.leadRecord(projectId);
+        const tasks = latestRecord.tasks;
+        if (isBlocked(tasks, spec, latestRecord.conditions)) return;
         this.projects.assertActionAllowed(projectId, {
           kind: 'start_agent',
           taskId: id,
@@ -2547,7 +2548,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!plan || !brief || !parsed?.ok) throw new Error(`${taskId}'s brief is missing or invalid.`);
     const worker = this.stoppedRun(projectId, taskId, run);
     if (!worker) throw new Error(`${taskId} is no longer paused.`);
-    const { tasks } = this.projects.leadRecord(projectId);
+    const latestRecord = this.projects.leadRecord(projectId);
+    const { tasks } = latestRecord;
     const task = tasks.find((task) => task.id === taskId);
     if (!task) throw new Error(`${taskId} is no longer in the plan.`);
     const launched = await launchWorker(
@@ -2560,7 +2562,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           workerId,
           label: worker.label,
           ...launch,
-          queue: isBlocked(tasks, task),
+          queue: isBlocked(tasks, task, latestRecord.conditions),
           restart: true,
         },
         previous: worker,

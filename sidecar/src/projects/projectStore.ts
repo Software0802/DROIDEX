@@ -510,6 +510,7 @@ const recordShape = {
       })
       .strict(),
   ),
+  conditionRevision: z.number().int().nonnegative().optional(),
   conditions: z.array(acceptanceConditionSchema).optional(),
   deliveryStages: deliveryStagesStateSchema.optional(),
   wakes: z.array(

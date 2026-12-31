@@ -493,6 +493,8 @@ export interface ProjectRecord {
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];
   tasks: ProjectTask[];
+  /** Monotonic revision incremented on every acceptance condition add/edit/delete/bind/unbind. */
+  conditionRevision?: number;
   /** Fixed-denominator acceptance conditions bound to exact revisions and evidence. */
   conditions?: AcceptanceCondition[];
   /** Separated verification stages for check, merge, package, and release. */

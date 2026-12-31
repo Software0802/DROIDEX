@@ -428,6 +428,7 @@ export function leadTools(
     const info = await port.harness(provider, profile);
     current();
     const model = workerModel(provider, info, input.model);
+    checkReview(current().tasks, plan, spec, { label, harness: provider, modelId: model });
     // A Codex lead started by 1.7.18 or earlier keeps that version's tool fields,
     // where Claude's Ultracode was the level `ultra`. Remove this when upgrades
     // from those versions are no longer supported.
@@ -441,7 +442,8 @@ export function leadTools(
     try {
       const path = `${workerFolder(id, workerId)}/BRIEF.md`;
       const baseVersion = await projects.briefVersion(projectId, id, workerId);
-      const queue = isBlocked(current().tasks, spec);
+      const latestForQueue = current();
+      const queue = isBlocked(latestForQueue.tasks, spec, latestForQueue.conditions);
       const started = await launchWorker(projects, projectId, port.startWorker, {
         settings: {
           taskId: id,

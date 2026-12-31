@@ -41,6 +41,7 @@ import {
   applyTaskCommitToRecord,
   applyTaskRevisionBumpToRecord,
   invalidateConditionsForPlanChanges,
+  verifyMergeProofInRepo,
   type MergeProofInput,
 } from './projectProofs.js';
 import {
@@ -71,6 +72,7 @@ import {
 } from './projectRestrictions.js';
 import {
   applyGateAnswerToRecord,
+  areTaskBoundConditionsSatisfied,
   buildFinishedWorkerStartTasks,
   buildNextWakesList,
   buildOfferFailureWaiting,
@@ -113,6 +115,7 @@ import {
   type WorkerLaunchInput,
 } from './projectStateHelpers.js';
 export {
+  areTaskBoundConditionsSatisfied,
   checkReview,
   isBlocked,
   LeadStateUnconfirmedError,
@@ -902,13 +905,22 @@ export class ProjectService {
   ): Promise<ProjectView> {
     return this.change(async () => {
       const record = this.leadRecord(projectId);
-      const conditions = buildUpdatedConditionsWithRevision(
+      const { conditions, conditionRevision } = buildUpdatedConditionsWithRevision(
         record,
         expectedRevision,
         inputs,
         this.now(),
       );
-      const saved = await this.replace({ ...record, conditions });
+      // D3: if a task was already `done` and new/tightened bound conditions are no longer satisfied,
+      // mark it stale-revision immediately so dependent downstream tasks are blocked.
+      const tasks = record.tasks.map((task) => {
+        if (task.state !== 'done') return task;
+        if (!areTaskBoundConditionsSatisfied(conditions, task.id)) {
+          return { ...task, verificationStatus: 'stale-revision' as const };
+        }
+        return task;
+      });
+      const saved = await this.replace({ ...record, conditionRevision, conditions, tasks });
       await this.writeLead(saved);
       return this.view(saved);
     });
@@ -1373,25 +1385,44 @@ export class ProjectService {
       const record = this.leadRecord(projectId);
       this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
       const tasks = await this.tasksAt(record, planVersion);
+      let workingRecord: ProjectRecord = { ...record, tasks };
+      if (options?.evidenceConditionId && options.evidence) {
+        const evidence = options.evidence;
+        const precomputedMergeVerification = evidence.mergeProofInput
+          ? await verifyMergeProofInRepo(record.cwd, evidence.mergeProofInput)
+          : undefined;
+        workingRecord = applyConditionEvidenceToRecord(
+          workingRecord,
+          options.evidenceConditionId,
+          {
+            ...evidence,
+            ...(precomputedMergeVerification ? { precomputedMergeVerification } : {}),
+          },
+          this.now(),
+        ).next;
+      }
       const hasVerifiedCondition =
-        (options?.evidence?.verified === true &&
-          options.evidence.kind !== 'self-report' &&
-          !options.evidence.readPermissionRevoked) ||
-        (record.conditions ?? []).some(
+        (workingRecord.conditions ?? []).some(
           (c) => c.boundTaskId === taskId && isConditionEffectivelySatisfied(c),
         );
       const task = validateTaskResolution({
-        record,
-        tasks,
+        record: workingRecord,
+        tasks: workingRecord.tasks,
         taskId,
+        conditions: workingRecord.conditions,
         leadSelfDeliverable: options?.leadSelfDeliverable,
         hasVerifiedEvidence: hasVerifiedCondition,
       });
-      const resolved: ProjectTask = { ...task, state: 'done', resolvedSummary: summary, resolvedAt: this.now() };
-      let base: ProjectRecord = { ...record, tasks: tasks.map((t) => (t === task ? resolved : t)) };
-      if (options?.evidenceConditionId && options.evidence) {
-        base = applyConditionEvidenceToRecord(base, options.evidenceConditionId, options.evidence, this.now()).next;
-      }
+      const resolved: ProjectTask = {
+        ...task,
+        state: 'done',
+        resolvedSummary: summary,
+        resolvedAt: this.now(),
+      };
+      const base: ProjectRecord = {
+        ...workingRecord,
+        tasks: workingRecord.tasks.map((t) => (t === task ? resolved : t)),
+      };
       const next = this.appendDeliveryEvent(base, 'task', `${taskId} resolved: ${summary}`, undefined, true);
       await this.writeLeadAfter(
         await this.replace(next, () => {
@@ -1462,9 +1493,25 @@ export class ProjectService {
     evidence: Parameters<typeof applyConditionEvidenceToRecord>[2],
   ) {
     return this.change(async () => {
-      const applied = applyConditionEvidenceToRecord(this.leadRecord(projectId), conditionId, evidence, this.now());
+      const record = this.leadRecord(projectId);
+      const precomputedMergeVerification = evidence.mergeProofInput
+        ? await verifyMergeProofInRepo(record.cwd, evidence.mergeProofInput)
+        : undefined;
+      const applied = applyConditionEvidenceToRecord(
+        record,
+        conditionId,
+        {
+          ...evidence,
+          ...(precomputedMergeVerification ? { precomputedMergeVerification } : {}),
+        },
+        this.now(),
+      );
       await this.writeLeadAfter(await this.replace(applied.next));
-      return { evidence: applied.evidence, mergeVerification: applied.mergeVerification, reviewVerification: applied.reviewVerification };
+      return {
+        evidence: applied.evidence,
+        mergeVerification: applied.mergeVerification,
+        reviewVerification: applied.reviewVerification,
+      };
     });
   }
 
@@ -1475,11 +1522,13 @@ export class ProjectService {
     meta: { forTaskId?: string; forTaskRevision: number; forConditionRevision: number; note?: string },
   ) {
     return this.change(async () => {
+      const record = this.leadRecord(projectId);
+      const precomputedVerification = await verifyMergeProofInRepo(record.cwd, input);
       const { verification, next } = applyMergeProofForConditionToRecord(
-        this.leadRecord(projectId),
+        record,
         conditionId,
         input,
-        meta,
+        { ...meta, precomputedVerification },
         this.now(),
       );
       if (next) await this.writeLeadAfter(await this.replace(next));
@@ -1776,6 +1825,7 @@ export class ProjectService {
       worker,
       admitted,
       briefFromRestored,
+      now: this.now(),
     });
     await this.writeLeadAfter(await this.replace({ ...record, tasks }));
     if (worker.assignmentId) {
@@ -1808,7 +1858,9 @@ export class ProjectService {
     const record = this.find(projectId);
     if (!record || record.archivedAt !== undefined) return [];
     return queuedWorkers(
-      record.tasks.filter((task) => !task.pendingQuestion && !isBlocked(record.tasks, task)),
+      record.tasks.filter(
+        (task) => !task.pendingQuestion && !isBlocked(record.tasks, task, record.conditions),
+      ),
       true,
     );
   }

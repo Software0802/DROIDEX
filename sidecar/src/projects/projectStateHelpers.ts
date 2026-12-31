@@ -15,7 +15,13 @@ import { harnessNames } from '../providers/harnessNames.js';
 import { parsePlan, renderLead, type Brief } from './formats.js';
 import type { WorktreeCleanupPreviewResult } from './projectCleanupPreview.js';
 import type { ProjectFolder } from './projectFolder.js';
-import { checkWorkerModelFamilyConflict, isTaskRevisionSpecChanged } from './projectProofs.js';
+import { effectiveDowngradeProtection } from './projectIsolation.js';
+import {
+  checkBuilderAgainstReviewers,
+  checkWorkerModelFamilyConflict,
+  isTaskRevisionSpecChanged,
+  normalizeModelFamily,
+} from './projectProofs.js';
 import type { ControlledActionRequest } from './projectRestrictions.js';
 import type {
   ProjectReconciliationRow,
@@ -240,7 +246,11 @@ export function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false
     .map((worker) => worker.id);
 }
 
-export function isBlocked(tasks: readonly ProjectTask[], spec: { dependsOn?: string[] }) {
+export function isBlocked(
+  tasks: readonly ProjectTask[],
+  spec: { dependsOn?: string[] },
+  conditions?: readonly AcceptanceCondition[],
+) {
   return (
     spec.dependsOn?.some(
       (id) =>
@@ -248,7 +258,9 @@ export function isBlocked(tasks: readonly ProjectTask[], spec: { dependsOn?: str
           (task) =>
             task.id === id &&
             task.state === 'done' &&
-            task.verificationStatus !== 'stale-revision',
+            task.verificationStatus !== 'stale-revision' &&
+            task.verificationStatus !== 'new-commits-after-verification' &&
+            areTaskBoundConditionsSatisfied(conditions, id),
         ),
     ) ?? false
   );
@@ -345,7 +357,7 @@ export function reviewConflict(
         )
       )
         return `${spec.id} needs different harnesses for builder and reviewer. Choose another harness.`;
-      if (reviewer && (candidate.modelId || authorChain.length > 0)) {
+      if (reviewer) {
         const familyConflict = checkWorkerModelFamilyConflict(
           workers.filter((w) => isBuilder(w, spec)),
           {
@@ -357,6 +369,17 @@ export function reviewConflict(
           authorChain,
         );
         if (familyConflict) return familyConflict;
+      } else if (builder) {
+        const reverseConflict = checkBuilderAgainstReviewers(
+          workers.filter((w) => isReviewer(w, spec)),
+          {
+            id: candidate.id ?? '',
+            actorId: candidate.actorId,
+            harness: candidate.harness,
+            modelId: candidate.modelId,
+          },
+        );
+        if (reverseConflict) return reverseConflict;
       }
     } else if ((reviewer && other.id === spec.reviews) || (builder && other.reviews === spec.id)) {
       if (
@@ -368,7 +391,7 @@ export function reviewConflict(
         )
       )
         return `${spec.id} and ${other.id} need different harnesses for review. Choose another harness.`;
-      if (reviewer && (candidate.modelId || authorChain.length > 0)) {
+      if (reviewer) {
         const familyConflict = checkWorkerModelFamilyConflict(
           workers.filter((w) => isBuilder(w, other)),
           {
@@ -380,6 +403,17 @@ export function reviewConflict(
           authorChain,
         );
         if (familyConflict) return familyConflict;
+      } else if (builder) {
+        const reverseConflict = checkBuilderAgainstReviewers(
+          workers.filter((w) => isReviewer(w, other)),
+          {
+            id: candidate.id ?? '',
+            actorId: candidate.actorId,
+            harness: candidate.harness,
+            modelId: candidate.modelId,
+          },
+        );
+        if (reverseConflict) return reverseConflict;
       }
     }
   }
@@ -404,7 +438,7 @@ export function checkPlanEdits(
       );
     if (old && state === 'done' && next.doneWhen !== old.doneWhen)
       throw new Error(`${task.id} is done; its done-when stays as it was.`);
-    if ((state === 'done' || task.workers.some(holdsSlot)) && isBlocked(record.tasks, next))
+    if ((state === 'done' || task.workers.some(holdsSlot)) && isBlocked(record.tasks, next, record.conditions))
       throw new Error(`${task.id} has already started and cannot wait for unfinished work.`);
   }
 }
@@ -423,13 +457,49 @@ export interface ProjectProjectionContext {
 }
 
 export function conditionRevisionHighWater(record: Readonly<ProjectRecord>): number {
-  return (record.conditions ?? []).reduce((max, c) => Math.max(max, c.conditionRevision), 0);
+  const maxItemRev = (record.conditions ?? []).reduce(
+    (max, c) => Math.max(max, c.conditionRevision),
+    0,
+  );
+  return Math.max(record.conditionRevision ?? 0, maxItemRev);
 }
 
 export function isConditionEffectivelySatisfied(cond: Readonly<AcceptanceCondition>): boolean {
   if (cond.status !== 'satisfied') return false;
   if (cond.evidence.some((ev) => ev.readPermissionRevoked === true)) return false;
-  return cond.evidence.length === 0 || cond.evidence.some((ev) => ev.verified && !ev.readPermissionRevoked);
+  return (
+    cond.evidence.length > 0 &&
+    cond.evidence.some(
+      (ev) => ev.verified && !ev.readPermissionRevoked && ev.kind !== 'self-report',
+    )
+  );
+}
+
+function isConditionList(
+  value: Pick<ProjectRecord, 'conditions'> | readonly AcceptanceCondition[],
+): value is readonly AcceptanceCondition[] {
+  return Array.isArray(value);
+}
+
+/**
+ * Shared gate predicate used by both `resolveTask` and `isBlocked`:
+ * returns true when a task has zero bound conditions (D0 baseline) or when
+ * EVERY condition bound to `taskId` is effectively satisfied with valid evidence.
+ */
+export function areTaskBoundConditionsSatisfied(
+  recordOrConditions: Pick<ProjectRecord, 'conditions'> | readonly AcceptanceCondition[] | undefined,
+  taskId: string,
+): boolean {
+  const list: readonly AcceptanceCondition[] | undefined =
+    recordOrConditions === undefined
+      ? undefined
+      : isConditionList(recordOrConditions)
+        ? recordOrConditions
+        : recordOrConditions.conditions;
+  if (!list || list.length === 0) return true;
+  const bound = list.filter((cond) => cond.boundTaskId === taskId);
+  if (bound.length === 0) return true;
+  return bound.every((cond) => isConditionEffectivelySatisfied(cond));
 }
 
 export function buildProjectOverview(
@@ -515,10 +585,17 @@ export function buildProjectOverview(
       }
     : undefined;
 
+  const projectLevelConditions = conditions.filter((c) => !c.boundTaskId);
+  const projectLevelConditionsSatisfied = projectLevelConditions.filter(
+    isConditionEffectivelySatisfied,
+  ).length;
+
   return {
     protocolVersion: PROJECT_PROTOCOL_VERSION,
     conditionsSatisfied: satisfiedConditions.length,
     conditionsTotal: conditions.length,
+    projectLevelConditionsCount: projectLevelConditions.length,
+    projectLevelConditionsSatisfied,
     ...(latestEvidenceEntry
       ? {
           latestVerifiedEvidence: {
@@ -546,7 +623,7 @@ export function buildProjectOverview(
     hasNewCommitsAfterVerification: record.tasks.some((t) => t.newCommitsAfterVerification === true),
     ...(cleanupPreviewSummary ? { cleanupPreviewSummary } : {}),
     quarantinedCount: ctx.quarantinedCount,
-    downgradeProtected: Boolean(record.downgradeProtection),
+    downgradeProtected: effectiveDowngradeProtection(record) !== undefined,
   };
 }
 
@@ -583,6 +660,13 @@ export function buildProjectDetail(
       kind: cond.kind,
       conditionRevision: cond.conditionRevision,
       status: revokedEvidencePending ? ('needs-check' as const) : cond.status,
+      scope: cond.boundTaskId ? ('task' as const) : ('project' as const),
+      ...(!cond.boundTaskId
+        ? {
+            scopeNote:
+              'Project-level delivery condition (applies to overall project delivery; does not block individual subtasks).',
+          }
+        : {}),
       ...(cond.boundTaskId ? { boundTaskId: cond.boundTaskId } : {}),
       ...(cond.boundTaskRevision !== undefined ? { boundTaskRevision: cond.boundTaskRevision } : {}),
       ...(cond.invalidatedReason ? { invalidatedReason: cond.invalidatedReason } : {}),
@@ -711,7 +795,7 @@ export function buildProjectDetail(
     cleanupPreview: (ctx.cleanupPreviews ?? []).map(toProtocolCleanupPreviewEntry),
     diagnostics: {
       quarantinedCount: ctx.quarantinedCount,
-      downgradeProtected: Boolean(record.downgradeProtection),
+      downgradeProtected: effectiveDowngradeProtection(record) !== undefined,
       ...(ctx.unsavedRestrictionHold ? { unsavedRestrictionHold: ctx.unsavedRestrictionHold } : {}),
     },
   };
@@ -992,7 +1076,7 @@ export function validateAndBuildWorkerAdmission(params: {
   if (
     launch.queuedLaunch
       ? appSessionId !== undefined
-      : !appSessionId || !worktree || !branch || isBlocked(tasks, spec)
+      : !appSessionId || !worktree || !branch || isBlocked(tasks, spec, record.conditions)
   )
     throw new Error('Worker availability changed. Try starting the task again.');
   const bound: ProjectWorker = {
@@ -1135,10 +1219,12 @@ export function validateTaskResolution(params: {
   record: ProjectRecord;
   tasks: readonly ProjectTask[];
   taskId: string;
+  conditions?: readonly AcceptanceCondition[];
   leadSelfDeliverable?: boolean;
   hasVerifiedEvidence?: boolean;
 }): ProjectTask {
   const { record, tasks, taskId, leadSelfDeliverable, hasVerifiedEvidence } = params;
+  const effectiveConditions = params.conditions ?? record.conditions;
   const task = tasks.find((t) => t.id === taskId);
   if (!task) throw new Error(`${taskId} is not in PLAN.md. Add it with update_plan first.`);
   if (task.state === 'done')
@@ -1152,7 +1238,16 @@ export function validateTaskResolution(params: {
     throw new Error(
       `${taskId} still has active worker ${active.id} (${active.state}). Wait for it to report or end it with interrupt_agent first.`,
     );
-  if (isBlocked(tasks, task)) throw new Error(`${taskId} still has unresolved dependencies.`);
+  if (isBlocked(tasks, task, effectiveConditions))
+    throw new Error(`${taskId} still has unresolved dependencies.`);
+  if (!areTaskBoundConditionsSatisfied(effectiveConditions, taskId)) {
+    const unsatisfied = (effectiveConditions ?? [])
+      .filter((c) => c.boundTaskId === taskId && !isConditionEffectivelySatisfied(c))
+      .map((c) => `${c.id} (${c.status})`);
+    throw new Error(
+      `CONDITIONS_UNSATISFIED: ${taskId} cannot be resolved while bound acceptance conditions remain unsatisfied: ${unsatisfied.join(', ')}.`,
+    );
+  }
   const hasWorker = task.workers.some((worker) => worker.started);
   if (!hasWorker && !(leadSelfDeliverable && hasVerifiedEvidence))
     throw new Error(`No worker has worked on ${taskId} yet. Delegate it with start_agent first.`);
@@ -1165,8 +1260,9 @@ export function buildFinishedWorkerStartTasks(params: {
   worker: ProjectWorker;
   admitted: boolean;
   briefFromRestored: boolean;
+  now?: number;
 }): { tasks: ProjectTask[]; removed: boolean } {
-  const { tasks, taskId, worker, admitted, briefFromRestored } = params;
+  const { tasks, taskId, worker, admitted, briefFromRestored, now } = params;
   const { pendingStart, ...settled } = worker;
   if (!pendingStart) return { tasks: [...tasks], removed: false };
   const { previous, previousBriefFrom } = pendingStart;
@@ -1188,15 +1284,54 @@ export function buildFinishedWorkerStartTasks(params: {
     Object.assign(settled, previous);
   }
   const removed = !admitted && !previous;
+  const isAuthorRole =
+    settled.label.toLowerCase() !== 'reviewer' &&
+    settled.label.toLowerCase() !== 'tester' &&
+    settled.label.toLowerCase() !== 'qa';
   const nextTasks = tasks.map((t) => {
     if (t.id !== taskId) return t;
     const { briefFrom, ...rest } = t;
     const workers = t.workers.flatMap((w) => (w === worker ? (removed ? [] : [settled]) : [w]));
     const rolledBack = briefFrom === worker.id && (briefFromRestored || removed);
     const owner = rolledBack ? previousBriefFrom : briefFrom;
+    let authorChain = t.authorChain;
+    if (admitted && settled.started && isAuthorRole) {
+      const existingChain = t.authorChain ?? [];
+      const actorId = settled.appSessionId ?? settled.id;
+      const alreadyRecorded = existingChain.some(
+        (entry) =>
+          entry.actorId === actorId &&
+          entry.tool === settled.harness &&
+          entry.model === settled.modelId,
+      );
+      if (!alreadyRecorded) {
+        authorChain = [
+          ...existingChain,
+          {
+            step: existingChain.length + 1,
+            role:
+              existingChain.length === 0
+                ? 'initial-author'
+                : previous
+                  ? 'handoff-continuation'
+                  : 'author',
+            actorId,
+            tool: settled.harness,
+            ...(settled.modelId ? { model: settled.modelId } : {}),
+            modelFamily: normalizeModelFamily({
+              model: settled.modelId,
+              tool: settled.harness,
+            }),
+            ...(settled.baseCommit ? { commit: settled.baseCommit } : {}),
+            ...(now !== undefined ? { recordedAt: now } : {}),
+          },
+        ];
+      }
+    }
     return {
       ...rest,
       ...(owner && workers.some((w) => w.id === owner) && { briefFrom: owner }),
+      ...(authorChain?.length ? { authorChain } : {}),
       workers,
     };
   });
@@ -1208,42 +1343,59 @@ export function buildUpdatedConditionsWithRevision(
   expectedRevision: number,
   inputs: readonly ProjectConditionInput[],
   now: number,
-): AcceptanceCondition[] {
+): { conditions: AcceptanceCondition[]; conditionRevision: number } {
   const currentRev = conditionRevisionHighWater(record);
   if (expectedRevision !== currentRev) {
     throw new Error(
       `REVISION_CONFLICT: Expected condition revision ${String(expectedRevision)}, but current revision is ${String(currentRev)}.`,
     );
   }
-  const existingById = new Map((record.conditions ?? []).map((c) => [c.id, c]));
+  const existing = record.conditions ?? [];
+  const existingById = new Map(existing.map((c) => [c.id, c]));
+  const nextIds = new Set(inputs.map((item) => item.id));
+  const anyRemoved = existing.some((c) => !nextIds.has(c.id));
   const nextRev = currentRev + 1;
-  return inputs.map((item) => {
+  let anyChanged = anyRemoved;
+
+  const conditions = inputs.map((item): AcceptanceCondition => {
     const prior = existingById.get(item.id);
-    const changed =
-      !prior ||
-      prior.title !== item.title ||
-      prior.kind !== item.kind ||
-      prior.boundTaskId !== item.boundTaskId;
+    const nextBoundTaskId =
+      item.boundTaskId === null || item.boundTaskId === undefined || item.boundTaskId === ''
+        ? undefined
+        : item.boundTaskId;
+    const nextIndepFix = item.independentOfFixSource ? true : undefined;
+    const nextIndepDoneWhen = item.independentOfDoneWhenChange ? true : undefined;
     if (!prior) {
+      anyChanged = true;
       return {
         id: item.id,
         title: item.title,
         kind: item.kind,
         conditionRevision: nextRev,
         status: 'pending',
-        ...(item.boundTaskId ? { boundTaskId: item.boundTaskId } : {}),
-        ...(item.independentOfFixSource ? { independentOfFixSource: true } : {}),
-        ...(item.independentOfDoneWhenChange ? { independentOfDoneWhenChange: true } : {}),
+        ...(nextBoundTaskId ? { boundTaskId: nextBoundTaskId } : {}),
+        ...(nextIndepFix ? { independentOfFixSource: true } : {}),
+        ...(nextIndepDoneWhen ? { independentOfDoneWhenChange: true } : {}),
         evidence: [],
         updatedAt: now,
       };
     }
+    const changed =
+      prior.title !== item.title ||
+      prior.kind !== item.kind ||
+      prior.boundTaskId !== nextBoundTaskId ||
+      Boolean(prior.independentOfFixSource) !== Boolean(nextIndepFix) ||
+      Boolean(prior.independentOfDoneWhenChange) !== Boolean(nextIndepDoneWhen);
     if (!changed) return prior;
-    return {
+    anyChanged = true;
+    const keepBoundRevision =
+      nextBoundTaskId !== undefined && nextBoundTaskId === prior.boundTaskId
+        ? prior.boundTaskRevision
+        : undefined;
+    const updated: AcceptanceCondition = {
       ...prior,
       title: item.title,
       kind: item.kind,
-      ...(item.boundTaskId ? { boundTaskId: item.boundTaskId } : {}),
       conditionRevision: nextRev,
       status: prior.status === 'satisfied' ? 'stale' : prior.status,
       ...(prior.status === 'satisfied'
@@ -1263,7 +1415,21 @@ export function buildUpdatedConditionsWithRevision(
         : {}),
       updatedAt: now,
     };
+    if (nextBoundTaskId) updated.boundTaskId = nextBoundTaskId;
+    else delete updated.boundTaskId;
+    if (keepBoundRevision !== undefined) updated.boundTaskRevision = keepBoundRevision;
+    else delete updated.boundTaskRevision;
+    if (nextIndepFix) updated.independentOfFixSource = true;
+    else delete updated.independentOfFixSource;
+    if (nextIndepDoneWhen) updated.independentOfDoneWhenChange = true;
+    else delete updated.independentOfDoneWhenChange;
+    return updated;
   });
+
+  return {
+    conditions,
+    conditionRevision: anyChanged ? nextRev : currentRev,
+  };
 }
 
 export function buildNextWakesList(params: {

@@ -41,7 +41,7 @@ const conditionInput = z
       'report-delivery',
       'custom',
     ]),
-    boundTaskId: id.optional(),
+    boundTaskId: id.nullable().optional(),
     independentOfFixSource: z.boolean().optional(),
     independentOfDoneWhenChange: z.boolean().optional(),
   })
@@ -93,7 +93,7 @@ const commandSchema = z.discriminatedUnion('type', [
       type: z.literal('project.conditions.update'),
       ...project,
       expectedRevision: z.number().int().min(0),
-      conditions: z.array(conditionInput).min(1).max(100),
+      conditions: z.array(conditionInput).max(100),
     })
     .strict(),
   z

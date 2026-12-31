@@ -1,5 +1,27 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import type { ProjectPlan } from '@droidex/protocol';
+
+const execFileAsync = promisify(execFile);
+
+const SAFE_GIT_FLAGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.untrackedCache=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '--no-optional-locks',
+] as const;
+
+async function safeGitReadOnly(cwd: string, args: readonly string[]): Promise<string> {
+  const { stdout } = await execFileAsync('git', [...SAFE_GIT_FLAGS, ...args], {
+    cwd,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return stdout.trim();
+}
 
 import type {
   AcceptanceCondition,
@@ -46,6 +68,7 @@ export function normalizeModelFamily(input: ModelIdentityInput): ModelFamily {
   }
   const model = input.model?.trim().toLowerCase() ?? '';
   const vendor = input.vendor?.trim().toLowerCase() ?? '';
+  const tool = input.tool?.trim().toLowerCase() ?? '';
   if (/claude|sonnet|opus|haiku/.test(model) || vendor === 'anthropic') return 'anthropic-claude';
   if (/(?:^|[-_/])(gpt|o1|o3|o4|codex)|gpt-|chatgpt/.test(model) || vendor === 'openai')
     return 'openai-gpt';
@@ -53,6 +76,10 @@ export function normalizeModelFamily(input: ModelIdentityInput): ModelFamily {
   if (model.includes('deepseek') || vendor === 'deepseek') return 'deepseek';
   if (model.includes('qwen') || vendor === 'alibaba') return 'alibaba-qwen';
   if (model.includes('llama') || vendor === 'meta') return 'meta-llama';
+  // Single-vendor CLIs unambiguously identify their model family when model is omitted or generic,
+  // whereas multi-vendor routers (droid, opencode, devin) remain `'unknown'` for unrecognized models.
+  if (tool === 'claude' || tool === 'claude-code') return 'anthropic-claude';
+  if (tool === 'codex') return 'openai-gpt';
   return 'unknown';
 }
 
@@ -279,16 +306,15 @@ export function checkWorkerModelFamilyConflict(
   candidate: Pick<ProjectWorker, 'id' | 'harness' | 'modelId'> & { actorId?: string },
   authorChain: readonly ContributorIdentity[] = [],
 ): string | undefined {
-  const candidateFamily = normalizeModelFamily({ model: candidate.modelId });
-  const hasIdentifiedBuilderFamily = existingBuilders.some(
-    (builder) =>
-      builder.id !== candidate.id && normalizeModelFamily({ model: builder.modelId }) !== 'unknown',
-  );
-  if (
-    candidate.modelId &&
-    candidateFamily === 'unknown' &&
-    (hasIdentifiedBuilderFamily || authorChain.length > 0)
-  ) {
+  const candidateFamily = normalizeModelFamily({
+    model: candidate.modelId,
+    tool: candidate.harness,
+  });
+  const otherBuilders = existingBuilders.filter((builder) => builder.id !== candidate.id);
+  const hasAnyAuthor = otherBuilders.length > 0 || authorChain.length > 0;
+  // When `candidate.modelId` is undefined (harness-only pre-check before model resolution),
+  // defer unknown-candidate check until model is resolved; once `modelId` is known, refuse unknown.
+  if (candidate.modelId !== undefined && candidateFamily === 'unknown' && hasAnyAuthor) {
     return `Reviewer (${candidate.harness}/${candidate.modelId}) has unknown model family; choose a reviewer with a verified independent model family.`;
   }
   const candidateActors = new Set(
@@ -305,18 +331,56 @@ export function checkWorkerModelFamilyConflict(
       tool: author.tool,
     });
     if (authorFamily === 'unknown') {
-      return `Author "${author.actorId}" has unknown model family; independent review cannot be verified until author identity is resolved.`;
+      return `Author "${author.actorId}" (${author.tool}/${author.model ?? 'unknown'}) has unknown model family; independent review cannot be verified until author identity is resolved.`;
     }
     if (candidateFamily !== 'unknown' && authorFamily === candidateFamily) {
       return `Reviewer (${candidate.harness}/${candidate.modelId ?? 'unknown'}) shares model family "${candidateFamily}" with author "${author.actorId}" (${author.tool}/${author.model ?? authorFamily}). Choose a different model family.`;
     }
   }
-  if (candidateFamily === 'unknown') return undefined;
-  for (const builder of existingBuilders) {
-    if (builder.id === candidate.id) continue;
-    const builderFamily = normalizeModelFamily({ model: builder.modelId });
-    if (builderFamily !== 'unknown' && builderFamily === candidateFamily) {
+  for (const builder of otherBuilders) {
+    const builderFamily = normalizeModelFamily({
+      model: builder.modelId,
+      tool: builder.harness,
+    });
+    if (builderFamily === 'unknown') {
+      return `Author ${builder.id} (${builder.harness}/${builder.modelId ?? 'unknown'}) has unknown model family; independent review cannot be verified until author identity is resolved.`;
+    }
+    if (candidateFamily !== 'unknown' && builderFamily === candidateFamily) {
       return `Reviewer (${candidate.harness}/${candidate.modelId ?? 'unknown'}) shares model family "${candidateFamily}" with builder ${builder.id} (${builder.harness}/${builder.modelId ?? 'unknown'}). Choose a different model family.`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Reverse direction check (A1/A2): when a new author/builder joins a task that already has
+ * one or more reviewers (on the same task or on a review task targeting this task), refuse
+ * any author sharing an actorId or underlying model family with an existing reviewer, or
+ * whose model family is unknown and cannot prove independence.
+ */
+export function checkBuilderAgainstReviewers(
+  existingReviewers: readonly Pick<ProjectWorker, 'id' | 'harness' | 'modelId'>[],
+  candidateBuilder: Pick<ProjectWorker, 'id' | 'harness' | 'modelId'> & { actorId?: string },
+): string | undefined {
+  const otherReviewers = existingReviewers.filter((rev) => rev.id !== candidateBuilder.id);
+  if (otherReviewers.length === 0) return undefined;
+  const builderFamily = normalizeModelFamily({
+    model: candidateBuilder.modelId,
+    tool: candidateBuilder.harness,
+  });
+  if (candidateBuilder.modelId !== undefined && builderFamily === 'unknown') {
+    return `Author (${candidateBuilder.harness}/${candidateBuilder.modelId}) has unknown model family and cannot join a task with existing reviewer ${otherReviewers[0].id}.`;
+  }
+  for (const reviewer of otherReviewers) {
+    const reviewerFamily = normalizeModelFamily({
+      model: reviewer.modelId,
+      tool: reviewer.harness,
+    });
+    if (reviewer.modelId !== undefined && reviewerFamily === 'unknown') {
+      return `Existing reviewer ${reviewer.id} (${reviewer.harness}/${reviewer.modelId}) has unknown model family; independence cannot be guaranteed for new author.`;
+    }
+    if (builderFamily !== 'unknown' && reviewerFamily === builderFamily) {
+      return `Author (${candidateBuilder.harness}/${candidateBuilder.modelId ?? 'unknown'}) shares model family "${builderFamily}" with existing reviewer ${reviewer.id} (${reviewer.harness}/${reviewer.modelId ?? 'unknown'}). Adding this author would break review independence.`;
     }
   }
   return undefined;
@@ -357,6 +421,8 @@ export interface MergeProofInput {
   checkCoversMergeCommit?: boolean;
   packageReceipt?: { id: string; verified?: boolean; version?: string } | null;
   releaseReceipt?: { id: string; verified?: boolean; version?: string } | null;
+  /** Product entries default to `'real-git'` (verifies actual Git objects); `'synthetic-fixture'` is ONLY for offline frozen samples. */
+  verificationMode?: 'real-git' | 'synthetic-fixture';
 }
 
 export type MergeProofErrorCode =
@@ -371,7 +437,9 @@ export type MergeProofErrorCode =
   | 'CHERRY_PICK_MISSING_RECONSTRUCTION_PROOF'
   | 'REBASE_MISSING_RECONSTRUCTION_PROOF'
   | 'MERGE_NOT_REACHABLE_ON_TARGET'
-  | 'MERGED_THEN_REVERTED';
+  | 'MERGED_THEN_REVERTED'
+  | 'GIT_OBJECT_NOT_FOUND'
+  | 'RESULT_TREE_MISMATCH';
 
 export interface MergeProofVerification {
   verdict:
@@ -580,6 +648,109 @@ export function verifyMergeProof(input: MergeProofInput): MergeProofVerification
     visibleSummary: `该来源已合入 ${shortRef}；${checkNote}；${releaseNote}`,
     errorCode: null,
   };
+}
+
+/**
+ * Verifies a merge proof against a REAL Git repository using safe read-only flags
+ * (`-c core.fsmonitor=false -c core.untrackedCache=false -c core.hooksPath=/dev/null`).
+ * Rejects fabricated commit/tree hashes and unverified ancestry unless `verificationMode: 'synthetic-fixture'`.
+ */
+export async function verifyMergeProofInRepo(
+  repoCwd: string,
+  input: MergeProofInput,
+): Promise<MergeProofVerification> {
+  const base = verifyMergeProof(input);
+  if (!base.allowed || input.verificationMode === 'synthetic-fixture') {
+    return base;
+  }
+  const mergeCommit = input.mergeCommit;
+  const resultTree = input.resultTree;
+  if (!mergeCommit || !resultTree) {
+    return rejectedMergeProof('GIT_OBJECT_NOT_FOUND', '缺少可核验的合入提交或树对象');
+  }
+
+  let resolvedMerge: string;
+  try {
+    resolvedMerge = await safeGitReadOnly(repoCwd, ['rev-parse', '--verify', `${mergeCommit}^{commit}`]);
+  } catch {
+    return rejectedMergeProof(
+      'GIT_OBJECT_NOT_FOUND',
+      `合入提交 ${mergeCommit} 在本地仓库中不存在，拒绝接受编造或未核验哈希`,
+    );
+  }
+
+  let actualTree: string;
+  let actualParents: string[];
+  try {
+    actualTree = await safeGitReadOnly(repoCwd, ['rev-parse', '--verify', `${resolvedMerge}^{tree}`]);
+    const parentLine = await safeGitReadOnly(repoCwd, ['rev-list', '--parents', '-n', '1', resolvedMerge]);
+    actualParents = parentLine.split(/\s+/).slice(1);
+  } catch {
+    return rejectedMergeProof(
+      'GIT_OBJECT_NOT_FOUND',
+      `无法读取合入提交 ${mergeCommit} 的真实父提交或树对象`,
+    );
+  }
+
+  if (actualTree !== resultTree) {
+    return rejectedMergeProof(
+      'RESULT_TREE_MISMATCH',
+      `合入提交真实树对象 (${actualTree}) 与声明结果树 (${resultTree}) 不一致`,
+    );
+  }
+
+  if (input.mergeMethod === 'merge-commit') {
+    const realFirst = actualParents.at(0);
+    const realSecond = actualParents.at(1);
+    if (realFirst === input.expectedSourceCommit && realSecond === input.expectedTargetParent) {
+      return rejectedMergeProof(
+        'PARENTS_SWAPPED',
+        '真实 Git 提交双亲顺序对调（第一父须为目标父提交，第二父须为来源提交）',
+      );
+    }
+    if (realFirst !== input.expectedTargetParent) {
+      return rejectedMergeProof(
+        'TARGET_PARENT_MISMATCH',
+        `真实第一父 (${realFirst ?? 'none'}) 与预期目标父 (${input.expectedTargetParent}) 不一致`,
+      );
+    }
+    if (realSecond !== input.expectedSourceCommit) {
+      return rejectedMergeProof(
+        'SOURCE_COMMIT_MISMATCH',
+        `真实第二父 (${realSecond ?? 'none'}) 与预期来源提交 (${input.expectedSourceCommit}) 不一致`,
+      );
+    }
+  } else {
+    const realFirst = actualParents.at(0);
+    if (realFirst !== input.expectedTargetParent) {
+      return rejectedMergeProof(
+        'TARGET_PARENT_MISMATCH',
+        `真实父提交 (${realFirst ?? 'none'}) 与预期目标父 (${input.expectedTargetParent}) 不一致`,
+      );
+    }
+    try {
+      await safeGitReadOnly(repoCwd, ['rev-parse', '--verify', `${input.expectedSourceCommit}^{commit}`]);
+    } catch {
+      return rejectedMergeProof(
+        'GIT_OBJECT_NOT_FOUND',
+        `来源提交 ${input.expectedSourceCommit} 在本地仓库中不存在`,
+      );
+    }
+  }
+
+  // Verify reachability on target ref in the actual Git repository.
+  try {
+    const targetRef = input.actualTargetRef;
+    await safeGitReadOnly(repoCwd, ['rev-parse', '--verify', targetRef]);
+    await safeGitReadOnly(repoCwd, ['merge-base', '--is-ancestor', resolvedMerge, targetRef]);
+  } catch {
+    return rejectedMergeProof(
+      'MERGE_NOT_REACHABLE_ON_TARGET',
+      `合入提交 ${mergeCommit} 在仓库中不可达于目标引用 ${input.actualTargetRef}`,
+    );
+  }
+
+  return base;
 }
 
 export interface CriteriaEvidenceEvaluationItem {
@@ -1157,9 +1328,11 @@ export function isTaskRevisionSpecChanged(
   const depsChanged = (existing.dependsOn?.join(',') ?? '') !== (nextDeps?.join(',') ?? '');
   const doneWhenChanged =
     existing.doneWhenSnapshot !== undefined && existing.doneWhenSnapshot !== nextSpec.doneWhen;
+  const hasPriorSpec =
+    existing.doneWhenSnapshot !== undefined || existing.assumptionsSnapshot !== undefined;
+  const priorAssumptions = existing.assumptionsSnapshot ?? [];
   const assumptionsChanged =
-    existing.assumptionsSnapshot !== undefined &&
-    existing.assumptionsSnapshot.join('\n') !== nextSpec.assumptions.join('\n');
+    hasPriorSpec && priorAssumptions.join('\n') !== nextSpec.assumptions.join('\n');
   return depsChanged || doneWhenChanged || assumptionsChanged;
 }
 
@@ -1391,8 +1564,10 @@ export function applyConditionEvidenceToRecord(
   evidenceInput: Omit<ConditionEvidence, 'id' | 'recordedAt'> & {
     id?: string;
     recordedAt?: number;
+    candidateTree?: string;
     reviewerCandidate?: ReviewCandidate;
     mergeProofInput?: MergeProofInput;
+    precomputedMergeVerification?: MergeProofVerification;
     availableReviewerFamilies?: readonly ModelFamily[];
   },
   now: number,
@@ -1412,6 +1587,23 @@ export function applyConditionEvidenceToRecord(
   if (evidenceInput.readPermissionRevoked) {
     throw new Error(
       'REVOKED_OBJECT_PENDING_VERIFICATION: Revoked object cannot satisfy acceptance criteria from cache.',
+    );
+  }
+
+  // F3/A5: Refuse empty evidence lacking BOTH Git commit/tree anchor AND artifact (objectId/version/sha256).
+  const hasGitAnchor =
+    Boolean(evidenceInput.sourceCommit?.trim()) || Boolean(evidenceInput.candidateTree?.trim());
+  const hasArtifactAnchor = Boolean(
+    evidenceInput.libraryObjectId?.trim() &&
+      evidenceInput.libraryObjectVersion !== undefined &&
+      Number.isInteger(evidenceInput.libraryObjectVersion) &&
+      evidenceInput.libraryObjectVersion >= 1 &&
+      evidenceInput.contentSha256?.trim() &&
+      /^[a-f0-9]{64}$/i.test(evidenceInput.contentSha256.trim()),
+  );
+  if (!hasGitAnchor && !hasArtifactAnchor) {
+    throw new Error(
+      'EVIDENCE_ANCHOR_REQUIRED: Condition evidence must bind to sourceCommit/candidateTree or complete artifact identity (libraryObjectId, libraryObjectVersion, contentSha256).',
     );
   }
 
@@ -1490,7 +1682,8 @@ export function applyConditionEvidenceToRecord(
         'MERGE_PROOF_REQUIRED: Merge condition requires verifiable Git merge proof input.',
       );
     }
-    mergeVerification = verifyMergeProof(evidenceInput.mergeProofInput);
+    mergeVerification =
+      evidenceInput.precomputedMergeVerification ?? verifyMergeProof(evidenceInput.mergeProofInput);
     deliveryStages = {
       ...deliveryStages,
       merge: {
@@ -1506,11 +1699,11 @@ export function applyConditionEvidenceToRecord(
         updatedAt: now,
       },
       package: {
-        status: mergeVerification.packageStatus,
+        status: mergeVerification.countsAsPackaged ? 'verified' : 'needs-check',
         updatedAt: now,
       },
       release: {
-        status: mergeVerification.releaseStatus,
+        status: mergeVerification.countsAsReleased ? 'verified' : 'needs-check',
         updatedAt: now,
       },
     };
@@ -1607,10 +1800,16 @@ export function applyMergeProofForConditionToRecord(
   record: ProjectRecord,
   conditionId: string,
   input: MergeProofInput,
-  meta: { forTaskId?: string; forTaskRevision: number; forConditionRevision: number; note?: string },
+  meta: {
+    forTaskId?: string;
+    forTaskRevision: number;
+    forConditionRevision: number;
+    note?: string;
+    precomputedVerification?: MergeProofVerification;
+  },
   now: number,
 ): { verification: MergeProofVerification; next?: ProjectRecord } {
-  const verification = verifyMergeProof(input);
+  const verification = meta.precomputedVerification ?? verifyMergeProof(input);
   if (!verification.allowed) {
     if (verification.errorCode === 'MERGED_THEN_REVERTED') {
       const conditions = (record.conditions ?? []).map((cond): AcceptanceCondition => {
@@ -1674,6 +1873,7 @@ export function applyMergeProofForConditionToRecord(
       verified: true,
       note: meta.note ?? verification.visibleSummary,
       mergeProofInput: input,
+      precomputedMergeVerification: verification,
     },
     now,
   );

@@ -132,7 +132,6 @@ export function effectiveDowngradeProtection(
   if (
     record.tasks.some(
       (task) =>
-        (task.authorChain?.length ?? 0) > 0 ||
         (task.taskRevision !== undefined && task.taskRevision > 1) ||
         (task.verificationStatus !== undefined && task.verificationStatus !== 'unverified') ||
         task.verifiedAtTaskRevision !== undefined ||
@@ -140,7 +139,7 @@ export function effectiveDowngradeProtection(
         task.newCommitsAfterVerification === true,
     )
   ) {
-    reasons.push('task verification/author-chain state');
+    reasons.push('task verification/revision state');
   }
 
   const explicit = record.downgradeProtection;

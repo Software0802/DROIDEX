@@ -22,6 +22,8 @@ export function TidyNow({ snapshot }: { snapshot: BotSnapshot }) {
       size="sm"
       loading={running}
       busy={running}
+      // The spinner hides the words, which still name it.
+      aria-label="Tidy up now"
       disabled={snapshot.paused || snapshot.memory.items.length === 0}
       onClick={() => {
         void attempt(bot.tidyNow());
@@ -154,7 +156,7 @@ function Days({
             onClick={() => {
               onEvery(day);
             }}
-            className={`flex flex-col items-center gap-1 rounded-md text-caption ${tidies ? 'text-primary' : 'text-muted'}`}
+            className={`flex flex-col items-center gap-1 rounded-md text-caption enabled:hover:text-primary ${tidies ? 'text-primary' : 'text-muted'}`}
           >
             <span
               className={`h-7 rounded-full bg-current ${day === 0 ? 'text-success' : ''}`}

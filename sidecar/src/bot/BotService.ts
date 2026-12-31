@@ -2136,11 +2136,7 @@ export class BotService {
       releaseHome(draft, 'all');
       releaseHome(draft, 'updates');
       if (replaces !== undefined)
-        tellToCarryOn(
-          draft,
-          interrupted && !draft.tidy?.run,
-          'The user moved you to another harness or account.',
-        );
+        tellToCarryOn(draft, interrupted, 'The user moved you to another harness or account.');
     }, requireCurrent);
   }
 

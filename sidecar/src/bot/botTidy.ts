@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BOT_MEMORY_LIMIT, type BotMemory } from '@droidex/protocol';
+import { BOT_MEMORY_LIMIT, BOT_QUIET_REPLY, type BotMemory } from '@droidex/protocol';
 import { COALESCE_MS, type BotHomeDelivery, type BotRecord } from './botStore.js';
 import { queueForHome } from './commitments.js';
 
@@ -88,7 +88,9 @@ export function startTidy(draft: BotRecord, now: number): void {
   if (isTidying(draft)) return;
   const tidy = (draft.tidy ??= {});
   const { items, revision } = draft.memory;
-  if (items.length < MIN_ITEMS || tidy.ranOnRevision === revision) {
+  // Nor when the user wrote every note, since none of those may change.
+  const theirs = items.every(({ by }) => by === 'user');
+  if (items.length < MIN_ITEMS || theirs || tidy.ranOnRevision === revision) {
     complete(draft, now);
     return;
   }
@@ -101,7 +103,7 @@ export function startTidy(draft: BotRecord, now: number): void {
       source: 'tidy',
       key: TIDY_KEY,
       at: now,
-      text: `Time to tidy your memory, and do nothing else in this turn. Read it with memory_list. Merge notes that say the same thing (rewrite one with memory_save, then memory_forget the others), shorten wordy ones, and forget what is plainly out of date. Change or forget at most ${String(limit)} of your notes, counting every one you rewrite or forget. Never touch a note with "by": "user", and add no new note. Leave a note as it is when unsure. Do not write to the user about this.`,
+      text: `Time to tidy your memory, and do nothing else in this turn. Read it with memory_list. Merge notes that say the same thing (rewrite one with memory_save, then memory_forget the others), shorten wordy ones, and forget what is plainly out of date. Change or forget at most ${String(limit)} of your notes, counting every one you rewrite or forget. Never touch a note with "by": "user", and add no new note. Leave a note as it is when unsure. The user is not waiting for this, so end by saying ${BOT_QUIET_REPLY} and nothing else.`,
     },
     now + COALESCE_MS,
   );

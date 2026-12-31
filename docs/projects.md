@@ -383,9 +383,9 @@ panel.
 
 Each Project has an icon and a colour, picked in New project or its settings.
 One that has none yet wears a pair that follows from its id; nothing is written
-for it. A row ends with one thing, the most pressing: the number waiting on the
-user, a dot for an unread reply from the lead, a spinner while it works, Paused,
-or a mark that Auto-fix is watching a pull request.
+for it. A row ends with one thing, the first that holds: Paused, the number
+waiting on the user, a dot for an unread reply from the lead, a spinner while it
+works, or a mark that Auto-fix is watching a pull request.
 
 A saved Project this version cannot read keeps its row, marked Can't open. Its
 page says why and where the data still is; DROIDEX never changes that data. The

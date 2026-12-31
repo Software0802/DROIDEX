@@ -87,7 +87,7 @@ function NewProject({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
-/** The one thing a row says at its end, the most pressing first. */
+/** The one thing a row says at its end. */
 function Standing({
   waiting,
   unread,
@@ -101,6 +101,8 @@ function Standing({
   paused: boolean;
   watching: boolean;
 }) {
+  // A paused one takes nothing else until the user continues it.
+  if (paused) return 'Paused';
   if (waiting > 0)
     return (
       <span aria-hidden data-testid="sidebar-project-waiting" className="text-warning">
@@ -116,7 +118,6 @@ function Standing({
         className="text-muted motion-safe:animate-spin-slow"
       />
     );
-  if (paused) return 'Paused';
   if (!watching) return null;
   return (
     <Tooltip label="Auto-fix is watching this pull request" className="flex">

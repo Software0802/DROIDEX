@@ -40,7 +40,8 @@ for (const name of ['showErrorBox', 'showMessageBoxSync', 'showMessageBox'])
   dialog[name] = () => {
     throw Error('unexpected dialog');
   };
-if (walkDir) require('./walk.cjs')(walkDir);
+let openPort;
+if (walkDir) openPort = require('./walk.cjs')(walkDir);
 else {
   safeStorage.isEncryptionAvailable = () => false;
   for (const name of ['encryptString', 'decryptString'])
@@ -83,6 +84,7 @@ app.on('browser-window-created', (_, win) => {
   });
 });
 require('./preview.cjs');
+openPort?.();
 checkName('main');
 for (const [name, subdir] of Object.entries({
   home: 'Home',

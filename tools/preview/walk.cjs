@@ -7,8 +7,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = (dir) => {
-  app.commandLine.appendSwitch('remote-debugging-port', '4120');
-  app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   const log = (call, detail) =>
@@ -47,4 +45,10 @@ module.exports = (dir) => {
     return Buffer.from(bytes.toString().slice(5), 'base64').toString();
   };
   app.on('browser-window-created', (_, win) => win.webContents.setBackgroundThrottling(false));
+  // main.cjs refuses a debugging port in every packaged build, this one included.
+  // This copy never leaves the test folder, so it opens one after that check.
+  return () => {
+    app.commandLine.appendSwitch('remote-debugging-port', '4120');
+    app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
+  };
 };

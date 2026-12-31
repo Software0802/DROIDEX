@@ -1,5 +1,6 @@
 import {
   PROJECT_PROTOCOL_VERSION,
+  type ProjectAccessChange,
   type ProjectCleanupPreviewEntry,
   type ProjectConditionEvidenceInput,
   type ProjectConditionInput,
@@ -55,6 +56,19 @@ export async function setProjectCleanup(projectId: string, enabled: boolean): Pr
     requestId,
     projectId,
     enabled,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  }));
+}
+
+export async function setProjectAccess(
+  projectId: string,
+  change: ProjectAccessChange,
+): Promise<void> {
+  await requestProject('project.result', (requestId) => ({
+    type: 'project.access.set',
+    requestId,
+    projectId,
+    change,
     clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }

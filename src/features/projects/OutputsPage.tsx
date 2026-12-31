@@ -10,53 +10,12 @@ import { ARTIFACT_KIND_META, cleanMarkdownExcerpt } from '../library/libraryForm
 import { useLibraryObjectUrl } from '../library/useLibrary';
 import { outputSource, outputsBySource } from './projectOutputs';
 
-/** How many outputs the Tasks home shows, the latest first. */
-const LATEST_OUTPUTS = 4;
-
 interface OutputsProps {
   project: ProjectView;
   artifacts: readonly ArtifactRecord[];
   error?: string | null;
   onRetry?: () => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
-}
-
-/* What the Project made for the user, under its tasks and listed like them:
-   the latest few, and the rest on a page of the panel. Nothing made and no
-   failure, no shelf. */
-export function OutputsShelf({
-  onShowAll,
-  ...outputs
-}: OutputsProps & {
-  onShowAll: () => void;
-}) {
-  const { artifacts, error, onRetry } = outputs;
-  if (artifacts.length === 0 && !error) return null;
-  return (
-    <section aria-label="Outputs" className="flex flex-col">
-      <SectionHeader
-        inset
-        title="Outputs"
-        action={
-          artifacts.length > LATEST_OUTPUTS && (
-            <Button
-              variant="ghost"
-              size="sm"
-              data-panel-trigger="outputs"
-              className="-my-1.5 -mr-2.5"
-              onClick={onShowAll}
-            >
-              Show all {artifacts.length}
-            </Button>
-          )
-        }
-      />
-      {error && <OutputsError error={error} onRetry={onRetry} />}
-      {artifacts.length > 0 && (
-        <OutputRows {...outputs} artifacts={artifacts.slice(0, LATEST_OUTPUTS)} />
-      )}
-    </section>
-  );
 }
 
 /** Every output, under the source it came from. */
@@ -79,7 +38,7 @@ export function OutputsPage(outputs: OutputsProps) {
   );
 }
 
-function OutputsError({ error, onRetry }: { error: string; onRetry?: () => void }) {
+export function OutputsError({ error, onRetry }: { error: string; onRetry?: () => void }) {
   return (
     <div
       role="alert"

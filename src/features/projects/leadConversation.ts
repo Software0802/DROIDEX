@@ -216,6 +216,7 @@ export interface LeadThreadValue {
   /** The lead is taking a turn, so a step without its result is on its way. */
   live: boolean;
   openWorker: (workerId: string) => void;
+  openTask: (taskId: string) => void;
   /** Brings what waits on the user into view. */
   showWaiting: () => void;
 }

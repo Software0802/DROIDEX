@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Maximize, PanelRight } from '@droidex/icons';
 import type { ArtifactRecord, ProjectPlan, ProjectView } from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
@@ -10,15 +10,16 @@ import { useEscapeLayer } from '../../components/ui/useEscapeLayer';
 import { PaneResizeHandle } from '../../components/utility/PaneResizeHandle';
 import { composerDraftKey } from '../composer-drafts/composerDrafts';
 import { openArtifact } from '../library/openedArtifact';
-import { OutputsPage } from './OutputsShelf';
+import { OutputsPage } from './OutputsPage';
 import { ArtifactView, EvidenceArtifactView, HandoffView } from './PanelPreviews';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { ProjectDetailView } from './ProjectDetailView';
 import type { ProjectDetailSection } from './ProjectOverviewStrip';
 import { handoffPath } from './handoffFile';
-import { findWorker, taskName, workerAgent } from './projectNames';
-import { outputSource } from './projectOutputs';
-import { TasksHome } from './TasksHome';
+import { findTask, findWorker, taskName, workerAgent } from './projectNames';
+import { outputSource, outputsBySource } from './projectOutputs';
+import { TasksHome, TASKS_HOME_START } from './TasksHome';
+import { BriefView, TaskView } from './TaskView';
 import type { ProjectRead } from './useProjectRead';
 import { ownCheckout } from './useWorkerCheckout';
 import { WorkerFileDiff } from './WorkerChanges';
@@ -26,6 +27,8 @@ import { WorkerDetail } from './WorkerDetail';
 
 /** What the panel shows over its Tasks home; each leads back to the one under it. */
 export type PanelView =
+  | { kind: 'task'; taskId: string }
+  | { kind: 'brief'; taskId: string }
   | { kind: 'worker'; workerId: string }
   | { kind: 'handoff'; taskId: string; path: string }
   | { kind: 'diff'; workerId: string; path: string }
@@ -53,8 +56,6 @@ export function ProjectPanel({
   maxWidth,
   headingRef,
   needsYouRef,
-  doneOpen,
-  onDoneOpen,
   onOpen,
   onBack,
   onClose,
@@ -74,8 +75,6 @@ export function ProjectPanel({
   maxWidth: number;
   headingRef: RefObject<HTMLHeadingElement | null>;
   needsYouRef: RefObject<HTMLElement | null>;
-  doneOpen: boolean;
-  onDoneOpen: (open: boolean) => void;
   onOpen: (view: PanelView) => void;
   onBack: () => void;
   onClose: () => void;
@@ -90,6 +89,9 @@ export function ProjectPanel({
   const returnFocusStack = useRef<PanelReturnFocus[]>([]);
   const view = views.at(-1);
   const depth = views.length;
+  // Kept here, so the home comes back as it was left.
+  const [home, setHome] = useState(TASKS_HOME_START);
+  const homeOffset = useRef(0);
 
   useEscapeLayer(depth > 0, onBack);
 
@@ -108,6 +110,9 @@ export function ProjectPanel({
 
   const openWorker = (workerId: string) => {
     openWithReturnFocus({ kind: 'worker', workerId });
+  };
+  const openTask = (taskId: string) => {
+    openWithReturnFocus({ kind: 'task', taskId }, `task:${taskId}`);
   };
   const previewArtifact = ({ id }: ArtifactRecord) => {
     openWithReturnFocus({ kind: 'artifact', artifactId: id }, `artifact:${id}`);
@@ -130,7 +135,9 @@ export function ProjectPanel({
   const shownDepth = useRef(depth);
   useEffect(() => {
     if (depth > shownDepth.current) {
-      backRef.current?.focus({ preventScroll: true });
+      // A task that waits on the user opens beside its card, which keeps the focus.
+      if (!document.activeElement?.closest('[data-testid="project-waiting"]'))
+        backRef.current?.focus({ preventScroll: true });
     } else if (depth < shownDepth.current) {
       restorePanelFocus(returnFocusStack.current, depth, {
         container: panelRef.current,
@@ -148,40 +155,71 @@ export function ProjectPanel({
   if (!view) {
     title = 'Tasks';
     body = (
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <TasksHome
-          project={project}
-          plan={plan}
-          artifacts={outputs}
-          outputsError={outputsError}
-          doneOpen={doneOpen}
-          needsYouRef={needsYouRef}
-          onDoneOpen={onDoneOpen}
-          onOpenWorker={openWorker}
-          onOpenArtifact={previewArtifact}
-          onShowOutputs={() => {
-            openWithReturnFocus({ kind: 'outputs' }, 'outputs');
-          }}
-          onRetryOutputs={onRetryOutputs}
-          onOpenDetail={(section, triggerId) => {
-            openWithReturnFocus({ kind: 'detail', section }, triggerId ?? 'detail');
-          }}
-          onOpenEvidence={(evidence) => {
-            openWithReturnFocus(
-              {
-                kind: 'detail',
-                section: 'conditions',
-                focusConditionId: evidence.conditionId,
-              },
-              'evidence',
-            );
-          }}
-          onOpenNeedsYou={() => {
-            onShowNeedsYou?.();
-          }}
-        />
-      </div>
+      <TasksHome
+        project={project}
+        plan={plan}
+        artifacts={outputs}
+        outputsError={outputsError}
+        state={home}
+        onState={setHome}
+        offsetRef={homeOffset}
+        needsYouRef={needsYouRef}
+        onOpenTask={openTask}
+        onOpenWorker={openWorker}
+        onOpenArtifact={previewArtifact}
+        onShowOutputs={() => {
+          openWithReturnFocus({ kind: 'outputs' }, 'outputs');
+        }}
+        onRetryOutputs={onRetryOutputs}
+        onOpenDetail={(section, triggerId) => {
+          openWithReturnFocus({ kind: 'detail', section }, triggerId ?? 'detail');
+        }}
+        onOpenEvidence={(evidence) => {
+          openWithReturnFocus(
+            { kind: 'detail', section: 'conditions', focusConditionId: evidence.conditionId },
+            'evidence',
+          );
+        }}
+        onOpenNeedsYou={() => {
+          onShowNeedsYou?.();
+        }}
+      />
     );
+  } else if (view.kind === 'task') {
+    const task = findTask(project, view.taskId);
+    title = task?.title ?? 'Task';
+    body = task ? (
+      <TaskView
+        key={task.id}
+        project={project}
+        plan={plan}
+        task={task}
+        artifacts={
+          outputsBySource(project, outputs).find(({ key }) => key === task.id)?.artifacts ?? []
+        }
+        onOpenWorker={openWorker}
+        onOpenTask={openTask}
+        onOpenBrief={() => {
+          openWithReturnFocus({ kind: 'brief', taskId: task.id }, 'brief');
+        }}
+        onOpenHandoff={(path) => {
+          openWithReturnFocus({ kind: 'handoff', taskId: task.id, path });
+        }}
+        onOpenArtifact={previewArtifact}
+        onOpenConditions={
+          project.overview
+            ? () => {
+                openWithReturnFocus({ kind: 'detail', section: 'conditions' }, 'conditions');
+              }
+            : undefined
+        }
+      />
+    ) : (
+      <Gone>This task is no longer in the plan.</Gone>
+    );
+  } else if (view.kind === 'brief') {
+    title = `Brief for ${taskName(project, view.taskId)}`;
+    body = <BriefView key={view.taskId} project={project} taskId={view.taskId} />;
   } else if (view.kind === 'detail') {
     title = 'Project details';
     body = (

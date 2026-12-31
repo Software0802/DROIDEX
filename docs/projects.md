@@ -347,19 +347,26 @@ waits on the user or on its limit reset is left to that. The Tasks panel says
 
 ## In the Tasks panel
 
-The panel opens with the goal and the integration branch, then lists the tasks
-under Needs you, In progress, Up next and Done. A task that is under way shows
-its workers and what they do now; its pull request, or else its count of
-changed files, ends the row. Done shows the five tasks that finished last until
-you ask for all of them. Hover a task for what finishes it and how it was
-verified.
+The panel opens with the goal, the integration branch and a task search, then
+lists the tasks under Needs you, In progress, Up next and Done; each group
+folds. A task's row shows its workers and where it stands, and what it made
+hangs under it: its pull requests (or else its count of changed files) and its
+outputs. Clicking a task that waits on you also puts its question in view in the
+lead's chat.
 
-Outputs lists the four latest things the Project saved to the Library, and Show
-all opens the rest on a page of the panel, under the task each came from. Pull
-requests stay on their tasks, and the team's own files (handoffs, evidence,
-files collected from a worker's checkout) are left out. Hover an output for a
-look at it. Opening one shows it in the panel; Open full size shows it over the
-Project, where it can be edited, and closing it leads back to the panel.
+Opening a task shows how it goes: the brief, the build, the review, the pull
+request and the lead's check, then what it made and the handoffs its workers
+left. Each step comes from what is recorded: a task with no reviewer says no
+review was arranged. The pull request's conflicts and review decision are read
+from GitHub when the task is opened. The task named above a lead's update opens
+the same view.
+
+Above the tasks, Outputs holds the latest things the Project saved to the
+Library, and Show all opens the rest on a page of the panel, under the task each
+came from. The team's own files (handoffs, evidence, files collected from a
+worker's checkout) are left out. Opening one shows it in the panel; Open full
+size shows it over the Project, where it can be edited, and closing it leads back
+to the panel.
 
 ## In the sidebar
 

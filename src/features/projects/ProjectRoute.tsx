@@ -153,7 +153,6 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   const [panelOpen, setPanelOpen] = useState(true);
   const [views, setViews] = useState<PanelView[]>([]);
   const [panelWidth, setPanelWidth] = useState(storedPanelWidth);
-  const [doneOpen, setDoneOpen] = useState(false);
   const room = useWidth(viewRef);
   // The panel never takes more than a share of the view, so the chat keeps room on a small screen.
   const maxWidth =
@@ -200,6 +199,9 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   };
   const openWorker = (workerId: string) => {
     open({ kind: 'worker', workerId });
+  };
+  const openTask = (taskId: string) => {
+    open({ kind: 'task', taskId });
   };
   const showNeedsYou = () => {
     // What the lead asks for itself has no task row, so the bell goes to its card.
@@ -275,6 +277,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
         artifacts={artifacts}
         waitingRef={waitingRef}
         onOpenWorker={openWorker}
+        onOpenTask={openTask}
         onOpenArtifact={openArtifact}
       />
     </ToolActionsContext.Provider>
@@ -291,8 +294,6 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       maxWidth={maxWidth}
       headingRef={headingRef}
       needsYouRef={needsYouRef}
-      doneOpen={doneOpen}
-      onDoneOpen={setDoneOpen}
       onOpen={open}
       onBack={() => {
         setViews((stack) => stack.slice(0, -1));
@@ -422,6 +423,7 @@ function pushView(stack: PanelView[], view: PanelView): PanelView[] {
 }
 
 function viewKey(view: PanelView): string {
+  if (view.kind === 'task' || view.kind === 'brief') return `${view.kind}:${view.taskId}`;
   if (view.kind === 'worker') return `worker:${view.workerId}`;
   if (view.kind === 'handoff') return `handoff:${view.path}`;
   if (view.kind === 'diff') return `diff:${view.workerId}:${view.path}`;

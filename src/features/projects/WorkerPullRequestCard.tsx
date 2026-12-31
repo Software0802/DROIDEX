@@ -46,8 +46,8 @@ export function WorkerPullRequestCard({
   );
 }
 
-/** The PR as GitHub has it now, read once when the worker is opened. */
-function usePullRequestRead(
+/** The PR as GitHub has it now, read once when its worker or task is opened. */
+export function usePullRequestRead(
   cwd: string | undefined,
   pr: { url: string; number: number } | undefined,
 ) {

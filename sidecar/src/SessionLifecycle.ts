@@ -2553,15 +2553,10 @@ export class SessionLifecycle {
             const failed = new Error(`Could not settle the session transcript: ${errMsg(error)}`, {
               cause: error,
             });
-            // A reply that was not written fails below. Other outcomes keep their own cause.
             if (end?.status !== 'completed') this.reportTurnError(appSessionId, failed);
-            return this.afterDelegatedFlush(
-              liveSession,
-              turn,
-              isCurrent,
-              end?.status === 'completed' ? { status: 'unwritten', error: failed } : end,
-              usageLimit,
-            );
+            const outcome =
+              end?.status === 'completed' ? { status: 'unwritten' as const, error: failed } : end;
+            return this.afterDelegatedFlush(liveSession, turn, isCurrent, outcome, usageLimit);
           },
         )
         .catch((error: unknown) => {

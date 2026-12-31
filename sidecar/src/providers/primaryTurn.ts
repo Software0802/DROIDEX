@@ -372,6 +372,10 @@ function settleTurnFailure(
     d.updateSummary(appSessionId, { phase: 'paused' });
     return;
   }
+  // A refusal must expose its reset before the error reaches the queue.
+  // Other failures must stop it before a stale limit can let it drain.
+  const failure = failedTurnSummary(error);
+  if (failure.usageLimit) d.updateSummary(appSessionId, failure);
   let reportError: string | undefined;
   if (!isReportedStreamingTranscriptError(error)) {
     const message = errMsg(error);
@@ -382,7 +386,7 @@ function settleTurnFailure(
     }
     d.emitError({ appSessionId, message });
   }
-  d.updateSummary(appSessionId, failedTurnSummary(error));
+  if (!failure.usageLimit) d.updateSummary(appSessionId, failure);
   return reportError;
 }
 

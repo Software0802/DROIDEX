@@ -2,8 +2,8 @@ import type { PrWatchEvent, ServerEvent, TimedPullRequestUpdate } from '@droidex
 import { withPullRequestUpdates } from '../lib/pullRequestNews';
 import type { ReactNode } from 'react';
 import {
-  createContext,
-  useContext,
+  lazy,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useCallback,
@@ -11,7 +11,6 @@ import {
   useReducer,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 import { bridge } from '../lib/bridge';
 import { isProjectLead } from '../lib/listedChats';
@@ -176,7 +175,15 @@ import {
 import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideSecrets';
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
 import { createPromptPreparations } from './promptPreparations';
-import { reduceQueue, type QueueAction } from './storeQueue';
+import { StoreContext, type StoreContextValue } from './storeContext';
+import { loadPromptQueue } from './promptQueueStorage';
+import {
+  holdInterruptedQueues,
+  holdQueue,
+  reduceQueue,
+  withoutQueues,
+  type QueueAction,
+} from './storeQueue';
 import { reduceUtilityPanels, type UtilityPanelsAction } from './storeUtilityPanels';
 import { persistStoreChanges } from './storePersistence';
 import { loadFoundTasks, type FoundTasks } from '../features/suggestions/taskStorage';
@@ -217,6 +224,8 @@ import {
 } from './storeSessionRestore';
 
 export type { ImagePasteQuality } from '../lib/images';
+export type { StoreContextValue } from './storeContext';
+export { useStoreApi, useStoreDispatch, useStoreSelector } from './storeContext';
 
 /** What a design draft's next prompt owes Canvas (spec §4). */
 export interface CanvasDraft {
@@ -341,6 +350,7 @@ export interface AppState {
   specWikiAppSessionId: string | null;
   // Held locally until the current turn finishes, then delivered one at a time.
   promptQueue: Record<string, QueuedPrompt[]>;
+  heldQueues: Partial<Record<string, 'held'>>;
   // Committed composer drafts keyed chat:<appSessionId> or draft:<tileId>.
   composerDrafts: ComposerDrafts;
   returnedAttachments: ReturnedAttachments[];
@@ -812,7 +822,7 @@ export const initialState: AppState = {
   specPlans: {},
   sessionSpecs: {},
   specWikiAppSessionId: null,
-  promptQueue: {},
+  ...loadPromptQueue(),
   composerDrafts: {},
   returnedAttachments: [],
   composerDraftAliases: {},
@@ -928,7 +938,8 @@ function withoutCanvasRequests(
 }
 
 export function reducer(state: AppState, action: Action): AppState {
-  const next = reconcileDraftTiles(reduceAction(state, action), state, action);
+  const reduced = reconcileDraftTiles(reduceAction(state, action), state, action);
+  const next = holdInterruptedQueues(reduced, state, action);
   if (
     next.utilityPanels === state.utilityPanels &&
     next.activeAppSessionId === state.activeAppSessionId
@@ -972,13 +983,6 @@ const CHILD_SESSION_ACTIONS = [
   'CHILD_HISTORY_LOADING',
   'CHILD_HISTORY_LOADING_OLDER',
 ] as const satisfies readonly ChildSessionAction['type'][];
-
-const QUEUE_ACTIONS = [
-  'QUEUE_PROMPT',
-  'REMOVE_QUEUED_PROMPT',
-  'REORDER_QUEUE',
-  'MOVE_QUEUE',
-] as const satisfies readonly QueueAction['type'][];
 
 const UTILITY_PANEL_ACTIONS = [
   'SET_RIGHT_PANEL',
@@ -1156,7 +1160,7 @@ function retireChat(state: AppState, appSessionId: string, deleted: boolean): Ap
     utilityPanels === state.utilityPanels ? state : { ...state, utilityPanels },
     appSessionId,
   );
-  if (!deleted) return closed;
+  if (!deleted) return holdQueue(closed, appSessionId);
   localSessionsAwaitingCatalog.delete(appSessionId);
   markComposerDraftRemoved(`chat:${appSessionId}`);
   markComposerDraftRemoved(`side:${appSessionId}`);
@@ -1164,7 +1168,7 @@ function retireChat(state: AppState, appSessionId: string, deleted: boolean): Ap
     closed.composerDrafts,
     (id) => id === appSessionId,
   );
-  return composerDrafts === closed.composerDrafts ? closed : { ...closed, composerDrafts };
+  return { ...closed, composerDrafts, ...withoutQueues(closed, (id) => id === appSessionId) };
 }
 
 function reduceChatOrganization(state: AppState, action: ActionOf<'chats.organization'>): AppState {
@@ -1888,7 +1892,6 @@ function reduceCoreDomainAction(state: AppState, action: Action): AppState | und
   if (action.type === 'BATCH') return reduceStoreActionBatch(state, action.actions, reducer);
   if (isActionIn(action, SIDE_CHAT_ACTIONS)) return reduceSideChats(state, action);
   if (isActionIn(action, CHILD_SESSION_ACTIONS)) return reduceChildSession(state, action);
-  if (isActionIn(action, QUEUE_ACTIONS)) return reduceQueue(state, action);
   if (isActionIn(action, OUTSIDE_SECRET_ACTIONS)) return reduceOutsideSecrets(state, action);
   if (isActionIn(action, UTILITY_PANEL_ACTIONS)) return reduceUtilityPanels(state, action);
   if (isActionIn(action, VOICE_ACTIONS)) return reduceVoice(state, action);
@@ -1896,6 +1899,7 @@ function reduceCoreDomainAction(state: AppState, action: Action): AppState | und
   if (isActionIn(action, PR_INBOX_ACTIONS)) return reducePrInboxAction(state, action);
   if (isActionIn(action, TAB_STRIP_ACTIONS)) return reduceTabAction(state, action);
   return (
+    reduceQueue(state, action) ??
     reduceSessions(state, action, reducer) ??
     reduceSessionInteractions(state, action) ??
     reduceAgentSettings(state, action)
@@ -1916,17 +1920,6 @@ function reduceAction(state: AppState, action: Action): AppState {
   );
 }
 
-interface StoreContextValue {
-  preparations: ReturnType<typeof createPromptPreparations>;
-  getState: () => AppState;
-  subscribe: (listener: () => void) => () => void;
-  dispatch: React.Dispatch<Action>;
-}
-
-export type { StoreContextValue };
-
-const StoreContext = createContext<StoreContextValue | null>(null);
-
 // Usage and context readings rewrite the sessions map on streaming frames,
 // but they are not a session-list change worth snapshotting. Keep the input
 // reference stable across telemetry-only commits so the debounced snapshot
@@ -1941,6 +1934,8 @@ function useSnapshotSessions(sessions: AppState['sessions']): AppState['sessions
   }, [snapshot]);
   return snapshot;
 }
+
+const QueuedPromptDeliveries = lazy(() => import('../components/composer/QueuedPromptDeliveries'));
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, reduceDispatch] = useReducer(reducer, initialState);
@@ -2146,7 +2141,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [preparations]);
 
-  return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
+  const hasQueue = useMemo(
+    () => Object.values(state.promptQueue).some((queue) => queue.length > 0),
+    [state.promptQueue],
+  );
+  return (
+    <StoreContext.Provider value={store}>
+      {hasQueue && (
+        <Suspense fallback={null}>
+          <QueuedPromptDeliveries />
+        </Suspense>
+      )}
+      {children}
+    </StoreContext.Provider>
+  );
 }
 
 export function StaticStoreProvider({
@@ -2167,61 +2175,6 @@ export function StaticStoreProvider({
     dispatch,
   }));
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
-}
-
-function useStoreContext(): StoreContextValue {
-  const context = useContext(StoreContext);
-  if (!context) throw new Error('useStore must be used within StoreProvider');
-  return context;
-}
-
-export function useStoreApi(): Pick<StoreContextValue, 'getState' | 'subscribe' | 'preparations'> {
-  return useStoreContext();
-}
-
-export function useStoreDispatch(): React.Dispatch<Action> {
-  return useStoreContext().dispatch;
-}
-
-export function useStoreSelector<Selected>(
-  selector: (state: AppState) => Selected,
-  isEqual: (left: Selected, right: Selected) => boolean = Object.is,
-): Selected {
-  const store = useStoreContext();
-  const committedSelectionRef = useRef<{ hasValue: false } | { hasValue: true; value: Selected }>({
-    hasValue: false,
-  });
-  const getSelection = useMemo(() => {
-    let hasMemo = false;
-    let memoizedState: AppState;
-    let memoizedSelection: Selected;
-    return () => {
-      const nextState = store.getState();
-      if (!hasMemo) {
-        hasMemo = true;
-        memoizedState = nextState;
-        const nextSelection = selector(nextState);
-        const committed = committedSelectionRef.current;
-        if (committed.hasValue && isEqual(committed.value, nextSelection)) {
-          memoizedSelection = committed.value;
-          return committed.value;
-        }
-        memoizedSelection = nextSelection;
-        return nextSelection;
-      }
-      if (Object.is(memoizedState, nextState)) return memoizedSelection;
-      const nextSelection = selector(nextState);
-      memoizedState = nextState;
-      if (isEqual(memoizedSelection, nextSelection)) return memoizedSelection;
-      memoizedSelection = nextSelection;
-      return nextSelection;
-    };
-  }, [isEqual, selector, store]);
-  const selection = useSyncExternalStore(store.subscribe, getSelection, getSelection);
-  useEffect(() => {
-    committedSelectionRef.current = { hasValue: true, value: selection };
-  }, [selection]);
-  return selection;
 }
 
 export function shallowEqual<T extends Record<string, unknown>>(left: T, right: T): boolean {

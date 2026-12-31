@@ -2549,19 +2549,13 @@ export class SessionLifecycle {
           () => this.afterDelegatedFlush(liveSession, turn, isCurrent, end, usageLimit),
           (error: unknown) => {
             if (!isCurrent()) return;
-            this.dependencies.emitError({
-              appSessionId,
-              message: `Could not settle the session transcript: ${errMsg(error)}`,
+            const failed = new Error(`Could not settle the session transcript: ${errMsg(error)}`, {
+              cause: error,
             });
-            // A reply that was not written did not complete, as for a typed turn.
-            const failed = error instanceof Error ? error : new Error(errMsg(error));
-            return this.afterDelegatedFlush(
-              liveSession,
-              turn,
-              isCurrent,
-              end?.status === 'completed' ? { status: 'failed', error: failed } : end,
-              usageLimit,
-            );
+            if (end?.status !== 'completed') this.reportTurnError(appSessionId, failed);
+            const outcome =
+              end?.status === 'completed' ? { status: 'unwritten' as const, error: failed } : end;
+            return this.afterDelegatedFlush(liveSession, turn, isCurrent, outcome, usageLimit);
           },
         )
         .catch((error: unknown) => {
@@ -2597,15 +2591,17 @@ export class SessionLifecycle {
     liveSession: LiveSession,
     turn: DelegatedTurn | undefined,
     isCurrent: () => boolean,
-    end: DelegatedTurnEnd | undefined,
+    end: DelegatedTurnEnd | { status: 'unwritten'; error: Error } | undefined,
     usageLimitAtStart: SessionSummary['usageLimit'],
   ): Promise<void> {
     if (liveSession.turn.sendNowInterrupt) await liveSession.turn.sendNowInterrupt;
     if (!isCurrent()) return;
     if (liveSession.turn.isCurrentDelegated(turn)) {
       liveSession.turn.releaseDelegatedTurn(turn);
+      if (end?.status === 'unwritten') end = { status: 'failed', error: end.error };
       this.settleDelegatedTurn(liveSession, turn, end, usageLimitAtStart);
-    }
+    } else if (end?.status === 'unwritten')
+      this.reportTurnError(liveSession.summary.appSessionId, end.error);
     // A newer turn owns the chat now, but a refusal still holds it.
     else if (end?.status === 'failed' && end.error instanceof UsageLimitError)
       this.holdOnRefusal(liveSession, end.error);
@@ -2636,7 +2632,11 @@ export class SessionLifecycle {
     try {
       if (end?.status === 'failed') {
         if (end.error instanceof UsageLimitError) this.holdOnRefusal(liveSession, end.error);
-        else this.dependencies.registry.updateSummary(appSessionId, failedTurnSummary(end.error));
+        else {
+          // An older limit survives this failure. Stop the queue before it sees that reset.
+          this.reportTurnError(appSessionId, end.error);
+          this.dependencies.registry.updateSummary(appSessionId, failedTurnSummary(end.error));
+        }
       } else if (
         end?.status === 'completed' &&
         !stopped &&

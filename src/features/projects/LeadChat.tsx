@@ -82,14 +82,7 @@ export function LeadChat({
     dispatch({ type: 'SEED_COMPOSER', appSessionId: leadChat, text: wakeDraft, focus: true });
     setWakeDraft('');
   }, [leadChat, wakeDraft, dispatch]);
-  // So do messages queued for a lead it replaced: only the composer on screen sends its queue.
-  // Each goes ahead of what waits already, so the latest lead's move first.
   const { earlierLeads } = project;
-  useEffect(() => {
-    if (!leadChat) return;
-    for (const { appSessionId } of earlierLeads?.toReversed() ?? [])
-      dispatch({ type: 'MOVE_QUEUE', fromAppSessionId: appSessionId, toAppSessionId: leadChat });
-  }, [leadChat, earlierLeads, dispatch]);
   const leads = useMemo(
     () => [...(earlierLeads ?? []), project.lead],
     [earlierLeads, project.lead],

@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Menu } from '../../components/ui/Menu';
+import { Tooltip } from '../../components/ui/Tooltip';
 import type { AnchorPoint } from '../../components/ui/usePopoverPosition';
 import { useLongPress } from '../../hooks/useLongPress';
 import { isDesktop, isRemoteClient } from '../../lib/desktop';
@@ -18,7 +19,8 @@ export function ProjectDocumentLink({
   cwd?: string;
   children: ReactNode;
 }) {
-  const anchor = useRef<HTMLButtonElement>(null);
+  const anchor = useRef<HTMLAnchorElement>(null);
+  const pressed = useRef<AnchorPoint | null>(null);
   const [point, setPoint] = useState<AnchorPoint>();
   const press = useLongPress(({ clientX, clientY }) => setPoint({ x: clientX, y: clientY }));
   if (
@@ -41,16 +43,32 @@ export function ProjectDocumentLink({
   };
   return (
     <>
-      <button
-        ref={anchor}
-        type="button"
-        title={path}
-        className="text-left text-link underline decoration-transparent hover:decoration-current"
-        onClick={open}
-        {...press}
-      >
-        {children}
-      </button>
+      {/* Keep the label in text selections and the path out of copied HTML. */}
+      <Tooltip label={path} style={{ display: 'inline' }}>
+        <a
+          ref={anchor}
+          role="link"
+          tabIndex={0}
+          className="text-link underline decoration-transparent hover:decoration-current"
+          onMouseDown={({ clientX, clientY }) => {
+            pressed.current = { x: clientX, y: clientY };
+          }}
+          onClick={({ detail, clientX, clientY }) => {
+            // Dragging within the label ends with a click, too.
+            const start = pressed.current;
+            if (detail && start && Math.hypot(clientX - start.x, clientY - start.y) >= 4) return;
+            open();
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            open();
+          }}
+          {...press}
+        >
+          {children}
+        </a>
+      </Tooltip>
       <Menu
         open={point !== undefined}
         anchorRef={anchor}

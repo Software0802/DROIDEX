@@ -31,11 +31,14 @@ test('Project document links preview the clicked file and cannot bypass workspac
       role: 'primary',
       kind: 'text',
       ts: 1,
-      text: '[Plan]( /tmp/实施包.md) [Start](/tmp/开工%20提示.txt) [Notes](docs/notes.md)',
+      text: 'Read [Plan]( /tmp/实施包.md) and [Start](/tmp/开工%20提示.txt) before [Notes](docs/notes.md).',
     },
   });
   const chat = page.getByRole('region', { name: 'Project chat' });
   const dialog = page.getByRole('dialog');
+  const sentence = 'Read Plan and Start before Notes.';
+  await chat.getByText(sentence).selectText();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(sentence);
   await chat.getByText('Plan', { exact: true }).click();
   await expect(dialog).toContainText('/tmp/实施包.md');
   await page.keyboard.press('Escape');

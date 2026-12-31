@@ -17,7 +17,7 @@ if (!('window' in globalThis)) Object.assign(globalThis, { window: fakeWindow })
 
 const { initialState, StaticStoreProvider } = await import('../../hooks/useStore');
 const { pushEscapeLayer } = await import('../../components/ui/escapeStack');
-const { OutputsPage, OutputsShelf } = await import('./OutputsShelf');
+const { OutputsPage } = await import('./OutputsPage');
 const { EvidenceArtifactView } = await import('./PanelPreviews');
 const { formatNextWait, formatRestrictionNotice, ProjectOverviewStrip } =
   await import('./ProjectOverviewStrip');
@@ -39,7 +39,7 @@ const { ProjectLoadErrorState } = await import('./ProjectRoute');
 const { RoutingRationaleSection } = await import('./ProjectSettingsDialog');
 const { loadProjectOutputs, outputsBySource, outputSource, UNKNOWN_OUTPUT_SOURCE } =
   await import('./projectOutputs');
-const { TasksHome } = await import('./TasksHome');
+const { TasksHome, TASKS_HOME_START } = await import('./TasksHome');
 const { WaitingAnswersContext } = await import('./waitingAnswers');
 
 const NOOP = () => {};
@@ -108,21 +108,8 @@ test('outputSource and outputsBySource never guess Lead when provenance is missi
   );
 });
 
-test('OutputsShelf, OutputsPage, and EvidenceArtifactView expose English error/loading states and trigger attributes', () => {
+test('OutputsPage and EvidenceArtifactView expose English error/loading states and trigger attributes', () => {
   const project = sampleProject();
-  assertMatchesAll(
-    renderToStaticMarkup(
-      createElement(OutputsShelf, {
-        project,
-        artifacts: [],
-        error: 'Library offline',
-        onRetry: NOOP,
-        onOpenArtifact: NOOP,
-        onShowAll: NOOP,
-      }),
-    ),
-    [/project-outputs-error/, /Couldn&#x27;t load outputs: Library offline/, /Retry/],
-  );
   assertMatchesAll(
     renderToStaticMarkup(
       createElement(OutputsPage, {
@@ -187,9 +174,11 @@ test('TasksHome overview strip renders unified English copy, unknown time, new c
       project: sampleProject(overview),
       plan,
       artifacts: [],
-      doneOpen: false,
+      state: TASKS_HOME_START,
+      onState: NOOP,
+      offsetRef: { current: 0 },
       needsYouRef: createRef<HTMLElement>(),
-      onDoneOpen: NOOP,
+      onOpenTask: NOOP,
       onOpenWorker: NOOP,
       onOpenArtifact: NOOP,
       onShowOutputs: NOOP,
@@ -212,7 +201,7 @@ test('TasksHome overview strip renders unified English copy, unknown time, new c
     /2 active restrictions · 1 quarantined/,
     /The lead is checking the result|Waiting for the lead/,
   ]);
-  assert.ok(html.indexOf('Verify zero-network fallback') < html.indexOf('aria-label="Done"'));
+  assert.ok(html.indexOf('Verify zero-network fallback') < html.indexOf('Done <span'));
   assert.equal(
     renderToStaticMarkup(
       createElement(ProjectOverviewStrip, {
@@ -636,8 +625,6 @@ test('ProjectPanel detail keyboard return path restores exact remounted trigger 
         maxWidth: 560,
         headingRef: createRef<HTMLHeadingElement>(),
         needsYouRef: createRef<HTMLElement>(),
-        doneOpen: false,
-        onDoneOpen: NOOP,
         onOpen: NOOP,
         onBack: NOOP,
         onClose: NOOP,

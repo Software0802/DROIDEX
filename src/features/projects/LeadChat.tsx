@@ -57,6 +57,7 @@ export function LeadChat({
   artifacts,
   waitingRef,
   onOpenWorker,
+  onOpenTask,
   onOpenArtifact,
 }: {
   project: ProjectView;
@@ -65,6 +66,7 @@ export function LeadChat({
   /** Where what waits on the user is asked. */
   waitingRef: RefObject<HTMLElement | null>;
   onOpenWorker: (workerId: string) => void;
+  onOpenTask: (taskId: string) => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
 }) {
   const leadId = project.lead.appSessionId;
@@ -129,12 +131,13 @@ export function LeadChat({
       conversation,
       live,
       openWorker: onOpenWorker,
+      openTask: onOpenTask,
       showWaiting: () => {
         waitingRef.current?.focus({ preventScroll: true });
         waitingRef.current?.scrollIntoView({ block: 'start' });
       },
     }),
-    [conversation, live, onOpenWorker, waitingRef],
+    [conversation, live, onOpenWorker, onOpenTask, waitingRef],
   );
   const answered = useCallback(
     (answer: GivenAnswer) => {

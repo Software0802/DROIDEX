@@ -875,7 +875,8 @@ export function leadTools(
       'move_task',
       'Offer the user a one-tap move of a paused task to another harness. Nothing moves until they tap.',
       z.object({ task, note: text(300).describe(PROJECT_PROSE_GUIDE) }),
-      async ({ task: id, note }, record) => {
+      async ({ task: id, note }, record, turn) => {
+        const owner = currentTurn(turn);
         const { task, plan, spec } = await taskFor(record, id);
         const running = task.workers.find((w) => canMessage(w) || w.state === 'queued');
         if (running)
@@ -913,8 +914,12 @@ export function leadTools(
             text: `${spec.title} (${id}): ${note.trim()}`,
             ...offer,
           },
-          current,
+          () => {
+            current();
+            currentTurn(turn);
+          },
         );
+        owner?.announce();
         return { task: id, waiting_id: waitingId, options: offer.options };
       },
     ),

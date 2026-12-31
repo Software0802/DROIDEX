@@ -183,7 +183,7 @@ export function RoutingRationaleSection({
         onClick={onToggle}
       />
       <p className="px-3 pb-1 text-caption text-muted">
-        Read-only in Batch 1. Models do not switch automatically.
+        Read-only. Models do not switch automatically.
       </p>
       <Collapse open={open}>
         <div className="flex min-w-0 flex-col gap-3 px-3 pb-2 pt-1">

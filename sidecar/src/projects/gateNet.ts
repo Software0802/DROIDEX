@@ -320,8 +320,10 @@ interface Heredoc {
   expands: boolean;
 }
 
-interface ShellCommand {
+export interface ShellCommand {
   words: string[];
+  /** Where its output goes or its input comes from. */
+  targets?: string[];
   nested: ShellCommand[][];
   fork?: 'pipe' | 'background';
   after?: '&&' | '||';
@@ -329,11 +331,12 @@ interface ShellCommand {
 
 // A substitution or parenthesized group has its own quotes and working directory.
 // Where a command's output goes is no word of it.
-function shellCommands(source: string): ShellCommand[] {
+export function shellCommands(source: string): ShellCommand[] {
   let i = 0;
   function sequence(end?: ')' | '`'): ShellCommand[] {
     const commands: ShellCommand[] = [];
     let words: string[] = [];
+    let targets: string[] = [];
     let nested: ShellCommand[][] = [];
     let word: string | undefined;
     let quote = '';
@@ -345,18 +348,19 @@ function shellCommands(source: string): ShellCommand[] {
     };
     const finishWord = () => {
       if (word === undefined) return;
-      if (!redirects) words.push(word);
+      (redirects ? targets : words).push(word);
       redirects = false;
       word = undefined;
     };
     const finishCommand = (fork?: ShellCommand['fork']) => {
       finishWord();
       redirects = false;
-      if (words.length || nested.length) {
-        commands.push({ words, nested, fork, after });
+      if (words.length || nested.length || targets.length) {
+        commands.push({ words, targets, nested, fork, after });
         after = undefined;
       }
       words = [];
+      targets = [];
       nested = [];
     };
     const readHeredoc = ({ end, isIndented, expands }: Heredoc) => {

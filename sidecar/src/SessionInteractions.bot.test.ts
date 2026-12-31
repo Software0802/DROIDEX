@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
+
+import type { PermissionKind } from '@droidex/protocol';
 
 import { botToolSet } from './bot/botMcpServer.js';
 import { COMPUTER_USE_CONFIRMATION } from './computerUse/computerUsePolicy.js';
@@ -9,6 +13,8 @@ import {
   latestApprovalRequest,
   permissionInput,
 } from './testing/sessionInteractionsSupport.js';
+import { botStoreDirectory } from './bot/botStore.js';
+import { droidexHistoryDir, droidexUserDataDir } from './droidexPaths.js';
 
 test('a Bot reader runs only its own role tools, the browser and computer use at every autonomy, and is refused any other step without a card', async () => {
   for (const autonomy of ['off', 'low', 'medium', 'high'] as const) {
@@ -150,4 +156,124 @@ test("a step in the user's own chat runs without a card once Bot allows it for t
   assert.equal(latestApprovalRequest(harness.emitted).requestId, 'worker');
   await harness.interactions.respondToApproval('worker', 'worker', 'refuse');
   assert.equal(await held, 'refuse');
+});
+
+test('no Bot reaches what another Bot saved or its folder, however the step names it', async () => {
+  const store = botStoreDirectory(droidexHistoryDir());
+  const homes = join(droidexUserDataDir(), 'bot', 'home');
+  const [own, other] = [join(homes, 'Bot'), join(homes, 'Two-0a1b2c3d')];
+  const record = join(store, 'bot.json');
+  const theirs = join(store, '0a1b2c3d-0000-0000-0000-000000000000.json');
+  for (const folder of [store, own, other]) mkdirSync(folder, { recursive: true });
+  for (const file of [record, theirs, join(own, 'notes.md')]) writeFileSync(file, '{}');
+  symlinkSync(theirs, join(own, 'link.json'));
+  symlinkSync(store, join(own, 'saved'));
+
+  const harness = createInteractionsHarness();
+  const live = harness.addLiveSession('home');
+  live.summary.autonomy = 'high';
+  live.summary.cwd = own;
+  live.summary.botTools = botToolSet('home');
+  harness.interactions.botData = () => ({ folder: own, record });
+  harness.interactions.allowBotStep = () => true;
+  const interactions = harness.interactions.interactionsFor({ id: 'home' });
+  let asked = 0;
+  // As Claude Code does: a step that needs no review runs, any other asks.
+  const run = async (kind: PermissionKind, toolName: string, input: Record<string, unknown>) => {
+    const raw = { toolName, input, cwd: own };
+    if (!interactions.requiresApprovalReview?.(kind, raw)) return 'unasked';
+    const requestId = `step-${String(asked++)}`;
+    return interactions.requestApproval({
+      request: {
+        ...{ appSessionId: 'home', requestId, kind, raw },
+        ...{ canAlwaysAllow: false, title: toolName, detail: '' },
+      },
+      confirmationType: kind,
+    });
+  };
+  const bash = (command: string) => run('exec', 'Bash', { command });
+  const ask = (kind: PermissionKind, raw: Record<string, unknown>) =>
+    interactions.requestApproval({
+      request: {
+        ...{ appSessionId: 'home', requestId: `step-${String(asked++)}`, kind, raw },
+        ...{ canAlwaysAllow: false, title: '', detail: '' },
+      },
+      confirmationType: kind,
+    });
+
+  const refused: [string, () => unknown][] = [
+    ['read', () => run('other', 'Read', { file_path: theirs })],
+    ['read by a relative path', () => run('other', 'Read', { file_path: relative(own, theirs) })],
+    ['read through a link', () => run('other', 'Read', { file_path: join(own, 'link.json') })],
+    ['grep the data', () => run('other', 'Grep', { pattern: 'x', path: droidexHistoryDir() })],
+    ['glob by pattern', () => run('other', 'Glob', { pattern: `${store}/*.json` })],
+    ['edit', () => run('edit', 'Edit', { file_path: theirs })],
+    ['write in its folder', () => run('create', 'Write', { file_path: join(other, 'x.md') })],
+    ['cat', () => bash(`cat '${theirs}'`)],
+    [
+      'cat from the home directory',
+      () => bash(`cat "$HOME/${relative(process.env.HOME ?? '', theirs)}"`),
+    ],
+    ['cat after cd', () => bash(`cd '${store}' && cat *.json`)],
+    ['cat through a linked folder', () => bash('cat saved/0a1b2c3d-*.json')],
+    ['cat in a shell of its own', () => bash(`/bin/zsh -lc "cat '${theirs}'"`)],
+    ['redirect over it', () => bash(`echo {} > '${theirs}'`)],
+    ['a loop over the files', () => bash(`for f in '${store}'/*; do cat "$f"; done`)],
+    ['a variable', () => bash(`D='${store}'; cat "$D/bot.json" "$D/$NAME.json"`)],
+    ['a script argument', () => bash(`python3 -c "open('${theirs}').read()"`)],
+    ['rm a folder', () => bash(`rm -rf '${other}'`)],
+    ['rm its neighbour', () => bash('rm -rf ../Two-*')],
+    ['rm above them', () => bash(`rm -rf '${dirname(homes)}'`)],
+    ['find from above', () => bash(`find '${droidexHistoryDir()}' -name '*.json'`)],
+    ['the automations file', () => bash(`cat '${join(droidexUserDataDir(), 'automations.json')}'`)],
+    [
+      'the suggested tasks',
+      () => bash(`sqlite3 '${join(droidexUserDataDir(), 'suggested-tasks.sqlite')}' 'DELETE'`),
+    ],
+    ['the suggested tasks by a pattern', () => bash(`rm '${droidexUserDataDir()}'/suggested-*`)],
+    // As Droid, Codex and the ACP harnesses word their requests.
+    [
+      'as Droid asks',
+      () => harness.permissionHandler({ id: 'home' })(permissionInput('d', `cat '${theirs}'`)),
+    ],
+    ['as Codex asks to run', () => ask('exec', { command: `/bin/zsh -lc "cat '${theirs}'"` })],
+    ['as Codex asks to change', () => ask('edit', { changes: [{ path: theirs, kind: 'update' }] })],
+    [
+      'as ACP asks',
+      () => ask('other', { toolCallId: 't', kind: 'read', locations: [{ path: theirs }] }),
+    ],
+    [
+      'as ACP searches',
+      () => ask('other', { toolCallId: 's', kind: 'search', rawInput: { path: store } }),
+    ],
+  ];
+  // Only where the disk ignores case does another case name the same file.
+  if (existsSync(theirs.toUpperCase()))
+    refused.push([
+      'read in another case',
+      () => run('other', 'Read', { file_path: theirs.toUpperCase() }),
+    ]);
+  const leaked: string[] = [];
+  // Droid has one word for both refusals.
+  for (const [name, step] of refused)
+    if (!['refuse', 'cancel'].includes(String(await step()))) leaked.push(name);
+  assert.deepEqual(leaked, []);
+  assert.equal(approvalRequests(harness.emitted).length, 0);
+
+  const allowed: [string, () => Promise<string>][] = [
+    ['read its own save', () => run('other', 'Read', { file_path: record })],
+    ['read its own file', () => run('other', 'Read', { file_path: 'notes.md' })],
+    ['grep its folder', () => run('other', 'Grep', { pattern: '/a/b' })],
+    ['edit its own file', () => run('edit', 'Edit', { file_path: join(own, 'notes.md') })],
+    ['cat its own save', () => bash(`cat '${record}'`)],
+    [
+      'ordinary commands',
+      () => bash('cd /workspace && rm -rf dist/* "$TMPDIR/x" && grep -r "a/b" . | cut -d/ -f1'),
+    ],
+    ['read elsewhere', () => run('other', 'Read', { file_path: '/workspace/a.ts' })],
+  ];
+  const held: string[] = [];
+  for (const [name, step] of allowed)
+    if (!['unasked', 'proceed_once'].includes(await step())) held.push(name);
+  assert.deepEqual(held, []);
 });

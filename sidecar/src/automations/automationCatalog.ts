@@ -86,21 +86,21 @@ export class AutomationCatalog {
   async createFromSession(
     input: AutomationInput,
     sourceAppSessionId: string,
-    botId: string | undefined,
+    bot: BotCaller | undefined,
   ): Promise<Automation> {
     return this.options.commit(async () => {
       if (storeHasRunSession(this.options.store(), sourceAppSessionId)) {
         throw new Error('Unattended automation runs cannot create DROIDEX automations.');
       }
       const context = await this.options.sessionContext(sourceAppSessionId);
-      if (!context || (!botId && context.autonomy !== 'high' && context.autonomy !== 'bypass')) {
+      if (!context || (!bot && context.autonomy !== 'high' && context.autonomy !== 'bypass')) {
         throw new Error(
           'Direct automation creation requires High autonomy. Use automation_propose so the user can review and confirm the DROIDEX card.',
         );
       }
       // Bot itself runs at High, which only the user may give an automation.
-      const autonomy = input.autonomy ?? (botId ? 'medium' : context.autonomy);
-      if (botId) assertBotMayRun({ ...input, autonomy });
+      const autonomy = input.autonomy ?? (bot ? 'medium' : context.autonomy);
+      if (bot) assertBotMayRun({ ...input, autonomy });
       const definition = {
         ...input,
         workspaceCwd: input.workspaceCwd === undefined ? context.cwd : input.workspaceCwd,
@@ -111,19 +111,19 @@ export class AutomationCatalog {
           input.reasoningEffort === undefined ? context.reasoningEffort : input.reasoningEffort,
         autonomy,
       };
-      return this.createRecord(definition, botId);
+      return this.createRecord(definition, bot?.botId);
     });
   }
 
   async update(
     id: string,
     patch: AutomationPatch,
-    botId: string | undefined,
-    byBot = botId !== undefined,
+    bot: BotCaller | undefined,
+    byBot = bot !== undefined,
   ): Promise<Automation> {
     return this.options.commit(async () => {
       const current = this.require(id);
-      requireNotAnotherBots(current, botId);
+      requireNotAnotherBots(current, bot);
       const normalized = normalizeAutomationInput({
         target: patch.target ?? current.target,
         files: patch.files ?? current.files,
@@ -212,8 +212,19 @@ export class AutomationCatalog {
   }
 }
 
+/** The Bot that is at an automation. */
+export interface BotCaller {
+  botId: string;
+  isFirst: boolean;
+}
+
+/** What names no Bot was made before there were several, or by the user: the first Bot's. */
+export function isAnotherBots(automation: Automation, bot: BotCaller): boolean {
+  return automation.botId ? automation.botId !== bot.botId : !bot.isFirst;
+}
+
 /** One Bot never changes, runs or removes what another scheduled. */
-export function requireNotAnotherBots(automation: Automation, botId: string | undefined): void {
-  if (botId && automation.botId && automation.botId !== botId)
-    throw new Error('Another Bot made that automation. The user can change it in Automations.');
+export function requireNotAnotherBots(automation: Automation, bot: BotCaller | undefined): void {
+  if (bot && isAnotherBots(automation, bot))
+    throw new Error('Another Bot has that automation. The user can change it in Automations.');
 }

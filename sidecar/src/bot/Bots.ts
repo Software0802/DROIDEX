@@ -174,6 +174,13 @@ export class Bots {
     return this.live().some(({ runtime }) => runtime.allowStep(chat, approval));
   }
 
+  /** What the Bot this session belongs to saved and works in. */
+  dataOf(chat: string) {
+    return this.live()
+      .find(({ runtime }) => runtime.owns(chat))
+      ?.service.ownData();
+  }
+
   consumeGrant(chat: string, approval: ProviderApprovalRequest): Promise<boolean> | undefined {
     return this.live()
       .find(({ runtime }) => runtime.owns(chat))

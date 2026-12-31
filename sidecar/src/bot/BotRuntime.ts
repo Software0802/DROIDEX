@@ -265,7 +265,7 @@ export function sessionManagerHomeHost(
   manager: SessionManager,
   projects: () => OpenProjects | undefined,
   canvases: () => Promise<CanvasWorkspace>,
-  { botId, folderSuffix, keepAwake, isFirst }: BotPlace,
+  { botId, folderSuffix, keepAwake }: BotPlace,
 ): BotHomeHost {
   /** Its open session, unless it is closing. */
   const openSession = (id: string) => {
@@ -365,7 +365,7 @@ export function sessionManagerHomeHost(
     stopCount: (id) => manager.lifecycle.stopCount(id),
     keepAwake,
     // The guess in the composer and the tasks in the panel are the first Bot's alone.
-    ...(isFirst && { suggestions: manager.suggestions }),
+    suggestions: manager.suggestions,
     deliver: (id, prompt, isCurrent, deliveryId, prepare, fileBlocks) =>
       manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
         deliveryId,
@@ -738,7 +738,9 @@ export class BotRuntime {
     files?: string[],
   ): Promise<string> {
     const tasks = this.host.suggestions?.botTasks;
-    const found = task && tasks?.find(task.workspace, task.key);
+    const botId = this.service.peek((bot) => bot.botId);
+    const found =
+      task && tasks?.find(task.workspace, task.key, { botId, isFirst: this.service.isFirst });
     const handed = task && { ...task, brief: found && handedOver(task.workspace, found) };
     const { messageId, isNew } = await this.service.queueHomeMessage(
       text,
@@ -748,7 +750,7 @@ export class BotRuntime {
     );
     if (isNew) {
       this.interactions?.followUser(text, (change) => this.service.recordNewSetting(change));
-      if (task) tasks?.hide(task.workspace, task.key);
+      if (task && found) tasks?.hide(task.workspace, task.key);
     }
     this.wake();
     if (isNew) await this.decisions?.freeHome();
@@ -1150,8 +1152,11 @@ export class BotRuntime {
     if (this.recovered && !this.stopped) {
       this.watches.sync();
       this.userApprovals?.committed();
-      this.host.suggestions?.botChanged(this.service.peek(homeReply));
-      this.host.suggestions?.botTasks.follows(this.service.peek(followedPullRequests));
+      // Both keep one Bot's news, the first one's.
+      if (this.service.isFirst) {
+        this.host.suggestions?.botChanged(this.service.peek(homeReply));
+        this.host.suggestions?.botTasks.follows(this.service.peek(followedPullRequests));
+      }
     }
     this.decisions?.releaseStale().catch((error: unknown) => {
       console.error('Bot could not release a withdrawn request', error);
@@ -1241,6 +1246,7 @@ export class BotRuntime {
     return {
       home: {
         botId: bot.botId,
+        isFirst: this.service.isFirst,
         name: () => this.service.peek(botName),
         said: (words) => this.service.peek((bot) => userWords(bot, words)),
         sent: (chat) => this.news.follow(chat, 'You messaged it.'),

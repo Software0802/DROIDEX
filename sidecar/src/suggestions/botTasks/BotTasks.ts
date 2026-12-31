@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Automation, BotSuggestedTask } from '@droidex/protocol';
+import type { BotCaller } from '../../automations/automationCatalog.js';
 import { errMsg } from '../../errors.js';
 import { git } from '../../gitWorktrees.js';
 import { canonicalRemoteRepo } from '../../pullRequests/prRepo.js';
@@ -94,8 +95,14 @@ export class BotTasks {
     return this.looking;
   }
 
-  find(workspace: string, key: string): Shown | undefined {
-    return this.shown().find(({ task }) => task.workspace === workspace && task.key === key);
+  /** Among all of them, or among what `bot` has: its own, and for the first Bot what DROIDEX found. */
+  find(workspace: string, key: string, bot?: BotCaller): Shown | undefined {
+    return this.shown().find(
+      ({ task }) =>
+        task.workspace === workspace &&
+        task.key === key &&
+        (!bot || (task.botId ? task.botId === bot.botId : bot.isFirst)),
+    );
   }
 
   /** Until what it is about was put right, and comes up again. False when it is no task of Bot's. */
@@ -129,10 +136,16 @@ export class BotTasks {
 
   publish(): void {
     if (!this.isAsked) return;
+    // A few for each Bot, so that one with many crowds no other out.
+    const counts = new Map<string | undefined, number>();
     const tasks = this.shown()
       .sort((left, right) => right.weight - left.weight)
-      .slice(0, SHOWN)
-      .map(({ task }) => task);
+      .map(({ task }) => task)
+      .filter(({ botId }) => {
+        const count = (counts.get(botId) ?? 0) + 1;
+        counts.set(botId, count);
+        return count <= SHOWN;
+      });
     if (isDeepStrictEqual(tasks, this.lastSent)) return;
     this.lastSent = tasks;
     this.host.emit({ type: 'suggestions.botTasks', tasks });
@@ -147,7 +160,7 @@ export class BotTasks {
       );
     });
     const written = this.tasks.writtenByBot().map(
-      ({ workspace, task: { key, title, prompt, ts, outline } }): Shown => ({
+      ({ workspace, task: { key, title, prompt, ts, outline, bot } }): Shown => ({
         task: {
           workspace,
           key,
@@ -158,6 +171,7 @@ export class BotTasks {
           ...(outline && { outline }),
           sources: [],
           notedAt: ts,
+          ...(bot && { botId: bot }),
         },
         brief: prompt,
         isOwn: true,

@@ -90,7 +90,11 @@ function finder(t: TestContext) {
     ...host,
     history: () => ({}),
     whenHistoryKnown: () => Promise.resolve(),
-    chat: () => chat,
+    // A chat named after a Bot is one of its own.
+    chat: (id) =>
+      id.startsWith('bot-')
+        ? ({ ...chat, appSessionId: id, botTools: 'home-0' } as SessionSummary)
+        : chat,
     liveSessionFile: () => undefined,
     changed: () => {
       tasks.publish();
@@ -178,4 +182,51 @@ test('what the user passed on stays away until it was put right and breaks again
     'Get main green again',
     'Fix the failing checks on “Change 1”',
   ]);
+});
+
+test('each Bot sees, leaves and takes back only its own suggested tasks', async (t) => {
+  const { tasks, suggested, shop, look } = finder(t);
+  const first = { botId: 'a', isFirst: true };
+  const later = { botId: 'b', isFirst: false };
+  const brief = (title: string) => ({ title, prompt: `Do this: ${title}.` });
+  // Written before a task recorded its Bot.
+  suggested.suggest('bot-a', brief('Tidy the storeroom shelves'), shop);
+  suggested.suggest('bot-b', brief('Polish the window sign'), shop, later);
+  await look(github(['SUCCESS'], []));
+  const shown = () =>
+    Object.fromEntries(
+      (tasks as unknown as { lastSent: BotSuggestedTask[] }).lastSent.map((task) => [
+        task.title,
+        task.botId,
+      ]),
+    );
+  assert.deepEqual(shown(), {
+    'Tidy the storeroom shelves': undefined,
+    'Polish the window sign': 'b',
+  });
+
+  const none = /No suggested task has that title/;
+  assert.throws(() => suggested.withdraw('bot-b', 'Tidy the storeroom shelves', shop, later), none);
+  assert.throws(() => suggested.withdraw('bot-a', 'Polish the window sign', shop, first), none);
+  const taken = /Another Bot/;
+  assert.throws(
+    () => suggested.suggest('bot-b', brief('Tidy the storeroom shelves'), shop, later),
+    taken,
+  );
+  assert.throws(
+    () => suggested.suggest('bot-a', brief('Polish the window sign'), shop, first),
+    taken,
+  );
+  const [old] = suggested.writtenByBot().filter(({ task }) => task.title.startsWith('Tidy'));
+  assert.equal(tasks.find(old.workspace, old.task.key, later), undefined);
+  assert.ok(tasks.find(old.workspace, old.task.key, first));
+
+  // However many one Bot has, another's still show.
+  for (const room of ['cellar', 'attic', 'office', 'garden', 'porch'])
+    suggested.suggest('bot-a', brief(`Sweep the ${room} floor`), shop, first);
+  assert.equal(shown()['Polish the window sign'], 'b');
+
+  suggested.withdraw('bot-b', 'Polish the window sign', shop, later);
+  suggested.withdraw('bot-a', 'Tidy the storeroom shelves', shop, first);
+  assert.equal(suggested.writtenByBot().length, 5);
 });

@@ -17,6 +17,8 @@ export interface WrittenTask {
   /** The user's own words for it, when it began as an idea of theirs. */
   said: string | null;
   saidAt: number | null;
+  /** The Bot that wrote it. Null for another agent's, and for what a Bot wrote before this was kept. */
+  bot?: string | null;
 }
 
 /** One piece of unfinished work, as it was named at the time. */

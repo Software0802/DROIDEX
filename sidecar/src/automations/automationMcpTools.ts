@@ -1,3 +1,4 @@
+import type { BotCaller } from './automationCatalog.js';
 import { automationFilesSchema, automationTargetSchema } from '@droidex/protocol/wire';
 import { tool } from '@factory/droid-sdk/node';
 import { z } from 'zod/v3';
@@ -95,9 +96,9 @@ type ConversationalAutomationInput = Omit<AutomationInput, 'title'> & {
   title?: string | undefined;
 };
 
-/** `botId` when the tools are a Bot's: it names itself on what it makes. */
-export function createAutomationMcpTools(options: { appSessionId: () => string; botId?: string }) {
-  const forBot = options.botId !== undefined;
+/** `bot` when the tools are a Bot's: it names itself on what it makes. */
+export function createAutomationMcpTools(options: { appSessionId: () => string; bot?: BotCaller }) {
+  const forBot = options.bot !== undefined;
   const requireOpenChat = (input: Pick<AutomationInput, 'target'>) => {
     if (getAutomationManager().writesInProject(input))
       throw new Error('No chat you may write in has that appSessionId.');
@@ -139,7 +140,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
       {},
       safeTool(async () => {
         const manager = getAutomationManager();
-        const snapshot = await manager.snapshot(options.botId);
+        const snapshot = await manager.snapshot(options.bot);
         const automations = snapshot.automations.filter((one) => !manager.writesInProject(one));
         const runs = snapshot.runs.filter((run) => !manager.writesInProject(run.automation));
         return jsonResult({
@@ -194,7 +195,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
         const automation = await getAutomationManager().createFromSession(
           completeToolInput(input),
           options.appSessionId(),
-          options.botId,
+          options.bot,
         );
         // A `once` time that already passed leaves no upcoming run, so the
         // result must not claim the automation is scheduled.
@@ -235,7 +236,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
       safeTool(async ({ id, ...patch }: { id: string } & AutomationPatch) => {
         requireOpenChat(patch);
         await getAutomationManager().requireForAgent(id);
-        const automation = await getAutomationManager().update(id, patch, options.botId);
+        const automation = await getAutomationManager().update(id, patch, options.bot);
         return jsonResult({ ok: true, automationId: automation.id, title: automation.title });
       }),
     ),
@@ -248,7 +249,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
         const automation = await getAutomationManager().setEnabled(
           input.id,
           input.enabled,
-          options.botId,
+          options.bot,
         );
         return jsonResult({ ok: true, automationId: automation.id, enabled: automation.enabled });
       }),
@@ -259,7 +260,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
       { id: z.string().uuid() },
       safeTool(async (input: { id: string }) => {
         await getAutomationManager().requireForAgent(input.id);
-        const run = await getAutomationManager().runNow(input.id, options.botId);
+        const run = await getAutomationManager().runNow(input.id, options.bot);
         return jsonResult({ ok: true, runId: run.id, status: run.status });
       }),
     ),
@@ -269,7 +270,7 @@ export function createAutomationMcpTools(options: { appSessionId: () => string; 
       { id: z.string().uuid() },
       safeTool(async (input: { id: string }) => {
         await getAutomationManager().requireForAgent(input.id);
-        await getAutomationManager().remove(input.id, options.botId);
+        await getAutomationManager().remove(input.id, options.bot);
         return jsonResult({ ok: true, deleted: input.id });
       }),
     ),

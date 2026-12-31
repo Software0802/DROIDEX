@@ -17,6 +17,7 @@ import type { OutsideCaller } from './sidebar/sessionCaller.js';
 import { outsideSessionStartTool, sessionStartTool } from './sidebar/sessionStartTool.js';
 import { sidebarHistoryTools, sidebarTools, type BotSends } from './sidebar/sidebarMcpTools.js';
 import { worktreeTools, type WorktreeHost } from './sidebar/worktreeTools.js';
+import type { BotCaller } from './automations/automationCatalog.js';
 import type { SidebarSessions } from './sidebar/SidebarSessions.js';
 import type { SpawnedChats } from './sidebar/spawnedChats.js';
 import { botTaskTools, taskTools, type TaskSuggester } from './suggestions/tasks/taskTools.js';
@@ -89,15 +90,15 @@ export function createBotSessionsMcpServer(
     secrets: Pick<SecretToolsHost, 'channel'> & { scope: () => SecretScope };
     tasks: TaskSuggester;
   },
-  sends: BotSends,
+  home: BotSends & BotCaller,
 ) {
   return sessionsServer([
     checkLimitsTool(app.limits),
-    ...sidebarTools(appSessionId, app.sidebar, sends),
+    ...sidebarTools(appSessionId, app.sidebar, home),
     ...sidebarHistoryTools(appSessionId, app.sidebar),
     ...worktreeTools(app.worktrees),
     ...secretToolsFor(app.secrets.scope, app.secrets.channel, outsideRunInput),
-    ...botTaskTools(appSessionId, app.tasks),
+    ...botTaskTools(appSessionId, app.tasks, home),
   ]);
 }
 

@@ -15,7 +15,12 @@ import type {
   AutomationRun,
   AutomationSnapshot,
 } from '@droidex/protocol';
-import { AutomationCatalog, requireNotAnotherBots } from './automationCatalog.js';
+import {
+  AutomationCatalog,
+  requireNotAnotherBots,
+  isAnotherBots,
+  type BotCaller,
+} from './automationCatalog.js';
 import { hasModelSelection } from './automationInput.js';
 import { AutomationProposals } from './automationProposals.js';
 import { type SessionCreateCommand } from './automationRunRecord.js';
@@ -181,12 +186,12 @@ export class AutomationManager {
     });
   }
 
-  /** With a Bot's id, without what other Bots made or ran. */
-  async snapshot(botId?: string): Promise<AutomationSnapshot> {
+  /** For a Bot, without what other Bots made or ran. */
+  async snapshot(bot?: BotCaller): Promise<AutomationSnapshot> {
     await this.ready;
     const all = this.snapshotNow();
-    if (!botId) return all;
-    const automations = all.automations.filter((made) => !made.botId || made.botId === botId);
+    if (!bot) return all;
+    const automations = all.automations.filter((made) => !isAnotherBots(made, bot));
     // A run does not say whose it was, so those of a deleted automation are left out too.
     const ids = new Set(automations.map(({ id }) => id));
     return { ...all, automations, runs: all.runs.filter((run) => ids.has(run.automationId)) };
@@ -233,21 +238,21 @@ export class AutomationManager {
   async createFromSession(
     input: AutomationInput,
     sourceAppSessionId: string,
-    botId?: string,
+    bot?: BotCaller,
   ): Promise<Automation> {
     await this.ready;
-    return this.catalog.createFromSession(input, sourceAppSessionId, botId);
+    return this.catalog.createFromSession(input, sourceAppSessionId, bot);
   }
 
-  async update(id: string, patch: AutomationPatch, botId?: string): Promise<Automation> {
+  async update(id: string, patch: AutomationPatch, bot?: BotCaller): Promise<Automation> {
     await this.ready;
-    return this.catalog.update(id, patch, botId);
+    return this.catalog.update(id, patch, bot);
   }
 
-  async setEnabled(id: string, enabled: boolean, botId?: string): Promise<Automation> {
+  async setEnabled(id: string, enabled: boolean, bot?: BotCaller): Promise<Automation> {
     await this.ready;
     // Bot may pause one whatever it would run as.
-    return this.catalog.update(id, { enabled }, botId, botId !== undefined && enabled);
+    return this.catalog.update(id, { enabled }, bot, bot !== undefined && enabled);
   }
 
   /** Turns off what a removed Bot made. It stays in Automations for the user. */
@@ -262,10 +267,10 @@ export class AutomationManager {
     await this.catalog.moveFolder(from, to);
   }
 
-  async remove(id: string, botId?: string): Promise<void> {
+  async remove(id: string, bot?: BotCaller): Promise<void> {
     await this.ready;
     await this.commit(() => {
-      requireNotAnotherBots(this.catalog.require(id), botId);
+      requireNotAnotherBots(this.catalog.require(id), bot);
       if (this.runs.hasActiveFor(id)) {
         throw new Error('Wait for the active automation run to finish before deleting it.');
       }
@@ -277,10 +282,10 @@ export class AutomationManager {
     });
   }
 
-  async runNow(id: string, botId?: string): Promise<AutomationRun> {
+  async runNow(id: string, bot?: BotCaller): Promise<AutomationRun> {
     await this.ready;
-    if (botId) requireNotAnotherBots(this.catalog.require(id), botId);
-    return this.runs.queueManual(id, botId !== undefined);
+    if (bot) requireNotAnotherBots(this.catalog.require(id), bot);
+    return this.runs.queueManual(id, bot !== undefined);
   }
 
   async propose(input: AutomationInput, sourceAppSessionId: string): Promise<AutomationProposal> {

@@ -23,7 +23,7 @@ const ANNOUNCEMENTS: Record<AnnouncementId, ComponentType<{ onClose: () => void 
  * one in which the Bot introduces itself.
  */
 export function Announcements({ afterSetup }: { afterSetup: boolean }) {
-  const { state: remote } = useRemoteAccess();
+  const { state: remote } = useRemoteAccess('background');
   const bot = useBotStatus();
   const browsers = useSignInBrowsers();
   const isNew: Record<AnnouncementId, boolean> = {

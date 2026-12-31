@@ -27,7 +27,7 @@ function firstPending(state: RemoteState | null) {
 // decision is not a denial; the request stays pending and the Devices card
 // offers it again.
 export function RemoteApprovalPanel() {
-  const { state, run } = useRemoteAccess();
+  const { state, run } = useRemoteAccess('background');
   const isDismissed = useRemoteApprovalDismissed();
   const request = firstPending(state);
   const shown = request !== null && !isDismissed(request.id) ? request : null;

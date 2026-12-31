@@ -127,6 +127,8 @@ export class CodexToolBridge {
         this.session.interactions.sessionFolder?.(),
       ) ?? libraryToolDisplay(serverName, tool.name);
     return this.session.prompts.ask(id, threadId, async (signal) => {
+      const raw = { toolName: `mcp__${serverName}__${tool.name}`, input };
+      const reviewRequired = this.session.interactions.requiresApprovalReview?.('mcp', raw);
       const outcome = await this.session.interactions.requestApproval({
         signal,
         request: {
@@ -136,7 +138,7 @@ export class CodexToolBridge {
           canAlwaysAllow: Boolean(signature),
           title: display?.title ?? automationToolDisplayTitle(serverName, tool.name) ?? tool.name,
           detail: display?.detail ?? JSON.stringify(input),
-          raw: { toolName: `mcp__${serverName}__${tool.name}`, input },
+          raw,
         },
         confirmationType: 'mcp_tool',
         mcpTools: [permissionTarget({ serverName, toolName: tool.name }, input)],
@@ -149,7 +151,13 @@ export class CodexToolBridge {
         this.session.turnId() !== turnId
       )
         return reply('This DROIDEX turn ended before the tool ran.', false);
-      if (!outcome.startsWith('proceed')) return reply('The user declined this tool.', false);
+      if (!outcome.startsWith('proceed')) {
+        const userDeclined = outcome === 'refuse' && reviewRequired === false;
+        return reply(
+          userDeclined ? 'The user declined this tool.' : 'This tool was not approved.',
+          false,
+        );
+      }
       return await run(tool, input, signal);
     });
   }

@@ -52,6 +52,7 @@ import { launchGuidance, toolGuide } from './toolGuide.js';
 import { MANAGED_BY_BOT } from './ownedSession.js';
 import { isCurrentBotToolSet } from './bot/botMcpServer.js';
 
+import type { LibraryService } from './library/LibraryService.js';
 import type { SessionRegistry } from './SessionRegistry.js';
 import type { PrimaryAutomaticCompactionTarget, SessionCompaction } from './SessionCompaction.js';
 import type { SessionEventFlow } from './SessionEventFlow.js';
@@ -107,6 +108,8 @@ const MAX_RECENT_STEER_OUTCOMES = 64;
 const SEND_NOW_INTERRUPT_WAIT_MS = 5_000;
 
 export type SessionCreateCommand = Extract<ClientCommand, { type: 'session.create' }> & {
+  /** Background material may no longer be shareable when the first turn starts. */
+  allowPrompt?: () => boolean;
   /** Set when the user typed the first prompt. */
   onUserDelivery?: SessionPrompt['onUserDelivery'];
   /** The Library files the first prompt carries, already resolved to exact versions. */
@@ -171,10 +174,7 @@ function withGuidance(...parts: (string | undefined)[]): { systemPromptAppend?: 
   return systemPromptAppend ? { systemPromptAppend } : {};
 }
 
-/**
- * The prompt the app opens a chat with, when only the launch's own
- * beforeFirstTurn work decides it. Its receipt says whether the runtime took it.
- */
+/** Read the opening prompt after beforeFirstTurn. Its receipt records runtime acceptance. */
 interface FirstTurn {
   fileBlocks?: PromptFileBlock[];
   prompt: () => string | undefined;
@@ -209,6 +209,7 @@ export type AutomaticSessionLaunch = (
 export interface ScheduledTurnOptions {
   fileBlocks?: PromptFileBlock[];
   wakingProjectLead?: boolean;
+  permissionReview?: true;
   autoFix?: boolean;
   deliveryId?: string;
   /** Runs once the chat is open and idle, before the prompt. Resolves to why nothing may be sent. */
@@ -224,26 +225,21 @@ export interface SessionPrompt {
   fileBlocks?: readonly PromptFileBlock[];
   // See PrimaryTurnRequest.appStarted: set for a turn the app owes the chat.
   appStarted?: { notice?: string };
-  // A typed steer is listed as pending until the model
-  // takes it in, whether the harness holds it or it waits on the queue.
+  // A typed steer stays pending in the queue or harness until the model takes it.
   steerId?: string;
   // Written on the user prompt row before provider dispatch so receipts reconcile by id.
   deliveryId?: string;
   // When it was sent, relative to the chat's other prompts.
   order: number;
-  // Nobody typed it (a scheduled delivery, a message from another chat), so
-  // the chat has not shown it and the turn draws it.
+  // The turn draws scheduled and relayed prompts because the chat has yet to show them.
   announce?: true;
+  permissionReview?: true;
   autoFix?: boolean;
-  // The chat already shows it, on the row of the question it answers, which has
-  // to say so when Stop takes the answer back.
+  // Stop marks a withdrawn answer on its original question row.
   onQuestionRow?: { unsent: () => void };
-  // The sender's guard on a message from another chat. Once it turns false the
-  // prompt is dropped wherever it waits, as a Stop drops it.
+  // The sending chat can withdraw its prompt wherever it waits.
   isCurrent?: () => boolean;
-  // What the Canvas pane had selected when this prompt was composed. It stays
-  // with the prompt wherever it waits, so a later selection change cannot
-  // retarget it, and the turn that runs it mints its lease from this.
+  // Keep the original Canvas selection so a queued prompt can only lease that target.
   canvasContext?: CanvasTurnContext;
   attachments?: readonly TurnAttachment[];
   delivery?: SteeredReportDelivery;
@@ -285,7 +281,10 @@ export interface LiveSession {
   // Running MCP handles reused when compaction swaps the provider session.
   mcpConfigs: McpServerConfig[];
   /** What its harness was told when it opened, which a compaction's replacement needs again. */
-  readonly told?: Pick<ProviderOpenInput, 'appDesignSystem' | 'systemPromptAppend'>;
+  readonly told?: Pick<
+    ProviderOpenInput,
+    'appDesignSystem' | 'systemPromptAppend' | 'memoryHeader'
+  >;
   todoDisabled?: boolean;
   compacting?: boolean; // Manual-compaction overlap guard; auto-compaction is separate.
   unsubscribe?: () => void; // Primary provider notification subscription, replaced on swap.
@@ -307,25 +306,7 @@ export interface SessionLifecycleDependencies {
   providerStatus?: (kind: ProviderKind) => ProviderStatus | undefined;
   // The Library's context for a chat outside any Project: its memory header,
   // outputs folder and the harness's own memory switch.
-  prepareSessionLaunch?: (input: {
-    appSessionId?: string;
-    provider: ProviderKind;
-    cwd?: string;
-  }) => {
-    bindSession?: (appSessionId: string) => void;
-    systemPromptAppend?: string;
-    extraEnv?: Record<string, string>;
-    disableNativeMemory?: boolean;
-  };
-  restoreSessionLaunch?: (input: {
-    appSessionId: string;
-    provider: ProviderKind;
-    cwd?: string;
-  }) => {
-    systemPromptAppend?: string;
-    extraEnv?: Record<string, string>;
-    disableNativeMemory?: boolean;
-  };
+  library?: Pick<LibraryService, 'prepareLaunch' | 'restoreLaunch'>;
   registry: SessionRegistry<LiveSession>;
   ensureConnected: () => void;
   whenSessionHistoryReady: () => Promise<void>;
@@ -628,7 +609,7 @@ export class SessionLifecycle {
     kind: ProviderKind;
     runtimeCwd: string;
     appDesignSystem?: Awaited<ReturnType<typeof readDesignSystemManifest>>;
-    launchContext?: ReturnType<NonNullable<SessionLifecycleDependencies['prepareSessionLaunch']>>;
+    launchContext?: ReturnType<LibraryService['prepareLaunch']>;
     interactionMode: ReturnType<typeof createInteractionModeForCommand>;
     autonomy: ReturnType<typeof requireAutonomyForCommand>;
     primary: ReturnType<typeof createModelDefaultsForProvider>;
@@ -813,10 +794,11 @@ export class SessionLifecycle {
           ? undefined
           : withoutUnusableMemory(
               launch.kind,
-              d.prepareSessionLaunch?.({
+              d.library?.prepareLaunch({
                 appSessionId: requestedAppSessionId,
                 provider: launch.kind,
-                cwd: appCwd || runtimeCwd,
+                cwd: appCwd,
+                runtimeCwd,
               }),
             );
       const openInput = this.buildProviderCreateOptions({
@@ -846,7 +828,7 @@ export class SessionLifecycle {
       this.requireOpenAdmission();
 
       const appSessionId = requestedAppSessionId ?? providerSession.providerSessionId;
-      launchContext?.bindSession?.(appSessionId);
+      launchContext?.bindSession(appSessionId);
       const summary = this.finalizeCreatedSummary({
         command,
         launch,
@@ -942,6 +924,7 @@ export class SessionLifecycle {
               command.canvasContext,
               command.attachments,
             ),
+            isCurrent: command.allowPrompt,
             onUserDelivery: command.onUserDelivery,
             fileBlocks: command.fileBlock && [command.fileBlock],
           };
@@ -1165,7 +1148,7 @@ export class SessionLifecycle {
     ref: { id: string; purpose?: SessionSummary['sessionPurpose'] };
     runtimeCwd: string;
     appDesignSystem?: Awaited<ReturnType<typeof readDesignSystemManifest>>;
-    restoredContext?: ReturnType<NonNullable<SessionLifecycleDependencies['restoreSessionLaunch']>>;
+    restoredContext?: ReturnType<LibraryService['restoreLaunch']>;
     mcp: StartedLocalMcpResources;
     extraEnv?: Readonly<Record<string, string>>;
   }): Parameters<Provider['resume']>[1] {
@@ -1361,10 +1344,11 @@ export class SessionLifecycle {
           ? undefined
           : withoutUnusableMemory(
               kind,
-              d.restoreSessionLaunch?.({
+              d.library?.restoreLaunch({
                 appSessionId,
                 provider: kind,
-                cwd: historical?.cwd && historical.cwd.length > 0 ? historical.cwd : runtimeCwd,
+                cwd: historical?.workspaceKind === 'none' ? undefined : historical?.cwd,
+                runtimeCwd,
               }),
             );
       const openInput = this.buildProviderResumeOptions({
@@ -1505,7 +1489,14 @@ export class SessionLifecycle {
     appSessionId: string,
     prompt: string,
     isCurrent: () => boolean,
-    { wakingProjectLead, autoFix, deliveryId, prepare, fileBlocks }: ScheduledTurnOptions = {},
+    {
+      wakingProjectLead,
+      permissionReview,
+      autoFix,
+      deliveryId,
+      prepare,
+      fileBlocks,
+    }: ScheduledTurnOptions = {},
   ): Promise<AutomationDeliveryReceipt> {
     // Lead wakes bypass the soft cap so workers waiting on the lead cannot deadlock.
     const automatic = !wakingProjectLead;
@@ -1526,6 +1517,7 @@ export class SessionLifecycle {
                 ...sessionPrompt(text),
                 fileBlocks,
                 announce: true,
+                permissionReview,
                 autoFix,
                 ...(idForDelivery ? { deliveryId: idForDelivery } : {}),
               },
@@ -1630,10 +1622,7 @@ export class SessionLifecycle {
     });
   }
 
-  /**
-   * The answer to a question the agent did not stop for: steers the running
-   * turn, or starts the next one. Another chat's answer is not the user typing.
-   */
+  /** An answer to a nonblocking question steers this turn or starts the next one. */
   async sendAnswer(
     appSessionId: string,
     text: string,
@@ -1647,8 +1636,7 @@ export class SessionLifecycle {
     });
   }
 
-  // A redelivered prompt keeps what it was sent with, so one nobody typed is
-  // still drawn when it finally runs.
+  // Redelivery preserves the flag that tells the turn to draw the prompt.
   private async sendPrompt(requestedAppSessionId: string, prompt: SessionPrompt): Promise<void> {
     const admitted = await this.admitPrompt(requestedAppSessionId, prompt);
     if (admitted === 'held') return;
@@ -1662,8 +1650,6 @@ export class SessionLifecycle {
     await this.handOver(requestedAppSessionId, admitted, prompt);
   }
 
-  // Gives an admitted prompt to the chat: into the running turn, behind it, or
-  // as the next turn.
   private async handOver(
     requestedAppSessionId: string,
     admitted: AdmittedPrompt,
@@ -1722,10 +1708,8 @@ export class SessionLifecycle {
   }): Promise<void> {
     const { liveSession, session, canvasTurn, prompt, steerId, outcome, isCurrent } = input;
     const appSessionId = liveSession.summary.appSessionId;
-    // Send now may have queued it again just as the harness delivered it. It
-    // leaves the queue at once, so a turn settling while the row is written
-    // cannot send it a second time; the list is published after the row, since
-    // the chat drops its pending bubble once the steer leaves it.
+    // Send now can requeue this steer. Remove it before writing the row to prevent a second send.
+    // Publish the queue afterward so the row appears before its pending bubble disappears.
     liveSession.turn.removePending(prompt);
     this.rememberSteerOutcome(
       liveSession,
@@ -1734,14 +1718,19 @@ export class SessionLifecycle {
     );
     if (outcome === true) prompt.delivery?.acknowledged?.();
     if (outcome === true) prompt.onUserDelivery?.(appSessionId);
-    // The original turn may have settled or its provider been replaced while
-    // steer delivery awaited. Only that turn's handle can mint this lease.
+    // Only the original turn can announce the reply or grant a Canvas lease after delivery.
     if (
       outcome !== 'withdrawn' &&
       this.dependencies.registry.getLive(appSessionId) === liveSession &&
       liveSession.session === session &&
       liveSession.canvasTurn === canvasTurn
     ) {
+      if (
+        outcome === true &&
+        (prompt.onUserDelivery || prompt.onQuestionRow) &&
+        liveSession.summary.permissionReview
+      )
+        this.dependencies.registry.updateSummary(appSessionId, { permissionReview: undefined });
       canvasTurn?.addSteer(prompt.canvasContext);
     }
     if (outcome !== 'withdrawn' && !prompt.onQuestionRow) {
@@ -2517,6 +2506,7 @@ export class SessionLifecycle {
         this.dependencies.registry.updateSummary(appSessionId, {
           phase: 'running',
           interruptReason: undefined,
+          permissionReview: undefined,
           ...liveSession.turn.summaryFields(!!liveSession.session.withdrawSteer),
         });
         return;
@@ -2541,19 +2531,13 @@ export class SessionLifecycle {
           () => this.afterDelegatedFlush(liveSession, turn, isCurrent, end, usageLimit),
           (error: unknown) => {
             if (!isCurrent()) return;
-            this.dependencies.emitError({
-              appSessionId,
-              message: `Could not settle the session transcript: ${errMsg(error)}`,
+            const failed = new Error(`Could not settle the session transcript: ${errMsg(error)}`, {
+              cause: error,
             });
-            // A reply that was not written did not complete, as for a typed turn.
-            const failed = error instanceof Error ? error : new Error(errMsg(error));
-            return this.afterDelegatedFlush(
-              liveSession,
-              turn,
-              isCurrent,
-              end?.status === 'completed' ? { status: 'failed', error: failed } : end,
-              usageLimit,
-            );
+            if (end?.status !== 'completed') this.reportTurnError(appSessionId, failed);
+            const outcome =
+              end?.status === 'completed' ? { status: 'unwritten' as const, error: failed } : end;
+            return this.afterDelegatedFlush(liveSession, turn, isCurrent, outcome, usageLimit);
           },
         )
         .catch((error: unknown) => {
@@ -2589,15 +2573,17 @@ export class SessionLifecycle {
     liveSession: LiveSession,
     turn: DelegatedTurn | undefined,
     isCurrent: () => boolean,
-    end: DelegatedTurnEnd | undefined,
+    end: DelegatedTurnEnd | { status: 'unwritten'; error: Error } | undefined,
     usageLimitAtStart: SessionSummary['usageLimit'],
   ): Promise<void> {
     if (liveSession.turn.sendNowInterrupt) await liveSession.turn.sendNowInterrupt;
     if (!isCurrent()) return;
     if (liveSession.turn.isCurrentDelegated(turn)) {
       liveSession.turn.releaseDelegatedTurn(turn);
+      if (end?.status === 'unwritten') end = { status: 'failed', error: end.error };
       this.settleDelegatedTurn(liveSession, turn, end, usageLimitAtStart);
-    }
+    } else if (end?.status === 'unwritten')
+      this.reportTurnError(liveSession.summary.appSessionId, end.error);
     // A newer turn owns the chat now, but a refusal still holds it.
     else if (end?.status === 'failed' && end.error instanceof UsageLimitError)
       this.holdOnRefusal(liveSession, end.error);
@@ -2628,7 +2614,11 @@ export class SessionLifecycle {
     try {
       if (end?.status === 'failed') {
         if (end.error instanceof UsageLimitError) this.holdOnRefusal(liveSession, end.error);
-        else this.dependencies.registry.updateSummary(appSessionId, failedTurnSummary(end.error));
+        else {
+          // An older limit survives this failure. Stop the queue before it sees that reset.
+          this.reportTurnError(appSessionId, end.error);
+          this.dependencies.registry.updateSummary(appSessionId, failedTurnSummary(end.error));
+        }
       } else if (
         end?.status === 'completed' &&
         !stopped &&
@@ -3084,6 +3074,7 @@ export class SessionLifecycle {
       d.registry.updateSummary(stableAppSessionId, {
         phase: 'running',
         interruptReason: undefined,
+        permissionReview: prompt.permissionReview,
         ...liveSession.turn.summaryFields(!!liveSession.session.withdrawSteer),
       });
       turn = d.runPrimaryTurn(liveSession, {
@@ -3442,7 +3433,7 @@ function createLiveSession(
   session: ProviderSession,
   droid: FactorySession | undefined,
   mcp: StartedLocalMcpResources,
-  { appDesignSystem, systemPromptAppend }: NonNullable<LiveSession['told']>,
+  { appDesignSystem, systemPromptAppend, memoryHeader }: NonNullable<LiveSession['told']>,
   workerPorts?: WorkerPortUse,
 ): LiveSession {
   if (mcp.connectors?.missing.length) summary.failedMcpServers = [...mcp.connectors.missing];
@@ -3456,7 +3447,7 @@ function createLiveSession(
     turn: new PrimaryTurnState(),
     mcpServers: mcp.servers,
     mcpConfigs: mcp.configs,
-    told: { appDesignSystem, systemPromptAppend },
+    told: { appDesignSystem, systemPromptAppend, memoryHeader },
     ...(mcp.mcpChange === undefined ? {} : { mcpChange: mcp.mcpChange }),
     ...(mcp.connectors ? { connectors: mcp.connectors } : {}),
     autoCompacting: false,

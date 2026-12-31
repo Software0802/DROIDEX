@@ -53,6 +53,13 @@ export const createSession = (input: CommandInput<'session.create'>) => {
 
 export const forkSession = (input: CommandInput<'session.fork'>) => {
   requireAgentWorkAvailable();
+  // A continuation shares history with the account the user just chose.
+  // Never queue it for a later connection, which may have a different login.
+  if (input.lineage === 'fork' && input.provider) {
+    if (!bridge.sendIfConnected({ type: 'session.fork', ...input }))
+      throw new Error('Reconnect to DROIDEX and choose the agent again.');
+    return;
+  }
   bridge.send({ type: 'session.fork', ...input });
 };
 
@@ -75,8 +82,8 @@ export const checkHarnessClis = () => {
 export const installHarnessCli = (provider: HarnessCliProvider, channel: InstallChannel) => {
   bridge.send({ type: 'harness.cli.install', provider, channel });
 };
-export const updateHarnessCli = (provider: HarnessCliProvider) => {
-  bridge.send({ type: 'harness.cli.update', provider });
+export const updateHarnessCli = (provider: HarnessCliProvider, requestId?: string) => {
+  bridge.send({ type: 'harness.cli.update', provider, requestId });
 };
 export const requestDroidProxyStatus = () => {
   bridge.send({ type: 'droidproxy.status' });

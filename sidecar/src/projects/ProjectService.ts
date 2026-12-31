@@ -2395,6 +2395,9 @@ export class ProjectService {
     return this.change(async () => {
       for (const record of this.records) {
         retireClaims(record);
+        // A failed lead can restore its last batch. A retired callback is gone for good.
+        const batch = this.leadBatches.get(record.id);
+        if (batch) batch.wakes = batch.wakes.filter((wake) => !matches(wake));
         const inbox = record.inbox.filter((wake) => !matches(wake) || this.sentWakes.has(wake.id));
         if (inbox.length !== record.inbox.length)
           await this.writeLeadAfter(await this.replace({ ...record, inbox }));

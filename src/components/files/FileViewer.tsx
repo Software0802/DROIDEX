@@ -6,7 +6,7 @@ import { useOpenedImageName } from '../composer/useAttachmentDisplayName';
 import { ImageLightbox } from '../media/ImageLightbox';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
-import { AttachedFileBody, revealAttachedFile, useAttachedFile } from './AttachedFile';
+import { AttachedFileBody, useAttachedFile } from './AttachedFile';
 import { liftPicture } from './pictureFlight';
 import { ViewerHeader } from './ViewerHeader';
 
@@ -24,7 +24,7 @@ export function FileViewer({
   onOpenBeside?: (opened: OpenedImages) => void;
 }) {
   return opened.kind === 'file' ? (
-    <FileDialog path={opened.path} name={opened.name} onClose={onClose} />
+    <FileDialog opened={opened} onClose={onClose} />
   ) : (
     <PictureDialog opened={opened} onClose={onClose} onOpenBeside={onOpenBeside} />
   );
@@ -63,21 +63,21 @@ function PictureDialog({
   );
 }
 
-function FileDialog({ path, name, onClose }: { path: string; name: string; onClose: () => void }) {
-  const { loaded, meta } = useAttachedFile(path);
+function FileDialog({
+  opened,
+  onClose,
+}: {
+  opened: Extract<OpenedFiles, { kind: 'file' }>;
+  onClose: () => void;
+}) {
+  const { path, name } = opened;
+  const { loaded, meta, reveal } = useAttachedFile(opened);
   // A recording is one player, so its dialog is only as tall as that.
   const compact = fileKindInfo(attachmentDisplayName(path)).kind === 'audio';
   return (
     <Dialog onClose={onClose} size={compact ? 'content' : 'expanded'}>
       <ViewerHeader title={name} meta={meta} onClose={onClose}>
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={FolderOpen}
-          onClick={() => {
-            revealAttachedFile(path);
-          }}
-        >
+        <Button variant="ghost" size="sm" icon={FolderOpen} onClick={reveal}>
           Show in folder
         </Button>
       </ViewerHeader>

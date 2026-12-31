@@ -167,6 +167,7 @@ const diagnostics = createDiagnostics({
 });
 const agentSecrets = createAgentSecrets({
   app,
+  isPrivacyModeEnabled: () => privacyMode.isEnabled(),
   safeStorage,
   notifyChanged: () => {
     if (isWindowUsable(getMainWindow())) getMainWindow().webContents.send('secrets-changed');
@@ -379,6 +380,7 @@ if (
 // Before diagnostics writes into userData, or a new install looks like an old one.
 const remoteAccess = createRemoteAccess({
   app,
+  isPrivacyModeEnabled: () => privacyMode.isEnabled(),
   safeStorage,
   powerSaveBlocker,
   hostModule: path.join(

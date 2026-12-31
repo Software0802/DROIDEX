@@ -1,5 +1,15 @@
 import { createCropMutations, createPendingAdditions } from '../../hooks/attachmentStaging';
-import type { ComposerDraftImage, ComposerDraftPastedFile } from './composerDrafts';
+import type { AppState } from '../../hooks/useStore';
+import {
+  clearSentLibraryArtifacts,
+  stagedLibraryArtifacts,
+  stageLibraryArtifacts,
+} from '../library/stagedLibraryArtifacts';
+import {
+  composerDraftIsEmpty,
+  type ComposerDraftImage,
+  type ComposerDraftPastedFile,
+} from './composerDrafts';
 
 export interface ComposerDraftStagingEntry {
   additions: ReturnType<typeof createPendingAdditions>;
@@ -13,6 +23,21 @@ export interface ComposerDraftStagingEntry {
 // In-flight encodes and crops are promises, so they cannot live in the serializable
 // draft record. This keyed owner is what lets them settle into the chat they began in.
 const entries = new Map<string, ComposerDraftStagingEntry>();
+
+export function hasDraftContent(
+  state: Pick<AppState, 'composerDrafts' | 'returnedAttachments'>,
+  tileId: string,
+): boolean {
+  const key = `draft:${tileId}`;
+  const draft = state.composerDrafts[key];
+  if (draft && !composerDraftIsEmpty(draft)) return true;
+  // A failed send's Library items reach staging only after the batch commits.
+  return (
+    entries.get(key)?.additions.pending() === true ||
+    stagedLibraryArtifacts(key).length > 0 ||
+    state.returnedAttachments.some((item) => item.key === key && item.artifacts.length > 0)
+  );
+}
 
 export function composerDraftStagingEntry(
   key: string,
@@ -42,6 +67,11 @@ export function reserveComposerDraftSequence(entry: ComposerDraftStagingEntry): 
 }
 
 export function rekeyComposerDraftStaging(from: string, to: string): void {
+  // Submit already cleared the files it sent. What remains belongs to the next message.
+  const remaining = stagedLibraryArtifacts(from);
+  stageLibraryArtifacts(to, remaining);
+  clearSentLibraryArtifacts(from, remaining);
+
   const entry = entries.get(from);
   if (!entry) return;
   entries.delete(from);

@@ -25,6 +25,7 @@ import type {
 } from './providers/session.js';
 import { AgentProcessMonitor } from './processes/AgentProcessMonitor.js';
 import { runPrimaryTurn } from './providers/primaryTurn.js';
+import { UsageLimitError } from './providers/usageLimit.js';
 import { SessionVoice } from './providers/SessionVoice.js';
 import { SessionEventFlow } from './SessionEventFlow.js';
 import { ClaudeProvider } from './providers/claude/ClaudeProvider.js';
@@ -2870,6 +2871,67 @@ test('a resumed Droid Bot chat keeps its tool set, which its approvals key on, a
     assert.equal(live.summary.autonomy, level);
     await h.lifecycle.closeAll();
   }
+});
+
+test('a delegated failure after a refusal stops the queue before publishing the old limit', async (t) => {
+  let failFlush = false;
+  const h = createHarness([], undefined, {
+    settleStreaming: async () => {
+      if (failFlush) throw new Error('could not save');
+    },
+  });
+  t.after(() => h.lifecycle.closeAll());
+  const session = new FakeFactorySession('delegated', {}, h.calls);
+  let notify: (running: boolean, end?: DelegatedTurnEnd) => void = () => assert.fail('no listener');
+  h.setProvider(
+    delegatingProvider(h, session, (listener) => {
+      notify = listener;
+    }),
+  );
+  await h.lifecycle.create(createCommand());
+  const live = requireLive(h, 'delegated');
+  await live.turn.turnPromise;
+  const finish = async (end: DelegatedTurnEnd) => {
+    notify(true);
+    const start = h.events.length;
+    notify(false, end);
+    await live.turn.delegatedTurnSettled;
+    return h.events.slice(start);
+  };
+  for (const resetsAt of [1, 2]) {
+    const error = new UsageLimitError('limit', { resetsAt });
+    const refused = await finish({ status: 'failed', error });
+    assert.ok(refused.every((event) => event.type !== 'error'));
+    assert.deepEqual(live.summary.usageLimit, { resetsAt });
+  }
+  const failed = await finish({ status: 'failed', error: new Error('disconnected') });
+  assert.deepEqual(failed[0], {
+    type: 'error',
+    appSessionId: 'delegated',
+    message: 'disconnected',
+  });
+  assert.equal(live.summary.phase, 'failed');
+  assert.deepEqual(live.summary.usageLimit, { resetsAt: 2 });
+  failFlush = true;
+  const unwritten = await finish({ status: 'completed' });
+  assert.equal(unwritten.filter((event) => event.type === 'error').length, 1);
+
+  // The provider starts again before the rejected write settles.
+  const start = h.events.length;
+  notify(true);
+  notify(false, { status: 'completed' });
+  notify(true);
+  failFlush = false;
+  await new Promise((resolve) => setImmediate(resolve));
+  const errors = h.events.slice(start).filter((event) => event.type === 'error');
+  assert.deepEqual(
+    errors.map((event) => event.message),
+    ['Could not settle the session transcript: could not save'],
+  );
+  assert.equal(live.summary.phase, 'running');
+  assert.equal(live.turn.streaming, true);
+  notify(false, { status: 'completed' });
+  await live.turn.delegatedTurnSettled;
 });
 
 test("delegated notifications preserve a running typed turn's leases and interrupt state", async () => {

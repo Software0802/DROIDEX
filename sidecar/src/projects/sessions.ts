@@ -257,6 +257,33 @@ export class ProjectSessions implements ProjectPort {
     return this.host.registry.getLive(appSessionId) !== undefined;
   }
 
+  currentTurn(appSessionId: string) {
+    const live = this.host.registry.getLive(appSessionId);
+    if (!live) return;
+    const turn = live.turn.delegatedTurnOpen ? live.turn.delegatedTurn : live.turn.typedTurn;
+    if (!turn) return;
+    return {
+      identity: turn.identity,
+      autoFix: this.host.isAutoFixTurn(appSessionId),
+      announce: () => {
+        this.host.interactions.announceTurn(appSessionId, turn.identity);
+      },
+    };
+  }
+
+  canReviewPermission(appSessionId: string): boolean {
+    const live = this.host.registry.getLive(appSessionId);
+    return (
+      live?.summary.appSessionId === appSessionId &&
+      !live.turn.interrupting &&
+      !live.turn.closeMode &&
+      !this.host.isAutoFixTurn(appSessionId) &&
+      !live.session.isClosed &&
+      live.session.autonomy === 'bypass' &&
+      live.summary.autonomy === 'bypass'
+    );
+  }
+
   /** The steers a chat has not taken yet, whole: its summary lists them shortened. */
   pendingSteers(appSessionId: string): string[] {
     const untaken = this.host.registry.getLive(appSessionId)?.turn.untaken ?? [];

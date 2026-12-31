@@ -600,6 +600,7 @@ test('an outside agent loses Auto-fix with its access, even after a restart or a
     clientId: 'test',
     chatAccess: 'medium',
   });
+  ipc.emit('message', { type: 'secrets.outside', port: null });
   ipc.emit('message', { type: 'secrets.result', id: subscription, ok: true, result: {} });
   await p.settle();
   await p.after(1);

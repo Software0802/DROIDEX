@@ -64,6 +64,14 @@ test('library_search returns only active Project artifacts and applicable non-pe
   assert.deepEqual(await search({ scope: 'artifacts' }), { artifacts, memory: [] });
   assert.deepEqual(await search({ kind: 'image' }), { artifacts: [], memory });
   assert.equal(library.memory.find(entry.id)?.readCount, 0);
+
+  library.memory.remember({ ...fact, scope: 'preference', text: 'Global launch rule' });
+  library.updateProfile({ memorySharing: { projects: ['project:another', `folder:${root}`] } });
+  assert.deepEqual(await search(), { artifacts, memory });
+  library.updateProfile({ memorySharing: { projects: [`project:${id}`] } });
+  assert.equal((await search()).memory.length, 2);
+  library.updateProfile({ memorySharing: { projects: [] } });
+  assert.deepEqual(await search(), { artifacts, memory });
 });
 
 test('route ranks a planned task without starting a worker or editing the Project', async (t) => {

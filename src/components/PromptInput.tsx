@@ -5,6 +5,7 @@ import {
   lazy,
   startTransition,
   useState,
+  useSyncExternalStore,
   useRef,
   useEffect,
   useLayoutEffect,
@@ -36,13 +37,12 @@ import { useComposerDraft } from './composer/useComposerDraft';
 import { useVoiceControls } from '../features/voice/VoiceProvider';
 import { canUseVoice } from '../features/voice/voiceAvailability';
 import { useComposerFileDrop } from '../hooks/useComposerFileDrop';
-import { ComposerAttachments } from './composer/ComposerAttachments';
-import { ComposerImageViewer } from './composer/ComposerImageViewer';
+import type * as AttachmentModule from './composer/ComposerAttachments';
 import { isDrawableImage } from '../lib/images';
 import { partitionImagePaths } from '../lib/localImage';
 import { isDurableAttachmentPath } from '../lib/fileKind';
 import { useAppUpdateInstalling } from '../lib/appUpdate';
-import { activeDraftTileId } from '../features/tabs/tabNavigation';
+import { activeDraftTileId, draftScope } from '../features/tabs/tabNavigation';
 import { activeProduct } from '../features/tabs/tabStrip';
 import {
   chatWorktreeName,
@@ -56,11 +56,8 @@ import { leaveSimulatorOut, useSimulatorShared } from '../lib/simulator';
 import { removeDesignMark, returnDesignMarks, useDesignMarks } from './browser/designMarks';
 import {
   claimPendingLibraryArtifacts,
-  clearSentLibraryArtifacts,
   removeStagedLibraryArtifact,
-  setStagedLibraryArtifactErrors,
   stageLibraryArtifacts,
-  useStagedLibraryArtifacts,
 } from '../features/library/stagedLibraryArtifacts';
 import type { ParsedLibraryArtifactRef } from '../features/library/libraryArtifactTags';
 import { draftEffortFor, resolveReasoningEffortDisplay } from '../lib/reasoningEffort';
@@ -111,7 +108,6 @@ import { createPromptHistorySelector } from './composer/promptHistory';
 import { Zap } from '@droidex/icons';
 import { ComposerSendButton, StopBesideSend } from './composer/ComposerSendButton';
 import { useActiveUsageLimit } from './composer/useActiveUsageLimit';
-import { useQueuedPromptDelivery } from './composer/useQueuedPromptDelivery';
 import { restoreQueuedPromptAttachments } from './composer/restoreQueuedPromptAttachments';
 import AddMenu from './composer/AddMenu';
 import { submitComposerPrompt, type SubmitMode } from './composer/submitComposerPrompt';
@@ -162,6 +158,14 @@ import { toast } from '../lib/toast';
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
 const ComposerEditor = lazy(() => import('./composer/ComposerEditor'));
+const attachmentError = (
+  <p role="alert" className="px-3 pt-2 text-caption text-danger">
+    Can’t preview attachments. You can still send your draft.
+  </p>
+);
+const loadingAttachments = (
+  <p className="skeleton-slow-note px-3 pt-2 text-caption text-muted">Loading attachments…</p>
+);
 const ComposerQuotes = lazy(() => import('./composer/ComposerQuotes'));
 const loadSelectionMenu = () => import('./composer/SelectionMenu');
 const LazySelectionMenu = lazy(loadSelectionMenu);
@@ -279,40 +283,6 @@ const FIELD_FALLBACK_STYLE: CSSProperties = {
 /** Whether this is the live Design composer, never a background tile's (spec §4). */
 function isDesignComposer(state: AppState, appSessionId: string | null): boolean {
   return activeProduct(state) === 'design' && appSessionId === state.activeAppSessionId;
-}
-
-function shouldStopTurnStarting({
-  isLive,
-  startingTargetKey,
-  visibleTargetKey,
-  pendingClientRef,
-  pendingWasRegistered,
-  pendingCompose,
-  lastCreatedSessionRequest,
-}: {
-  isLive: boolean;
-  startingTargetKey: string | null;
-  visibleTargetKey: string;
-  pendingClientRef: string | null;
-  pendingWasRegistered: boolean;
-  pendingCompose: Partial<Record<string, unknown>>;
-  lastCreatedSessionRequest: { clientRef: string; appSessionId: string } | null;
-}): boolean {
-  const pendingSettled =
-    pendingClientRef !== null &&
-    pendingWasRegistered &&
-    pendingCompose[pendingClientRef] === undefined;
-  const createdSessionActivated =
-    pendingSettled &&
-    lastCreatedSessionRequest?.clientRef === pendingClientRef &&
-    visibleTargetKey === `primary:${lastCreatedSessionRequest.appSessionId}`;
-  return (
-    isLive ||
-    (startingTargetKey !== null &&
-      startingTargetKey !== visibleTargetKey &&
-      !createdSessionActivated) ||
-    (pendingSettled && !createdSessionActivated)
-  );
 }
 
 // A dialog the user asks for, so its code loads when they do. Declared here
@@ -482,6 +452,7 @@ export default function PromptInput({
           ? current.pendingCompose
           : null,
       promptQueue: appSessionId ? current.promptQueue[appSessionId] : undefined,
+      queueHeld: Boolean(appSessionId && current.heldQueues[appSessionId]),
       openQuestions: appSessionId ? (current.pendingQuestions[appSessionId]?.length ?? 0) : 0,
       questionPending: Boolean(
         appSessionId &&
@@ -598,7 +569,7 @@ export default function PromptInput({
   // Marks picked in this chat's browser, which go out with the next prompt.
   // Their chips lead the row, so Backspace takes them last.
   const designMarks = useDesignMarks(state.activeSession?.appSessionId);
-  const libraryArtifacts = useStagedLibraryArtifacts(draftKey);
+  const libraryArtifacts = composerDraft.libraryArtifacts.items;
   useEffect(() => {
     if (!appSessionId) {
       claimPendingLibraryArtifacts(draftKey);
@@ -615,14 +586,18 @@ export default function PromptInput({
     fileAttachments.files.length +
     designMarks.length +
     libraryArtifacts.length;
+  // Files attached as paths (the @ menu, the picker, or a queued prompt brought
+  // back for editing) show as thumbnails when they are displayable images, so a
+  // pasted image looks the same before queueing and after reopening it.
+  const { images: attachedImagePaths, files: attachedDocumentPaths } =
+    partitionImagePaths(attachedFiles);
   const removeLastAttachment = () => {
-    const { images, files: documents } = partitionImagePaths(attachedFiles);
     const removal = chipRemovedByBackspace({
       pastedTextIds: pastedTexts.map((pasted) => pasted.id),
       pastedImageIds: imageAttachments.images.map((image) => image.id),
       pastedFileIds: fileAttachments.files.map((file) => file.id),
-      imagePaths: images,
-      documentPaths: documents,
+      imagePaths: attachedImagePaths,
+      documentPaths: attachedDocumentPaths,
     });
     if (removal === null) {
       const lastMark = designMarks.at(-1);
@@ -660,7 +635,6 @@ export default function PromptInput({
   const editorCardRef = useRef<HTMLDivElement>(null);
   // Flips once the lazy editor mounts, so a caret queued for it is applied.
   const [editorReady, setEditorReady] = useState(false);
-  const submittingRef = useRef(false);
   const turnStartingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const turnStartingTargetKeyRef = useRef<string | null>(null);
   const turnStartingPendingRegisteredRef = useRef(false);
@@ -668,11 +642,6 @@ export default function PromptInput({
   const consumedComposerSeedId = useRef<number | null>(null);
   // The draft a seed that goes out at once makes, sent once it is the draft.
   const seedToSend = useRef<string | null>(null);
-  // A seed that came while a submit was going out, or a seed was about to be
-  // sent, waits for it to settle, so it is not added to that prompt's text.
-  // The count moves as it settles.
-  const seedWaiting = useRef(false);
-  const [submitSettled, setSubmitSettled] = useState(0);
 
   const activeSession = state.activeSession;
   const sharesSimulator = useSimulatorShared(activeSession?.appSessionId);
@@ -825,20 +794,20 @@ export default function PromptInput({
   );
 
   useEffect(() => {
-    if (
-      turnStarting &&
-      shouldStopTurnStarting({
-        isLive,
-        startingTargetKey: turnStartingTargetKeyRef.current,
-        visibleTargetKey,
-        pendingClientRef: turnStartingClientRef.current,
-        pendingWasRegistered: turnStartingPendingRegisteredRef.current,
-        pendingCompose: store.getState().pendingCompose,
-        lastCreatedSessionRequest: state.lastCreatedSessionRequest,
-      })
-    ) {
-      stopTurnStarting();
-    }
+    if (!turnStarting) return;
+    const clientRef = turnStartingClientRef.current;
+    const pendingSettled =
+      clientRef !== null &&
+      turnStartingPendingRegisteredRef.current &&
+      store.getState().pendingCompose[clientRef] === undefined;
+    const created = state.lastCreatedSessionRequest;
+    const openedOwnChat =
+      pendingSettled &&
+      created?.clientRef === clientRef &&
+      visibleTargetKey === `primary:${created.appSessionId}`;
+    const target = turnStartingTargetKeyRef.current;
+    const switched = target !== null && target !== visibleTargetKey;
+    if (isLive || (!openedOwnChat && (switched || pendingSettled))) stopTurnStarting();
   }, [
     isLive,
     state.lastCreatedSessionRequest,
@@ -1003,19 +972,18 @@ export default function PromptInput({
   // the store so those surfaces and this input stay decoupled. The pendingCaret
   // effect below focuses the field and moves the caret to the end of the text.
   const composerSeed = state.composerSeed;
-  const restoreRef = useRef<((prompt: QueuedPrompt) => void) | null>(null);
+  const seedBlocked = () => composerSeed && store.submissions.has(draftKey);
+  const seedWaiting = useSyncExternalStore(store.subscribe, seedBlocked, seedBlocked);
   useEffect(() => {
     if (!composerSeed || consumedComposerSeedId.current === composerSeed.id) return;
-    if (submittingRef.current || seedToSend.current !== null) {
-      seedWaiting.current = true;
-      return;
-    }
+    if (seedWaiting || seedToSend.current !== null) return;
+    // Claim this seed once, even if the effect runs again before the store publishes the change.
     consumedComposerSeedId.current = composerSeed.id;
+    dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
     setRecalled();
     // A prompt taken back comes back whole: its chips and replies too.
     if (composerSeed.prompt) {
-      restoreRef.current?.(composerSeed.prompt);
-      dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
+      returnPromptToComposer(composerSeed.prompt);
       return;
     }
     // Notes and suggestion cards append to an in-progress draft. A surface
@@ -1033,11 +1001,7 @@ export default function PromptInput({
     }
     seedToSend.current = composerSeed.send ? text : null;
     setVisualizeSelected(false);
-    // Consume the seed so a later remount does not re-apply stale text over the
-    // user's edits, and guard by seed id so a double-invoked effect cannot
-    // duplicate the text.
-    dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
-  }, [composerSeed, input, dispatch, setRecalled, setVisualizeSelected, submitSettled]);
+  });
 
   // Restore the caret after a programmatic replacement. The editor syncs the
   // new text in its own effect (child effects run first), so by the time this
@@ -1253,23 +1217,17 @@ export default function PromptInput({
     return result;
   };
 
-  const settleSubmit = () => {
-    submittingRef.current = false;
-    if (!seedWaiting.current) return;
-    seedWaiting.current = false;
-    setSubmitSettled((count) => count + 1);
-  };
-
-  // Re-entry guard: submit still awaits in-flight image encodes before the
-  // input is cleared, so a second Enter during that window would resend.
   const handleSubmit = async (mode: SubmitMode = 'queue') => {
-    if (submittingRef.current) return;
-    submittingRef.current = true;
+    const settleSubmit = store.submissions.begin(draftKey);
+    if (!settleSubmit) return;
     // Only a send without a chat creates one, so only it needs a place held.
     const originHoldId = activeSession ? null : holdComposeOrigin();
+    const preparation = activeSession ? store.preparations.start(activeSession) : null;
+    preparation?.signal.addEventListener('abort', settleSubmit);
     try {
       await submitComposerPrompt({
         mode,
+        signal: preparation?.signal,
         runtimeReady,
         provider: composerProvider,
         harnessCommands,
@@ -1297,15 +1255,7 @@ export default function PromptInput({
           images: imageAttachments,
           documents: fileAttachments,
           canvasImages,
-          libraryArtifacts: {
-            items: libraryArtifacts,
-            clearSent: (sent) => {
-              clearSentLibraryArtifacts(draftKey, sent);
-            },
-            markMissing: (errors) => {
-              setStagedLibraryArtifactErrors(draftKey, errors);
-            },
-          },
+          libraryArtifacts: composerDraft.libraryArtifacts,
           closeViewers: () => {
             setViewedImage(null);
           },
@@ -1320,6 +1270,8 @@ export default function PromptInput({
           : {
               appSessionId: null,
               originHoldId,
+              tileId: resolvedDraftTileId,
+              snapshot: { ...composerDraft.draft, scope: draftScope(state.draftChat) },
               options: {
                 cwd: state.draftChat?.cwd,
                 interactionMode: isSpecMode ? 'spec' : 'auto',
@@ -1358,7 +1310,7 @@ export default function PromptInput({
       });
     } finally {
       if (originHoldId) dispatch({ type: 'RELEASE_COMPOSE_ORIGIN', holdId: originHoldId });
-      settleSubmit();
+      if (!preparation || preparation.finish()) settleSubmit();
     }
   };
 
@@ -1384,11 +1336,11 @@ export default function PromptInput({
     visibleTargetKey,
     visibleTargetKeyRef,
     beginSave: () => {
-      if (submittingRef.current) throw new Error('A prompt is already being saved or sent.');
+      const settleSubmit = store.submissions.begin(draftKey);
+      if (!settleSubmit) throw new Error('A prompt is already being saved or sent.');
       const revision = composerDraft.revision();
       const intakeCutoff = composerDraft.intakeSequence();
       const attachedPaths = stagedFilesInIntakeOrder();
-      submittingRef.current = true;
       return {
         draft: {
           input,
@@ -1429,15 +1381,6 @@ export default function PromptInput({
 
   const queue: QueuedPrompt[] = state.promptQueue ?? [];
   const queueEditInFlight = useRef(new Set<string>());
-
-  useQueuedPromptDelivery({
-    appSessionId: activeSession?.appSessionId ?? null,
-    cwd: workingDirectory,
-    isLive,
-    hasQueuedPrompt: queue.length > 0,
-    usageLimited: usageLimit !== undefined,
-    appUpdateInstalling,
-  });
 
   // A skill a returned prompt names mid-sentence comes back there, in its text,
   // rather than as a chip as well.
@@ -1550,9 +1493,16 @@ export default function PromptInput({
     })();
   };
 
-  // The seed effect above runs before this declaration in source order, so it
-  // reaches the restore through a ref.
-  restoreRef.current = returnPromptToComposer;
+  const stopTurn = () => {
+    if (!activeSession) return;
+    store.preparations.cancel(activeSession.appSessionId);
+    dispatch({ type: 'HOLD_QUEUE', appSessionId: activeSession.appSessionId });
+    interruptSession(activeSession.appSessionId);
+  };
+  const sendHeldQueue = () => {
+    if (activeSession)
+      dispatch({ type: 'RELEASE_QUEUE', appSessionId: activeSession.appSessionId });
+  };
 
   const reorderQueue = (from: number, to: number) => {
     if (activeSession)
@@ -1699,11 +1649,6 @@ export default function PromptInput({
     }
   };
 
-  // Files attached as paths (the @ menu, the picker, or a queued prompt brought
-  // back for editing) show as thumbnails when they are displayable images, so a
-  // pasted image looks the same before queueing and after reopening it.
-  const { images: attachedImagePaths, files: attachedDocumentPaths } =
-    partitionImagePaths(attachedFiles);
   // The "Start in" repo/worktree/branch row only applies while drafting a brand
   // new chat; it renders as the top section of the composer card.
   const showStartIn = !activeSession && (!!cwd || designComposer);
@@ -1881,7 +1826,7 @@ export default function PromptInput({
       onStop={() => {
         if (!activeSession) return;
         returnSteersOnStop(dispatch, activeSession.appSessionId, activeSession.pendingSteers);
-        interruptSession(activeSession.appSessionId);
+        stopTurn();
       }}
     />
   );
@@ -1891,6 +1836,26 @@ export default function PromptInput({
   // Quotes stand on their own line above a one-line draft; everything else
   // attached opens the field up.
   const hasTiles = chipCount > pastedTexts.filter((pasted) => pasted.quoted).length;
+  const showTiles = !questionCoversField && hasTiles;
+  // The cards and viewer load together, but the viewer stays outside the drop target.
+  // Undefined while loading, null on failure.
+  const [preview, setPreview] = useState<typeof AttachmentModule | null>();
+  const needsPreview = showTiles && !preview;
+  useLayoutEffect(() => {
+    if (!needsPreview) return;
+    let cancelled = false;
+    void import('./composer/ComposerAttachments').then(
+      (module) => {
+        if (!cancelled) setPreview(module);
+      },
+      () => {
+        if (!cancelled) setPreview(null);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [needsPreview, chipCount]);
   // On touch a running turn's Stop stays beside a draft's Send.
   const stopBesideSend = touch && isLive && hasContent && !turnStarting && !voiceHere;
   // Two actions at the send's end leave the phone's chips less of the row.
@@ -2089,9 +2054,7 @@ export default function PromptInput({
       {stopBesideSend && (
         <StopBesideSend
           // The desktop Stop returns untaken steers to the draft; on touch the draft stays, so they drop.
-          onStop={() => {
-            if (activeSession) interruptSession(activeSession.appSessionId);
-          }}
+          onStop={stopTurn}
         />
       )}
       <div ref={scheduleAnchorRef}>{actionSlotContent}</div>
@@ -2152,6 +2115,12 @@ export default function PromptInput({
             <Suspense fallback={null}>
               <QueuedPrompts
                 queue={queue}
+                held={state.queueHeld}
+                onSendNow={
+                  state.queueHeld && !isLive && !usageLimit && !runtimeActionsBlocked
+                    ? sendHeldQueue
+                    : undefined
+                }
                 usageLimit={usageLimit}
                 workspaceRoot={cwd}
                 onReorder={reorderQueue}
@@ -2182,14 +2151,9 @@ export default function PromptInput({
               onClosePanel={() => {
                 setUsageOpen(false);
               }}
-              chat={
-                activeSession
-                  ? {
-                      usageLimit,
-                      droidProfile: activeSession.droidProfile,
-                    }
-                  : undefined
-              }
+              chat={activeSession}
+              usageLimit={usageLimit}
+              draft={input}
               onSwitchModel={() => {
                 showModels(true);
               }}
@@ -2243,43 +2207,44 @@ export default function PromptInput({
               <SimulatorPictureChip appSessionId={activeSession.appSessionId} />
             </Suspense>
           )}
-          {!questionCoversField && hasTiles && (
-            <ComposerAttachments
-              draftKey={draftKey}
-              pastedTexts={pastedTexts}
-              onChangePastedText={(id, text) => {
-                composerDraft.updatePastedText(id, { text });
+          {needsPreview && (preview === null ? attachmentError : loadingAttachments)}
+          {showTiles && preview && (
+            <LazyBoundary key={draftKey} error={attachmentError} loading={loadingAttachments}>
+              <preview.ComposerAttachments
+                libraryError={attachmentError}
+                draftKey={draftKey}
+                pastedTexts={pastedTexts}
+                onChangePastedText={(id, text) => {
+                  composerDraft.updatePastedText(id, { text });
 
-                setRecalled();
-              }}
-              onRemovePastedText={composerDraft.removePastedText}
-              onMovePastedText={(pasted) => {
-                addToDraft(pasted.text);
-                composerDraft.removePastedText(pasted.id);
-                setRecalled();
-              }}
-              libraryArtifacts={libraryArtifacts}
-              designMarks={designMarks}
-              images={imageAttachments.images}
-              files={fileAttachments.files}
-              attachedImagePaths={attachedImagePaths}
-              attachedDocumentPaths={attachedDocumentPaths}
-              workspaceRoot={cwd}
-              canvasReferenceOf={canvasImages.referenceOf}
-              onInsertMark={(mark) => {
-                insertMarkReference(mark.anchor.mark);
-              }}
-              onRemoveMark={(mark) => {
-                if (activeSession) removeDesignMark(activeSession.appSessionId, mark.anchor.id);
-              }}
-              onOpenImage={(image) => {
-                setViewedImage(image.id);
-              }}
-              onRemoveImage={removeImage}
-              onRemoveFile={fileAttachments.remove}
-              onOpenPath={setViewedImage}
-              onRemovePath={removeAttachedPath}
-            />
+                  setRecalled();
+                }}
+                onRemovePastedText={composerDraft.removePastedText}
+                onMovePastedText={(pasted) => {
+                  addToDraft(pasted.text);
+                  composerDraft.removePastedText(pasted.id);
+                  setRecalled();
+                }}
+                libraryArtifacts={libraryArtifacts}
+                designMarks={designMarks}
+                images={imageAttachments.images}
+                files={fileAttachments.files}
+                attachedImagePaths={attachedImagePaths}
+                attachedDocumentPaths={attachedDocumentPaths}
+                workspaceRoot={cwd}
+                canvasReferenceOf={canvasImages.referenceOf}
+                onInsertMark={(mark) => {
+                  insertMarkReference(mark.anchor.mark);
+                }}
+                onRemoveMark={(mark) => {
+                  if (activeSession) removeDesignMark(activeSession.appSessionId, mark.anchor.id);
+                }}
+                onOpenImage={setViewedImage}
+                onRemoveImage={removeImage}
+                onRemoveFile={fileAttachments.remove}
+                onRemovePath={removeAttachedPath}
+              />
+            </LazyBoundary>
           )}
           {!questionCoversField && (
             <Suspense fallback={null}>
@@ -2417,14 +2382,16 @@ export default function PromptInput({
         )}
       </div>
 
-      <ComposerImageViewer
-        images={imageAttachments.images}
-        attachedPaths={attachedImagePaths}
-        workspaceRoot={cwd}
-        openKey={viewedImage}
-        onOpen={setViewedImage}
-        onCrop={imageAttachments.applyCrop}
-      />
+      {viewedImage !== null && preview && (
+        <preview.ComposerImageViewer
+          images={imageAttachments.images}
+          attachedPaths={attachedImagePaths}
+          workspaceRoot={cwd}
+          openKey={viewedImage}
+          onOpen={setViewedImage}
+          onCrop={imageAttachments.applyCrop}
+        />
+      )}
       {feedbackReport && (
         <Suspense fallback={null}>
           <LazyFeedbackModal

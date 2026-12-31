@@ -218,6 +218,7 @@ export function startOutsideEndpoint(
   }
 
   let closed = false;
+  let ready = false;
   channel.onOutsideChange((change) => {
     if (change.type === 'revoked') {
       chatAccess.set(change.clientId, 'revoked');
@@ -225,18 +226,15 @@ export function startOutsideEndpoint(
     } else if (change.type === 'chat-access') {
       if (chatAccess.get(change.clientId) !== 'revoked')
         chatAccess.set(change.clientId, change.chatAccess);
-    } else if (!closed) listen(change.port);
-  });
-  // Main pushes persisted access before acknowledging the subscription.
-  let ready = false;
-  channel.request({ kind: 'outside-watch' }).then(
-    () => {
+    } else if (!closed) {
+      // Main sends the saved access levels before the port, including after a later unlock.
       ready = true;
-    },
-    () => {
-      // Without main, persisted watches must stay dormant, not lose their owner.
-    },
-  );
+      listen(change.port);
+    }
+  });
+  void channel.request({ kind: 'outside-watch' }).catch(() => {
+    // Without main, persisted watches must stay dormant, not lose their owner.
+  });
 
   return {
     chatCap: (clientId: string) => (ready ? chatCap(clientId) : ('pending' as const)),

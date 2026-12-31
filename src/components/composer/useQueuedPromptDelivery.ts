@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { browserTranscriptReferencesFromDesignReferences } from '@droidex/protocol';
-import { useStoreApi, useStoreDispatch, type AppState } from '../../hooks/useStore';
+import { useStoreApi, useStoreDispatch } from '../../hooks/storeContext';
+import type { AppState } from '../../hooks/useStore';
 import { promptWithCanvasPins } from '../../features/canvas/framePins';
 import { toLibraryAttachmentRefs } from '../../features/library/stagedLibraryArtifacts';
 import { isAppUpdateInstalling } from '../../lib/appUpdate';
-import { sendDesignPrompt, sendToSession } from '../../lib/commands';
+import { bridge } from '../../lib/bridge';
 import { composePrompt, responseFormatForPrompt } from '../../lib/composePrompt';
 import { markGitTurnStart } from '../../lib/git';
 import { sessionIsLive } from '../../lib/sessions';
@@ -20,59 +21,52 @@ import {
 export function useQueuedPromptDelivery({
   appSessionId,
   cwd,
-  isLive,
-  hasQueuedPrompt,
-  usageLimited,
-  appUpdateInstalling,
+  ready,
 }: {
-  appSessionId: string | null;
+  appSessionId: string;
   cwd: string | null;
-  isLive: boolean;
-  hasQueuedPrompt: boolean;
-  // The chat is held on a usage limit: its queue waits until the limit lifts.
-  usageLimited: boolean;
-  appUpdateInstalling: boolean;
+  ready: boolean;
 }): void {
   const store = useStoreApi();
   const dispatch = useStoreDispatch();
-  const guard = useMemo(createPromptQueueDeliveryGuard, []);
-  const generation = useRef(0);
-  const previous = useRef({
-    appSessionId,
-    isLive,
-    hasQueuedPrompt: false,
-    usageLimited,
-    appUpdateInstalling,
-  });
-  // Committed limit state only: a render React drops must not open or shut
-  // the gate a delivery in flight reads.
-  const limited = useRef(usageLimited);
-  useLayoutEffect(() => {
-    limited.current = usageLimited;
-  }, [usageLimited]);
-
-  useEffect(
+  // Send now must not wait behind a cancelled file check.
+  const guard = useMemo(() => (ready ? createPromptQueueDeliveryGuard() : null), [ready]);
+  const active = useRef<ReturnType<typeof store.preparations.start> | null>(null);
+  useLayoutEffect(
     () => () => {
-      generation.current += 1;
+      active.current?.finish();
+      active.current = null;
     },
-    [appSessionId],
+    [ready],
   );
 
   const deliverPrompt = useCallback(async () => {
-    if (!appSessionId || isAppUpdateInstalling()) return;
+    if (!guard || isAppUpdateInstalling()) return;
     // A chat that is gone from the store has nothing left to deliver to.
     const isSessionIdle = () => {
       const sessions: Partial<AppState['sessions']> = store.getState().sessions;
       const session = sessions[appSessionId];
       return session !== undefined && !sessionIsLive(session);
     };
-    const queueHead = () => (store.getState().promptQueue[appSessionId] ?? []).at(0);
+    const queueHead = () => {
+      const { heldQueues, promptQueue } = store.getState();
+      return heldQueues[appSessionId] ? undefined : promptQueue[appSessionId]?.at(0);
+    };
     if (!queueHead()) return;
-    if (!isSessionIdle() || limited.current) return;
-    const capturedGeneration = generation.current;
+    if (!isSessionIdle()) return;
+    const preparation = store.preparations.start(store.getState().sessions[appSessionId]);
+    active.current = preparation;
+    const cancelled = () => preparation.signal.aborted || active.current !== preparation;
+    // A cancellation can leave readiness unchanged (for example a runtime
+    // restart). Hold this head now so the user can explicitly retry it.
+    preparation.signal.addEventListener('abort', () => {
+      if (active.current === preparation) dispatch({ type: 'HOLD_QUEUE', appSessionId });
+    });
     try {
       await guard.run(async () => {
+        if (cancelled()) return;
         if (cwd) await markGitTurnStart(cwd, appSessionId);
+        if (cancelled()) return;
         // Edits and reorders may land while the baseline is captured or the
         // files are checked. Only the current head can be sent, and one that
         // cannot go, or fails to, stays in the queue.
@@ -82,29 +76,39 @@ export function useQueuedPromptDelivery({
         while (head && head !== checked) {
           checked = head;
           problem = await queuedLibraryProblem(head);
+          if (cancelled()) return;
           head = queueHead();
         }
         // The guard serialises queued deliveries, not interactive sends: the
         // user can start a turn while the git baseline is captured, and this
-        // prompt must wait for that turn instead of joining it. The generation
-        // moves when this composer leaves the session.
-        if (
-          isAppUpdateInstalling() ||
-          !isSessionIdle() ||
-          limited.current ||
-          generation.current !== capturedGeneration
-        )
-          return;
+        // prompt must wait for that turn instead of joining it.
+        if (isAppUpdateInstalling() || !isSessionIdle()) return;
         if (!head) return;
         if (problem !== null) {
+          dispatch({ type: 'HOLD_QUEUE', appSessionId });
           toast.error(`Your queued prompt was not sent. ${problem}`);
           return;
         }
         const { text, options } = queuedSend(head);
         // A design prompt goes with its own snapshots of its marks, which hold
         // all it needs even once the browser they were picked in has closed.
+        // The persisted queue owns this head until it goes on the wire.
+        const sent = bridge.sendIfConnected(
+          head.design
+            ? {
+                type: 'design.sendPrompt',
+                appSessionId,
+                instruction: text,
+                references: head.design.references,
+                ...options,
+              }
+            : { type: 'session.send', appSessionId, text, ...options },
+        );
+        if (!sent) {
+          dispatch({ type: 'HOLD_QUEUE', appSessionId });
+          return;
+        }
         if (head.design) {
-          sendDesignPrompt(appSessionId, text, head.design.references, options);
           dispatch({
             type: 'SESSION_TRANSCRIPT',
             event: createLocalDesignTranscriptEvent(
@@ -115,7 +119,6 @@ export function useQueuedPromptDelivery({
             ),
           });
         } else {
-          sendToSession(appSessionId, text, options);
           dispatch({
             type: 'SESSION_TRANSCRIPT',
             event: {
@@ -136,32 +139,19 @@ export function useQueuedPromptDelivery({
         dispatch({ type: 'REMOVE_QUEUED_PROMPT', appSessionId, id: head.id });
       });
     } catch (error) {
-      console.error('[PromptInput] queued delivery failed:', error);
+      if (!cancelled()) {
+        dispatch({ type: 'HOLD_QUEUE', appSessionId });
+        console.error('[QueuedPrompts] delivery failed:', error);
+      }
+    } finally {
+      preparation.finish();
     }
   }, [appSessionId, cwd, dispatch, guard, store]);
 
   useEffect(() => {
-    const was = previous.current;
-    previous.current = {
-      appSessionId,
-      isLive,
-      hasQueuedPrompt,
-      usageLimited,
-      appUpdateInstalling,
-    };
-    if (isLive || !hasQueuedPrompt) return;
-    // A first prompt can finish staging after the turn has already settled.
-    // Watch the empty-to-nonempty edge, not edits or removal of a sent head.
-    const queueBecameReady = !was.hasQueuedPrompt;
-    if (
-      queueBecameReady ||
-      was.isLive ||
-      was.appSessionId !== appSessionId ||
-      (was.usageLimited && !usageLimited) ||
-      (was.appUpdateInstalling && !appUpdateInstalling)
-    )
-      void deliverPrompt();
-  }, [appSessionId, appUpdateInstalling, deliverPrompt, hasQueuedPrompt, isLive, usageLimited]);
+    // Removing a sent head must not send the next one before its turn starts.
+    if (ready && !active.current) void deliverPrompt();
+  }, [deliverPrompt, ready]);
 }
 
 /** Why a queued prompt's Library files cannot go with it now, or null when they can. */
@@ -179,10 +169,7 @@ async function queuedLibraryProblem(prompt: QueuedPrompt): Promise<string | null
 }
 
 /** What a queued prompt is sent with: everything as it was when it was queued. */
-export function queuedSend(head: QueuedPrompt): {
-  text: string;
-  options: NonNullable<Parameters<typeof sendToSession>[2]>;
-} {
+export function queuedSend(head: QueuedPrompt) {
   // Rows queued as mentions kept their place in the chip list for the
   // preview; the text they are sent with must still leave them out.
   const mentioned = new Set(head.mentions?.map((mention) => mention.name));
@@ -200,14 +187,16 @@ export function queuedSend(head: QueuedPrompt): {
   return {
     text,
     options: {
-      typed: head.typed,
+      typed: head.design ? undefined : head.typed,
       responseFormat: responseFormatForPrompt(head.text),
-      mentions: head.mentions,
+      mentions: head.mentions?.length ? head.mentions : undefined,
       ...(head.files.length && {
         fileBlock: { paths: head.files, after: text.length - body.length },
       }),
       canvasContext: head.canvasContext,
-      libraryAttachments: toLibraryAttachmentRefs(head.libraryArtifacts ?? []),
+      libraryAttachments: head.libraryArtifacts?.length
+        ? toLibraryAttachmentRefs(head.libraryArtifacts)
+        : undefined,
       withoutSimulator: head.withoutSimulator,
     },
   };

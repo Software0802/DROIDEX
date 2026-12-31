@@ -5,8 +5,8 @@ import { ipcErrorMessage } from '../../lib/ipcError';
 /** Runs a change on the laptop; false when it failed and `error` says why. */
 export type RunRemote = (action: () => Promise<RemoteState>) => Promise<boolean>;
 
-export function useRemoteAccess() {
-  const [state, setState] = useState<RemoteState | null>(null);
+export function useRemoteAccess(reason?: 'background') {
+  const [state, setState] = useState<RemoteState | null>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const revision = useRef(0);
@@ -23,7 +23,7 @@ export function useRemoteAccess() {
       if (active) setState(next);
     });
     void api
-      .getRemoteState()
+      .getRemoteState(reason)
       .then((next) => {
         if (active && revision.current === requestRevision) setState(next);
       })
@@ -34,7 +34,7 @@ export function useRemoteAccess() {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [reason]);
   async function run(action: () => Promise<RemoteState>): Promise<boolean> {
     setBusy(true);
     setError('');
@@ -50,5 +50,5 @@ export function useRemoteAccess() {
       setBusy(false);
     }
   }
-  return { state, error, busy, run, setError };
+  return { state: state ?? null, deferred: state === null, error, busy, run, setError };
 }

@@ -14,7 +14,7 @@ import { CodexToolBridge } from './codexTools.js';
 
 const kitBuildsUnavailable = () => Promise.reject(new Error('Kit builds unavailable'));
 
-function harness() {
+function harness(requiresApprovalReview = () => false) {
   let calls = 0;
   let outcome: PermissionOutcome = 'proceed_once';
   let threadId = 'thread-one';
@@ -40,6 +40,7 @@ function harness() {
     () => Promise.reject(new Error('Image import unavailable')),
   );
   const interactions = {
+    requiresApprovalReview,
     requestApproval: async (approval: ProviderApprovalRequest) => {
       approvals.push(approval);
       return outcome;
@@ -60,8 +61,8 @@ function harness() {
     bridge,
     approvals,
     calls: () => calls,
-    deny: () => {
-      outcome = 'cancel';
+    setOutcome: (next: PermissionOutcome) => {
+      outcome = next;
     },
     close: () => {
       live = false;
@@ -244,7 +245,7 @@ test('a known tool runs through approval; unknown tools, other threads, and deni
     { serverName: 'droidex-sessions', toolName: 'session_send' },
   ]);
 
-  state.deny();
+  state.setOutcome('refuse');
   assert.deepEqual(await state.bridge.call(8, send), {
     contentItems: [{ type: 'inputText', text: 'The user declined this tool.' }],
     success: false,
@@ -254,6 +255,24 @@ test('a known tool runs through approval; unknown tools, other threads, and deni
   assert.equal((await state.bridge.call(9, send)).success, false);
   state.close();
 });
+
+test('Codex keeps refusals neutral during review, on leaving Bypass and on withdrawal', async () => {
+  let reviewing = true;
+  const state = harness(() => reviewing);
+  const denied = {
+    contentItems: [{ type: 'inputText', text: 'This tool was not approved.' }],
+    success: false,
+  };
+  state.setOutcome('refuse');
+  assert.deepEqual(await state.bridge.call(1, send), denied);
+  const pending = state.bridge.call(2, send);
+  reviewing = false;
+  assert.deepEqual(await pending, denied);
+  state.setOutcome('cancel');
+  assert.deepEqual(await state.bridge.call(3, send), denied);
+  assert.equal(state.calls(), 0);
+});
+
 test('turn settlement cancels a dynamic-tool approval and refuses a late allow', async () => {
   let resolveApproval: ((outcome: PermissionOutcome) => void) | undefined;
   let activeTurn = 'turn-one';

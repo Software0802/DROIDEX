@@ -446,7 +446,7 @@ export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
   remoteBrowser?: RemoteBrowserControls;
   openBridgeSocket?: (url: string) => BridgeSocket;
-  getRemoteState: () => Promise<RemoteState>;
+  getRemoteState: (reason?: 'background' | 'publication') => Promise<RemoteState | null>;
   configureRemote: (patch: Partial<RemoteSettings>) => Promise<RemoteState>;
   setupRemoteAuthenticator: () => Promise<RemoteSetup>;
   confirmRemoteAuthenticator: (code: string) => Promise<RemoteState>;
@@ -481,7 +481,7 @@ export interface DroidexApi {
     assetId: string,
   ) => Promise<{ mime: OwnedAsset['mediaType']; data: Uint8Array } | null>;
   listDirectories: (path: string) => Promise<DirectoryListing>;
-  canonicalPath: (path: string) => Promise<string>;
+  canonicalPath: (path: string, workspaceRoot?: string) => Promise<string>;
   saveImage: (dataUrl: string) => Promise<string>;
   saveAttachment: (name: string, dataUrl: string) => Promise<string>;
   discardImage: (path: string) => Promise<void>;

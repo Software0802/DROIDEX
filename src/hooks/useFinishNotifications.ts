@@ -15,6 +15,8 @@ import {
   latestAssistantSnippet,
   loadFinishNotificationSettings,
   noticePlace,
+  type FinishNotifyDecision,
+  type WorkingTurn,
 } from '../lib/finishNotifications';
 import { isAppInForeground } from '../lib/appFocus';
 import { dismissChatCards, pushChatCard } from '../lib/toast';
@@ -81,8 +83,7 @@ export function openChat(
 export function useFinishNotifications(enabled: boolean): void {
   const dispatch = useStoreDispatch();
   const store = useStoreApi();
-  const previouslyWorking = useRef<Set<string>>(new Set());
-  const seeded = useRef(false);
+  const previouslyWorking = useRef(new Map<string, WorkingTurn>());
   const lastOpenedRef = useRef<{ id: string; at: number } | null>(null);
 
   useEffect(() => {
@@ -171,17 +172,34 @@ export function useFinishNotifications(enabled: boolean): void {
   useEffect(() => {
     if (!enabled || !isDesktop()) return;
 
-    const review = (sessions: AppState['sessions']) => {
+    function announce(
+      session: SessionSummary,
+      { kind, title, body, silent }: Exclude<FinishNotifyDecision, { kind: 'skip' }>,
+      status?: WaitingRequest['status'] | 'failed',
+    ) {
+      const { appSessionId, provider } = session;
+      if (kind === 'card') {
+        pushChatCard(title, {
+          appSessionId,
+          from: { provider },
+          body,
+          ...(status && { status }),
+          open: () => {
+            openChat(store.getState(), dispatch, appSessionId);
+          },
+        });
+      } else {
+        void notify(title, body, { silent, appSessionId }).catch(() => {
+          /* permission denied or non-desktop — stay quiet */
+        });
+      }
+    }
+
+    const review = (state: AppState) => {
       const { finished, stillWorking } = collectFinishedSessions({
-        sessions,
+        sessions: state.sessions,
         previouslyWorking: previouslyWorking.current,
       });
-
-      if (!seeded.current) {
-        previouslyWorking.current = stillWorking;
-        seeded.current = true;
-        return;
-      }
 
       previouslyWorking.current = stillWorking;
       if (finished.length === 0) return;
@@ -194,50 +212,24 @@ export function useFinishNotifications(enabled: boolean): void {
         const decision = decideFinishNotification({
           settings,
           session,
-          isActiveSession: isChatSeen(store.getState(), appSessionId),
-          assistantSnippet: latestAssistantSnippet(store.getState().transcripts[appSessionId]),
+          isActiveSession: isChatSeen(state, appSessionId),
+          assistantSnippet: latestAssistantSnippet(
+            state.transcripts[appSessionId],
+            undefined,
+            session.permissionReview,
+          ),
           appInForeground,
         });
         if (decision.kind === 'skip') continue;
-        if (decision.kind === 'card') {
-          pushChatCard(decision.title, {
-            appSessionId,
-            from: { provider: session.provider },
-            body: decision.body,
-            // A usage limit is a wait for its reset, not something that broke.
-            ...(session.phase === 'failed' && !session.usageLimit
-              ? { status: 'failed' as const }
-              : {}),
-            open: () => {
-              openChat(store.getState(), dispatch, appSessionId);
-            },
-          });
-          continue;
-        }
-
-        void notify(decision.title, decision.body, {
-          silent: decision.silent,
-          appSessionId,
-        }).catch(() => {
-          /* permission denied or non-desktop — stay quiet */
-        });
+        // A usage limit is a wait for its reset, not something that broke.
+        const failed = session.phase === 'failed' && !session.usageLimit;
+        announce(session, decision, failed ? 'failed' : undefined);
       }
     };
 
-    let sessions = store.getState().sessions;
-    review(sessions);
-    return store.subscribe(() => {
-      const nextSessions = store.getState().sessions;
-      if (nextSessions === sessions) return;
-      sessions = nextSessions;
-      review(sessions);
-    });
-  }, [enabled, dispatch, store]);
-
-  useEffect(() => {
-    if (!enabled || !isDesktop()) return;
     // The ones already waiting when the window opens show in the sidebar.
     let seen = store.getState();
+    review(seen);
     let waiting = waitingRequests(seen);
 
     const stopBot = onBotChatOpen(() => {
@@ -245,6 +237,7 @@ export function useFinishNotifications(enabled: boolean): void {
     });
     const stopStore = store.subscribe(() => {
       const state = store.getState();
+      if (state.sessions !== seen.sessions) review(state);
       let arrived: WaitingRequest[] = [];
       if (
         state.pendingPermissions !== seen.pendingPermissions ||
@@ -278,22 +271,9 @@ export function useFinishNotifications(enabled: boolean): void {
         if (asked && isProjectWorker(session)) continue;
         const settings = loadFinishNotificationSettings();
         const place = noticePlace(settings, isChatSeen(state, appSessionId), isAppInForeground());
+        if (!place) continue;
         const title = session.title.trim() || 'Chat';
-        if (place === 'card') {
-          pushChatCard(title, {
-            appSessionId,
-            status,
-            body,
-            from: { provider: session.provider },
-            open: () => {
-              openChat(store.getState(), dispatch, appSessionId);
-            },
-          });
-        } else if (place === 'banner') {
-          void notify(title, body, { silent: !settings.playSound, appSessionId }).catch(() => {
-            /* permission denied or non-desktop — stay quiet */
-          });
-        }
+        announce(session, { kind: place, title, body, silent: !settings.playSound }, status);
       }
     });
     return () => {

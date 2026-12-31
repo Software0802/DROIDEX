@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import type { ProviderKind } from '@droidex/protocol';
 
-import { end, plan, project, start } from '../testing/leadToolFixture.js';
+import { end, plan, project, start, tasks, toolCaller } from '../testing/leadToolFixture.js';
 import type { Offering } from './dispatchRouting.js';
 import { answerStop, endStops } from './dispatchStops.js';
+import { createProjectMcpServer } from './projectMcpServer.js';
 
 const resetsAt = Date.now() + 3_600_000;
 const offering = (harness: ProviderKind, id: string, spent = false): Offering => ({
@@ -120,4 +123,71 @@ test('a step that builds on another gets its report, and lands on the lower leve
   assert.equal(service.leadRecord(id).dispatch?.routes.W3?.level, 'medium');
   const brief = await service.readBrief(id, 'T3', 'W3');
   assert.match(brief?.content ?? '', /grounded in T1 "Build T1".*Keep one table/s);
+});
+
+test('a Project saved by 1.8.4 keeps each task on the harness its plan names, through plan edits and a spent allowance', async (t) => {
+  const { root, id, open, port, pullRequests } = await project(t);
+  const old = { label: 'builder', harness: 'claude', modelId: 'large' };
+  const queuedLaunch = { harness: 'claude', model: 'large', effort: 'max', restart: false };
+  const saved = JSON.parse(await readFile(join(root, 'records.json'), 'utf8'));
+  saved[0].tasks = [
+    { id: 'T1', title: 'Build T1', state: 'done', workers: [{ ...old, id: 'W1', state: 'done' }] },
+    { id: 'T2', title: 'Build T2', state: 'planned', workers: [] },
+    {
+      id: 'T3',
+      title: 'Build T3',
+      state: 'queued',
+      workers: [{ ...old, id: 'W2', state: 'queued', queuedAt: 1, queuedLaunch }],
+    },
+    { id: 'T4', title: 'Build T4', state: 'planned', workers: [] },
+  ];
+  await writeFile(join(root, 'records.json'), JSON.stringify(saved));
+  // 1.8.4 kept every Project in that one file.
+  await rm(join(root, id, 'record.json'));
+  await rm(join(root, 'index.json'));
+  const planned = tasks.map(
+    ({ id, title }) =>
+      `## ${id}: ${title}\nowner: builder\nharness: claude\norder: 1\ndone when: Tests pass\nassumptions: none\n`,
+  );
+  await writeFile(join(root, id, 'PLAN.md'), `# PLAN\ngoal: Ship it\n${planned.join('')}`);
+
+  const service = await open();
+  const call = toolCaller(
+    createProjectMcpServer({ projectId: id, role: 'lead' }, service, port, pullRequests),
+  );
+  let spent = false;
+  const models = ['small', 'large'].map((model) => ({
+    ...offering('claude', model).model,
+    supportedReasoningEfforts: ['medium' as const, 'max' as const],
+  }));
+  port.harness = () =>
+    Promise.resolve({ available: true, overLimit: spent, models, defaultModel: 'small' });
+  port.offerings = () =>
+    Promise.resolve([
+      offering('codex', 'strong'),
+      ...models.map((model) => ({ ...offering('claude', model.id, spent), model })),
+    ]);
+  const harnesses = async () => (await service.plan(id))?.tasks.map((task) => task.harness);
+
+  assert.match(await call('start_agent', { ...start, task: 'T2' }), /"harness":"claude"/);
+
+  const { plan_version: version } = JSON.parse(await call('list_agents', {}));
+  const edit = { ...tasks[3], title: 'Build it all' };
+  const added = { ...tasks[3], id: 'T5' };
+  await call('update_plan', { ...plan, base_version: version, tasks: [edit, added] });
+  assert.deepEqual(await harnesses(), ['claude', 'claude', 'claude', 'claude', undefined]);
+
+  // The queued worker's model and effort outlive it, and so does the wait for its harness.
+  await service.releaseWorker(id, 'W2', 'stopped');
+  spent = true;
+  assert.match(await call('start_agent', { ...start, task: 'T3' }), /waiting for allowance/);
+  assert.deepEqual(service.leadRecord(id).waiting, []);
+  spent = false;
+  await service.changeStops(id, (record) => endStops(record, () => true));
+  assert.match(
+    await call('start_agent', { ...start, task: 'T3' }),
+    /"harness":"claude","model":"large","effort":"max"/,
+  );
+  assert.match(await call('start_agent', { ...start, task: 'T4' }), /"harness":"claude"/);
+  assert.match(await call('start_agent', { ...start, task: 'T5' }), /"harness":"codex"/);
 });

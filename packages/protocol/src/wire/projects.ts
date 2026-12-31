@@ -164,7 +164,7 @@ export const projectPlanTaskSchema = z.object({
   id: nonEmptyStr,
   title: z.string(),
   owner: z.string(),
-  /** Only in plans written before DROIDEX chose each worker's harness. */
+  /** Named for this task, as every plan up to 1.8.4 did. Without it, DROIDEX chooses. */
   harness: providerKindSchema.optional(),
   order: finiteNum,
   dependsOn: z.array(nonEmptyStr).optional(),

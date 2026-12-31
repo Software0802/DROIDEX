@@ -1469,10 +1469,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           ...(levelBy === 'strongest-asked' && { asked: true }),
           ...(redo && { redo: { ...redo, level } }),
         },
-        ...((modelBy === 'named-model' || modelBy === 'named-harness') && {
+        // Without a route it was queued by 1.8.4 or earlier, which was told where to run it.
+        ...((!route || modelBy === 'named-model' || modelBy === 'named-harness') && {
           named: {
             harness,
-            ...(modelBy === 'named-model' && { model: modelId }),
+            ...(modelBy !== 'named-harness' && { model: modelId }),
             profile: queuedLaunch?.profile,
           },
         }),
@@ -3215,6 +3216,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!started) throw new Error(`${taskId} could not start on ${name} now. Try again.`);
     this.retried.delete(workspaceKey(projectId, workerId));
     await this.projects.settleWaiting(projectId, waitingId);
+    await this.projects.movePlannedHarness(projectId, taskId, harness);
   }
 
   private movedRoute(

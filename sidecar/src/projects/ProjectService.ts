@@ -1373,22 +1373,37 @@ export class ProjectService {
     baseVersion: string | undefined,
     checkCurrent: () => void,
     tasks: ProjectPlan['tasks'],
+    remove: readonly string[] = [],
   ) {
     return this.change(async () => {
       checkCurrent();
       const record = this.leadRecord(projectId);
-      const specs = tasks.map((task) => ({
-        ...task,
-        dependsOn:
-          task.dependsOn ?? record.tasks.find((entry) => entry.id === task.id)?.dependsOn ?? [],
-      }));
-      const rendered = renderPlan({ goal: record.goal, tasks: specs });
+      const current = await this.readPlan(projectId);
+      const parsed = current && parsePlan(current.content);
+      const planned = parsed?.ok ? parsed.value.tasks : [];
+      const specs = tasks.map((task) => {
+        const before = planned.find((entry) => entry.id === task.id);
+        return {
+          ...task,
+          harness: task.harness ?? before?.harness,
+          reviews: task.reviews ?? before?.reviews,
+          dependsOn:
+            task.dependsOn ?? record.tasks.find((entry) => entry.id === task.id)?.dependsOn ?? [],
+        };
+      });
+      const kept = planned
+        .filter(({ id }) => !remove.includes(id))
+        .map(
+          (task) =>
+            specs.find(({ id }) => id === task.id) ?? { ...task, dependsOn: task.dependsOn ?? [] },
+        );
+      const added = specs.filter(({ id }) => !planned.some((task) => task.id === id));
+      const rendered = renderPlan({ goal: record.goal, tasks: [...kept, ...added] });
       const activePlanText = specs
         .filter((spec) => record.tasks.find((entry) => entry.id === spec.id)?.state !== 'done')
         .map((spec) => `${spec.id} ${spec.title} ${spec.doneWhen} ${spec.assumptions.join(' ')}`)
         .join('\n');
       this.assertActionAllowed(projectId, { kind: 'update_plan', text: activePlanText });
-      const current = await this.readPlan(projectId);
       if (current && current.version !== baseVersion) {
         const reason = baseVersion
           ? `PLAN.md changed since version ${baseVersion.slice(0, 4)}… (the user edited it).`
@@ -1403,6 +1418,21 @@ export class ProjectService {
       };
       checkWithRules();
       return this.writePlan(record, rendered, current?.content, baseVersion, checkWithRules);
+    });
+  }
+
+  /** The user moved this task's worker, so the harness its plan names moves too. */
+  movePlannedHarness(projectId: string, taskId: string, harness: ProviderKind) {
+    return this.change(async () => {
+      const current = await this.readPlan(projectId);
+      const plan = current && parsePlan(current.content);
+      if (!current || !plan?.ok) return;
+      if (!plan.value.tasks.some((task) => task.id === taskId && task.harness)) return;
+      const tasks = plan.value.tasks.map((task) =>
+        task.id === taskId ? { ...task, harness } : task,
+      );
+      const content = renderPlan({ ...plan.value, tasks });
+      await this.writePlan(this.leadRecord(projectId), content, current.content, current.version);
     });
   }
 

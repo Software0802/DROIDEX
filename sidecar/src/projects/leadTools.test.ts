@@ -119,8 +119,12 @@ test('a stale replacement returns the user edit and its version, without losing 
   await call('start_agent', { ...start, kind: undefined }, /Nothing was started. Name its kind/);
   await call('start_agent', start);
   const update = { ...plan, base_version: version };
-  await call('update_plan', { ...update, tasks: tasks.slice(1) }, /T1 still has a worker/);
-  await call('update_plan', { ...update, tasks: tasks.slice(0, 2) });
+  await call(
+    'update_plan',
+    { ...update, remove: ['T1'], tasks: tasks.slice(1) },
+    /T1 still has a worker/,
+  );
+  await call('update_plan', { ...update, remove: ['T3', 'T4'], tasks: tasks.slice(0, 2) });
   assert.deepEqual(service.read(id).tasks, [
     {
       id: 'T1',

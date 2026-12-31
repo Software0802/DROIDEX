@@ -739,8 +739,11 @@ test('a continuation checks the CLI again after reading history and never sends 
     if (!accountLabel) throw new Error('probe failed');
     return { provider: 'claude', readiness: 'ready', models: [], accountLabel };
   };
-  const providerProbes = new ProviderProbes(new Map([['claude', probe]]));
-  await providerProbes.refresh();
+  // Another CLI that never answers must not hold up the send: the account could change meanwhile.
+  const clis = new Map<ProviderKind, typeof probe>([['claude', probe]]);
+  clis.set('grok', () => new Promise(() => undefined));
+  const providerProbes = new ProviderProbes(clis);
+  await providerProbes.whenChecked('claude');
   const h = harness(t, {
     provider: 'codex',
     providerProbes,

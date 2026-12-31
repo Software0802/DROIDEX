@@ -106,8 +106,17 @@ export class ProviderProbes {
     if (!this.inFlight && !this.latest.has(provider)) void this.requestRound(true);
     const probe = this.probes.get(provider);
     if (!probe || this.closed) return;
-    let check: Promise<void> | undefined = this.checks.get(provider) ?? this.check(provider, probe);
-    // A refresh can replace the check while it runs, and only the newest one answers.
+    await this.settled(provider, this.checks.get(provider) ?? this.check(provider, probe));
+  }
+
+  /** Asks this provider alone, and resolves once an answer asked for after this call has landed. */
+  async recheck(provider: ProviderKind): Promise<void> {
+    const probe = this.probes.get(provider);
+    if (probe && !this.closed) await this.settled(provider, this.check(provider, probe));
+  }
+
+  // A refresh can replace the check while it runs, and only the newest one answers.
+  private async settled(provider: ProviderKind, check?: Promise<void>): Promise<void> {
     while (check) {
       await check.catch(() => undefined);
       check = this.checks.get(provider);

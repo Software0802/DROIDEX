@@ -31,7 +31,7 @@ type SessionForkCommand = Extract<ClientCommand, { type: 'session.fork' }>;
 
 export interface SessionForksDependencies {
   provider: (kind: ProviderKind) => Provider;
-  providerProbes: Pick<ProviderProbes, 'refresh' | 'status'>;
+  providerProbes: Pick<ProviderProbes, 'recheck' | 'status'>;
   registry: Pick<
     SessionRegistry<LiveSession>,
     'getLive' | 'resolveSummary' | 'updateStoredSummary'
@@ -285,8 +285,9 @@ export class SessionForks {
     if (command.lineage === 'fork') {
       this.requireUnchanged(source, live);
       if (command.expectedAccountLabel !== undefined && provider !== 'droid') {
-        // The CLI can switch accounts outside DROIDEX after the picker closes.
-        await this.d.providerProbes.refresh();
+        // The CLI can switch accounts outside DROIDEX after the picker closes. Waiting
+        // for any other CLI would leave time to switch again after this one answered.
+        await this.d.providerProbes.recheck(provider);
         this.requireUnchanged(source, live);
         const status = this.d.providerProbes.status(provider);
         if (

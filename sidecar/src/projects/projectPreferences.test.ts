@@ -15,7 +15,10 @@ const model = (id: string) => ({
   supportedReasoningEfforts: ['low' as const, 'high' as const],
 });
 
-async function routed(t: Parameters<typeof project>[0]) {
+async function routed(
+  t: Parameters<typeof project>[0],
+  tasks: ((typeof plan.tasks)[number] & { harness?: ProviderKind })[] = plan.tasks,
+) {
   const fixture = await project(t);
   const spent = new Set<ProviderKind>();
   await fixture.service.dispatch.save({
@@ -39,7 +42,7 @@ async function routed(t: Parameters<typeof project>[0]) {
       models: [model(harness === 'codex' ? 'strong' : 'small')],
       defaultModel: harness === 'codex' ? 'strong' : 'small',
     });
-  await fixture.call('update_plan', plan);
+  await fixture.call('update_plan', { ...plan, tasks });
   return { ...fixture, spent };
 }
 
@@ -116,4 +119,11 @@ test('a Project’s models and notifications survive a write by an earlier versi
   assert.equal(view.name, 'Renamed by an earlier version');
   assert.deepEqual(view.models, { reviewers: small });
   assert.equal(view.notify, 'needs');
+});
+
+test('a tool an existing plan already names for a task stays ahead of the Project’s model', async (t) => {
+  const [first, ...rest] = plan.tasks;
+  const { service, id, call } = await routed(t, [{ ...first, harness: 'codex' }, ...rest]);
+  await service.setPreferences(id, { kind: 'model', role: 'workers', model: small });
+  assert.match(await call('start_agent', start), /"model":"strong"/);
 });

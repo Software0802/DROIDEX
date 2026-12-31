@@ -160,7 +160,7 @@ function RoleRow({
           : says
       }
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1">
         <Chip
           ref={anchor}
           aria-haspopup="dialog"
@@ -180,10 +180,10 @@ function RoleRow({
         {choice && efforts.length > 0 && (
           <Select<ReasoningEffort | typeof BY_LEVEL>
             label={`${label} reasoning`}
-            className="w-36"
+            className="w-26"
             value={choice.effort ?? BY_LEVEL}
             options={[
-              { value: BY_LEVEL, label: 'By the work' },
+              { value: BY_LEVEL, label: 'Auto' },
               ...efforts.map((effort) => ({ value: effort, label: capitalize(effort) })),
             ]}
             onChange={(effort) => {

@@ -75,7 +75,7 @@ export function TasksHome({
   onOpenArtifact: (artifact: ArtifactRecord) => void;
   onShowOutputs: () => void;
   onRetryOutputs?: () => void;
-  onOpenDetail?: (section?: ProjectDetailSection) => void;
+  onOpenDetail?: (section?: ProjectDetailSection, triggerId?: string) => void;
   onOpenEvidence?: (evidence: NonNullable<ProjectOverviewView['latestVerifiedEvidence']>) => void;
   onOpenNeedsYou?: () => void;
 }) {
@@ -116,8 +116,8 @@ export function TasksHome({
       {project.overview && (
         <ProjectOverviewStrip
           project={project}
-          onOpenDetail={(section) => {
-            onOpenDetail?.(section);
+          onOpenDetail={(section, triggerId) => {
+            onOpenDetail?.(section, triggerId);
           }}
           onOpenEvidence={(evidence) => {
             onOpenEvidence?.(evidence);
@@ -128,8 +128,8 @@ export function TasksHome({
         />
       )}
       {plan.error && (
-        <div role="alert" className="flex items-center gap-2 px-3 pt-4 text-caption text-danger">
-          <span className="min-w-0 flex-1">Couldn&apos;t read the plan: {plan.error}</span>
+        <div role="alert" className="flex min-w-0 items-center gap-2 px-3 pt-4 text-caption text-danger">
+          <span className="min-w-0 flex-1 break-words">Couldn&apos;t read the plan: {plan.error}</span>
           <Button size="sm" onClick={plan.retry}>
             Retry
           </Button>
@@ -272,6 +272,7 @@ function TaskRow({
           {open && (
             <button
               type="button"
+              data-panel-trigger={`task:${task.id}`}
               aria-label={`${opens} ${task.title}, ${status.text}`}
               onClick={open}
               className="absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"

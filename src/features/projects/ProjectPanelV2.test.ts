@@ -4,6 +4,7 @@ import { createElement, createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type {
   ArtifactRecord,
+  ProjectCleanupPreviewEntry,
   ProjectDetailView as ProjectDetailViewData,
   ProjectOverviewView,
   ProjectPlan,
@@ -12,17 +13,28 @@ import type {
 import type { ProjectRead } from './useProjectRead';
 import type { WaitingAnswers } from './waitingAnswers';
 
-// Install a minimal window EventTarget before importing any UI component that
-// pulls in `escapeStack`, so the Escape listener attaches in Node test runtime.
 const fakeWindow = new EventTarget();
 if (!('window' in globalThis)) Object.assign(globalThis, { window: fakeWindow });
 
 const { initialState, StaticStoreProvider } = await import('../../hooks/useStore');
 const { pushEscapeLayer } = await import('../../components/ui/escapeStack');
 const { OutputsPage, OutputsShelf } = await import('./OutputsShelf');
+const { EvidenceArtifactView } = await import('./PanelPreviews');
 const { formatNextWait, formatRestrictionNotice, ProjectOverviewStrip } =
   await import('./ProjectOverviewStrip');
-const { isRevisionConflictError, ProjectDetailView } = await import('./ProjectDetailView');
+const {
+  buildConditionUpdatePayload,
+  buildEvidenceRecordInput,
+  buildMergeProofVerifyInput,
+  ConditionEditorCard,
+  formatCleanupRetainReason,
+  isRevisionConflictError,
+  ProjectDetailView,
+  RecordEvidenceCard,
+  RecordTaskCommitCard,
+  UNBOUND_TASK_VALUE,
+  VerifyMergeProofCard,
+} = await import('./ProjectDetailView');
 const { ProjectPanel, restorePanelFocus } = await import('./ProjectPanel');
 const { ProjectLoadErrorState } = await import('./ProjectRoute');
 const { RoutingRationaleSection } = await import('./ProjectSettingsDialog');
@@ -32,11 +44,40 @@ const { TasksHome } = await import('./TasksHome');
 const { WaitingAnswersContext } = await import('./waitingAnswers');
 
 const NOOP = () => {};
+const CJK_RE = /[\u4e00-\u9fff]/;
 const IDLE_ANSWERS: WaitingAnswers = {
   answering: () => ({ busy: false, error: null, sent: false, unconfirmed: false }),
   answer: async () => false,
   reveal: NOOP,
 };
+
+function assertMatchesAll(html: string, patterns: readonly RegExp[]): void {
+  for (const pattern of patterns) assert.match(html, pattern);
+  assert.doesNotMatch(html, CJK_RE);
+}
+
+function cleanupEntry(
+  branch: string,
+  verdict: ProjectCleanupPreviewEntry['verdict'],
+  retainReasons: string[],
+  overrides: Partial<ProjectCleanupPreviewEntry> = {},
+): ProjectCleanupPreviewEntry {
+  return {
+    canonicalPath: `/workspace/demo/.worktrees/${branch.replace('feat/', '')}`,
+    branch,
+    verdict,
+    allowedToDeleteInBatch1: false,
+    missingPermission: 'separate-delete-authorization',
+    retainReasons,
+    evidenceLocations: [],
+    estimatedLogicalBytes: 4096,
+    actualReclaimedBytesReported: null,
+    recheckTrigger: 'recheck',
+    fingerprintsUnchanged: true,
+    errorCode: null,
+    ...overrides,
+  };
+}
 
 function sampleProject(overview?: ProjectOverviewView): ProjectView {
   return {
@@ -120,6 +161,7 @@ function sampleDetail(): ProjectDetailViewData {
         kind: 'fix-verification',
         conditionRevision: 3,
         status: 'satisfied',
+        scope: 'task',
         boundTaskId: 'T1',
         boundTaskRevision: 2,
         evidenceCount: 1,
@@ -143,6 +185,7 @@ function sampleDetail(): ProjectDetailViewData {
         kind: 'independent-review',
         conditionRevision: 3,
         status: 'stale',
+        scope: 'task',
         boundTaskId: 'T2',
         boundTaskRevision: 4,
         invalidatedReason: 'doneWhen changed on revision 4',
@@ -151,14 +194,23 @@ function sampleDetail(): ProjectDetailViewData {
         revokedEvidencePending: true,
         updatedAt: 180,
       },
+      {
+        id: 'C3',
+        title: 'Final release sign-off checklist',
+        kind: 'custom',
+        conditionRevision: 3,
+        status: 'pending',
+        scope: 'project',
+        scopeNote:
+          'Project-level delivery condition (applies to overall project delivery; does not block individual subtasks).',
+        evidenceCount: 0,
+        staleHistoryCount: 0,
+        revokedEvidencePending: false,
+        updatedAt: 185,
+      },
     ],
     deliveryStages: {
-      check: {
-        status: 'passed',
-        summary: 'Unit suite green on prior baseline',
-        commit: '0867562ad999',
-        updatedAt: 120,
-      },
+      check: { status: 'passed', summary: 'Unit suite green', commit: '0867562ad999', updatedAt: 120 },
       merge: {
         status: 'verified',
         summary: 'PR #7 two-parent merge proof',
@@ -173,7 +225,7 @@ function sampleDetail(): ProjectDetailViewData {
     restrictions: [
       {
         id: 'R1',
-        verbatim: '现在起只在本机运行，不要推送远端',
+        verbatim: 'Run locally only and do not push remote branches',
         messageId: 'm-1',
         source: 'user',
         scope: 'project',
@@ -185,43 +237,22 @@ function sampleDetail(): ProjectDetailViewData {
       },
       {
         id: 'R2',
-        verbatim: '先别动外部接口',
+        verbatim: 'Hold off on external endpoints for now',
         messageId: 'm-2',
         source: 'user',
         scope: 'project',
         kind: 'ambiguous',
         ruleRevision: 4,
         status: 'pending-clarification',
-        clarificationPrompt: '确认是否阻止所有远端网络调用？',
+        clarificationPrompt: 'Confirm whether all outbound network requests should be blocked.',
         createdAt: 95,
         updatedAt: 95,
       },
     ],
     actionOutcomes: [
-      {
-        id: 'ao-1',
-        action: 'git push',
-        ruleRevision: 4,
-        outcome: 'blocked',
-        reason: 'Blocked by local-only restriction R1',
-        at: 160,
-      },
-      {
-        id: 'ao-2',
-        action: 'webhook notify',
-        ruleRevision: 4,
-        outcome: 'already-sent',
-        reason: 'Dispatched before rule r4',
-        at: 155,
-      },
-      {
-        id: 'ao-3',
-        action: 'worker sync',
-        ruleRevision: 4,
-        outcome: 'unknown',
-        reason: 'Process interrupted mid-flight',
-        at: 158,
-      },
+      { id: 'ao-1', action: 'git push', ruleRevision: 4, outcome: 'blocked', reason: 'Blocked by R1', at: 160 },
+      { id: 'ao-2', action: 'webhook notify', ruleRevision: 4, outcome: 'already-sent', reason: 'Before r4', at: 155 },
+      { id: 'ao-3', action: 'worker sync', ruleRevision: 4, outcome: 'unknown', reason: 'Interrupted', at: 158 },
     ],
     leadDelivery: {
       confirmed: false,
@@ -237,20 +268,15 @@ function sampleDetail(): ProjectDetailViewData {
       limitState: 'unknown',
     },
     cleanupPreview: [
-      {
-        canonicalPath: '/workspace/demo/.worktrees/wt-14',
-        branch: 'feat/wt-14',
-        verdict: 'retain',
-        allowedToDeleteInBatch1: false,
-        missingPermission: 'separate-delete-authorization',
-        retainReasons: ['存在外部包级入站符号链接'],
+      cleanupEntry('feat/wt-14', 'retain', ['external-package-inbound-link'], {
         evidenceLocations: ['/external/pkg/link'],
-        estimatedLogicalBytes: 4096,
-        actualReclaimedBytesReported: null,
-        recheckTrigger: 'remove-external-symlink',
-        fingerprintsUnchanged: true,
-        errorCode: null,
-      },
+        errorCode: 'WORKTREE_RETAINED_EXTERNAL_PACKAGE_LINK',
+      }),
+      cleanupEntry('feat/wt-15', 'unverifiable-retain', ['external-borrowing-unverified'], {
+        estimatedLogicalBytes: 8192,
+        errorCode: 'WORKTREE_UNVERIFIABLE_NON_ORIGIN_OR_INCOMPLETE_PROBE',
+      }),
+      cleanupEntry('feat/wt-16', 'eligible-candidate', [], { estimatedLogicalBytes: 2048 }),
     ],
     diagnostics: {
       quarantinedCount: 1,
@@ -265,10 +291,7 @@ function wrapStore(children: ReturnType<typeof createElement>): string {
     createElement(StaticStoreProvider, {
       state: initialState,
       dispatch: NOOP,
-      children: createElement(WaitingAnswersContext.Provider, {
-        value: IDLE_ANSWERS,
-        children,
-      }),
+      children: createElement(WaitingAnswersContext.Provider, { value: IDLE_ANSWERS, children }),
     }),
   );
 }
@@ -280,15 +303,11 @@ test('loadProjectOutputs propagates search failures instead of disguising them a
     }),
     /Library bridge unavailable/,
   );
-
   const items = await loadProjectOutputs('proj-alpha', async () => [
     sampleArtifact({ id: 'keep', tags: ['report'] }),
     sampleArtifact({ id: 'drop', tags: ['workspace'] }),
   ]);
-  assert.deepEqual(
-    items.map((item) => item.id),
-    ['keep'],
-  );
+  assert.deepEqual(items.map((item) => item.id), ['keep']);
 });
 
 test('outputSource and outputsBySource never guess Lead when provenance is missing or unknown', () => {
@@ -304,13 +323,11 @@ test('outputSource and outputsBySource never guess Lead when provenance is missi
   assert.equal(outputSource(project, fromEarlierLead), 'Lead');
   assert.equal(outputSource(project, missingSession), UNKNOWN_OUTPUT_SOURCE);
   assert.equal(outputSource(project, foreignSession), UNKNOWN_OUTPUT_SOURCE);
-
-  const groups = outputsBySource(project, [fromLead, missingSession, foreignSession]);
   assert.deepEqual(
-    groups.map((group) => ({
-      key: group.key,
-      source: group.source,
-      count: group.artifacts.length,
+    outputsBySource(project, [fromLead, missingSession, foreignSession]).map((g) => ({
+      key: g.key,
+      source: g.source,
+      count: g.artifacts.length,
     })),
     [
       { key: 'lead', source: 'Lead', count: 1 },
@@ -319,36 +336,40 @@ test('outputSource and outputsBySource never guess Lead when provenance is missi
   );
 });
 
-test('OutputsShelf and OutputsPage expose Library error and Retry button even when artifacts list is empty', () => {
+test('OutputsShelf, OutputsPage, and EvidenceArtifactView expose English error/loading states and trigger attributes', () => {
   const project = sampleProject();
-  const shelfHtml = renderToStaticMarkup(
-    createElement(OutputsShelf, {
-      project,
-      artifacts: [],
-      error: 'Library offline',
-      onRetry: NOOP,
-      onOpenArtifact: NOOP,
-      onShowAll: NOOP,
-    }),
+  assertMatchesAll(
+    renderToStaticMarkup(
+      createElement(OutputsShelf, {
+        project,
+        artifacts: [],
+        error: 'Library offline',
+        onRetry: NOOP,
+        onOpenArtifact: NOOP,
+        onShowAll: NOOP,
+      }),
+    ),
+    [/project-outputs-error/, /Couldn&#x27;t load outputs: Library offline/, /Retry/],
   );
-  assert.match(shelfHtml, /project-outputs-error/);
-  assert.match(shelfHtml, /Couldn&#x27;t load outputs: Library offline/);
-  assert.match(shelfHtml, /Retry/);
-
-  const pageHtml = renderToStaticMarkup(
-    createElement(OutputsPage, {
-      project,
-      artifacts: [],
-      error: 'Library offline',
-      onRetry: NOOP,
-      onOpenArtifact: NOOP,
-    }),
+  assertMatchesAll(
+    renderToStaticMarkup(
+      createElement(OutputsPage, {
+        project,
+        artifacts: [sampleArtifact({ id: 'art-1' })],
+        error: 'Library offline',
+        onRetry: NOOP,
+        onOpenArtifact: NOOP,
+      }),
+    ),
+    [/Library offline/, /Retry/, /data-panel-trigger="artifact:art-1"/],
   );
-  assert.match(pageHtml, /Library offline/);
-  assert.match(pageHtml, /Retry/);
+  assertMatchesAll(
+    renderToStaticMarkup(createElement(EvidenceArtifactView, { artifactId: 'art-99', version: 2 })),
+    [/Loading exact-version evidence/],
+  );
 });
 
-test('TasksHome overview strip renders three core signals, unknown ETA, new commits note, and restriction hint concisely', () => {
+test('TasksHome overview strip renders unified English copy, unknown time, new commits note, restriction hint, and focus triggers', () => {
   const overview: ProjectOverviewView = {
     protocolVersion: 2,
     conditionsSatisfied: 2,
@@ -360,12 +381,7 @@ test('TasksHome overview strip renders three core signals, unknown ETA, new comm
       openRef: 'library:art-1',
       recordedAt: Date.now() - 60_000,
     },
-    nextWaitTarget: {
-      kind: 'reviewer',
-      label: 'Cross-family reviewer',
-      etaMs: null,
-      etaUnknown: true,
-    },
+    nextWaitTarget: { kind: 'reviewer', label: 'Cross-family reviewer', etaMs: null, etaUnknown: true },
     needsUserDecision: false,
     activeRestrictionCount: 2,
     ruleRevision: 4,
@@ -373,30 +389,14 @@ test('TasksHome overview strip renders three core signals, unknown ETA, new comm
     quarantinedCount: 1,
     downgradeProtected: true,
   };
+  assert.equal(formatNextWait(overview.nextWaitTarget), 'Waiting on review: Cross-family reviewer · Unknown time');
+  assert.doesNotMatch(formatNextWait(overview.nextWaitTarget), /recovered|resumed/i);
+  assert.deepEqual(formatRestrictionNotice(overview), { text: '2 active restrictions · 1 quarantined', tone: 'warning' });
 
-  assert.equal(
-    formatNextWait(overview.nextWaitTarget),
-    '等待复审：Cross-family reviewer · 时间未知',
-  );
-  assert.doesNotMatch(formatNextWait(overview.nextWaitTarget), /已恢复/);
-
-  const notice = formatRestrictionNotice(overview);
-  assert.deepEqual(notice, {
-    text: '2 条有效限制 · 1 项受损已隔离',
-    tone: 'warning',
-  });
-
-  const project = sampleProject(overview);
-  const plan: ProjectRead<ProjectPlan | null> = {
-    value: null,
-    error: null,
-    loading: false,
-    retry: NOOP,
-  };
-
+  const plan: ProjectRead<ProjectPlan | null> = { value: null, error: null, loading: false, retry: NOOP };
   const html = wrapStore(
     createElement(TasksHome, {
-      project,
+      project: sampleProject(overview),
       plan,
       artifacts: [],
       doneOpen: false,
@@ -407,266 +407,279 @@ test('TasksHome overview strip renders three core signals, unknown ETA, new comm
       onShowOutputs: NOOP,
     }),
   );
-
-  assert.match(html, /project-overview-strip/);
-  assert.match(html, /已满足 2 \/ 4 项/);
-  assert.match(html, /验收后有新提交/);
-  assert.match(html, /详情/);
-  assert.match(html, /最近证实/);
-  assert.match(html, /Offline PDF report v2 verified/);
-  assert.match(html, /下一步/);
-  assert.match(html, /时间未知/);
-  assert.match(html, /需要你/);
-  assert.match(html, /暂无/);
-  assert.match(html, /2 条有效限制 · 1 项受损已隔离/);
-  // T2 worker finished with self-report only: must stay under In progress waiting on lead verification, not Done.
-  assert.match(html, /The lead is checking the result|Waiting for the lead/);
+  assertMatchesAll(html, [
+    /project-overview-strip/, /Verified 2 \/ 4/, /New commits after verification/, /data-panel-trigger="detail"/,
+    /Details/, /data-panel-trigger="evidence"/, /Latest proof/, /Offline PDF report v2 verified/, /Next/,
+    /Unknown time/, /Needs you/, /None/, /data-panel-trigger="restrictions"/, /2 active restrictions · 1 quarantined/,
+    /The lead is checking the result|Waiting for the lead/,
+  ]);
   assert.ok(html.indexOf('Verify zero-network fallback') < html.indexOf('aria-label="Done"'));
-
-  // Without overview, ProjectOverviewStrip renders nothing; with needsUserDecision, it warns.
   assert.equal(
     renderToStaticMarkup(
+      createElement(ProjectOverviewStrip, { project: sampleProject(), onOpenDetail: NOOP, onOpenEvidence: NOOP, onOpenNeedsYou: NOOP }),
+    ),
+    '',
+  );
+  assertMatchesAll(
+    renderToStaticMarkup(
       createElement(ProjectOverviewStrip, {
-        project: sampleProject(),
+        project: sampleProject({ ...overview, needsUserDecision: true }),
         onOpenDetail: NOOP,
         onOpenEvidence: NOOP,
         onOpenNeedsYou: NOOP,
       }),
     ),
-    '',
+    [/text-warning/, /Restriction needs confirmation/, /data-panel-trigger="needs-you"/],
   );
-  const needsYouStrip = renderToStaticMarkup(
-    createElement(ProjectOverviewStrip, {
-      project: sampleProject({ ...overview, needsUserDecision: true }),
-      onOpenDetail: NOOP,
-      onOpenEvidence: NOOP,
-      onOpenNeedsYou: NOOP,
-    }),
-  );
-  assert.match(needsYouStrip, /text-warning/);
-  assert.match(needsYouStrip, /有待确认限制/);
 });
 
-test('ProjectDetailView renders loading, error retry, conditions, four-stage delivery, restrictions, and read-only cleanup preview', () => {
+test('Conditions editor binds tasks or explicitly unbinds with boundTaskId: null and displays project scopeNote', () => {
+  const project = sampleProject();
+  const detail = sampleDetail();
+  assert.deepEqual(
+    buildConditionUpdatePayload([
+      { id: 'C1', title: '  Pass unit tests  ', kind: 'fix-verification', boundTaskId: 'T1' },
+      { id: 'C2', title: '  Release checklist  ', kind: 'custom', boundTaskId: null },
+      { id: 'C3', title: '  Unbound implicit  ', kind: 'report-delivery' },
+      { id: 'C4', title: '   ', kind: 'custom', boundTaskId: 'T2' },
+    ]),
+    [
+      { id: 'C1', title: 'Pass unit tests', kind: 'fix-verification', boundTaskId: 'T1' },
+      { id: 'C2', title: 'Release checklist', kind: 'custom', boundTaskId: null },
+      { id: 'C3', title: 'Unbound implicit', kind: 'report-delivery', boundTaskId: null },
+    ],
+  );
+  assert.equal(UNBOUND_TASK_VALUE, '__project_level__');
+
+  assertMatchesAll(
+    renderToStaticMarkup(
+      createElement(ConditionEditorCard, {
+        project,
+        drafts: [
+          { id: 'C1', title: 'Pass unit tests', kind: 'fix-verification', boundTaskId: 'T1' },
+          { id: 'C3', title: 'Release checklist', kind: 'custom', boundTaskId: null },
+        ],
+        saving: false,
+        saveError: null,
+        onChangeDrafts: NOOP,
+        onCancel: NOOP,
+        onSubmit: NOOP,
+        onRefreshConflict: NOOP,
+      }),
+    ),
+    [
+      /Condition 1 scope: T1 · Bundle offline fonts/,
+      /Condition 2 scope: Project-level \(unbound\)/,
+      /Project-level conditions apply to overall delivery and do not block subtasks/,
+    ],
+  );
+  assertMatchesAll(
+    wrapStore(
+      createElement(ProjectDetailView, {
+        project,
+        initialSection: 'conditions',
+        focusConditionId: 'C1',
+        detailOverride: { value: detail, error: null, loading: false, retry: NOOP },
+        onOpenArtifactVersion: NOOP,
+      }),
+    ),
+    [/Conditions 1 \/ 3/, /1 project-level/, /data-scope="task"/, /data-scope="project"/, /condition-scope-note-C3/, /does not block individual subtasks/, /Record evidence/],
+  );
+});
+
+test('Evidence, real-Git merge proof, and task commit forms validate anchors and keep four delivery stages separate', () => {
   const project = sampleProject();
   const detail = sampleDetail();
 
-  const loadingHtml = wrapStore(
-    createElement(ProjectDetailView, {
-      project,
-      detailOverride: { value: undefined, error: null, loading: true, retry: NOOP },
-      onOpenArtifactVersion: NOOP,
-    }),
+  assert.equal(
+    buildEvidenceRecordInput({ kind: 'verified-before-after-test', sourceMode: 'git', forTaskId: 'T1', forTaskRevision: 2, forConditionRevision: 3, sourceCommit: '' }).ok,
+    false,
   );
-  assert.match(loadingHtml, /project-detail-loading/);
-
-  const errorHtml = wrapStore(
-    createElement(ProjectDetailView, {
-      project,
-      detailOverride: { value: undefined, error: 'Sidecar busy', loading: false, retry: NOOP },
-      onOpenArtifactVersion: NOOP,
+  assert.deepEqual(
+    buildEvidenceRecordInput({
+      kind: 'verified-before-after-test', sourceMode: 'git', forTaskId: 'T1', forTaskRevision: 2, forConditionRevision: 3,
+      sourceCommit: '771d245aeccbbd', candidateTree: 'abc1234567890', note: 'Unit suite green',
     }),
+    {
+      ok: true,
+      evidence: {
+        kind: 'verified-before-after-test', forTaskId: 'T1', forTaskRevision: 2, forConditionRevision: 3,
+        sourceCommit: '771d245aeccbbd', candidateTree: 'abc1234567890', note: 'Unit suite green',
+      },
+    },
   );
-  assert.match(errorHtml, /project-detail-error/);
-  assert.match(errorHtml, /Sidecar busy/);
-  assert.match(errorHtml, /Retry/);
-
-  const okRead: ProjectRead<ProjectDetailViewData> = {
-    value: detail,
-    error: null,
-    loading: false,
-    retry: NOOP,
-  };
-
-  const conditionsHtml = wrapStore(
-    createElement(ProjectDetailView, {
-      project,
-      initialSection: 'conditions',
-      focusConditionId: 'C1',
-      detailOverride: okRead,
-      onOpenArtifactVersion: NOOP,
+  assert.equal(
+    buildEvidenceRecordInput({
+      kind: 'library-report', sourceMode: 'library', forTaskRevision: 1, forConditionRevision: 3,
+      libraryObjectId: 'art-1', libraryObjectVersion: '2', contentSha256: 'not-a-sha256',
+    }).ok,
+    false,
+  );
+  const sha = 'a'.repeat(64);
+  assert.deepEqual(
+    buildEvidenceRecordInput({
+      kind: 'library-report', sourceMode: 'library', forTaskRevision: 1, forConditionRevision: 3,
+      libraryObjectId: 'art-1', libraryObjectVersion: '2', contentSha256: sha,
     }),
+    { ok: true, evidence: { kind: 'library-report', forTaskRevision: 1, forConditionRevision: 3, libraryObjectId: 'art-1', libraryObjectVersion: 2, contentSha256: sha } },
   );
-  assert.match(conditionsHtml, /验收条件 1 \/ 2/);
-  assert.match(conditionsHtml, /查看 v2/);
-  assert.match(conditionsHtml, /历史失效 2 条/);
-  assert.match(conditionsHtml, /doneWhen changed on revision 4/);
-  assert.match(conditionsHtml, /证据读取权限已撤回/);
+
+  const mergeBuilt = buildMergeProofVerifyInput({
+    conditionId: 'C1', repo: '/workspace/demo', targetRef: 'refs/heads/feat/offline-export', mergeMethod: 'merge-commit',
+    sourceCommit: '1'.repeat(40), targetParent: '2'.repeat(40), mergeCommit: '3'.repeat(40), resultTree: '4'.repeat(40),
+    forTaskId: 'T1', forTaskRevision: 2, forConditionRevision: 3, expectedRevision: 4,
+  });
+  assert.equal(mergeBuilt.ok, true);
+  if (mergeBuilt.ok) {
+    assert.equal(mergeBuilt.payload.mergeProof.actualFirstParent, '2'.repeat(40));
+    assert.equal(mergeBuilt.payload.mergeProof.actualSecondParent, '1'.repeat(40));
+    assert.equal('packageReceipt' in mergeBuilt.payload.mergeProof, false);
+    assert.equal('releaseReceipt' in mergeBuilt.payload.mergeProof, false);
+  }
+
+  const evidenceHtml = renderToStaticMarkup(createElement(RecordEvidenceCard, { project, detail, onRecorded: NOOP, onRefresh: NOOP }));
+  assertMatchesAll(evidenceHtml, [/record-evidence-form/, /Source commit/, /Candidate tree \(optional\)/]);
+  assert.doesNotMatch(evidenceHtml, /self-report/i);
+  assertMatchesAll(
+    renderToStaticMarkup(createElement(RecordEvidenceCard, { project, detail: { ...detail, hasGit: false }, onRecorded: NOOP, onRefresh: NOOP })),
+    [/Library object ID/, /Object version/, /Content SHA-256/],
+  );
+  assertMatchesAll(
+    renderToStaticMarkup(createElement(VerifyMergeProofCard, { project, detail, onVerified: NOOP, onRefresh: NOOP })),
+    [/verify-merge-proof-form/, /Package and release stay needs check until separately verified/, /Verify merge proof/],
+  );
+  assertMatchesAll(
+    renderToStaticMarkup(createElement(RecordTaskCommitCard, { project, detail, onRecorded: NOOP, onRefresh: NOOP })),
+    [/record-task-commit-form/, /Commit SHA/, /Record commit/],
+  );
+});
+
+test('ProjectDetailView renders loading, error retry, four-stage delivery, active restriction Revoke (F2), and truthful cleanup preview (B6)', () => {
+  const project = sampleProject();
+  const detail = sampleDetail();
+  const okRead: ProjectRead<ProjectDetailViewData> = { value: detail, error: null, loading: false, retry: NOOP };
+
+  assertMatchesAll(
+    wrapStore(createElement(ProjectDetailView, { project, detailOverride: { value: undefined, error: null, loading: true, retry: NOOP }, onOpenArtifactVersion: NOOP })),
+    [/project-detail-loading/, /Loading project details/],
+  );
+  assertMatchesAll(
+    wrapStore(createElement(ProjectDetailView, { project, detailOverride: { value: undefined, error: 'Sidecar busy', loading: false, retry: NOOP }, onOpenArtifactVersion: NOOP })),
+    [/project-detail-error/, /Sidecar busy/, /Retry/],
+  );
+  assertMatchesAll(
+    wrapStore(createElement(ProjectDetailView, { project, initialSection: 'conditions', focusConditionId: 'C1', detailOverride: okRead, onOpenArtifactVersion: NOOP })),
+    [/Conditions 1 \/ 3/, /View v2/, /2 stale/, /doneWhen changed on revision 4/, /Evidence read access was revoked/],
+  );
   assert.equal(isRevisionConflictError('REVISION_CONFLICT: Expected 3, got 4'), true);
 
-  const deliveryHtml = wrapStore(
-    createElement(ProjectDetailView, {
-      project,
-      initialSection: 'delivery',
-      detailOverride: okRead,
-      onOpenArtifactVersion: NOOP,
-    }),
+  assertMatchesAll(
+    wrapStore(createElement(ProjectDetailView, { project, initialSection: 'delivery', detailOverride: okRead, onOpenArtifactVersion: NOOP })),
+    [/data-stage="check"/, /data-stage="merge"/, /data-stage="package"/, /data-stage="release"/, /Passed/, /Verified/, /Needs check/, /refs\/heads\/main/, /verify-merge-proof-panel/, /record-task-commit-panel/, /Compaction #3/],
   );
-  assert.match(deliveryHtml, /检查/);
-  assert.match(deliveryHtml, /合入/);
-  assert.match(deliveryHtml, /候选包/);
-  assert.match(deliveryHtml, /发布/);
-  assert.match(deliveryHtml, /待核/);
-  assert.match(deliveryHtml, /refs\/heads\/main/);
-  assert.match(deliveryHtml, /压缩 #3/);
-
-  const restrictionsHtml = wrapStore(
-    createElement(ProjectDetailView, {
-      project,
-      initialSection: 'restrictions',
-      detailOverride: okRead,
-      onOpenArtifactVersion: NOOP,
-    }),
+  assertMatchesAll(
+    wrapStore(createElement(ProjectDetailView, { project, initialSection: 'restrictions', detailOverride: okRead, onOpenArtifactVersion: NOOP })),
+    [/Run locally only and do not push remote branches/, /data-testid="revoke-restriction-R1"/, /data-testid="revoke-restriction-R2"/, /Confirm block/, /Revoke/, /Retry save/, /Blocked/, /Already sent/, /Unknown/],
   );
-  assert.match(restrictionsHtml, /现在起只在本机运行，不要推送远端/);
-  assert.match(restrictionsHtml, /确认拦截/);
-  assert.match(restrictionsHtml, /作废/);
-  assert.match(restrictionsHtml, /重试保存/);
-  assert.match(restrictionsHtml, /已阻止/);
-  assert.match(restrictionsHtml, /已发出/);
-  assert.match(restrictionsHtml, /未知/);
-
-  const cleanupHtml = wrapStore(
-    createElement(ProjectDetailView, {
-      project,
-      initialSection: 'cleanup',
-      detailOverride: okRead,
-      onOpenArtifactVersion: NOOP,
-    }),
+  assertMatchesAll(
+    wrapStore(createElement(ProjectDetailView, { project, initialSection: 'cleanup', detailOverride: okRead, onOpenArtifactVersion: NOOP })),
+    [
+      /Read-only preview \(no files deleted\)/, /data-verdict="retain"/, /data-verdict="unverifiable-retain"/,
+      /data-verdict="eligible-candidate"/, /Unverifiable — retain/, /Eligible candidate/,
+      /external-borrowing-unverified/, /external-package-inbound-link/, /Reclaimed bytes not reported \(preview only\)/, /Fingerprints unchanged/,
+    ],
   );
-  assert.match(cleanupHtml, /仅只读预演，首批不执行删除/);
-  assert.match(cleanupHtml, /存在外部包级入站符号链接/);
-  assert.match(cleanupHtml, /实际回收 0（仅预演）/);
-  assert.match(cleanupHtml, /目录指纹未变化/);
+  assert.equal(formatCleanupRetainReason('external-borrowing-unverified'), 'External borrowing unverified (external-borrowing-unverified)');
 });
 
-test('RoutingRationaleSection shows read-only notice, loading, error retry, unknown limit time, and restrictions without model-switch buttons', () => {
+test('RoutingRationaleSection shows read-only English notice, cleanup preview summary, unknown limit time, and no action buttons', () => {
   const project = sampleProject();
   const detail = sampleDetail();
-
-  const loadingHtml = renderToStaticMarkup(
-    createElement(RoutingRationaleSection, {
-      project,
-      detail: { value: undefined, error: null, loading: true, retry: NOOP },
-      open: true,
-      onToggle: NOOP,
-    }),
+  assertMatchesAll(
+    renderToStaticMarkup(createElement(RoutingRationaleSection, { project, detail: { value: undefined, error: null, loading: true, retry: NOOP }, open: true, onToggle: NOOP })),
+    [/Read-only in Batch 1\. Models do not switch automatically\./, /Loading routing rationale/],
   );
-  assert.match(loadingHtml, /首批只读展示，不自动切换模型/);
-  assert.match(loadingHtml, /正在加载调度依据/);
-
-  const errorHtml = renderToStaticMarkup(
-    createElement(RoutingRationaleSection, {
-      project,
-      detail: { value: undefined, error: 'Read timed out', loading: false, retry: NOOP },
-      open: true,
-      onToggle: NOOP,
-    }),
+  assertMatchesAll(
+    renderToStaticMarkup(createElement(RoutingRationaleSection, { project, detail: { value: undefined, error: 'Read timed out', loading: false, retry: NOOP }, open: true, onToggle: NOOP })),
+    [/Read timed out/, /Retry/],
   );
-  assert.match(errorHtml, /Read timed out/);
-  assert.match(errorHtml, /Retry/);
-
   const loadedHtml = renderToStaticMarkup(
-    createElement(RoutingRationaleSection, {
-      project,
-      detail: { value: detail, error: null, loading: false, retry: NOOP },
-      open: true,
-      onToggle: NOOP,
-    }),
+    createElement(RoutingRationaleSection, { project, detail: { value: detail, error: null, loading: false, retry: NOOP }, open: true, onToggle: NOOP }),
   );
-  assert.match(loadedHtml, /首批只读展示，不自动切换模型/);
-  assert.match(loadedHtml, /额度读数：时间未知/);
-  assert.match(loadedHtml, /现在起只在本机运行，不要推送远端/);
-  assert.match(loadedHtml, /待确认限制（1）/);
-  // Strictly read-only: only the single disclosure toggle button exists, no model-switch actions.
+  assertMatchesAll(loadedHtml, [
+    /Read-only in Batch 1\. Models do not switch automatically\./, /Limit reading: Unknown time/,
+    /Run locally only and do not push remote branches/, /Pending confirmation \(1\)/, /settings-cleanup-summary/,
+    /Read-only preview \(no files deleted\)/, /Eligible 1 · Retain 1 · Unverifiable 1/, /external-borrowing-unverified/, /Unverifiable — retain/,
+  ]);
   assert.equal((loadedHtml.match(/<button\b/g) ?? []).length, 1);
 });
 
 test('ProjectLoadErrorState provides in-place Retry button on load failure', () => {
-  const html = renderToStaticMarkup(
-    createElement(ProjectLoadErrorState, {
-      error: 'Bridge disconnected',
-      retrying: false,
-      onRetry: NOOP,
-    }),
+  assertMatchesAll(
+    renderToStaticMarkup(createElement(ProjectLoadErrorState, { error: 'Bridge disconnected', retrying: false, onRetry: NOOP })),
+    [/Couldn&#x27;t load projects/, /Bridge disconnected/, /Retry/],
   );
-  assert.match(html, /Couldn&#x27;t load projects/);
-  assert.match(html, /Bridge disconnected/);
-  assert.match(html, /Retry/);
 });
 
-test('ProjectPanel detail keyboard return path renders BackButton and restores focus cleanly', async () => {
+test('ProjectPanel detail keyboard return path restores exact remounted trigger focus (F12) and respects IME Esc', async () => {
   const project = sampleProject();
-  const plan: ProjectRead<ProjectPlan | null> = {
-    value: null,
-    error: null,
-    loading: false,
-    retry: NOOP,
-  };
-  const detailPanelHtml = wrapStore(
-    createElement(ProjectPanel, {
-      project,
-      plan,
-      artifacts: [],
-      views: [{ kind: 'detail', section: 'conditions' }],
-      width: 480,
-      minWidth: 280,
-      maxWidth: 560,
-      headingRef: createRef<HTMLHeadingElement>(),
-      needsYouRef: createRef<HTMLElement>(),
-      doneOpen: false,
-      onDoneOpen: NOOP,
-      onOpen: NOOP,
-      onBack: NOOP,
-      onClose: NOOP,
-      onResize: NOOP,
-      onResizeEnd: NOOP,
-    }),
+  const plan: ProjectRead<ProjectPlan | null> = { value: null, error: null, loading: false, retry: NOOP };
+  assertMatchesAll(
+    wrapStore(
+      createElement(ProjectPanel, {
+        project, plan, artifacts: [], views: [{ kind: 'detail', section: 'conditions' }],
+        width: 480, minWidth: 280, maxWidth: 560, headingRef: createRef<HTMLHeadingElement>(),
+        needsYouRef: createRef<HTMLElement>(), doneOpen: false, onDoneOpen: NOOP, onOpen: NOOP,
+        onBack: NOOP, onClose: NOOP, onResize: NOOP, onResizeEnd: NOOP,
+      }),
+    ),
+    [/aria-label="Back"/, /Project details/],
   );
-  assert.match(detailPanelHtml, /aria-label="Back"/);
-  assert.match(detailPanelHtml, /项目详情/);
 
   let focused: string | null = null;
-  const makeEl = (name: string, connected = true) =>
+  const makeEl = (name: string, connected = true, triggerId?: string) =>
     ({
       isConnected: connected,
+      getAttribute: (attr: string) => (attr === 'data-panel-trigger' ? (triggerId ?? null) : null),
       focus: () => {
         focused = name;
       },
     }) as unknown as HTMLElement;
 
-  const trigger = makeEl('detail-button', true);
   const heading = makeEl('panel-heading', true);
   const back = makeEl('back-button', true);
+  const connectedTrigger = makeEl('live-detail-button', true, 'detail');
+  assert.equal(restorePanelFocus([{ element: connectedTrigger, triggerId: 'detail' }], 0, { back, heading }), connectedTrigger);
+  assert.equal(focused, 'live-detail-button');
 
-  const stack: (HTMLElement | null)[] = [trigger];
-  const restored = restorePanelFocus(stack, 0, { back, heading });
-  assert.equal(restored, trigger);
-  assert.equal(focused, 'detail-button');
-
-  const detached = makeEl('gone-button', false);
-  const fallback = restorePanelFocus([detached], 0, { back, heading });
-  assert.equal(fallback, heading);
+  const remountedDetailBtn = makeEl('remounted-detail-button', true, 'detail');
+  const remountedEvidenceBtn = makeEl('remounted-evidence-button', true, 'evidence');
+  const container = {
+    querySelectorAll: () => [remountedDetailBtn, remountedEvidenceBtn] as unknown as NodeListOf<Element>,
+  };
+  assert.equal(
+    restorePanelFocus([{ element: makeEl('old-detail', false, 'detail'), triggerId: 'detail' }], 0, { container, back, heading }),
+    remountedDetailBtn,
+  );
+  assert.equal(focused, 'remounted-detail-button');
+  assert.equal(
+    restorePanelFocus([{ element: makeEl('old-evidence', false, 'evidence'), triggerId: 'evidence' }], 0, { container, back, heading }),
+    remountedEvidenceBtn,
+  );
+  assert.equal(focused, 'remounted-evidence-button');
+  assert.equal(
+    restorePanelFocus([{ element: makeEl('gone-row', false, 'restrictions'), triggerId: 'restrictions' }], 0, { container, back, heading }),
+    heading,
+  );
   assert.equal(focused, 'panel-heading');
 
-  // Verify Escape stack respects IME composition before calling onBack.
   let backed = 0;
   const pop = pushEscapeLayer(() => {
     backed += 1;
   });
-  fakeWindow.dispatchEvent(
-    Object.assign(new Event('keydown', { cancelable: true }), {
-      key: 'Escape',
-      isComposing: true,
-    }),
-  );
+  fakeWindow.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape', isComposing: true }));
   assert.equal(backed, 0);
-  fakeWindow.dispatchEvent(
-    Object.assign(new Event('keydown', { cancelable: true }), {
-      key: 'Escape',
-      isComposing: false,
-    }),
-  );
+  fakeWindow.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape', isComposing: false }));
   assert.equal(backed, 1);
   pop();
 });

@@ -238,13 +238,13 @@ export function EvidenceArtifactView({
   if (read.error)
     return (
       <ReadFailure
-        message={`无法打开证据对象 ${artifactId}：${read.error}`}
+        message={`Couldn't open evidence object ${artifactId}: ${read.error}`}
         onRetry={() => {
           setAttempt((count) => count + 1);
         }}
       />
     );
-  if (!read.content) return <p className={`${BODY} text-muted`}>正在读取精确版本证据…</p>;
+  if (!read.content) return <p className={`${BODY} text-muted`}>Loading exact-version evidence…</p>;
   return (
     <div data-testid="project-evidence-artifact" className={BODY}>
       <p className="truncate pb-3 text-label tabular-nums text-muted">

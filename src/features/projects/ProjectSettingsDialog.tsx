@@ -11,10 +11,25 @@ import { readProjectDetail, renameProject } from './projectCommands';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
 
 const LIMIT_STATE_LABELS: Record<ProjectDetailView['routingRationale']['limitState'], string> = {
-  known: '已读取',
-  stale: '读数偏旧',
-  unknown: '时间未知',
+  known: 'Known',
+  stale: 'Stale',
+  unknown: 'Unknown time',
 };
+
+const CLEANUP_VERDICT_LABELS: Record<
+  ProjectDetailView['cleanupPreview'][number]['verdict'],
+  string
+> = {
+  'eligible-candidate': 'Eligible candidate',
+  retain: 'Retain',
+  'unverifiable-retain': 'Unverifiable — retain',
+};
+
+function formatSummaryBytes(bytes: number): string {
+  if (bytes < 1024) return `${String(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 /* The Project's name and a quiet read-only routing rationale section.
    The lead's harness and model remain the composer's to pick, and archiving
@@ -134,25 +149,27 @@ export function RoutingRationaleSection({
   const limitTime =
     value?.routingRationale.limitReadAt !== null &&
     value?.routingRationale.limitReadAt !== undefined
-      ? `${formatRelativeTime(value.routingRationale.limitReadAt)}（${LIMIT_STATE_LABELS[value.routingRationale.limitState]}）`
-      : '时间未知';
+      ? `${formatRelativeTime(value.routingRationale.limitReadAt)} (${LIMIT_STATE_LABELS[value.routingRationale.limitState]})`
+      : 'Unknown time';
 
   return (
     <section
-      aria-label="调度依据"
+      aria-label="Routing rationale"
       data-testid="project-routing-rationale"
-      className="flex flex-col rounded-lg bg-surface p-2"
+      className="flex min-w-0 flex-col rounded-lg bg-surface p-2"
     >
       <Row
-        label="调度依据"
-        meta="只读"
+        label="Routing rationale"
+        meta="Read-only"
         trailing={<RowCaret open={open} />}
         aria-expanded={open}
         onClick={onToggle}
       />
-      <p className="px-3 pb-1 text-caption text-muted">首批只读展示，不自动切换模型。</p>
+      <p className="px-3 pb-1 text-caption text-muted">
+        Read-only in Batch 1. Models do not switch automatically.
+      </p>
       <Collapse open={open}>
-        <div className="flex flex-col gap-2 px-3 pb-2 pt-1">
+        <div className="flex min-w-0 flex-col gap-3 px-3 pb-2 pt-1">
           <RoutingRationaleBody
             leadLabel={leadLabel}
             detail={detail}
@@ -182,52 +199,62 @@ function RoutingRationaleBody({
   const { value } = detail;
   if (detail.error && !value) {
     return (
-      <div role="alert" className="flex items-center gap-2 text-caption text-danger">
-        <span className="min-w-0 flex-1 break-words">无法读取调度依据：{detail.error}</span>
+      <div role="alert" className="flex min-w-0 items-center gap-2 text-caption text-danger">
+        <span className="min-w-0 flex-1 break-words">
+          Couldn&apos;t load routing rationale: {detail.error}
+        </span>
         <Button size="sm" onClick={detail.retry}>
           Retry
         </Button>
       </div>
     );
   }
-  if (!value) return <p className="text-body text-muted">正在加载调度依据…</p>;
+  if (!value) return <p className="text-body text-muted">Loading routing rationale…</p>;
+
+  const cleanupEntries = value.cleanupPreview;
+  const eligibleCount = cleanupEntries.filter((e) => e.verdict === 'eligible-candidate').length;
+  const retainCount = cleanupEntries.filter((e) => e.verdict === 'retain').length;
+  const unverifiableCount = cleanupEntries.filter(
+    (e) => e.verdict === 'unverifiable-retain',
+  ).length;
+
   return (
     <>
       {detail.error && (
-        <div role="alert" className="flex items-center gap-2 text-caption text-danger">
-          <span className="min-w-0 flex-1 break-words">刷新失败：{detail.error}</span>
+        <div role="alert" className="flex min-w-0 items-center gap-2 text-caption text-danger">
+          <span className="min-w-0 flex-1 break-words">Refresh failed: {detail.error}</span>
           <Button size="sm" onClick={detail.retry}>
             Retry
           </Button>
         </div>
       )}
-      <div className="flex flex-col gap-1">
-        <p className="text-body text-primary">当前主聊：{leadLabel}</p>
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className="truncate text-body text-primary">Current lead: {leadLabel}</p>
         <p className="break-words text-caption text-secondary">
-          {value.routingRationale.summary || '暂无额外调度说明。'}
+          {value.routingRationale.summary || 'No additional routing notes.'}
         </p>
-        <p className="text-caption tabular-nums text-muted">额度读数：{limitTime}</p>
+        <p className="text-caption tabular-nums text-muted">Limit reading: {limitTime}</p>
       </div>
-      <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-1">
         <p className="text-label tabular-nums text-muted">
-          当前有效限制与排除理由（{activeRestrictions.length}）
+          Active restrictions ({activeRestrictions.length})
         </p>
         {activeRestrictions.length === 0 ? (
-          <p className="text-caption text-muted">暂无有效限制或排除项。</p>
+          <p className="text-caption text-muted">No active restrictions or exclusions.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {activeRestrictions.map((item) => (
               <li key={item.id} className="break-words text-caption text-secondary">
-                {item.verbatim}（范围 {item.scope} · r{item.ruleRevision}）
+                {item.verbatim} (Scope {item.scope} · r{item.ruleRevision})
               </li>
             ))}
           </ul>
         )}
       </div>
       {pendingRestrictions.length > 0 && (
-        <div className="flex flex-col gap-1">
+        <div className="flex min-w-0 flex-col gap-1">
           <p className="text-label tabular-nums text-warning">
-            待确认限制（{pendingRestrictions.length}）
+            Pending confirmation ({pendingRestrictions.length})
           </p>
           <ul className="flex flex-col gap-1">
             {pendingRestrictions.map((item) => (
@@ -238,6 +265,49 @@ function RoutingRationaleBody({
           </ul>
         </div>
       )}
+      <div data-testid="settings-cleanup-summary" className="flex min-w-0 flex-col gap-1">
+        <p className="text-label tabular-nums text-muted">
+          Worktree preview ({cleanupEntries.length})
+        </p>
+        <p className="text-caption text-muted">Read-only preview (no files deleted).</p>
+        {cleanupEntries.length === 0 ? (
+          <p className="text-caption text-muted">No registered worktrees.</p>
+        ) : (
+          <>
+            <p className="text-caption tabular-nums text-secondary">
+              Eligible {eligibleCount} · Retain {retainCount} · Unverifiable {unverifiableCount}
+            </p>
+            <ul className="flex flex-col gap-1">
+              {cleanupEntries.map((entry) => (
+                <li
+                  key={`${entry.canonicalPath}:${entry.branch}`}
+                  data-verdict={entry.verdict}
+                  className="flex min-w-0 flex-col text-caption"
+                >
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate text-secondary">{entry.branch}</span>
+                    <span
+                      className={
+                        entry.verdict === 'eligible-candidate'
+                          ? 'shrink-0 text-muted'
+                          : 'shrink-0 text-warning'
+                      }
+                    >
+                      {CLEANUP_VERDICT_LABELS[entry.verdict]}
+                    </span>
+                  </div>
+                  <span className="break-words tabular-nums text-muted">
+                    Est. {formatSummaryBytes(entry.estimatedLogicalBytes)}
+                    {entry.retainReasons.length > 0
+                      ? ` · ${entry.retainReasons.join('; ')}`
+                      : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </>
   );
 }

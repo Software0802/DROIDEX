@@ -39,7 +39,13 @@ export function OutputsShelf({
         title="Outputs"
         action={
           artifacts.length > LATEST_OUTPUTS && (
-            <Button variant="ghost" size="sm" className="-my-1.5 -mr-2.5" onClick={onShowAll}>
+            <Button
+              variant="ghost"
+              size="sm"
+              data-panel-trigger="outputs"
+              className="-my-1.5 -mr-2.5"
+              onClick={onShowAll}
+            >
               Show all {artifacts.length}
             </Button>
           )
@@ -104,6 +110,7 @@ function OutputRows({ project, artifacts, onOpenArtifact }: OutputsProps) {
               className="block min-w-0"
             >
               <Row
+                data-panel-trigger={`artifact:${artifact.id}`}
                 icon={<KindIcon aria-hidden="true" className="size-icon-sm" />}
                 label={artifact.title}
                 meta={formatRelativeTime(artifact.updatedAt)}

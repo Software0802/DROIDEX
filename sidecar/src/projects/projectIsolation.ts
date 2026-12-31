@@ -1,0 +1,273 @@
+import { createHash } from 'node:crypto';
+import { lstat, realpath } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+
+import type {
+  ProjectCopiedProvenance,
+  ProjectDowngradeProtection,
+  ProjectRecord,
+} from './types.js';
+
+export const PROJECT_STORAGE_FORMAT_VERSION = 2;
+
+export type ProjectResourceKind =
+  | 'file'
+  | 'attachment'
+  | 'cache'
+  | 'thumbnail'
+  | 'download'
+  | 'notification'
+  | 'log'
+  | 'waiting'
+  | 'backup'
+  | 'search';
+
+export class CrossProjectAccessError extends Error {
+  readonly code = 'CROSS_PROJECT_ACCESS_DENIED';
+
+  constructor(
+    readonly actorProjectId: string,
+    readonly resourceKind: ProjectResourceKind,
+    message: string,
+    readonly targetProjectId?: string,
+  ) {
+    super(message);
+    this.name = 'CrossProjectAccessError';
+  }
+}
+
+export class DowngradeProtectionError extends Error {
+  readonly code = 'DOWNGRADE_PROTECTION_BLOCKED';
+
+  constructor(
+    readonly protectedProjectIds: readonly string[],
+    readonly reasons: readonly string[],
+    message?: string,
+  ) {
+    super(
+      message ??
+        `Refused legacy write: ${String(protectedProjectIds.length)} Project(s) carry active restrictions or pending intents that require writer version ${String(PROJECT_STORAGE_FORMAT_VERSION)}+ (${reasons.join('; ') || 'downgrade guard active'}).`,
+    );
+    this.name = 'DowngradeProtectionError';
+  }
+}
+
+export class UnrecoverableProjectStoreError extends Error {
+  readonly code = 'PROJECT_STORE_UNRECOVERABLE';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnrecoverableProjectStoreError';
+  }
+}
+
+const SAFE_PROJECT_SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+export function assertSafeProjectId(projectId: string): string {
+  if (!SAFE_PROJECT_SEGMENT.test(projectId) || projectId === '.' || projectId === '..') {
+    throw new CrossProjectAccessError(
+      projectId,
+      'file',
+      `Invalid Project identifier "${projectId}": path separators and traversal segments are refused.`,
+    );
+  }
+  return projectId;
+}
+
+export function sha256Hex(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+function canonicalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (value && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) sorted[key] = canonicalValue(entry);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/** Deterministic fingerprint of a ProjectRecord for migration and recovery reconciliation. */
+export function recordFingerprint(record: Readonly<ProjectRecord>): string {
+  return sha256Hex(JSON.stringify(canonicalValue(record))).slice(0, 24);
+}
+
+/** Whether a record currently carries v2-only rules/intents that a legacy v1 client must not overwrite or run. */
+export function effectiveDowngradeProtection(
+  record: Readonly<ProjectRecord>,
+): ProjectDowngradeProtection | undefined {
+  const guard = record.downgradeProtection;
+  if (!guard) return undefined;
+  const active =
+    guard.minWriterVersion > 1 || guard.activeRestrictions > 0 || guard.pendingIntents > 0;
+  return active ? guard : undefined;
+}
+
+const PROVENANCE_PREFIX = '<!-- droidex-provenance:';
+const PROVENANCE_SUFFIX = '-->';
+
+export function formatProvenanceCopy(
+  content: string,
+  provenance: Omit<ProjectCopiedProvenance, 'targetPath' | 'targetVersion'>,
+): string {
+  const meta = JSON.stringify({
+    sourceProjectId: provenance.sourceProjectId,
+    sourcePath: provenance.sourcePath,
+    sourceVersion: provenance.sourceVersion,
+    copiedAt: provenance.copiedAt,
+    readOnly: true,
+    inheritedPermissions: [],
+  });
+  return `${PROVENANCE_PREFIX} ${meta} ${PROVENANCE_SUFFIX}\n\n${content}`;
+}
+
+export function parseProvenanceHeader(
+  content: string,
+): Omit<ProjectCopiedProvenance, 'targetPath' | 'targetVersion'> | undefined {
+  if (!content.startsWith(PROVENANCE_PREFIX)) return undefined;
+  const end = content.indexOf(PROVENANCE_SUFFIX);
+  if (end < 0) return undefined;
+  const json = content.slice(PROVENANCE_PREFIX.length, end).trim();
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== 'object') return undefined;
+    const raw = parsed as Record<string, unknown>;
+    if (
+      typeof raw.sourceProjectId !== 'string' ||
+      typeof raw.sourcePath !== 'string' ||
+      typeof raw.sourceVersion !== 'string' ||
+      typeof raw.copiedAt !== 'number' ||
+      raw.readOnly !== true ||
+      !Array.isArray(raw.inheritedPermissions) ||
+      raw.inheritedPermissions.length !== 0
+    )
+      return undefined;
+    return {
+      sourceProjectId: raw.sourceProjectId,
+      sourcePath: raw.sourcePath,
+      sourceVersion: raw.sourceVersion,
+      copiedAt: raw.copiedAt,
+      readOnly: true,
+      inheritedPermissions: [],
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function isPathInside(root: string, candidate: string): boolean {
+  const rel = relative(resolve(root), resolve(candidate));
+  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
+}
+
+async function resolveNoEscape(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+export interface ProjectScopeContext {
+  projectId: string;
+  allowedRoots: readonly string[];
+  otherProjectRoots: ReadonlyMap<string, readonly string[]>;
+  waitingIds: ReadonlySet<string>;
+  sessionIds: ReadonlySet<string>;
+}
+
+export interface ProjectResourceAccessInput {
+  kind: ProjectResourceKind;
+  targetProjectId?: string;
+  path?: string;
+  waitingId?: string;
+  appSessionId?: string;
+}
+
+/**
+ * Enforces strict cross-project boundaries across files, attachments, caches,
+ * thumbnails, downloads, notifications, logs, waiting items, backups, and search scopes.
+ */
+export async function assertProjectResourceAccess(
+  scope: ProjectScopeContext,
+  request: ProjectResourceAccessInput,
+): Promise<void> {
+  if (request.targetProjectId !== undefined && request.targetProjectId !== scope.projectId) {
+    throw new CrossProjectAccessError(
+      scope.projectId,
+      request.kind,
+      `Project ${scope.projectId} cannot access ${request.kind} belonging to Project ${request.targetProjectId}. Explicit user-selected read-only copy is required.`,
+      request.targetProjectId,
+    );
+  }
+  if (request.waitingId !== undefined && !scope.waitingIds.has(request.waitingId)) {
+    throw new CrossProjectAccessError(
+      scope.projectId,
+      'waiting',
+      `Waiting item ${request.waitingId} does not belong to Project ${scope.projectId}.`,
+    );
+  }
+  if (request.appSessionId !== undefined && !scope.sessionIds.has(request.appSessionId)) {
+    throw new CrossProjectAccessError(
+      scope.projectId,
+      request.kind,
+      `Session ${request.appSessionId} does not belong to Project ${scope.projectId}.`,
+    );
+  }
+  if (request.path !== undefined) {
+    const resolvedInput = isAbsolute(request.path)
+      ? resolve(request.path)
+      : resolve(scope.allowedRoots[0] ?? '', request.path);
+    const resolvedReal = await resolveNoEscape(resolvedInput);
+
+    // Reject symlinks escaping outside allowed roots.
+    try {
+      const info = await lstat(resolvedInput);
+      if (info.isSymbolicLink()) {
+        const resolvedAllowed = await Promise.all(scope.allowedRoots.map(resolveNoEscape));
+        if (!resolvedAllowed.some((root) => isPathInside(root, resolvedReal))) {
+          throw new CrossProjectAccessError(
+            scope.projectId,
+            request.kind,
+            `Symlink ${request.path} escapes Project ${scope.projectId} boundaries.`,
+          );
+        }
+      }
+    } catch (error) {
+      if (error instanceof CrossProjectAccessError) throw error;
+    }
+
+    for (const [otherId, roots] of scope.otherProjectRoots) {
+      const resolvedOtherRoots = await Promise.all(roots.map(resolveNoEscape));
+      if (
+        resolvedOtherRoots.some(
+          (otherRoot) => isPathInside(otherRoot, resolvedInput) || isPathInside(otherRoot, resolvedReal),
+        )
+      ) {
+        throw new CrossProjectAccessError(
+          scope.projectId,
+          request.kind,
+          `Project ${scope.projectId} cannot access ${request.kind} inside Project ${otherId}.`,
+          otherId,
+        );
+      }
+    }
+
+    const resolvedAllowed = await Promise.all(scope.allowedRoots.map(resolveNoEscape));
+    const insideAllowed = resolvedAllowed.some(
+      (allowedRoot) =>
+        isPathInside(allowedRoot, resolvedInput) && isPathInside(allowedRoot, resolvedReal),
+    );
+    if (!insideAllowed) {
+      throw new CrossProjectAccessError(
+        scope.projectId,
+        request.kind,
+        `Path ${request.path} is outside Project ${scope.projectId}'s isolated roots.`,
+      );
+    }
+  }
+}

@@ -22,7 +22,21 @@ import {
 } from './formats.js';
 import { fileVersion, ProjectFolder, workerFolder } from './projectFolder.js';
 import type { ApprovalGate } from './gateApproval.js';
-import { ProjectStore } from './projectStore.js';
+import {
+  assertProjectResourceAccess,
+  CrossProjectAccessError,
+  formatProvenanceCopy,
+  isPathInside,
+  type ProjectResourceAccessInput,
+  type ProjectScopeContext,
+} from './projectIsolation.js';
+import {
+  ProjectStore,
+  type DowngradeReconciliationReport,
+  type ProjectReconciliationRow,
+  type ProjectStoreInspection,
+  type QuarantinedProject,
+} from './projectStore.js';
 import {
   countChangedFiles,
   createIntegrationWorkspace,
@@ -31,6 +45,8 @@ import {
 import type {
   LeadWake,
   ProjectCommandGrant,
+  ProjectCopiedProvenance,
+  ProjectDowngradeProtection,
   ProjectRecord,
   ProjectRescue,
   ProjectTask,
@@ -118,6 +134,23 @@ export interface NewProject {
   lead: { provider: ProviderKind; modelId?: string };
 }
 
+export interface ProjectStorageDiagnostics {
+  storageMode: ProjectStoreInspection['storageMode'];
+  indexState: ProjectStoreInspection['indexState'];
+  legacyState: ProjectStoreInspection['legacyState'];
+  recoveredFromSnapshots: boolean;
+  recoveryCutoffAt?: number;
+  quarantinedProjects: readonly QuarantinedProject[];
+  downgradeProtectedIds: readonly string[];
+  downgradeBlockedLegacyOverrides: readonly string[];
+  reconciliation: readonly ProjectReconciliationRow[];
+}
+
+export interface ProjectServiceInspection extends ProjectStoreInspection {
+  hasPendingHandoffUndo: boolean;
+  planStates: Record<string, 'absent' | 'valid' | 'invalid'>;
+}
+
 /**
  * Owns the Project records and folders and is the only writer of either.
  * Changes run one at a time, so a file version check and the write after it
@@ -151,7 +184,36 @@ export class ProjectService {
     private records: ProjectRecord[],
     private readonly published: (projects: ProjectView[]) => void,
     private readonly now: () => number,
+    private readonly quarantined: readonly QuarantinedProject[],
+    private readonly diagnostics: ProjectStorageDiagnostics,
   ) {}
+
+  /** Pure read-only inspection of Projects storage without writing, repairing, or migrating. */
+  static async inspectReadOnly(
+    root: string,
+    now: () => number = () => Date.now(),
+  ): Promise<ProjectServiceInspection> {
+    const store = new ProjectStore(join(root, 'records.json'), { now });
+    const folder = new ProjectFolder(root);
+    const inspection = await store.inspectReadOnly();
+    let hasPendingHandoffUndo = false;
+    try {
+      hasPendingHandoffUndo = (await store.loadHandoffUndo()) !== undefined;
+    } catch {
+      hasPendingHandoffUndo = true;
+    }
+    const planStates: Record<string, 'absent' | 'valid' | 'invalid'> = {};
+    for (const record of inspection.records) {
+      const planFile = await folder.readIfPresent(record.id, 'PLAN.md').catch(() => undefined);
+      if (!planFile) planStates[record.id] = 'absent';
+      else planStates[record.id] = parsePlan(planFile.content).ok ? 'valid' : 'invalid';
+    }
+    return {
+      ...inspection,
+      hasPendingHandoffUndo,
+      planStates,
+    };
+  }
 
   /** `root` is `<profile>/projects`; `published` receives the list after every record change. */
   static async open(
@@ -159,9 +221,41 @@ export class ProjectService {
     published: (projects: ProjectView[]) => void,
     now: () => number = () => Date.now(),
   ): Promise<ProjectService> {
-    const store = new ProjectStore(join(root, 'records.json'));
-    const records = await store.load();
-    const service = new ProjectService(store, new ProjectFolder(root), records, published, now);
+    const store = new ProjectStore(join(root, 'records.json'), { now });
+    let inspection = await store.loadWithReport();
+    if (
+      inspection.legacyState === 'valid' &&
+      (inspection.storageMode === 'legacy-only' ||
+        inspection.storageMode === 'migrating' ||
+        inspection.indexState !== 'present') &&
+      (inspection.records.length > 0 || inspection.quarantinedProjects.length > 0)
+    ) {
+      await store.migrateLegacy();
+      inspection = await store.loadWithReport();
+    }
+    const records = inspection.records;
+    const diagnostics: ProjectStorageDiagnostics = {
+      storageMode: inspection.storageMode,
+      indexState: inspection.indexState,
+      legacyState: inspection.legacyState,
+      recoveredFromSnapshots: inspection.recoveredFromSnapshots,
+      ...(inspection.recoveryCutoffAt !== undefined
+        ? { recoveryCutoffAt: inspection.recoveryCutoffAt }
+        : {}),
+      quarantinedProjects: inspection.quarantinedProjects,
+      downgradeProtectedIds: inspection.downgradeProtectedIds,
+      downgradeBlockedLegacyOverrides: inspection.downgradeBlockedLegacyOverrides,
+      reconciliation: inspection.reconciliation,
+    };
+    const service = new ProjectService(
+      store,
+      new ProjectFolder(root),
+      records,
+      published,
+      now,
+      inspection.quarantinedProjects,
+      diagnostics,
+    );
     await service.recoverHandoff();
     let changed = false;
     for (const record of records) {
@@ -197,6 +291,137 @@ export class ProjectService {
     }
     if (changed) await store.save(records);
     return service;
+  }
+
+  quarantinedProjects(): readonly QuarantinedProject[] {
+    return this.quarantined;
+  }
+
+  storageDiagnostics(): ProjectStorageDiagnostics {
+    return this.diagnostics;
+  }
+
+  prepareDowngrade(): Promise<DowngradeReconciliationReport> {
+    return this.store.prepareDowngrade();
+  }
+
+  setDowngradeProtection(
+    projectId: string,
+    protection: ProjectDowngradeProtection | undefined,
+  ): Promise<ProjectView> {
+    return this.change(async () => {
+      const record = this.record(projectId);
+      const next: ProjectRecord = { ...record };
+      if (protection) next.downgradeProtection = protection;
+      else delete next.downgradeProtection;
+      return this.view(await this.replace(next));
+    });
+  }
+
+  /** Enforces strict cross-project boundaries for files, attachments, caches, waiting items, backups, and search. */
+  async assertResourceAccess(projectId: string, request: ProjectResourceAccessInput): Promise<void> {
+    const actor = this.record(projectId);
+    const allowedRoots = [
+      this.folder.folder(actor.id),
+      actor.cwd,
+      ...workersOf(actor.tasks).flatMap(({ worktree }) => worktree ?? []),
+    ];
+    const otherProjectRoots = new Map<string, readonly string[]>();
+    for (const other of this.records) {
+      if (other.id === actor.id) continue;
+      const roots = [
+        this.folder.folder(other.id),
+        ...workersOf(other.tasks).flatMap(({ worktree }) => worktree ?? []),
+      ];
+      if (other.cwd !== actor.cwd && !isPathInside(other.cwd, actor.cwd)) {
+        roots.push(other.cwd);
+      }
+      otherProjectRoots.set(other.id, roots);
+    }
+    for (const item of this.quarantined) {
+      if (item.projectId && item.projectId !== actor.id && !otherProjectRoots.has(item.projectId)) {
+        try {
+          otherProjectRoots.set(item.projectId, [this.folder.folder(item.projectId)]);
+        } catch {
+          // Invalid quarantined folder name cannot be joined; ignore.
+        }
+      }
+    }
+    const waitingIds = new Set(actor.waiting.map((item) => item.id));
+    const sessionIds = new Set<string>();
+    if (actor.lead.appSessionId) sessionIds.add(actor.lead.appSessionId);
+    for (const prior of actor.earlierLeads ?? []) sessionIds.add(prior.appSessionId);
+    for (const task of actor.tasks) {
+      if (task.rescue?.appSessionId) sessionIds.add(task.rescue.appSessionId);
+      for (const worker of task.workers) {
+        if (worker.appSessionId) sessionIds.add(worker.appSessionId);
+      }
+    }
+    const scope: ProjectScopeContext = {
+      projectId: actor.id,
+      allowedRoots,
+      otherProjectRoots,
+      waitingIds,
+      sessionIds,
+    };
+    await assertProjectResourceAccess(scope, request);
+  }
+
+  /**
+   * Explicitly copies a file from `sourceProjectId` into `targetProjectId` as a
+   * read-only provenance-tagged note (`notes/<targetSlug>.md`).
+   * Never copies or inherits permissions, command grants, or approvals from the source Project.
+   */
+  copyReadOnlyFromProject(
+    sourceProjectId: string,
+    sourcePath: string,
+    targetProjectId: string,
+    targetSlug: string,
+    options: { explicitlySelectedByUser: boolean },
+  ): Promise<ProjectCopiedProvenance> {
+    return this.change(async () => {
+      if (!options.explicitlySelectedByUser) {
+        throw new CrossProjectAccessError(
+          targetProjectId,
+          'file',
+          `Implicit cross-project copy from ${sourceProjectId} to ${targetProjectId} is refused; explicit user selection is required.`,
+          sourceProjectId,
+        );
+      }
+      if (sourceProjectId === targetProjectId) {
+        throw new Error('Source and target Projects must differ for a cross-project copy.');
+      }
+      this.record(sourceProjectId);
+      const target = this.leadRecord(targetProjectId);
+      const sourceFile = await this.folder.read(sourceProjectId, sourcePath);
+      const targetPath = `notes/${targetSlug}.md`;
+      const copiedAt = this.now();
+      const baseProvenance = {
+        sourceProjectId,
+        sourcePath,
+        sourceVersion: sourceFile.version,
+        copiedAt,
+        readOnly: true as const,
+        inheritedPermissions: [] as [],
+      };
+      const wrapped = formatProvenanceCopy(sourceFile.content, baseProvenance);
+      const targetVersion = await this.folder.write(targetProjectId, targetPath, wrapped);
+      const provenance: ProjectCopiedProvenance = {
+        ...baseProvenance,
+        targetPath,
+        targetVersion,
+      };
+      try {
+        await this.replace({
+          ...target,
+          copiedProvenance: [...(target.copiedProvenance ?? []), provenance],
+        });
+      } catch (error) {
+        await this.folder.restore(targetProjectId, targetPath, undefined);
+        throw error;
+      }
+      return provenance;
+    });
   }
 
   private view(record: ProjectRecord): ProjectView {
@@ -445,6 +670,13 @@ export class ProjectService {
   ): Promise<string> {
     return this.change(async () => {
       const record = this.record(projectId);
+      if (record.copiedProvenance?.some((entry) => entry.targetPath === path && entry.readOnly)) {
+        throw new CrossProjectAccessError(
+          projectId,
+          'file',
+          `${path} is a read-only copy from another Project and cannot be modified.`,
+        );
+      }
       if (path !== 'PLAN.md') {
         const mirror = await this.taskFileMirror(record, path);
         if (!mirror) return this.folder.write(projectId, path, content, baseVersion);
@@ -1628,6 +1860,7 @@ export class ProjectService {
     const undo = await this.store.loadHandoffUndo();
     if (!undo) return;
     const { projectId, taskId, workerId } = undo;
+    if (this.quarantined.some((item) => item.projectId === projectId)) return;
     const worker = this.find(projectId)
       ?.tasks.find((t) => t.id === taskId)
       ?.workers.find((w) => w.id === workerId);

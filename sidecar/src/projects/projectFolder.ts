@@ -5,6 +5,7 @@ import type { ProjectFileEntry } from '@droidex/protocol';
 
 import { writeFileAtomically } from './atomicWrite.js';
 import { parseBrief, parseHandoff, parsePlan, parseTeam, type Parsed } from './formats.js';
+import { assertSafeProjectId, isPathInside } from './projectIsolation.js';
 
 /* Every file a Project folder may hold. Anything else is refused, which also
    keeps a request path from leaving the folder. */
@@ -57,13 +58,15 @@ export class ProjectFolder {
       .map((name) => name.split(sep).join('/'))
       .filter(isProjectFile)
       .sort();
-    return Promise.all(
+    const entries = await Promise.all(
       paths.map(async (path) => {
-        const file = join(folder, path);
-        const [content, info] = await Promise.all([readFile(file, 'utf8'), stat(file)]);
+        const content = await this.current(projectId, path).catch(() => undefined);
+        if (content === undefined) return undefined;
+        const info = await stat(join(folder, path));
         return { path, version: fileVersion(content), updatedAt: info.mtimeMs };
       }),
     );
+    return entries.filter((entry): entry is ProjectFileEntry => entry !== undefined);
   }
 
   async read(projectId: string, path: string): Promise<{ content: string; version: string }> {
@@ -128,7 +131,11 @@ export class ProjectFolder {
   }
 
   folder(projectId: string): string {
-    return join(this.root, projectId);
+    const safe = assertSafeProjectId(projectId);
+    const target = join(this.root, safe);
+    if (!isPathInside(this.root, target))
+      throw new Error(`Project folder ${projectId} escapes the Projects root.`);
+    return target;
   }
 
   private async current(projectId: string, path: string): Promise<string | undefined> {

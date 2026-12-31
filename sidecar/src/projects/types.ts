@@ -173,6 +173,28 @@ export type ProjectWaiting = {
     }
 );
 
+/** Protection marker preventing legacy writers from mutating or executing a Project with v2-only rules/intents. */
+export interface ProjectDowngradeProtection {
+  minWriterVersion: number;
+  reasons: string[];
+  ruleRevision: number;
+  activeRestrictions: number;
+  pendingIntents: number;
+  updatedAt: number;
+}
+
+/** Provenance metadata for an explicit read-only copy brought from another Project without inheriting permissions. */
+export interface ProjectCopiedProvenance {
+  sourceProjectId: string;
+  sourcePath: string;
+  sourceVersion: string;
+  targetPath: string;
+  targetVersion: string;
+  copiedAt: number;
+  readOnly: true;
+  inheritedPermissions: [];
+}
+
 export interface ProjectRecord {
   /** A UUID, which also names the Project folder. */
   id: string;
@@ -193,6 +215,10 @@ export interface ProjectRecord {
   /** The failed lead chat, which takes no wake until it is restarted, answers a turn, or its reset wake fires. */
   heldLead?: string;
   waiting: ProjectWaiting[];
+  /** Present when active v2 restrictions or pending intents must block legacy v1 blind writes. */
+  downgradeProtection?: ProjectDowngradeProtection;
+  /** Explicit read-only copies imported from other Projects; never grants permissions on the source Project. */
+  copiedProvenance?: ProjectCopiedProvenance[];
   createdAt: number;
   updatedAt: number;
   archivedAt?: number;

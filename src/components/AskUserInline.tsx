@@ -229,12 +229,13 @@ export function QuestionCard({
     else {
       // Coming back enters a request at its last question, going on at its first.
       const entered = others.onMove(by);
-      if (entered)
-        dispatchStep(
-          { type: 'show', step: by < 0 ? entered.questions.length - 1 : 0 },
-          entered.requestId,
-        );
+      if (!entered) return;
+      dispatchStep(
+        { type: 'show', step: by < 0 ? entered.questions.length - 1 : 0 },
+        entered.requestId,
+      );
     }
+    typingUntil.current = 0;
     // The arrow turns off at either end, and a disabled button would swallow the keys.
     if (position + by === 1 || position + by === count)
       cardRef.current?.focus({ preventScroll: true });

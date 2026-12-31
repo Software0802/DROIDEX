@@ -147,8 +147,10 @@ function Folders({
       <ul className="flex flex-col gap-1">
         <li className="flex min-h-control-md min-w-0 items-center gap-2">
           <Folder className="size-icon-md shrink-0 text-muted" />
-          <span className="min-w-0 flex-1 break-all text-body text-primary">{folder}</span>
-          <span className="shrink-0 text-caption text-muted">The project’s own</span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-all text-body text-primary">{folder}</span>
+            <span className="block text-caption text-muted">The project’s own</span>
+          </span>
         </li>
         {folders.map(({ path, missing }) => (
           <li key={path} className="flex min-h-control-md min-w-0 items-center gap-2">

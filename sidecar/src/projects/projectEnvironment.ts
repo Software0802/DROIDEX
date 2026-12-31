@@ -29,9 +29,13 @@ function isStillThere(folder: string): boolean {
 async function branchesOf(record: ProjectRecord): Promise<string[]> {
   if (record.hasGit === false) return [];
   const refs = await git(record.cwd, ['for-each-ref', '--format=%(refname)', 'refs/heads', REMOTE]);
-  return refs
-    .split('\n')
-    .filter((ref) => ref && ref !== `${REMOTE}HEAD` && !MEMBER_BRANCH.test(ref));
+  return (
+    refs
+      .split('\n')
+      .filter((ref) => ref && ref !== `${REMOTE}HEAD` && !MEMBER_BRANCH.test(ref))
+      // The Project branch is the choice made by choosing none.
+      .filter((ref) => ref !== `refs/heads/${record.integrationBranch ?? ''}`)
+  );
 }
 
 export async function environmentChanged(

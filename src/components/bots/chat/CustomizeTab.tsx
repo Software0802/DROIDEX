@@ -51,8 +51,8 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
       <AccentPicker snapshot={snapshot} />
       <ThinksWith snapshot={snapshot} />
       <DelegationSettings snapshot={snapshot} />
-      <Reminders snapshot={snapshot} />
       <Notes snapshot={snapshot} />
+      <Reminders snapshot={snapshot} />
       <SettingsGroup>
         <NotifyRow />
         {folders.length > 0 && <Folders folders={folders} name={nameOf(snapshot)} />}

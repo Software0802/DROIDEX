@@ -560,7 +560,8 @@ function nextHomeInput(bot: BotRecord, now: number) {
   if (bot.home.queued.length > 0) {
     const heldUp = bot.holds.updates?.reason !== undefined && heldUntil(bot, 'updates') > now;
     const items = heldUp
-      ? newsForHome(bot)
+      ? // Never a tidy-up, which would pass the usage line with the user's message.
+        newsForHome(bot).filter(({ source }) => source !== 'tidy')
       : bot.inbox.filter((item) => item.to === undefined && isControlNotice(item));
     const { text: words, fileBlocks } = userTurn(
       bot.home.queued.map(({ messageId, text, files }) => {
@@ -577,10 +578,13 @@ function nextHomeInput(bot: BotRecord, now: number) {
   }
   const news = newsForHome(bot);
   if (news.length === 0 || heldUntil(bot, 'updates') > now) return undefined;
+  // A tidy-up is a turn of its own, after any other news.
+  const others = news.filter(({ source }) => source !== 'tidy');
+  const items = others.length > 0 ? others : news;
   return {
     messageIds: [],
-    itemIds: news.map(({ id }) => id),
-    text: inboxDigest(news, bot.commitments),
+    itemIds: items.map(({ id }) => id),
+    text: inboxDigest(items, bot.commitments),
   };
 }
 
@@ -617,6 +621,11 @@ export class BotRuntime {
   private draining?: Promise<void>;
   private pending = false;
   private turn?: HomeTurn;
+  /**
+   * The Home segment whose tidy-up turn may be running unseen, its copy of the
+   * notes gone. It writes none until Home takes another turn, which ends it.
+   */
+  private lostTidy?: string;
   /** Times in a row that Home could not open. */
   private refusals = 0;
   /** Home turns in a row that failed before they were done. */
@@ -1111,6 +1120,7 @@ export class BotRuntime {
     };
     if (error === undefined) {
       this.failures = 0;
+      this.service.finishTidy().catch(failed);
       // Home works again, so what waited is checked against its account anew.
       if (this.service.peek(({ holds }) => holds.updates))
         this.service.endHomeHold('updates').catch(failed);
@@ -1243,6 +1253,11 @@ export class BotRuntime {
       throw new Error('This Bot Home segment is no longer active, so it was not opened.');
     }
     this.told.set(appSessionId, { settings: settingsKey(bot) });
+    const requireCurrent = () => {
+      if (this.stopped || this.activeSegment() !== appSessionId) {
+        throw new Error('This Home segment is no longer active; nothing was changed.');
+      }
+    };
     return {
       home: {
         botId: bot.botId,
@@ -1262,10 +1277,11 @@ export class BotRuntime {
         news: this.news,
         library: this.library,
         cancelItem: (...item) => this.cancelCommitment(...item),
-        requireCurrent: () => {
-          if (this.stopped || this.activeSegment() !== appSessionId) {
-            throw new Error('This Home segment is no longer active; nothing was changed.');
-          }
+        requireCurrent,
+        requireNotes: () => {
+          requireCurrent();
+          if (this.lostTidy === appSessionId)
+            throw new Error('This tidy-up could not be confirmed, so it changes no note.');
         },
         turn: () => (this.turn?.segment === appSessionId ? this.turn : undefined),
       }),
@@ -1566,6 +1582,8 @@ export class BotRuntime {
       deliveryId,
       messageIds,
       memoryRevision: claim.memory.userRevision,
+      // What the user sends during a tidy-up waits for a turn of its own.
+      ...(claim.tidy?.run && { declinedSteer: true }),
       ...(sourceMessageId && { sourceMessageId }),
     };
     const work = openWork(claim, this.host.isWorking);
@@ -1585,6 +1603,7 @@ export class BotRuntime {
     // The user restarted Home meanwhile, which settled this delivery.
     if (this.service.peek(({ delivery }) => delivery?.deliveryId) !== deliveryId) return;
     if (receipt.status !== 'accepted') this.turn = undefined;
+    if (receipt.status === 'unknown' && claim.tidy?.run) this.lostTidy = segment;
     await this.settle(segment, deliveryId, receipt, { settings: settingsKey(claim), work });
   }
 
@@ -1795,6 +1814,7 @@ export class BotRuntime {
     switch (receipt.status) {
       case 'accepted':
         this.refusals = 0;
+        this.lostTidy = undefined;
         this.told.set(segment, told);
         // Hooked first, so the turn's end frees Home even if the receipt write fails.
         this.turnEnded = Promise.race([

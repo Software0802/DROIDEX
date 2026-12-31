@@ -51,6 +51,8 @@ export interface HomeToolContext extends EvidenceSources {
   cancelItem?: (id: string, revision: number, requireHome: () => void) => Promise<unknown>;
   /** Throws when the calling segment is no longer Home's active one. */
   requireCurrent: () => void;
+  /** The same for a change to the notes, also refused to a tidy-up that may be running unseen. */
+  requireNotes?: () => void;
   /**
    * The Home turn calling: its delivery, so a call the model repeats in that
    * turn is one effect, the user's messages it answers, if any, the one a new
@@ -172,17 +174,19 @@ export function homeToolHandlers(context: HomeToolContext): Record<string, BotTo
     react: (input) => react(context, input as { emoji: string }),
     memory_list: () => {
       context.requireCurrent();
-      return Promise.resolve(context.service.peek(({ memory }) => memory.items));
+      return Promise.resolve(context.service.notes(context.turn()?.deliveryId));
     },
     memory_save: async (input) => {
       const { text, id } = input as { text: string; id?: string };
       // A new note overwrites nothing the user wrote.
-      const requireCurrent = id === undefined ? context.requireCurrent : memoryAsRead(context);
-      return { id: await context.service.remember(text, id, requireCurrent) };
+      const requireCurrent =
+        id === undefined ? (context.requireNotes ?? context.requireCurrent) : memoryAsRead(context);
+      const turn = context.turn()?.deliveryId;
+      return { id: await context.service.remember(text, id, requireCurrent, turn) };
     },
     memory_forget: async (input) => {
       const { id } = input as { id: string };
-      await context.service.forget(id, memoryAsRead(context));
+      await context.service.forget(id, memoryAsRead(context), context.turn()?.deliveryId);
       return { id, forgotten: true };
     },
     ask_user: (input) => askUser(context, input as unknown as AskUserInput),
@@ -195,10 +199,10 @@ export function homeToolHandlers(context: HomeToolContext): Record<string, BotTo
 }
 
 /** Refuses a change to what Home remembers once the user edited it during this turn. */
-function memoryAsRead({ requireCurrent, turn }: HomeToolContext) {
+function memoryAsRead({ requireCurrent, requireNotes = requireCurrent, turn }: HomeToolContext) {
   const calling = turn();
   return ({ userRevision }: { userRevision: number }) => {
-    requireCurrent();
+    requireNotes();
     if (calling && calling.memoryRevision !== userRevision)
       throw new Error(
         'The user edited your memory during this turn, so nothing was changed. You get their version with your next turn.',

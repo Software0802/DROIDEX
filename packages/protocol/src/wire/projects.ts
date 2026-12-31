@@ -158,9 +158,19 @@ const result = z.object({ requestId: nonEmptyStr });
 const success = result.extend({ ok: z.literal(true) });
 const failure = result.extend({ ok: z.literal(false), error: nonEmptyStr });
 
+/** A saved Project this version cannot read. Its data stays as it is at `path`. */
+export const unreadableProjectSchema = z.object({
+  id: nonEmptyStr,
+  name: nonEmptyStr,
+  reason: nonEmptyStr,
+  path: nonEmptyStr,
+});
+
 export const projectsSnapshotSchema = z.object({
   type: z.literal('projects.snapshot'),
   projects: z.array(projectViewSchema),
+  /** Absent from a laptop older than the browser that Remote shows it in. */
+  unreadable: z.array(unreadableProjectSchema).optional(),
 });
 export const projectResultSchema = z.discriminatedUnion('ok', [
   success.extend({ type: z.literal('project.result'), project: projectViewSchema.optional() }),

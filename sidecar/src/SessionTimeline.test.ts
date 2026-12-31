@@ -304,6 +304,15 @@ test('an open session reads its own transcript before the history index knows th
     tail.map((event) => event.text),
     ['Port the client.', 'Ported it to v3.'],
   );
+  // A window that reloads asks for the same history, which must not come back empty.
+  harness.emitted.length = 0;
+  await harness.timeline.load('claude-live');
+  const [reloaded] = harness.emitted;
+  assert.equal(reloaded.type, 'session.history');
+  assert.deepEqual(
+    reloaded.type === 'session.history' && reloaded.transcripts.map((event) => event.text),
+    ['Port the client.', 'Ported it to v3.'],
+  );
   await harness.timeline.announcePrompt('claude-live', 'Check the next path.', true);
   const steeredTail = await harness.timeline.tail('claude-live', 10);
   assert.equal(steeredTail.at(-1)?.text, 'Check the next path.');

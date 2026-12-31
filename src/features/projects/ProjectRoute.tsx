@@ -41,9 +41,10 @@ const PANEL_SHARE = 0.45;
 
 /** The Project view: the lead's conversation, with the Project's tasks docked beside it. */
 export function ProjectRoute({ projectId }: { projectId: string }) {
-  const { projects, loaded, error } = useProjects();
+  const { projects, unreadable, loaded, error } = useProjects();
   const [retrying, setRetrying] = useState(false);
   const project = projects.find((entry) => entry.id === projectId);
+  const unread = unreadable.find((entry) => entry.id === projectId);
   const leadPx = useStoreSelector(viewRowLeadPx) ?? CONTENT_EDGE_PX;
   const transcriptKey = project && projectTranscriptKey(project);
   const transcript = useMemo(
@@ -95,6 +96,17 @@ export function ProjectRoute({ projectId }: { projectId: string }) {
       <div className="flex min-h-0 flex-1 items-center justify-center px-10">
         {error ? (
           <ProjectLoadErrorState error={error} retrying={retrying} onRetry={retryProjects} />
+        ) : unread ? (
+          <EmptyState
+            icon={Project}
+            title={`${unread.name} can’t be opened`}
+            description={
+              <>
+                {unread.reason} Nothing was deleted or changed. It is still saved in{' '}
+                <span className="select-text [overflow-wrap:anywhere]">{unread.path}</span>
+              </>
+            }
+          />
         ) : loaded ? (
           <EmptyState
             icon={Project}

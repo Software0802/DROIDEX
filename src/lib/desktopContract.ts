@@ -418,7 +418,6 @@ export type ProfileImport =
 
 /** What an import brought over held, and what it could not bring. */
 export interface ProfileImportResult {
-  projects: number;
   automationsOff: string[];
   autoFixesOff: number;
   botPaused: boolean;

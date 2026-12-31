@@ -258,6 +258,19 @@ test('single damaged project, bad field, or duplicate id is quarantined while he
   assert.equal(corruptDiag.reason, 'invalid-json');
   assert.equal(corruptDiag.rawPayload, corruptRaw);
 
+  // None of them disappears: each is listed by name, with where its data still is.
+  const listed = reopened.unreadable();
+  assert.deepEqual(listed.map(({ name }) => name).sort(), [
+    'Bad Field',
+    'Dup A',
+    'Dup B',
+    'Unnamed project',
+  ]);
+  assert.equal(new Set(listed.map(({ id }) => id)).size, 4);
+  const kept = listed.find(({ name }) => name === 'Bad Field');
+  assert.match(kept?.reason ?? '', /lead\.provider/);
+  assert.match(await readFile(kept?.path ?? '', 'utf8'), /not-a-provider/);
+
   // Saving the healthy project must NEVER erase or overwrite the quarantined project's raw file.
   await reopened.rename(healthy.id, 'Healthy Still Working');
   assert.equal(await readFile(secondRecordPath, 'utf8'), corruptRaw);

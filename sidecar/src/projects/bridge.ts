@@ -236,7 +236,12 @@ export function createProjectCommandHandler(
     const command = parsed.data;
     if (command.type === 'projects.list') {
       try {
-        emit({ type: 'projects.snapshot', projects: (await ready()).projects.list() });
+        const { projects } = await ready();
+        emit({
+          type: 'projects.snapshot',
+          projects: projects.list(),
+          unreadable: projects.unreadable(),
+        });
       } catch (error) {
         emit({ type: 'error', code: 'project.load_failed', message: errorMessage(error) });
       }

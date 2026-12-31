@@ -11,7 +11,13 @@ export function promptInterrupted(
   action: Action,
 ): boolean {
   if (previous && next.createdAt !== previous.createdAt) return true;
-  if (action.type === 'SESSION_CREATED') return action.clientRef !== `resume:${next.appSessionId}`;
+  if (action.type === 'SESSION_CREATED') {
+    // A restarted runtime can reopen a refused chat before its list arrives.
+    return (
+      action.clientRef !== `resume:${next.appSessionId}` ||
+      Boolean(previous?.usageLimit && !next.usageLimit)
+    );
+  }
   if (action.type === 'SESSION_FORKED') return true;
   const previousPhase = previous?.phase;
   return (

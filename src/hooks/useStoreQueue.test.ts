@@ -149,7 +149,15 @@ test('a paused quota wait holds the queue with or without the original limit', (
     type: 'SESSION_UPDATED',
     session: sessionSummary('chat', { usageLimit }),
   });
-  for (const paused of [listed, stopped]) {
+  const resume = {
+    type: 'SESSION_CREATED',
+    clientRef: 'resume:chat',
+    session: sessionSummary('chat'),
+  } as const;
+  const reopened = reducer(closed, resume);
+  const warm = reducer(closed, { ...resume, session: { ...resume.session, usageLimit } });
+  assert.deepEqual(warm.heldQueues, {});
+  for (const paused of [listed, stopped, reopened]) {
     assert.deepEqual(paused.heldQueues, { chat: 'held' });
     assert.deepEqual(paused.promptQueue, waiting.promptQueue);
   }

@@ -1384,6 +1384,7 @@ export class SessionManager {
     });
     this.forks = new SessionForks({
       provider: (kind) => this.providers[kind],
+      providerProbes: this.providerProbes,
       registry: this.registry,
       lineage: this.lineage,
       indexSessionFiles: (change) => this.sessionFiles.indexNow(change),
@@ -2088,9 +2089,9 @@ export class SessionManager {
         await this.emitProviderStatus();
         this.requestModelCatalogRefresh(cmd.passive === true);
       },
-      'provider.refresh': async () => {
-        await this.emitProviderStatus();
-        await this.providerProbes.refresh();
+      'provider.refresh': async (cmd) => {
+        await this.emitProviderStatus(cmd.requestId);
+        if (cmd.requestId === undefined) await this.providerProbes.refresh();
       },
       'usage.refresh': (cmd) => this.accountUsage.refresh(cmd.provider, cmd),
       'catalog.skills': (cmd) => this.emitSkillCatalog(cmd.providerSessionId),
@@ -2555,8 +2556,8 @@ export class SessionManager {
   // manager already caches; every other provider's comes from its last probe.
   // The default model is the one a new chat would open with, resolved through
   // the very defaults the lifecycle uses, so the two can never disagree.
-  private async emitProviderStatus(): Promise<void> {
-    // Status publication must never wait for a catalog probe or scratch session;
+  private async emitProviderStatus(requestId?: string): Promise<void> {
+    // Ordinary broadcasts must never wait for a catalog probe or scratch session;
     // it validates defaults against only what the catalog already knows.
     let modelId: string | undefined;
     try {
@@ -2567,9 +2568,13 @@ export class SessionManager {
     } catch (error) {
       this.emitError({ message: `Could not read the Droid defaults: ${errMsg(error)}` });
     }
+    // A continuation needs the result of its own round. Read it before
+    // another await can let the next round replace the checked account.
+    if (requestId !== undefined) await this.providerProbes.refresh();
     if (this.shutdownStarted) return;
     this.emit({
       type: 'provider.status',
+      ...(requestId !== undefined ? { requestId } : {}),
       statuses: providerStatuses(
         this.runtime.status().droidPath,
         this.droidModels.known(),

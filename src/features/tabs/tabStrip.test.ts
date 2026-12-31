@@ -97,6 +97,32 @@ function tabIdShowing(state: AppState, label: string): string {
   return state.tabStrip.tabs[index].id;
 }
 
+test('a cross-harness fork follows its own source only while it is still focused', () => {
+  const source = withChats('a', 'b');
+  const pending = reduce(source, {
+    type: 'FORK_REQUESTED',
+    clientRef: 'request',
+    fork: { kind: 'fork', sourceAppSessionId: 'a' },
+  });
+  const created: Action = {
+    type: 'SESSION_CREATED',
+    clientRef: 'request',
+    session: {
+      ...session('copy'),
+      provider: 'codex',
+      goal: 'Pick this up',
+      lineage: { kind: 'fork', sourceAppSessionId: 'a', forkedAt: 2 },
+    },
+  };
+  const opened = reduce(pending, created);
+  assert.deepEqual(strip(opened), ['[copy]']);
+  assert.equal(opened.transcripts.copy[0].text, 'Pick this up');
+  assert.ok(opened.sessions.a);
+  assert.deepEqual(opened.pendingForks, {});
+  assert.deepEqual(strip(reduce(source, created)), ['[a]']);
+  assert.deepEqual(strip(reduce(pending, splitWith('b'), created)), ['[a|b*]']);
+});
+
 test('a chat sent from a tab the user has left opens in that tab', () => {
   const sending = reduce(
     withChats('a'),

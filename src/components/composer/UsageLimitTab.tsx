@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { ExternalLink, Gauge } from '@droidex/icons';
 import { formatDuration, limitName } from '../../features/usage/usageCopy';
 import type { PaceWarning } from '../../features/usage/usagePace';
@@ -21,10 +21,12 @@ export function UsageLimitTab({
   limit,
   provider,
   onSwitchModel,
+  children,
 }: {
   limit: UsageLimit;
   provider: ProviderKind;
   onSwitchModel: () => void;
+  children?: ReactNode;
 }) {
   const headline = limitLabel(limit);
   const detail = resetLabel(limit.resetsAt, Date.now());
@@ -41,14 +43,13 @@ export function UsageLimitTab({
             <span className="shrink-0 text-warning">
               <Gauge className="size-icon-sm" />
             </span>
-            <span className="flex min-w-0 items-center gap-1 tabular-nums">
-              <span className="shrink-0 font-medium text-primary">{headline}</span>
-              <span className="shrink-0 text-muted">·</span>
-              <span className="min-w-0 truncate text-muted">{detail}</span>
+            <span className="min-w-0 break-words text-muted tabular-nums">
+              <span className="font-medium text-primary">{headline}</span> · {detail}
             </span>
           </div>
         </Tooltip>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+          {children}
           {limit.model && (
             <button
               type="button"

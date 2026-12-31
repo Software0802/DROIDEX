@@ -53,6 +53,13 @@ export const createSession = (input: CommandInput<'session.create'>) => {
 
 export const forkSession = (input: CommandInput<'session.fork'>) => {
   requireAgentWorkAvailable();
+  // A continuation shares history with the account the user just chose.
+  // Never queue it for a later connection, which may have a different login.
+  if (input.lineage === 'fork' && input.provider) {
+    if (!bridge.sendIfConnected({ type: 'session.fork', ...input }))
+      throw new Error('Reconnect to DROIDEX and choose the agent again.');
+    return;
+  }
   bridge.send({ type: 'session.fork', ...input });
 };
 

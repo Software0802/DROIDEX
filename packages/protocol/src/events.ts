@@ -266,7 +266,7 @@ export type ServerEvent =
       items: unknown[];
       providerSessionId?: string | null;
     }
-  | { type: 'provider.status'; statuses: ProviderStatus[] }
+  | { type: 'provider.status'; statuses: ProviderStatus[]; requestId?: string }
   | { type: 'usage.updated'; usage: ProviderUsage }
   | { type: 'settings.defaults'; defaults: FactoryDefaultSettings }
   | {

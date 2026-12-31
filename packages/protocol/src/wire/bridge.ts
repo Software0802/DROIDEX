@@ -746,7 +746,10 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     z.object({ catalog: z.literal('models'), items: z.array(modelInfoSchema) }),
     z.object({ catalog: z.literal('skills'), items: z.array(skillInfoSchema) }),
   ]),
-  'provider.status': z.object({ statuses: z.array(providerStatusSchema) }),
+  'provider.status': z.object({
+    statuses: z.array(providerStatusSchema),
+    requestId: z.string().optional(),
+  }),
   'usage.updated': z.object({ usage: providerUsageSchema }),
   'settings.defaults': z.object({ defaults: plainRecord }),
   error: messageOnly,

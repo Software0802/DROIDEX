@@ -142,9 +142,28 @@ the lead declared, and otherwise the kind of work.
 | `low`     | Simple    | retrieval and chore                                  | medium, high      |
 
 Within a level, the model whose allowance has the most to spend before its reset
-goes first. The levels and their models are one file for every Project,
-`projects/dispatch.json`; it also holds the switch for the review step, which is
-off to begin with.
+goes first. Only models that a signed-in harness reports now take part. The
+levels and their models are one file for every Project, `projects/dispatch.json`;
+it also holds the switch for the review step, which is off to begin with.
+
+The starting levels follow Infinitary's list as of 31 December 2026: the
+`STARTER_SLOTS` built into it at commit `a8187d155`, with the providers named in
+`infinitary-starters.json` of `infinitary-labs/homebrew-tap` (commit
+`b98250fff`) replaced by the rows there. It lists only an older version of the models marked
+*, which take the level of that version.
+
+| Level     | Starting models                                                          |
+| --------- | ------------------------------------------------------------------------ |
+| `premium` | GPT-6.3 Astra\*, Claude Fable 5.2                                        |
+| `high`    | GPT-6.2 Sol, Claude Opus 5.6\*, Gemini 4 Carbon                          |
+| `medium`  | GPT-6.1 Terra, Claude Sonnet 5.6\*, Gemini 4 Neon, Grok 4.7              |
+| `low`     | GPT-6 Luna, Claude Haiku 5.5, Gemini 4 Hydrogen                          |
+
+When a harness reports another version of one of these, its newest one takes the
+place, so a new release needs no update and an older CLI still gets work. Once
+the user sets the levels, their choices stay. A version that was not reported
+when they last set them joins the level of the one before it, and a model they
+took out stays out.
 
 When every model a level reaches has spent its allowance, nothing starts. The
 user gets one card per level with up to two models that have room, and the
@@ -187,7 +206,8 @@ them. The current screens read only `waiting`.
 
 Answer a choice with `project.answer`, sending its `label` as `answer`.
 `project.dispatch.read` returns `dispatch`: `levels` (each level's models as
-`harness/model`), `own` (the user changed them) and `review` (the review step).
+`harness/model`, with the new versions the harnesses report), `own` (the user
+changed them) and `review` (the review step).
 `project.dispatch.set` takes `levels`, `null` to go back to the starting ones,
 and `review`. No screen sends either yet.
 

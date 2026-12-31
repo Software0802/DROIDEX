@@ -226,7 +226,7 @@ function withStops(record: ProjectRecord, stops: readonly StoppedStart[]): Proje
     ]),
   );
   // A card that says the same stays the same object: lead tools read a new one as a change.
-  const waiting = record.waiting.flatMap((item) => {
+  const waiting = record.waiting.flatMap((item): ProjectWaiting[] => {
     if (!known.has(item.id)) return [item];
     const card = cards.get(item.id);
     cards.delete(item.id);

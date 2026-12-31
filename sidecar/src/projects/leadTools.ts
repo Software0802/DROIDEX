@@ -710,7 +710,8 @@ export function leadTools(
           },
         }));
     }
-    const [settings, listed] = await Promise.all([projects.dispatch.read(), port.offerings()]);
+    const listed = await port.offerings();
+    const settings = await projects.dispatch.read(listed);
     // A login nobody can read yet takes no work by itself, but it does when the user names it.
     const offerings = listed.some((entry) => matchesName(entry, { harness: only, profile }))
       ? listed
@@ -1409,10 +1410,8 @@ export function leadTools(
           throw new Error(
             `${id}'s HANDOFF.md is stale. Run rescue first; offer the move once it is fresh.`,
           );
-        const [settings, offerings] = await Promise.all([
-          projects.dispatch.read(),
-          port.offerings(),
-        ]);
+        const offerings = await port.offerings();
+        const settings = await projects.dispatch.read(offerings);
         current(record);
         const offer = failureOffer(
           moveChoices(moveTargets(record, { plan, spec, worker, settings, offerings })),
@@ -1498,7 +1497,7 @@ export function leadTools(
             };
           }),
         );
-        const { review } = await projects.dispatch.read();
+        const { review } = await projects.dispatch.read([]);
         current(record);
         const delivery = projects.leadDeliveryState(projectId);
         const confirmed = projects.isLeadStateConfirmed(projectId, record.lead.appSessionId);

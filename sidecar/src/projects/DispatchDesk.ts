@@ -41,6 +41,7 @@ export class DispatchDesk {
   private readonly unsubscribe: () => void;
 
   constructor(private readonly host: Host) {
+    host.projects.dispatch.offered = () => this.offerings();
     this.unsubscribe = host.projects.onChange(() => {
       this.arm();
     });
@@ -86,10 +87,8 @@ export class DispatchDesk {
 
   /** A model for a rescue: reading a transcript and writing it up is looking something up. */
   async rescue(runs: (harness: ProviderKind) => boolean): Promise<Offering | undefined> {
-    const [settings, offerings] = await Promise.all([
-      this.host.projects.dispatch.read(),
-      this.offerings(),
-    ]);
+    const offerings = await this.offerings();
+    const settings = await this.host.projects.dispatch.read(offerings);
     return routeWork({
       shape: { kind: 'retrieval' },
       settings,
@@ -100,10 +99,8 @@ export class DispatchDesk {
 
   /** One model per harness a stopped lead can go on with. A lead has no Droid profile of its own. */
   async leads() {
-    const [settings, offerings] = await Promise.all([
-      this.host.projects.dispatch.read(),
-      this.offerings(),
-    ]);
+    const offerings = await this.offerings();
+    const settings = await this.host.projects.dispatch.read(offerings);
     const room = roomFor(
       'high',
       settings.levels,
@@ -159,10 +156,8 @@ export class DispatchDesk {
     try {
       if (!stops.length) return;
       // Only a fresh reading can end a wait whose reset nobody knows.
-      const [settings, offerings] = await Promise.all([
-        this.host.projects.dispatch.read(),
-        this.offerings(stops.some(({ stop }) => stop.resetsAt === undefined)),
-      ]);
+      const offerings = await this.offerings(stops.some(({ stop }) => stop.resetsAt === undefined));
+      const settings = await this.host.projects.dispatch.read(offerings);
       if (this.closed) return;
       const now = Date.now();
       const isBack = (stop: StoppedStart) =>

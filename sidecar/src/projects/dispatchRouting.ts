@@ -17,7 +17,9 @@ import { localTime } from './localTime.js';
 /*
  * How Project work gets its model. The levels, their starting models, the order
  * they are tried in, waiting on a spent allowance and redoing with a stronger
- * model follow Infinitary v0.8.24 (docs/routing.md), MIT; see NOTICE.
+ * model follow Infinitary v0.8.24 (docs/routing.md), MIT; see NOTICE. The
+ * starting models are its list as of 31 December 2026 (docs/projects.md says
+ * from where), with three moved on to the version that replaced them.
  */
 
 /** One model on one signed-in account. */
@@ -73,11 +75,11 @@ export type RouteResult =
     };
 
 const STARTING_LEVELS: DispatchSettings['levels'] = {
-  premium: ['codex/gpt-6-astra', 'claude/claude-fable-5-2'],
-  high: ['codex/gpt-6.1-sol', 'claude/claude-opus-5-5', 'antigravity/gemini-4-carbon'],
+  premium: ['codex/gpt-6.3-astra', 'claude/claude-fable-5-2'],
+  high: ['codex/gpt-6.2-sol', 'claude/claude-opus-5-6', 'antigravity/gemini-4-carbon'],
   medium: [
     'codex/gpt-6.1-terra',
-    'claude/claude-sonnet-5-5',
+    'claude/claude-sonnet-5-6',
     'antigravity/gemini-4-neon',
     'grok/grok-4.7',
   ],
@@ -188,23 +190,70 @@ function namedLevel(levels: DispatchSettings['levels'], offerings: readonly Offe
   return { level: level ?? 'medium', levelBy: 'named-model', levelWhy };
 }
 
-function version(id: string) {
-  const plain = id.replace(/[-@]\d{8}\b/, '');
+function version(key: string) {
+  const plain = key.replace(/[-@]\d{8}\b/, '');
   return {
     line: plain.replace(/\d+(?:[.-]\d+)*/g, '#'),
     numbers: (plain.match(/\d+/g) ?? []).map(Number),
   };
 }
 
-/** Above zero when `a` is a later version of the same model than `b`; zero for different models. */
-function newer(a: Offering, b: Offering) {
-  const [left, right] = [version(a.model.id), version(b.model.id)];
-  if (a.harness !== b.harness || left.line !== right.line) return 0;
+/** Above zero when key `a` is a later version of the same model than `b`; zero for different models. */
+function newer(a: string, b: string) {
+  const [left, right] = [version(a), version(b)];
+  if (left.line !== right.line) return 0;
   for (let i = 0; i < Math.max(left.numbers.length, right.numbers.length); i += 1) {
     const step = (left.numbers[i] ?? 0) - (right.numbers[i] ?? 0);
     if (step) return step;
   }
   return 0;
+}
+
+/**
+ * The levels as they stand with what the harnesses report now. A starting model
+ * gives its place to the newest version reported. In levels the user set, a
+ * version they have not seen joins the one before it, and nothing else moves.
+ */
+export function currentLevels(
+  { own, levels, seen }: Pick<DispatchSettings, 'own' | 'levels'> & { seen?: readonly string[] },
+  offerings: readonly Offering[],
+): DispatchSettings['levels'] {
+  const newest = new Map<string, string>();
+  for (const key of offerings.map(offeringKey)) {
+    const { line } = version(key);
+    const held = newest.get(line);
+    if (!held || newer(key, held) > 0) newest.set(line, key);
+  }
+  const change = (level: (at: WorkLevel) => string[]) => ({
+    premium: level('premium'),
+    high: level('high'),
+    medium: level('medium'),
+    low: level('low'),
+  });
+  const started = change((at) =>
+    STARTING_LEVELS[at].map((key) => newest.get(version(key).line) ?? key),
+  );
+  if (!own) return started;
+  // Without a record of what they saw, a model they took out would look new.
+  if (!seen) return levels;
+  const placed = Object.values(levels).flat();
+  const joins = [...newest.values()]
+    .filter((key) => !seen.includes(key))
+    .map((key) => {
+      const before = placed
+        .filter((other) => newer(key, other) > 0)
+        .reduce<string | undefined>((a, b) => (a && newer(a, b) > 0 ? a : b), undefined);
+      const known = seen.some((other) => version(other).line === version(key).line);
+      return { key, before, known };
+    });
+  return change((at) => [
+    ...levels[at],
+    ...joins
+      .filter(({ key, before, known }) =>
+        before ? levels[at].includes(before) : !known && started[at].includes(key),
+      )
+      .map(({ key }) => key),
+  ]);
 }
 
 const bandOf = ({ allowance }: Offering) => ALLOWANCE_BANDS.indexOf(allowance.band);
@@ -248,7 +297,10 @@ function pick(
   if (!leader) return undefined;
   const second = ranked.at(1);
   const sameBand = ranked.filter((offering) => bandOf(offering) === bandOf(leader));
-  const chosen = sameBand.reduce((best, next) => (newer(next, best) > 0 ? next : best), leader);
+  const chosen = sameBand.reduce(
+    (best, next) => (newer(offeringKey(next), offeringKey(best)) > 0 ? next : best),
+    leader,
+  );
   let why = 'It comes first in the list among equals.';
   if (!second) why = 'It was the only model available there.';
   else if (chosen !== leader) why = `It is the newer version of ${leader.model.displayName}.`;
@@ -391,7 +443,11 @@ export function roomFor(
     .map((offering) => ({ offering, distance: distance(offering) }))
     .sort((a, b) => {
       const nearer = a.distance === b.distance ? 0 : a.distance - b.distance;
-      return nearer || spendOrder(a.offering, b.offering) || newer(b.offering, a.offering);
+      return (
+        nearer ||
+        spendOrder(a.offering, b.offering) ||
+        newer(offeringKey(b.offering), offeringKey(a.offering))
+      );
     })
     .flatMap(({ offering }) => {
       const key = offeringKey(offering);

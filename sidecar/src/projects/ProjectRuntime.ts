@@ -1453,10 +1453,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     worker: ProjectWorker,
     resetsAt: number | undefined,
   ): Promise<void> {
-    const [settings, offerings] = await Promise.all([
-      this.projects.dispatch.read(),
-      this.desk.offerings(),
-    ]);
+    const offerings = await this.desk.offerings();
+    const settings = await this.projects.dispatch.read(offerings);
     const route = this.projects.find(projectId)?.dispatch?.routes[worker.id];
     const { kind = 'implement', level = 'high', levelBy, modelBy, basis, redo } = route ?? {};
     const { harness, modelId, queuedLaunch } = worker;
@@ -3000,11 +2998,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       (item) => item.kind === 'failure' && item.taskId === taskId && item.workerId === run.id,
     );
     if (!record || !task || !worker || task.rescue || (!failure && !prior)) return;
-    const [plan, settings, offerings] = await Promise.all([
+    const [plan, offerings] = await Promise.all([
       this.projects.readPlan(projectId),
-      this.projects.dispatch.read(),
       this.desk.offerings(),
     ]);
+    const settings = await this.projects.dispatch.read(offerings);
     const parsed = plan && parsePlan(plan.content);
     const spec = parsed?.ok ? parsed.value.tasks.find((t) => t.id === taskId) : undefined;
     const from = failure?.harness ?? worker.harness;

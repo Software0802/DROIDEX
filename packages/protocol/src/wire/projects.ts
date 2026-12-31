@@ -61,7 +61,7 @@ export const workerRouteSchema = z.object({
 
 const levelModels = z.array(nonEmptyStr).max(100);
 export const dispatchSettingsSchema = z.object({
-  /** The user changed the levels, so no other model is picked for them. */
+  /** The user changed the levels, so only newer versions of what is in them join. */
   own: z.boolean(),
   /** Whether finished work gets a review step. */
   review: z.boolean(),

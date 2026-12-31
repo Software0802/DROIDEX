@@ -151,7 +151,7 @@ function taskState(task: ProjectTask, blocked: boolean): ProjectTaskState {
   if (task.state === 'done') return 'done';
   if (blocked) return 'waiting on you';
   // A queued worker that a spent allowance stopped never ran, so the task is still ahead.
-  if (task.workers.every((w) => w.state === 'stopped' && !w.started)) return 'planned';
+  if (task.workers.every((w) => w.state === 'stopped' && !w.appSessionId)) return 'planned';
   if (task.workers.some((w) => w.state === 'working' || w.state === 'done')) return 'working';
   if (task.workers.some((w) => w.state === 'queued')) return 'queued';
   return 'paused';

@@ -510,6 +510,8 @@ export interface StoppedStart {
   tasks: string[];
   room: { harness: ProviderKind; model: string; name: string }[];
   answer?: 'wait' | { harness: ProviderKind; model: string };
+  /** Its allowance is back. Kept until its task starts, for what only the user can allow. */
+  back?: true;
   createdAt: number;
 }
 

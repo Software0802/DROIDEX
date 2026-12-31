@@ -10,7 +10,7 @@ import { hasDroidLogin } from '../providers/droid/droidLogin.js';
 import type { HarnessLimits, HarnessLimitRow } from '../providers/harnessLimits.js';
 import { readAllowance } from './dispatchQuota.js';
 import { roomFor, routeWork, type Offering } from './dispatchRouting.js';
-import { answerStop, endStops, wouldRoute } from './dispatchStops.js';
+import { answerStop, endStops, waitingStops, wouldRoute } from './dispatchStops.js';
 import { modelLabel } from './failureOffers.js';
 import { modelChoice } from './leadModel.js';
 import type { ProjectService } from './ProjectService.js';
@@ -125,7 +125,7 @@ export class DispatchDesk {
     return this.host.projects.list().flatMap(({ id: projectId }) => {
       const record = this.host.projects.find(projectId);
       if (!record || record.archivedAt !== undefined) return [];
-      return (record.dispatch?.stops ?? []).map((stop) => ({ projectId, stop }));
+      return waitingStops(record).map((stop) => ({ projectId, stop }));
     });
   }
 

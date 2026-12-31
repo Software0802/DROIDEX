@@ -82,7 +82,18 @@ test('only the user moves work to a stronger model, and the earlier attempt keep
   await call('start_agent', redo, /Only the user asks for a stronger model/);
   assert.equal(service.leadRecord(id).tasks[0].workers.length, 1);
   port.userTurn = () => true;
+  const room = port.offerings;
+  port.offerings = () =>
+    Promise.resolve([offering('codex', 'strong', true), offering('claude', 'middle')]);
+  assert.match(await call('start_agent', redo), /waiting for allowance/);
+  // Its reset wakes the lead in a turn without the user, whose words still stand.
+  port.userTurn = () => false;
+  port.offerings = room;
+  await service.changeStops(id, (saved) => endStops(saved, () => true));
+  assert.equal(service.list()[0].stoppedStarts, undefined);
   assert.match(await call('start_agent', redo), /"worker":"W2".*"model":"strong"/);
+  assert.equal(service.leadRecord(id).dispatch?.routes.W2?.redo?.count, 1);
+  assert.deepEqual(service.leadRecord(id).dispatch?.stops, []);
   const [first, second] = service.leadRecord(id).tasks[0].workers;
   assert.deepEqual([first.state, second.state], ['stopped', 'working']);
   assert.ok(first.branch && first.worktree);

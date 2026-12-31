@@ -645,7 +645,7 @@ export function leadTools(
     const rests = basis?.state === 'done' || basis?.workers.some((w) => w.state === 'done');
     const attempt = task.workers.find((w) => w.id === input.escalate_from);
     const route = attempt && record.dispatch?.routes[attempt.id];
-    const kind = input.review_of ? 'review' : (input.kind ?? waiting?.kind ?? route?.kind);
+    const kind = input.review_of ? 'review' : (input.kind ?? route?.kind);
     if (!kind)
       throw new Error(
         'Nothing was started. Name its kind: plan, retrieval, research or reproduce for work that finds something out and ships nothing; implement, fix or chore for work that ships a change; operation for a named effect.',

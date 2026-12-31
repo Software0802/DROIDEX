@@ -34,10 +34,15 @@ const groupOf = (stop: Pick<StoppedStart, 'level' | 'named' | 'shape'>) =>
     stop.named?.harness,
     stop.named?.model,
     stop.named?.profile,
-    keepsRoute(stop),
+    stop.shape.asked === true,
+    stop.shape.redo?.of,
   ]);
 
 const stopsOf = (record: Readonly<ProjectRecord>) => record.dispatch?.stops ?? [];
+
+/** The stops whose allowance is not back yet. */
+export const waitingStops = (record: Readonly<ProjectRecord>) =>
+  stopsOf(record).filter((stop) => !stop.back);
 
 /** Routes work, using the model the user already chose for starts this allowance stops. */
 export function placeWork(
@@ -103,7 +108,7 @@ export function addStop(
     ...stop,
     tasks: stop.tasks.filter((id) => id !== taskId),
   }));
-  const joined = others.find((stop) => groupOf(stop) === groupOf(fresh));
+  const joined = others.find((stop) => !stop.back && groupOf(stop) === groupOf(fresh));
   if (!joined) return withStops(record, [...others, fresh]);
   const { answer, ...group } = joined;
   return withStops(
@@ -134,7 +139,7 @@ const runOn = (name: string) => {
 
 /** The stops as clients read them. */
 export const stopViews = (record: Readonly<ProjectRecord>): ProjectStoppedStart[] =>
-  stopsOf(record).map((stop) => {
+  waitingStops(record).map((stop) => {
     const { id, tasks, level, harness, resetsAt, answer } = stop;
     let decision: ProjectStoppedStart['decision'] = { kind: asks(stop) ? 'asking' : 'wait' };
     if (typeof answer === 'object') decision = { kind: 'run', ...answer };
@@ -276,7 +281,7 @@ export function answerStop(record: ProjectRecord, stopId: string, answer: string
 
 /** Ends the stops whose allowance is back and names the tasks still to start. */
 export function endStops(record: ProjectRecord, isBack: (stop: StoppedStart) => boolean) {
-  const back = stopsOf(record).filter(isBack);
+  const back = waitingStops(record).filter(isBack);
   if (!back.length) return undefined;
   const tell = back
     .filter(({ tasks }) => tasks.length > 0)
@@ -289,7 +294,11 @@ export function endStops(record: ProjectRecord, isBack: (stop: StoppedStart) => 
   return {
     record: withStops(
       record,
-      stopsOf(record).filter((stop) => !back.includes(stop)),
+      stopsOf(record).flatMap((stop) => {
+        if (!back.includes(stop)) return [stop];
+        // The user allowed this start in an earlier turn, and that still stands.
+        return stop.shape.asked || stop.shape.redo ? [{ ...stop, back: true as const }] : [];
+      }),
     ),
     tell,
   };

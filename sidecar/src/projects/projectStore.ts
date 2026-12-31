@@ -495,6 +495,7 @@ const stoppedStart = z.object({
   answer: z
     .union([z.literal('wait'), z.object({ harness: z.enum(PROVIDER_KINDS), model: text })])
     .optional(),
+  back: z.literal(true).optional(),
   createdAt: time,
 });
 

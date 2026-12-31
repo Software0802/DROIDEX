@@ -1458,7 +1458,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.desk.offerings(),
     ]);
     const route = this.projects.find(projectId)?.dispatch?.routes[worker.id];
-    const { kind = 'implement', level = 'high', levelBy, basis, redo } = route ?? {};
+    const { kind = 'implement', level = 'high', levelBy, modelBy, basis, redo } = route ?? {};
+    const { harness, modelId, queuedLaunch } = worker;
     await this.projects.releaseWorker(projectId, worker.id, 'stopped', worker);
     await this.projects.changeStops(projectId, (record) => ({
       record: addStop(record, {
@@ -1470,13 +1471,17 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           ...(levelBy === 'strongest-asked' && { asked: true }),
           ...(redo && { redo: { ...redo, level } }),
         },
-        ...(levelBy === 'named-model' && {
-          named: { harness: worker.harness, model: worker.modelId },
+        ...((modelBy === 'named-model' || modelBy === 'named-harness') && {
+          named: {
+            harness,
+            ...(modelBy === 'named-model' && { model: modelId }),
+            profile: queuedLaunch?.profile,
+          },
         }),
         result: {
           level,
           cause: 'spent',
-          spent: { harness: worker.harness, resetsAt },
+          spent: { harness, resetsAt },
           room: roomFor(level, settings.levels, offerings),
         },
         now: Date.now(),

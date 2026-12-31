@@ -13,9 +13,10 @@ export function promptInterrupted(
   if (previous && next.createdAt !== previous.createdAt) return true;
   if (action.type === 'SESSION_CREATED') return action.clientRef !== `resume:${next.appSessionId}`;
   if (action.type === 'SESSION_FORKED') return true;
+  const previousPhase = previous?.phase;
   return (
-    ((previous?.phase === 'running' || previous?.phase === 'failed') && next.phase === 'paused') ||
-    (next.phase === 'failed' && !next.usageLimit && previous?.phase !== 'failed')
+    ((previousPhase === 'running' || previousPhase === 'failed') && next.phase === 'paused') ||
+    (next.phase === 'failed' && !next.usageLimit && previousPhase !== 'failed')
   );
 }
 

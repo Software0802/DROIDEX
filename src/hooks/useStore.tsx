@@ -178,7 +178,13 @@ import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideS
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
 import { createPromptPreparations } from './promptPreparations';
 import { loadPromptQueue } from './promptQueueStorage';
-import { holdInterruptedQueues, reduceQueue, withoutQueues, type QueueAction } from './storeQueue';
+import {
+  holdInterruptedQueues,
+  holdQueue,
+  reduceQueue,
+  withoutQueues,
+  type QueueAction,
+} from './storeQueue';
 import { reduceUtilityPanels, type UtilityPanelsAction } from './storeUtilityPanels';
 import { persistStoreChanges } from './storePersistence';
 import { loadFoundTasks, type FoundTasks } from '../features/suggestions/taskStorage';
@@ -977,15 +983,6 @@ const CHILD_SESSION_ACTIONS = [
   'CHILD_HISTORY_LOADING_OLDER',
 ] as const satisfies readonly ChildSessionAction['type'][];
 
-const QUEUE_ACTIONS = [
-  'QUEUE_PROMPT',
-  'REMOVE_QUEUED_PROMPT',
-  'REORDER_QUEUE',
-  'MOVE_QUEUE',
-  'HOLD_QUEUE',
-  'RELEASE_QUEUE',
-] as const satisfies readonly QueueAction['type'][];
-
 const UTILITY_PANEL_ACTIONS = [
   'SET_RIGHT_PANEL',
   'OPEN_UTILITY_TOOL',
@@ -1162,7 +1159,7 @@ function retireChat(state: AppState, appSessionId: string, deleted: boolean): Ap
     utilityPanels === state.utilityPanels ? state : { ...state, utilityPanels },
     appSessionId,
   );
-  if (!deleted) return reduceQueue(closed, { type: 'HOLD_QUEUE', appSessionId });
+  if (!deleted) return holdQueue(closed, appSessionId);
   localSessionsAwaitingCatalog.delete(appSessionId);
   markComposerDraftRemoved(`chat:${appSessionId}`);
   markComposerDraftRemoved(`side:${appSessionId}`);
@@ -1894,7 +1891,6 @@ function reduceCoreDomainAction(state: AppState, action: Action): AppState | und
   if (action.type === 'BATCH') return reduceStoreActionBatch(state, action.actions, reducer);
   if (isActionIn(action, SIDE_CHAT_ACTIONS)) return reduceSideChats(state, action);
   if (isActionIn(action, CHILD_SESSION_ACTIONS)) return reduceChildSession(state, action);
-  if (isActionIn(action, QUEUE_ACTIONS)) return reduceQueue(state, action);
   if (isActionIn(action, OUTSIDE_SECRET_ACTIONS)) return reduceOutsideSecrets(state, action);
   if (isActionIn(action, UTILITY_PANEL_ACTIONS)) return reduceUtilityPanels(state, action);
   if (isActionIn(action, VOICE_ACTIONS)) return reduceVoice(state, action);
@@ -1902,6 +1898,7 @@ function reduceCoreDomainAction(state: AppState, action: Action): AppState | und
   if (isActionIn(action, PR_INBOX_ACTIONS)) return reducePrInboxAction(state, action);
   if (isActionIn(action, TAB_STRIP_ACTIONS)) return reduceTabAction(state, action);
   return (
+    reduceQueue(state, action) ??
     reduceSessions(state, action, reducer) ??
     reduceSessionInteractions(state, action) ??
     reduceAgentSettings(state, action)

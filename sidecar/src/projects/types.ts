@@ -515,10 +515,19 @@ export interface StoppedStart {
   createdAt: number;
 }
 
+/** What a worker was set to run as before DROIDEX kept routes. PLAN.md names only the harness. */
+export interface EarlierRun extends Named {
+  harness: ProviderKind;
+  effort?: ReasoningEffort;
+  ultracode?: boolean;
+}
+
 interface ProjectDispatch {
   /** Why each worker runs on its model, by worker id. */
   routes: Partial<Record<string, WorkerRoute>>;
   stops: StoppedStart[];
+  /** By task id. It holds while PLAN.md still names that harness for the task. */
+  earlier?: Partial<Record<string, EarlierRun>>;
 }
 
 export interface ProjectRecord {

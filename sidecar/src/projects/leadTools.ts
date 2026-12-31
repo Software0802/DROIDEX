@@ -7,6 +7,7 @@ import {
   catalogModel,
   type DroidProfile,
   type ModelInfo,
+  type ProjectPlan,
   type ProviderKind,
   type ReasoningEffort,
   type WorkerRoute,
@@ -63,6 +64,7 @@ import {
 import { localTime } from './localTime.js';
 import { cut, errorMessage, minutesAgo, projectTool, tooSoon } from './projectTools.js';
 import type {
+  EarlierRun,
   ProjectRecord,
   ProjectTask,
   ProjectWorker,
@@ -307,13 +309,22 @@ const planInput = z.object({
             .describe(
               'Only tasks whose verified results this task needs. Required for a new task; [] declares none. Omit to keep an existing task’s dependencies.',
             ),
-          reviews: task.optional(),
+          harness: harness
+            .optional()
+            .describe(
+              'Only when the user asked for this harness for the task. Omit it otherwise; a task keeps the one it has.',
+            ),
+          reviews: task.optional().describe('Omit to keep what an existing task reviews.'),
           done_when: text(300),
           assumptions: z.array(line(200)).max(10),
         })
         .strict(),
     )
     .min(1),
+  remove: z
+    .array(task)
+    .optional()
+    .describe('Tasks to drop from the plan. One that is done or has a worker stays.'),
 });
 const wakeInput = z.object({
   kind: z.enum(['time', 'pull-request', 'limit-reset']),
@@ -334,6 +345,27 @@ function launchProfile(provider: ProviderKind, profile: z.infer<typeof profileIn
   if (profile && !enabledDroidProfiles().includes(profile))
     throw new Error('profile: choose main or an enabled Droid profile.');
   return profile;
+}
+
+/** A start that names nothing itself runs where its task's plan entry says, as 1.8.4 set it up. */
+function withPlanned(
+  input: z.infer<typeof startInput>,
+  shape: WorkShape,
+  {
+    spec,
+    label,
+    earlier,
+  }: { spec: ProjectPlan['tasks'][number]; label: string; earlier: EarlierRun | undefined },
+): z.infer<typeof startInput> {
+  const { harness } = spec;
+  const named = input.model ?? input.profile ?? (input.harness !== harness && input.harness);
+  // A reviewer may not run where the builder does, so the plan's harness is not for it.
+  const isReviewer = (role: string) => role.toLowerCase() === 'reviewer';
+  if (!harness || named || (isReviewer(label) && !isReviewer(spec.owner))) return input;
+  if (!earlier || earlier.harness !== harness) return { ...input, harness };
+  // A stronger model was asked for, so only the harness and its login stay.
+  if (shape.asked || shape.redo) return { ...input, harness, profile: earlier.profile };
+  return { ...earlier, ...input };
 }
 
 type RecordSnapshot = Readonly<ProjectRecord>;
@@ -462,8 +494,6 @@ export function leadTools(
     if (task.pendingQuestion)
       throw new Error(`${id} is waiting on your question to the user. Start it after the answer.`);
     const previous = input.worker ? select(task, input.worker)?.worker : undefined;
-    // Only Droid has profiles, so naming one alone names Droid.
-    const only = input.harness ?? (input.profile && 'droid');
     const profile = previous && launchProfile(input.harness ?? previous.harness, input.profile);
     const label =
       input.role?.trim() ??
@@ -522,9 +552,11 @@ export function leadTools(
       reviewNote = `Review ${source.id}'s committed changes read-only${diff}. Report your findings. Do not commit or push.`;
     }
     const words = briefWords(input, record, port);
-    const placed = previous
-      ? undefined
-      : await place({ ...input, harness: only }, { task, plan, spec, label });
+    const shape = previous ? undefined : shapeOf(input, task);
+    const asked = shape
+      ? withPlanned(input, shape, { spec, label, earlier: record.dispatch?.earlier?.[id] })
+      : input;
+    const placed = shape && (await place(asked, shape, { task, plan, spec, label }));
     if (placed && !placed.chosen) return stopStart(id, placed);
     const pullRequestNote =
       record.integrationBranch &&
@@ -542,14 +574,14 @@ export function leadTools(
     // A Codex lead started by 1.7.18 or earlier keeps that version's tool fields,
     // where Claude's Ultracode was the level `ultra`. Remove this when upgrades
     // from those versions are no longer supported.
-    const { effort: asked, ultracode } =
-      provider === 'claude' && input.effort === 'ultra'
+    const { effort: askedEffort, ultracode } =
+      provider === 'claude' && asked.effort === 'ultra'
         ? { effort: 'xhigh' as const, ultracode: true }
-        : input;
+        : asked;
     const effort = workerEffort(
       info,
       model,
-      asked ?? (placed && levelEffort(placed.level, placed.chosen.model)),
+      askedEffort ?? (placed && levelEffort(placed.level, placed.chosen.model)),
       ultracode,
     );
     const reservation = previous ?? projects.reserveWorkerId(projectId);
@@ -679,7 +711,8 @@ export function leadTools(
   }
 
   async function place(
-    input: z.infer<typeof startInput>,
+    { model, harness, profile }: Named,
+    shape: WorkShape,
     {
       task,
       plan,
@@ -687,8 +720,8 @@ export function leadTools(
       label,
     }: Pick<Awaited<ReturnType<typeof taskFor>>, 'task' | 'plan' | 'spec'> & { label: string },
   ) {
-    const shape = shapeOf(input, task);
-    const { model, harness: only, profile } = input;
+    // Only Droid has profiles, so naming one alone names Droid.
+    const only = harness ?? (profile && 'droid');
     const named = model || only ? { model, harness: only, profile } : undefined;
     let reachable: Offering[] = [];
     if (only) {
@@ -1564,7 +1597,7 @@ export function leadTools(
     ),
     define(
       'update_plan',
-      'Replace PLAN.md with the full task list. Keep every task that is done or has a worker; add tasks for new work at any time. After the first plan, use base_version from list_agents. If the saved plan cannot be read, the change is checked against the Project record only.',
+      'Add tasks to PLAN.md or change them, at any time. Tasks you leave out stay as they are; remove drops one. After the first plan, use base_version from list_agents. If the saved plan cannot be read, the change is checked against the Project record only.',
       planInput,
       async (input, record) => {
         const planSummary = [
@@ -1590,6 +1623,7 @@ export function leadTools(
             doneWhen,
             dependsOn,
           })),
+          input.remove,
         );
         return {
           version: result.version,
@@ -1842,7 +1876,7 @@ export function workerModel(
   const name = names[provider];
   if (!info.available)
     throw new Error(
-      `${name} is ${info.reason ? `unavailable: ${info.reason}` : 'not installed or not signed in here.'} Leave harness out and DROIDEX picks one that is.`,
+      `${name} is ${info.reason ? `unavailable: ${info.reason}` : 'not installed or not signed in here.'} Ask the user which harness to use instead, and name it.`,
     );
   if (info.overLimit) {
     const until = info.resetAt === undefined ? '' : ` until ${localTime(info.resetAt)}`;

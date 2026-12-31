@@ -32,6 +32,7 @@ import type {
 } from './projectStore.js';
 import type {
   AcceptanceCondition,
+  EarlierRun,
   LeadDeliveryState,
   ProjectCommandGrant,
   ProjectRecord,
@@ -974,6 +975,34 @@ export function buildStorageDiagnostics(
   };
 }
 
+/** Saves what 1.8.4 and earlier set each task's worker to run as, before its release drops that. */
+function withEarlierRuns(record: ProjectRecord, plan: ProjectPlan): ProjectRecord['dispatch'] {
+  const { routes, stops, earlier } = record.dispatch ?? { routes: {}, stops: [] };
+  const found = plan.tasks.flatMap(({ id, harness }): [string, EarlierRun][] => {
+    const worker = record.tasks
+      .find((task) => task.id === id)
+      ?.workers.findLast((w) => w.harness === harness && !routes[w.id]);
+    if (!worker || earlier?.[id]) return [];
+    const { model = worker.modelId, effort, ultracode, profile } = worker.queuedLaunch ?? {};
+    // A Droid launch without a profile was one on the main login.
+    const login = worker.queuedLaunch && worker.harness === 'droid' ? (profile ?? 'main') : profile;
+    return [
+      [
+        id,
+        {
+          harness: worker.harness,
+          ...(model && { model }),
+          ...(login && { profile: login }),
+          ...(effort && { effort }),
+          ...(ultracode && { ultracode }),
+        },
+      ],
+    ];
+  });
+  if (!found.length) return record.dispatch;
+  return { routes, stops, earlier: { ...earlier, ...Object.fromEntries(found) } };
+}
+
 export async function reconcileRecordsOnOpen(
   records: ProjectRecord[],
   folder: ProjectFolder,
@@ -1034,6 +1063,9 @@ export async function reconcileRecordsOnOpen(
         changed ||=
           tasks.length !== record.tasks.length || tasks.some((task, i) => task !== record.tasks[i]);
         record.tasks = tasks;
+        const dispatch = withEarlierRuns(record, plan);
+        changed ||= dispatch !== record.dispatch;
+        record.dispatch = dispatch;
       }
       const lead = renderLead(record, plan);
       if ((await folder.readIfPresent(record.id, 'LEAD.md'))?.content !== lead)

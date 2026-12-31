@@ -469,6 +469,16 @@ const worktreeRegistrationSchema = z
   })
   .strict();
 
+const named = {
+  model: text.optional(),
+  profile: z.enum(['main', ...DROID_PROFILES]).optional(),
+};
+const earlierRun = z.object({
+  ...named,
+  harness: z.enum(PROVIDER_KINDS),
+  effort: reasoningEffortSchema.optional(),
+  ultracode: z.boolean().optional(),
+});
 const stoppedStart = z.object({
   id: text,
   level: z.enum(WORK_LEVELS),
@@ -481,13 +491,7 @@ const stoppedStart = z.object({
       .object({ of: workerId, count: z.number().int().positive(), level: z.enum(WORK_LEVELS) })
       .optional(),
   }),
-  named: z
-    .object({
-      model: text.optional(),
-      harness: z.enum(PROVIDER_KINDS).optional(),
-      profile: z.enum(['main', ...DROID_PROFILES]).optional(),
-    })
-    .optional(),
+  named: z.object({ ...named, harness: z.enum(PROVIDER_KINDS).optional() }).optional(),
   harness: z.enum(PROVIDER_KINDS),
   resetsAt: time.optional(),
   tasks: z.array(text),
@@ -569,7 +573,11 @@ const recordShape = {
       .strict(),
   ),
   dispatch: z
-    .object({ routes: z.record(workerId, workerRouteSchema), stops: z.array(stoppedStart) })
+    .object({
+      routes: z.record(workerId, workerRouteSchema),
+      stops: z.array(stoppedStart),
+      earlier: z.record(text, earlierRun).optional(),
+    })
     .optional(),
   conditionRevision: z.number().int().nonnegative().optional(),
   conditions: z.array(acceptanceConditionSchema).optional(),

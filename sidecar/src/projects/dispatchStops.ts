@@ -239,7 +239,7 @@ function withStops(record: ProjectRecord, stops: readonly StoppedStart[]): Proje
   });
   return {
     ...record,
-    dispatch: { routes: record.dispatch?.routes ?? {}, stops: kept },
+    dispatch: { routes: {}, ...record.dispatch, stops: kept },
     waiting: [...waiting, ...cards.values()],
   };
 }
@@ -261,7 +261,10 @@ export function withRoute(
     ...stop,
     tasks: stop.tasks.filter((id) => id !== taskId),
   }));
-  return withStops({ ...record, dispatch: { routes, stops: [...stopsOf(record)] } }, stops);
+  return withStops(
+    { ...record, dispatch: { ...record.dispatch, routes, stops: [...stopsOf(record)] } },
+    stops,
+  );
 }
 
 const listed = (record: ProjectRecord, stop: StoppedStart) =>

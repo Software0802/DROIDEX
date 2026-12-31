@@ -57,10 +57,14 @@ is empty. Unknown keys and text outside a field are refused.
 
 `PLAN.md` has a `goal:` line and one or more task sections, with no upper
 limit. Done tasks stay in the plan, and the lead adds tasks whenever the user
-brings more work, so a Project can run for days. Each task names its
-owner role, an order (its place in the list), the tasks it depends on, a check
-for when it is done and its assumptions. A task may review another. Older plans
-also name a `harness`; it still loads and no longer decides who works:
+brings more work, so a Project can run for days. `update_plan` keeps every task
+and field it does not mention; `remove` drops a task nobody started. Each task
+names its owner role, an order (its place in the list), the tasks it depends on,
+a check for when it is done and its assumptions. A task may review another. It
+may name a `harness`, as every plan up to 1.8.4 did. That counts as the user's
+choice: the task's workers run there and wait while its allowance is spent,
+unless a start names something else. A model, Droid login and effort that 1.8.4
+saved for the task's worker are kept with it:
 
 ```markdown
 # PLAN

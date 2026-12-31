@@ -1385,7 +1385,7 @@ export class SessionManager {
     });
     this.forks = new SessionForks({
       provider: (kind) => this.providers[kind],
-      providerStatus: (kind) => this.providerProbes.status(kind),
+      providerProbes: this.providerProbes,
       registry: this.registry,
       lineage: this.lineage,
       indexSessionFiles: (change) => this.sessionFiles.indexNow(change),

@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import type { ProviderKind, ServerEvent, SessionSummary } from '@droidex/protocol';
+import type { ProviderKind, ProviderStatus, ServerEvent, SessionSummary } from '@droidex/protocol';
 import type { Provider, ProviderForkSource, ProviderSession } from './providers/session.js';
 import { CodexProvider } from './providers/codex/CodexProvider.js';
+import { NO_PROVIDER_PROBES, ProviderProbes } from './providers/providerProbes.js';
 import {
   ProviderTranscriptFile,
   readProviderTranscript,
@@ -52,7 +53,7 @@ function harness(
     provider?: ProviderKind;
     readTranscript?: SessionForksDependencies['readTranscript'];
     onScan?: () => void;
-    providerStatus?: SessionForksDependencies['providerStatus'];
+    providerProbes?: ProviderProbes;
     providerInstance?: Provider;
     send?: (appSessionId: string, text: string) => Promise<void>;
     admitForkOpen?: SessionForksDependencies['admitForkOpen'];
@@ -96,7 +97,7 @@ function harness(
   const forkOpens = new Set<string>();
 
   const forks = new SessionForks({
-    providerStatus: options.providerStatus ?? (() => undefined),
+    providerProbes: options.providerProbes ?? new ProviderProbes(NO_PROVIDER_PROBES),
     provider: () =>
       options.providerInstance ?? {
         kind: options.provider ?? 'droid',
@@ -718,19 +719,6 @@ test('a cross-harness fork sends only the settled source history and the confirm
   assert.equal(copy.command.interactionMode, 'spec');
   assert.ok(copy.branch.prompt.includes(continuation.prompt));
 
-  let accountLabel = 'original';
-  const changed = harness(t, {
-    provider: 'codex',
-    providerStatus: () => ({ provider: 'claude', readiness: 'ready', models: [], accountLabel }),
-    readTranscript: async () => {
-      accountLabel = 'replacement';
-      return '';
-    },
-  });
-  await changed.forks.fork({ ...continuation, expectedAccountLabel: accountLabel });
-  assert.deepEqual(changed.created, []);
-  assert.match(changed.errors[0].message, /account changed/);
-
   const replaced = harness(t, {
     provider: 'codex',
     readTranscript: async () => {
@@ -742,6 +730,35 @@ test('a cross-harness fork sends only the settled source history and the confirm
   assert.deepEqual(replaced.created, []);
   assert.equal(replaced.errors[0]?.clientRef, continuation.clientRef);
   assert.match(replaced.errors[0]?.message, /changed/);
+});
+
+test('a continuation checks the CLI again after reading history and never sends on a stale account', async (t) => {
+  storeTranscript('source', 'Keep this private.', 'codex');
+  let accountLabel = 'original';
+  const probe = async (): Promise<ProviderStatus> => {
+    if (!accountLabel) throw new Error('probe failed');
+    return { provider: 'claude', readiness: 'ready', models: [], accountLabel };
+  };
+  const providerProbes = new ProviderProbes(new Map([['claude', probe]]));
+  await providerProbes.refresh();
+  const h = harness(t, {
+    provider: 'codex',
+    providerProbes,
+    readTranscript: async () => {
+      if (accountLabel === 'original') accountLabel = 'replacement';
+      return '';
+    },
+  });
+  await h.forks.fork({ ...continuation, expectedAccountLabel: accountLabel });
+  assert.deepEqual(h.created, []);
+  assert.match(h.errors[0].message, /account changed/);
+
+  await h.forks.fork({ ...continuation, expectedAccountLabel: 'replacement' });
+  assert.equal(h.created.length, 1);
+  accountLabel = '';
+  await h.forks.fork({ ...continuation, expectedAccountLabel: 'replacement' });
+  assert.equal(h.created.length, 1);
+  assert.match(h.errors[1].message, /account changed/);
 });
 
 test('a copy taken while the source was replaced is not kept', async (t) => {

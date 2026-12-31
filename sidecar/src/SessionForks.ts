@@ -10,7 +10,6 @@ import {
   type SessionSummary,
   type TranscriptEvent,
   type ProviderKind,
-  type ProviderStatus,
 } from '@droidex/protocol';
 import type { LiveSession, SessionBranch, SessionCreateCommand } from './SessionLifecycle.js';
 import type { SessionFileChange } from './sessionFileCache.js';
@@ -26,12 +25,13 @@ import {
   type ForkedTranscript,
 } from './providers/ProviderTranscriptFile.js';
 import type { Provider, ProviderForkHandle, ProviderModelSettings } from './providers/session.js';
+import type { ProviderProbes } from './providers/providerProbes.js';
 
 type SessionForkCommand = Extract<ClientCommand, { type: 'session.fork' }>;
 
 export interface SessionForksDependencies {
   provider: (kind: ProviderKind) => Provider;
-  providerStatus: (kind: ProviderKind) => ProviderStatus | undefined;
+  providerProbes: Pick<ProviderProbes, 'refresh' | 'status'>;
   registry: Pick<
     SessionRegistry<LiveSession>,
     'getLive' | 'resolveSummary' | 'updateStoredSummary'
@@ -285,7 +285,10 @@ export class SessionForks {
     if (command.lineage === 'fork') {
       this.requireUnchanged(source, live);
       if (command.expectedAccountLabel !== undefined && provider !== 'droid') {
-        const status = this.d.providerStatus(provider);
+        // The CLI can switch accounts outside DROIDEX after the picker closes.
+        await this.d.providerProbes.refresh();
+        this.requireUnchanged(source, live);
+        const status = this.d.providerProbes.status(provider);
         if (
           status?.readiness !== 'ready' ||
           (status.accountLabel ?? null) !== command.expectedAccountLabel

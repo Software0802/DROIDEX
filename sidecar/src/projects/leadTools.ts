@@ -64,6 +64,7 @@ import {
 } from './projectInputs.js';
 import { localTime } from './localTime.js';
 import { cut, errorMessage, minutesAgo, projectTool, tooSoon } from './projectTools.js';
+import { packText, readProjectContext } from './projectStartPack.js';
 import type {
   EarlierRun,
   ProjectRecord,
@@ -1823,18 +1824,21 @@ export async function launchWorker(
       });
       settle = admission.settle;
       if (admission.state === 'queued') queuePosition = admission.position;
+      // Read as the worker starts, so a note pinned while it queued reaches it.
+      const { every } = await readProjectContext(projects, projectId);
       checkCurrent();
-      if (settings.moved)
-        return [
-          `You are continuing ${taskId} from another agent. Read HANDOFF.md, then run git status and the done-when check before you change anything.`,
-          admission.brief,
-          handoff && `HANDOFF.md:\n\n${handoff.content}`,
-        ]
-          .filter(Boolean)
-          .join('\n\n');
-      return settings.restart
-        ? `You are continuing ${taskId}/${workerId}. Use read_team with file "handoff" to read any prior handoff, then run git status and the done-when check before you change anything.\n\n${admission.brief}`
-        : admission.brief;
+      const lead = settings.moved
+        ? `You are continuing ${taskId} from another agent. Read HANDOFF.md, then run git status and the done-when check before you change anything.`
+        : settings.restart &&
+          `You are continuing ${taskId}/${workerId}. Use read_team with file "handoff" to read any prior handoff, then run git status and the done-when check before you change anything.`;
+      return [
+        lead,
+        admission.brief,
+        handoff && `HANDOFF.md:\n\n${handoff.content}`,
+        packText(every),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
     });
   } catch (error) {
     startFailure = { error };

@@ -31,6 +31,8 @@ import { workerAgent } from './projectNames';
 import { workerStatus } from './statusWords';
 import { useModelName, useTaskPullRequest } from './TaskBadges';
 import { shownTaskState } from './taskGroups';
+import type { ContextRead } from './projectContext';
+import { StartsWith } from './StartsWith';
 import { reportLine, taskSteps } from './taskSteps';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
 import { useAnswers } from './waitingAnswers';
@@ -50,8 +52,11 @@ export function TaskView({
   onOpenBrief,
   onOpenHandoff,
   onOpenArtifact,
+  onOpenDoc,
   onOpenConditions,
+  context,
 }: {
+  context: ContextRead;
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
   task: ProjectTaskView;
@@ -62,6 +67,7 @@ export function TaskView({
   onOpenBrief: () => void;
   onOpenHandoff: (path: string) => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
+  onOpenDoc: (id: string) => void;
   /** Absent for a Project that keeps no acceptance conditions. */
   onOpenConditions?: () => void;
 }) {
@@ -188,6 +194,9 @@ export function TaskView({
           </Step>
         </ol>
       </PanelSection>
+      {state !== 'done' && (
+        <StartsWith context={context} task={task} onOpenDoc={onOpenDoc} onOpenBrief={onOpenBrief} />
+      )}
       {artifacts.length > 0 && (
         <PanelSection title="What it made">
           {artifacts.map((artifact) => {

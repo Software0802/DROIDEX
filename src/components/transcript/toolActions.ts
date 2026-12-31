@@ -14,6 +14,8 @@ export interface HandoffTarget {
    anywhere else the detail offers no such action. */
 export interface ToolActions {
   openHandoff?: (handoff: HandoffTarget) => void;
+  /** Shows what a lead's `remember` changed. */
+  openMemory?: (section: 'rules' | 'decisions') => void;
 }
 
 export const ToolActionsContext = createContext<ToolActions>({});

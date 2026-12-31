@@ -516,6 +516,7 @@ const recordShape = {
   access: projectAccessSchema.optional(),
   pinned: z.literal(true).optional(),
   mark: projectMarkSchema.optional(),
+  pinnedNotes: z.array(text).optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),
@@ -1045,6 +1046,7 @@ const RECORD_FIELDS_LEGACY_DROPS = [
   'access',
   'pinned',
   'mark',
+  'pinnedNotes',
   'dispatch',
   'conditionRevision',
   'conditions',

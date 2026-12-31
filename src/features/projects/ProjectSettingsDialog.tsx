@@ -53,14 +53,16 @@ const PAGES = {
    composer's to pick, and archiving and deleting live in the Project's menu. */
 export function ProjectSettingsDialog({
   project: opened,
+  page: openedPage = 'general',
   onClose,
 }: {
   project: ProjectView;
+  page?: keyof typeof PAGES;
   onClose: () => void;
 }) {
   // The opener may hold the Project as it was when it opened this.
   const project = useProject(opened.id) ?? opened;
-  const [shown, setShown] = useState<keyof typeof PAGES>('general');
+  const [shown, setShown] = useState<keyof typeof PAGES>(openedPage);
   const { label, Page } = PAGES[shown];
 
   return (

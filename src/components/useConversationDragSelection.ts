@@ -11,7 +11,7 @@ const SCROLL_PX_PER_DEPTH_PX = 0.3;
 const MAX_SCROLL_PX_PER_FRAME = 36;
 // A press on a control or on media keeps the browser's own handling.
 const NATIVE_TARGETS =
-  'a, button, input, textarea, select, summary, label, iframe, img, svg, [contenteditable], [role="button"], [draggable="true"]';
+  'a[href], button, input, textarea, select, summary, label, iframe, img, svg, [contenteditable], [role="button"], [draggable="true"]';
 // Chrome between the words, such as a code block's header. A selection never
 // ends inside it: there the end waits on the last text the pointer crossed.
 const CHROME = 'button, svg';

@@ -18,6 +18,7 @@ import { pullRequestChange, REPORTED, workerWake } from './leadConversation';
 import { PullRequestWake, ReportCard, WorkerQuestion } from './WorkerNotices';
 import { findTask, findWorker, leadAgent, namesIn, sidecarName, taskName } from './projectNames';
 import { ProjectUpdate, ReplyOutputs } from './ProjectUpdate';
+import { ProjectDocumentLink } from './ProjectDocumentLink';
 import { projectToolLabel } from './projectToolLabel';
 import { projectSteps } from './projectSteps';
 
@@ -207,6 +208,7 @@ export function projectTranscriptFor(project: ProjectView) {
     labelTool: projectToolLabel(project),
     ...projectSteps(project),
     notices,
+    DocumentLink: ProjectDocumentLink,
     Update: ProjectUpdate,
     AgentSteps,
     ReplyOutputs,

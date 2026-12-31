@@ -24,10 +24,11 @@ async function canonicalDirectory(rootDir) {
 // Resolve symlinks in the deepest existing prefix without requiring the leaf
 // to exist. Workspace discovery needs identity, not admission, so permission
 // or symlink-loop failures conservatively keep the lexical spelling.
-async function canonicalPath(input) {
+async function canonicalPath(input, workspaceRoot) {
   assertString(input, 'path');
   if (!input.trim()) throw new Error('path is required');
   const lexical = path.resolve(input);
+  if (workspaceRoot !== undefined) return canonicalDocumentPath(lexical, workspaceRoot);
   const missing = [];
   const seen = new Set();
   let current = lexical;
@@ -53,6 +54,40 @@ async function canonicalPath(input) {
     current = parent;
   }
   return lexical;
+}
+
+// Unlike discovery, a failed document lookup must never imply attachment access.
+// macOS can give one directory two real paths across a volume firmlink.
+async function canonicalDocumentPath(input, root) {
+  assertString(root, 'workspaceRoot');
+  const target = await fsp.realpath(input);
+  let workspace;
+  try {
+    workspace = await fsp.stat(root, { bigint: true });
+  } catch (err) {
+    if (err.code === 'ENOENT') return target;
+    throw err;
+  }
+  if (!workspace.isDirectory()) throw new Error('not a directory');
+  if (process.platform !== 'darwin' || !escapesRoot(path.relative(root, target))) return target;
+
+  const original = await fsp.stat(target, { bigint: true });
+  let current = target;
+  let entry = original;
+  for (;;) {
+    if (entry.isDirectory() && entry.dev === workspace.dev && entry.ino === workspace.ino) {
+      const mapped = path.join(root, path.relative(current, target));
+      const file = await fsp.stat(mapped, { bigint: true });
+      if (file.dev !== original.dev || file.ino !== original.ino) {
+        throw new Error('Workspace path does not match the document.');
+      }
+      return mapped;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return target;
+    current = parent;
+    entry = await fsp.stat(current, { bigint: true });
+  }
 }
 
 function createRootAccessRegistry() {

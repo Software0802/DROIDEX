@@ -481,7 +481,7 @@ export interface DroidexApi {
     assetId: string,
   ) => Promise<{ mime: OwnedAsset['mediaType']; data: Uint8Array } | null>;
   listDirectories: (path: string) => Promise<DirectoryListing>;
-  canonicalPath: (path: string) => Promise<string>;
+  canonicalPath: (path: string, workspaceRoot?: string) => Promise<string>;
   saveImage: (dataUrl: string) => Promise<string>;
   saveAttachment: (name: string, dataUrl: string) => Promise<string>;
   discardImage: (path: string) => Promise<void>;

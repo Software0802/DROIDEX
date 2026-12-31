@@ -11,7 +11,8 @@ test('Project document links preview the clicked file and cannot bypass workspac
   });
   await page.evaluate(() => {
     Reflect.set(window, 'droidex', {
-      canonicalPath: async (path: string) => path.replace(/^\/alias\//, '/repo/'),
+      canonicalPath: async (path: string, root?: string) =>
+        root === '/repo' ? path.replace(/^\/alias\//, '/repo/') : path,
       attachmentPreview: async (path: string) => ({
         category: 'text',
         previewable: true,

@@ -4,6 +4,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {
+  canonicalPath,
   createRootAccessRegistry,
   validateRelative,
   resolveWithin,
@@ -51,6 +52,12 @@ test('resolveWithin rejects chained dangling symlinks that escape the root', asy
   await fsp.symlink(path.join(outside, 'missing.txt'), outerLink, 'file');
   await fsp.symlink(outerLink, innerLink, 'file');
   await assert.rejects(() => resolveWithin(root, 'inner-escape-link'), /escapes root/);
+});
+
+test('an unresolved document cannot be classified as an external attachment', async () => {
+  const missing = path.join(outside, 'missing.md');
+  assert.equal(await canonicalPath(missing), path.join(await fsp.realpath(outside), 'missing.md'));
+  await assert.rejects(canonicalPath(missing, rootReal), { code: 'ENOENT' });
 });
 
 test('root access registry resolves only opaque tokens for authorized canonical roots', async () => {

@@ -79,6 +79,7 @@ export const WORKER_REPORT_GUIDE = `At each commit, update HANDOFF.md with repor
 
 export const PROJECT_WORKER_GUIDE = `You are a worker in a DROIDEX Project. Own your assignment through its done-when check. Other workers on this task have their own checkouts. Reporting done ends only your run; the lead verifies and resolves the task.
 - Read TEAM.md, PLAN.md, your BRIEF.md, and project notes with read_team. Record reusable findings with write_note.
+- If you have a to-do list tool, list your steps with it before you start and mark each one done as you go; the user follows that list.
 - Save deliverables with library_add using content or a worktree-relative file path.
 - For a choice or blocker, ask the lead with ask. Never ask the lead to approve a gated step.
 - ${WORKER_REPORT_GUIDE} The lead never sees your chat replies.

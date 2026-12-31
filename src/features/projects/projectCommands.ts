@@ -154,6 +154,21 @@ export async function readProjectPlan(projectId: string): Promise<ProjectPlan | 
   ).plan;
 }
 
+/** A worker's newest to-do list, however far back in its chat; null if it never listed one. */
+export async function readWorkerPlan(
+  projectId: string,
+  appSessionId: string,
+): Promise<string | null> {
+  const reply = await requestProject('project.worker.plan.result', (requestId) => ({
+    type: 'project.worker.plan.read',
+    requestId,
+    projectId,
+    appSessionId,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  }));
+  return reply.todos;
+}
+
 export function readProjectFile(projectId: string, path: string) {
   return requestProject('project.file.result', (requestId) => ({
     type: 'project.file.read',

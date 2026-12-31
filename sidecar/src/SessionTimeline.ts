@@ -31,6 +31,7 @@ import {
   type TranscriptWindow,
   type TranscriptWindowOptions,
 } from './historyTranscriptWindow.js';
+import { latestPlan } from './todoSnapshot.js';
 import { userPromptDisplay } from './sessionTranscriptParser.js';
 import { hotPathMetrics } from './telemetry/hotPathMetrics.js';
 import { uniqueStrings } from './values.js';
@@ -500,6 +501,23 @@ export class SessionTimeline {
       chain,
       window: await this.loaders.openTranscriptWindow(appSessionId, openFile, options),
     };
+  }
+
+  /** The chat's newest to-do list, however far back it was sent; null if it never sent one. */
+  async plan(appSessionId: string): Promise<string | null> {
+    const summary = this.dependencies.registry.resolveSummary(appSessionId);
+    const providerSessionId = summary?.providerSessionId ?? appSessionId;
+    let cursor: string | undefined;
+    do {
+      const { window } = await this.storedWindow(appSessionId, providerSessionId, {
+        ...(cursor ? { cursor } : {}),
+        limit: MAX_HISTORY_PAGE_EVENTS,
+      });
+      const found = latestPlan(window.events);
+      if (found !== undefined) return found;
+      cursor = window.olderCursor;
+    } while (cursor);
+    return null;
   }
 
   /** The newest page as far as the chat has got, so a message still being written ends it. */

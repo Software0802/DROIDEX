@@ -171,6 +171,7 @@ const commandSchema = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ type: z.literal('project.plan.read'), ...project }).strict(),
+  z.object({ type: z.literal('project.worker.plan.read'), ...project, appSessionId: id }).strict(),
   z.object({ type: z.literal('project.file.read'), ...project, path }).strict(),
   z
     .object({
@@ -208,6 +209,7 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.files.list',
   'project.plan.read',
   'project.file.read',
+  'project.worker.plan.read',
 ]);
 
 /**
@@ -219,7 +221,11 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
 export function createProjectCommandHandler(
   ready: () => Promise<Projects>,
   emit: (event: ServerEvent) => void,
-  options?: { ledgerPath?: string },
+  options?: {
+    ledgerPath?: string;
+    /** A chat's newest to-do list from its stored history. */
+    readPlan?: (appSessionId: string) => Promise<string | null>;
+  },
 ): (command: unknown) => Promise<boolean> {
   let ledgerPromise: Promise<ProjectRequestLedger> | undefined;
   const tell = createTeller();
@@ -288,7 +294,7 @@ export function createProjectCommandHandler(
         );
         return true;
       }
-      emit(await runCommand(ready, command, ledger, tell));
+      emit(await runCommand(ready, command, ledger, tell, options?.readPlan));
       return true;
     }
 
@@ -297,7 +303,7 @@ export function createProjectCommandHandler(
       const outcome = await ledger.resolve(
         command.requestId,
         serialized,
-        () => runCommand(ready, command, ledger, tell),
+        () => runCommand(ready, command, ledger, tell, options?.readPlan),
         projectId,
         (receipt, reqId) => hydrateLedgerReceipt(ready, receipt, reqId),
       );
@@ -405,6 +411,7 @@ async function runCommand(
   command: Command,
   ledger: ProjectRequestLedger,
   tell: ReturnType<typeof createTeller>,
+  readPlan?: (appSessionId: string) => Promise<string | null>,
 ): Promise<Reply> {
   const { requestId } = command;
   try {
@@ -643,6 +650,16 @@ async function runCommand(
         const plan = await projects.plan(command.projectId);
         return { type: 'project.plan.result', requestId, ok: true, plan };
       }
+      case 'project.worker.plan.read': {
+        const { projectId, appSessionId } = command;
+        // Only this Project's own workers, so a request never reads another chat.
+        const own = projects
+          .read(projectId)
+          .tasks.some((task) => task.workers.some((w) => w.appSessionId === appSessionId));
+        if (!own || !readPlan) throw new Error('This chat is not a worker of the Project.');
+        const todos = await readPlan(appSessionId);
+        return { type: 'project.worker.plan.result', requestId, ok: true, todos };
+      }
       case 'project.file.read': {
         const file = await projects.readFile(command.projectId, command.path);
         return { type: 'project.file.result', requestId, ok: true, path: command.path, ...file };
@@ -671,6 +688,8 @@ function resultType(commandType: string): Reply['type'] {
     case 'project.file.read':
     case 'project.file.write':
       return 'project.file.result';
+    case 'project.worker.plan.read':
+      return 'project.worker.plan.result';
     case 'project.plan.read':
       return 'project.plan.result';
     case 'project.detail.read':

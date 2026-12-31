@@ -371,6 +371,14 @@ export type ProjectCommand =
       clientProtocolVersion?: number;
     }
   | {
+      /** A worker's newest to-do list, for one older than the history the window holds. */
+      type: 'project.worker.plan.read';
+      requestId: string;
+      projectId: string;
+      appSessionId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
       type: 'project.file.read';
       requestId: string;
       projectId: string;

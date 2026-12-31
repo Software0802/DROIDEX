@@ -27,3 +27,16 @@ export function withTodoSnapshot(event: TranscriptEvent): TranscriptEvent {
   const todos = lines.map((line, index) => `${String(index + 1)}. ${line}`).join('\n');
   return { ...event, toolArgs: { todos } };
 }
+
+/* The newest list the chat itself sent, in the shape above; an emptied one
+   counts. An agent it started keeps its own list, so only the primary's is read. */
+export function latestPlan(events: readonly TranscriptEvent[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const { role, kind, toolName = '', toolArgs } = events[index];
+    if (role !== 'primary' || kind !== 'tool_call') continue;
+    // The Projects beta's `todo_add` and `todo_done` each handled one reminder.
+    if (!/todo/i.test(toolName) || /todo_(add|done)$/.test(toolName)) continue;
+    if (isRecord(toolArgs) && typeof toolArgs.todos === 'string') return toolArgs.todos;
+  }
+  return undefined;
+}

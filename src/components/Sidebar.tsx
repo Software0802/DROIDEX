@@ -449,7 +449,7 @@ export default function Sidebar({
         key={m.appSessionId}
         session={m}
         title={chatDisplayTitle(m, chatMetadata[m.appSessionId])}
-        active={activeId === m.appSessionId}
+        active={state.mainView === 'session' && activeId === m.appSessionId}
         unread={isUnread(m)}
         running={sessionIsLive(m)}
         agentsWorking={agentsWorking(m)}

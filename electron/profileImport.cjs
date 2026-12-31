@@ -400,24 +400,27 @@ function carryClaudeChats(from, profile) {
   }
 }
 
-/** Runs before anything opens the profile. Swaps in a finished copy; a crash between the two renames is picked up here. */
+/** Runs before anything opens the profile. A crash at any point is picked up by the next start. */
 function finish(profile) {
   const staged = stagedPath(profile);
-  const ready = path.join(staged, READY);
-  if (!exists(ready)) return;
-  const { result, replaced, previous } = JSON.parse(fs.readFileSync(ready, 'utf8'));
-  if (exists(previous))
-    fs.rmSync(profile, { recursive: true, force: true }); // Made empty by this start.
-  else fs.renameSync(profile, previous);
-  try {
-    fs.renameSync(staged, profile);
-  } catch (error) {
-    fs.renameSync(previous, profile);
-    throw error;
+  if (exists(path.join(staged, READY))) {
+    const { previous } = readJson(path.join(staged, READY));
+    if (exists(previous))
+      fs.rmSync(profile, { recursive: true, force: true }); // Made empty by this start.
+    else fs.renameSync(profile, previous);
+    try {
+      fs.renameSync(staged, profile);
+    } catch (error) {
+      fs.renameSync(previous, profile);
+      throw error;
+    }
   }
-  fs.renameSync(path.join(profile, READY), path.join(profile, RESULT));
-  writeJson(path.join(profile, RESULT), { ...result, ...(replaced && { previous }) });
+  const ready = readJson(path.join(profile, READY));
+  if (!ready) return;
+  const { result, replaced, previous } = ready;
   carryClaudeChats(source(), profile);
+  writeJson(path.join(profile, RESULT), { ...result, ...(replaced && { previous }) });
+  fs.rmSync(path.join(profile, READY));
 }
 
 // On ipcMain rather than desktopIpc, so a paired Remote browser can neither start nor read it.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -204,4 +204,73 @@ describe('Library MCP security boundaries', () => {
       service.close();
     }
   });
+});
+
+it('checks the current target on every global read, including id and replacement lookups', async () => {
+  const cwd = realpathSync(createTempDir('memory-sharing-'));
+  const service = new LibraryService(cwd);
+  try {
+    const fact = { kind: 'fact', workspaceKey: cwd, sourceKind: 'agent' } as const;
+    const { entry } = service.memory.remember({
+      ...fact,
+      scope: 'preference',
+      text: 'Private marker',
+    });
+    service.memory.remember({ ...fact, scope: 'workspace', text: 'Local marker' });
+    service.memory.remember({
+      ...fact,
+      scope: 'workspace',
+      workspaceKey: undefined,
+      text: 'Unbound marker',
+    });
+    const target = { cwd, provider: 'codex', modelId: 'blue' } as const;
+    const worktree = join(cwd, '.worktrees', 'feature');
+    mkdirSync(join(cwd, '.git'));
+    mkdirSync(worktree, { recursive: true });
+    writeFileSync(join(worktree, '.git'), `gitdir: ${join(cwd, '.git', 'worktrees', 'feature')}`);
+    let current:
+      | { cwd?: string; provider?: 'codex' | 'claude'; modelId?: string; unknownTarget?: boolean }
+      | undefined = target;
+    const server = createLibraryMcpServer(
+      service,
+      () => 'chat',
+      () => current,
+    );
+    const search = async () =>
+      (await callMcpTool(server, 'memory_search', { query: 'marker' })).text;
+    assert.match(await search(), /Private marker/);
+    service.updateProfile({
+      memorySharing: { projects: [`folder:${cwd}`] },
+    });
+    current = { ...target, provider: 'claude', modelId: 'red' };
+    assert.match(await search(), /Private marker/);
+    for (current of [
+      undefined,
+      {},
+      { ...target, unknownTarget: true },
+      { ...target, cwd: '/other' },
+      { ...target, cwd: worktree },
+    ] as const)
+      assert.doesNotMatch(await search(), /Private marker|Unbound marker/);
+    assert.match(await search(), /Local marker/);
+    const id = entry.id.slice(0, 8);
+    assert.equal((await callMcpTool(server, 'memory_get', { id })).isError, true);
+    assert.equal(
+      (
+        await callMcpTool(server, 'memory_remember', {
+          scope: 'workspace',
+          text: 'New marker',
+          quote: 'Example request',
+          replaces: id,
+        })
+      ).isError,
+      true,
+    );
+    assert.equal(service.memory.find(id)?.status, 'active');
+    assert.equal(service.memory.find(id)?.readCount, 2);
+    current = { cwd };
+    assert.match((await callMcpTool(server, 'memory_get', { id })).text, /Private marker/);
+  } finally {
+    service.close();
+  }
 });

@@ -30,6 +30,7 @@ import { toast } from '../../lib/toast';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../providers/providerIdentity';
 import { fetchMemoryHeaderPreview, installDroidexMemorySkill } from './libraryClient';
 import { formatRelativeTime } from './libraryFormat';
+import { MemorySharingSettings } from './MemorySharingSettings';
 import { MemoryUpkeepSettings } from './MemoryTidy';
 
 const NAMES = new Intl.ListFormat('en', { type: 'conjunction' });
@@ -142,11 +143,16 @@ export function HeaderAndHarnessesPanel({
 
   return (
     <div className="space-y-6">
+      <MemorySharingSettings
+        sharing={profile.memorySharing}
+        projects={projects}
+        onSnapshot={onSnapshot}
+      />
       {showHeaderPreview && (
         <section>
           <SectionHeader
             title="Session header preview"
-            description={`Shared through native instructions only, never in your messages. Excludes personal facts. ${NAMES.format(HEADERLESS)} ${HEADERLESS.length === 1 ? 'uses' : 'use'} memory tools without a header.`}
+            description={`Local preview before sharing limits. Excludes personal facts. ${NAMES.format(HEADERLESS)} ${HEADERLESS.length === 1 ? 'uses' : 'use'} memory tools without a header.`}
             action={
               <div className="flex items-center gap-2">
                 {projects.length > 0 && (

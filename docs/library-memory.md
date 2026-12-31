@@ -1,6 +1,16 @@
 # DROIDEX Library Memory
 
-DROIDEX Library Memory is a single, local-first shared memory store used across every agent harness you run in DROIDEX (**Claude Code**, **Codex**, **Droid**, **OpenCode**, and **Devin**). You state a standing preference, profile detail, workspace gotcha, or team convention once, and every harness follows it automatically without duplicating rules into per-harness dotfiles.
+DROIDEX Library Memory keeps one local store for the agent harnesses you run in DROIDEX. You can choose which Projects and ordinary chats receive your global profile and preferences.
+
+## Global memory sharing
+
+In **Library → Memory → Header & harnesses**, choose **Global memory sharing → Projects and folders**.
+
+- **All** is the default, including for existing profiles without a saved choice. **None** stops new sharing everywhere. Selecting individual places limits sharing to those places.
+- Ordinary chats match the exact folder after resolving symbolic links. A repository selection does not cover its subfolders or other worktrees. A chat with no known folder needs **All**.
+- A Project matches its own ID. Selecting its folder does not select the Project, and selecting a Project does not select other Projects or ordinary chats in the same folder.
+- Within that scope, sharing continues across model changes. The choice leaves model permissions, the selected upkeep model, per-harness settings, native memory, workspace rules and team rules unchanged.
+- Changes apply to new deliveries. DROIDEX cannot retract context already given to a chat or its agents, even if you switch models. Start a new chat for a clean history. The local header preview shows what is available before these limits.
 
 ---
 
@@ -40,7 +50,7 @@ All Library data lives locally inside the DROIDEX profile directory (`<userDataD
 | `personal_access_log` | Append-only audit log of every agent read of a `personal = 1` memory (`memory_id`, `memory_text`, `app_session_id`, `session_title`, `provider`, `reason`, `accessed_at`). |
 | `user_profile` | Singleton row (`id = 1`) holding structured profile fields (`preferred_name`, `how_to_address`, `timezone`, `role_title`, `working_style`) and per-harness Library-only mode toggles (`library_only_harnesses_json`). |
 | `session_context` | Per-session launch framing, outputs directory, and project and workspace scope, reused on resume. |
-| `library_meta` | Key-value metadata table storing one-time migration and backfill tombstones so deleted items are never resurrected on restart. |
+| `library_meta` | Stores the global sharing selection (`memory_sharing`), one-time migration and backfill tombstones so deleted items are never resurrected on restart. |
 
 SQLite runs with `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, `PRAGMA foreign_keys = ON`, and `PRAGMA busy_timeout = 5000`.
 
@@ -53,7 +63,7 @@ SQLite runs with `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, `PR
 | Scope | Meaning | Scoping key | Personal default |
 | --- | --- | --- | --- |
 | `profile` | Who you are: personal facts, identity details, private context. | Global | Always `personal = true` |
-| `preference` | Standing working style, coding standards, communication rules across all projects. | Global | `false` |
+| `preference` | Standing working style, coding standards, communication rules in places that allow global sharing. | Global | `false` |
 | `workspace` | Repo-specific commands, architecture facts, conventions, and gotchas. | `workspace_key` (the repository's home folder, shared by all its worktrees) | `false` |
 | `team` | Shared project/team guidelines and multi-thread operational facts. | `project_id` | `false` |
 
@@ -99,7 +109,7 @@ Every memory is written by `LibraryMemory.remember()` (`sidecar/src/library/Libr
 
 ## 4a. Memory Tidy-up (`sidecar/src/library/memoryTidy.ts`)
 
-Agents keep writing small learnings as they work. A tidy-up is an opt-in chat in which a model the user chose (any harness; a small model is enough) cleans up what agents wrote. There is no separate summary document: the entries themselves are merged, rewritten and retired, so memory stays the single source.
+Agents keep writing small learnings as they work. Tidying runs outside any Project or folder, so both scheduled and manual tidy-ups require **All**. A tidy-up is an opt-in chat in which a model the user chose (any harness; a small model is enough) cleans up what agents wrote. There is no separate summary document: the entries themselves are merged, rewritten and retired, so memory stays the single source.
 
 - **What it is given:** the active, non-personal, agent-written entries (at most 150, newest first), listed in the prompt. Entries the user wrote or imported, and personal entries, are never sent.
 - **What it may do:** only `memory_update` and `memory_retire`, and only on those entries. The chat is created with a `library-tidy:` client reference; for such a chat the MCP server refuses `memory_remember` and `memory_note` and calls `requireTidyable()` before every change, so the limit is enforced in the sidecar and not left to the prompt.
@@ -111,7 +121,7 @@ Agents keep writing small learnings as they work. A tidy-up is an opt-in chat in
 
 An opt-in pass that reads what the user typed by hand in finished chats and keeps what they stated for good. It is off by default, uses the model picked for memory upkeep, and is switched on in Memory upkeep, below the memory list.
 
-1. **When it runs.** `LearningPass.ts` waits until no agent has worked for two minutes after a chat comes to rest. Chats with unread prompts are grouped by repository, and each group is one question to the model with at most 12 prompts. There are at most 20 questions a day. A turn that starts, a changed setting or a closing Library ends a running pass, and its prompts stay unread. They also stay unread when the model's answer cannot be used. Nothing runs on a timer.
+1. **When it runs.** `LearningPass.ts` waits until no agent has worked for two minutes after a chat comes to rest. Only ordinary chats within the sharing selection are eligible. The folder check runs before grouping by repository, and each group is one question to the model with at most 12 prompts. There are at most 20 questions a day. Starting a turn, changing the sharing scope or closing the Library ends a running pass and leaves pending prompts unread. Changing the upkeep model lets the pass continue with the newly selected model for subsequent questions. Prompts stay unread if the model ID changed while a question was in flight or if the model’s answer could not be used.
 2. **What it reads.** Only prompts the user typed from the first character to the last. The composer marks those as it sends them, and memory upkeep keeps a hash of each to know it again in the chat's own transcript (`typedMessages.ts`). Pasted, dictated, spoken, predicted and app-written prompts have no mark, and neither do prompts sent with files or skills, so none of them is read. A prompt that looks personal or like it holds a credential is not marked as unread at all, and never reaches the model. Code and quotes inside a prompt are cut. With them go the end of the agent's message before, so that "no, not like that" makes sense, and the active, non-personal entries that apply there. A prompt with no word that could teach something is skipped, so most finished chats cost nothing.
 3. **What it asks.** `Provider.ask` puts one question to a model without tools, project files or a saved session. Only Claude Code and Codex can do that, so learning needs one of them. A question costs about 1,400 tokens on Claude Code and 8,000 on Codex, most of the latter being Codex's own, and is given up after 90 seconds.
 4. **What it accepts.** The model only proposes. `supportedChanges()` in `learnedMemories.ts` keeps a change only when its quote is in a prompt the user typed, and drops wording for one task ("for this PR"), questions and personal details. A rule needs lasting words such as "always" or "from now on". Most words of what is saved must be in the user's prompt, so a quote cannot vouch for something else. What the user said of this repository never changes an entry kept for every chat.
@@ -135,7 +145,7 @@ Repositories skipped in Settings > Suggestions are not read. The switch, the cha
 
 ## 5. The 2,000-Character Prompt-Cache-Stable Memory Header
 
-On launch and resume, `SessionManager` builds the header from current Library memory using the chat's saved scope. Even when the Library is empty, the header tells agents how to keep memory (`KEEP_MEMORY` in `memoryHeader.ts`):
+On launch and resume, `SessionManager` builds the header from current Library memory using the chat's saved scope and current sharing selection. A replacement session after compaction also omits global memory when sharing no longer applies. Even when the Library is empty, the header tells agents how to keep memory (`KEEP_MEMORY` in `memoryHeader.ts`):
 
 - Asked to remember something, save it at once. Asking is the yes.
 - A lasting preference or rule that the user only states is followed, and the agent asks once before saving it.
@@ -201,9 +211,11 @@ Chats outside Projects connect to the `droidex-library` MCP server (`sidecar/src
 
 ### Memory Tools
 
+Each tool call checks the current sharing selection. Outside the selected scope, agents cannot read or write global entries, including by ID or replacement. The same selection applies to global results in a Project’s `library_search`. Personal read requirements still apply wherever sharing is enabled.
+
 | Tool | Purpose | Constraints & Behavior |
 | --- | --- | --- |
-| `memory_search` | Search active memories by keyword (FTS5 prefix match, ranked by relevance), `scope`, or `topic`. | Capped at **8 results** (max 300 chars each). Returns workspace entries only for the repository the session runs in and team entries only for its project; entries with no workspace or project recorded apply everywhere. Excludes `personal = 1` entries unless `personal: true` AND a non-empty `reason` are passed. Increments `read_count` and logs personal reads. |
+| `memory_search` | Search active memories by keyword (FTS5 prefix match, ranked by relevance), `scope`, or `topic`. | Capped at **8 results** (max 300 chars each). Returns workspace entries only for the repository the session runs in and team entries only for its project; entries with no workspace or project recorded follow global sharing. Excludes `personal = 1` entries unless `personal: true` AND a non-empty `reason` are passed. Increments `read_count` and logs personal reads. |
 | `memory_get` | Fetch one memory by full UUID or the 8-character prefix from the header. | A prefix must be at least 8 characters and match one entry. If the entry is personal, throws unless a non-empty `reason` is supplied, and logs the access to `personal_access_log`. |
 | `memory_note` | Record a proven `workspace` or `team` **fact** (never a rule), without asking first. | Requires `text` (5–300 chars) and `evidence` (3–300 chars, e.g., `file:line` or command output). |
 | `memory_remember` | Save a standing `rule`, `fact`, or `profile` entry: at once when the user asks for it, after one question when they only state it. | Requires `quote` (user's exact words or file reference). Optional `replaces` names the entry it supersedes; optional `workspacePath` names the repository a workspace memory is about when it is not the session's folder. Replies with `{ saved, id, duplicate, replaced }`. |
@@ -246,7 +258,7 @@ Clicking **Import** scans local instruction and memory files across harnesses:
 - Low-signal lines (raw URLs/paths, shell command dumps, dangling continuation fragments, lines with fewer than 3 words or under 18 chars) are filtered out.
 - Items are scored (prioritizing concise directives and bullets), capped at **25 highest-signal entries per source file**, deduplicated by both SHA-256 `source_hash` and normalized text, and written through `remember()` into active memory. Claude project memory folders are resolved back to their repository.
 
-For large or messy source files (up to 128 KiB total), the Import dialog also offers **Agent-assisted distillation**, which launches a dedicated session that reads the selected files and calls `memory_remember` with clean, concise rules, passing `workspacePath` for workspace memories.
+For large or messy source files (up to 128 KiB total), the Import dialog also offers **Agent-assisted distillation**, which launches a dedicated session that reads the selected files and calls `memory_remember` with clean, concise rules, passing `workspacePath` for workspace memories. If Global memory sharing does not include the folder that session would run in, the import stops with an explanation before any model runs, and **Instant local** still works.
 
 ### Idempotent Startup Backfill (`sidecar/src/library/libraryBackfill.ts`)
 
@@ -270,7 +282,7 @@ Memory is surfaced in two synchronized views backed by the same `useLibrary()` s
      - **Grouped overview (`memoryGrouping.ts`):** organizes entries into **You** (`Preferences`, `Profile`), **Topics** (grouped by primary `#topic`), and **Areas** (per workspace and team/project), with fixed-height rows and smooth opacity crossfade hover actions.
      - **Detail drill-down:** inline Profile editor (preferred name, how to address, timezone, role), inline Working Style Markdown editor, and per-entry Edit / Retire / Delete controls.
    - **Personal log** opens a chronological table of every agent read of a personal memory.
-   - **Header & harnesses** opens a preview of the session header (with character count and approximate token count) and per-harness Library-only toggles.
+   - **Header & harnesses** opens the global sharing selection, a preview of the session header (with character count and approximate token count) and per-harness Library-only toggles.
 2. **Settings → Personalisation (`src/features/library/PersonalisationSettings.tsx`):**
    - Hosts the exact same `UnifiedMemoryView` alongside collapsible session header preview, personal read log, and harness settings, so users can manage preferences from either Settings or Library with zero state divergence.
 

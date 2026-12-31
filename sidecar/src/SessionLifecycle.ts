@@ -52,6 +52,7 @@ import { launchGuidance, toolGuide } from './toolGuide.js';
 import { MANAGED_BY_BOT } from './ownedSession.js';
 import { isCurrentBotToolSet } from './bot/botMcpServer.js';
 
+import type { LibraryService } from './library/LibraryService.js';
 import type { SessionRegistry } from './SessionRegistry.js';
 import type { PrimaryAutomaticCompactionTarget, SessionCompaction } from './SessionCompaction.js';
 import type { SessionEventFlow } from './SessionEventFlow.js';
@@ -107,6 +108,8 @@ const MAX_RECENT_STEER_OUTCOMES = 64;
 const SEND_NOW_INTERRUPT_WAIT_MS = 5_000;
 
 export type SessionCreateCommand = Extract<ClientCommand, { type: 'session.create' }> & {
+  /** Background material may no longer be shareable when the first turn starts. */
+  allowPrompt?: () => boolean;
   /** Set when the user typed the first prompt. */
   onUserDelivery?: SessionPrompt['onUserDelivery'];
   /** The Library files the first prompt carries, already resolved to exact versions. */
@@ -278,7 +281,10 @@ export interface LiveSession {
   // Running MCP handles reused when compaction swaps the provider session.
   mcpConfigs: McpServerConfig[];
   /** What its harness was told when it opened, which a compaction's replacement needs again. */
-  readonly told?: Pick<ProviderOpenInput, 'appDesignSystem' | 'systemPromptAppend'>;
+  readonly told?: Pick<
+    ProviderOpenInput,
+    'appDesignSystem' | 'systemPromptAppend' | 'memoryHeader'
+  >;
   todoDisabled?: boolean;
   compacting?: boolean; // Manual-compaction overlap guard; auto-compaction is separate.
   unsubscribe?: () => void; // Primary provider notification subscription, replaced on swap.
@@ -310,25 +316,7 @@ export interface SessionLifecycleDependencies {
   providerStatus?: (kind: ProviderKind) => ProviderStatus | undefined;
   // The Library's context for a chat outside any Project: its memory header,
   // outputs folder and the harness's own memory switch.
-  prepareSessionLaunch?: (input: {
-    appSessionId?: string;
-    provider: ProviderKind;
-    cwd?: string;
-  }) => {
-    bindSession?: (appSessionId: string) => void;
-    systemPromptAppend?: string;
-    extraEnv?: Record<string, string>;
-    disableNativeMemory?: boolean;
-  };
-  restoreSessionLaunch?: (input: {
-    appSessionId: string;
-    provider: ProviderKind;
-    cwd?: string;
-  }) => {
-    systemPromptAppend?: string;
-    extraEnv?: Record<string, string>;
-    disableNativeMemory?: boolean;
-  };
+  library?: Pick<LibraryService, 'prepareLaunch' | 'restoreLaunch'>;
   registry: SessionRegistry<LiveSession>;
   ensureConnected: () => void;
   whenSessionHistoryReady: () => Promise<void>;
@@ -631,7 +619,7 @@ export class SessionLifecycle {
     kind: ProviderKind;
     runtimeCwd: string;
     appDesignSystem?: Awaited<ReturnType<typeof readDesignSystemManifest>>;
-    launchContext?: ReturnType<NonNullable<SessionLifecycleDependencies['prepareSessionLaunch']>>;
+    launchContext?: ReturnType<LibraryService['prepareLaunch']>;
     interactionMode: ReturnType<typeof createInteractionModeForCommand>;
     autonomy: ReturnType<typeof requireAutonomyForCommand>;
     primary: ReturnType<typeof createModelDefaultsForProvider>;
@@ -816,10 +804,11 @@ export class SessionLifecycle {
           ? undefined
           : withoutUnusableMemory(
               launch.kind,
-              d.prepareSessionLaunch?.({
+              d.library?.prepareLaunch({
                 appSessionId: requestedAppSessionId,
                 provider: launch.kind,
-                cwd: appCwd || runtimeCwd,
+                cwd: appCwd,
+                runtimeCwd,
               }),
             );
       const openInput = this.buildProviderCreateOptions({
@@ -849,7 +838,7 @@ export class SessionLifecycle {
       this.requireOpenAdmission();
 
       const appSessionId = requestedAppSessionId ?? providerSession.providerSessionId;
-      launchContext?.bindSession?.(appSessionId);
+      launchContext?.bindSession(appSessionId);
       const summary = this.finalizeCreatedSummary({
         command,
         launch,
@@ -945,6 +934,7 @@ export class SessionLifecycle {
               command.canvasContext,
               command.attachments,
             ),
+            isCurrent: command.allowPrompt,
             onUserDelivery: command.onUserDelivery,
             fileBlocks: command.fileBlock && [command.fileBlock],
           };
@@ -1168,7 +1158,7 @@ export class SessionLifecycle {
     ref: { id: string; purpose?: SessionSummary['sessionPurpose'] };
     runtimeCwd: string;
     appDesignSystem?: Awaited<ReturnType<typeof readDesignSystemManifest>>;
-    restoredContext?: ReturnType<NonNullable<SessionLifecycleDependencies['restoreSessionLaunch']>>;
+    restoredContext?: ReturnType<LibraryService['restoreLaunch']>;
     mcp: StartedLocalMcpResources;
     extraEnv?: Readonly<Record<string, string>>;
   }): Parameters<Provider['resume']>[1] {
@@ -1364,10 +1354,11 @@ export class SessionLifecycle {
           ? undefined
           : withoutUnusableMemory(
               kind,
-              d.restoreSessionLaunch?.({
+              d.library?.restoreLaunch({
                 appSessionId,
                 provider: kind,
-                cwd: historical?.cwd && historical.cwd.length > 0 ? historical.cwd : runtimeCwd,
+                cwd: historical?.workspaceKind === 'none' ? undefined : historical?.cwd,
+                runtimeCwd,
               }),
             );
       const openInput = this.buildProviderResumeOptions({
@@ -3451,7 +3442,7 @@ function createLiveSession(
   session: ProviderSession,
   droid: FactorySession | undefined,
   mcp: StartedLocalMcpResources,
-  { appDesignSystem, systemPromptAppend }: NonNullable<LiveSession['told']>,
+  { appDesignSystem, systemPromptAppend, memoryHeader }: NonNullable<LiveSession['told']>,
   workerPorts?: WorkerPortUse,
 ): LiveSession {
   if (mcp.connectors?.missing.length) summary.failedMcpServers = [...mcp.connectors.missing];
@@ -3465,7 +3456,7 @@ function createLiveSession(
     turn: new PrimaryTurnState(),
     mcpServers: mcp.servers,
     mcpConfigs: mcp.configs,
-    told: { appDesignSystem, systemPromptAppend },
+    told: { appDesignSystem, systemPromptAppend, memoryHeader },
     ...(mcp.mcpChange === undefined ? {} : { mcpChange: mcp.mcpChange }),
     ...(mcp.connectors ? { connectors: mcp.connectors } : {}),
     autoCompacting: false,

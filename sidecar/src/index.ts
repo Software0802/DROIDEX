@@ -425,6 +425,7 @@ async function startTidySession(prompt: string, model: TidyModel): Promise<void>
     type: 'session.create',
     clientRef: `${TIDY_CLIENT_REF_PREFIX}${Date.now().toString(36)}`,
     title: TIDY_SESSION_TITLE,
+    allowPrompt: () => library.memory.sharesGlobal(),
     goal: prompt,
     cwd: '',
     sessionPurpose: 'chat',
@@ -487,6 +488,10 @@ const handleLibraryCommand = createLibraryCommandHandler({
   },
   startTidySession,
   startImportAgentSession: async ({ sourcePaths, provider, modelId, cwd }) => {
+    if (!library.memory.sharesGlobal({ cwd }))
+      throw new Error(
+        `Global memory sharing does not include ${cwd || 'chats without a folder'}, so Sort with agent cannot save preferences there. Change Global memory sharing or use Instant local.`,
+      );
     const clientRef = `library-import:${Date.now().toString(36)}`;
     const prompt = buildAgentImportPrompt(sourcePaths);
     await manager.startChat({

@@ -90,7 +90,7 @@ export interface LeadToolPort {
   readonly turn?: { readonly identity: symbol; readonly autoFix: boolean; announce(): void };
   prWatch?: PrWatchPort;
   library?: Pick<LibraryService, 'searchArtifacts'> & {
-    memory: Pick<LibraryService['memory'], 'search'>;
+    memory: Pick<LibraryService['memory'], 'search' | 'sharesGlobal'>;
   };
   isCurrent(): boolean;
   userMessages(): readonly { id: string; text: string }[];
@@ -678,6 +678,7 @@ export function leadTools(
                   {
                     ...search,
                     personal: false,
+                    shareGlobal: library.memory.sharesGlobal({ projectId: record.id }),
                     workspaceKey: record.cwd,
                     appSessionId: record.lead.appSessionId,
                     sessionTitle: record.name,

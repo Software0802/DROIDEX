@@ -957,6 +957,11 @@ export class SessionManager {
       },
     });
     this.compaction = new SessionCompaction({
+      refreshMemoryHeader: ({ appSessionId, provider }, previous) => {
+        const cwd = this.projectFolder(appSessionId) ?? undefined;
+        if (!this.library || this.library.memory.sharesGlobal({ cwd })) return previous;
+        return this.library.restoreLaunch({ appSessionId, provider, cwd }).systemPromptAppend ?? '';
+      },
       registry: this.registry,
       context: this.context,
       timeline: this.timeline,
@@ -1195,8 +1200,7 @@ export class SessionManager {
       beforeFirstTurn: options.beforeFirstTurn,
       provider: (kind) => this.providers[kind],
       providerStatus: (kind) => this.providerProbes.status(kind),
-      prepareSessionLaunch: (launch) => this.library?.prepareLaunch(launch) ?? {},
-      restoreSessionLaunch: (launch) => this.library?.restoreLaunch(launch) ?? {},
+      library: this.library,
       registry: this.registry,
       ensureConnected: () => {
         if (!this.ready) this.connect();

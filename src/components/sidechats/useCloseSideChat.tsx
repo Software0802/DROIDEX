@@ -2,8 +2,9 @@ import { useState, type ReactNode } from 'react';
 import { useStoreApi, useStoreDispatch } from '../../hooks/useStore';
 import { closeSession, organizeChat } from '../../lib/commands';
 import { shownSideChat, sideChatPanel } from '../../lib/sideChats';
+import { toast } from '../../lib/toast';
 import { utilityPanelForSession } from '../../lib/utilityPanel';
-import { SideChatCloseDialog } from './SideChatCloseDialog';
+import type { SideChatCloseDialog } from './SideChatCloseDialog';
 
 /* Closing a side chat, from its own header or from its utility tab. A side
    chat on screen asks first, then is hidden at once and its runtime is closed,
@@ -16,6 +17,7 @@ import { SideChatCloseDialog } from './SideChatCloseDialog';
 interface ClosingSideChat {
   sourceAppSessionId: string;
   appSessionId: string;
+  Dialog: typeof SideChatCloseDialog;
 }
 
 export function useCloseSideChat(onClosed?: () => void): {
@@ -48,11 +50,33 @@ export function useCloseSideChat(onClosed?: () => void): {
       onClosed?.();
       return;
     }
-    setConfirming({ sourceAppSessionId, appSessionId: shown.appSessionId });
+    const { appSessionId } = shown;
+    // The dialog is off the first paint, so the first close loads it. Only ask if
+    // the same side chat is still on screen by then.
+    import('./SideChatCloseDialog').then(
+      (module) => {
+        const now = store.getState();
+        const { placement, view } = sideChatPanel(now.sideChats, sourceAppSessionId);
+        const pane = utilityPanelForSession(now.utilityPanels, sourceAppSessionId);
+        const onScreen =
+          placement === 'floating' || (pane.open && pane.tabs.some((tab) => tab.tool === 'side'));
+        const current = shownSideChat(now.sessions, now.chatMetadata, sourceAppSessionId, view);
+        if (
+          onScreen &&
+          now.activeAppSessionId === sourceAppSessionId &&
+          current?.appSessionId === appSessionId
+        ) {
+          setConfirming({ sourceAppSessionId, appSessionId, Dialog: module.SideChatCloseDialog });
+        }
+      },
+      () => {
+        toast.error('The side chat could not be closed. Reload the window to retry.');
+      },
+    );
   };
 
   const dialog = confirming && (
-    <SideChatCloseDialog
+    <confirming.Dialog
       onCancel={() => {
         setConfirming(null);
       }}

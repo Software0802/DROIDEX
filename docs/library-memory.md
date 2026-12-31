@@ -258,7 +258,7 @@ Clicking **Import** scans local instruction and memory files across harnesses:
 - Low-signal lines (raw URLs/paths, shell command dumps, dangling continuation fragments, lines with fewer than 3 words or under 18 chars) are filtered out.
 - Items are scored (prioritizing concise directives and bullets), capped at **25 highest-signal entries per source file**, deduplicated by both SHA-256 `source_hash` and normalized text, and written through `remember()` into active memory. Claude project memory folders are resolved back to their repository.
 
-For large or messy source files (up to 128 KiB total), the Import dialog also offers **Agent-assisted distillation**, which launches a dedicated session that reads the selected files and calls `memory_remember` with clean, concise rules, passing `workspacePath` for workspace memories.
+For large or messy source files (up to 128 KiB total), the Import dialog also offers **Agent-assisted distillation**, which launches a dedicated session that reads the selected files and calls `memory_remember` with clean, concise rules, passing `workspacePath` for workspace memories. If Global memory sharing does not include the folder that session would run in, the import stops with an explanation before any model runs, and **Instant local** still works.
 
 ### Idempotent Startup Backfill (`sidecar/src/library/libraryBackfill.ts`)
 

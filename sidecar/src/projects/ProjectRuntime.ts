@@ -737,11 +737,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return undefined;
   }
 
-  private currentAssignment(
-    appSessionId: string,
-    assignmentId: string,
-    nativePrompt = false,
-  ): boolean {
+  currentAssignment(appSessionId: string, assignmentId: string, nativePrompt = false): boolean {
     const task = this.findWorker(appSessionId)?.worker;
     return (
       !this.closed &&
@@ -1101,18 +1097,21 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
    * chat, so the answer goes into the chat of the lead it replaces.
    */
   recordAnswer(projectId: string, prompt: string, answer: string): void {
+    // The Project chat reads this back (givenAnswers.ts); the two must stay in step.
+    this.keepInLeadChat(projectId, `Asked: ${prompt}\nAnswered: ${answer}`);
+  }
+
+  /** A row the Project chat shows but the lead is not woken for. */
+  keepInLeadChat(projectId: string, row: string): void {
     const record = this.projects.find(projectId);
     const lead = record?.lead.appSessionId ?? record?.earlierLeads?.at(-1)?.appSessionId;
     if (!lead) return;
-    // The Project chat reads this back (givenAnswers.ts); the two must stay in step.
-    this.manager
-      .appendStoredStatus(lead, `Asked: ${prompt}\nAnswered: ${answer}`)
-      .catch((error: unknown) => {
-        this.failed(
-          projectId,
-          `Could not keep your answer in the lead's chat: ${errorMessage(error)}`,
-        );
-      });
+    this.manager.appendStoredStatus(lead, row).catch((error: unknown) => {
+      this.failed(
+        projectId,
+        `Could not keep your words in the lead's chat: ${errorMessage(error)}`,
+      );
+    });
   }
 
   private permissions(appSessionId: string) {
@@ -2639,14 +2638,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return null;
   }
 
-  private async messageWorker(
+  async messageWorker(
     appSessionId: string,
     message: string,
     isCurrent: () => boolean,
-    fromUserDecision?: 'approve' | 'deny',
+    fromUser?: 'approve' | 'deny' | 'words',
   ): Promise<'now' | 'next-turn' | 'unknown'> {
     const found = this.findWorker(appSessionId);
-    if (found && fromUserDecision !== 'deny') {
+    if (found && fromUser !== 'deny') {
       this.projects.assertActionAllowed(
         found.projectId,
         {
@@ -2655,7 +2654,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           workerId: found.worker.id,
           text: message,
         },
-        { skipLeadConfirmation: fromUserDecision === 'approve' },
+        // The user's own word never waits for the lead to confirm its state.
+        { skipLeadConfirmation: fromUser !== undefined },
       );
     }
     const worker = this.sessions.get(appSessionId);

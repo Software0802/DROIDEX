@@ -12,10 +12,12 @@ import * as modes from '../dist/modes.js';
 import * as computer from '../dist/computer.js';
 import * as chats from '../dist/chats.js';
 import * as text from '../dist/text.js';
+import * as projects from '../dist/projects.js';
 import { meanings } from './meanings.mjs';
 
 const groups = {
   Chats: chats,
+  Projects: projects,
   Skills: skills,
   Knowledge: knowledge,
   Voice: voice,

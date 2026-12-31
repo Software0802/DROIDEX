@@ -120,6 +120,11 @@ export function MemoryTidy({ snapshot }: { snapshot: BotSnapshot }) {
   );
 }
 
+function dayLabel(day: number): string {
+  if (day === 0) return 'Today';
+  return day === 1 ? 'Every day' : `Every ${String(day)} days`;
+}
+
 /** Two weeks from today, a full bar on each day it tidies up. Press a day to tidy that often. */
 function Days({
   every,
@@ -144,7 +149,7 @@ function Days({
             key={day}
             type="button"
             disabled={day === 0}
-            aria-label={day === 0 ? 'Today' : `Every ${String(day)} days`}
+            aria-label={dayLabel(day)}
             aria-pressed={day === every}
             onClick={() => {
               onEvery(day);

@@ -17,12 +17,14 @@ import { openDialog } from './botUi';
 import { DelegationSettings } from './DelegationSettings';
 import { Notes } from './Notes';
 import { Reminders } from './Reminders';
+import { SkillSettings } from './SkillSettings';
 import { FoldedList, SettingsGroup } from './SettingsGroup';
 import { ThinksWith } from './ThinksWith';
 
 /** How the bot works for you: who it is, what it thinks with, and what it may use. */
 export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
   const bot = useBotClient();
+  const botId = useBotId();
   const { workspaces: folders, anyFolder } = snapshot.delegation;
   // Signing in somewhere and what your plans have left are only read when asked for.
   useEffect(() => {
@@ -50,6 +52,7 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
       </SettingsGroup>
       <AccentPicker snapshot={snapshot} />
       <ThinksWith snapshot={snapshot} />
+      <SkillSettings key={botId} />
       <DelegationSettings snapshot={snapshot} />
       <Notes snapshot={snapshot} />
       <Reminders snapshot={snapshot} />

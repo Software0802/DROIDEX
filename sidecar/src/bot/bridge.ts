@@ -4,6 +4,7 @@ import { botDecisionSettledSchema } from '@droidex/protocol/wire';
 import { errMsg } from '../errors.js';
 import type { BotRuntime } from './BotRuntime.js';
 import { BotMutationError, type BotService } from './BotService.js';
+import { botSkills, switchBotSkill } from './botSkills.js';
 import type { Bots, OpenBot } from './Bots.js';
 import { decisionView } from './decisions.js';
 
@@ -126,6 +127,12 @@ async function run(
         requestId,
         ...runtime.commitment(command.commitmentId),
       };
+    case 'bot.skills.list':
+      return { type: 'bot.skills.rows', requestId, skills: await botSkills(service) };
+    case 'bot.skills.switch': {
+      const skills = await switchBotSkill(service, command.name, command.on);
+      return { type: 'bot.skills.rows', requestId, skills };
+    }
     case 'bot.files.list':
       return { type: 'bot.files.rows', requestId, ...runtime.files() };
     case 'bot.files.open':

@@ -885,6 +885,26 @@ user" settings block on the next delivered turn when the revision changed.
   reaches Home like the use of a control: with their next words, or on its own
   after a moment. It settles no decision and is no consent. One taken back before
   Home heard it is never heard.
+- **Always-loaded skills** (`B/botSkills.ts`). The user picks them per Bot from their own
+  skill folders (`readSkills` with no folder, so no repository's). The record keeps each
+  one's name and folder. DROIDEX puts the text of every `SKILL.md` into Home's prompt, at
+  most 64,000 bytes together, and no harness loads them: that would bring their hooks and
+  plugins. It is read again for each turn, so an edited, removed or unreadable one is told
+  to Home on its next turn, in the turn's own text. A missing one shows on its row in
+  Customize and Home goes on without it. Children get none; Home writes their briefs.
+  At launch the text is part of the guidance, and reaches each harness the way the rest
+  of Home's guidance does:
+
+  | Harness | Carried by |
+  | --- | --- |
+  | Claude Code | the system prompt append, given at every launch |
+  | Codex | `developerInstructions`, given at thread start and resume |
+  | Droid | the system prompt append, which a load replaces in the session's settings |
+  | Copilot, Grok, Antigravity | guidance the conversation keeps; a resumed one hears only changed paragraphs, so the list of names leads it and replaces the earlier one |
+
+  Read from the code and checked against a fake host; none was run against a real
+  harness. Whether a resumed Codex thread takes new `developerInstructions` over its
+  earlier ones is not verified, as for the rest of Home's guidance.
 - **Reminders and routines** are `time` watches. One may serve no commitment, and
   one may repeat, at the same local time or every so many minutes (5 at the least, and
   then only with an end within 30 days). Home sets the rhythm by how urgent the user said it is, changes it
@@ -1111,6 +1131,7 @@ by the ledger. Every command below also names its Bot with `botId`, except
 | `bot.instructions.update { expectedRevision, text }` | `bot.result`; a conflict returns the current text and revision |
 | `bot.memory.update { expectedRevision, items: [{ id?, text }] }` | `bot.result`; replaces the whole list |
 | `bot.tidy.set { everyDays }` (`null` is off), `bot.tidy.now`, `bot.tidy.undo` | `bot.result`; 4.13 |
+| `bot.skills.list`, `bot.skills.switch { name, on }` | `bot.skills.rows { skills: { pinned[{ name, description, folder, problem? }], available[] } }`; 4.13 |
 | `bot.reminder.cancel { reminderId }` | `bot.result` |
 | `bot.reminder.save { reminderId?, text, schedule? }`, `bot.reminder.switch { reminderId, on }` | `bot.result` |
 | `bot.delegation.update`, `bot.rules.update` (each with `expectedRevision`) | `bot.result` |

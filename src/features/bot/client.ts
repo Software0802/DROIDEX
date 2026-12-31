@@ -11,6 +11,7 @@ import type {
   BotHomeSettings,
   BotReply,
   BotServerEvent,
+  BotSkills,
   BotSnapshot,
   ClientCommand,
   ServerEvent,
@@ -828,6 +829,18 @@ export class BotClient {
       else this.detailInFlight.set(commitmentId, count - 1);
       this.rereadChangedDetails();
     }
+  }
+
+  /** The skills it always loads, after switching one on or off when given. */
+  async skills(change?: {
+    name: string;
+    on: boolean;
+  }): Promise<BotCommandOutcome<{ skills: BotSkills }>> {
+    const reply = change
+      ? await this.sendCommand('bot.skills.switch', change, 'bot.skills.rows')
+      : await this.sendCommand('bot.skills.list', {}, 'bot.skills.rows');
+    if (reply.type === 'bot.result') return toFailureOutcome(reply);
+    return { ok: true, skills: reply.skills };
   }
 
   async listFiles(): Promise<BotCommandOutcome<{ seq: number; rows: BotFileRow[] }>> {

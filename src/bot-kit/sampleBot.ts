@@ -9,6 +9,7 @@ import {
   type BotDecisionView,
   type BotHomeMessage,
   type BotReceiptState,
+  type BotSkills,
   type BotSnapshot,
   type ProviderKind,
   type SessionSummary,
@@ -403,6 +404,26 @@ function settled(decision: BotDecisionView, choice: BotDecisionChoice): BotDecis
   };
 }
 
+const SKILLS: BotSkills = {
+  pinned: [
+    {
+      name: 'code-review',
+      description: 'Reads a diff for what breaks',
+      folder: '~/.agents/skills/code-review',
+    },
+    {
+      name: 'release-notes',
+      description: '',
+      folder: '~/.agents/skills/release-notes',
+      problem: 'missing',
+    },
+  ],
+  available: [
+    { name: 'droidex-memory', description: 'Shared rules and workspace facts' },
+    { name: 'pstack', description: 'Plans, splits and verifies big jobs' },
+  ],
+};
+
 const sample: Partial<BotClient> = {
   getState: () => state,
   subscribe: (listener) => {
@@ -473,6 +494,15 @@ const sample: Partial<BotClient> = {
     }),
   tidyNow: () => change({ tidy: { ...snapshotNow().tidy, lastAt: Date.now() } }),
   undoTidy: () => change({ tidy: { ...snapshotNow().tidy, undo: undefined } }),
+  skills: (asked) => {
+    if (asked) {
+      const { pinned, available } = SKILLS;
+      const [from, to] = asked.on ? [available, pinned] : [pinned, available];
+      const at = from.findIndex(({ name }) => name === asked.name);
+      if (at >= 0) to.push({ folder: `~/.agents/skills/${asked.name}`, ...from.splice(at, 1)[0] });
+    }
+    return Promise.resolve({ ok: true, skills: structuredClone(SKILLS) });
+  },
   cancelReminder: (id) =>
     change({ reminders: snapshotNow().reminders.filter((reminder) => reminder.id !== id) }),
   saveReminder: ({ reminderId, text, schedule }) => {

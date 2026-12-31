@@ -521,6 +521,8 @@ const recordSchema = botSnapshotSchema
   })
   .extend({
     tidy: storedTidySchema.optional(),
+    /** The skills the user has it always load. Absent until they pick one. */
+    skills: z.array(z.object({ name: z.string(), path: z.string() }).strict()).optional(),
     seq: counter,
     policyRevision: counter,
     home: botSnapshotSchema.shape.home.omit({ waiting: true }),

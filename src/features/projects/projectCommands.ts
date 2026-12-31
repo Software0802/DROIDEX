@@ -9,6 +9,7 @@ import {
   type ProjectDetailView,
   type ProjectMergeProofInput,
   type ProjectMark,
+  type ProjectPreferenceChange,
   type ProjectPlan,
   type ProjectTaskCommitContributorInput,
   type ProjectTold,
@@ -63,6 +64,19 @@ export async function setProjectLook(
     requestId,
     projectId,
     ...look,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  }));
+}
+
+export async function setProjectPreference(
+  projectId: string,
+  change: ProjectPreferenceChange,
+): Promise<void> {
+  await requestProject('project.result', (requestId) => ({
+    type: 'project.preferences.set',
+    requestId,
+    projectId,
+    change,
     clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }

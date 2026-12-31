@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type Dispatch,
   type RefObject,
@@ -29,14 +28,13 @@ import { ModelIcon, shortModelName } from '../../components/ModelIcon';
 import PromptInput from '../../components/PromptInput';
 import { UserBubble } from '../../components/transcript/UserBubble';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Menu } from '../../components/ui/Menu';
 import { ChatDraftContext, useEditChatDraft } from '../composer-drafts/chatDraft';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../providers/providerIdentity';
-import { messageProject, setProjectLead, type ProjectLeadChoice } from './projectCommands';
+import { messageProject } from './projectCommands';
 import { answeredWords, answerRecorded, recordedAnswer } from './givenAnswers';
 import { ContinueProject } from './ContinueProject';
 import { AnsweredPrompt, InlinePrompts, type GivenAnswer } from './InlinePrompts';
-import { LeadPicker, useLeadModel } from './LeadPicker';
+import { LeadModelChip, useLeadModel } from './LeadPicker';
 import { shownTranscripts } from './projectFeed';
 import { toldRow } from './toldWorkers';
 import { outputsByReply } from './projectOutputs';
@@ -325,59 +323,6 @@ function useLeadLabel(lead: ProjectLead): string {
   const model = useLeadModel(lead);
   const harness = PROVIDER_LABELS[lead.provider];
   return model ? `${harness} · ${shortModelName(model.displayName)}` : harness;
-}
-
-/* The composer's harness and model chip, for the lead: another model carries
-   on in this chat, and another harness takes over below it at once. */
-function LeadModelChip({
-  project,
-  leadBusy = false,
-}: {
-  project: ProjectView;
-  /** The lead's chat is running a turn. */
-  leadBusy?: boolean;
-}) {
-  const [choice, setChoice] = useState<ProjectLeadChoice | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const latestChoice = useRef<ProjectLeadChoice | null>(null);
-  // A model on the same harness may wait for the lead's turn to end.
-  const waiting = choice?.provider === project.lead.provider && leadBusy;
-
-  const choose = async (next: ProjectLeadChoice) => {
-    latestChoice.current = next;
-    setChoice(next);
-    setError(null);
-    let problem: string | null = null;
-    try {
-      await setProjectLead(project.id, next);
-    } catch (failure) {
-      problem = failure instanceof Error ? failure.message : String(failure);
-    }
-    // A later pick shows its own outcome.
-    if (latestChoice.current !== next) return;
-    setError(problem);
-    setChoice(null);
-  };
-
-  return (
-    <LeadPicker
-      lead={choice ?? project.lead}
-      onChange={(next) => void choose(next)}
-      placement="top-end"
-      note={
-        <>
-          {project.lead.appSessionId && (
-            <Menu.Note>
-              Another model carries on in this chat. Another harness takes over below it at once,
-              from the Project&apos;s notes and plan.
-            </Menu.Note>
-          )}
-          {waiting && <Menu.Note role="status">Applies after this turn.</Menu.Note>}
-          {error && <Menu.Note role="alert">{error}</Menu.Note>}
-        </>
-      }
-    />
-  );
 }
 
 /* Before the lead has a chat, the user's message goes to its inbox and wakes it. */

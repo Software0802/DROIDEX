@@ -4,6 +4,9 @@ import type {
   ProjectAccess,
   ProjectLead,
   ProjectMark,
+  ProjectNotify,
+  ProjectRole,
+  ProjectRoleModel,
   StartedLead,
   ProjectTaskState,
   ProjectWorkerView,
@@ -553,6 +556,9 @@ export interface ProjectRecord {
   mark?: ProjectMark;
   /** The notes the user gave every task, by path. */
   pinnedNotes?: string[];
+  /** The models the user set for this Project's roles. The lead's is `lead`. */
+  models?: Partial<Record<ProjectRole, ProjectRoleModel>>;
+  notify?: ProjectNotify;
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];

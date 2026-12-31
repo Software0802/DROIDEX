@@ -125,7 +125,7 @@ test('a step that builds on another gets its report, and lands on the lower leve
   assert.match(brief?.content ?? '', /grounded in T1 "Build T1".*Keep one table/s);
 });
 
-test('a Project saved by 1.8.4 keeps each task on the harness its plan names, through plan edits and a spent allowance', async (t) => {
+test('a Project saved by 1.8.4 keeps each task on the harness its plan names, through saved Project models, plan edits and a spent allowance', async (t) => {
   const { root, id, open, port, pullRequests } = await project(t);
   const old = { label: 'builder', harness: 'claude', modelId: 'large' };
   const queuedLaunch = { harness: 'claude', model: 'large', effort: 'max', restart: false };
@@ -160,14 +160,26 @@ test('a Project saved by 1.8.4 keeps each task on the harness its plan names, th
     ...offering('claude', model).model,
     supportedReasoningEfforts: ['medium' as const, 'max' as const],
   }));
-  port.harness = () =>
-    Promise.resolve({ available: true, overLimit: spent, models, defaultModel: 'small' });
+  const codex = [offering('codex', 'strong'), offering('codex', 'chosen')];
+  port.harness = (harness) =>
+    Promise.resolve({
+      available: true,
+      overLimit: harness === 'claude' && spent,
+      models: harness === 'claude' ? models : codex.map(({ model }) => model),
+      defaultModel: harness === 'claude' ? 'small' : 'strong',
+    });
   port.offerings = () =>
     Promise.resolve([
-      offering('codex', 'strong'),
+      ...codex,
       ...models.map((model) => ({ ...offering('claude', model.id, spent), model })),
     ]);
   const harnesses = async () => (await service.plan(id))?.tasks.map((task) => task.harness);
+
+  // Opening the settings reads the Project; saving puts new workers on another harness.
+  assert.equal(service.read(id).models, undefined);
+  const chosen = { provider: 'codex' as const, modelId: 'chosen' };
+  await service.setPreferences(id, { kind: 'model', role: 'workers', model: chosen });
+  await service.setPreferences(id, { kind: 'notify', notify: 'needs' });
 
   assert.match(await call('start_agent', { ...start, task: 'T2' }), /"harness":"claude"/);
 
@@ -189,5 +201,8 @@ test('a Project saved by 1.8.4 keeps each task on the harness its plan names, th
     /"harness":"claude","model":"large","effort":"max"/,
   );
   assert.match(await call('start_agent', { ...start, task: 'T4' }), /"harness":"claude"/);
-  assert.match(await call('start_agent', { ...start, task: 'T5' }), /"harness":"codex"/);
+  assert.match(
+    await call('start_agent', { ...start, task: 'T5' }),
+    /"harness":"codex","model":"chosen"/,
+  );
 });

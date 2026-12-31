@@ -5,6 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import {
   SEALED_PROJECT_ACCESS,
   type ProjectAccessChange,
+  type ProjectPreferenceChange,
   type ProjectConditionInput,
   type ProjectDetailView,
   type ProjectFileEntry,
@@ -92,6 +93,7 @@ import {
   type TrustedUserMessageInput,
   type TrustedUserMessageResult,
 } from './projectRestrictions.js';
+import { changedPreferences } from './projectPreferences.js';
 import {
   applyGateAnswerToRecord,
   areTaskBoundConditionsSatisfied,
@@ -1055,6 +1057,18 @@ export class ProjectService {
       const record = this.record(projectId);
       const access = changedAccess(accessOf(record), change);
       return this.view(await this.replace({ ...record, access }));
+    });
+  }
+
+  setPreferences(projectId: string, change: ProjectPreferenceChange): Promise<ProjectView> {
+    return this.change(async () => {
+      const { record, tell } = changedPreferences(this.record(projectId), change);
+      // An archived Project takes no wake.
+      const wake = tell && record.archivedAt === undefined && this.leadWake('report', tell);
+      const inbox = wake ? this.appendWake(record, wake) : record.inbox;
+      const saved = await this.replace({ ...record, inbox });
+      await this.writeLeadAfter(saved);
+      return this.view(saved);
     });
   }
 

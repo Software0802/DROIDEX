@@ -178,6 +178,29 @@ A redo with a stronger model happens only when the user asks. `escalate_from`
 starts a new worker one level up, at most twice for a task, and the earlier
 attempt keeps its branch.
 
+### A Project's own models and notifications
+
+Under General in its settings the user can name a model, with or without a
+reasoning level, for a Project's workers and for its reviewers. The lead's is
+its chat's own. `models` in the record holds them; a role that names none is
+placed as above.
+
+A Project's model applies to workers started from then on, only when nothing
+more specific names where to run: a model or harness in the start, a harness the
+task's `PLAN.md` entry names, a request for the strongest models, or a redo. The
+work keeps its level, and the level sets the effort when the setting names none.
+
+Nothing is swapped silently. When its allowance is spent the user gets the card,
+whose other choice covers only work this setting stopped. A model that is not
+signed in, is gone, or may not review that builder refuses the start and tells
+the lead it is the setting. Changing a role's model drops the stops and cards the
+old one caused and tells the lead to start those tasks again.
+
+`notify` narrows the user's notification settings for this Project; it never
+widens them. Absent, every reply of the lead notifies. `needs` keeps approvals,
+questions and failures, `done` adds each task the lead resolves, and `off` says
+nothing.
+
 ### Fields for the interface
 
 These are in each Project of `projects.snapshot`, defined in
@@ -468,7 +491,8 @@ its row, focus moves to the next row, else the previous one, else New project.
 
 `projects.list` answers with a `projects.snapshot`. `project.create`,
 `project.read`, `project.rename`, `project.look.set` (pin, icon and colour),
-`project.lead.set`, `project.access.set`, `project.archive` and `project.delete`
+`project.lead.set`, `project.access.set`, `project.preferences.set` (a role's
+model, or when it notifies), `project.archive` and `project.delete`
 answer
 with `project.result`; `project.files.list` with `project.files.result`;
 `project.dispatch.read` and `project.dispatch.set` with the work levels in

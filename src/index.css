@@ -961,13 +961,19 @@
     }
   }
 
-  /* The toast stack clears the status bar, or a pending Remote approval panel
-     by the same gap it keeps from the window's right edge. A design board on
-     screen hosts it in its own corner instead (useBoardToastPlacement). */
+  /* The toast stack clears the status bar, an open automation editor footer, or
+     a pending Remote approval panel. A design board on screen hosts it in its
+     own corner instead (useBoardToastPlacement). */
   .toast-stack {
     right: var(--board-toasts-right, theme('spacing.4'));
     bottom: max(
-      var(--board-toasts-bottom, theme('spacing.11')),
+      var(
+        --board-toasts-bottom,
+        max(
+          theme('spacing.11'),
+          calc(var(--automation-editor-footer-offset, 0px) + theme('spacing.2'))
+        )
+      ),
       calc(var(--approval-panel-offset, 0px) + theme('spacing.4'))
     );
     transition:

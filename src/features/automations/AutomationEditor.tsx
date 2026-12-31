@@ -1,6 +1,6 @@
 import { WindowBar } from '../../components/ui/WindowBar';
 import { X, ChatText } from '@droidex/icons';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { BypassConfirmDialog } from '../../components/AutonomySelector';
 import { ChipRow } from '../../components/composer/ChipRow';
 import ComposerQuotes from '../../components/composer/ComposerQuotes';
@@ -30,6 +30,7 @@ import {
   useInvalidScheduleInput,
 } from './ScheduleControls';
 import type { AutomationDraft, AutomationEditorState } from './types';
+import { useAutomationFooterToastOffset } from './useAutomationFooterToastOffset';
 import { Card } from '../../components/ui/Card';
 import type { PastedText } from '../../lib/pastedText';
 import { SectionHeader } from '../../components/ui/SectionHeader';
@@ -59,6 +60,8 @@ export function AutomationEditor({
   onClose,
 }: AutomationEditorProps) {
   const { draft, pastedTexts } = editor;
+  const footerRef = useRef<HTMLDivElement>(null);
+  useAutomationFooterToastOffset(footerRef);
   const [confirmBypassOpen, setConfirmBypassOpen] = useState(false);
   const pastes = pastedTexts.filter((pasted) => !pasted.quoted);
   const [invalidInput, setInvalidInput] = useInvalidScheduleInput(
@@ -359,7 +362,7 @@ export function AutomationEditor({
           </div>
         </fieldset>
 
-        <div className="flex flex-col px-5 py-4">
+        <div ref={footerRef} className="flex flex-col px-5 py-4">
           {validation && <p className="mb-2 text-caption text-muted">{validation}</p>}
           <Button
             variant="primary"

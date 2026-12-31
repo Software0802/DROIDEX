@@ -22,6 +22,7 @@ import type { WORKER_TOOL_NAMES } from './projectMcpPolicy.js';
 import { type ProjectService } from './ProjectService.js';
 import { bounded, gateInput, savableArtifactKind, text } from './projectInputs.js';
 import { localTime } from './localTime.js';
+import { noteLine, readProjectContext } from './projectStartPack.js';
 import { cut, minutesAgo, projectTool } from './projectTools.js';
 import type { ProjectWorker } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
@@ -333,11 +334,20 @@ export function workerTools(
     ),
     define(
       'read_team',
-      'Read TEAM.md, PLAN.md, your brief, your prior handoff or the newest twenty notes.',
-      z.object({ file: z.enum(['team', 'plan', 'brief', 'handoff', 'notes', 'all']) }),
-      async ({ file }, worker) => {
+      'Open PLAN.md, TEAM.md, your brief, your prior handoff or one note. "notes" lists the notes without their text; "note" opens the one named.',
+      z.object({
+        file: z.enum(['team', 'plan', 'brief', 'handoff', 'notes', 'note', 'all']),
+        name: z.string().max(100).optional().describe('With file "note", its path from the list.'),
+      }),
+      async ({ file, name }, worker) => {
         const context = await edit(worker);
-        const files = await projects.readTeam(projectId, taskId, file, workerId);
+        const files =
+          file === 'note'
+            ? [await openNote(projects, projectId, name)]
+            : file === 'notes'
+              ? []
+              : await projects.readTeam(projectId, taskId, file, workerId);
+        if (file === 'notes' || file === 'all') files.push(await noteList(projects, projectId));
         context.checkCurrent();
         return teamResult(files);
       },
@@ -355,17 +365,31 @@ export function workerTools(
             .slice(0, 64)
             .replace(/^-|-$/g, '') || 'note';
         const header = `by ${taskId} (${names[worker.harness]}), ${localTime(Date.now())}`;
-        return projects.writeNote(projectId, context, slug, `${header}\n\n${text}`);
+        return projects.writeNote(projectId, context, slug, `${header}\n\n# ${title}\n\n${text}`);
       },
     ),
   ];
 }
 
+async function openNote(projects: ProjectService, projectId: string, name = '') {
+  const path = name.startsWith('notes/') ? name : `notes/${name}`;
+  const file = path.endsWith('.md') ? path : `${path}.md`;
+  return { path: file, ...(await projects.readFile(projectId, file)) };
+}
+
+/** Every note by title, so a task opens only what it needs. */
+async function noteList(projects: ProjectService, projectId: string) {
+  const { notes } = await readProjectContext(projects, projectId);
+  const content = notes
+    .filter(({ path }) => path !== 'PLAN.md')
+    .map(noteLine)
+    .join('\n');
+  return { path: 'notes/', content: content || 'No notes yet.', version: fileVersion(content) };
+}
+
 function teamResult(files: Awaited<ReturnType<ProjectService['readTeam']>>) {
-  for (const file of files) {
-    if (file.path.startsWith('notes/')) file.content = cut(file.content, 4_000);
-  }
-  // Include the metadata and JSON escaping in the budget. Cut the oldest notes first.
+  // Include the metadata and JSON escaping in the budget. The brief comes first and the
+  // note list last, so what is cut is never the assignment.
   let excess = Array.from(JSON.stringify({ files })).length - 32_000;
   for (let i = files.length - 1; i >= 0 && excess > 0; i--) {
     const { content } = files[i];

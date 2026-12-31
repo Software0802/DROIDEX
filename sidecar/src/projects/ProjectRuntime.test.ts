@@ -20,6 +20,7 @@ import {
   runningWorker,
 } from '../testing/projectRuntimeFixture.js';
 import { errorEvents } from '../testing/sessionManagerTestContext.js';
+import { packText, readProjectContext } from './projectStartPack.js';
 import { PortRanges } from './portRanges.js';
 
 test('a worker finishing silently after a rejected interrupt still wakes the lead', async (t) => {
@@ -403,7 +404,8 @@ test('OpenCode and Devin briefs, lead messages and forwarded user captions stay 
     await callLead('start_agent', { ...start, task, harness: provider });
     assert.equal(summaries.get(appSessionId)?.modelId, 'test-model');
     const brief = (await projects.readFile(id, `tasks/${task}/BRIEF.md`)).content;
-    assert.equal(firstPrompts.get(appSessionId), brief);
+    const { every } = await readProjectContext(projects, id);
+    assert.equal(firstPrompts.get(appSessionId), `${brief}\n\n${packText(every)}`);
     await callLead('message_agent', { task, sender: 'lead', text: 'Run the check.' });
     assert.equal(followUps.get(appSessionId), 'From the lead:\n\nRun the check.');
     await callLead('message_agent', { task, sender: 'user', text: 'Keep the examples.' });

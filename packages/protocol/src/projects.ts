@@ -12,6 +12,7 @@ import type {
   projectOverviewSchema,
   projectViewSchema,
   projectDetailViewSchema,
+  projectContextSchema,
   projectCleanupPreviewEntrySchema,
   projectFileEntrySchema,
   unreadableProjectSchema,
@@ -172,6 +173,19 @@ export type ProjectAccessChange =
       use: 'personalMemory' | 'workspaceMemory' | 'library';
       enabled: boolean;
     };
+
+export type ProjectContext = z.infer<typeof projectContextSchema>;
+export type ProjectContextItem = ProjectContext['every'][number];
+export type ProjectContextNote = ProjectContext['notes'][number];
+
+export type ProjectContextChange =
+  | { kind: 'pin'; path: string; pinned: boolean }
+  /** Without `path` it adds a note; with it, it rewrites one the user wrote. */
+  | { kind: 'note'; path?: string; title: string; body: string; baseVersion?: string }
+  /** One entry a line, replacing TEAM.md's rules. */
+  | { kind: 'instructions'; text: string; baseVersion: string }
+  | { kind: 'remember'; text: string }
+  | { kind: 'forget'; text: string };
 
 export type ProjectView = z.infer<typeof projectViewSchema>;
 
@@ -437,6 +451,20 @@ export type ProjectCommand =
       requestId: string;
       projectId: string;
       appSessionId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.context.read';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.context.change';
+      requestId: string;
+      projectId: string;
+      change: ProjectContextChange;
+      expectedRevision?: number;
       clientProtocolVersion?: number;
     }
   | {

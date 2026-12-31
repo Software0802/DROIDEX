@@ -8,8 +8,11 @@ import { Button } from '../../components/ui/Button';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useEscapeLayer } from '../../components/ui/useEscapeLayer';
 import { PaneResizeHandle } from '../../components/utility/PaneResizeHandle';
+import { Tabs, type Segment } from '../../components/ui/SegmentedControl';
 import { composerDraftKey } from '../composer-drafts/composerDrafts';
 import { openArtifact } from '../library/openedArtifact';
+import { ContextDocView, contextDocTitle } from './ContextDocView';
+import { ContextTab } from './ContextTab';
 import { OutputsPage } from './OutputsPage';
 import { ArtifactView, EvidenceArtifactView, HandoffView } from './PanelPreviews';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
@@ -33,6 +36,8 @@ export type PanelView =
   | { kind: 'handoff'; taskId: string; path: string }
   | { kind: 'diff'; workerId: string; path: string }
   | { kind: 'outputs' }
+  | { kind: 'doc'; id: string }
+  | { kind: 'file'; path: string; title: string }
   | { kind: 'artifact'; artifactId: string; version?: number }
   | { kind: 'detail'; section?: ProjectDetailSection; focusConditionId?: string };
 
@@ -40,6 +45,15 @@ export interface PanelReturnFocus {
   element: HTMLElement | null;
   triggerId: string | null;
 }
+
+export type PanelTab = 'tasks' | 'context';
+
+const PANEL_TABS: Segment<PanelTab>[] = [
+  { value: 'tasks', label: 'Tasks' },
+  { value: 'context', label: 'Context' },
+];
+const PANEL_BODY_ID = 'project-panel-body';
+const panelTabId = (tab: PanelTab) => `project-panel-tab-${tab}`;
 
 export const PANEL_WIDTH = { initial: 480, min: 280, max: 560 };
 
@@ -50,6 +64,8 @@ export function ProjectPanel({
   plan,
   artifacts,
   outputsError,
+  tab,
+  onTab,
   views,
   width,
   minWidth,
@@ -68,6 +84,9 @@ export function ProjectPanel({
   plan: ProjectRead<ProjectPlan | null>;
   artifacts: readonly ArtifactRecord[];
   outputsError?: string | null;
+  /** Which of the two homes the panel is on. */
+  tab: PanelTab;
+  onTab: (tab: PanelTab) => void;
   views: readonly PanelView[];
   /** As shown, within the room the window leaves. */
   width: number;
@@ -152,7 +171,20 @@ export function ProjectPanel({
   let body: ReactNode;
   let action: ReactNode = null;
   let face: ReactNode = null;
-  if (!view) {
+  if (!view && tab === 'context') {
+    title = 'Context';
+    body = (
+      <ContextTab
+        project={project}
+        onOpenDoc={(id) => {
+          openWithReturnFocus({ kind: 'doc', id }, `doc:${id}`);
+        }}
+        onOpenFile={(path, title) => {
+          openWithReturnFocus({ kind: 'file', path, title }, `file:${path}`);
+        }}
+      />
+    );
+  } else if (!view) {
     title = 'Tasks';
     body = (
       <TasksHome
@@ -185,6 +217,21 @@ export function ProjectPanel({
         }}
       />
     );
+  } else if (view.kind === 'doc') {
+    title = contextDocTitle(view.id);
+    body = <ContextDocView key={view.id} project={project} id={view.id} onDone={onBack} />;
+  } else if (view.kind === 'file') {
+    title = view.title;
+    body = (
+      <HandoffView
+        key={view.path}
+        projectId={project.id}
+        version={project.updatedAt}
+        path={view.path}
+        checkout={undefined}
+        onOpenFile={openFile}
+      />
+    );
   } else if (view.kind === 'task') {
     const task = findTask(project, view.taskId);
     title = task?.title ?? 'Task';
@@ -206,6 +253,9 @@ export function ProjectPanel({
           openWithReturnFocus({ kind: 'handoff', taskId: task.id, path });
         }}
         onOpenArtifact={previewArtifact}
+        onOpenDoc={(id) => {
+          openWithReturnFocus({ kind: 'doc', id }, `doc:${id}`);
+        }}
         onOpenConditions={
           project.overview
             ? () => {
@@ -362,10 +412,26 @@ export function ProjectPanel({
         <h2
           ref={headingRef}
           tabIndex={-1}
-          className="min-w-0 flex-1 truncate text-body-strong text-primary focus:outline-none"
+          className={
+            view
+              ? 'min-w-0 flex-1 truncate text-body-strong text-primary focus:outline-none'
+              : 'sr-only'
+          }
         >
           {title}
         </h2>
+        {!view && (
+          <div className="min-w-0 flex-1">
+            <Tabs
+              label="Project panel"
+              options={PANEL_TABS}
+              value={tab}
+              onChange={onTab}
+              tabId={panelTabId}
+              panelId={PANEL_BODY_ID}
+            />
+          </div>
+        )}
         {action}
         {!phone && (
           <Tooltip label="Hide tasks">
@@ -380,7 +446,18 @@ export function ProjectPanel({
           </Tooltip>
         )}
       </header>
-      {body}
+      {view ? (
+        body
+      ) : (
+        <div
+          id={PANEL_BODY_ID}
+          role="tabpanel"
+          aria-labelledby={panelTabId(tab)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {body}
+        </div>
+      )}
     </aside>
   );
 }

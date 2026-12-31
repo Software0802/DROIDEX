@@ -372,6 +372,37 @@ A worker's page opens with its to-do list, which follows the agent's own list
 and stays after it is done. A worker that has listed nothing reads "No steps
 yet".
 
+## What a task reads
+
+A Project's documents and memory sit in three layers, shown on the panel's
+Context tab.
+
+| Layer                       | Holds                                                         | Who reads it                                       |
+| --------------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
+| Every task starts with      | Instructions, memory, pinned notes and the list of the rest   | Every worker, in its first message after its brief |
+| Opened when a task needs it | `PLAN.md` and the other notes                                 | A worker that opens one with `read_team`           |
+| Kept inside one task        | Each task's briefs and handoffs                               | That task's workers and the lead                   |
+
+Instructions are `TEAM.md`'s Rules and memory is its Decisions; the goal is
+already a field of every brief. The user edits instructions, adds and forgets
+memory, adds notes, edits their own, and pins a note to move it into the first
+layer or unpins it to move it back. `pinnedNotes` in the record names the pinned
+ones. A change reaches the workers that start or restart after it, never a
+running one.
+
+`sidecar/src/projects/projectStartPack.ts` builds the first layer once, for both
+the worker's message and the Context tab, so the page shows the text that is
+sent. Its size is an estimate: a Chinese, Japanese or Korean character counts
+as one token and every four other characters as one. It covers what the Project
+adds, not the agent's own system prompt or the repository's `AGENTS.md`. Past
+20k the page warns; nothing is cut. A `TEAM.md` edited by hand into a shape
+DROIDEX cannot parse is sent whole. One that cannot be read refuses the start,
+and the page shows no number.
+
+`read_team` opens `plan`, `team`, `brief`, `handoff` or one `note` by name;
+`notes` lists them by title, author and size; `all` returns the brief first, so
+a long answer never cuts it.
+
 ## Who can reach a Project
 
 A new Project is closed. Its chats, `TEAM.md` and other files, its Library
@@ -445,7 +476,10 @@ with `project.result`; `project.files.list` with `project.files.result`;
 the first plan; `project.worker.plan.read` with `project.worker.plan.result`, a
 worker's newest to-do list read from its stored chat, for one older than the
 history the window holds; and `project.file.read` and `project.file.write` with
-`project.file.result`. `project.message` queues the user's message for the
+`project.file.result`; `project.context.read` with `project.context.result`, the
+three layers, their exact text and estimates; and `project.context.change` (pin
+a note, add or edit one, set the instructions, remember or forget a line) with
+`project.result`. `project.message` queues the user's message for the
 lead's next wake. `project.answer` answers a "Waiting on you" item. Approve or
 Deny goes straight to the worker that asked for approval. DROIDEX carries out
 the selected choice on a failure. Any other answer goes to the lead in the

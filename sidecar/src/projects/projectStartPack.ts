@@ -1,0 +1,291 @@
+/* What a Project's tasks read, in three layers: what every task starts with,
+   what a task opens when it needs it, and what stays inside one task. The text
+   built here is what a worker is sent and what the Context page shows and
+   counts, so the two cannot differ. */
+import type {
+  ProjectContext,
+  ProjectContextChange,
+  ProjectContextItem,
+  ProjectContextNote,
+} from '@droidex/protocol';
+
+import { approxTokens } from '../library/approxTokens.js';
+import { editTeamLine, parseTeam, setTeamSection } from './formats.js';
+import { localTime } from './localTime.js';
+import type { ProjectService } from './ProjectService.js';
+
+type Sources = Pick<
+  ProjectService,
+  'files' | 'readFile' | 'readFileIfPresent' | 'pinnedNotes' | 'read'
+>;
+
+const USER = 'You';
+const NOTE_PATH = /^notes\/[a-z0-9-]{1,64}\.md$/;
+const TASK_FILE = /^tasks\/(T\d+)\/(?:workers\/(W\d+)\/)?(BRIEF|HANDOFF)\.md$/;
+
+export async function readProjectContext(
+  projects: Sources,
+  projectId: string,
+): Promise<ProjectContext> {
+  const { tasks } = projects.read(projectId);
+  const files = await projects.files(projectId);
+  const read = async (path: string) => (await projects.readFile(projectId, path)).content;
+  const titles = new Map(tasks.map((task) => [task.id, task.title]));
+
+  const texts = new Map<string, string>();
+  const notes = await Promise.all(
+    files
+      .filter(({ path }) => NOTE_PATH.test(path))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(async ({ path, version, updatedAt }) => {
+        const text = await read(path);
+        const { by, title, body } = parseNote(path, text);
+        const yours = by === USER;
+        texts.set(path, text);
+        return {
+          path,
+          title,
+          ...(by && { by: titles.get(by.split(' ')[0]) ?? by }),
+          updatedAt,
+          tokens: approxTokens(text),
+          yours,
+          ...(yours && { body, version }),
+        };
+      }),
+  );
+  const pinned = new Set(projects.pinnedNotes(projectId));
+
+  const planFile = files.find(({ path }) => path === 'PLAN.md');
+  const plan = planFile && {
+    path: planFile.path,
+    title: 'Plan',
+    updatedAt: planFile.updatedAt,
+    tokens: approxTokens(await read(planFile.path)),
+    yours: false,
+  };
+
+  // Read by name: the listing leaves out a file it cannot read, and a task must
+  // not start without its instructions while the page counts none.
+  const teamFile = await projects.readFileIfPresent(projectId, 'TEAM.md');
+  const teamTime = files.find(({ path }) => path === 'TEAM.md')?.updatedAt;
+  for (const path of pinned)
+    if (!notes.some((note) => note.path === path))
+      await projects.readFileIfPresent(projectId, path);
+  const team = teamFile?.content ?? '';
+  const parsed = team ? parseTeam(team) : undefined;
+  const instructions = parsed?.ok ? parsed.value.rules : [];
+  const memory = parsed?.ok ? parsed.value.decisions : [];
+  const teamItem = (kind: 'instructions' | 'memory', title: string, text: string) =>
+    item({ kind, title, text, ...(teamTime !== undefined && { updatedAt: teamTime }) });
+  const fromTeam =
+    // A TEAM.md edited by hand into a shape DROIDEX cannot read still reaches the task, whole.
+    parsed && !parsed.ok
+      ? [teamItem('instructions', 'TEAM.md', `## TEAM.md\n\n${team.trim()}`)]
+      : [
+          teamItem('instructions', 'Instructions', section('Instructions', instructions)),
+          teamItem('memory', 'Memory', section('Memory', memory)),
+        ];
+
+  const given = notes.filter(({ path }) => pinned.has(path));
+  const asked = notes.filter(({ path }) => !pinned.has(path));
+  const every: ProjectContextItem[] = [
+    ...fromTeam,
+    ...given.map(({ path, title, by, updatedAt }) =>
+      item({
+        kind: 'note',
+        path,
+        title,
+        by,
+        updatedAt,
+        text: `## Note: ${title} (${path})\n\n${texts.get(path)?.trim() ?? ''}`,
+      }),
+    ),
+  ];
+  const listed = [...(plan ? [plan] : []), ...asked];
+  if (listed.length)
+    every.push(
+      item({
+        kind: 'index',
+        title: 'What it can open',
+        text: [
+          '## Open only when your task needs it',
+          '',
+          'Use read_team with file "plan", or file "note" and the path as name.',
+          ...listed.map(noteLine),
+        ].join('\n'),
+      }),
+    );
+
+  return {
+    tokens: approxTokens(packText(every)),
+    ...(teamFile && parsed?.ok && { teamVersion: teamFile.version }),
+    instructions: instructions.map((rule) => rule.replaceAll('\n', '\n  ')).join('\n'),
+    memory,
+    every,
+    notes: [
+      ...(plan ? [{ ...plan, pinned: false }] : []),
+      ...notes.map((note) => ({ ...note, pinned: pinned.has(note.path) })),
+    ],
+    tasks: await taskFiles(tasks, files, read),
+  };
+}
+
+/** Each task's briefs and handoffs: the worker's own copies, else the task's. */
+async function taskFiles(
+  tasks: readonly { id: string }[],
+  files: Awaited<ReturnType<ProjectService['files']>>,
+  read: (path: string) => Promise<string>,
+): Promise<ProjectContext['tasks']> {
+  const all = await Promise.all(
+    tasks.map(async (task) => {
+      const own = files.flatMap((file) => {
+        const [, taskId, workerId, name] = TASK_FILE.exec(file.path) ?? [];
+        return taskId === task.id ? [{ file, workerId, name }] : [];
+      });
+      const perWorker = own.filter(({ workerId }) => workerId);
+      return {
+        taskId: task.id,
+        files: await Promise.all(
+          (perWorker.length ? perWorker : own).map(async ({ file, workerId, name }) => ({
+            path: file.path,
+            kind: name === 'BRIEF' ? ('brief' as const) : ('handoff' as const),
+            ...(workerId && { workerId }),
+            updatedAt: file.updatedAt,
+            tokens: approxTokens(await read(file.path)),
+          })),
+        ),
+      };
+    }),
+  );
+  return all.filter((task) => task.files.length);
+}
+
+/** The part of a worker's first message that every task in the Project gets. */
+export function packText(every: readonly ProjectContextItem[]): string {
+  return every
+    .map(({ text }) => text)
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export async function changeProjectContext(
+  projects: Sources & Pick<ProjectService, 'writeFile' | 'pinNote'>,
+  projectId: string,
+  change: ProjectContextChange,
+): Promise<void> {
+  switch (change.kind) {
+    case 'pin':
+      await projects.pinNote(projectId, change.path, change.pinned);
+      return;
+    case 'note': {
+      if (change.path === undefined) {
+        await addNote(projects, projectId, change.title, change.body);
+        return;
+      }
+      const { content } = await projects.readFile(projectId, change.path);
+      const { header, by } = parseNote(change.path, content);
+      if (by !== USER) throw new Error('Only your own notes can be edited here.');
+      const next = noteText(header, change.title, change.body);
+      await projects.writeFile(projectId, change.path, next, change.baseVersion);
+      return;
+    }
+    default: {
+      const { content, version } = await projects.readFile(projectId, 'TEAM.md');
+      const next = editedTeam(content, change);
+      if (next === content) return;
+      const base = change.kind === 'instructions' ? change.baseVersion : version;
+      await projects.writeFile(projectId, 'TEAM.md', next, base);
+    }
+  }
+}
+
+function editedTeam(
+  content: string,
+  change: Extract<ProjectContextChange, { kind: 'instructions' | 'remember' | 'forget' }>,
+): string {
+  if (change.kind === 'instructions')
+    return setTeamSection(content, 'rules', entriesOf(change.text));
+  const line = change.text.trim();
+  if (change.kind === 'remember') {
+    if (line.includes('\n')) throw new Error('Write one line.');
+    return editTeamLine(content, 'decisions', line);
+  }
+  const team = parseTeam(content);
+  if (!team.ok) throw new Error(team.problems.join('\n'));
+  return setTeamSection(
+    content,
+    'decisions',
+    team.value.decisions.filter((entry) => entry !== change.text),
+  );
+}
+
+/** One entry a line; an indented line carries on the one above. */
+function entriesOf(text: string): string[] {
+  const entries: string[] = [];
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (!line.trim()) continue;
+    if (/^\s/.test(line) && entries.length) entries[entries.length - 1] += `\n${line.trim()}`;
+    else entries.push(line.replace(/^- /, '').trim());
+  }
+  return entries;
+}
+
+async function addNote(
+  projects: Sources & Pick<ProjectService, 'writeFile'>,
+  projectId: string,
+  title: string,
+  body: string,
+) {
+  const slug =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 60)
+      .replace(/^-|-$/g, '') || 'note';
+  const taken = new Set((await projects.files(projectId)).map(({ path }) => path));
+  let path = `notes/${slug}.md`;
+  for (let i = 2; taken.has(path); i++) path = `notes/${slug}-${String(i)}.md`;
+  const header = `by ${USER}, ${localTime(Date.now())}`;
+  await projects.writeFile(projectId, path, noteText(header, title, body));
+}
+
+function noteText(header: string, title: string, body: string): string {
+  return `${header}\n\n# ${title.trim()}\n\n${body.trim()}\n`;
+}
+
+/** A note as `write_note` or the user wrote it; older ones have no title of their own. */
+function parseNote(path: string, content: string) {
+  const [, header = '', by] = /^(by (.+?), [^\n]*)\n/.exec(content) ?? [];
+  const rest = content.slice(header.length).trimStart();
+  const heading = /^# +(.+)\n?/.exec(rest);
+  const slug = path.slice('notes/'.length, -'.md'.length).replaceAll('-', ' ');
+  return {
+    header,
+    by,
+    title: heading?.[1].trim() ?? slug.charAt(0).toUpperCase() + slug.slice(1),
+    body: (heading ? rest.slice(heading[0].length) : rest).trim(),
+  };
+}
+
+function section(title: string, entries: readonly string[]): string {
+  if (!entries.length) return '';
+  return [`## ${title}`, '', ...entries.map((entry) => `- ${entry.replaceAll('\n', '\n  ')}`)].join(
+    '\n',
+  );
+}
+
+function item(part: Omit<ProjectContextItem, 'tokens'>): ProjectContextItem {
+  return { ...part, tokens: approxTokens(part.text) };
+}
+
+export function noteLine({
+  path,
+  title,
+  by,
+  tokens,
+}: Pick<ProjectContextNote, 'path' | 'title' | 'by' | 'tokens'>): string {
+  const about = `about ${String(tokens)} tokens`;
+  return path === 'PLAN.md'
+    ? `- PLAN.md, ${about}`
+    : `- ${path}: ${title}${by ? `, by ${by}` : ''}, ${about}`;
+}

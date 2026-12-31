@@ -551,6 +551,8 @@ export interface ProjectRecord {
   pinned?: true;
   /** Unset until the user picks one; the interface then derives one from the id. */
   mark?: ProjectMark;
+  /** The notes the user gave every task, by path. */
+  pinnedNotes?: string[];
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];

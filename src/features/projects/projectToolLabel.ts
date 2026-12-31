@@ -22,6 +22,7 @@ const TEAM_FILES = new Map([
   ['brief', 'the brief'],
   ['handoff', 'the handoff'],
   ['notes', 'the notes'],
+  ['note', 'a note'],
 ]);
 
 const GATE_KINDS = new Map([
@@ -107,7 +108,19 @@ function labelTool(
     case 'update_plan':
       return phrase(failed, UPDATED, 'the plan');
     case 'remember':
-      return phrase(failed, UPDATED, 'project memory');
+      return args.section === 'rules'
+        ? phrase(
+            failed,
+            ['Added', 'Adding', 'add'],
+            'to the instructions:',
+            typeof args.text === 'string' ? args.text : '',
+          )
+        : phrase(
+            failed,
+            ['Remembered', 'Remembering', 'remember'],
+            'for every task:',
+            typeof args.text === 'string' ? args.text : '',
+          );
     case 'pr_status': {
       const pr = typeof result.number === 'number' ? `PR #${String(result.number)}` : owned('PR');
       return phrase(failed, CHECKED, '', pr);

@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { symlink, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+
+import { approxTokens } from '../library/approxTokens.js';
+import { project, start, tasks, toolCaller } from '../testing/leadToolFixture.js';
+import { createProjectMcpServer } from './projectMcpServer.js';
+import { changeProjectContext, packText, readProjectContext } from './projectStartPack.js';
+
+/** A Project whose workers' first messages are kept. */
+async function launches(t: TestContext) {
+  const p = await project(t);
+  await p.call('update_plan', { reason: 'Divide the work', tasks: tasks.slice(0, 3) });
+  const sent = new Map<string, string>();
+  const startWorker = p.port.startWorker;
+  p.port.startWorker = (input, bind) =>
+    startWorker(input, async (assignment) => {
+      const message = await bind(assignment);
+      sent.set(input.taskId, message);
+      return message;
+    });
+  const context = () => readProjectContext(p.service, p.id);
+  const change = (value: Parameters<typeof changeProjectContext>[2]) =>
+    changeProjectContext(p.service, p.id, value);
+  const brief = async (task: string) => (await p.read(`tasks/${task}/BRIEF.md`)).content;
+  function worker(taskId: string) {
+    const found = p.service.leadRecord(p.id).tasks.find(({ id }) => id === taskId)?.workers[0];
+    assert.ok(found?.appSessionId && found.assignmentId);
+    const { appSessionId, assignmentId } = found;
+    const role = { projectId: p.id, role: 'worker', taskId, workerId: found.id } as const;
+    return toolCaller(
+      createProjectMcpServer(role, p.service, {
+        currentAttempt: () => ({ appSessionId, assignmentId, harness: 'codex' }),
+      }),
+    );
+  }
+  return { ...p, sent, context, change, brief, worker };
+}
+
+test('a worker is sent the text the Context page shows and counts, and a pin reaches the next one', async (t) => {
+  const { call, change, context, brief, sent } = await launches(t);
+  await call('remember', { section: 'rules', text: '升级时不丢任何消息' });
+  await change({ kind: 'remember', text: 'Tests need the database up' });
+  await change({ kind: 'note', title: 'Words we use', body: 'A lead plans.' });
+  await call('start_agent', start);
+
+  const before = await context();
+  assert.equal(sent.get('T1'), `${await brief('T1')}\n\n${packText(before.every)}`);
+  assert.equal(before.tokens, approxTokens(packText(before.every)));
+  assert.match(sent.get('T1') ?? '', /- 升级时不丢任何消息[\s\S]*- Tests need the database up/);
+  assert.match(sent.get('T1') ?? '', /notes\/words-we-use\.md: Words we use, by You/);
+  assert.doesNotMatch(sent.get('T1') ?? '', /A lead plans/);
+
+  await change({ kind: 'pin', path: 'notes/words-we-use.md', pinned: true });
+  const after = await context();
+  await call('start_agent', { ...start, task: 'T2' });
+  assert.equal(sent.get('T2'), `${await brief('T2')}\n\n${packText(after.every)}`);
+  assert.match(sent.get('T2') ?? '', /## Note: Words we use[\s\S]*A lead plans\./);
+  assert.doesNotMatch(sent.get('T1') ?? '', /A lead plans/);
+
+  // Restarting a worker sends what every task starts with now.
+  await change({ kind: 'forget', text: 'Tests need the database up' });
+  await call('interrupt_agent', { task: 'T1', mode: 'end', reason: 'Restart' });
+  await call('start_agent', { ...start, worker: 'W1' });
+  const restarted = sent.get('T1') ?? '';
+  assert.ok(restarted.startsWith('You are continuing T1/W1.'));
+  assert.ok(restarted.endsWith(packText((await context()).every)));
+  assert.doesNotMatch(restarted, /database up/);
+});
+
+test('a task lists the notes, opens one, and keeps its brief whole when the rest is long', async (t) => {
+  const { call, change, brief, worker, service, id, read: file } = await launches(t);
+  // TEAM.md past what one read returns, as a long-running Project's can grow.
+  const team = await file('TEAM.md');
+  const lines = Array.from({ length: 20 }, (_, i) => `- ${String(i)} ${'x'.repeat(2_000)}`);
+  await service.writeFile(
+    id,
+    'TEAM.md',
+    team.content.replace('## Decisions', ['## Decisions', ...lines].join('\n')),
+    team.version,
+  );
+  await change({ kind: 'note', title: 'Long note', body: 'word '.repeat(2_000) });
+  await call('start_agent', start);
+  const read = worker('T1');
+
+  const all = JSON.parse(await read('read_team', { file: 'all' })) as {
+    files: { path: string; content: string }[];
+  };
+  assert.equal(all.files[0].path, 'tasks/T1/workers/W1/BRIEF.md');
+  assert.equal(all.files[0].content, await brief('T1'));
+  const list = await read('read_team', { file: 'notes' });
+  assert.match(list, /notes\/long-note\.md: Long note, by You/);
+  assert.doesNotMatch(list, /word word/);
+  assert.match(await read('read_team', { file: 'note', name: 'long-note' }), /word word/);
+  await read('read_team', { file: 'note', name: '../TEAM.md' }, /is not a Project file/);
+});
+
+test('instructions that cannot be read stop the count instead of reading as none', async (t) => {
+  const { id, root, context, change, call, service } = await launches(t);
+  await call('remember', { section: 'rules', text: 'Keep it small' });
+  const folder = join(root, id);
+
+  // Edited by hand into a shape DROIDEX cannot parse, it still reaches the task whole.
+  await writeFile(join(folder, 'TEAM.md'), '# TEAM\n\nKeep it small, please.\n');
+  const raw = await context();
+  assert.match(packText(raw.every), /Keep it small, please\./);
+  assert.equal(raw.teamVersion, undefined);
+
+  await writeFile(join(root, 'elsewhere.md'), 'private');
+  await unlink(join(folder, 'TEAM.md'));
+  await symlink(join(root, 'elsewhere.md'), join(folder, 'TEAM.md'));
+  await assert.rejects(context(), /must not link/);
+  assert.equal(service.read(id).name, 'Release');
+  await assert.rejects(
+    change({ kind: 'note', path: 'notes/missing.md', title: 'x', body: 'y' }),
+    /does not exist/,
+  );
+});
+
+test('the user edits their own words only, and from the version they read', async (t) => {
+  const { context, change, call, worker } = await launches(t);
+  await call('start_agent', start);
+  await worker('T1')('write_note', { title: 'Findings', text: 'The store is JSON.' });
+  await assert.rejects(
+    change({ kind: 'note', path: 'notes/findings.md', title: 'Mine', body: 'Changed' }),
+    /Only your own notes/,
+  );
+  const note = (await context()).notes.find(({ path }) => path === 'notes/findings.md');
+  assert.equal(note?.title, 'Findings');
+  assert.equal(note?.by, 'Build T1');
+
+  const { teamVersion } = await context();
+  assert.ok(teamVersion);
+  await call('remember', { section: 'rules', text: 'Written by the lead meanwhile' });
+  await assert.rejects(
+    change({ kind: 'instructions', text: 'Mine', baseVersion: teamVersion }),
+    /changed since you read it/,
+  );
+  const next = (await context()).teamVersion ?? '';
+  await change({ kind: 'instructions', text: '- First\n  carried on\nSecond', baseVersion: next });
+  assert.equal((await context()).instructions, 'First\n  carried on\nSecond');
+});

@@ -358,6 +358,28 @@ export function editTeamLine(
   return raw.join('');
 }
 
+/** Replaces one section's lines and leaves every other line as it was. */
+export function setTeamSection(
+  content: string,
+  section: 'rules' | 'decisions',
+  entries: readonly string[],
+): string {
+  const problems: string[] = [];
+  const items = teamEntries(content, problems);
+  const group = items.get(section === 'rules' ? 'Rules' : 'Decisions');
+  if (problems.length || !group) throw new Error(problems.join('\n') || 'TEAM.md is incomplete.');
+  const raw = content.split(/(?<=\n)|(?<=\r)(?!\n)/);
+  const heading = raw[group.heading.number - 1];
+  const eol = /[\r\n]+$/.exec(heading)?.[0] ?? '\n';
+  const lines = entries.map((entry) => `- ${entry.split('\n').join(`${eol}  `)}${eol}`);
+  raw.splice(
+    group.heading.number - 1,
+    group.last - group.heading.number + 1,
+    ...[/[\r\n]$/.test(heading) ? heading : `${heading}${eol}`, ...lines],
+  );
+  return raw.join('');
+}
+
 // tasks/T<n>/BRIEF.md
 
 const BRIEF_KEYS = [

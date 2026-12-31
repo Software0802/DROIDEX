@@ -149,7 +149,14 @@ function createRemoteAccess(options) {
       },
       'profile-public-publish': async (value) => {
         const current = await host();
-        const profile = await current.publishPublicProfile(value?.currentPayload, value?.payload);
+        let profile;
+        try {
+          profile = await current.publishPublicProfile(value?.currentPayload, value?.payload);
+        } catch (error) {
+          // The relay may have saved a first publication before its reply was lost.
+          if (value?.currentPayload === null) await recordPublication(true);
+          throw error;
+        }
         await recordPublication(true);
         return profile;
       },

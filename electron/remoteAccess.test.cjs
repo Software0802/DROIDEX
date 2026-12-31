@@ -71,10 +71,21 @@ test('disabled Remote keeps a published profile current but a pairing link alone
     let published = null;
     export async function createRemoteHost({ load, save, changed }) {
       let state = JSON.parse(await load());
+      let offline = false;
       return {
         snapshot: () => state,
-        getPublishedProfile: async () => published,
-        publishPublicProfile: async (_, payload) => (published = { payload }),
+        async getPublishedProfile() {
+          if (offline) throw new Error('offline');
+          return published;
+        },
+        async publishPublicProfile(_, payload) {
+          published = { payload };
+          if (payload === 'lost reply') {
+            offline = true;
+            throw new Error('reply lost');
+          }
+          return published;
+        },
         revokePublicProfile: async () => { published = null; },
         resume() { if (state.enabled) changed(state); },
         async configure(next) {
@@ -137,4 +148,19 @@ test('disabled Remote keeps a published profile current but a pairing link alone
     changed.mock.calls.map((call) => call.arguments[0].enabled),
     [true, false, false, true],
   );
+
+  await handlers.get('remote-reset')();
+  assert.equal(await handlers.get('profile-public-get')(), null);
+  await assert.rejects(
+    handlers.get('profile-public-publish')({ currentPayload: null, payload: 'lost reply' }),
+    /reply lost/,
+  );
+  await assert.rejects(handlers.get('profile-public-get')(), /offline/);
+  await start();
+  assert.equal(await handlers.get('remote-state')('background'), null);
+  assert.deepEqual(await handlers.get('remote-state')('publication'), {
+    enabled: false,
+    pairingUrl,
+  });
+  assert.deepEqual(await handlers.get('profile-public-get')(), { payload: 'lost reply' });
 });

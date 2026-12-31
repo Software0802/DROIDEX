@@ -443,6 +443,9 @@ allowed) or would leave memory empty. A line the user added, edited by hand,
 brought back or asked the lead to remember is theirs. Instructions, notes and
 which notes are pinned are never touched.
 
+A turn that only tidies raises no notification. It does when it fails, when the
+lead posts an update or asks something, or when it also carries other news.
+
 A scheduled tidy-up runs only once twenty lines are new since the last, waits an
 hour while the Project is at work or its lead has stopped, and moves its next
 time on as it asks, so a restart asks once. An archived Project does not tidy.

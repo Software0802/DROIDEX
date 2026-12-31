@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 
 import { project } from '../testing/leadToolFixture.js';
+import { runningWorker } from '../testing/projectRuntimeFixture.js';
 import { TIDY_HEADING } from './projectMessages.js';
 import { changeProjectContext, readProjectContext } from './projectStartPack.js';
 import { askTidy } from './projectTidy.js';
@@ -118,4 +119,30 @@ test('a scheduled tidy-up waits for twenty new lines, asks once, and skips an ar
     changeProjectContext(p.service, p.id, { kind: 'tidy-now' }),
     /Restore the Project/,
   );
+});
+
+test('the turn that only tidies memory is quiet, and one that brings news too is not', async (t) => {
+  const { h, id, projects, call, record } = await runningWorker(t);
+  const lead = record().lead.appSessionId;
+  assert.ok(lead);
+  const chat = h.provider.session('lead');
+  const quiet = () => h.manager.sessionSummary(lead)?.permissionReview;
+  const tidyNow = () => changeProjectContext(projects, id, { kind: 'tidy-now' });
+  // The worker ends without a report, which is news of its own.
+  await chat.waitForPrompts(2);
+  await h.waitForIdle();
+  await call('remember', { section: 'decisions', text: 'Releases go out on Fridays' });
+
+  await tidyNow();
+  await chat.waitForPrompts(3);
+  assert.ok(chat.prompts[2]?.includes(TIDY_HEADING));
+  assert.equal(quiet(), true);
+  await h.waitForIdle();
+
+  await projects.queueWake(id, { kind: 'message', text: 'How is it going?' });
+  await tidyNow();
+  await chat.waitForPrompts(4);
+  assert.ok(chat.prompts[3]?.includes(TIDY_HEADING));
+  assert.ok(chat.prompts[3].includes('How is it going?'));
+  assert.equal(quiet(), undefined);
 });

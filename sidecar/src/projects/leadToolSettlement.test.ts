@@ -167,6 +167,7 @@ for (const blockedWrite of ['record', 'brief']) {
           modelId: 'test',
           state: 'working',
           appSessionId: 'refused-start',
+          route: service.leadRecord(id).dispatch?.routes.W1,
         },
       ],
     });
@@ -584,12 +585,6 @@ test('a queued reservation becomes launchable only when its bind settles', async
     const file = await read('PLAN.md');
     await service.resolveTask(id, 'T1', 'Verified', file.version, () => {});
     assert.deepEqual(service.readyQueuedWorkers(id), []);
-    const edit = file.content.replace(/(## T4:[\s\S]*?harness: )codex/, '$1claude');
-    await assert.rejects(
-      service.writeFile(id, 'PLAN.md', edit, file.version),
-      /T4 has run on Codex/,
-    );
-    assert.deepEqual(await read('PLAN.md'), file);
     let ready: string[] | undefined;
     const unsubscribe = service.onChange(() => {
       ready = service.readyQueuedWorkers(id);
@@ -682,7 +677,7 @@ test('a wake queued during a lead tool call does not refuse it, but a task chang
   };
 
   meanwhile = queueMessage('Also the changelog');
-  await call('route', { task: 'T1' });
+  await call('list_agents', {});
   meanwhile = queueMessage('And the README');
   assert.match(await call('start_agent', { ...start, task: 'T2' }), /"state":"working"/);
   assert.deepEqual(
@@ -693,5 +688,5 @@ test('a wake queued during a lead tool call does not refuse it, but a task chang
   meanwhile = async () => {
     await service.releaseWorker(id, 'W1', 'done');
   };
-  await call('route', { task: 'T1' }, /^This Project changed\. Check list_agents and try again\.$/);
+  await call('list_agents', {}, /^This Project changed\. Check list_agents and try again\.$/);
 });

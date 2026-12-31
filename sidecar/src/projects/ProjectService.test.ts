@@ -311,7 +311,7 @@ test('reopening recovers a first or changed plan and keeps the worker through an
     first.read(id).tasks.map((task) => task.id),
     ['T1', 'T2'],
   );
-  assert.match((await first.readFile(id, 'LEAD.md')).content, /T2 Review, codex, planned/);
+  assert.match((await first.readFile(id, 'LEAD.md')).content, /T2 Review, planned/);
 
   const store = new ProjectStore(join(root, 'records.json'));
   const [record] = await store.load();
@@ -350,9 +350,16 @@ test('reopening recovers a first or changed plan and keeps the worker through an
         },
       ],
     },
-    { id: 'T3', title: 'Review', state: 'planned', workers: [] },
+    {
+      id: 'T3',
+      title: 'Review',
+      state: 'planned',
+      dependsOn: ['T1'],
+      waitsFor: ['T1'],
+      workers: [],
+    },
   ]);
-  assert.match((await changed.readFile(id, 'LEAD.md')).content, /T3 Review, codex, planned/);
+  assert.match((await changed.readFile(id, 'LEAD.md')).content, /T3 Review, planned/);
   await changed.answer(id, waitingId, 'Yes');
   assert.equal(changed.read(id).tasks[0].state, 'working');
 });

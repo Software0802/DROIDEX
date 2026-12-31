@@ -7,8 +7,14 @@ import {
   PROJECT_TASK_STATES,
   PROJECT_WORKER_STATES,
   PROVIDER_KINDS,
+  WORK_KINDS,
+  WORK_LEVELS,
 } from '@droidex/protocol';
-import { computerAccessSchema, reasoningEffortSchema } from '@droidex/protocol/wire';
+import {
+  computerAccessSchema,
+  reasoningEffortSchema,
+  workerRouteSchema,
+} from '@droidex/protocol/wire';
 
 import { writeFileAtomically } from './atomicWrite.js';
 import {
@@ -463,6 +469,36 @@ const worktreeRegistrationSchema = z
   })
   .strict();
 
+const stoppedStart = z.object({
+  id: text,
+  level: z.enum(WORK_LEVELS),
+  shape: z.object({
+    kind: z.enum(WORK_KINDS),
+    basis: text.optional(),
+    level: z.enum(WORK_LEVELS).optional(),
+    asked: z.boolean().optional(),
+    redo: z
+      .object({ of: workerId, count: z.number().int().positive(), level: z.enum(WORK_LEVELS) })
+      .optional(),
+  }),
+  named: z
+    .object({
+      model: text.optional(),
+      harness: z.enum(PROVIDER_KINDS).optional(),
+      profile: z.enum(['main', ...DROID_PROFILES]).optional(),
+    })
+    .optional(),
+  harness: z.enum(PROVIDER_KINDS),
+  resetsAt: time.optional(),
+  tasks: z.array(text),
+  room: z.array(z.object({ harness: z.enum(PROVIDER_KINDS), model: text, name: text })),
+  answer: z
+    .union([z.literal('wait'), z.object({ harness: z.enum(PROVIDER_KINDS), model: text })])
+    .optional(),
+  back: z.literal(true).optional(),
+  createdAt: time,
+});
+
 const recordShape = {
   id: z.string().uuid(),
   name: text,
@@ -532,6 +568,9 @@ const recordShape = {
       })
       .strict(),
   ),
+  dispatch: z
+    .object({ routes: z.record(workerId, workerRouteSchema), stops: z.array(stoppedStart) })
+    .optional(),
   conditionRevision: z.number().int().nonnegative().optional(),
   conditions: z.array(acceptanceConditionSchema).optional(),
   deliveryStages: deliveryStagesStateSchema.optional(),
@@ -990,6 +1029,7 @@ function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<strin
 
 const RECORD_FIELDS_LEGACY_DROPS = [
   'autoCleanup',
+  'dispatch',
   'conditionRevision',
   'conditions',
   'deliveryStages',

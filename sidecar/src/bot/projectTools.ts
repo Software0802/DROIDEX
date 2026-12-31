@@ -149,7 +149,7 @@ async function sendToProject(
   else if (!item) throw new Error('That is no longer waiting. Read the Project again.');
   else if (item.kind === 'gate')
     throw new Error('Only the user approves this, in the Project. Tell them it waits for them.');
-  else if (item.kind === 'failure' && item.choices) {
+  else if (item.kind === 'failure' && (item.choices || item.options.includes(text))) {
     await runtime.answerFailure(projectId, item.id, text, 'bot');
     if (item.options.includes(text)) runtime.recordAnswer(projectId, item.text, `${text} (Bot)`);
   } else await projects.answer(projectId, item.id, text, 'bot');

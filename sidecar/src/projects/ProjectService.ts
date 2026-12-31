@@ -13,6 +13,8 @@ import type {
   UnreadableProject,
 } from '@droidex/protocol';
 
+import { DispatchSettingsFile } from './dispatchSettings.js';
+import { lastUsed, settledStops, withRoute } from './dispatchStops.js';
 import {
   editTeamLine,
   parsePlan,
@@ -282,6 +284,8 @@ export class ProjectService {
   private owners?: { records: ProjectRecord[]; bySession: Map<string, ProjectRecord> };
 
   private library?: ArtifactSource;
+  /** The work levels every Project shares. */
+  readonly dispatch: DispatchSettingsFile;
 
   private constructor(
     private readonly store: ProjectStore,
@@ -291,7 +295,9 @@ export class ProjectService {
     private readonly now: () => number,
     private readonly quarantined: readonly QuarantinedProject[],
     private readonly diagnostics: ProjectStorageDiagnostics,
-  ) {}
+  ) {
+    this.dispatch = new DispatchSettingsFile(join(folder.rootDir(), 'dispatch.json'));
+  }
 
   /** Pure read-only inspection of Projects storage without writing, repairing, or migrating. */
   static inspectReadOnly(
@@ -1150,6 +1156,30 @@ export class ProjectService {
     });
   }
 
+  /** Saves a change to the starts a spent allowance stopped, and wakes the lead with `tell`. */
+  changeStops(
+    projectId: string,
+    change: (record: ProjectRecord) => { record: ProjectRecord; tell?: string } | undefined,
+    checkCurrent?: () => void,
+  ): Promise<boolean> {
+    return this.change(async () => {
+      checkCurrent?.();
+      const record = this.find(projectId);
+      const next = record && record.archivedAt === undefined ? change(record) : undefined;
+      if (!next) return false;
+      const { tell } = next;
+      const inbox = tell
+        ? this.appendWake(next.record, this.leadWake('report', tell))
+        : next.record.inbox;
+      await this.writeLeadAfter(await this.replace({ ...next.record, inbox }, checkCurrent));
+      return true;
+    });
+  }
+
+  modelsLastUsed(): Map<string, number> {
+    return lastUsed(this.records);
+  }
+
   setAutoCleanup(projectId: string, enabled: boolean): Promise<ProjectView> {
     return this.change(async () => {
       const record = await this.replace({
@@ -1382,12 +1412,11 @@ export class ProjectService {
     previous: string | undefined,
     baseVersion?: string,
     checkCurrent?: () => void,
-    moving?: string,
   ) {
     const plan = parsePlan(content);
     if (!plan.ok) throw new Error(plan.problems.join('\n'));
     const oldPlan = previous === undefined ? undefined : parsePlan(previous);
-    checkPlanEdits(record, plan.value, oldPlan?.ok ? oldPlan.value : undefined, moving);
+    checkPlanEdits(record, plan.value, oldPlan?.ok ? oldPlan.value : undefined);
     const reconciledTasks = reconcileTasks(record, plan.value);
     const { tasks, conditions } = invalidateConditionsForPlanChanges(
       record.tasks,
@@ -1421,7 +1450,7 @@ export class ProjectService {
 
   remember(
     projectId: string,
-    section: 'rules' | 'decisions' | 'routing',
+    section: 'rules' | 'decisions',
     text: string,
     replaces: string | undefined,
     checkCurrent: () => void,
@@ -1855,7 +1884,7 @@ export class ProjectService {
       });
       return {
         ...admission,
-        ...(await this.bindWorker(next, taskId, bound, {
+        ...(await this.bindWorker(withRoute(next, taskId, bound.id, launch.route), taskId, bound, {
           ...launch,
           checkCurrent: checkWithRules,
         })),
@@ -2712,30 +2741,6 @@ export class ProjectService {
     await this.store.clearHandoffUndo();
   }
 
-  /** The user's move tap: PLAN.md takes the task's new harness, which the lead cannot change itself. Returns the one it had. */
-  setTaskHarness(
-    projectId: string,
-    taskId: string,
-    harness: ProviderKind,
-    checkCurrent: () => void,
-  ): Promise<ProviderKind> {
-    return this.change(async () => {
-      checkCurrent();
-      const record = this.leadRecord(projectId);
-      const file = await this.readPlan(projectId);
-      const parsed = file && parsePlan(file.content);
-      if (!file || !parsed?.ok)
-        throw new Error(`PLAN.md could not be read, so ${taskId} was not moved.`);
-      const spec = parsed.value.tasks.find((t) => t.id === taskId);
-      if (!spec) throw new Error(`${taskId} is no longer in PLAN.md.`);
-      const tasks = parsed.value.tasks.map((t) => (t === spec ? { ...t, harness } : t));
-      const content = renderPlan({ ...parsed.value, tasks });
-      if (content !== file.content)
-        await this.writePlan(record, content, file.content, file.version, checkCurrent, taskId);
-      return spec.harness;
-    });
-  }
-
   beginRescue(projectId: string, taskId: string, rescue: ProjectRescue): Promise<void> {
     return this.change(async () => {
       const record = this.leadRecord(projectId);
@@ -3243,7 +3248,7 @@ export class ProjectService {
   private async replace(record: ProjectRecord, checkCurrent?: () => void): Promise<ProjectRecord> {
     const updatedAt = this.now();
     const next = revalidateIndependentReviews(
-      reconcileWaiting({ ...record, updatedAt }, updatedAt),
+      reconcileWaiting(settledStops({ ...record, updatedAt }), updatedAt),
       updatedAt,
     );
     await this.save(

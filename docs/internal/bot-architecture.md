@@ -84,7 +84,7 @@ owner for that job.
 | `classifyApproval`, `worktreeGateContext`, `requestsSandboxAccess` | `sidecar/src/projects/gateApproval.ts` | **Reuse as is** for classification only. Classification is not containment (4.3). |
 | `classifyGatePrompt`, `GateKind` | `sidecar/src/projects/gateNet.ts` | **Reuse.** |
 | `ProjectCommandGrant`, `consumeCommandGrant` | `sidecar/src/projects/types.ts`, `sidecar/src/projects/ProjectService.ts` | **Pattern** for Bot's one-shot grants, with the eligibility rules in 4.4. |
-| `rankHarnesses`, `classifyModelCost` | `sidecar/src/projects/routing.ts` | **Not used for ranking**; see 4.9. |
+| `routeWork`, `classifyModelCost` | `sidecar/src/projects/dispatchRouting.ts`, `sidecar/src/projects/leadModel.ts` | **Not used for ranking**; see 4.9. |
 | `createThreadWorkspace`, `removeThreadWorkspace` | `sidecar/src/projects/threadWorkspace.ts` | **Extend.** Today it picks the branch and path during creation (`freeBranch`, `freeWorktreePath`, lines 38 to 63). Bot allocates both in its launch intent first, so creation takes an exact branch and path and fails if either is taken by anything else. |
 | port ranges | `sidecar/src/projects/portRanges.ts` | **Reuse.** |
 | harness failure parsing | `sidecar/src/projects/harnessFailures.ts` | **Reuse** the parsing (limit, sign-out, reset time). Bot never moves a child. |

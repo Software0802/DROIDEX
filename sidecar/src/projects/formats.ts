@@ -126,7 +126,7 @@ export function renderPlan(plan: ProjectPlan): string {
       '',
       `## ${task.id}: ${task.title}`,
       field('owner', task.owner),
-      `harness: ${task.harness}`,
+      ...(task.harness ? [`harness: ${task.harness}`] : []),
       `order: ${String(task.order)}`,
       ...(task.dependsOn ? [`depends on: ${task.dependsOn.join(', ') || 'none'}`] : []),
       ...(task.reviews ? [`reviews: ${task.reviews}`] : []),
@@ -166,10 +166,6 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
     const doneWhen = values.get('done when');
     const assumptions = list(values.get('assumptions') ?? '');
     if (!owner) problems.push(`${id} needs an "owner:" line naming its role, such as builder.`);
-    if (!taskHarness)
-      problems.push(
-        `${id} needs a "harness:" line naming one of ${PROJECT_HARNESSES.join(', ')}; it has "${values.get('harness') ?? ''}".`,
-      );
     if (!order || !/^[1-9]\d*$/.test(order) || !Number.isSafeInteger(Number(order)))
       problems.push(`${id} needs an "order:" line with a whole number from 1.`);
     if (reviews !== undefined && !TASK_ID.test(reviews))
@@ -178,12 +174,12 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
       problems.push(`${id} needs a "done when:" line with a check someone can run or see.`);
     if (!assumptions)
       problems.push(`${id} needs "assumptions:" with "- " lines, or the word none.`);
-    if (owner && taskHarness && order && doneWhen && assumptions)
+    if (owner && order && doneWhen && assumptions)
       tasks.push({
         id,
         title: title.trim(),
         owner,
-        harness: taskHarness,
+        ...(taskHarness && { harness: taskHarness }),
         order: Number(order),
         ...(dependencies !== undefined && {
           dependsOn: dependencies === 'none' ? [] : dependencies.split(',').map((id) => id.trim()),
@@ -199,7 +195,9 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
   function visit(task: ProjectPlanTask) {
     if (visited.has(task.id)) return;
     if (visiting.has(task.id)) {
-      problems.push(`Circular dependency at ${task.id}.`);
+      problems.push(
+        `Circular dependency at ${task.id}. When only part of a task gives what the other needs, split that part into its own task, or fold the waiter into the task it waits on; remove a dependency only when it names the wrong task.`,
+      );
       return;
     }
     visiting.add(task.id);
@@ -225,10 +223,6 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
     if (task.reviews === task.id) problems.push(`${task.id} cannot review itself.`);
     else if (!reviewed)
       problems.push(`${task.id} reviews ${task.reviews}, which is not in the plan.`);
-    else if (reviewed.harness === task.harness)
-      problems.push(
-        `${task.id} reviews ${reviewed.id} on the same harness (${task.harness}); a review runs on another harness.`,
-      );
   }
   return result(problems, { goal: goal ?? '', tasks });
 }
@@ -296,19 +290,6 @@ function teamRoute(entry: string): TeamRoute | undefined {
   return { kind: route[1].trim(), harnesses };
 }
 
-/** Ranking can use complete preferences while the rest of TEAM.md is still a draft. */
-export function parseTeamRouting(text: string): TeamRoute[] {
-  const routing: TeamRoute[] = [];
-  for (const section of sections(lines(text)).found) {
-    if (section.heading.text.slice(3).trim() !== 'Routing') continue;
-    for (const { text } of teamBullets(section.lines)) {
-      const route = teamRoute(text);
-      if (route) routing.push(route);
-    }
-  }
-  return routing;
-}
-
 export function parseTeam(text: string): Parsed<Team> {
   const problems: string[] = [];
   const items = teamEntries(text, problems);
@@ -348,7 +329,7 @@ export function renderTeam(team: Team): string {
 
 export function editTeamLine(
   content: string,
-  section: 'rules' | 'decisions' | 'routing',
+  section: 'rules' | 'decisions',
   text: string,
   replaces?: string,
 ): string {
@@ -619,7 +600,7 @@ export function renderLead(record: ProjectRecord, plan: ProjectPlan | undefined)
     ...(tasks.length
       ? tasks.map(
           (task) =>
-            `  ${task.id} ${task.title}, ${task.harness}, ${task.state}, tasks/${task.id}/HANDOFF.md${task.resolved ? `, verified: ${task.resolved}` : ''}`,
+            `  ${task.id} ${task.title}, ${task.state}, tasks/${task.id}/HANDOFF.md${task.resolved ? `, verified: ${task.resolved}` : ''}`,
         )
       : ['  none']),
     `waiting on you: ${record.waiting.length ? '' : 'none'}`.trimEnd(),

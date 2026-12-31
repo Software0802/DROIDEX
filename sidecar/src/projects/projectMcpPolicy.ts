@@ -15,7 +15,6 @@ export const LEAD_TOOL_NAMES = [
   'record_condition_evidence',
   'verify_merge_proof',
   'record_task_commit',
-  'route',
   'check_limits',
   'message_agent',
   'answer_agent',

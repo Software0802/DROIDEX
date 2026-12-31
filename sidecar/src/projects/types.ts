@@ -7,7 +7,10 @@ import type {
   ProjectWorkerView,
   ProviderKind,
   ReasoningEffort,
+  WorkLevel,
+  WorkerRoute,
 } from '@droidex/protocol';
+import type { Named, WorkShape } from './dispatchRouting.js';
 import type { GateKind } from './gateNet.js';
 
 /** Launch settings kept while a worker is waiting for admission. */
@@ -494,6 +497,30 @@ export interface WorktreeRegistration {
   registeredAt: number;
 }
 
+/** Starts one spent allowance stopped, until it is back or the user chooses another model. */
+export interface StoppedStart {
+  /** Also the id of the card that asks the user. */
+  id: string;
+  level: WorkLevel;
+  shape: WorkShape;
+  named?: Named;
+  harness: ProviderKind;
+  resetsAt?: number;
+  /** The tasks still waiting. */
+  tasks: string[];
+  room: { harness: ProviderKind; model: string; name: string }[];
+  answer?: 'wait' | { harness: ProviderKind; model: string };
+  /** Its allowance is back. Kept until its task starts, for what only the user can allow. */
+  back?: true;
+  createdAt: number;
+}
+
+interface ProjectDispatch {
+  /** Why each worker runs on its model, by worker id. */
+  routes: Partial<Record<string, WorkerRoute>>;
+  stops: StoppedStart[];
+}
+
 export interface ProjectRecord {
   /** A UUID, which also names the Project folder. */
   id: string;
@@ -511,6 +538,7 @@ export interface ProjectRecord {
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];
   tasks: ProjectTask[];
+  dispatch?: ProjectDispatch;
   /** Monotonic revision incremented on every acceptance condition add/edit/delete/bind/unbind. */
   conditionRevision?: number;
   /** Fixed-denominator acceptance conditions bound to exact revisions and evidence. */

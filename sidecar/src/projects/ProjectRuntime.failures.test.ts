@@ -23,7 +23,6 @@ import {
 } from '../testing/projectRuntimeFixture.js';
 import { chatCommand } from '../testing/sessionManagerTestContext.js';
 import { createProjectCommandHandler } from './bridge.js';
-import { parsePlan } from './formats.js';
 
 const goal = 'Add a CHANGELOG entry and a test for it';
 const task = {
@@ -38,14 +37,14 @@ const plan = {
       ...task,
       id: 'T1',
       title: 'Add the CHANGELOG entry',
-      harness: 'codex',
+      depends_on: [],
       done_when: 'CHANGELOG.md has the entry',
     },
     {
       ...task,
       id: 'T2',
       title: 'Add a test for the entry',
-      harness: 'droid',
+      depends_on: [],
       done_when: 'npm test passes',
     },
   ],
@@ -86,6 +85,8 @@ async function twoHarnessProject(t: TestContext) {
   h.runtime.createQueue.push(second);
   await call('start_agent', {
     task: 'T1',
+    kind: 'implement',
+    harness: 'codex',
     task_text: 'Add the entry under Unreleased.',
     may_touch: ['CHANGELOG.md'],
     effort: 'xhigh',
@@ -93,6 +94,8 @@ async function twoHarnessProject(t: TestContext) {
   await projects.readFile(id, 'TEAM.md');
   await call('start_agent', {
     task: 'T2',
+    kind: 'implement',
+    harness: 'droid',
     task_text: 'Test that the entry is there.',
     may_touch: ['test/**'],
   });
@@ -230,6 +233,8 @@ async function reportingWorker(t: TestContext) {
   const { app_session_id: appSessionId }: { app_session_id: string } = JSON.parse(
     await callLead('start_agent', {
       task: 'T2',
+      kind: 'implement',
+      harness: 'droid',
       task_text: 'Test the entry.',
       may_touch: ['test/**'],
     }),
@@ -461,15 +466,6 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   assert.equal(resumed.worktree, t1.worktree);
   assert.equal(resumed.state, 'working');
   assert.equal(h.manager.sessionSummary(resumed.appSessionId ?? '')?.cwd, t1.worktree);
-  const written = parsePlan((await p.projects.readPlan(p.id))?.content ?? '');
-  assert.ok(written.ok);
-  assert.deepEqual(
-    written.value.tasks.map(({ id, harness }) => [id, harness]),
-    [
-      ['T1', 'droid'],
-      ['T2', 'droid'],
-    ],
-  );
   assert.deepEqual(record().waiting, []);
   await (
     await workerTools(resumed.appSessionId)
@@ -499,7 +495,7 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   );
 });
 
-test('a rescue that ends its turn without a report is closed, and a move that cannot start leaves PLAN.md as it was', async (t) => {
+test('a rescue that ends its turn without a report is closed, and a move that cannot start leaves the worker as it was', async (t) => {
   const p = await twoHarnessProject(t);
   const { h, call, first, record, worker, workerTools } = p;
   const t1 = worker('T1');
@@ -529,7 +525,7 @@ test('a rescue that ends its turn without a report is closed, and a move that ca
     item.text,
     /HANDOFF\.md may be behind its worktree, and no rescue could rewrite it\.$/,
   );
-  // A move whose new chat cannot start leaves T1 paused on Codex in PLAN.md, still offered.
+  // A move whose new chat cannot start leaves T1 paused on Codex, still offered.
   const moveTo = item.options.find((option) => /Droid/.test(option));
   assert.ok(moveTo);
   h.runtime.createQueue.push(new Error('Droid could not start.'));
@@ -538,9 +534,6 @@ test('a rescue that ends its turn without a report is closed, and a move that ca
     record().waiting.map(({ id }) => id),
     [item.id],
   );
-  const written = parsePlan((await p.projects.readPlan(p.id))?.content ?? '');
-  assert.ok(written.ok);
-  assert.equal(written.value.tasks[0].harness, 'codex');
   assert.equal(worker('T1').state, 'paused');
   assert.equal(worker('T1').harness, 'codex');
 });
@@ -610,7 +603,7 @@ test('a failed lead leaves its workers running, queues their reports, and one ta
   assert.match(prompt, /T2 done\nThe test for the entry passes\./);
   const restarted = record().lead.appSessionId;
   assert.ok(restarted && restarted !== 'lead');
-  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-8');
+  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-9');
   assert.deepEqual(record().waiting, []);
   assert.deepEqual(record().inbox, []);
   assert.equal(worker('T1').state, 'working');

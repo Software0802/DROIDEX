@@ -462,7 +462,9 @@ function TaskCard({
   return (
     <HoverCard
       icon={worker && <ProjectAgentAvatar agent={workerAgent(worker)} />}
-      context={worker ? <WorkerContext worker={worker} /> : spec && PROVIDER_LABELS[spec.harness]}
+      context={
+        worker ? <WorkerContext worker={worker} /> : spec?.harness && PROVIDER_LABELS[spec.harness]
+      }
       title={task.title}
       notes={notes}
     />

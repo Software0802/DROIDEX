@@ -115,6 +115,8 @@ export interface BotSuggestedTask {
   sources: BotTaskSource[];
   /** When Bot wrote it down. Absent for what DROIDEX found, which it checks again every few minutes. */
   notedAt?: number;
+  /** The Bot that wrote it, whose alone it is. Absent for what is the first Bot's otherwise. */
+  botId?: string;
 }
 
 /** A task the user does not want suggested again. */

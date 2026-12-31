@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { CornerDownLeft, X } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
 import { useBotClient, useBotId } from '../../../features/bot/bot';
-import { useBotTasks, useLookForBotTasks } from '../../../features/suggestions/useSuggestedTasks';
+import { useLookForBotTasks } from '../../../features/suggestions/useSuggestedTasks';
+import { useOwnTasks } from './useOwnTasks';
 import { markdownToPlainText } from '../../../lib/markdownText';
 import { workspaceName } from '../../../lib/workspaces';
 import { EASE_SMOOTH_OUT, SPRING, TRANSITION, prefersReducedMotion } from '../../../lib/motion';
@@ -72,7 +73,7 @@ export function BotComposer({
   const free = met && !answering;
   const predictions = usePromptPredictions(ownChat ?? null, { drafting, free }, 'botPredictions');
   useLookForBotTasks();
-  const { tasks } = useBotTasks();
+  const { tasks } = useOwnTasks();
   const bubbles = free && !drafting ? bubblesFor(snapshot, entries, predictions, tasks) : [];
 
   // You open a chat to write in it, and the welcome hands the keyboard over here.

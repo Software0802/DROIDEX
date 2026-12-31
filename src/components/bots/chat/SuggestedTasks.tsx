@@ -2,7 +2,7 @@ import { useBotClient } from '../../../features/bot/bot';
 import { useState } from 'react';
 import { Lightbulb } from '@droidex/icons';
 import type { BotSuggestedTask } from '@droidex/protocol';
-import { useBotTasks } from '../../../features/suggestions/useSuggestedTasks';
+import { useOwnTasks } from './useOwnTasks';
 import { useStoreDispatch } from '../../../hooks/useStore';
 import { workspaceName } from '../../../lib/workspaces';
 import { Button } from '../../ui/Button';
@@ -14,7 +14,7 @@ import { showPage } from './botUi';
 
 /** What the bot could take on next, each one ready to start. */
 export function SuggestedTasks() {
-  const { isOn, tasks, still } = useBotTasks();
+  const { isOn, tasks, still } = useOwnTasks();
   const dispatch = useStoreDispatch();
   if (isOn === undefined || (isOn && tasks.length === 0)) return null;
   return (

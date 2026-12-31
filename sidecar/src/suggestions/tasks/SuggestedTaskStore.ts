@@ -68,6 +68,9 @@ const MIGRATIONS = [
   `
   ALTER TABLE written_tasks ADD COLUMN outline TEXT;
   `,
+  `
+  ALTER TABLE written_tasks ADD COLUMN bot TEXT;
+  `,
 ];
 
 type Brief = Pick<WrittenTask, 'title' | 'prompt'>;
@@ -125,7 +128,7 @@ export class SuggestedTaskStore {
   writtenTasks(workspace: string): WrittenTask[] {
     return this.db
       .prepare(
-        `SELECT key, title, prompt, outline, chat, ts, said, said_at AS saidAt
+        `SELECT key, title, prompt, outline, chat, ts, said, said_at AS saidAt, bot
          FROM written_tasks WHERE workspace = ? ORDER BY ts DESC`,
       )
       .all(workspace)
@@ -135,14 +138,20 @@ export class SuggestedTaskStore {
       }));
   }
 
+  /** The one by that name, as `write` and `withdraw` tell them apart. */
+  named(workspace: string, title: string): WrittenTask | undefined {
+    const key = briefKey(title);
+    return this.writtenTasks(workspace).find((task) => task.key === key);
+  }
+
   /** In place of a brief of the same name. */
   write(workspace: string, task: Omit<WrittenTask, 'key'>): void {
-    const { title, prompt, outline, chat, ts, said, saidAt } = task;
+    const { title, prompt, outline, chat, ts, said, saidAt, bot = null } = task;
     this.withdraw(workspace, title);
     this.db
       .prepare(
-        `INSERT INTO written_tasks (workspace, key, title, prompt, outline, chat, ts, said, said_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO written_tasks (workspace, key, title, prompt, outline, chat, ts, said, said_at, bot)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         workspace,
@@ -154,6 +163,7 @@ export class SuggestedTaskStore {
         ts,
         said,
         saidAt,
+        bot,
       );
   }
 

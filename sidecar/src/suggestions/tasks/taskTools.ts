@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { BotTaskOutline } from '@droidex/protocol';
 import { z } from 'zod';
+import type { BotCaller } from '../../automations/automationCatalog.js';
 import { sessionTool } from '../../mcpToolUtils.js';
 
 const title = z.string().trim().min(1).max(80);
@@ -51,8 +52,8 @@ export type WrittenBrief = z.infer<typeof suggestInput> & { outline?: BotTaskOut
 
 export interface TaskSuggester {
   /** In the chat's own folder, unless another is named. */
-  suggest(appSessionId: string, brief: WrittenBrief, folder?: string): object;
-  withdraw(appSessionId: string, title: string, folder?: string): object;
+  suggest(appSessionId: string, brief: WrittenBrief, folder?: string, bot?: BotCaller): object;
+  withdraw(appSessionId: string, title: string, folder?: string, bot?: BotCaller): object;
 }
 
 // Bot works in many folders, so it says which one.
@@ -85,7 +86,7 @@ export function taskTools(appSessionId: () => string, tasks: TaskSuggester) {
 }
 
 /** What Bot leaves shows in its own panel only. */
-export function botTaskTools(appSessionId: () => string, tasks: TaskSuggester) {
+export function botTaskTools(appSessionId: () => string, tasks: TaskSuggester, bot: BotCaller) {
   return [
     sessionTool(
       'task_suggest',
@@ -94,7 +95,9 @@ export function botTaskTools(appSessionId: () => string, tasks: TaskSuggester) {
       {
         caller: appSessionId,
         run: (caller, { folder: cwd, summary, steps, ...brief }) =>
-          Promise.resolve(tasks.suggest(caller, { ...brief, outline: { summary, steps } }, cwd)),
+          Promise.resolve(
+            tasks.suggest(caller, { ...brief, outline: { summary, steps } }, cwd, bot),
+          ),
       },
     ),
     sessionTool(
@@ -103,7 +106,8 @@ export function botTaskTools(appSessionId: () => string, tasks: TaskSuggester) {
       z.object({ title, folder }),
       {
         caller: appSessionId,
-        run: (caller, input) => Promise.resolve(tasks.withdraw(caller, input.title, input.folder)),
+        run: (caller, input) =>
+          Promise.resolve(tasks.withdraw(caller, input.title, input.folder, bot)),
       },
     ),
   ];

@@ -51,7 +51,7 @@ export function useQueuedPromptDelivery({
     limited.current = usageLimited;
   }, [usageLimited]);
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       generation.current += 1;
     },
@@ -70,9 +70,13 @@ export function useQueuedPromptDelivery({
     if (!queueHead()) return;
     if (!isSessionIdle() || limited.current) return;
     const capturedGeneration = generation.current;
+    const preparation = store.preparations.start(store.getState().sessions[appSessionId]);
+    const cancelled = () => preparation.signal.aborted || generation.current !== capturedGeneration;
     try {
       await guard.run(async () => {
+        if (cancelled()) return;
         if (cwd) await markGitTurnStart(cwd, appSessionId);
+        if (cancelled()) return;
         // Edits and reorders may land while the baseline is captured or the
         // files are checked. Only the current head can be sent, and one that
         // cannot go, or fails to, stays in the queue.
@@ -82,19 +86,14 @@ export function useQueuedPromptDelivery({
         while (head && head !== checked) {
           checked = head;
           problem = await queuedLibraryProblem(head);
+          if (cancelled()) return;
           head = queueHead();
         }
         // The guard serialises queued deliveries, not interactive sends: the
         // user can start a turn while the git baseline is captured, and this
         // prompt must wait for that turn instead of joining it. The generation
         // moves when this composer leaves the session.
-        if (
-          isAppUpdateInstalling() ||
-          !isSessionIdle() ||
-          limited.current ||
-          generation.current !== capturedGeneration
-        )
-          return;
+        if (isAppUpdateInstalling() || !isSessionIdle() || limited.current) return;
         if (!head) return;
         if (problem !== null) {
           toast.error(`Your queued prompt was not sent. ${problem}`);
@@ -136,7 +135,9 @@ export function useQueuedPromptDelivery({
         dispatch({ type: 'REMOVE_QUEUED_PROMPT', appSessionId, id: head.id });
       });
     } catch (error) {
-      console.error('[PromptInput] queued delivery failed:', error);
+      if (!cancelled()) console.error('[PromptInput] queued delivery failed:', error);
+    } finally {
+      preparation.finish();
     }
   }, [appSessionId, cwd, dispatch, guard, store]);
 

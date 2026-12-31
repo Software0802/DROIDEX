@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, type ReactNode } from 'react';
 import type { DesignReference } from '@droidex/protocol';
 import type {
   ComposerDraftImage,
@@ -8,6 +8,7 @@ import type {
 import { pictureName } from '../../lib/fileKind';
 import { imageSrc, imageThumbSrc } from '../../lib/localImage';
 import type { StagedLibraryArtifact } from '../../features/library/stagedLibraryArtifacts';
+import { LazyBoundary } from '../ui/LazyBoundary';
 import { DesignMarkChip } from './DesignMarkChip';
 import { CanvasImageChip } from './CanvasImageChip';
 import { ImageChip } from './ImageChip';
@@ -16,9 +17,12 @@ import { ChipRow } from './ChipRow';
 import { PastedTextChip } from './PastedTextChip';
 import type { CanvasImageReference } from './useCanvasImageReferences';
 
+export { ComposerImageViewer } from './ComposerImageViewer';
+
 const StagedLibraryChips = lazy(() => import('./StagedLibraryChips'));
 
 interface ComposerAttachmentsProps {
+  libraryError: ReactNode;
   draftKey: string;
   pastedTexts: readonly ComposerDraftPastedText[];
   onChangePastedText: (id: string, text: string) => void;
@@ -34,14 +38,14 @@ interface ComposerAttachmentsProps {
   canvasReferenceOf: (sequence: number) => CanvasImageReference | undefined;
   onInsertMark: (mark: DesignReference) => void;
   onRemoveMark: (mark: DesignReference) => void;
-  onOpenImage: (image: ComposerDraftImage) => void;
+  onOpenImage: (key: string) => void;
   onRemoveImage: (image: ComposerDraftImage) => void;
   onRemoveFile: (id: string) => void;
-  onOpenPath: (path: string) => void;
   onRemovePath: (path: string) => void;
 }
 
 export function ComposerAttachments({
+  libraryError,
   draftKey,
   pastedTexts,
   onChangePastedText,
@@ -60,7 +64,6 @@ export function ComposerAttachments({
   onOpenImage,
   onRemoveImage,
   onRemoveFile,
-  onOpenPath,
   onRemovePath,
 }: ComposerAttachmentsProps) {
   const tileCount =
@@ -76,9 +79,9 @@ export function ComposerAttachments({
       {tileCount > 0 && (
         <ChipRow count={tileCount}>
           {libraryArtifacts.length > 0 && (
-            <Suspense fallback={null}>
+            <LazyBoundary error={libraryError}>
               <StagedLibraryChips draftKey={draftKey} items={libraryArtifacts} />
-            </Suspense>
+            </LazyBoundary>
           )}
           {designMarks.map((mark) => (
             <DesignMarkChip
@@ -99,7 +102,7 @@ export function ComposerAttachments({
               imageSrc(image.path, workspaceRoot) ??
               '';
             const open = () => {
-              onOpenImage(image);
+              onOpenImage(image.id);
             };
             const remove = () => {
               onRemoveImage(image);
@@ -146,7 +149,7 @@ export function ComposerAttachments({
                 src={src}
                 name={pictureName(path)}
                 onOpen={() => {
-                  onOpenPath(path);
+                  onOpenImage(path);
                 }}
                 onRemove={remove}
               />

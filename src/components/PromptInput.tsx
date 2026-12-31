@@ -36,8 +36,7 @@ import { useComposerDraft } from './composer/useComposerDraft';
 import { useVoiceControls } from '../features/voice/VoiceProvider';
 import { canUseVoice } from '../features/voice/voiceAvailability';
 import { useComposerFileDrop } from '../hooks/useComposerFileDrop';
-import { ComposerAttachments } from './composer/ComposerAttachments';
-import { ComposerImageViewer } from './composer/ComposerImageViewer';
+import type * as AttachmentModule from './composer/ComposerAttachments';
 import { isDrawableImage } from '../lib/images';
 import { partitionImagePaths } from '../lib/localImage';
 import { isDurableAttachmentPath } from '../lib/fileKind';
@@ -162,6 +161,14 @@ import { toast } from '../lib/toast';
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
 const ComposerEditor = lazy(() => import('./composer/ComposerEditor'));
+const attachmentError = (
+  <p role="alert" className="px-3 pt-2 text-caption text-danger">
+    Can’t preview attachments. You can still send your draft.
+  </p>
+);
+const loadingAttachments = (
+  <p className="skeleton-slow-note px-3 pt-2 text-caption text-muted">Loading attachments…</p>
+);
 const ComposerQuotes = lazy(() => import('./composer/ComposerQuotes'));
 const loadSelectionMenu = () => import('./composer/SelectionMenu');
 const LazySelectionMenu = lazy(loadSelectionMenu);
@@ -615,14 +622,18 @@ export default function PromptInput({
     fileAttachments.files.length +
     designMarks.length +
     libraryArtifacts.length;
+  // Files attached as paths (the @ menu, the picker, or a queued prompt brought
+  // back for editing) show as thumbnails when they are displayable images, so a
+  // pasted image looks the same before queueing and after reopening it.
+  const { images: attachedImagePaths, files: attachedDocumentPaths } =
+    partitionImagePaths(attachedFiles);
   const removeLastAttachment = () => {
-    const { images, files: documents } = partitionImagePaths(attachedFiles);
     const removal = chipRemovedByBackspace({
       pastedTextIds: pastedTexts.map((pasted) => pasted.id),
       pastedImageIds: imageAttachments.images.map((image) => image.id),
       pastedFileIds: fileAttachments.files.map((file) => file.id),
-      imagePaths: images,
-      documentPaths: documents,
+      imagePaths: attachedImagePaths,
+      documentPaths: attachedDocumentPaths,
     });
     if (removal === null) {
       const lastMark = designMarks.at(-1);
@@ -1267,9 +1278,12 @@ export default function PromptInput({
     submittingRef.current = true;
     // Only a send without a chat creates one, so only it needs a place held.
     const originHoldId = activeSession ? null : holdComposeOrigin();
+    const preparation = activeSession ? store.preparations.start(activeSession) : null;
+    preparation?.signal.addEventListener('abort', settleSubmit);
     try {
       await submitComposerPrompt({
         mode,
+        signal: preparation?.signal,
         runtimeReady,
         provider: composerProvider,
         harnessCommands,
@@ -1358,7 +1372,7 @@ export default function PromptInput({
       });
     } finally {
       if (originHoldId) dispatch({ type: 'RELEASE_COMPOSE_ORIGIN', holdId: originHoldId });
-      settleSubmit();
+      if (!preparation || preparation.finish()) settleSubmit();
     }
   };
 
@@ -1699,11 +1713,6 @@ export default function PromptInput({
     }
   };
 
-  // Files attached as paths (the @ menu, the picker, or a queued prompt brought
-  // back for editing) show as thumbnails when they are displayable images, so a
-  // pasted image looks the same before queueing and after reopening it.
-  const { images: attachedImagePaths, files: attachedDocumentPaths } =
-    partitionImagePaths(attachedFiles);
   // The "Start in" repo/worktree/branch row only applies while drafting a brand
   // new chat; it renders as the top section of the composer card.
   const showStartIn = !activeSession && (!!cwd || designComposer);
@@ -1880,6 +1889,7 @@ export default function PromptInput({
       onSubmitMode={(mode) => void handleSubmit(mode)}
       onStop={() => {
         if (!activeSession) return;
+        store.preparations.cancel(activeSession.appSessionId);
         returnSteersOnStop(dispatch, activeSession.appSessionId, activeSession.pendingSteers);
         interruptSession(activeSession.appSessionId);
       }}
@@ -1891,6 +1901,26 @@ export default function PromptInput({
   // Quotes stand on their own line above a one-line draft; everything else
   // attached opens the field up.
   const hasTiles = chipCount > pastedTexts.filter((pasted) => pasted.quoted).length;
+  const showTiles = !questionCoversField && hasTiles;
+  // The cards and viewer load together, but the viewer stays outside the drop target.
+  // Undefined while loading, null on failure.
+  const [preview, setPreview] = useState<typeof AttachmentModule | null>();
+  const needsPreview = showTiles && !preview;
+  useLayoutEffect(() => {
+    if (!needsPreview) return;
+    let cancelled = false;
+    void import('./composer/ComposerAttachments').then(
+      (module) => {
+        if (!cancelled) setPreview(module);
+      },
+      () => {
+        if (!cancelled) setPreview(null);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [needsPreview, chipCount]);
   // On touch a running turn's Stop stays beside a draft's Send.
   const stopBesideSend = touch && isLive && hasContent && !turnStarting && !voiceHere;
   // Two actions at the send's end leave the phone's chips less of the row.
@@ -2090,7 +2120,9 @@ export default function PromptInput({
         <StopBesideSend
           // The desktop Stop returns untaken steers to the draft; on touch the draft stays, so they drop.
           onStop={() => {
-            if (activeSession) interruptSession(activeSession.appSessionId);
+            if (!activeSession) return;
+            store.preparations.cancel(activeSession.appSessionId);
+            interruptSession(activeSession.appSessionId);
           }}
         />
       )}
@@ -2243,43 +2275,44 @@ export default function PromptInput({
               <SimulatorPictureChip appSessionId={activeSession.appSessionId} />
             </Suspense>
           )}
-          {!questionCoversField && hasTiles && (
-            <ComposerAttachments
-              draftKey={draftKey}
-              pastedTexts={pastedTexts}
-              onChangePastedText={(id, text) => {
-                composerDraft.updatePastedText(id, { text });
+          {needsPreview && (preview === null ? attachmentError : loadingAttachments)}
+          {showTiles && preview && (
+            <LazyBoundary key={draftKey} error={attachmentError} loading={loadingAttachments}>
+              <preview.ComposerAttachments
+                libraryError={attachmentError}
+                draftKey={draftKey}
+                pastedTexts={pastedTexts}
+                onChangePastedText={(id, text) => {
+                  composerDraft.updatePastedText(id, { text });
 
-                setRecalled();
-              }}
-              onRemovePastedText={composerDraft.removePastedText}
-              onMovePastedText={(pasted) => {
-                addToDraft(pasted.text);
-                composerDraft.removePastedText(pasted.id);
-                setRecalled();
-              }}
-              libraryArtifacts={libraryArtifacts}
-              designMarks={designMarks}
-              images={imageAttachments.images}
-              files={fileAttachments.files}
-              attachedImagePaths={attachedImagePaths}
-              attachedDocumentPaths={attachedDocumentPaths}
-              workspaceRoot={cwd}
-              canvasReferenceOf={canvasImages.referenceOf}
-              onInsertMark={(mark) => {
-                insertMarkReference(mark.anchor.mark);
-              }}
-              onRemoveMark={(mark) => {
-                if (activeSession) removeDesignMark(activeSession.appSessionId, mark.anchor.id);
-              }}
-              onOpenImage={(image) => {
-                setViewedImage(image.id);
-              }}
-              onRemoveImage={removeImage}
-              onRemoveFile={fileAttachments.remove}
-              onOpenPath={setViewedImage}
-              onRemovePath={removeAttachedPath}
-            />
+                  setRecalled();
+                }}
+                onRemovePastedText={composerDraft.removePastedText}
+                onMovePastedText={(pasted) => {
+                  addToDraft(pasted.text);
+                  composerDraft.removePastedText(pasted.id);
+                  setRecalled();
+                }}
+                libraryArtifacts={libraryArtifacts}
+                designMarks={designMarks}
+                images={imageAttachments.images}
+                files={fileAttachments.files}
+                attachedImagePaths={attachedImagePaths}
+                attachedDocumentPaths={attachedDocumentPaths}
+                workspaceRoot={cwd}
+                canvasReferenceOf={canvasImages.referenceOf}
+                onInsertMark={(mark) => {
+                  insertMarkReference(mark.anchor.mark);
+                }}
+                onRemoveMark={(mark) => {
+                  if (activeSession) removeDesignMark(activeSession.appSessionId, mark.anchor.id);
+                }}
+                onOpenImage={setViewedImage}
+                onRemoveImage={removeImage}
+                onRemoveFile={fileAttachments.remove}
+                onRemovePath={removeAttachedPath}
+              />
+            </LazyBoundary>
           )}
           {!questionCoversField && (
             <Suspense fallback={null}>
@@ -2417,14 +2450,16 @@ export default function PromptInput({
         )}
       </div>
 
-      <ComposerImageViewer
-        images={imageAttachments.images}
-        attachedPaths={attachedImagePaths}
-        workspaceRoot={cwd}
-        openKey={viewedImage}
-        onOpen={setViewedImage}
-        onCrop={imageAttachments.applyCrop}
-      />
+      {viewedImage !== null && preview && (
+        <preview.ComposerImageViewer
+          images={imageAttachments.images}
+          attachedPaths={attachedImagePaths}
+          workspaceRoot={cwd}
+          openKey={viewedImage}
+          onOpen={setViewedImage}
+          onCrop={imageAttachments.applyCrop}
+        />
+      )}
       {feedbackReport && (
         <Suspense fallback={null}>
           <LazyFeedbackModal

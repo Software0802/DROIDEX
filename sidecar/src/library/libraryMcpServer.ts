@@ -1,10 +1,11 @@
 import { createSdkMcpServer } from '@factory/droid-sdk/node';
 import { z } from 'zod';
-import type { ProviderKind } from '@droidex/protocol';
+import type { MemoryScope, ProviderKind } from '@droidex/protocol';
 import { workspaceKeyOf } from './LibraryMemory.js';
 import type { LibraryService } from './LibraryService.js';
 import { LIBRARY_MCP_SERVER_NAME } from './libraryMcpPolicy.js';
 import { resolveAndReadAllowedArtifactPath } from './librarySourcePath.js';
+import { isGlobal } from './memorySharing.js';
 import { isTidySession } from './memoryTidy.js';
 
 export { resolveAndReadAllowedArtifactPath };
@@ -18,6 +19,7 @@ interface LibrarySessionContextLookup {
   projectTitle?: string;
   /** Finds the memories of every workspace and Project. */
   everywhere?: boolean;
+  unknownTarget?: boolean;
 }
 
 function agentLabel(sessionTitle: string | undefined): string {
@@ -179,7 +181,23 @@ export function createLibraryMcpServer(
       projectTitle: info?.projectTitle,
       workspaceKey,
       everywhere: info?.everywhere,
+      shareGlobal: library.memory.sharesGlobal(info?.unknownTarget ? undefined : info),
     };
+  };
+
+  const requireVisible = (id: string, shareGlobal: boolean) => {
+    if (shareGlobal) return;
+    const entry = library.memory.find(id);
+    if (!entry || isGlobal(entry)) throw new Error('Memory entry not found.');
+  };
+
+  const requireWritable = (
+    info: ReturnType<typeof ctx>,
+    scope: MemoryScope,
+    workspaceKey = info.workspaceKey,
+  ) => {
+    if (!info.shareGlobal && isGlobal({ scope, workspaceKey, projectId: info.projectId }))
+      throw new Error('Global memory sharing is restricted for this chat.');
   };
 
   const artifactSaveTool = {
@@ -295,6 +313,7 @@ export function createLibraryMcpServer(
             reason: args.reason,
             limit: args.limit,
             everywhere: info.everywhere,
+            shareGlobal: info.shareGlobal,
             projectId: info.projectId,
             workspaceKey: info.workspaceKey,
             appSessionId: info.appSessionId,
@@ -330,6 +349,7 @@ export function createLibraryMcpServer(
         handler: (raw) => {
           const args = memoryGetSchema.parse(raw);
           const info = ctx();
+          requireVisible(args.id, info.shareGlobal);
           const entry = library.memory.get(args.id, {
             reason: args.reason,
             appSessionId: info.appSessionId,
@@ -349,6 +369,7 @@ export function createLibraryMcpServer(
           refuseWhileTidying();
           const args = memoryNoteSchema.parse(raw);
           const info = ctx();
+          requireWritable(info, args.scope);
           if (library.memory.refusals.has('added', args.text, workspaceKeyOf(info.workspaceKey)))
             throw new Error('The user removed this memory. Save it only if they ask you to.');
           const { entry, duplicate } = library.memory.remember({
@@ -376,6 +397,8 @@ export function createLibraryMcpServer(
           refuseWhileTidying();
           const args = memoryRememberSchema.parse(raw);
           const info = ctx();
+          requireWritable(info, args.scope, args.workspacePath);
+          if (args.replaces) requireVisible(args.replaces, info.shareGlobal);
           const { entry, duplicate, replaced } = library.memory.remember({
             scope: args.scope,
             kind: args.kind,
@@ -414,6 +437,7 @@ export function createLibraryMcpServer(
         handler: (raw) => {
           const args = memoryUpdateSchema.parse(raw);
           const info = ctx();
+          requireVisible(args.id, info.shareGlobal);
           if (tidying) library.tidy.requireTidyable(args.id);
           const { entry, duplicate } = library.memory.revise({
             id: args.id,
@@ -435,9 +459,11 @@ export function createLibraryMcpServer(
         inputSchema: memoryRetireShape,
         handler: (raw) => {
           const args = memoryRetireSchema.parse(raw);
+          const info = ctx();
+          requireVisible(args.id, info.shareGlobal);
           if (tidying) library.tidy.requireTidyable(args.id);
           const entry = library.memory.retire(args.id, {
-            label: agentLabel(ctx().sessionTitle),
+            label: agentLabel(info.sessionTitle),
             reason: args.reason,
           });
           return Promise.resolve(jsonReply({ retired: true, id: entry.id }));

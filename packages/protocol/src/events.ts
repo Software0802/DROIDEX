@@ -139,6 +139,7 @@ export type ServerEvent =
     }
   | {
       type: 'harness.cli.update.done';
+      requestId?: string;
       provider: HarnessCliProvider;
       ok: boolean;
       previousVersion?: string;
@@ -266,7 +267,7 @@ export type ServerEvent =
       items: unknown[];
       providerSessionId?: string | null;
     }
-  | { type: 'provider.status'; statuses: ProviderStatus[] }
+  | { type: 'provider.status'; statuses: ProviderStatus[]; requestId?: string }
   | { type: 'usage.updated'; usage: ProviderUsage }
   | { type: 'settings.defaults'; defaults: FactoryDefaultSettings }
   | {

@@ -20,12 +20,18 @@ import { sessionGuidance } from './sessionGuidance.js';
 import type { SessionTimeline } from './SessionTimeline.js';
 
 /** What a compacted chat must still be told. A chat that kept it is not told twice. */
-function chatGuidance(chat: SessionSummary, told?: LiveSession['told']): string | undefined {
+function chatGuidance(
+  chat: SessionSummary,
+  told?: LiveSession['told'],
+  refresh?: SessionCompactionExecutionDependencies['refreshMemoryHeader'],
+): string | undefined {
+  const header = told?.memoryHeader;
+  const append = told?.systemPromptAppend;
   return sessionGuidance(
     chat.sessionPurpose,
     told?.appDesignSystem,
     projectToolRole(chat),
-    told?.systemPromptAppend,
+    header && refresh ? append?.replace(header, () => refresh(chat, header)) : append,
   );
 }
 
@@ -60,6 +66,7 @@ export interface SessionCompactionExecutionDependencies {
     | 'interruptTurn'
     | 'stopTurn'
   >;
+  refreshMemoryHeader?: (summary: SessionSummary, previous: string) => string;
   canvasTurns: Pick<CanvasTurns, 'endSession'>;
   interactionsFor(ref: { id: string }): ProviderInteractions;
   emitError(error: Omit<Extract<ServerEvent, { type: 'error' }>, 'type'>): void;
@@ -197,7 +204,11 @@ export class SessionCompactionExecution {
       cwd: liveSession.summary.cwd,
       mcpServers: liveSession.mcpConfigs,
       extraEnv: liveSession.extraEnv,
-      systemPromptAppend: chatGuidance(liveSession.summary, liveSession.told),
+      systemPromptAppend: chatGuidance(
+        liveSession.summary,
+        liveSession.told,
+        this.dependencies.refreshMemoryHeader,
+      ),
       droidProfile: liveSession.summary.droidProfile,
     });
     let installed = false;

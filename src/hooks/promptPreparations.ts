@@ -5,17 +5,24 @@ import type { Action, AppState } from './useStore';
 
 // Resume publishes a create for the same chat. Stop publishes a paused
 // summary, whereas an ordinary turn can finish with phase still running.
-function promptInterrupted(
+export function promptInterrupted(
   previous: SessionSummary | undefined,
   next: SessionSummary,
   action: Action,
 ): boolean {
   if (previous && next.createdAt !== previous.createdAt) return true;
-  if (action.type === 'SESSION_CREATED') return action.clientRef !== `resume:${next.appSessionId}`;
+  if (action.type === 'SESSION_CREATED') {
+    // A restarted runtime can reopen a refused chat before its list arrives.
+    return (
+      action.clientRef !== `resume:${next.appSessionId}` ||
+      Boolean(previous?.usageLimit && !next.usageLimit)
+    );
+  }
   if (action.type === 'SESSION_FORKED') return true;
+  const previousPhase = previous?.phase;
   return (
-    (previous?.phase === 'running' && next.phase === 'paused') ||
-    (next.phase === 'failed' && !next.usageLimit && previous?.phase !== 'failed')
+    ((previousPhase === 'running' || previousPhase === 'failed') && next.phase === 'paused') ||
+    (next.phase === 'failed' && !next.usageLimit && previousPhase !== 'failed')
   );
 }
 

@@ -1,11 +1,26 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ServerEvent } from '@droidex/protocol';
+import { HARNESSES, HARNESS_CLI_PROVIDERS, type ServerEvent } from '@droidex/protocol';
 import { buildInstallCommand } from '../CliInstaller.js';
 import { HarnessCliInstaller, locateInstall } from './harnessCli.js';
+
+// A fake CLI that runs `hold` connects here and waits until the test drops the connection.
+async function cliGate(t: TestContext) {
+  const server = createServer();
+  t.after(() => server.close());
+  const held = new Promise<Socket>((resolve) => server.once('connection', resolve));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') assert.fail('expected a TCP address');
+  const connect = `require('net').connect(${address.port}, '127.0.0.1').resume()`;
+  return { hold: `'${process.execPath}' -e "${connect}"`, held };
+}
 
 test('each harness installs through its documented installers', () => {
   const script = buildInstallCommand('claude', 'script');
@@ -165,4 +180,102 @@ test('OpenCode status reads a bare dotted version', async (t) => {
   if (opencode?.installed !== true) return;
   assert.equal(opencode.path, executable);
   assert.equal(opencode.version, '1.18.30');
+});
+
+test('a second updater cannot start while the first reads its final version', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'harness-update-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cli = join(dir, 'cli');
+  const { hold, held } = await cliGate(t);
+  await writeFile(
+    cli,
+    `#!/bin/sh
+cd "$(dirname "$0")"
+if [ "$1" != "--version" ]; then echo update >> runs; exit 0; fi
+if [ -f runs ] && mkdir probe 2>/dev/null; then
+  ${hold}
+fi
+echo 1.0.0
+`,
+    { mode: 0o755 },
+  );
+  for (const provider of HARNESS_CLI_PROVIDERS) {
+    const key = HARNESSES[provider].cli.pathEnv;
+    const previous = process.env[key];
+    process.env[key] = cli;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const events: ServerEvent[] = [];
+  const installer = new HarnessCliInstaller(
+    (event) => events.push(event),
+    () => Promise.resolve(),
+  );
+  const update = (requestId: string) =>
+    installer.handle({ type: 'harness.cli.update', provider: 'devin', requestId });
+  const first = update('first');
+  const connection = await held;
+  try {
+    await update('second');
+  } finally {
+    connection.destroy();
+    await first;
+  }
+  assert.equal(await readFile(join(dir, 'runs'), 'utf8'), 'update\n');
+  const completed = events.filter((event) => event.type === 'harness.cli.update.done');
+  assert.deepEqual(
+    completed.map((event) => event.requestId),
+    ['first'],
+  );
+});
+
+test('a check that outlasts a finished update does not bring back the old version', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'harness-update-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cli = join(dir, 'cli');
+  const { hold, held } = await cliGate(t);
+  await writeFile(join(dir, 'version'), '1.0.0\n');
+  // The first version query reads 1.0.0, then waits.
+  await writeFile(
+    cli,
+    `#!/bin/sh
+cd "$(dirname "$0")"
+if [ "$1" != "--version" ]; then echo 1.1.0 > version; exit 0; fi
+read version < version
+if mkdir probe 2>/dev/null; then
+  ${hold}
+fi
+echo "$version"
+`,
+    { mode: 0o755 },
+  );
+  for (const provider of HARNESS_CLI_PROVIDERS) {
+    const key = HARNESSES[provider].cli.pathEnv;
+    const previous = process.env[key];
+    process.env[key] = cli;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const events: ServerEvent[] = [];
+  const installer = new HarnessCliInstaller(
+    (event) => events.push(event),
+    () => Promise.resolve(),
+  );
+  const check = installer.handle({ type: 'harness.cli.check' });
+  const connection = await held;
+  try {
+    await installer.handle({ type: 'harness.cli.update', provider: 'devin' });
+  } finally {
+    connection.destroy();
+    await check;
+  }
+  const report = events.findLast((event) => event.type === 'harness.cli.report');
+  assert.deepEqual(
+    report?.clis.map((entry) => entry.installed && entry.version),
+    HARNESS_CLI_PROVIDERS.map(() => '1.1.0'),
+  );
 });

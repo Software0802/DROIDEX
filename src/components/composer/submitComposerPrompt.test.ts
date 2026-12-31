@@ -4,14 +4,13 @@ import test from 'node:test';
 import type { ArtifactRecord, ClientCommand, ServerEvent } from '@droidex/protocol';
 import { createPromptPreparations } from '../../hooks/promptPreparations';
 import { initialState, reducer, type Action, type AppState } from '../../hooks/useStore';
-import { activeDraftTileId } from '../../features/tabs/tabNavigation';
+import { activeDraftTileId, draftScope } from '../../features/tabs/tabNavigation';
 import { EMPTY_COMPOSER_DRAFT } from '../../features/composer-drafts/composerDrafts';
 import { settleComposerDraftLifecycle } from '../../features/composer-drafts/composerDraftLifecycle';
 import {
   stageLibraryArtifact,
   stagedLibraryArtifacts,
 } from '../../features/library/stagedLibraryArtifacts';
-import { draftScope } from '../../hooks/storeComposerDrafts';
 import { sessionSummary } from '../../test/sessionSummary';
 import { bridge } from '../../lib/bridge';
 import { submitComposerPrompt } from './submitComposerPrompt';

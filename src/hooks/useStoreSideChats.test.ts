@@ -41,6 +41,14 @@ test('a failed or abandoned start hands the question back to the side-chat compo
   const endings: Array<[string, Parameters<typeof reducer>[1]]> = [
     ['create failed', { type: 'SESSION_CREATE_FAILED', clientRef: 'ref-3', message: 'nope' }],
     ['bridge lost', { type: 'SET_CONNECTION', status: 'connecting' }],
+    [
+      'runtime replaced',
+      {
+        type: 'SETTINGS_UPDATES_UNANSWERED',
+        liveAppSessionIds: new Set(),
+        resentRequestIds: new Set(),
+      },
+    ],
   ];
   for (const [label, ending] of endings) {
     const state = reducer(startSideChat(withSource(), 'ref-3', 'Keep this question'), ending);
@@ -48,6 +56,37 @@ test('a failed or abandoned start hands the question back to the side-chat compo
     assert.deepEqual(state.sideChats['source']?.view, { kind: 'current' }, label);
     assert.equal(state.composerDrafts['side:source']?.text, 'Keep this question', label);
   }
+});
+
+test('a replacement runtime answers only the forks sent on its connection', () => {
+  const fork = { kind: 'fork', sourceAppSessionId: 'source' } as const;
+  let state = reducer(withSource(), { type: 'FORK_REQUESTED', clientRef: 'old', fork });
+  state = startSideChat(state, 'side', 'Already sent');
+  state = reducer(state, { type: 'FORK_REQUESTED', clientRef: 'new', fork });
+  state = reducer(state, {
+    type: 'SETTINGS_UPDATES_UNANSWERED',
+    liveAppSessionIds: new Set(),
+    resentRequestIds: new Set(['side', 'new']),
+  });
+  const copy = (clientRef: string) =>
+    reducer(state, {
+      type: 'SESSION_FORKED',
+      clientRef,
+      session: chat(clientRef, { lineage: { ...fork, forkedAt: 500 } }),
+    });
+  state = copy('old');
+  assert.equal(state.activeAppSessionId, 'source');
+  assert.equal(state.sideChats.source?.view.kind, 'starting');
+  state = reducer(state, {
+    type: 'SESSION_FORKED',
+    clientRef: 'side',
+    session: chat('side', { lineage: sideLineage }),
+  });
+  assert.equal(state.sideChats.source?.view.kind, 'current');
+  assert.equal(state.composerDrafts['side:source'], undefined);
+  state = copy('new');
+  assert.equal(state.activeAppSessionId, 'new');
+  assert.deepEqual(state.pendingForks, {});
 });
 
 test('a start that lands after the user moved on leaves their view alone', () => {

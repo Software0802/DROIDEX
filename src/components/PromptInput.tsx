@@ -5,6 +5,7 @@ import {
   lazy,
   startTransition,
   useState,
+  useSyncExternalStore,
   useRef,
   useEffect,
   useLayoutEffect,
@@ -31,7 +32,6 @@ import { desktopApi, pickFiles, listFiles, isDesktop, pathForFile } from '../lib
 import type { FeedbackReportRequest } from '../lib/desktopContract';
 import { pathsInSequence } from '../hooks/attachmentStaging';
 import type { ComposerDraftImage } from '../features/composer-drafts/composerDrafts';
-import { draftScope } from '../hooks/storeComposerDrafts';
 import { composerDraftKey } from '../features/composer-drafts/composerDrafts';
 import { useComposerDraft } from './composer/useComposerDraft';
 import { useVoiceControls } from '../features/voice/VoiceProvider';
@@ -42,7 +42,7 @@ import { isDrawableImage } from '../lib/images';
 import { partitionImagePaths } from '../lib/localImage';
 import { isDurableAttachmentPath } from '../lib/fileKind';
 import { useAppUpdateInstalling } from '../lib/appUpdate';
-import { activeDraftTileId } from '../features/tabs/tabNavigation';
+import { activeDraftTileId, draftScope } from '../features/tabs/tabNavigation';
 import { activeProduct } from '../features/tabs/tabStrip';
 import {
   chatWorktreeName,
@@ -108,7 +108,6 @@ import { createPromptHistorySelector } from './composer/promptHistory';
 import { Zap } from '@droidex/icons';
 import { ComposerSendButton, StopBesideSend } from './composer/ComposerSendButton';
 import { useActiveUsageLimit } from './composer/useActiveUsageLimit';
-import { useQueuedPromptDelivery } from './composer/useQueuedPromptDelivery';
 import { restoreQueuedPromptAttachments } from './composer/restoreQueuedPromptAttachments';
 import AddMenu from './composer/AddMenu';
 import { submitComposerPrompt, type SubmitMode } from './composer/submitComposerPrompt';
@@ -286,40 +285,6 @@ function isDesignComposer(state: AppState, appSessionId: string | null): boolean
   return activeProduct(state) === 'design' && appSessionId === state.activeAppSessionId;
 }
 
-function shouldStopTurnStarting({
-  isLive,
-  startingTargetKey,
-  visibleTargetKey,
-  pendingClientRef,
-  pendingWasRegistered,
-  pendingCompose,
-  lastCreatedSessionRequest,
-}: {
-  isLive: boolean;
-  startingTargetKey: string | null;
-  visibleTargetKey: string;
-  pendingClientRef: string | null;
-  pendingWasRegistered: boolean;
-  pendingCompose: Partial<Record<string, unknown>>;
-  lastCreatedSessionRequest: { clientRef: string; appSessionId: string } | null;
-}): boolean {
-  const pendingSettled =
-    pendingClientRef !== null &&
-    pendingWasRegistered &&
-    pendingCompose[pendingClientRef] === undefined;
-  const createdSessionActivated =
-    pendingSettled &&
-    lastCreatedSessionRequest?.clientRef === pendingClientRef &&
-    visibleTargetKey === `primary:${lastCreatedSessionRequest.appSessionId}`;
-  return (
-    isLive ||
-    (startingTargetKey !== null &&
-      startingTargetKey !== visibleTargetKey &&
-      !createdSessionActivated) ||
-    (pendingSettled && !createdSessionActivated)
-  );
-}
-
 // A dialog the user asks for, so its code loads when they do. Declared here
 // rather than with the app's other lazy surfaces, which import the composer.
 const LazyFeedbackModal = lazy(async () => {
@@ -487,6 +452,7 @@ export default function PromptInput({
           ? current.pendingCompose
           : null,
       promptQueue: appSessionId ? current.promptQueue[appSessionId] : undefined,
+      queueHeld: Boolean(appSessionId && current.heldQueues[appSessionId]),
       openQuestions: appSessionId ? (current.pendingQuestions[appSessionId]?.length ?? 0) : 0,
       questionPending: Boolean(
         appSessionId &&
@@ -669,7 +635,6 @@ export default function PromptInput({
   const editorCardRef = useRef<HTMLDivElement>(null);
   // Flips once the lazy editor mounts, so a caret queued for it is applied.
   const [editorReady, setEditorReady] = useState(false);
-  const submittingRef = useRef(false);
   const turnStartingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const turnStartingTargetKeyRef = useRef<string | null>(null);
   const turnStartingPendingRegisteredRef = useRef(false);
@@ -677,11 +642,6 @@ export default function PromptInput({
   const consumedComposerSeedId = useRef<number | null>(null);
   // The draft a seed that goes out at once makes, sent once it is the draft.
   const seedToSend = useRef<string | null>(null);
-  // A seed that came while a submit was going out, or a seed was about to be
-  // sent, waits for it to settle, so it is not added to that prompt's text.
-  // The count moves as it settles.
-  const seedWaiting = useRef(false);
-  const [submitSettled, setSubmitSettled] = useState(0);
 
   const activeSession = state.activeSession;
   const sharesSimulator = useSimulatorShared(activeSession?.appSessionId);
@@ -834,20 +794,20 @@ export default function PromptInput({
   );
 
   useEffect(() => {
-    if (
-      turnStarting &&
-      shouldStopTurnStarting({
-        isLive,
-        startingTargetKey: turnStartingTargetKeyRef.current,
-        visibleTargetKey,
-        pendingClientRef: turnStartingClientRef.current,
-        pendingWasRegistered: turnStartingPendingRegisteredRef.current,
-        pendingCompose: store.getState().pendingCompose,
-        lastCreatedSessionRequest: state.lastCreatedSessionRequest,
-      })
-    ) {
-      stopTurnStarting();
-    }
+    if (!turnStarting) return;
+    const clientRef = turnStartingClientRef.current;
+    const pendingSettled =
+      clientRef !== null &&
+      turnStartingPendingRegisteredRef.current &&
+      store.getState().pendingCompose[clientRef] === undefined;
+    const created = state.lastCreatedSessionRequest;
+    const openedOwnChat =
+      pendingSettled &&
+      created?.clientRef === clientRef &&
+      visibleTargetKey === `primary:${created.appSessionId}`;
+    const target = turnStartingTargetKeyRef.current;
+    const switched = target !== null && target !== visibleTargetKey;
+    if (isLive || (!openedOwnChat && (switched || pendingSettled))) stopTurnStarting();
   }, [
     isLive,
     state.lastCreatedSessionRequest,
@@ -1012,19 +972,18 @@ export default function PromptInput({
   // the store so those surfaces and this input stay decoupled. The pendingCaret
   // effect below focuses the field and moves the caret to the end of the text.
   const composerSeed = state.composerSeed;
-  const restoreRef = useRef<((prompt: QueuedPrompt) => void) | null>(null);
+  const seedBlocked = () => composerSeed && store.submissions.has(draftKey);
+  const seedWaiting = useSyncExternalStore(store.subscribe, seedBlocked, seedBlocked);
   useEffect(() => {
     if (!composerSeed || consumedComposerSeedId.current === composerSeed.id) return;
-    if (submittingRef.current || seedToSend.current !== null) {
-      seedWaiting.current = true;
-      return;
-    }
+    if (seedWaiting || seedToSend.current !== null) return;
+    // Claim this seed once, even if the effect runs again before the store publishes the change.
     consumedComposerSeedId.current = composerSeed.id;
+    dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
     setRecalled();
     // A prompt taken back comes back whole: its chips and replies too.
     if (composerSeed.prompt) {
-      restoreRef.current?.(composerSeed.prompt);
-      dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
+      returnPromptToComposer(composerSeed.prompt);
       return;
     }
     // Notes and suggestion cards append to an in-progress draft. A surface
@@ -1042,11 +1001,7 @@ export default function PromptInput({
     }
     seedToSend.current = composerSeed.send ? text : null;
     setVisualizeSelected(false);
-    // Consume the seed so a later remount does not re-apply stale text over the
-    // user's edits, and guard by seed id so a double-invoked effect cannot
-    // duplicate the text.
-    dispatch({ type: 'CONSUME_COMPOSER_SEED', id: composerSeed.id });
-  }, [composerSeed, input, dispatch, setRecalled, setVisualizeSelected, submitSettled]);
+  });
 
   // Restore the caret after a programmatic replacement. The editor syncs the
   // new text in its own effect (child effects run first), so by the time this
@@ -1262,18 +1217,9 @@ export default function PromptInput({
     return result;
   };
 
-  const settleSubmit = () => {
-    submittingRef.current = false;
-    if (!seedWaiting.current) return;
-    seedWaiting.current = false;
-    setSubmitSettled((count) => count + 1);
-  };
-
-  // Re-entry guard: submit still awaits in-flight image encodes before the
-  // input is cleared, so a second Enter during that window would resend.
   const handleSubmit = async (mode: SubmitMode = 'queue') => {
-    if (submittingRef.current) return;
-    submittingRef.current = true;
+    const settleSubmit = store.submissions.begin(draftKey);
+    if (!settleSubmit) return;
     // Only a send without a chat creates one, so only it needs a place held.
     const originHoldId = activeSession ? null : holdComposeOrigin();
     const preparation = activeSession ? store.preparations.start(activeSession) : null;
@@ -1390,11 +1336,11 @@ export default function PromptInput({
     visibleTargetKey,
     visibleTargetKeyRef,
     beginSave: () => {
-      if (submittingRef.current) throw new Error('A prompt is already being saved or sent.');
+      const settleSubmit = store.submissions.begin(draftKey);
+      if (!settleSubmit) throw new Error('A prompt is already being saved or sent.');
       const revision = composerDraft.revision();
       const intakeCutoff = composerDraft.intakeSequence();
       const attachedPaths = stagedFilesInIntakeOrder();
-      submittingRef.current = true;
       return {
         draft: {
           input,
@@ -1435,15 +1381,6 @@ export default function PromptInput({
 
   const queue: QueuedPrompt[] = state.promptQueue ?? [];
   const queueEditInFlight = useRef(new Set<string>());
-
-  useQueuedPromptDelivery({
-    appSessionId: activeSession?.appSessionId ?? null,
-    cwd: workingDirectory,
-    isLive,
-    hasQueuedPrompt: queue.length > 0,
-    usageLimited: usageLimit !== undefined,
-    appUpdateInstalling,
-  });
 
   // A skill a returned prompt names mid-sentence comes back there, in its text,
   // rather than as a chip as well.
@@ -1556,9 +1493,16 @@ export default function PromptInput({
     })();
   };
 
-  // The seed effect above runs before this declaration in source order, so it
-  // reaches the restore through a ref.
-  restoreRef.current = returnPromptToComposer;
+  const stopTurn = () => {
+    if (!activeSession) return;
+    store.preparations.cancel(activeSession.appSessionId);
+    dispatch({ type: 'HOLD_QUEUE', appSessionId: activeSession.appSessionId });
+    interruptSession(activeSession.appSessionId);
+  };
+  const sendHeldQueue = () => {
+    if (activeSession)
+      dispatch({ type: 'RELEASE_QUEUE', appSessionId: activeSession.appSessionId });
+  };
 
   const reorderQueue = (from: number, to: number) => {
     if (activeSession)
@@ -1881,9 +1825,8 @@ export default function PromptInput({
       onSubmitMode={(mode) => void handleSubmit(mode)}
       onStop={() => {
         if (!activeSession) return;
-        store.preparations.cancel(activeSession.appSessionId);
         returnSteersOnStop(dispatch, activeSession.appSessionId, activeSession.pendingSteers);
-        interruptSession(activeSession.appSessionId);
+        stopTurn();
       }}
     />
   );
@@ -2111,11 +2054,7 @@ export default function PromptInput({
       {stopBesideSend && (
         <StopBesideSend
           // The desktop Stop returns untaken steers to the draft; on touch the draft stays, so they drop.
-          onStop={() => {
-            if (!activeSession) return;
-            store.preparations.cancel(activeSession.appSessionId);
-            interruptSession(activeSession.appSessionId);
-          }}
+          onStop={stopTurn}
         />
       )}
       <div ref={scheduleAnchorRef}>{actionSlotContent}</div>
@@ -2176,6 +2115,12 @@ export default function PromptInput({
             <Suspense fallback={null}>
               <QueuedPrompts
                 queue={queue}
+                held={state.queueHeld}
+                onSendNow={
+                  state.queueHeld && !isLive && !usageLimit && !runtimeActionsBlocked
+                    ? sendHeldQueue
+                    : undefined
+                }
                 usageLimit={usageLimit}
                 workspaceRoot={cwd}
                 onReorder={reorderQueue}
@@ -2206,14 +2151,9 @@ export default function PromptInput({
               onClosePanel={() => {
                 setUsageOpen(false);
               }}
-              chat={
-                activeSession
-                  ? {
-                      usageLimit,
-                      droidProfile: activeSession.droidProfile,
-                    }
-                  : undefined
-              }
+              chat={activeSession}
+              usageLimit={usageLimit}
+              draft={input}
               onSwitchModel={() => {
                 showModels(true);
               }}

@@ -8,7 +8,8 @@ import {
 import { getGitWorktrees } from '../lib/git';
 import type { GitWorktree } from '../types/vcs';
 import { useDocumentVisible } from './useDocumentVisible';
-import { useStoreSelector, type AppState } from './useStore';
+import { useStoreSelector } from './storeContext';
+import type { AppState } from './useStore';
 
 import { createIncrementalTranscriptFilter } from '../lib/incrementalTranscriptFilter';
 

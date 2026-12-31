@@ -1,4 +1,5 @@
 import type { AppState, StoreContextValue } from '../../hooks/useStore';
+import { draftScope, draftTiles } from '../tabs/tabNavigation';
 import { reconcilePersistedComposerDrafts } from './composerDraftReconciliation';
 import { listSessions } from '../../lib/commands';
 import { composerDraftHydrationMarks, type ComposerDraftHydrationMarks } from './composerDrafts';
@@ -57,6 +58,18 @@ export function bootComposerDrafts(
   if (Object.keys(drafts).some((key) => !key.startsWith('draft:'))) listSessions();
 }
 
+// The next launch can leave a restored new chat before its draft loads, when only
+// the saved draft can say which workspace it belongs to.
+function draftsToSave(state: AppState): ComposerDrafts {
+  const drafts = { ...state.composerDrafts };
+  for (const { id, draft } of draftTiles(state)) {
+    const key = `draft:${id}`;
+    const open = drafts[key];
+    if (open) drafts[key] = { ...open, scope: draftScope(draft) };
+  }
+  return drafts;
+}
+
 export function startComposerDrafts({ getState, dispatch, subscribe }: StoreContextValue) {
   const state = getState();
   let previous = state.composerDrafts;
@@ -64,13 +77,13 @@ export function startComposerDrafts({ getState, dispatch, subscribe }: StoreCont
     const { composerDrafts } = getState();
     if (composerDrafts === previous) return;
     previous = composerDrafts;
-    saveComposerDrafts(composerDrafts);
+    saveComposerDrafts(draftsToSave(getState()));
   });
   bootComposerDrafts(state, (merge) => {
     dispatch({ type: 'COMPOSER_HYDRATE', merge });
   });
   const flush = () => {
-    flushComposerDrafts(getState().composerDrafts);
+    flushComposerDrafts(draftsToSave(getState()));
   };
   window.addEventListener('pagehide', flush);
   return () => {

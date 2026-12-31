@@ -165,7 +165,7 @@ export function MessageFeed({
   onFork?: (forkPointId?: string) => void;
   forking?: boolean;
   // Set on a forked chat: a divider marks where its inherited history ends.
-  forkedFrom?: { forkedAt: number; onOpenSource: () => void };
+  forkedFrom?: { forkedAt: number; atStart: boolean; onOpenSource: () => void };
   // Set on a chat opened with unread replies: a divider marks where they start.
   unreadMark?: { lastSeenAt: number; openedAt: number };
   specContent?: string;
@@ -390,6 +390,13 @@ export function MessageFeed({
           </div>
         )}
 
+        {/* A cross-harness fork starts with the new request. Its history is
+            prompt context, so there is no inherited row to put the link after. */}
+        {forkedFrom?.atStart && forkDividerAfter === -1 && (
+          <div className="mx-auto min-w-0 max-w-transcript">
+            <ForkedFromDivider onOpenSource={forkedFrom.onOpenSource} />
+          </div>
+        )}
         <ConversationList
           items={items}
           conversationKey={conversationKey}

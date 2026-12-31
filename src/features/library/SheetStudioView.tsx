@@ -2,7 +2,7 @@
 // formula bar, A1-style grid with live formulas, direct keyboard editing,
 // floating dock, CSV import/export, and auto-save.
 
-import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -17,6 +17,7 @@ import {
 } from '@droidex/icons';
 import type { ArtifactContentResponse, ArtifactRecord } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
+import { Dialog, DialogActions, DialogTitle } from '../../components/ui/Dialog';
 import { Menu } from '../../components/ui/Menu';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useEscapeLayer } from '../../components/ui/useEscapeLayer';
@@ -32,6 +33,11 @@ import { ArtifactWayOut } from './ArtifactWayOut';
 import { formatRelativeTime, triggerDownload } from './libraryFormat';
 import { BLANK_TITLES } from './removeUnusedArtifact';
 import { reportFailure, useLibraryDoc } from './useLibraryDoc';
+
+interface CsvImport {
+  name: string;
+  content: string;
+}
 
 interface SheetStudioViewProps {
   artifact: ArtifactRecord;
@@ -88,6 +94,8 @@ export function SheetStudioView({
   };
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const [replacement, setReplacement] = useState<CsvImport | null>(null);
+  const cancelReplaceRef = useRef<HTMLButtonElement>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEscapeLayer(confirmDelete, () => {
     setConfirmDelete(false);
@@ -125,19 +133,34 @@ export function SheetStudioView({
     editGrid(grid.map((row) => [...row, '']));
   };
 
-  const importCsvFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    const imported = await file.text();
+  const chooseCsv = () => {
+    const input = fileInputRef.current;
+    if (!input) return;
+    input.value = '';
+    input.click();
+  };
+
+  const importCsvFile = (file: CsvImport) => {
     const importDelimiter = /\.tsv$/i.test(file.name)
       ? '\t'
       : /\.csv$/i.test(file.name)
         ? ','
         : undefined;
-    editGrid(parseCsvToGrid(imported, undefined, undefined, importDelimiter));
-    if (title === BLANK_TITLES.doc || title === BLANK_TITLES.table)
+    editGrid(parseCsvToGrid(file.content, undefined, undefined, importDelimiter));
+    const currentTitle = session.getState().title;
+    if (currentTitle === BLANK_TITLES.doc || currentTitle === BLANK_TITLES.table)
       session.edit({ title: file.name.replace(/\.(csv|tsv)$/i, '') });
+  };
+
+  const readCsv = async (file: File) => {
+    const content = await file.text();
+    // Switching sheets or choosing another file invalidates this read.
+    if (fileInputRef.current?.files?.[0] !== file) return;
+    const latest = session.getState().text;
+    const cells = latest === text ? grid : parseCsvToGrid(latest, undefined, undefined, delimiter);
+    const csv = { name: file.name, content };
+    if (cells.some((row) => row.some(Boolean))) setReplacement(csv);
+    else importCsvFile(csv);
   };
 
   return (
@@ -203,13 +226,8 @@ export function SheetStudioView({
               setMoreOpen(false);
             }}
           >
-            <Menu.Item
-              icon={Upload}
-              onSelect={() => {
-                fileInputRef.current?.click();
-              }}
-            >
-              Import CSV…
+            <Menu.Item icon={Upload} onSelect={chooseCsv}>
+              Replace with CSV…
             </Menu.Item>
             {downloadUrl && (
               <Menu.Item
@@ -264,7 +282,8 @@ export function SheetStudioView({
         accept=".csv,.tsv,text/csv,text/tab-separated-values"
         className="hidden"
         onChange={(event) => {
-          void importCsvFile(event);
+          const file = event.currentTarget.files?.[0];
+          if (file) reportFailure(readCsv(file));
         }}
       />
 
@@ -273,6 +292,46 @@ export function SheetStudioView({
         showsTheirs={theirGrid !== null}
         onShowTheirs={setShowsTheirs}
       />
+
+      {replacement && (
+        <Dialog
+          role="alertdialog"
+          onClose={() => {
+            setReplacement(null);
+          }}
+          initialFocusRef={cancelReplaceRef}
+          aria-describedby="replace-sheet-description"
+        >
+          <DialogTitle>Replace this sheet?</DialogTitle>
+          <p
+            id="replace-sheet-description"
+            className="mt-3 break-words text-pretty text-body text-secondary"
+          >
+            “{replacement.name}” will replace every cell in “{namedAs(title)}”. You can’t undo this
+            here.
+          </p>
+          <DialogActions>
+            <Button
+              ref={cancelReplaceRef}
+              variant="ghost"
+              onClick={() => {
+                setReplacement(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setReplacement(null);
+                importCsvFile(replacement);
+              }}
+            >
+              Replace cells
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
 
       {confirmDelete && (
         <div className="flex items-center justify-between gap-3 bg-danger-soft px-5 py-2.5 text-label text-danger">
@@ -342,13 +401,11 @@ export function SheetStudioView({
             <Tooltip label="Replace grid with a CSV file" placement="top">
               <button
                 type="button"
-                onClick={() => {
-                  fileInputRef.current?.click();
-                }}
+                onClick={chooseCsv}
                 className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-caption text-secondary transition-colors hover:bg-active/70 hover:text-primary"
               >
                 <Upload className="size-3" aria-hidden="true" />
-                <span>Import CSV</span>
+                <span>Replace with CSV…</span>
               </button>
             </Tooltip>
 

@@ -630,6 +630,7 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     exitCode: finiteNum,
   }),
   'harness.cli.update.done': z.object({
+    requestId: z.string().optional(),
     provider: harnessCliProviderSchema,
     ok: z.boolean(),
     previousVersion: z.string().optional(),
@@ -746,7 +747,10 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     z.object({ catalog: z.literal('models'), items: z.array(modelInfoSchema) }),
     z.object({ catalog: z.literal('skills'), items: z.array(skillInfoSchema) }),
   ]),
-  'provider.status': z.object({ statuses: z.array(providerStatusSchema) }),
+  'provider.status': z.object({
+    statuses: z.array(providerStatusSchema),
+    requestId: z.string().optional(),
+  }),
   'usage.updated': z.object({ usage: providerUsageSchema }),
   'settings.defaults': z.object({ defaults: plainRecord }),
   error: messageOnly,

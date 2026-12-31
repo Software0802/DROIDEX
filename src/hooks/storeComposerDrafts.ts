@@ -15,6 +15,7 @@ import { draftIsHeld } from '../features/tabs/tabStrip';
 import {
   closedDraftTileIds,
   composeOrigin,
+  draftScope,
   draftTiles,
   withComposeTileClosed,
   withFocusedTileId,
@@ -46,12 +47,6 @@ export function reduceComposerDraftsHydrate(
     ...state,
     composerDrafts: merge(state.composerDrafts, takeComposerDraftHydrationMarks()),
   };
-}
-
-// A new canvas (null) is distinct from a chat (no canvas).
-export function draftScope(draft: AppState['draftChat']): string {
-  const cwd = draft?.cwd ?? '';
-  return JSON.stringify(draft?.canvas ? [cwd, draft.canvas.canvasId] : [cwd]);
 }
 
 // Give up this id before the tile can show another page. Late attachments

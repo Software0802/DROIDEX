@@ -2,8 +2,8 @@ import type { PrWatchEvent, ServerEvent, TimedPullRequestUpdate } from '@droidex
 import { withPullRequestUpdates } from '../lib/pullRequestNews';
 import type { ReactNode } from 'react';
 import {
-  createContext,
-  useContext,
+  lazy,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useCallback,
@@ -11,8 +11,9 @@ import {
   useReducer,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
+import { LazyBoundary } from '../components/ui/LazyBoundary';
+import { WindowError } from '../components/WindowError';
 import { bridge } from '../lib/bridge';
 import { isProjectLead } from '../lib/listedChats';
 import type { ChatExecutionMode } from '../lib/chatWorkspace';
@@ -176,7 +177,15 @@ import {
 import { reduceOutsideSecrets, type OutsideSecretsAction } from './storeOutsideSecrets';
 import { reduceSideChats, withFailedSideChatStart, type SideChatAction } from './storeSideChats';
 import { createPromptPreparations } from './promptPreparations';
-import { reduceQueue, type QueueAction } from './storeQueue';
+import { StoreContext, type StoreContextValue } from './storeContext';
+import { loadPromptQueue } from './promptQueueStorage';
+import {
+  holdInterruptedQueues,
+  holdQueue,
+  reduceQueue,
+  withoutQueues,
+  type QueueAction,
+} from './storeQueue';
 import { reduceUtilityPanels, type UtilityPanelsAction } from './storeUtilityPanels';
 import { persistStoreChanges } from './storePersistence';
 import { loadFoundTasks, type FoundTasks } from '../features/suggestions/taskStorage';
@@ -217,6 +226,8 @@ import {
 } from './storeSessionRestore';
 
 export type { ImagePasteQuality } from '../lib/images';
+export type { StoreContextValue } from './storeContext';
+export { useStoreApi, useStoreDispatch, useStoreSelector } from './storeContext';
 
 /** What a design draft's next prompt owes Canvas (spec §4). */
 export interface CanvasDraft {
@@ -341,6 +352,7 @@ export interface AppState {
   specWikiAppSessionId: string | null;
   // Held locally until the current turn finishes, then delivered one at a time.
   promptQueue: Record<string, QueuedPrompt[]>;
+  heldQueues: Partial<Record<string, 'held'>>;
   // Committed composer drafts keyed chat:<appSessionId> or draft:<tileId>.
   composerDrafts: ComposerDrafts;
   returnedAttachments: ReturnedAttachments[];
@@ -812,7 +824,7 @@ export const initialState: AppState = {
   specPlans: {},
   sessionSpecs: {},
   specWikiAppSessionId: null,
-  promptQueue: {},
+  ...loadPromptQueue(),
   composerDrafts: {},
   returnedAttachments: [],
   composerDraftAliases: {},
@@ -928,7 +940,8 @@ function withoutCanvasRequests(
 }
 
 export function reducer(state: AppState, action: Action): AppState {
-  const next = reconcileDraftTiles(reduceAction(state, action), state, action);
+  const reduced = reconcileDraftTiles(reduceAction(state, action), state, action);
+  const next = holdInterruptedQueues(reduced, state, action);
   if (
     next.utilityPanels === state.utilityPanels &&
     next.activeAppSessionId === state.activeAppSessionId
@@ -972,13 +985,6 @@ const CHILD_SESSION_ACTIONS = [
   'CHILD_HISTORY_LOADING',
   'CHILD_HISTORY_LOADING_OLDER',
 ] as const satisfies readonly ChildSessionAction['type'][];
-
-const QUEUE_ACTIONS = [
-  'QUEUE_PROMPT',
-  'REMOVE_QUEUED_PROMPT',
-  'REORDER_QUEUE',
-  'MOVE_QUEUE',
-] as const satisfies readonly QueueAction['type'][];
 
 const UTILITY_PANEL_ACTIONS = [
   'SET_RIGHT_PANEL',
@@ -1156,7 +1162,7 @@ function retireChat(state: AppState, appSessionId: string, deleted: boolean): Ap
     utilityPanels === state.utilityPanels ? state : { ...state, utilityPanels },
     appSessionId,
   );
-  if (!deleted) return closed;
+  if (!deleted) return holdQueue(closed, appSessionId);
   localSessionsAwaitingCatalog.delete(appSessionId);
   markComposerDraftRemoved(`chat:${appSessionId}`);
   markComposerDraftRemoved(`side:${appSessionId}`);
@@ -1164,7 +1170,7 @@ function retireChat(state: AppState, appSessionId: string, deleted: boolean): Ap
     closed.composerDrafts,
     (id) => id === appSessionId,
   );
-  return composerDrafts === closed.composerDrafts ? closed : { ...closed, composerDrafts };
+  return { ...closed, composerDrafts, ...withoutQueues(closed, (id) => id === appSessionId) };
 }
 
 function reduceChatOrganization(state: AppState, action: ActionOf<'chats.organization'>): AppState {
@@ -1218,6 +1224,15 @@ function reduceChatOrg(state: AppState, action: Action): AppState | undefined {
   }
 }
 
+function abandonForks(state: AppState, resent?: ReadonlySet<string>): AppState {
+  const pendingForks: AppState['pendingForks'] = {};
+  for (const [ref, fork] of Object.entries(state.pendingForks)) {
+    if (resent?.has(ref)) pendingForks[ref] = fork;
+    else state = withFailedSideChatStart(state, ref);
+  }
+  return { ...state, pendingForks };
+}
+
 function reduceSetConnection(state: AppState, action: ActionOf<'SET_CONNECTION'>): AppState {
   if (action.status === 'connected') {
     // A restarted sidecar cannot take back a guess the last one made.
@@ -1229,11 +1244,9 @@ function reduceSetConnection(state: AppState, action: ActionOf<'SET_CONNECTION'>
       connectionError: action.message,
     };
   }
-  // A lost bridge never answers a fork either.
-  const next = Object.keys(state.pendingForks).reduce(withFailedSideChatStart, state);
+  const next = abandonForks(state);
   return {
     ...next,
-    pendingForks: {},
     suggestionSettings: null,
     promptPredictions: {},
     connection: action.status,
@@ -1886,9 +1899,10 @@ function reduceWorkspaceAndPrefs(state: AppState, action: Action): AppState | un
 
 function reduceCoreDomainAction(state: AppState, action: Action): AppState | undefined {
   if (action.type === 'BATCH') return reduceStoreActionBatch(state, action.actions, reducer);
+  if (action.type === 'SETTINGS_UPDATES_UNANSWERED')
+    return reduceAgentSettings(abandonForks(state, action.resentRequestIds), action);
   if (isActionIn(action, SIDE_CHAT_ACTIONS)) return reduceSideChats(state, action);
   if (isActionIn(action, CHILD_SESSION_ACTIONS)) return reduceChildSession(state, action);
-  if (isActionIn(action, QUEUE_ACTIONS)) return reduceQueue(state, action);
   if (isActionIn(action, OUTSIDE_SECRET_ACTIONS)) return reduceOutsideSecrets(state, action);
   if (isActionIn(action, UTILITY_PANEL_ACTIONS)) return reduceUtilityPanels(state, action);
   if (isActionIn(action, VOICE_ACTIONS)) return reduceVoice(state, action);
@@ -1896,6 +1910,7 @@ function reduceCoreDomainAction(state: AppState, action: Action): AppState | und
   if (isActionIn(action, PR_INBOX_ACTIONS)) return reducePrInboxAction(state, action);
   if (isActionIn(action, TAB_STRIP_ACTIONS)) return reduceTabAction(state, action);
   return (
+    reduceQueue(state, action) ??
     reduceSessions(state, action, reducer) ??
     reduceSessionInteractions(state, action) ??
     reduceAgentSettings(state, action)
@@ -1916,16 +1931,42 @@ function reduceAction(state: AppState, action: Action): AppState {
   );
 }
 
-interface StoreContextValue {
-  preparations: ReturnType<typeof createPromptPreparations>;
-  getState: () => AppState;
-  subscribe: (listener: () => void) => () => void;
-  dispatch: React.Dispatch<Action>;
+interface DraftSubmission {
+  key: ComposerDraftKey;
 }
 
-export type { StoreContextValue };
-
-const StoreContext = createContext<StoreContextValue | null>(null);
+// A split pane can unmount and come back before a send finishes. The window
+// holds each submission until the store publishes its draft reset.
+export function useDraftSubmissions(state: React.RefObject<AppState>) {
+  const [pending] = useState(() => new Set<DraftSubmission>());
+  const [settled, setSettled] = useState<DraftSubmission[]>([]);
+  const [submissions] = useState(() => {
+    const has = (key: ComposerDraftKey) => {
+      // The first chat may claim this tile while the next prompt is preparing.
+      const aliases = state.current.composerDraftAliases;
+      return [...pending].some(
+        (entry) => (aliases[entry.key] ?? entry.key) === (aliases[key] ?? key),
+      );
+    };
+    return {
+      has,
+      begin(key: ComposerDraftKey) {
+        if (has(key)) return;
+        const entry = { key };
+        pending.add(entry);
+        return () => {
+          setSettled((entries) => [...entries, entry]);
+        };
+      },
+    };
+  });
+  useLayoutEffect(() => {
+    if (!settled.length) return;
+    for (const entry of settled) pending.delete(entry);
+    setSettled((entries) => entries.filter((entry) => !settled.includes(entry)));
+  }, [pending, settled]);
+  return [submissions, settled] as const;
+}
 
 // Usage and context readings rewrite the sessions map on streaming frames,
 // but they are not a session-list change worth snapshotting. Keep the input
@@ -1942,9 +1983,12 @@ function useSnapshotSessions(sessions: AppState['sessions']): AppState['sessions
   return snapshot;
 }
 
+const QueuedPromptDeliveries = lazy(() => import('../components/composer/QueuedPromptDeliveries'));
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, reduceDispatch] = useReducer(reducer, initialState);
   const stateRef = useRef(state);
+  const [submissions, settled] = useDraftSubmissions(stateRef);
   const listenersRef = useRef(new Set<() => void>());
   const bridgeActionBatcherRef = useRef<StreamingPublicationBatcher<Action> | null>(null);
   const [preparations] = useState(createPromptPreparations);
@@ -1962,6 +2006,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [store] = useState<StoreContextValue>(() => ({
     preparations,
     getState: () => stateRef.current,
+    submissions,
     subscribe: (listener) => {
       listenersRef.current.add(listener);
       return () => {
@@ -1985,8 +2030,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     // Closes the perf receive→commit leg for events reduced by this commit.
     noteStoreCommitted();
-    for (const listener of listenersRef.current) listener();
   }, [state]);
+  useLayoutEffect(() => {
+    for (const listener of listenersRef.current) listener();
+  }, [state, settled]);
 
   const persistedStateRef = useRef(state);
   useEffect(() => {
@@ -2146,7 +2193,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [preparations]);
 
-  return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
+  const hasQueue = useMemo(
+    () => Object.values(state.promptQueue).some((queue) => queue.length > 0),
+    [state.promptQueue],
+  );
+  return (
+    <StoreContext.Provider value={store}>
+      {/* Inside the provider, so drafts stay in the store and save on reload. */}
+      <LazyBoundary
+        error={<WindowError />}
+        onError={(error) => {
+          window.reportError(error);
+        }}
+      >
+        {hasQueue && (
+          <Suspense fallback={null}>
+            <QueuedPromptDeliveries />
+          </Suspense>
+        )}
+        {children}
+      </LazyBoundary>
+    </StoreContext.Provider>
+  );
 }
 
 export function StaticStoreProvider({
@@ -2159,69 +2227,16 @@ export function StaticStoreProvider({
   children: ReactNode;
 }) {
   const stateRef = useRef(state);
+  const [submissions] = useDraftSubmissions(stateRef);
   stateRef.current = state;
   const [store] = useState<StoreContextValue>(() => ({
     getState: () => stateRef.current,
     preparations: createPromptPreparations(),
+    submissions,
     subscribe: () => () => undefined,
     dispatch,
   }));
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
-}
-
-function useStoreContext(): StoreContextValue {
-  const context = useContext(StoreContext);
-  if (!context) throw new Error('useStore must be used within StoreProvider');
-  return context;
-}
-
-export function useStoreApi(): Pick<StoreContextValue, 'getState' | 'subscribe' | 'preparations'> {
-  return useStoreContext();
-}
-
-export function useStoreDispatch(): React.Dispatch<Action> {
-  return useStoreContext().dispatch;
-}
-
-export function useStoreSelector<Selected>(
-  selector: (state: AppState) => Selected,
-  isEqual: (left: Selected, right: Selected) => boolean = Object.is,
-): Selected {
-  const store = useStoreContext();
-  const committedSelectionRef = useRef<{ hasValue: false } | { hasValue: true; value: Selected }>({
-    hasValue: false,
-  });
-  const getSelection = useMemo(() => {
-    let hasMemo = false;
-    let memoizedState: AppState;
-    let memoizedSelection: Selected;
-    return () => {
-      const nextState = store.getState();
-      if (!hasMemo) {
-        hasMemo = true;
-        memoizedState = nextState;
-        const nextSelection = selector(nextState);
-        const committed = committedSelectionRef.current;
-        if (committed.hasValue && isEqual(committed.value, nextSelection)) {
-          memoizedSelection = committed.value;
-          return committed.value;
-        }
-        memoizedSelection = nextSelection;
-        return nextSelection;
-      }
-      if (Object.is(memoizedState, nextState)) return memoizedSelection;
-      const nextSelection = selector(nextState);
-      memoizedState = nextState;
-      if (isEqual(memoizedSelection, nextSelection)) return memoizedSelection;
-      memoizedSelection = nextSelection;
-      return nextSelection;
-    };
-  }, [isEqual, selector, store]);
-  const selection = useSyncExternalStore(store.subscribe, getSelection, getSelection);
-  useEffect(() => {
-    committedSelectionRef.current = { hasValue: true, value: selection };
-  }, [selection]);
-  return selection;
 }
 
 export function shallowEqual<T extends Record<string, unknown>>(left: T, right: T): boolean {

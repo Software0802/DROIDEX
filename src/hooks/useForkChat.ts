@@ -2,14 +2,17 @@ import { useCallback } from 'react';
 import { useStoreApi, useStoreDispatch, useStoreSelector } from './useStore';
 import { forkSession, newClientRef } from '../lib/commands';
 import { toast } from '../lib/toast';
+import type { SideChatHarness } from '../lib/sideChats';
 
-// Copies a settled chat, whole or through the answer at `forkPointId`, into a
-// new top-level chat that opens once the sidecar answers. Failures come back as
+type ForkTarget = string | (SideChatHarness & { prompt: string });
+
+// Copies a settled chat through a fork point, in full, or with a first
+// message on another harness. Failures come back as
 // `session.create_failed` and are toasted there.
-export function useForkChat(): (appSessionId: string, title: string, forkPointId?: string) => void {
+export function useForkChat() {
   const dispatch = useStoreDispatch();
   return useCallback(
-    (appSessionId: string, title: string, forkPointId?: string) => {
+    (appSessionId: string, title: string, target?: ForkTarget) => {
       const clientRef = newClientRef();
       try {
         forkSession({
@@ -17,17 +20,18 @@ export function useForkChat(): (appSessionId: string, title: string, forkPointId
           appSessionId,
           lineage: 'fork',
           title,
-          ...(forkPointId ? { forkPointId } : {}),
+          ...(typeof target === 'string' ? { forkPointId: target } : target),
         });
       } catch (error) {
         toast.error(error instanceof Error ? error.message : 'Could not fork this chat.');
-        return;
+        return false;
       }
       dispatch({
         type: 'FORK_REQUESTED',
         clientRef,
         fork: { kind: 'fork', sourceAppSessionId: appSessionId },
       });
+      return true;
     },
     [dispatch],
   );

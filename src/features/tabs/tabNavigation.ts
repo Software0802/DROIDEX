@@ -185,6 +185,12 @@ export function activeDraftTileId(state: LivePageSource): string | null {
   return tab ? (pageDraft(tab, livePage(state))?.id ?? null) : null;
 }
 
+// A new canvas (null) is distinct from a chat (no canvas).
+export function draftScope(draft: AppState['draftChat']): string {
+  const cwd = draft?.cwd ?? '';
+  return JSON.stringify(draft?.canvas ? [cwd, draft.canvas.canvasId] : [cwd]);
+}
+
 export function draftTiles(state: LivePageSource) {
   const live = livePage(state);
   return state.tabStrip.tabs.flatMap(

@@ -6,6 +6,7 @@ import { projectToolSet } from '../projects/projectSessionTools.js';
 import type { LiveSession } from '../SessionLifecycle.js';
 import { fixture as devinFixture } from '../testing/devinProviderFixture.js';
 import { runPrimaryTurn, type PrimaryTurnDependencies } from './primaryTurn.js';
+import { UsageLimitError } from './usageLimit.js';
 
 // A turn whose prompt is still being stored until `storePrompt` is called.
 function turnUnderTest() {
@@ -48,6 +49,32 @@ function turnUnderTest() {
   } as unknown as PrimaryTurnDependencies;
   return { liveSession, dependencies, streamed, storePrompt: () => storePrompt() };
 }
+
+test('only a usage refusal publishes its failed summary before the error', async () => {
+  for (const failure of [new UsageLimitError('limit', { resetsAt: 100 }), new Error('failed')]) {
+    const { liveSession, dependencies, storePrompt } = turnUnderTest();
+    liveSession.summary.usageLimit = { resetsAt: 1 };
+    liveSession.turn.beginTypedTurn();
+    liveSession.session.stream = () => {
+      throw failure;
+    };
+    const events: unknown[] = [];
+    dependencies.updateSummary = (_, patch) => events.push(patch);
+    dependencies.emitError = ({ message }) => events.push(message);
+    const turn = runPrimaryTurn(dependencies, liveSession, {
+      prompt: 'work',
+      refuseTurn: () => false,
+    });
+    storePrompt();
+    await turn;
+    assert.deepEqual(
+      events,
+      failure instanceof UsageLimitError
+        ? [{ phase: 'failed', usageLimit: failure.limit }, 'limit']
+        : ['failed', { phase: 'failed' }],
+    );
+  }
+});
 
 test('ACP disconnect before child exit returns the unsent delivery as stale', async (t) => {
   const h = await devinFixture(t);

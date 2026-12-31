@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { organized } from '../test/chatOrganization';
 import type { SkillInfo } from '@droidex/protocol';
 import { activeDraftTileId } from '../features/tabs/tabNavigation';
+import { loadTabStrip } from '../features/tabs/tabStorage';
 import type { ComposerDraft, ComposerDraftPatch } from '../features/composer-drafts/composerDrafts';
 import { settleComposerDraftLifecycle } from '../features/composer-drafts/composerDraftLifecycle';
-import { bootComposerDrafts } from '../features/composer-drafts/composerDraftBoot';
+import {
+  bootComposerDrafts,
+  startComposerDrafts,
+} from '../features/composer-drafts/composerDraftBoot';
 import { loadComposerDrafts } from '../features/composer-drafts/composerDraftStorage';
 import {
   flushComposerDrafts,
@@ -15,6 +19,8 @@ import {
 import { withLocalStorageMap } from '../test/localStorage';
 import { sessionSummary } from '../test/sessionSummary';
 import { draftScope, type FirstPromptDraft } from './storeComposerDrafts';
+import { createPromptPreparations } from './promptPreparations';
+import { persistStoreChanges } from './storePersistence';
 import { initialState, reducer, type Action, type AppState } from './useStore';
 
 const skill: SkillInfo = {
@@ -225,29 +231,51 @@ function draftKey(state: AppState) {
   return `draft:${id}` as const;
 }
 
+// Tabs are saved only by a window that is not embedded in another copy of the app.
+function topLevelWindow(t: TestContext) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const page = new EventTarget();
+  Object.assign(page, { localStorage, self: page, top: page });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: page });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  return page;
+}
+
 const newTab: Action = { type: 'OPEN_NEW_TAB', product: 'chat' };
 const start: Action = { type: 'START_CHAT', cwd: '/a', executionMode: 'local' };
 
 test('opening a notification before drafts load leaves the original workspace draft reachable', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  withLocalStorageMap({}, () => {
+  const storage = new Map<string, string>();
+  withLocalStorageMap(storage, () => {
+    topLevelWindow(t);
     let state = reducer({ ...initialState, sessions: { b: sessionSummary('b') } }, start);
+    function dispatch(action: Action) {
+      const previous = state;
+      state = reducer(state, action);
+      persistStoreChanges(previous, state);
+    }
     const key = draftKey(state);
     const saved = {
-      [key]: draft({ text: 'saved', images: [image('one')] }),
+      [key]: draft({ text: 'saved', images: [image('one')], scope: draftScope(state.draftChat) }),
       'chat:b': draft({ text: 'old', images: [image('two')] }),
     };
     saveComposerDraftsNow(saved);
-    state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: 'b' });
+    dispatch({ type: 'SET_ACTIVE_SESSION', id: 'b' });
     saveComposerDrafts(state.composerDrafts);
     t.mock.timers.tick(500);
     flushComposerDrafts(state.composerDrafts);
     assert.deepEqual(loadComposerDrafts(), saved);
+    assert.equal(
+      loadTabStrip().tabs.some(({ tileId }) => `draft:${tileId}` === key),
+      false,
+    );
 
-    state = reducer(state, write('chat:b', { text: 'new' }));
-    bootComposerDrafts(state, (merge) => {
-      state = reducer(state, { type: 'COMPOSER_HYDRATE', merge });
-    });
+    dispatch(write('chat:b', { text: 'new' }));
+    bootComposerDrafts(state, (merge) => dispatch({ type: 'COMPOSER_HYDRATE', merge }));
     saveComposerDrafts(state.composerDrafts);
     t.mock.timers.tick(500);
     assert.deepEqual(loadComposerDrafts()['chat:b'], { ...saved['chat:b'], text: 'new' });
@@ -256,6 +284,53 @@ test('opening a notification before drafts load leaves the original workspace dr
     assert.equal(draftKey(state), key);
     assert.equal(state.composerDrafts[key]?.text, 'saved');
     assert.deepEqual(state.composerDrafts[key]?.images, [image('one')]);
+  });
+});
+
+test('leaving a restored draft before it loads and quitting keeps it for the next launch', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const storage = new Map<string, string>();
+  withLocalStorageMap(storage, () => {
+    const page = topLevelWindow(t);
+    let state = reducer({ ...initialState, sessions: { b: sessionSummary('b') } }, start);
+    const listeners = new Set<() => void>();
+    function dispatch(action: Action) {
+      const previous = state;
+      state = reducer(state, action);
+      persistStoreChanges(previous, state);
+      for (const listener of listeners) listener();
+    }
+    const stop = startComposerDrafts({
+      getState: () => state,
+      dispatch,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      preparations: createPromptPreparations(),
+    });
+    const key = draftKey(state);
+    const scope = draftScope(state.draftChat);
+    dispatch(write(key, { text: 'typed', images: [image('one')] }));
+    t.mock.timers.tick(250);
+    assert.equal(loadComposerDrafts()[key]?.scope, scope);
+    dispatch(write(key, { text: 'typed last' }));
+    page.dispatchEvent(new Event('pagehide'));
+    const saved = loadComposerDrafts();
+    assert.deepEqual(saved[key], draft({ text: 'typed last', images: [image('one')], scope }));
+    stop();
+
+    // This launch ends before the draft module loads, so only the tabs are saved.
+    state = { ...state, composerDrafts: {} };
+    dispatch({ type: 'SET_ACTIVE_SESSION', id: 'b' });
+    assert.deepEqual(loadComposerDrafts(), saved);
+
+    state = { ...initialState, tabStrip: loadTabStrip(), composerDrafts: loadComposerDrafts() };
+    const other = reducer(state, { ...start, cwd: '/b' });
+    assert.notEqual(draftKey(other), key);
+    state = reducer(state, start);
+    assert.equal(draftKey(state), key);
+    assert.equal(state.composerDrafts[key]?.text, 'typed last');
   });
 });
 

@@ -82,8 +82,8 @@ export const checkHarnessClis = () => {
 export const installHarnessCli = (provider: HarnessCliProvider, channel: InstallChannel) => {
   bridge.send({ type: 'harness.cli.install', provider, channel });
 };
-export const updateHarnessCli = (provider: HarnessCliProvider) => {
-  bridge.send({ type: 'harness.cli.update', provider });
+export const updateHarnessCli = (provider: HarnessCliProvider, requestId?: string) => {
+  bridge.send({ type: 'harness.cli.update', provider, requestId });
 };
 export const requestDroidProxyStatus = () => {
   bridge.send({ type: 'droidproxy.status' });

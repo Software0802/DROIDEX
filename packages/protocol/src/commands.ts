@@ -68,7 +68,7 @@ export type ClientCommand =
   | { type: 'cli.update'; channel?: InstallChannel }
   | { type: 'harness.cli.check' }
   | { type: 'harness.cli.install'; provider: HarnessCliProvider; channel: InstallChannel }
-  | { type: 'harness.cli.update'; provider: HarnessCliProvider }
+  | { type: 'harness.cli.update'; provider: HarnessCliProvider; requestId?: string }
   | { type: 'droidproxy.status' }
   | { type: 'droidproxy.launch' }
   | { type: 'droidproxy.login'; provider: DroidProxyProviderKey }

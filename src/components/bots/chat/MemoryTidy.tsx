@@ -159,7 +159,7 @@ function Days({
             className={`flex flex-col items-center gap-1 rounded-md text-caption enabled:hover:text-primary ${tidies ? 'text-primary' : 'text-muted'}`}
           >
             <span
-              className={`h-7 rounded-full bg-current ${day === 0 ? 'text-success' : ''}`}
+              className={`h-control-sm rounded-full bg-current ${day === 0 ? 'text-success' : ''}`}
               style={{ width: 6, opacity: tidies || day === 0 ? 1 : 0.25 }}
             />
             {LETTER.format(addDays(today, day))}

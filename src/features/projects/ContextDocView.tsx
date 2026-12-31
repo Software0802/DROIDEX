@@ -8,7 +8,7 @@ import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
 import { PanelText } from './PanelSection';
 import { changeProjectContext, readProjectFile } from './projectCommands';
-import { tokenCount, useProjectContext } from './projectContext';
+import { tokenCount, type ContextRead } from './projectContext';
 import { useProjectRead } from './useProjectRead';
 
 const BODY = 'min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-1 text-body';
@@ -27,15 +27,16 @@ export function contextDocTitle(id: string): string {
 /** One document of the Project's context, and who reads it. */
 export function ContextDocView({
   project,
+  context,
   id,
   onDone,
 }: {
   project: ProjectView;
+  context: ContextRead;
   id: string;
   /** Leaves the view, once a new note is saved. */
   onDone: () => void;
 }) {
-  const context = useProjectContext(project);
   const { busy, run } = useBusyAction();
   const [error, setError] = useState<string>();
   const save = async (change: ProjectContextChange, saved?: () => void) => {
@@ -96,7 +97,7 @@ function Doc({
   const from = [
     note?.by ?? item?.by,
     updatedAt !== undefined && formatRelativeTime(updatedAt),
-    tokens !== undefined && `about ${tokenCount(tokens)} tokens`,
+    tokens !== undefined && tokens > 0 && `about ${tokenCount(tokens)} tokens`,
   ]
     .filter(Boolean)
     .join(' · ');

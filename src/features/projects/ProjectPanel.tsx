@@ -14,6 +14,7 @@ import { openArtifact } from '../library/openedArtifact';
 import { ContextDocView, contextDocTitle } from './ContextDocView';
 import { ContextTab } from './ContextTab';
 import { OutputsPage } from './OutputsPage';
+import { useProjectContext } from './projectContext';
 import { ArtifactView, EvidenceArtifactView, HandoffView } from './PanelPreviews';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { ProjectDetailView } from './ProjectDetailView';
@@ -108,6 +109,10 @@ export function ProjectPanel({
   const returnFocusStack = useRef<PanelReturnFocus[]>([]);
   const view = views.at(-1);
   const depth = views.length;
+  const context = useProjectContext(
+    project,
+    view ? view.kind === 'doc' || view.kind === 'task' : tab === 'context',
+  );
   // Kept here, so the home comes back as it was left.
   const [home, setHome] = useState(TASKS_HOME_START);
   const homeOffset = useRef(0);
@@ -176,6 +181,7 @@ export function ProjectPanel({
     body = (
       <ContextTab
         project={project}
+        context={context}
         onOpenDoc={(id) => {
           openWithReturnFocus({ kind: 'doc', id }, `doc:${id}`);
         }}
@@ -219,7 +225,15 @@ export function ProjectPanel({
     );
   } else if (view.kind === 'doc') {
     title = contextDocTitle(view.id);
-    body = <ContextDocView key={view.id} project={project} id={view.id} onDone={onBack} />;
+    body = (
+      <ContextDocView
+        key={view.id}
+        project={project}
+        context={context}
+        id={view.id}
+        onDone={onBack}
+      />
+    );
   } else if (view.kind === 'file') {
     title = view.title;
     body = (
@@ -241,6 +255,7 @@ export function ProjectPanel({
         project={project}
         plan={plan}
         task={task}
+        context={context}
         artifacts={
           outputsBySource(project, outputs).find(({ key }) => key === task.id)?.artifacts ?? []
         }

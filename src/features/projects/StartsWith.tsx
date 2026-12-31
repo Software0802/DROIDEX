@@ -1,23 +1,22 @@
-import type { ProjectTaskView, ProjectView } from '@droidex/protocol';
+import type { ProjectTaskView } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { CONTEXT_ICONS, ContextRow } from './ContextRow';
 import { PanelSection, PanelText } from './PanelSection';
-import { ESTIMATE_NOTE, tokenCount, useProjectContext } from './projectContext';
+import { ESTIMATE_NOTE, tokenCount, type ContextRead } from './projectContext';
 
 /** What a worker of this task would be sent if it started now. */
 export function StartsWith({
-  project,
+  context,
   task,
   onOpenDoc,
   onOpenBrief,
 }: {
-  project: ProjectView;
+  context: ContextRead;
   task: ProjectTaskView;
   onOpenDoc: (id: string) => void;
   onOpenBrief: () => void;
 }) {
-  const context = useProjectContext(project);
   const value = context.value;
   const brief = value?.tasks
     .find(({ taskId }) => taskId === task.id)

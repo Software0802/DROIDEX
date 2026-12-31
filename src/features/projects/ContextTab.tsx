@@ -8,7 +8,7 @@ import { toast } from '../../lib/toast';
 import { CONTEXT_ICONS, ContextRow } from './ContextRow';
 import { PanelSection, PanelText } from './PanelSection';
 import { changeProjectContext } from './projectCommands';
-import { CONTEXT_BUDGET, ESTIMATE_NOTE, tokenCount, useProjectContext } from './projectContext';
+import { CONTEXT_BUDGET, ESTIMATE_NOTE, tokenCount, type ContextRead } from './projectContext';
 import { useProjects } from './client';
 import { ProjectSettingsDialog } from './ProjectSettingsDialog';
 import { taskName } from './projectNames';
@@ -19,14 +19,15 @@ const swatch = (index: number) => Math.max(0.25, 1 - index * 0.2);
 /** Everything the Project knows, by who reads it: every task, a task that asks, or one task alone. */
 export function ContextTab({
   project,
+  context,
   onOpenDoc,
   onOpenFile,
 }: {
   project: ProjectView;
+  context: ContextRead;
   onOpenDoc: (id: string) => void;
   onOpenFile: (path: string, title: string) => void;
 }) {
-  const context = useProjectContext(project);
   const [unfolded, setUnfolded] = useState<string>();
   const [settings, setSettings] = useState(false);
 
@@ -62,7 +63,10 @@ export function ContextTab({
         {context.error && (
           <PanelText muted>Couldn&apos;t refresh, so this may be out of date.</PanelText>
         )}
-        <section aria-label="Every task starts with" className="flex flex-col">
+        <section
+          aria-label="Every task starts with"
+          className="flex flex-col rounded-lg bg-raised py-1"
+        >
           <Meter context={value} />
           {value.every.map((item, index) => (
             <ContextRow
@@ -225,7 +229,7 @@ function Meter({ context }: { context: ProjectContext }) {
           </span>
         </Tooltip>
       </div>
-      <div aria-hidden="true" className="mt-2 flex h-2 overflow-hidden rounded-full bg-elevated">
+      <div aria-hidden="true" className="mt-2 flex h-2 overflow-hidden rounded-full bg-active">
         {context.every.map((item, index) => (
           <span
             key={item.path ?? item.kind}

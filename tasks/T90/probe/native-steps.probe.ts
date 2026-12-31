@@ -2,7 +2,10 @@
 // 只问 DROIDEX 的放行判断（decisions.allowStep 用的 allowedMerges），不执行任何命令。
 // 运行（在 sidecar/ 下）：
 //   node --import tsx --import ./src/testing/isolatedTestEnv.ts --test --test-force-exit ../tasks/T90/probe/native-steps.probe.ts
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { botStoreDirectory } from '../../../sidecar/src/bot/botStore.js';
+import { droidexHistoryDir } from '../../../sidecar/src/droidexPaths.js';
 import { HOME_AUTONOMY } from '../../../sidecar/src/bot/botRoles.js';
 import { botStepRunsUnreviewed } from '../../../sidecar/src/bot/botMcpServer.js';
 import { allowedMerges, HOME_PASSES } from '../../../sidecar/src/bot/childSteps.js';
@@ -11,10 +14,15 @@ import type { ProviderApprovalRequest } from '../../../sidecar/src/providers/int
 test('第一个 Bot Home 对另一个 Bot 的文件', () => {
   const data = '/Users/someone/droidex';
   process.env.DROIDEX_USER_DATA_DIR = data;
+  process.env.DROIDEX_HISTORY_DIR = `${data}-history`;
   const cwd = `${data}/bot/home/Bot`;
   const otherFolder = `${data}/bot/home/Two-0a1b2c3d`;
-  const otherRecord =
-    '/Users/someone/.factory/droidex/bot/0a1b2c3d-0000-0000-0000-000000000000.json';
+  // 代码实际使用的存档目录。
+  const otherRecord = join(
+    botStoreDirectory(droidexHistoryDir()),
+    '0a1b2c3d-0000-0000-0000-000000000000.json',
+  );
+  console.log(`[实测] 存档路径: ${otherRecord}`);
   const own = { cwd, botHome: cwd, passes: HOME_PASSES };
   const step = (kind: 'exec' | 'edit', raw: object): ProviderApprovalRequest => ({
     request: {

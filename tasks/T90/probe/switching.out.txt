@@ -1,11 +1,12 @@
 [实测] 发出的命令带各自的 botId: ["bot-a","bot-b"]
 [实测] A 暂停后 A.paused / B.paused: [true,false]
 [实测] A 的新消息出现在 A / B: [true,false]
-✔ 两个 Bot 的窗口客户端共用一条连接 (4.788916ms)
+[实测] A 的实时输出出现在 A / B: [true,false]
+✔ 两个 Bot 的窗口客户端共用一条连接 (5.212542ms)
 [实测] 切到 B 后 B 的面板: {"open":false,"tab":"activity","page":{"kind":"about"}}
 [实测] A 的面板仍是 A 的: {"open":true,"tab":"files","page":{"kind":"job","id":"JOB-A"}}
 [实测] 两个聊天草稿的键: ["chat:bot-a","chat:bot-b"]
-✔ 切换 Bot 时的面板状态与草稿 (112.369416ms)
+✔ 切换 Bot 时的面板状态与草稿 (146.85675ms)
 ℹ tests 2
 ℹ suites 0
 ℹ pass 2
@@ -13,4 +14,4 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 409.74075
+ℹ duration_ms 517.38925

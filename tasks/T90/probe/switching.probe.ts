@@ -19,7 +19,11 @@ test('两个 Bot 的窗口客户端共用一条连接', async () => {
     transport.emitReply({
       type: 'bot.snapshot',
       requestId: command.requestId,
-      snapshot: makeSnapshot({ botId, seq }),
+      snapshot: makeSnapshot({
+        botId,
+        seq,
+        home: { ...makeSnapshot().home, activeAppSessionId: `home-${botId}` },
+      }),
     });
     await opened;
   };
@@ -47,6 +51,24 @@ test('两个 Bot 的窗口客户端共用一条连接', async () => {
   show('A 的新消息出现在 A / B', [
     JSON.stringify(a.getState()).includes('ONLY-A'),
     JSON.stringify(b.getState()).includes('ONLY-A'),
+  ]);
+  // bot.chat.live 不带 botId，只靠聊天编号分。
+  transport.emit({
+    type: 'bot.chat.live',
+    chat: 'home-bot-a',
+    row: {
+      id: 'live-1',
+      appSessionId: 'home-bot-a',
+      sourceSessionId: 'home-bot-a',
+      role: 'primary',
+      kind: 'text',
+      text: 'LIVE-ONLY-A',
+      ts: 1,
+    },
+  } as never);
+  show('A 的实时输出出现在 A / B', [
+    JSON.stringify(a.getState()).includes('LIVE-ONLY-A'),
+    JSON.stringify(b.getState()).includes('LIVE-ONLY-A'),
   ]);
   a.dispose();
   b.dispose();

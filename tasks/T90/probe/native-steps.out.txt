@@ -1,8 +1,9 @@
+[实测] 存档路径: /Users/someone/droidex-history/bot/0a1b2c3d-0000-0000-0000-000000000000.json
 [实测] 改另一个 Bot 的存档（Home 固定 high）: 不弹卡直接放行
 [实测] 写另一个 Bot 的工作文件夹（Home 固定 high）: 不弹卡直接放行
 [实测] cat 另一个 Bot 的存档（Home 固定 high）: 不弹卡直接放行
 [实测] 删另一个 Bot 的工作文件夹（Home 固定 high）: 不弹卡直接放行
-✔ 第一个 Bot Home 对另一个 Bot 的文件 (2.373334ms)
+✔ 第一个 Bot Home 对另一个 Bot 的文件 (2.361125ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -10,4 +11,4 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 571.82275
+ℹ duration_ms 744.227292

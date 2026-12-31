@@ -18,7 +18,7 @@
 2. 能新建、置顶、暂停、继续、删除 Bot。置顶 1 个时头像 112px，2 个 92px，3 个及以上 72px。
 3. 每个 Bot 能单独设置：职责、模型和强度、固定加载的 skill、几天整理一次记忆、定时任务、权限和文件夹、能否求助、是否通知。
 4. 升级后，原来的 Bot 是第一个，置顶，不能删除，对话、记忆、提醒和设置与升级前一致。
-5. 给 A 说的话、A 记住的事、A 的定时任务，在 B 的对话、记忆、提示词和工具结果里都找不到。
+5. 给 A 说的话、A 记住的事、A 的定时任务，在 B 的存档、提示词、Bot 工具结果和审批里都找不到。你自己的东西仍是所有 Bot 都能看的，见第 4 节“共享的部分”。
 
 ## 2. 设计稿检查
 
@@ -75,7 +75,7 @@
 | `bot/bridge.ts:35-82`，`wire/bot.ts:594-722` | 所有 `bot.*` 命令都没说是哪个 Bot | 每条命令必须带 `botId`，不带就拒绝 |
 | `wire/bot.ts:865` | `bot.chat.live` 没带 `botId` | 带上 |
 | `botStore.ts:617-626` | 路径写死 `bot/bot.json` | 路径由名册给 |
-| `BotRuntime.ts:284-299` | Bot 自己的文件夹按名字取，同名会共用 | 名字被占就加 id 后缀，已有的不再变 |
+| `BotRuntime.ts:284-299` | Bot 自己的文件夹按名字取，同名会共用 | 新 Bot 的文件夹名总带 id 后缀，第一个 Bot 照旧 |
 | `childFolder.ts:14`、`:24` | 所有 Bot 的文件夹都算“自己的临时区” | 只有本 Bot 的那个算，别的 Bot 的拒绝 |
 | `BotService.ts:633` | 检查“两个写手改同一处”只看本 Bot | 也看其他 Bot 正在写的 |
 | `BotService.ts:322-334`、`:1593` | 各自统计刚用掉、还没读到的额度 | 同一账号合起来算 |
@@ -84,6 +84,7 @@
 | `chatNews.ts:195-203` | 会听到用户所有会话的动静 | 新 Bot 只听自己关注的（现成字段 `watchedChatsOnly`） |
 | `decisions.ts:1131`，`homeSwitch.ts:93`，`userApprovals.ts:74` | 三处都用写死的 Full access | 读该 Bot 的权限 |
 | `botMcpServer.ts:710-724` | Bot 的会话、Library、自动化工具不看权限一律放行 | 低于 Full access 时按普通会话的规则 |
+| `automations/automationCatalog.ts:87-114`，`wire/automations.ts:128` | 自动化不记是谁建的。B 能改删 A 建的，删掉 A 后它建的还会照常运行 | 记下建它的 Bot；别的 Bot 不能改删；删除 Bot 时关掉它建的，留在 Automations 页由你处理 |
 | `electron/profileImport.cjs:305-317`、`:424` | 搬家只处理 `bot.json` 一个文件 | 处理该目录下每个 Bot 的文件 |
 | `electron/appQuit.cjs:152-200` | 退出提醒只写一个 Bot 的名字 | 多个时合并数量和最近时间 |
 | `src/features/bot/bot.ts`，`client.ts:1277-1292` | 全窗口一个客户端，收到别的 `botId` 就整份重拉 | 每个 Bot 一个客户端 |
@@ -136,7 +137,7 @@ removing?: true                   // 正在删除，重启后接着删完
 
 ### 隔离验证
 
-做法：A、B 两个 Bot 各放一个独特暗号，写进职责、记忆、定时任务和对话，跑完后在对方的存档、提示词和工具结果里搜，必须是 0 处。
+做法：A、B 两个 Bot 各放一个独特暗号，写进职责、记忆、定时任务和对话，跑完后在对方的存档、提示词、Bot 工具结果和审批里搜，必须是 0 处。下面“共享的部分”不算在内。
 
 | 东西 | 靠什么隔开 | 要防的事故 | 怎么查 |
 | --- | --- | --- | --- |
@@ -145,10 +146,15 @@ removing?: true                   // 正在删除，重启后接着删完
 | 定时任务 | 各自的计时器和待办 | 到点后送错 Bot，删除后还在响 | 两个同一分钟到点；删除后把时钟拨过去 |
 | 子会话 | `startedBy.botId`，加各存档的绑定 | B 能读、停、批准 A 的子会话 | 用 B 调用 A 的会话 id，必须拒绝 |
 | 审批和一次性许可 | 只问归属的 Bot | A 的许可被 B 用掉 | 同一条命令，两边各申请一次 |
-| 工作文件夹 | 名字被占就加后缀；别人的拒绝 | 同名共用，或接手已删 Bot 的文件 | 建同名、删掉、再建同名 |
+| 自动化 | 记下是哪个 Bot 建的 | B 改删 A 建的；A 删掉后还在跑 | 用 B 去改 A 的，必须拒绝；删 A 后到点不运行 |
+| 工作文件夹 | 文件夹名带 id；别人的拒绝 | 同名共用，或接手已删、已改名 Bot 的文件 | 建同名、删掉、再建同名 |
 | 代码分支和文件夹 | 写手检查跨 Bot | 两个 Bot 的写手互相覆盖 | 两个 Bot 接同一个 PR |
 | 草稿、已读、面板 | 按 `botId` 存 | 给 A 写了一半的话出现在 B | 切换来回看 |
 | 删除 | 先落“正在删除”，再停，再删文件 | 迟到的写入让文件复活 | 删除途中放行一次迟到的写入，再重启 |
+
+**共享的部分**：你的聊天、Project、PR、自动化列表和 Library 里的文档，本来就是你的，每个 Bot 都能看。所以 A 存进 Library 的成品，B 用搜索也能找到。共享记忆怎么处理见第 9 节第 1 件。
+
+**查过、本来就不会串的**：密钥的授权按会话记，不按 Bot 记（`secrets/outsideCards.ts:101`）；任务编号是随机的，写进 Library 的记录不会撞号（`botTools.ts:561`，`childTools.ts:80`）。
 
 **要说清楚的边界**：这里隔开的是 DROIDEX 给 Bot 的一切，包括提示词、工具、记忆、任务和审批。它不是磁盘沙箱。能跑命令的 Bot 仍可能用命令行去读磁盘上的其他文件，今天所有会话都是这样。凡是 DROIDEX 看得见的步骤，指向别的 Bot 的文件夹或存档时会被拒绝。
 
@@ -156,7 +162,7 @@ removing?: true                   // 正在删除，重启后接着删完
 
 1. `bot/bot.json` 不移动、不改名、不转换。`botId`、对话、记忆、提醒、任务、文件夹都不变。
 2. 它自动成为自带的那个：排第一、已置顶、不能删除。
-3. 它的设置与升级前一致：权限仍是 Full access，新文件夹仍不用先问，通知照旧，没有固定 skill，不求助别的 Bot。
+3. 它的设置与升级前一致，只有一处可能例外：第 9 节第 1 件若选 A，它不再往共享记忆里写。其余不变：权限仍是 Full access，新文件夹仍不用先问，通知照旧，没有固定 skill，不求助别的 Bot。
 4. **自动整理默认关着**。你要求“原样”，而整理会改写记忆，所以由你自己打开。新建的 Bot 按设计稿默认每 3 天一次。
 5. 已读位置、上次状态这两个本机记录沿用旧的键名给第一个 Bot，升级后不会冒出一堆未读。
 6. **搬家导入**：`bot` 目录已经在清单里，新文件会被带走。但暂停和改路径只处理了 `bot.json`，要改成处理每个 Bot。
@@ -170,7 +176,7 @@ removing?: true                   // 正在删除，重启后接着删完
 
 - 它派出去的子会话不能高过它，超出的步骤问你，不问 Bot（现成的 `autonomyLimit`，`decisions.ts:127`）。
 - 你交给它代管的会话，按它的档位放行。
-- 它发消息、建自动化这类工具，低于 Full access 时按普通会话的规则问。
+- 它给你的聊天发消息、建自动化这类工具，现在不问就放行。低于 Full access 时，会改动东西的都先出一张审批卡。
 - 向别的 Bot 求助时，取两者中较低的一档。
 
 **可用文件夹**。沿用现有名单。名单为空时先问你，包括侧边栏里已有的文件夹。第一个 Bot 显示为 “Any folder”，和今天一样。
@@ -193,7 +199,7 @@ removing?: true                   // 正在删除，重启后接着删完
 
 **通知**。沿用全局开关，每个 Bot 再有一个自己的。点通知会打开对应的 Bot。
 
-**删除**。先记下“正在删除”，新命令一律拒绝；停计时器、停子会话和对话；等写入结束；最后删存档。它做的文件、分支和工作树留在原处，没合并的改动不会丢。各工具自己保存的原始聊天记录不动。
+**删除**。先记下“正在删除”，新命令一律拒绝；停计时器、停子会话和对话；关掉它建的自动化；等写入结束；最后删存档。它做的文件、分支和工作树留在原处，没合并的改动不会丢。各工具自己保存的原始聊天记录不动。
 
 ## 7. 参考项目
 
@@ -229,12 +235,12 @@ flowchart LR
 - **做完得到**：Bot 列、新建、置顶、暂停、删除、每个 Bot 的通知开关。旧 Bot 原样成为第一个。现有设置都能逐个 Bot 用，Instructions 改名为 Role。
 - **单独合入的意义**：到这里已经是能用的多 Bot。新 Bot 的权限暂时和今天的 Bot 一样，是 Full access，但新文件夹先问。所以第 2 块也合入后再打包给你，免得你手里的新 Bot 权限过高。
 - **依赖**：无。
-- **sidecar**：新增 `bot/Bots.ts`；改 `botStore.ts`、`BotService.ts`、`BotRuntime.ts`、`bridge.ts`、`childFolder.ts`、`childSteps.ts`、`childLaunch.ts`、`reminders.ts`、`keepAwake.ts`、`index.ts`。
-- **协议和 electron**：`packages/protocol/src/bot.ts`、`wire/bot.ts`；`profileImport.cjs`、`appQuit.cjs`。
+- **sidecar**：新增 `bot/Bots.ts`；改 `botStore.ts`、`BotService.ts`、`BotRuntime.ts`、`bridge.ts`、`childFolder.ts`、`childSteps.ts`、`childLaunch.ts`、`reminders.ts`、`keepAwake.ts`、`index.ts`；`automations/` 的 `automationCatalog.ts`、`automationMcpTools.ts`、`automationStoreParsing.ts`。
+- **协议和 electron**：`packages/protocol/src/bot.ts`、`wire/bot.ts`、`wire/automations.ts`；`profileImport.cjs`、`appQuit.cjs`。
 - **界面**：`src/features/bot/bot.ts`、`client.ts`；`src/components/bots/` 的 `BotHost`、`BotNewsTeller`、`botNews`、`botStatus`、`lastKnown`、`botChatOpen`、`SidebarBotRow`；`chat/` 的 `BotChat`、`BotHeader`、`botUi`、`draft`、`act` 以及直接引用全局 `bot` 的组件（约 30 个文件引用它）；新增 Bot 列、置顶区、行、菜单、新建框、删除确认；`useFinishNotifications.ts`。
 - **文档**：`bot-architecture.md`、`bot-ui-handoff.md`、`bot-kit.md`。
 - **验收**：第 4 节的隔离表逐行通过；第 5 节的升级和搬家通过；浅色、深色、键盘、减少动效、四种宽度可用；手机端类型检查和构建通过；首屏不超预算。
-- **提交的测试**只留会出大事的：会话归属查错、删除后迟到的写入、旧存档加载、搬家处理每个 Bot、跨 Bot 写手冲突。
+- **提交的测试**只留会出大事的：会话归属查错、删除后迟到的写入、旧存档加载、搬家处理每个 Bot、跨 Bot 写手冲突、删除后自动化不再运行。
 
 ### 第 2 块 · 每个 Bot 的权限和可用文件夹
 
@@ -308,7 +314,7 @@ flowchart LR
 DROIDEX 有两份记忆：每个 Bot 自己记的，以及 Library 里所有聊天共用的。现在的 Bot 两份都能写（`SessionToolServers.ts:266-303`，工具在 `libraryMcpServer.ts:364-456`）。“记忆不能互相串”可以有两种理解。
 例子：你跟 Release Bot 说“记住，发版都在周四”。
 
-- **A. 只能读，不能写（建议）**。这句话只有 Release Bot 知道。得到的是各 Bot 严格不串。代价是现在这个 Bot 会失去写共享记忆的能力，想让所有聊天都知道的事，要在普通聊天或 Library 里记。
+- **A. 只能读，不能写（建议）**。这句话只有 Release Bot 知道。得到的是一个 Bot 记住的事不会经共享记忆传给别的 Bot。代价是现在这个 Bot 也会失去写共享记忆的能力，想让所有聊天都知道的事，要在普通聊天或 Library 里记。
 - **B. 可以写**。得到的是跟任意一个 Bot 说一次，所有聊天和 Bot 都能知道。代价是 Release Bot 若把它写进共享记忆，Triage Bot 也会读到。
 
 **2. “可用文件夹”管不管“看”？**
@@ -350,5 +356,6 @@ DROIDEX 有两份记忆：每个 Bot 自己记的，以及 Library 里所有聊�
 
 - 权限在三个工具上的表现是读代码得出的，没有实际跑过。
 - 首屏余量没有重新测量。
+- 所有 Bot 共用一个 Codex 专用目录（`botCodexHome.ts`）。Codex 会不会在里面留下跨会话的记忆没有查过，第 1 块要用暗号试一次。
 - 设计稿的头像飞行动效没有逐帧看。
 - 两个参考项目只读了代码，没有运行。

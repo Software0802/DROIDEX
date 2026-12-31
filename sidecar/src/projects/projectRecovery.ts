@@ -13,7 +13,7 @@ import type {
   UserDecision,
 } from './types.js';
 
-export const RECENT_STATE_EVENT_LIMIT = 100;
+const RECENT_STATE_EVENT_LIMIT = 100;
 
 export class LeadStateUnconfirmedError extends Error {
   readonly code = 'LEAD_STATE_UNCONFIRMED';

@@ -24,7 +24,7 @@ import type {
 
 export type ArtifactSource = Pick<LibraryService, 'readArtifact' | 'resolveObjectFile'>;
 
-export const isReviewerWorker = (worker: Pick<ProjectWorker, 'label'>) =>
+const isReviewerWorker = (worker: Pick<ProjectWorker, 'label'>) =>
   worker.label.toLowerCase() === 'reviewer';
 
 const authorWorkers = (record: ProjectRecord, taskId: string | undefined) =>
@@ -41,7 +41,7 @@ async function commitOf(cwd: string, revision: string): Promise<string | undefin
   }
 }
 
-export async function isAncestor(cwd: string, commit: string, of: string): Promise<boolean> {
+async function isAncestor(cwd: string, commit: string, of: string): Promise<boolean> {
   try {
     await safeGitReadOnly(cwd, ['merge-base', '--is-ancestor', commit, of]);
     return true;

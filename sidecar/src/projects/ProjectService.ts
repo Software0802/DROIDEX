@@ -126,7 +126,6 @@ import {
   type WorkerLaunchInput,
 } from './projectStateHelpers.js';
 export {
-  areTaskBoundConditionsSatisfied,
   checkReview,
   isBlocked,
   LeadStateUnconfirmedError,

@@ -18,9 +18,9 @@ import type { ProjectWorker, WorkerCleanup } from './types.js';
 
 const execFileAsync = promisify(execFile);
 
-export type ReclaimVerdict = { keep: string } | { head: string };
+type ReclaimVerdict = { keep: string } | { head: string };
 
-export interface ReclaimCandidate {
+interface ReclaimCandidate {
   /** A checkout of the repository that stays, where Git commands run. */
   repo: string;
   worktree: string;
@@ -29,7 +29,7 @@ export interface ReclaimCandidate {
   targets: readonly string[];
 }
 
-export async function inspectForReclaim(candidate: ReclaimCandidate): Promise<ReclaimVerdict> {
+async function inspectForReclaim(candidate: ReclaimCandidate): Promise<ReclaimVerdict> {
   const { repo, worktree, branch, targets } = candidate;
   const path = await realpath(worktree);
   // Without its own Git link, commands here would answer for the repository around it.
@@ -63,7 +63,7 @@ async function isOwnCheckout(path: string): Promise<boolean> {
  * Puts back tracked files a removal had already deleted when it was stopped, so
  * the checkout can be judged again. Anything changed or added is left alone.
  */
-export async function restoreInterrupted(worktree: string, head: string): Promise<void> {
+async function restoreInterrupted(worktree: string, head: string): Promise<void> {
   const path = await realpath(worktree);
   if (!(await isOwnCheckout(path)) || (await git(path, ['rev-parse', 'HEAD'])) !== head) return;
   const changes = (await git(path, ['status', '--porcelain', '--untracked-files=normal']))
@@ -74,7 +74,7 @@ export async function restoreInterrupted(worktree: string, head: string): Promis
   await git(path, ['checkout', '--', '.']);
 }
 
-export async function fetchTarget(repo: string, branch: string): Promise<void> {
+async function fetchTarget(repo: string, branch: string): Promise<void> {
   // Offline, or before the branch is first pushed, the local branch still answers.
   await git(repo, [
     'fetch',
@@ -85,11 +85,7 @@ export async function fetchTarget(repo: string, branch: string): Promise<void> {
 }
 
 /** Deletes the branch only while it still names the commit that was checked. */
-export async function deleteReclaimedBranch(
-  repo: string,
-  branch: string,
-  head: string,
-): Promise<void> {
+async function deleteReclaimedBranch(repo: string, branch: string, head: string): Promise<void> {
   const ref = `refs/heads/${branch}`;
   const checkouts = await listCheckouts(repo);
   // Without a listing there is no telling whether the branch is checked out.
@@ -99,7 +95,7 @@ export async function deleteReclaimedBranch(
 }
 
 /** What removing the folder gives back. Links are counted as links, never followed. */
-export async function folderBytes(path: string): Promise<number> {
+async function folderBytes(path: string): Promise<number> {
   const info = await lstat(path).catch(() => undefined);
   if (!info) return 0;
   let bytes = info.blocks ? info.blocks * 512 : info.size;

@@ -170,7 +170,7 @@ export function effectiveDowngradeProtection(
 const PROVENANCE_PREFIX = '<!-- droidex-provenance:';
 const PROVENANCE_SUFFIX = '-->';
 
-export function formatProvenanceCopy(
+function formatProvenanceCopy(
   content: string,
   provenance: Omit<ProjectCopiedProvenance, 'targetPath' | 'targetVersion'>,
 ): string {

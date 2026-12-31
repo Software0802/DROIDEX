@@ -45,10 +45,10 @@ import type {
   WorktreeRegistration,
 } from './types.js';
 
-export const COMMAND_GRANT_LIMIT = 8;
+const COMMAND_GRANT_LIMIT = 8;
 
 export type Gate = Extract<ProjectWaiting, { kind: 'gate' }>;
-export type Failure = Extract<ProjectWaiting, { kind: 'failure' }>;
+type Failure = Extract<ProjectWaiting, { kind: 'failure' }>;
 export type WorkerAdmission = { state: 'working' } | { state: 'queued'; position: number };
 
 export interface WorkerLaunchInput {

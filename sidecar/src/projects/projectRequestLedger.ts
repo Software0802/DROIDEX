@@ -32,11 +32,11 @@ interface LedgerFileV2 {
 
 const DEFAULT_MAX_PERSISTED_ENTRIES = 4_096;
 
-export function hashProjectCommand(serializedCommand: string): string {
+function hashProjectCommand(serializedCommand: string): string {
   return createHash('sha256').update(serializedCommand).digest('hex');
 }
 
-export function extractMinimalReceipt(
+function extractMinimalReceipt(
   reply: ProjectBridgeReply,
   projectId?: string,
 ): PersistedLedgerReceipt {

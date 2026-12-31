@@ -1,18 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
-import { build as esbuild } from 'esbuild';
 
-const execFileAsync = promisify(execFile);
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-
+import { BaselineProjectStore } from '../testing/baselineProjectStore.js';
 import { initWorktreeRepo } from '../testing/projectRuntimeFixture.js';
 import {
   CrossProjectAccessError,
@@ -620,54 +614,7 @@ test('downgrade protection blocks legacy blind writes and preserves active restr
   assert.equal(preserved.downgradeProtection.ruleRevision, 1);
 });
 
-async function loadRealBaseline771d245aProjectStore(workRoot: string): Promise<{
-  ProjectStore: new (path: string) => {
-    load(): Promise<ProjectRecord[]>;
-    save(records: ProjectRecord[]): Promise<void>;
-  };
-}> {
-  const baselineDir = join(workRoot, 'baseline-771d245a');
-  const srcProjects = join(baselineDir, 'sidecar', 'src', 'projects');
-  await mkdir(srcProjects, { recursive: true });
-  const files = [
-    'sidecar/src/projects/projectStore.ts',
-    'sidecar/src/projects/atomicWrite.ts',
-    'sidecar/src/projects/portRanges.ts',
-    'sidecar/src/projects/projectInputs.ts',
-    'sidecar/src/projects/types.ts',
-  ];
-  for (const rel of files) {
-    const { stdout } = await execFileAsync('git', ['show', `771d245a:${rel}`], {
-      cwd: REPO_ROOT,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    const dest = join(baselineDir, rel);
-    await mkdir(dirname(dest), { recursive: true });
-    await writeFile(dest, stdout, 'utf8');
-  }
-  const outfile = join(baselineDir, 'baseline-projectStore.mjs');
-  await esbuild({
-    entryPoints: [join(srcProjects, 'projectStore.ts')],
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    outfile,
-    external: ['node:*'],
-    alias: {
-      '@droidex/protocol/wire': join(REPO_ROOT, 'packages', 'protocol', 'src', 'wire.ts'),
-      '@droidex/protocol': join(REPO_ROOT, 'packages', 'protocol', 'src', 'index.ts'),
-    },
-    nodePaths: [join(REPO_ROOT, 'sidecar', 'node_modules'), join(REPO_ROOT, 'node_modules')],
-  });
-  return (await import(pathToFileURL(outfile).href)) as {
-    ProjectStore: new (path: string) => {
-      load(): Promise<ProjectRecord[]>;
-      save(records: ProjectRecord[]): Promise<void>;
-    };
-  };
-}
-
-test('B5 real baseline 771d245a ProjectStore.load() opens v2 mirror cleanly (including non-Git & planned projects), and v2 re-upgrade preserves protected conditions & restrictions 100%', async (t) => {
+test('B5 baseline 771d245a ProjectStore.load() opens v2 mirror cleanly (including non-Git & planned projects), and v2 re-upgrade preserves protected conditions & restrictions 100%', async (t) => {
   const root = await tempRoot(t);
   const nonGitDir = join(root, 'plain-folder');
   const gitDir = join(root, 'git-repo');
@@ -718,15 +665,14 @@ test('B5 real baseline 771d245a ProjectStore.load() opens v2 mirror cleanly (inc
     { id: 'C2', title: 'Verify fix', kind: 'fix-verification' },
   ]);
 
-  // Load the REAL baseline 771d245a ProjectStore (with its real .strict() schema) and open records.json!
-  const { ProjectStore: Baseline771Store } = await loadRealBaseline771d245aProjectStore(root);
-  const legacyStore = new Baseline771Store(join(projectsRoot, 'records.json'));
+  // Load records.json with the baseline 771d245a reader and its .strict() schema.
+  const legacyStore = new BaselineProjectStore(join(projectsRoot, 'records.json'));
   const legacyLoaded = await legacyStore.load();
 
-  // Real baseline opens plain non-Git + ordinary Git cleanly; protected v2 project is held read-only out of mirror.
+  // The baseline opens plain non-Git + ordinary Git cleanly; protected v2 project is held read-only out of mirror.
   assert.deepEqual(legacyLoaded.map((r) => r.id).sort(), [plainFolder.id, ordinaryGit.id].sort());
 
-  // Real baseline mutates plainFolder's name and saves records.json!
+  // The baseline mutates plainFolder's name and saves records.json!
   const editedLegacy = legacyLoaded.map((r) =>
     r.id === plainFolder.id
       ? { ...r, name: 'Renamed By 771d245a', updatedAt: r.updatedAt + 5_000 }

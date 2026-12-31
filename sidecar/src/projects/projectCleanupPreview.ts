@@ -16,7 +16,7 @@ export interface WorktreeRunningProcess {
   command: string;
 }
 
-export interface ThreeVersionFileSample {
+interface ThreeVersionFileSample {
   path: string;
   headBlob: string;
   stagedBlob: string;
@@ -61,7 +61,7 @@ export interface WorktreeCleanupProbeInput {
   deleteAuthorizationPresent?: boolean;
 }
 
-export interface CleanupPreviewSideEffects {
+interface CleanupPreviewSideEffects {
   moved: 0;
   deleted: 0;
   unregistered: 0;
@@ -69,7 +69,7 @@ export interface CleanupPreviewSideEffects {
   pruned: 0;
 }
 
-export type CleanupPreviewErrorCode =
+type CleanupPreviewErrorCode =
   | null
   | 'WORKTREE_RETAINED_DIRTY_THREE_VERSIONS'
   | 'WORKTREE_RETAINED_UNTRACKED_FILES'
@@ -329,7 +329,7 @@ async function gitReadOnly(cwd: string, args: readonly string[]): Promise<string
   return stdout;
 }
 
-export function currentOriginDeviceId(): string {
+function currentOriginDeviceId(): string {
   return `host:${hostname()}`;
 }
 
@@ -827,7 +827,7 @@ export async function probeWorktreeCleanupReadOnly(
  * Verifies that `reg.mergeProofRef` resolves to a REAL, currently verified merge proof on `record`
  * matching this worktree's `sourceHead` (and task when bound). Any fabricated string returns false.
  */
-export function isWorktreeMergeProofVerifiedOnRecord(
+function isWorktreeMergeProofVerifiedOnRecord(
   record: Readonly<ProjectRecord>,
   reg: Readonly<WorktreeRegistration>,
 ): boolean {

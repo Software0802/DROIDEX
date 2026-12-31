@@ -13,23 +13,12 @@ import type {
   UserDecision,
 } from './types.js';
 
-export const TRUSTED_USER_SOURCES: readonly TrustedUserSource[] = [
+const TRUSTED_USER_SOURCES: readonly TrustedUserSource[] = [
   'project.create',
   'project.message',
   'project.answer',
   'session.send',
   'structured',
-];
-
-export const RESTRICTION_KINDS: readonly RestrictionKind[] = [
-  'local-only',
-  'no-cloud',
-  'no-outbound',
-  'no-network',
-  'no-delete',
-  'no-merge',
-  'no-publish',
-  'ambiguous-restriction',
 ];
 
 export function isTrustedUserSource(source: string): source is TrustedUserSource {
@@ -396,7 +385,7 @@ export function evaluateActionAgainstRestrictions(input: {
  * Keeps 5.3 downgradeProtection synchronized with active / pending-clarification restrictions,
  * while preserving any external pendingIntents count already set on the record.
  */
-export function syncDowngradeProtection(
+function syncDowngradeProtection(
   existing: ProjectDowngradeProtection | undefined,
   restrictions: readonly ProjectRestriction[],
   ruleRevision: number,
@@ -423,7 +412,7 @@ export function syncDowngradeProtection(
   };
 }
 
-export const ACTION_OUTCOME_LIMIT = 200;
+const ACTION_OUTCOME_LIMIT = 200;
 
 export interface TrustedUserMessageInput {
   text: string;

@@ -387,7 +387,7 @@ export function checkBuilderAgainstReviewers(
 }
 
 /** Everyone who wrote the task's work, from the recorded chain and its members. */
-export function taskAuthorChain(task: ProjectTask | undefined): ContributorIdentity[] {
+function taskAuthorChain(task: ProjectTask | undefined): ContributorIdentity[] {
   if (!task) return [];
   return [
     ...(task.authorChain ?? []).filter((entry) => entry.role !== 'reviewer'),
@@ -445,13 +445,13 @@ export function revalidateIndependentReviews(record: ProjectRecord, now: number)
   return changed ? { ...record, conditions } : record;
 }
 
-export interface MergeProofProvenanceMapping {
+interface MergeProofProvenanceMapping {
   sourceCommit: string;
   targetCommit: string;
   trustedReceiptId?: string;
 }
 
-export interface MergeReconstructionProof {
+interface MergeReconstructionProof {
   rebasedOntoActualParent: string;
   reconstructedTree: string;
   exactTreeMatch: boolean;
@@ -484,7 +484,7 @@ export interface MergeProofInput {
   verificationMode?: 'real-git' | 'synthetic-fixture';
 }
 
-export type MergeProofErrorCode =
+type MergeProofErrorCode =
   | 'REPO_MISMATCH'
   | 'TARGET_REF_MISMATCH'
   | 'PARENTS_SWAPPED'
@@ -828,7 +828,7 @@ export async function verifyMergeProofInRepo(
   return base;
 }
 
-export interface CriteriaEvidenceEvaluationItem {
+interface CriteriaEvidenceEvaluationItem {
   criterionId: string;
   evidenceKind:
     | 'verified-repro'
@@ -1030,7 +1030,7 @@ export function evaluateCriteriaProgress(
   };
 }
 
-export interface DuplicateFilenameArtifact {
+interface DuplicateFilenameArtifact {
   filename: string;
   libraryObjectId: string;
   version: number;

@@ -656,7 +656,7 @@ const handoffUndo = z.object({
   previous: z.object({ content: z.string(), updatedAt: time }).optional(),
 });
 
-export type QuarantineReason =
+type QuarantineReason =
   | 'invalid-json'
   | 'invalid-schema'
   | 'duplicate-id'
@@ -674,7 +674,7 @@ export interface QuarantinedProject {
   detectedAt: number;
 }
 
-export interface StoredProjectEnvelope {
+interface StoredProjectEnvelope {
   formatVersion: number;
   projectId: string;
   savedAt: number;
@@ -684,7 +684,7 @@ export interface StoredProjectEnvelope {
   record: ProjectRecord;
 }
 
-export interface ProjectStoreIndex {
+interface ProjectStoreIndex {
   formatVersion: number;
   mode: 'per-project';
   switchedAt: number;
@@ -759,7 +759,7 @@ export interface MigrationResult {
   reconciliation: ProjectReconciliationRow[];
 }
 
-export interface DowngradeHeldProject {
+interface DowngradeHeldProject {
   projectId: string;
   name: string;
   recordPath: string;
@@ -940,7 +940,7 @@ function toLegacyCompatibleWorker(entry: ProjectRecord['tasks'][number]['workers
  * Projects a record strictly to the exact fields recognized by baseline `771d245a`'s
  * `.strict()` schema so legacy versions can open `records.json` without failing on v2 keys.
  */
-export function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<string, unknown> {
+function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<string, unknown> {
   return {
     id: record.id,
     name: record.name,

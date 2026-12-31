@@ -216,7 +216,7 @@ export type RestrictionKind =
   | 'no-publish'
   | 'ambiguous-restriction';
 
-export type RestrictionStatus = 'active' | 'pending-clarification' | 'superseded' | 'revoked';
+type RestrictionStatus = 'active' | 'pending-clarification' | 'superseded' | 'revoked';
 
 export type RestrictionActionOutcome = 'blocked' | 'already-sent' | 'unknown' | 'unconfirmed-stop';
 
@@ -342,7 +342,7 @@ export interface LeadDeliveryState {
   updatedAt: number;
 }
 
-export type ContributorRole =
+type ContributorRole =
   | 'initial-author'
   | 'author'
   | 'handoff-continuation'
@@ -374,7 +374,7 @@ export type MergeMethod =
   | 'content-match-only'
   | 'none';
 
-export type AcceptanceConditionKind =
+type AcceptanceConditionKind =
   | 'reproduction'
   | 'fix-verification'
   | 'independent-review'
@@ -382,9 +382,9 @@ export type AcceptanceConditionKind =
   | 'report-delivery'
   | 'custom';
 
-export type AcceptanceConditionStatus = 'pending' | 'satisfied' | 'stale' | 'needs-check';
+type AcceptanceConditionStatus = 'pending' | 'satisfied' | 'stale' | 'needs-check';
 
-export type ConditionEvidenceKind =
+type ConditionEvidenceKind =
   | 'verified-repro'
   | 'verified-before-after-test'
   | 'independent-review'
@@ -451,7 +451,7 @@ export interface AcceptanceCondition {
   updatedAt: number;
 }
 
-export interface DeliveryStageEntry {
+interface DeliveryStageEntry {
   status: string;
   summary?: string;
   commit?: string;

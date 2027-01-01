@@ -174,7 +174,7 @@ function MemoryUsage({ usage }: { usage: ProjectContext['memoryBudget'] }) {
         {usage.leadRules.bytes} / {PROJECT_MEMORY_LAYERS.leadRules.bytes} B lead rules
         {' · '}
         {usage.decisions.bytes} / {PROJECT_MEMORY_LAYERS.decisions.bytes} B decisions
-        {usage.projectLibrary > 0 && ` · ${usage.projectLibrary} B in Project Library`}
+        {usage.projectLibrary > 0 && ` · ${String(usage.projectLibrary)} B in Project Library`}
       </p>
     </section>
   );

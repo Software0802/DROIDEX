@@ -7,7 +7,7 @@ import {
   type ProjectMemoryLayer,
 } from '@droidex/protocol';
 import type { LibraryService } from '../library/LibraryService.js';
-import { parseTeam, teamCleanupId } from './formats.js';
+import { parseTeam, setTeamSection, teamCleanupId } from './formats.js';
 import { accessOf } from './projectAccess.js';
 import { fileVersion, type ProjectFolder } from './projectFolder.js';
 import { localTime } from './localTime.js';
@@ -16,6 +16,7 @@ import {
   memoryCleanupEntries,
   memoryCleanupJournal,
   memoryCleanupRevision,
+  memoryLines,
   memoryTitle,
   planMemoryCleanup,
   projectMemoryProblems,
@@ -116,6 +117,43 @@ export class ProjectMemoryStore {
         if (savedTeam) await this.folder.restore(projectId, 'TEAM.md', file.content);
         if (savedNote) await this.folder.restore(projectId, TIDY_HISTORY, note?.content);
         await this.port.replace(record);
+        throw error;
+      }
+    });
+  }
+
+  restoreTidy(projectId: string, text?: string) {
+    return this.port.change(async () => {
+      const record = this.port.leadRecord(projectId);
+      const tidy = record.tidy;
+      const undo = tidy?.undo;
+      if (text === undefined && !undo) throw new Error('There is no tidy-up to undo.');
+      const file = await this.folder.read(projectId, 'TEAM.md');
+      const entries = memoryLines(file.content);
+      const back = text === undefined ? (undo?.removed ?? []) : [text];
+      const drop = text === undefined ? (undo?.added ?? []) : [];
+      for (const line of drop) if (tidy?.team?.includes(line)) entries.delete(line);
+      for (const line of back) {
+        const stored = tidy?.removed?.find((entry) => entry.text === line);
+        if (!entries.has(line) && stored) entries.set(line, stored.stored ?? line);
+      }
+      const next = setTeamSection(file.content, 'decisions', [...entries.values()]);
+      const changed = next !== file.content;
+      if (changed) {
+        checkMemoryTeam(next, file.content, this.libraryMemoryBudget(projectId), false, back);
+        await this.folder.write(projectId, 'TEAM.md', next, file.version);
+      }
+      const restored: ProjectTidy = {
+        ...tidy,
+        team: tidy?.team?.filter((line) => !back.includes(line) && !drop.includes(line)),
+        removed: tidy?.removed?.filter((entry) => !back.includes(entry.text)),
+      };
+      delete restored.askedAt;
+      if (text === undefined) delete restored.undo;
+      try {
+        await this.port.replace({ ...record, tidy: restored });
+      } catch (error) {
+        if (changed) await this.folder.restore(projectId, 'TEAM.md', file.content);
         throw error;
       }
     });
@@ -356,7 +394,7 @@ export class ProjectMemoryStore {
       return {
         path: 'Memory history',
         version,
-        content: `${heading}\n\n${result || 'No matching shared entry.'}`,
+        content: `${heading}\n\n${result?.trim() ? result : 'No matching shared entry.'}`,
       };
     }
     if (file === 'team')

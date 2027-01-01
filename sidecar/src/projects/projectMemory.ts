@@ -132,7 +132,9 @@ export function projectMemoryProblems(after: Usage): string[] {
   const problems: string[] = [];
   const bytes = (label: string, used: number, limit: number) => {
     if (used > limit)
-      problems.push(`${label} uses ${used} B of ${limit} B (${used - limit} B over).`);
+      problems.push(
+        `${label} uses ${String(used)} B of ${String(limit)} B (${String(used - limit)} B over).`,
+      );
   };
   bytes('Project memory', after.project, MEMORY_BUDGET.project);
   for (const key of layers) {
@@ -140,7 +142,7 @@ export function projectMemoryProblems(after: Usage): string[] {
     bytes(limit.label, after[key].bytes, limit.bytes);
     if (after[key].entries > limit.entries)
       problems.push(
-        `${limit.label} has ${after[key].entries} entries. Keep ${limit.entries} or fewer.`,
+        `${limit.label} has ${String(after[key].entries)} entries. Keep ${String(limit.entries)} or fewer.`,
       );
   }
   return problems;
@@ -161,6 +163,7 @@ export function checkMemoryTeam(
   previous: string | undefined,
   library: Parameters<typeof projectMemoryUsage>[1],
   strict = false,
+  restoredDecisions: readonly string[] = [],
 ) {
   const team = requireMemoryTeam(content);
   const old = previous === undefined ? undefined : parseTeam(previous);
@@ -194,7 +197,7 @@ export function checkMemoryTeam(
           (after[key].entries === before[key].entries && after[key].bytes >= before[key].bytes))
       )
         problems.push(
-          `${limit.label} has ${after[key].entries} entries. Keep ${limit.entries} or fewer.`,
+          `${limit.label} has ${String(after[key].entries)} entries. Keep ${String(limit.entries)} or fewer.`,
         );
     }
     const entries = (team[key] ?? []).map(readMemoryEntry);
@@ -203,11 +206,12 @@ export function checkMemoryTeam(
     );
     const titles = entries.map(({ text }) => titleKey(memoryTitle(text)));
     for (const [i, { text }] of entries.entries()) {
-      if (!strict && prior.has(text)) continue;
+      if (!strict && (prior.has(text) || (key === 'decisions' && restoredDecisions.includes(text))))
+        continue;
       const { title, body } = readProjectMemoryText(text, 'decision');
       if (!/^[^:：\r\n]+(?:：|: +)\S/.test(text) || memoryBytes(title) > PROJECT_MEMORY_TITLE_BYTES)
         problems.push(
-          `Use a short title (up to ${PROJECT_MEMORY_TITLE_BYTES} B), followed by a colon and a summary.`,
+          `Use a short title (up to ${String(PROJECT_MEMORY_TITLE_BYTES)} B), followed by a colon and a summary.`,
         );
       else if (!isProjectMemorySummary(body))
         problems.push('Use one or two sentences for the summary.');
@@ -230,7 +234,7 @@ export function checkMemoryTeam(
   return after;
 }
 
-export function memorySource(details?: Details): string {
+function memorySource(details?: Details): string {
   if (details?.authorship === 'user') return 'Written by you';
   if (details?.authorship === 'lead') return 'Lead proposal · approved by you';
   return 'Legacy · source unconfirmed';
@@ -283,7 +287,7 @@ export function memoryCleanupEntries(content: string) {
       const { text, details } = readMemoryEntry(stored);
       return {
         entry: {
-          id: `${layer}-${index}`,
+          id: `${layer}-${String(index)}`,
           layer,
           text,
           source: memorySource(details),

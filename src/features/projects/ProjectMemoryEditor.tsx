@@ -189,7 +189,7 @@ export function EditMemory({
       >
         {introduction && <p className="text-body text-secondary">{introduction}</p>}
         <Field
-          label={`Title · ${titleBytes} / ${PROJECT_MEMORY_TITLE_BYTES} B`}
+          label={`Title · ${String(titleBytes)} / ${String(PROJECT_MEMORY_TITLE_BYTES)} B`}
           error={badTitle ? 'Leave the colon out of the title.' : undefined}
         >
           <Input
@@ -223,7 +223,7 @@ export function EditMemory({
           >
             {tooLong
               ? 'Keep the title and summary within 300 characters.'
-              : `Use one or two sentences. ${memoryBytes(projectMemoryText(fields))} B for this entry, ${PROJECT_MEMORY_ENTRY_GUIDE_BYTES} B suggested.`}
+              : `Use one or two sentences. ${String(memoryBytes(projectMemoryText(fields)))} B for this entry, ${String(PROJECT_MEMORY_ENTRY_GUIDE_BYTES)} B suggested.`}
           </p>
         </div>
         <div className="max-w-52 space-y-2">

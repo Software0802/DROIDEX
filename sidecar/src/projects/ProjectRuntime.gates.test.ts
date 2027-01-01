@@ -267,7 +267,8 @@ test('inline answers, cancellation and close retire only their own prompt gates'
 });
 
 test('a gate approves one exact command before any card or wake and never an entire bundle', async (t) => {
-  const { h, requestGate, ask, flush, record, answer, interactions } = await gateWorker(t);
+  const { h, requestGate, ask, flush, record, answer, interactions, projects } =
+    await gateWorker(t);
   assert.equal(
     await requestGate('Approve'),
     'From DROIDEX, not the user:\n\nApproved by the user: release v2. Run it once.',
@@ -275,10 +276,13 @@ test('a gate approves one exact command before any card or wake and never an ent
   const cards = () => h.events.filter((event) => event.type === 'approval.requested');
   // The fake worker's brief and gate reply both ended silently before this command.
   await flush();
-  const beforeCommand = record().inbox;
+  const permissionWakes = () => record().inbox.filter(({ nativeRequest }) => nativeRequest);
+  const beforeCommand = permissionWakes();
+  const notify = t.mock.method(projects, 'notifyWorkerPrompt');
   assert.equal(await ask('first', 'vercel --prod'), 'proceed_once');
   assert.deepEqual(cards(), []);
-  assert.deepEqual(record().inbox, beforeCommand);
+  assert.equal(notify.mock.callCount(), 0);
+  assert.deepEqual(permissionWakes(), beforeCommand);
   const second = ask('second', 'vercel --prod');
   await flush();
   assert.equal(cards().length, 1);

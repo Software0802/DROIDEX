@@ -30,5 +30,5 @@ export function memorySection(title: string, entries: readonly string[]): string
 }
 
 export function memoryBudgetError(label: string, before: number, after: number, limit: number) {
-  return `${label} uses ${before} B, would use ${after} B of ${limit} B (${after - limit} B over). Shorten or merge entries to make room.`;
+  return `${label} uses ${String(before)} B, would use ${String(after)} B of ${String(limit)} B (${String(after - limit)} B over). Shorten or merge entries to make room.`;
 }

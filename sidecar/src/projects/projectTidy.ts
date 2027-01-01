@@ -220,14 +220,14 @@ function tidied(lines: readonly string[], team: readonly string[], changes: read
   return { next, removed, added, moved };
 }
 
-type Writer = Projects & Pick<ProjectService, 'writeFile'>;
+type Writer = Projects & Pick<ProjectService, 'memory'>;
 
 /**
  * The lead's one answer. What it takes out is saved for the user before TEAM.md
  * changes, and TEAM.md changes only from the version that was read.
  */
 export async function tidyMemory(
-  projects: Writer & Pick<ProjectService, 'memory'>,
+  projects: Writer,
   projectId: string,
   changes: readonly TidyChange[],
   checkCurrent: () => void,
@@ -318,30 +318,7 @@ export async function changeTidy(
     await setSchedule(projects, projectId, change.days);
     return;
   }
-  const { content, version, entries } = await readMemory(projects, projectId);
-  const tidy = projects.find(projectId)?.tidy;
-  const undo = tidy?.undo;
-  if (change.kind === 'tidy-undo' && !undo) throw new Error('There is no tidy-up to undo.');
-  const back = change.kind === 'restore' ? [change.text] : (undo?.removed ?? []);
-  const drop = change.kind === 'restore' ? [] : (undo?.added ?? []);
-  for (const line of drop) if (tidy?.team?.includes(line)) entries.delete(line);
-  for (const line of back) {
-    const stored = tidy?.removed?.find(({ text }) => text === line);
-    if (!entries.has(line) && stored) entries.set(line, stored.stored ?? line);
-  }
-  const next = setTeamSection(content, 'decisions', [...entries.values()]);
-  if (next !== content) await projects.writeFile(projectId, 'TEAM.md', next, version);
-  // What was brought back is the user's now, so the next tidy-up leaves it.
-  await save(projects, projectId, (tidy) => {
-    const done: ProjectTidy = {
-      ...tidy,
-      team: without(tidy.team, [...back, ...drop]),
-      removed: (tidy.removed ?? []).filter(({ text }) => !back.includes(text)),
-    };
-    delete done.askedAt;
-    if (change.kind === 'tidy-undo') delete done.undo;
-    return done;
-  });
+  await projects.memory.restoreTidy(projectId, change.kind === 'restore' ? change.text : undefined);
 }
 
 async function setSchedule(projects: Projects, projectId: string, days: ProjectTidyDays | null) {

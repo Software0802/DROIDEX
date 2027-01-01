@@ -332,7 +332,9 @@ export class ProjectService {
       record: (id) => this.record(id),
       leadRecord: (id) => this.leadRecord(id),
       replace: (record, check) => this.replace(record, check),
-      assertLeadStateConfirmed: (id) => this.assertLeadStateConfirmed(id, 'remember'),
+      assertLeadStateConfirmed: (id) => {
+        this.assertLeadStateConfirmed(id, 'remember');
+      },
       library: () => this.library,
       now,
     });

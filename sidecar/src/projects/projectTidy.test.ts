@@ -167,6 +167,18 @@ test('the turn that only tidies memory is quiet, and one that brings news too is
   assert.equal(quiet(), undefined);
 });
 
+test('an old unformatted line restores verbatim from Project tidying history', async (t) => {
+  const { service, id } = await project(t);
+  const line = 'Legacy text without a title, with an exact condition.';
+  await service.changeStops(id, (record) => ({
+    record: { ...record, tidy: { removed: [{ text: line, at: 10 }] } },
+  }));
+  await changeProjectContext(service, id, { kind: 'restore', text: line });
+  const context = await readProjectContext(service, id);
+  assert.deepEqual(context.memory, [line]);
+  assert.deepEqual(context.tidy.removed, []);
+});
+
 test('formatting an installed Project memory preserves the original outside the task prompt', async (t) => {
   const { service, id } = await project(t);
   const file = await service.readFile(id, 'TEAM.md');

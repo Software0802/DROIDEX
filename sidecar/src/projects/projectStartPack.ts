@@ -137,7 +137,7 @@ export async function readProjectContext(
 
 /** Every note, newest first, titled for the page. `name` is what a task is told it
     is called: short, so an older note's first sentence does not lengthen every start. */
-export async function readNotes(
+async function readNotes(
   projects: Sources,
   projectId: string,
   files: Awaited<ReturnType<ProjectService['files']>>,

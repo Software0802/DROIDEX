@@ -3066,7 +3066,7 @@ export class LibraryService {
     const global = memoryBytes(this.memory.budgetText().global);
     if (global > MEMORY_BUDGET.global)
       throw new Error(
-        `Global memory uses ${global} B of ${MEMORY_BUDGET.global} B. Shorten it in Memory settings, or turn off global sharing for this chat before opening it.`,
+        `Global memory uses ${String(global)} B of ${String(MEMORY_BUDGET.global)} B. Shorten it in Memory settings, or turn off global sharing for this chat before opening it.`,
       );
   }
 

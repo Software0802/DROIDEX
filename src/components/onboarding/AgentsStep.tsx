@@ -35,6 +35,7 @@ function AgentRow({
   skipped,
   installing,
   availableChannels,
+  platform,
   pickedChannel,
   onToggle,
   onSpotlight,
@@ -53,6 +54,7 @@ function AgentRow({
   skipped: boolean;
   installing: ProviderKind | null;
   availableChannels: readonly InstallChannel[];
+  platform: string | undefined;
   pickedChannel: InstallChannel | undefined;
   onToggle: () => void;
   onSpotlight: () => void;
@@ -70,7 +72,7 @@ function AgentRow({
   let action: string | null = null;
 
   if (run && (run.outcome === 'running' || status.state === 'missing')) {
-    const runOption = installOptions(agent, [run.channel]).at(0);
+    const runOption = installOptions(agent, [run.channel], platform).at(0);
     line = runLine(run, runOption?.label ?? 'the installer', skippedNote);
     action = 'Install';
     body = (
@@ -88,7 +90,7 @@ function AgentRow({
   } else if (status.state === 'missing') {
     line = `${skippedNote}Not installed`;
     action = 'Install';
-    const options = installOptions(agent, availableChannels);
+    const options = installOptions(agent, availableChannels, platform);
     body = (
       <InstallChoice
         agent={agent}
@@ -198,6 +200,7 @@ export function AgentsStep({
   skipped,
   open,
   availableChannels,
+  platform,
   onToggle,
   onSpotlight,
   onOpen,
@@ -216,6 +219,7 @@ export function AgentsStep({
   skipped: readonly ProviderKind[];
   open: ProviderKind | null;
   availableChannels: readonly InstallChannel[];
+  platform: string | undefined;
   onToggle: (agent: ProviderKind) => void;
   onSpotlight: (agent: ProviderKind) => void;
   onOpen: (agent: ProviderKind) => void;
@@ -261,6 +265,7 @@ export function AgentsStep({
       skipped={skipped.includes(agent)}
       installing={installing}
       availableChannels={availableChannels}
+      platform={platform}
       pickedChannel={picked[agent]}
       onToggle={() => {
         onToggle(agent);

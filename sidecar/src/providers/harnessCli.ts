@@ -235,7 +235,13 @@ export class HarnessCliInstaller {
     } finally {
       this.busy.delete(provider);
     }
-    const ok = exitCode === 0;
+    // Devin's script ends by starting its own sign-in, which exits 1 without a
+    // terminal although the CLI is in place. A CLI that answers is installed.
+    let ok = exitCode === 0;
+    if (!ok && process.platform === 'linux' && channel === 'script') {
+      const cli = await this.state(provider);
+      ok = cli.installed && cli.version !== undefined;
+    }
     this.emit({ type: 'harness.cli.install.done', provider, ok, exitCode });
     await this.report();
     if (ok) await this.afterChange();

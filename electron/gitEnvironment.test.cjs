@@ -5,7 +5,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
-const { worktreeCleanupSafety } = require('./gitEnvironment.cjs');
+const { worktreeCleanupSafety, worktreeRemovalLosses } = require('./gitEnvironment.cjs');
 
 const repos = [];
 
@@ -79,6 +79,27 @@ test('cleanup safety applies inside a linked detached worktree', async () => {
   await git(worktree, ['add', '.']);
   await git(worktree, ['commit', '-qm', 'work']);
   assert.equal((await worktreeCleanupSafety(worktree)).integrated, false);
+});
+
+test('removal losses list detached commits and ignored paths without file contents', async () => {
+  const dir = await makeRepo();
+  await fsp.writeFile(path.join(dir, '.gitignore'), '.env\n');
+  await git(dir, ['add', '.gitignore']);
+  await git(dir, ['commit', '-qm', 'base']);
+  await git(dir, ['branch', '-M', 'main']);
+  const worktree = path.join(dir, 'linked-checkout');
+  await git(dir, ['worktree', 'add', '--detach', worktree, 'HEAD']);
+  await fsp.writeFile(path.join(worktree, 'work.txt'), 'work\n');
+  await git(worktree, ['add', 'work.txt']);
+  await git(worktree, ['commit', '-qm', 'detached work']);
+  await fsp.writeFile(path.join(worktree, '.env'), 'private test content\n');
+  const losses = await worktreeRemovalLosses(worktree);
+  assert.equal(losses.commits.length, 1);
+  assert.match(losses.commits[0], / detached work$/);
+  assert.deepEqual(losses.ignoredFiles, ['.env']);
+  assert.doesNotMatch(JSON.stringify(losses), /private test content/);
+  await git(worktree, ['branch', 'keep-this-work']);
+  assert.deepEqual((await worktreeRemovalLosses(worktree)).commits, []);
 });
 
 test('ignored files are unsafe unless they are conventional generated output', async () => {

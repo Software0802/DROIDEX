@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { CircleCheckFilled, ExternalLink, Plus, Trash, Worktree, X } from '@droidex/icons';
 import { Spinner } from '../ui/Spinner';
 import { cn } from '../ui/cn';
@@ -6,8 +6,14 @@ import { ITEM_HIGHLIGHT, ITEM_ROW, Menu } from '../ui/Menu';
 import { Picker } from '../ui/Picker';
 import { BranchWorktreeCreateForm } from './BranchWorktreeCreateForm';
 import { useLazyBodyFocus } from './useLazyBodyFocus';
+import { WorktreeLossList } from '../WorktreeLossList';
 import { useStoreDispatch, useStoreSelector } from '../../hooks/useStore';
-import { isWorktreeInUse, removeGitWorktree, worktreeName } from '../../lib/git';
+import {
+  getGitWorktreeLosses,
+  isWorktreeInUse,
+  removeGitWorktree,
+  worktreeName,
+} from '../../lib/git';
 import { activeSessionCwds } from '../../lib/sessions';
 import { selectedChats } from '../../features/tabs/tabStrip';
 import { utilityTerminalCwds } from '../../lib/utilityPanel';
@@ -66,7 +72,24 @@ export default function WorktreeMenuBody({
   const listRef = useRef<HTMLDivElement>(null);
   useLazyBodyFocus(listRef);
   const [creating, setCreating] = useState(false);
-  const [confirming, setConfirming] = useState<string | null>(null);
+  // The worktree asked about, and what goes with it once that is known.
+  const [confirming, setConfirming] = useState<{
+    path: string;
+    losses: string[] | null;
+    failed?: boolean;
+  } | null>(null);
+  const removalRequest = useRef(0);
+  const askRemoval = async (worktree: GitWorktree) => {
+    const { path } = worktree;
+    if (!path) return;
+    const request = ++removalRequest.current;
+    setConfirming({ path, losses: null });
+    const losses = await getGitWorktreeLosses(worktree);
+    if (request !== removalRequest.current) return;
+    setConfirming((asked) =>
+      asked?.path === path ? { path, losses: losses ?? [], failed: losses === null } : asked,
+    );
+  };
 
   const current = worktrees.find((w) => w.isCurrent);
   const mainWorktree = worktrees.find((w) => w.isMain);
@@ -149,74 +172,89 @@ export default function WorktreeMenuBody({
         )}
 
         {others.length > 0 && <Menu.Label>Other worktrees</Menu.Label>}
-        {others.map((w) => (
-          <div key={w.path} className={cn(ITEM_ROW, 'group', ITEM_HIGHLIGHT.pointer)}>
-            <button
-              onClick={() => {
-                if (w.path) openInNewChat(w.path, w.branch);
-              }}
-              title="Open this worktree in a new chat"
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
-            >
-              <Worktree className="size-icon-sm shrink-0 text-muted" />
-              <span className="min-w-0 flex-1 truncate text-body text-secondary">
-                {worktreeName(w)}
-              </span>
-              <ExternalLink className="size-icon-sm shrink-0 text-muted/60" />
-            </button>
-            {w.isMain ? (
-              <span
-                title="The repository's main worktree can't be removed"
-                className="shrink-0 text-caption text-muted"
-              >
-                main
-              </span>
-            ) : w.path && isWorktreeInUse(w.path, sessionCwds) ? (
-              <span
-                title="A chat is currently using this worktree"
-                className="shrink-0 text-caption text-muted"
-              >
-                in use
-              </span>
-            ) : removing === w.path ? (
-              <Spinner className="size-icon-sm shrink-0 motion-safe:animate-spin-slow text-muted" />
-            ) : confirming === w.path ? (
-              <div className="flex shrink-0 items-center gap-1">
+        {others.map((w) => {
+          const asked = confirming?.path === w.path ? confirming : null;
+          return (
+            <Fragment key={w.path}>
+              <div className={cn(ITEM_ROW, 'group', ITEM_HIGHLIGHT.pointer)}>
                 <button
                   onClick={() => {
-                    setConfirming(null);
-                    if (w.path) void removeWorktree(w.path);
+                    if (w.path) openInNewChat(w.path, w.branch);
                   }}
-                  disabled={busy}
-                  title="Confirm removal"
-                  className="flex size-control-sm items-center justify-center rounded-md text-warning hover:bg-warning-soft disabled:opacity-40"
+                  title="Open this worktree in a new chat"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
-                  <CircleCheckFilled className="size-icon-sm" />
+                  <Worktree className="size-icon-sm shrink-0 text-muted" />
+                  <span className="min-w-0 flex-1 truncate text-body text-secondary">
+                    {worktreeName(w)}
+                  </span>
+                  <ExternalLink className="size-icon-sm shrink-0 text-muted/60" />
                 </button>
-                <button
-                  onClick={() => {
-                    setConfirming(null);
-                  }}
-                  title="Cancel"
-                  className="flex size-control-sm items-center justify-center rounded-md text-muted hover:bg-elevated"
-                >
-                  <X className="size-icon-sm" />
-                </button>
+                {w.isMain ? (
+                  <span
+                    title="The repository's main worktree can't be removed"
+                    className="shrink-0 text-caption text-muted"
+                  >
+                    main
+                  </span>
+                ) : w.path && isWorktreeInUse(w.path, sessionCwds) ? (
+                  <span
+                    title="A chat is currently using this worktree"
+                    className="shrink-0 text-caption text-muted"
+                  >
+                    in use
+                  </span>
+                ) : removing === w.path ? (
+                  <Spinner className="size-icon-sm shrink-0 motion-safe:animate-spin-slow text-muted" />
+                ) : asked?.losses === null ? (
+                  <Spinner className="size-icon-sm shrink-0 motion-safe:animate-spin-slow text-muted" />
+                ) : asked ? (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      onClick={() => {
+                        removalRequest.current += 1;
+                        setConfirming(null);
+                        if (w.path) void removeWorktree(w.path);
+                      }}
+                      disabled={busy || asked.failed}
+                      title="Delete worktree"
+                      className="flex size-control-sm items-center justify-center rounded-md text-warning hover:bg-warning-soft disabled:opacity-40"
+                    >
+                      <CircleCheckFilled className="size-icon-sm" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        removalRequest.current += 1;
+                        setConfirming(null);
+                      }}
+                      title="Cancel"
+                      className="flex size-control-sm items-center justify-center rounded-md text-muted hover:bg-elevated"
+                    >
+                      <X className="size-icon-sm" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => {
+                      void askRemoval(w);
+                    }}
+                    disabled={busy}
+                    title="Remove worktree"
+                    className="flex size-control-sm shrink-0 items-center justify-center rounded-md text-muted/0 transition-colors group-hover:text-muted hover:!text-warning disabled:opacity-40"
+                  >
+                    <Trash className="size-icon-sm" />
+                  </button>
+                )}
               </div>
-            ) : (
-              <button
-                onClick={() => {
-                  if (w.path) setConfirming(w.path);
-                }}
-                disabled={busy}
-                title="Remove worktree"
-                className="flex size-control-sm shrink-0 items-center justify-center rounded-md text-muted/0 transition-colors group-hover:text-muted hover:!text-warning disabled:opacity-40"
-              >
-                <Trash className="size-icon-sm" />
-              </button>
-            )}
-          </div>
-        ))}
+              {asked?.losses && <WorktreeLossList losses={asked.losses} />}
+              {asked?.failed && (
+                <p role="alert" className="px-2.5 pb-1.5 text-caption text-warning">
+                  Could not check this worktree for work that would be lost.
+                </p>
+              )}
+            </Fragment>
+          );
+        })}
       </div>
 
       <Picker.Footer>

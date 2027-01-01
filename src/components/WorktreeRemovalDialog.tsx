@@ -5,10 +5,13 @@ import { worktreeName } from '../lib/git';
 import type { GitWorktree } from '../types/vcs';
 import { Button } from './ui/Button';
 import { Dialog, DialogActions, DialogTitle } from './ui/Dialog';
+import { WorktreeLossList } from './WorktreeLossList';
 
 interface WorktreeRemovalDialogProps {
   worktree: GitWorktree;
   changedFileCount: number | null;
+  /** What else goes with it: commits on no branch, files Git ignores. */
+  losses: readonly string[];
   linkedSessionCount: number;
   isMerged: boolean;
   isChecking: boolean;
@@ -22,38 +25,45 @@ function removalTitle(isChecking: boolean, hasUnsavedChanges: boolean): string {
   return 'Delete worktree and discard changes?';
 }
 
-function removalActionLabel(isChecking: boolean, hasUnsavedChanges: boolean): string {
+function removalActionLabel(isChecking: boolean, losesWork: boolean): string {
   if (isChecking) return 'Checking…';
-  if (hasUnsavedChanges) return 'Delete anyway';
+  if (losesWork) return 'Delete anyway';
   return 'Delete worktree';
 }
 
 function RemovalStatus({
   changedFileCount,
+  losses,
   isChecking,
 }: {
   changedFileCount: number | null;
+  losses: readonly string[];
   isChecking: boolean;
 }) {
   if (isChecking) {
     return (
       <div className="flex items-center gap-2.5 text-body text-secondary">
         <Spinner className="size-icon-sm shrink-0 text-muted motion-safe:animate-spin-slow" />
-        Checking for unsaved changes…
+        Checking for work that would be lost…
       </div>
     );
   }
-  if (changedFileCount && changedFileCount > 0) {
+  const hasUnsavedChanges = (changedFileCount ?? 0) > 0;
+  if (hasUnsavedChanges || losses.length > 0) {
     return (
       <div className="flex items-start gap-2.5">
         <AlertTriangle className="mt-0.5 size-icon-sm shrink-0 text-danger" />
-        <div>
-          <p className="text-body-strong tabular-nums text-danger">
-            {String(changedFileCount)} changed {changedFileCount === 1 ? 'file will' : 'files will'}{' '}
-            be permanently discarded.
-          </p>
-          <p className="mt-1 text-body text-secondary">
-            This includes modified and untracked files. This action cannot be undone.
+        <div className="min-w-0 flex-1 space-y-1">
+          {hasUnsavedChanges && (
+            <p className="text-body-strong tabular-nums text-danger">
+              {String(changedFileCount)} changed{' '}
+              {changedFileCount === 1 ? 'file will' : 'files will'} be permanently discarded.
+            </p>
+          )}
+          <WorktreeLossList losses={losses} />
+          <p className="text-body text-secondary">
+            {hasUnsavedChanges && 'This includes modified and untracked files. '}
+            This action cannot be undone.
           </p>
         </div>
       </div>
@@ -69,6 +79,7 @@ function RemovalStatus({
 export function WorktreeRemovalDialog({
   worktree,
   changedFileCount,
+  losses,
   linkedSessionCount,
   isMerged,
   isChecking,
@@ -78,10 +89,11 @@ export function WorktreeRemovalDialog({
 }: WorktreeRemovalDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const hasUnsavedChanges = (changedFileCount ?? 0) > 0;
+  const losesWork = hasUnsavedChanges || losses.length > 0;
 
   return (
     <Dialog
-      role={hasUnsavedChanges ? 'alertdialog' : 'dialog'}
+      role={losesWork ? 'alertdialog' : 'dialog'}
       onClose={onCancel}
       dismissible={!isRemoving}
       initialFocusRef={cancelRef}
@@ -96,9 +108,13 @@ export function WorktreeRemovalDialog({
 
       <div
         id="worktree-removal-description"
-        className={`mt-4 rounded-lg p-4 ${hasUnsavedChanges ? 'bg-danger-soft' : 'bg-elevated'}`}
+        className={`mt-4 rounded-lg p-4 ${losesWork ? 'bg-danger-soft' : 'bg-elevated'}`}
       >
-        <RemovalStatus changedFileCount={changedFileCount} isChecking={isChecking} />
+        <RemovalStatus
+          changedFileCount={changedFileCount}
+          losses={losses}
+          isChecking={isChecking}
+        />
       </div>
 
       <ul className="mt-4 space-y-2 text-body text-muted">
@@ -109,11 +125,13 @@ export function WorktreeRemovalDialog({
             checkout.
           </li>
         )}
-        <li>
-          {isMerged
-            ? 'Git will also delete the merged local branch.'
-            : 'The local branch will stay unless Git confirms it is merged.'}
-        </li>
+        {worktree.branch && (
+          <li>
+            {isMerged
+              ? 'Git will also delete the merged local branch.'
+              : 'The local branch will stay unless Git confirms it is merged.'}
+          </li>
+        )}
       </ul>
 
       <DialogActions>
@@ -127,7 +145,7 @@ export function WorktreeRemovalDialog({
           onClick={onConfirm}
           disabled={isChecking || isRemoving}
         >
-          {removalActionLabel(isChecking, hasUnsavedChanges)}
+          {removalActionLabel(isChecking, losesWork)}
         </Button>
       </DialogActions>
     </Dialog>

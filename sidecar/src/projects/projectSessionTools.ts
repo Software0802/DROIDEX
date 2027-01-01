@@ -51,6 +51,58 @@ interface LeadRecovery {
   confirmDelivery: () => Promise<void>;
 }
 
+export interface LeadChatInput {
+  attachments?: { artifactId: string; version: number }[];
+  mentions?: import('@droidex/protocol').ProviderMention[];
+  fileBlock?: import('@droidex/protocol').PromptFileBlock;
+  steerId?: string;
+}
+
+export interface LeadTurnInput {
+  id: string;
+  text: string;
+  chatInput: LeadChatInput;
+}
+
+export function projectLeadInput(
+  summary: SessionSummary | undefined,
+  id: string,
+  framed: { text: string; fileBlock?: LeadChatInput['fileBlock'] },
+  command: Pick<LeadChatInput, 'mentions' | 'steerId'>,
+  attachments?: readonly { artifactId: string; version: number }[],
+): LeadTurnInput | undefined {
+  if (!summary || projectToolRole(summary) !== 'lead') return;
+  return {
+    id,
+    text: framed.text,
+    chatInput: {
+      attachments: attachments?.map(({ artifactId, version }) => ({ artifactId, version })),
+      fileBlock: framed.fileBlock,
+      mentions: command.mentions,
+      steerId: command.steerId,
+    },
+  };
+}
+
+export interface LeadTurnBoundary {
+  input?: LeadTurnInput;
+  summary(): SessionSummary;
+  current(): boolean;
+  canRotate(): boolean;
+  rotate(
+    prepareCommit: (providerSessionId: string) => Promise<void>,
+    ownsLead: () => boolean,
+  ): Promise<boolean>;
+}
+
+export interface LeadContinuity {
+  packetText?: string;
+  onDispatch?: () => Promise<void>;
+  onAccepted?: () => Promise<void>;
+  onSucceeded?: () => Promise<void>;
+  confirmDelivery?: () => Promise<void>;
+}
+
 /** How the session layer learns a session's Project role and gets the tools for it. */
 export interface ProjectSessionTools {
   /**
@@ -86,7 +138,18 @@ export interface ProjectSessionTools {
     messageId: string,
   ): Promise<LeadRecovery | undefined> | undefined;
   /** The lead's session compacted; invalidate its delivery cursor before any further controlled write. */
-  onSessionCompacted?(appSessionId: string): void;
+  onSessionCompacted?(appSessionId: string, completionId?: string): void;
+  beforeLeadTurn?(
+    boundary: LeadTurnBoundary,
+    emergency?: boolean,
+  ): Promise<LeadContinuity | undefined>;
+  queueLeadInput?(
+    appSessionId: string,
+    id: string,
+    text: string,
+    input: LeadChatInput,
+  ): Promise<boolean>;
+  leadTurnSucceeded?(summary: SessionSummary, isCurrent: () => boolean): Promise<void>;
   /** The user typed into a chat; a lead may pass these words on as the user's. */
   heardUser(appSessionId: string, text: string, messageId?: string): void;
 }
@@ -106,13 +169,15 @@ export function projectUserTurn(
   tools?.onUserMessageSubmitted?.(appSessionId, text, messageId);
   let recovery: LeadRecovery | undefined;
   let confirmed: Promise<void> | undefined;
-  const preparing = isSlashCommand(text)
-    ? undefined
-    : tools?.prepareLeadUserTurn?.(appSessionId, text, messageId);
+  const prepare = () =>
+    isSlashCommand(text)
+      ? undefined
+      : tools?.prepareLeadUserTurn?.(appSessionId, text, messageId)?.then((found) => {
+          recovery = found;
+        });
   return {
-    ready: preparing?.then((found) => {
-      recovery = found;
-    }),
+    messageId,
+    prepare,
     frame: (prompt: string) =>
       recovery ? `${privateState(recovery.packetText)}\n\n${prompt}` : prompt,
     delivered: (to: string) => {
@@ -133,8 +198,10 @@ export function noteTimelineCompaction(
 ) {
   if (event.type !== 'event.appended' || event.event.kind !== 'compaction') return;
   const summary = summaryOf(event.event.appSessionId);
-  if (summary && summary.provider !== DEFAULT_PROVIDER)
-    tools?.onSessionCompacted?.(event.event.appSessionId);
+  const row = event.event;
+  if (!summary || row.role !== 'primary' || row.sourceSessionId !== row.appSessionId) return;
+  if (summary.provider !== DEFAULT_PROVIDER || row.id.startsWith(`compaction-${row.appSessionId}-`))
+    tools?.onSessionCompacted?.(row.appSessionId, row.id);
 }
 
 /** Archived Projects grant no tools. Their worker chats remain history-only. */

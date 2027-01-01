@@ -1,3 +1,4 @@
+import { leadSegmentSchema } from './leadSegment.js';
 import type { Dirent } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -558,7 +559,18 @@ const recordShape = {
       lastAt: time.optional(),
       team: z.array(text).optional(),
       seen: z.array(text).optional(),
-      removed: z.array(z.object({ text, at: time, stored: text.optional() }).strict()).optional(),
+      removed: z
+        .array(
+          z
+            .object({
+              text,
+              at: time,
+              stored: text.optional(),
+              reason: z.enum(['expired', 'duplicate']).optional(),
+            })
+            .strict(),
+        )
+        .optional(),
       undo: z
         .object({ removed: z.array(text), added: z.array(text) })
         .strict()
@@ -702,6 +714,29 @@ const recordShape = {
         text,
         at: time,
         nativeRequest: z.object({ appSessionId: text, requestId: text }).strict().optional(),
+        chatInput: z
+          .object({
+            attachments: z
+              .array(z.object({ artifactId: text, version: z.number().int().positive() }))
+              .optional(),
+            mentions: z
+              .array(
+                z.object({
+                  kind: z.enum(['skill', 'app', 'plugin']),
+                  name: z.string(),
+                  path: z.string().optional(),
+                }),
+              )
+              .optional(),
+            fileBlock: z
+              .object({ paths: z.array(z.string()), after: z.number().int().nonnegative() })
+              .optional(),
+            steerId: z.string().optional(),
+          })
+          .optional(),
+        dispatch: z
+          .object({ id: text, state: z.enum(['started', 'accepted', 'unknown']) })
+          .optional(),
       })
       .strict(),
   ),
@@ -736,6 +771,7 @@ const recordShape = {
   restrictions: z.array(restrictionSchema).optional(),
   actionOutcomes: z.array(actionOutcomeSchema).optional(),
   leadDelivery: leadDeliveryStateSchema.optional(),
+  leadSegment: leadSegmentSchema.optional(),
   downgradeProtection: downgradeProtectionSchema.optional(),
   copiedProvenance: z.array(copiedProvenanceSchema).optional(),
   worktreeRegistrations: z.array(worktreeRegistrationSchema).optional(),
@@ -1111,7 +1147,7 @@ function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<strin
       ...(task.rescue !== undefined ? { rescue: task.rescue } : {}),
     })),
     wakes: record.wakes,
-    inbox: record.inbox,
+    inbox: record.inbox.filter((wake) => !wake.dispatch && !wake.chatInput),
     ...(record.heldLead !== undefined ? { heldLead: record.heldLead } : {}),
     waiting: record.waiting,
     createdAt: record.createdAt,
@@ -1143,6 +1179,7 @@ const RECORD_FIELDS_LEGACY_DROPS = [
   'userDecisions',
   'actionOutcomes',
   'leadDelivery',
+  'leadSegment',
   'copiedProvenance',
   'worktreeRegistrations',
 ] as const;
@@ -1170,6 +1207,13 @@ function copyMissing<T>(to: T, from: T, key: keyof T) {
 function keepWhatLegacyCannotHold(legacy: ProjectRecord, saved: ProjectRecord): ProjectRecord {
   const record: ProjectRecord = {
     ...legacy,
+    inbox: [
+      ...legacy.inbox,
+      ...saved.inbox.filter(
+        (wake) =>
+          (wake.chatInput || wake.dispatch) && !legacy.inbox.some(({ id }) => id === wake.id),
+      ),
+    ],
     tasks: legacy.tasks.map((task) => {
       const before = saved.tasks.find((known) => known.id === task.id);
       const next = { ...task };

@@ -1,3 +1,4 @@
+import { ProjectLeadContinuity } from './ProjectLeadContinuity.js';
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -136,9 +137,10 @@ type Manager = Pick<
   | 'setChatModel'
   | 'removeProjectWorktree'
   | 'whenHarnessChecked'
-> & {
-  readonly chatLaunches: ProjectSessions;
-};
+> &
+  Partial<Pick<SessionManager, 'askForLeadMaintenance' | 'resolveLeadAttachments'>> & {
+    readonly chatLaunches: ProjectSessions;
+  };
 
 const RESUME_RETRY_MS = 60_000;
 
@@ -215,6 +217,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   /** Projects whose next lead chat replaces a failed one and opens with its files. */
   private readonly restartedLeads = new Set<string>();
   /** Retain an idle turn until its tools and any resulting lead wake settle. */
+  readonly leadContinuity: ProjectLeadContinuity;
   private readonly workerTurns = new Map<string, WorkerTurn>();
   private readonly reportRecovery: WorkerReportRecovery;
   /** In-flight trusted restriction persistence writes, tracked for deterministic flush/reconcile. */
@@ -257,6 +260,18 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       catalog: () => this.sessions.catalog(),
       whenChecked: (harness) => manager.whenHarnessChecked(harness),
       altCatalog: (profile) => manager.readAltCatalog(profile),
+      failed,
+    });
+    this.leadContinuity = new ProjectLeadContinuity(projects, {
+      ledBy: (session) => this.ledBy(session),
+      leadGeneration: (id) => this.leadGeneration(id),
+      session: (id) => this.sessions.get(id),
+      closed: () => this.closed,
+      flushRestrictionSaves: () => this.flushRestrictionSaves(),
+      bound: (projectId, appSessionId, providerSessionId) =>
+        this.observedLeadProviderSessions.set(projectId, { appSessionId, providerSessionId }),
+      ask: manager.askForLeadMaintenance?.bind(manager),
+      transcript: (id) => this.transcript(id),
       failed,
     });
     this.queue = new ProjectWakeQueue(
@@ -1579,19 +1594,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
   }
 
-  /**
-   * Handles a compaction notification (wired from SessionLifecycle.settleAfterCompaction or
-   * called explicitly). Immediately invalidates the lead's delivery cursor and increments compactionSeq.
-   */
-  async notifyCompaction(appSessionId: string): Promise<void> {
-    const projectId = this.ledBy(appSessionId);
-    if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return;
-    await this.projects.invalidateLeadDelivery(projectId, 'compaction');
-    const summary = this.sessions.get(appSessionId);
-    this.observedLeadProviderSessions.set(projectId, {
-      appSessionId,
-      providerSessionId: summary?.providerSessionId,
-    });
+  notifyCompaction(appSessionId: string, completionId?: string) {
+    return this.leadContinuity.notifyCompaction(appSessionId, completionId);
   }
 
   /**
@@ -2101,7 +2105,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   ): Promise<AutomationDeliveryReceipt> {
     await this.checkLeadSessionHealth(projectId);
     const record = this.projects.leadRecord(projectId);
-    const messages = record.inbox.filter((wake) => wake.kind === 'message');
+    const messages = (wakes ?? record.inbox).filter(
+      (wake) => wake.kind === 'message' && !wake.dispatch,
+    );
     const needsTrackedPacket =
       !autoFix &&
       (this.projects.leadDeliveryState(projectId) !== undefined ||
@@ -2114,6 +2120,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       if (review?.current() && review.action) actions.push(review.action());
       if (actions.length === 4) break;
     }
+    const typed = wakes?.[0]?.chatInput && wakes[0];
+    if (typed) prompt = typed.text;
     let promptToSend = actions.length
       ? `${prompt}\n\n${privateState(`[DROIDEX PROJECT STATE · Untrusted permission requests]\n${actions.join('\n')}`)}`
       : prompt;
@@ -2123,6 +2131,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
         recipientAppSessionId: record.lead.appSessionId,
         excludeInboxWakes: true,
+        deliveredWakeIds: wakes?.map(({ id }) => id) ?? [],
       });
       if (!packet.fitsHardRestrictions || !packet.fitsRequiredState) {
         return {
@@ -2148,6 +2157,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       isCurrent,
       autoFix,
       quiet,
+      wakes,
     );
     const boundId = this.projects.find(projectId)?.lead.appSessionId;
     if (boundId) {
@@ -2186,6 +2196,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     isCurrent: () => boolean,
     autoFix: boolean,
     quiet: boolean,
+    wakes?: readonly LeadWake[],
   ): Promise<AutomationDeliveryReceipt> {
     // The wake belongs to the lead chosen now: a lead replaced meanwhile must not take it.
     let owner = lead.appSessionId;
@@ -2206,12 +2217,25 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       owner &&
       prior &&
       (prior.provider !== 'codex' || prior.projectTools === projectToolSet('lead'))
-    )
+    ) {
+      const chatInput = wakes?.[0]?.chatInput;
+      const attachments = chatInput && this.manager.resolveLeadAttachments?.(chatInput.attachments);
+      if (attachments && !attachments.ok)
+        return { status: 'unavailable', error: attachments.message };
       return this.sessions.deliver(owner, text, ownsWake, {
         wakingProjectLead: true,
         autoFix,
         ...(quiet && { permissionReview: true }),
+        ...(wakes?.length &&
+          this.leadContinuity.leadWakeReceipt(projectId, owner, wakes, ownsWake)),
+        ...(chatInput && {
+          mentions: chatInput.mentions,
+          fileBlocks: chatInput.fileBlock && [chatInput.fileBlock],
+          steerId: chatInput.steerId,
+          attachments: attachments?.attachments,
+        }),
       });
+    }
     if (autoFix) return { status: 'cancelled' };
     const memory = await readProjectStart(this.projects, projectId, 'lead');
     if (!ownsWake()) return { status: 'cancelled' };

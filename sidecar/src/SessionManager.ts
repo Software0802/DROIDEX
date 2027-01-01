@@ -1,3 +1,5 @@
+import { SessionOutsideTurns } from './SessionOutsideTurns.js';
+import { runProjectLeadTurn } from './projects/runProjectLeadTurn.js';
 import { BotChats } from './BotChats.js';
 import { botRefusal, commandTarget, isUserControl, MANAGED_BY_BOT } from './ownedSession.js';
 import type { ServeBotSession } from './bot/botMcpServer.js';
@@ -96,12 +98,14 @@ import { ProjectSessions } from './projects/sessions.js';
 import {
   noteTimelineCompaction,
   projectToolRole,
+  projectLeadInput,
   projectUserTurn,
   type ProjectSessionTools,
+  type LeadChatInput,
 } from './projects/projectSessionTools.js';
 import type { ProjectService } from './projects/ProjectService.js';
 import type { LibraryService } from './library/LibraryService.js';
-import { captureTurnFiles, SessionFiles, type OwnerOf } from './library/libraryCapture.js';
+import { captureTurnFilesSafely, SessionFiles, type OwnerOf } from './library/libraryCapture.js';
 import { resolveTurnAttachments } from './library/libraryTurnAttachments.js';
 import { SessionHistoryQueries } from './SessionHistoryQueries.js';
 import {
@@ -168,11 +172,10 @@ import { openChats } from './chatMcpServers.js';
 import { McpSettings } from './McpSettings.js';
 import { loadFactoryMcpServers } from './FactoryMcpConfig.js';
 import { formatAppRepairPrompt } from './appPrompt.js';
-import { sessionPrompt, unsentPromptReporter, type FramedPrompt } from './sessionPrompt.js';
+import { sendFromUser, sessionPrompt, unsentPromptReporter } from './sessionPrompt.js';
 import { AccountUsage } from './providers/accountUsage.js';
 import { HarnessLimits } from './providers/harnessLimits.js';
-import { droidCatalogItems, droidCommandItems, isSlashCommand } from './providers/catalog.js';
-import type { TurnAttachment } from './providers/turnAttachments.js';
+import { droidCatalogItems, droidCommandItems } from './providers/catalog.js';
 import { DroidProvider } from './providers/droid/DroidProvider.js';
 import { runPrimaryTurn, type PrimaryTurnRequest } from './providers/primaryTurn.js';
 import { agentWakePrompt, AGENT_WAKE_NOTICE } from './childWaveWake.js';
@@ -194,7 +197,7 @@ import {
 import { SessionVoice } from './providers/SessionVoice.js';
 import { SessionModelSettings } from './SessionModelSettings.js';
 import { modelToRun, providerStatuses } from './providers/providerStatus.js';
-import type { Provider } from './providers/session.js';
+import type { Provider, ProviderQuestion } from './providers/session.js';
 
 type Emit = (event: ServerEvent) => void;
 
@@ -603,7 +606,14 @@ export class SessionManager {
     },
   });
   private readonly sessionVoice: SessionVoice;
-  private readonly outsideSyncs = new Map<string, Promise<void>>();
+  private readonly outsideTurns = new SessionOutsideTurns({
+    summary: (id) => this.registry.resolveSummary(id),
+    live: (id) => this.registry.getLive(id),
+    shuttingDown: () => this.shutdownStarted,
+    whenHistoryReady: () => this.sessionFiles.whenBootReconciled(),
+    append: (id, current) => this.timeline.appendOutsideTurns(id, current),
+    load: (id) => this.timeline.load(id),
+  });
   private readonly historyQueries: SessionHistoryQueries;
   private readonly modelSettings: SessionModelSettings;
   private readonly lineage = new SessionLineageStore(sessionLineagePath(droidexUserDataDir()));
@@ -879,7 +889,7 @@ export class SessionManager {
       indexSessionFiles: (change) => this.sessionFiles.indexNow(change),
       updateStoredSummary: (id, patch) => this.registry.updateStoredSummary(id, patch),
       savedChatsProvider: (kind) => this.providers[kind],
-      syncOutsideTurns: (id) => this.syncOutsideTurns(id),
+      syncOutsideTurns: (id) => this.outsideTurns.sync(id),
       emit,
     });
     this.context = new SessionContext({
@@ -901,7 +911,11 @@ export class SessionManager {
       readAgentTranscript: async (provider, source) =>
         this.providers[provider].readAgentTranscript?.(source),
       emit: (event) => {
-        noteTimelineCompaction(this.projectTools, event, (id) => this.registry.resolveSummary(id));
+        noteTimelineCompaction(this.projectTools, event, (id) => {
+          const live = this.registry.getLive(id);
+          // The explicit compaction operation writes its own successful receipt.
+          return live?.compacting ? undefined : this.registry.resolveSummary(id);
+        });
         if (
           this.library &&
           event.type === 'event.appended' &&
@@ -1233,7 +1247,7 @@ export class SessionManager {
           this.autonomyMutationTails.has(appSessionId)
         );
       },
-      syncOutsideTurns: (id) => this.syncOutsideTurns(id),
+      syncOutsideTurns: (id) => this.outsideTurns.sync(id),
       runPrimaryTurn: (liveSession, request) => this.runPrimaryTurn(liveSession, request),
       canvasTurns: this.canvasTurns,
       projectExports: this.projectExports,
@@ -1425,7 +1439,9 @@ export class SessionManager {
         // Checked again once stored chats are known, as the send itself waits for them.
         await this.sessionFiles.whenBootReconciled();
         if (this.isBotSession(cmd.appSessionId)) throw new Error(MANAGED_BY_BOT);
-        await this.sendFromUser(
+        await sendFromUser(
+          this.lifecycle,
+          this.simulator,
           cmd,
           prompt,
           { isCurrent: this.stillOrdinary(cmd.appSessionId) },
@@ -1916,7 +1932,7 @@ export class SessionManager {
           },
         });
       },
-      'session.send': (cmd) => {
+      'session.send': async (cmd) => {
         this.suggestions.sent(cmd.appSessionId, cmd.typed ? cmd.text : undefined);
         const resolved = resolveTurnAttachments(this.library, cmd.libraryAttachments);
         if (!resolved.ok) {
@@ -1929,15 +1945,37 @@ export class SessionManager {
           return;
         }
         const project = projectUserTurn(this.projectTools, cmd.appSessionId, cmd.text);
-        return this.sendFromUser(
+        const summary = this.registry.resolveSummary(cmd.appSessionId);
+        const framed = sessionPrompt(summary, cmd.text, cmd);
+        const leadInput = projectLeadInput(
+          summary,
+          project.messageId,
+          framed,
           cmd,
-          sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd),
+          resolved.attachments,
+        );
+        if (
+          leadInput &&
+          (await this.projectTools?.queueLeadInput?.(
+            cmd.appSessionId,
+            leadInput.id,
+            leadInput.text,
+            leadInput.chatInput,
+          ))
+        )
+          return;
+        return sendFromUser(
+          this.lifecycle,
+          this.simulator,
+          cmd,
+          framed,
           {
             onUserDelivery: (appSessionId) => {
               project.delivered(appSessionId);
               this.computerUse.followUser(appSessionId, cmd.text);
             },
             isCurrent: this.stillOrdinary(cmd.appSessionId),
+            leadInput,
             ...unsentPromptReporter(cmd, this.emit),
           },
           resolved.attachments,
@@ -2076,7 +2114,7 @@ export class SessionManager {
       },
       'session.loadHistory': async (cmd) => {
         await this.sessionFiles.whenBootReconciled();
-        if (!cmd.cursor && !cmd.turnRange) void this.syncOutsideTurns(cmd.appSessionId);
+        if (!cmd.cursor && !cmd.turnRange) void this.outsideTurns.sync(cmd.appSessionId);
         await this.timeline.load(cmd.appSessionId, cmd.cursor, cmd.limit, cmd.turnRange);
       },
       'sessions.search': (cmd) => this.historyQueries.search(cmd),
@@ -2208,7 +2246,7 @@ export class SessionManager {
     this.runtimeRetirement.noteOnScreen(previouslyOnScreen);
     if (cmd.tier === 'interactive')
       for (const id of visible)
-        if (!previouslyInteractive || !previouslyOnScreen?.has(id)) void this.syncOutsideTurns(id);
+        if (!previouslyInteractive || !previouslyOnScreen?.has(id)) void this.outsideTurns.sync(id);
     this.suggestions.inFrontChanged();
     if (cmd.tier === 'interactive' && !previouslyInteractive) this.prWatch?.resume();
     if (cmd.tier !== 'interactive') {
@@ -2285,33 +2323,21 @@ export class SessionManager {
     };
   }
 
-  /** Sends what the user wrote with what their command carries, and the simulator they look at. */
-  private sendFromUser(
-    cmd: Extract<ClientCommand, { type: 'session.send' | 'design.sendPrompt' }>,
-    { text: prompt, fileBlock }: FramedPrompt,
-    sender: Parameters<SessionLifecycle['send']>[5],
-    files: readonly TurnAttachment[] = [],
-    project?: ReturnType<typeof projectUserTurn>,
-  ): Promise<void> {
-    const { appSessionId, mentions, canvasContext, withoutSimulator } = cmd;
-    const stops = this.lifecycle.stopCount(appSessionId);
-    // A harness takes a slash command by itself: a picture would only get in its way.
-    const takesPicture = !withoutSimulator && !isSlashCommand(prompt);
-    const send = async (picture?: TurnAttachment) => {
-      if (project?.ready) await project.ready;
-      // A Stop takes back whatever was about to be sent.
-      if (this.lifecycle.stopCount(appSessionId) !== stops) return;
-      await this.lifecycle.send(
-        appSessionId,
-        project ? project.frame(prompt) : prompt,
-        mentions,
-        'steerId' in cmd ? cmd.steerId : undefined,
-        canvasContext,
-        { ...sender, fileBlocks: fileBlock && [fileBlock] },
-        picture ? [...files, picture] : files,
-      );
-    };
-    return this.simulator.sendWithPicture(appSessionId, takesPicture, send, project?.ready);
+  resolveLeadAttachments(attachments: LeadChatInput['attachments']) {
+    return resolveTurnAttachments(this.library, attachments);
+  }
+
+  askForLeadMaintenance(
+    summary: SessionSummary,
+    question: Omit<ProviderQuestion, 'cwd' | 'modelId' | 'effort'>,
+  ) {
+    const provider = this.providers[summary.provider];
+    if (summary.droidProfile || !provider.ask || !summary.modelId)
+      throw new Error('The lead model cannot run isolated memory maintenance.');
+    return provider.ask(
+      { ...question, cwd: summary.cwd, modelId: summary.modelId, effort: summary.reasoningEffort },
+      AbortSignal.timeout(30_000),
+    );
   }
 
   /** The chat's project folder, or null for a chat started outside a project. */
@@ -2745,95 +2771,51 @@ export class SessionManager {
     );
   }
 
-  /**
-   * Brings in the turns a Claude or Codex chat took outside DROIDEX since it was
-   * last here. Never rejects, since a chat opens and takes prompts without them.
-   * Undefined for a chat that cannot have any, so nothing waits for it.
-   */
-  private syncOutsideTurns(appSessionId: string): Promise<void> | undefined {
-    const running = this.outsideSyncs.get(appSessionId);
-    if (running) return running;
-    const known = this.registry.resolveSummary(appSessionId);
-    if (known && !this.canSyncOutsideTurns(known)) return undefined;
-    const sync = this.appendOutsideTurns(appSessionId)
-      .catch((error: unknown) => {
-        console.warn(`Could not sync ${appSessionId} with its session file: ${errMsg(error)}`);
-      })
-      .finally(() => this.outsideSyncs.delete(appSessionId));
-    this.outsideSyncs.set(appSessionId, sync);
-    return sync;
-  }
-
-  private canSyncOutsideTurns({ appSessionId, provider }: SessionSummary): boolean {
-    const live = this.registry.getLive(appSessionId);
-    return (
-      (provider === 'claude' || provider === 'codex') &&
-      !this.shutdownStarted &&
-      !live?.createAdmission &&
-      !live?.turn.streaming &&
-      !live?.turn.closeMode
-    );
-  }
-
-  private async appendOutsideTurns(requestedId: string): Promise<void> {
-    if (!this.registry.getLive(requestedId)) await this.sessionFiles.whenBootReconciled();
-    const summary = this.registry.resolveSummary(requestedId);
-    if (!summary || !this.canSyncOutsideTurns(summary)) return;
-    const { appSessionId } = summary;
-    const isIdle = () => this.canSyncOutsideTurns(summary);
-    const hasNewTurns = await (this.timeline.appendOutsideTurns(appSessionId, isIdle) ??
-      new ProviderTranscriptFile(appSessionId, () => summary).appendOutsideTurns(isIdle));
-    if (!hasNewTurns) return;
-    const live = this.registry.getLive(appSessionId);
-    if (live) live.restartBeforeNextTurn = live.missesOutsideTurns = true;
-    await this.timeline.load(appSessionId);
-  }
-
   private async runPrimaryTurn(
     liveSession: LiveSession,
     request: PrimaryTurnRequest,
   ): Promise<void> {
     const turnStarted = Date.now();
     if (this.library) this.turnFiles.set(liveSession, new SessionFiles());
-    await runPrimaryTurn(
-      {
-        eventFlow: this.eventFlow,
-        context: this.context,
-        timeline: this.timeline,
-        contextTarget: (target) => this.primaryContextTarget(target),
-        isCurrent: (target) => this.isCurrentPrimarySession(target),
-        applyDesignToolPolicy: (target, design) => this.applyDesignToolPolicy(target, design),
-        updateSummary: (appSessionId, patch) => {
-          this.registry.updateSummary(appSessionId, patch);
+    const run = (input: PrimaryTurnRequest) =>
+      runPrimaryTurn(
+        {
+          eventFlow: this.eventFlow,
+          context: this.context,
+          timeline: this.timeline,
+          contextTarget: (target) => this.primaryContextTarget(target),
+          isCurrent: (target) => this.isCurrentPrimarySession(target),
+          applyDesignToolPolicy: (target, design) => this.applyDesignToolPolicy(target, design),
+          updateSummary: (appSessionId, patch) => {
+            this.registry.updateSummary(appSessionId, patch);
+          },
+          emitError: (error) => {
+            this.emitError(error);
+          },
         },
-        emitError: (error) => {
-          this.emitError(error);
-        },
-      },
-      liveSession,
-      request,
-    );
+        liveSession,
+        input,
+      );
+    const project = projectToolRole(liveSession.summary) === 'lead' && this.projectTools;
+    if (project) {
+      const boundary = this.lifecycle.leadTurnBoundary(
+        liveSession,
+        request.leadInput,
+        request.delivery,
+      );
+      await runProjectLeadTurn(project, boundary, liveSession, request, run);
+    } else await run(request);
     if (!liveSession.summary.droidProfile)
       this.accountUsage.afterTurn(liveSession.summary.provider);
-    const liveForId = this.registry.getLive(liveSession.summary.appSessionId);
-    if (
-      this.library &&
-      !this.shutdownPromise &&
-      !this.library.closed &&
-      (liveForId === undefined || liveForId === liveSession)
-    ) {
-      try {
-        const { summary } = liveSession;
-        captureTurnFiles(this.library, summary, {
-          files: this.turnFiles.get(liveSession),
-          owner: this.ownerOf(summary.appSessionId),
-          since: turnStarted - 60_000,
-        });
-      } catch (error) {
-        console.warn('Library could not capture all turn files:', errMsg(error));
-      } finally {
-        this.turnFiles.delete(liveSession);
-      }
+    const { summary } = liveSession;
+    const current = this.registry.getLive(summary.appSessionId);
+    if (this.library && !this.shutdownPromise && (!current || current === liveSession)) {
+      captureTurnFilesSafely(this.library, summary, {
+        files: this.turnFiles.get(liveSession),
+        owner: this.ownerOf(summary.appSessionId),
+        since: turnStarted - 60_000,
+      });
+      this.turnFiles.delete(liveSession);
     }
   }
 
@@ -3018,6 +3000,8 @@ export class SessionManager {
         this.emitCompactionReloadErrors(result, previousLiveSession, closeError);
       } else {
         readyToSettle = true;
+        if (result.completionId)
+          this.projectTools?.onSessionCompacted?.(appSessionId, result.completionId);
       }
     } finally {
       if (readyToSettle && previousLiveSession) {

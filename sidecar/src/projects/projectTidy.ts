@@ -91,9 +91,13 @@ function binned(
   entries: ReadonlyMap<string, string>,
 ): ProjectTidy['removed'] {
   const kept = (tidy.removed ?? []).filter(({ text }) => !lines.includes(text));
-  return [...kept, ...lines.map((text) => ({ text, at, stored: entries.get(text) }))].slice(
-    -KEPT_REMOVED,
-  );
+  return [
+    ...kept.filter(({ reason }) => reason !== undefined),
+    ...[
+      ...kept.filter(({ reason }) => reason === undefined),
+      ...lines.map((text) => ({ text, at, stored: entries.get(text) })),
+    ].slice(-KEPT_REMOVED),
+  ];
 }
 
 const isBusy = (record: ProjectRecord) =>

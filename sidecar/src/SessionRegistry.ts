@@ -427,6 +427,47 @@ export class SessionRegistry<TLive extends RegisteredSession> {
     return liveSession.summary;
   }
 
+  /** Commit a ready candidate while the previous provider still owns the chat. */
+  async commitProviderReplacement(
+    live: TLive,
+    providerSessionId: string,
+    patch: SessionSummaryPatch,
+    isCurrent: () => boolean,
+    install: () => void,
+  ): Promise<boolean> {
+    const previous = live.summary;
+    const id = previous.appSessionId;
+    if (!isCurrent() || this.sessions.get(id) !== live) return false;
+    const next = {
+      ...this.withPatch(previous, patch, false),
+      providerSessionId,
+      compactedFromProviderSessionIds: uniqueStrings([
+        ...(previous.compactedFromProviderSessionIds ?? []),
+        previous.providerSessionId,
+      ]),
+    };
+    try {
+      await this.persistStrict(next);
+      if (!isCurrent() || this.sessions.get(id) !== live || live.summary !== previous)
+        throw new Error('The chat changed before its new provider was committed.');
+    } catch (error) {
+      // A pending history write can be retried by the index. Replace it with
+      // the old binding before allowing the old process to take more input.
+      await this.persistStrict(this.sessions.get(id)?.summary ?? live.summary);
+      throw error;
+    }
+    this.removeAliases(previous);
+    live.summary = next;
+    this.indexAliases(next);
+    install();
+    this.summariesAwaitingDurability.delete(id);
+    this.publishedLiveSummaries.set(id, next);
+    if (previous.providerSessionId)
+      this.dependencies.onLiveProviderReplaced?.(previous.providerSessionId);
+    this.publish(next);
+    return true;
+  }
+
   async unregister(id: string): Promise<TLive | undefined> {
     const liveSession = this.getLive(id);
     if (!liveSession) return undefined;

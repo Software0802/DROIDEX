@@ -1,3 +1,4 @@
+import { ProjectLeadStore } from './ProjectLeadStore.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
@@ -313,6 +314,7 @@ export class ProjectService {
 
   private library?: ArtifactSource & ProjectMemoryLibrary;
   readonly memory: ProjectMemoryStore;
+  readonly leadSessions: ProjectLeadStore;
   /** The work levels every Project shares. */
   readonly dispatch: DispatchSettingsFile;
 
@@ -327,6 +329,13 @@ export class ProjectService {
     private readonly accessFile: ProjectAccessFile,
   ) {
     this.dispatch = new DispatchSettingsFile(join(folder.rootDir(), 'dispatch.json'));
+    this.leadSessions = new ProjectLeadStore(folder, {
+      change: (edit) => this.change(edit),
+      leadRecord: (id) => this.leadRecord(id),
+      find: (id) => this.find(id),
+      replace: (record, check) => this.replace(record, check),
+      now,
+    });
     this.memory = new ProjectMemoryStore(folder, {
       change: (edit) => this.change(edit),
       record: (id) => this.record(id),
@@ -3030,7 +3039,7 @@ export class ProjectService {
     if (
       !fromSettings &&
       (wake.kind === 'report' || wake.kind === 'bot') &&
-      record.inbox.length >= INBOX_LIMIT
+      record.inbox.filter(({ dispatch }) => !dispatch).length >= INBOX_LIMIT
     )
       throw new Error(
         `The lead already has ${String(INBOX_LIMIT)} wakes waiting. Try again once it has read them.`,
@@ -3098,9 +3107,17 @@ export class ProjectService {
       if (!record || record.archivedAt !== undefined) return [];
       if (record.heldLead !== undefined && record.heldLead === record.lead.appSessionId) return [];
       const claimed = this.claimedWakeIds.get(projectId) ?? new Map<string, 'live' | 'retired'>();
-      const wakes = record.inbox.filter(
-        (wake) => !this.sentWakes.has(wake.id) && claimed.get(wake.id) !== 'retired',
+      const available = record.inbox.filter(
+        (wake) =>
+          !wake.dispatch && !this.sentWakes.has(wake.id) && claimed.get(wake.id) !== 'retired',
       );
+      const chatInput = available.findIndex((wake) => wake.chatInput !== undefined);
+      const wakes =
+        chatInput < 0
+          ? available
+          : chatInput === 0
+            ? available.slice(0, 1)
+            : available.slice(0, chatInput);
       if (wakes.length) {
         for (const wake of wakes) claimed.set(wake.id, 'live');
         this.claimedWakeIds.set(projectId, claimed);
@@ -3118,7 +3135,7 @@ export class ProjectService {
         record.lead.appSessionId !== id ||
         !current() ||
         record.heldLead === id ||
-        record.inbox.length
+        record.inbox.some(({ dispatch }) => !dispatch)
       )
         return false;
       return true;
@@ -3144,10 +3161,11 @@ export class ProjectService {
         const wasSent = (id: string) => sent && !held && this.sentWakes.has(id);
         const retired = (id: string) => claimed?.get(id) === 'retired';
         const taken = record.inbox.filter(
-          ({ id }) => wakeIds.includes(id) && wasSent(id) && !retired(id),
+          ({ id, dispatch }) => !dispatch && wakeIds.includes(id) && wasSent(id) && !retired(id),
         );
         const inbox = record.inbox.filter(
-          ({ id }) => !wasSent(id) && !(wakeIds.includes(id) && retired(id)),
+          ({ id, dispatch }) =>
+            (dispatch || !wasSent(id)) && !(wakeIds.includes(id) && retired(id)),
         );
         if (taken.length)
           this.leadBatches.set(projectId, { lead: record.lead.appSessionId, wakes: taken });

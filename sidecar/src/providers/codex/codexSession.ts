@@ -1,6 +1,7 @@
 // One `codex app-server` process per DROIDEX session, holding one thread. Turns
 // run on that thread; model, effort and autonomy ride on each `turn/start`,
 // which Codex applies to that turn and the ones after it.
+import { ContextWindowExceededError } from '../contextWindowExceeded.js';
 import { realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { NormalizedEvent } from '../../normalize.js';
@@ -1051,7 +1052,7 @@ export class CodexSession implements ProviderSession {
         this.prompts.cancelThread(this.threadId);
         return;
       }
-      this.settle(turn);
+      if (this.turnId === undefined || this.turnId === turn.id) this.settle(turn);
     });
     this.onThreadNotification('error', (params) => {
       const failure = errorOf(params, this.usage);
@@ -1067,7 +1068,16 @@ export class CodexSession implements ProviderSession {
       // Resetting the queue must not let another steer reuse the failed turn.
       this.failedTurnId = activeTurnId;
       this.dropSteers();
-      this.turn?.fail(failure.error);
+      // For exhaustion, require an explicit terminal notice for the current turn.
+      // Newer servers also send turn/completed, which can no longer settle the stream twice.
+      if (
+        !(failure.error instanceof ContextWindowExceededError) ||
+        (isRecord(params) &&
+          params.willRetry === false &&
+          activeTurnId &&
+          params.turnId === activeTurnId)
+      )
+        this.turn?.fail(failure.error);
     });
     this.client.onClose((error, cleanExit) => {
       this.childThreads.close();

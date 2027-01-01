@@ -146,6 +146,12 @@ export class ClaudeEventMapper {
         ...this.settleUnfinishedCalls(),
         ...(message.content ? [{ transcript: this.answerText(message.content, null) }] : []),
       ];
+    if (
+      message.subtype === 'compact_boundary' &&
+      typeof message.uuid === 'string' &&
+      typeof message.session_id === 'string'
+    )
+      return [{ completedCompaction: { providerSessionId: message.session_id, id: message.uuid } }];
     if (message.subtype === 'init') return this.mcpServers(message.mcp_servers);
     const fallback = sessionModelFallback(message);
     if (fallback) {

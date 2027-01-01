@@ -404,11 +404,24 @@ manager = new SessionManager(
           text,
           messageId,
         ),
-      onSessionCompacted: (appSessionId) => {
+      onSessionCompacted: (appSessionId, completionId) => {
         whenProjectsOpen((runtime) => {
-          void runtime.notifyCompaction(appSessionId);
+          void runtime.notifyCompaction(appSessionId, completionId).catch((error: unknown) => {
+            console.warn('Could not save Project compaction:', error);
+          });
         });
       },
+      beforeLeadTurn: async (boundary, emergency) =>
+        (await loadProjectRuntime()).runtime.leadContinuity.beforeLeadTurn(boundary, emergency),
+      queueLeadInput: async (id, messageId, text, input) =>
+        (await loadProjectRuntime()).runtime.leadContinuity.queueLeadInput(
+          id,
+          messageId,
+          text,
+          input,
+        ),
+      leadTurnSucceeded: async (summary, current) =>
+        (await loadProjectRuntime()).runtime.leadContinuity.leadTurnSucceeded(summary, current),
       heardUser: (appSessionId, text, messageId) => {
         whenProjectsOpen((runtime) => {
           runtime.heardUser(appSessionId, text, messageId);

@@ -73,6 +73,8 @@ export class ProjectMemoryStore {
       askedAt?: number;
       removed: ProjectTidy['removed'];
       moved: string[];
+      strict?: boolean;
+      expectedRecord?: Readonly<ProjectRecord>;
       tidy: ProjectTidy;
     },
     checkCurrent: () => void,
@@ -81,13 +83,27 @@ export class ProjectMemoryStore {
       checkCurrent();
       const record = this.port.leadRecord(projectId);
       const file = await this.folder.read(projectId, 'TEAM.md');
-      if (file.version !== input.version || input.askedAt !== record.tidy?.askedAt)
+      if (
+        file.version !== input.version ||
+        input.askedAt !== record.tidy?.askedAt ||
+        (input.expectedRecord && input.expectedRecord !== record)
+      )
         throw new Error('Project memory changed. Open the tidy-up again.');
+      const checkBudget = () => {
+        const usage = checkMemoryTeam(
+          input.next,
+          file.content,
+          this.libraryMemoryBudget(projectId),
+          input.strict,
+        );
+        if (input.strict && usage.total > MEMORY_BUDGET.total)
+          throw new Error('Global and Project memory exceed the combined budget.');
+      };
+      checkBudget();
       if (input.next === file.content) {
         await this.port.replace({ ...record, tidy: input.tidy }, checkCurrent);
         return;
       }
-      checkMemoryTeam(input.next, file.content, this.libraryMemoryBudget(projectId));
       const note = input.moved.length
         ? await this.folder.readIfPresent(projectId, TIDY_HISTORY)
         : undefined;
@@ -98,7 +114,12 @@ export class ProjectMemoryStore {
       let savedTeam = false;
       let savedNote = false;
       try {
-        await this.writeTeam(projectId, input.next, file.version, checkCurrent);
+        if (input.strict) {
+          await this.folder.write(projectId, 'TEAM.md', input.next, file.version, () => {
+            checkCurrent();
+            checkBudget();
+          });
+        } else await this.writeTeam(projectId, input.next, file.version, checkCurrent);
         savedTeam = true;
         if (input.moved.length) {
           const start = note?.content.trimEnd() ?? 'by Tidy, Project memory\n\n# Historical memory';
@@ -120,6 +141,69 @@ export class ProjectMemoryStore {
         throw error;
       }
     });
+  }
+
+  async expireLeadMemory(projectId: string, checkCurrent: () => void): Promise<void> {
+    const record = this.port.leadRecord(projectId);
+    const { content, version } = await this.folder.read(projectId, 'TEAM.md');
+    checkCurrent();
+    const entries = memoryLines(content);
+    const tidy = record.tidy;
+    const now = this.port.now();
+    const day = 24 * 60 * 60 * 1000;
+    const removedNow: NonNullable<ProjectTidy['removed']> = [];
+    const normalize = (text: string) =>
+      text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+    for (const [text, stored] of entries) {
+      const details = readMemoryEntry(stored).details;
+      if (
+        !tidy?.team?.includes(text) ||
+        !details ||
+        details.authorship ||
+        details.category === 'rule'
+      )
+        continue;
+      if (details.lifetime !== '7-days' && details.lifetime !== '30-days') continue;
+      const task = record.tasks.find(({ id }) => id === details.expiresWhenTaskDone);
+      const expired =
+        task?.state === 'done' ||
+        now - (details.lastUsedAt ?? details.at) >= (details.lifetime === '7-days' ? 7 : 30) * day;
+      const duplicate = [...entries.keys()].some(
+        (other) => other !== text && normalize(other) === normalize(text),
+      );
+      if (expired || duplicate) {
+        removedNow.push({ text, stored, at: now, reason: expired ? 'expired' : 'duplicate' });
+        entries.delete(text);
+      }
+    }
+    const next = removedNow.length
+      ? setTeamSection(content, 'decisions', [...entries.values()])
+      : content;
+    const removed = [...(tidy?.removed ?? []), ...removedNow];
+    await this.commitTidy(
+      projectId,
+      {
+        next,
+        version,
+        askedAt: tidy?.askedAt,
+        removed,
+        strict: true,
+        expectedRecord: record,
+        moved: removedNow.map(
+          ({ text, stored }) => readMemoryEntry(stored ?? text).details?.original ?? text,
+        ),
+        tidy: {
+          ...tidy,
+          lastAt: now,
+          team: tidy?.team?.filter((text) => entries.has(text)),
+          removed,
+          ...(removedNow.length && {
+            undo: { removed: removedNow.map(({ text }) => text), added: [] },
+          }),
+        },
+      },
+      checkCurrent,
+    );
   }
 
   restoreTidy(projectId: string, text?: string) {
@@ -275,6 +359,21 @@ export class ProjectMemoryStore {
       if (problems.length)
         throw new Error(`${problems.join('\n')} Review Project Memory before starting a session.`);
       return { content: file?.content, global };
+    });
+  }
+
+  forLeadContinuity(projectId: string) {
+    return this.port.change(async () => {
+      const record = this.port.leadRecord(projectId);
+      const file = await this.folder.readIfPresent(projectId, 'TEAM.md');
+      const { global } = this.memoryState(record, file?.content);
+      const team = file && teamForAgent(file.content, true);
+      const text = [team, global].filter(Boolean).join('\n\n');
+      const fits = Buffer.byteLength(text) <= 16_000 && (!file || parseTeam(file.content).ok);
+      return {
+        text: fits ? text : 'Read the standing Project rules in read_team before acting.',
+        fits,
+      };
     });
   }
 

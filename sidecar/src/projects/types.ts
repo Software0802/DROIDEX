@@ -1,3 +1,5 @@
+import type { LeadChatInput } from './projectSessionTools.js';
+import type { LeadSegment } from './leadSegment.js';
 import type { CleanupResourceRoot } from './projectCleanupResources.js';
 import type {
   DroidProfile,
@@ -198,6 +200,9 @@ export interface LeadWake {
   text: string;
   at: number;
   nativeRequest?: { appSessionId: string; requestId: string };
+  chatInput?: LeadChatInput;
+  /** Retained in the inbox until the corresponding native turn succeeds. */
+  dispatch?: { id: string; state: 'started' | 'accepted' | 'unknown' };
 }
 
 /** What a worker's harness asked to do, as the gate that holds it shows it. */
@@ -583,7 +588,7 @@ export interface ProjectTidy {
   /** Memory as the last tidy-up left it, to count what is new since. */
   seen?: string[];
   /** Lines taken out of memory, newest last. */
-  removed?: { text: string; at: number; stored?: string }[];
+  removed?: { text: string; at: number; stored?: string; reason?: 'expired' | 'duplicate' }[];
   /** The last tidy-up: what it took out, and the lines it wrote instead. */
   undo?: { removed: string[]; added: string[] };
 }
@@ -651,6 +656,7 @@ export interface ProjectRecord {
   actionOutcomes?: TrackedActionOutcome[];
   /** Persistent lead state delivery cursor, compaction sequence, and confirmation state. */
   leadDelivery?: LeadDeliveryState;
+  leadSegment?: LeadSegment;
   /** Present when active v2 restrictions or pending intents must block legacy v1 blind writes. */
   downgradeProtection?: ProjectDowngradeProtection;
   /** Explicit read-only copies imported from other Projects; never grants permissions on the source Project. */

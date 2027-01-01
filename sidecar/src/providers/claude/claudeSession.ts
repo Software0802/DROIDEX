@@ -84,6 +84,7 @@ export interface ClaudeSessionInput {
   interactions: ProviderInteractions;
   // Set when reopening a stored session instead of starting a new one.
   resumeId?: string;
+  newSessionId?: string;
   // Claude Code never saved the stored session, so it starts again under resumeId.
   resumeUnsaved?: boolean;
   onUsage?: UsageMetersListener;
@@ -156,7 +157,7 @@ export class ClaudeSession implements ProviderSession {
   >();
 
   constructor(private readonly input: ClaudeSessionInput) {
-    this.providerSessionId = input.resumeId ?? input.appSessionId;
+    this.providerSessionId = input.resumeId ?? input.newSessionId ?? input.appSessionId;
     this.ultracode = input.ultracode ?? false;
     this.fastMode = input.fastMode ?? false;
     this.permissions = new ClaudePermissionModes(
@@ -726,7 +727,7 @@ export class ClaudeSession implements ProviderSession {
     this.abort.signal.throwIfAborted();
   }
 
-  private async waitUntilInitialized(): Promise<void> {
+  async waitUntilInitialized(): Promise<void> {
     this.requireOpen();
     await this.initialized;
     this.requireOpen();

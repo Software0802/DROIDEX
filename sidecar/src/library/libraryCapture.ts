@@ -522,3 +522,12 @@ export function* profileFiles(
   }
   for (const file of sentFiles(root, since)) yield [file, {}];
 }
+
+export function captureTurnFilesSafely(...args: Parameters<typeof captureTurnFiles>): void {
+  if (args[0].closed) return;
+  try {
+    captureTurnFiles(...args);
+  } catch (error) {
+    console.warn('Library could not capture all turn files:', error);
+  }
+}

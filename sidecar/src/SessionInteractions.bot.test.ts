@@ -230,6 +230,18 @@ test('no Bot reaches what another Bot saved or its folder, however the step name
     });
 
   const refused: [string, () => unknown][] = [
+    [
+      'read Project storage',
+      () =>
+        run('other', 'Read', {
+          file_path: join(droidexUserDataDir(), 'projects', 'sealed', 'record.json'),
+        }),
+    ],
+    [
+      'read Library storage',
+      () =>
+        run('other', 'Read', { file_path: join(droidexUserDataDir(), 'library', 'library.db') }),
+    ],
     ['read', () => run('other', 'Read', { file_path: theirs })],
     ['read by a relative path', () => run('other', 'Read', { file_path: relative(own, theirs) })],
     ['read through a link', () => run('other', 'Read', { file_path: join(own, 'link.json') })],

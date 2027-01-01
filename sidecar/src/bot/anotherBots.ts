@@ -30,6 +30,8 @@ export function botSandboxPaths(own: BotData): { denied: string[]; readable: str
     denied: [
       botStoreDirectory(droidexHistoryDir()),
       botFolder(),
+      join(droidexUserDataDir(), 'projects'),
+      join(droidexUserDataDir(), 'library'),
       ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
     ].map(canonicalPath),
     readable: [own.record, own.folder].filter((path): path is string => !!path).map(canonicalPath),
@@ -45,6 +47,8 @@ export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: str
   const roots = [
     botStoreDirectory(droidexHistoryDir()),
     botFolder(),
+    join(droidexUserDataDir(), 'projects'),
+    join(droidexUserDataDir(), 'library'),
     ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
   ].map(canonicalPath);
   const record = own.record && canonicalPath(own.record);

@@ -297,6 +297,7 @@ export class Bots {
   private newRecord(name: string, role: string, appearance: string): BotRecord {
     const record = newBotRecord();
     record.delegation.autonomy = 'off';
+    record.delegation.anyFolder = false;
     // A new Bot tidies its memory on its own; one that was there before does not until asked.
     setTidySchedule(record, 3, Date.now());
     const first = this.entries.get(this.firstId);

@@ -122,8 +122,11 @@ export function PermissionSettings({ snapshot }: { snapshot: BotSnapshot }) {
           </Menu.Item>
         )}
       </Menu>
-      <p className="px-3 text-caption text-muted">
+      <p className="px-3 text-body text-muted">
         Changing permissions or folders stops this Bot’s current work. It can continue afterward.
+      </p>
+      <p className="px-3 text-body text-muted">
+        On Windows or Codex versions older than 0.180, other Bots’ saved files may be readable.
       </p>
     </SettingsGroup>
   );

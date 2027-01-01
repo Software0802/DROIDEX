@@ -29,6 +29,7 @@ export function botSandboxPaths(own: BotData): { denied: string[]; readable: str
     denied: [
       droidexHistoryDir(),
       botFolder(),
+      join(droidexUserDataDir(), 'bot', 'codex-home'),
       join(droidexUserDataDir(), 'projects'),
       join(droidexUserDataDir(), 'library'),
       ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
@@ -46,6 +47,7 @@ export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: str
   const roots = [
     droidexHistoryDir(),
     botFolder(),
+    join(droidexUserDataDir(), 'bot', 'codex-home'),
     join(droidexUserDataDir(), 'projects'),
     join(droidexUserDataDir(), 'library'),
     ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),

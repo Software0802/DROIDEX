@@ -235,6 +235,13 @@ test('no Bot reaches what another Bot saved or its folder, however the step name
 
   const refused: [string, () => unknown][] = [
     [
+      'read shared Codex home',
+      () =>
+        run('other', 'Read', {
+          file_path: join(droidexUserDataDir(), 'bot', 'codex-home', 'sessions', 'other.jsonl'),
+        }),
+    ],
+    [
       'read Project storage',
       () =>
         run('other', 'Read', {

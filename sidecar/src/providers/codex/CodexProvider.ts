@@ -240,6 +240,8 @@ export class CodexProvider implements Provider {
       ...(this.onUsage ? { onUsage: this.onUsage } : {}),
     });
     try {
+      if (forkClient && input.botTools)
+        throw new Error('A Bot cannot open a Codex fork outside its isolated home.');
       const initialized = !forkClient ? await initialize(client) : undefined;
       if (!input.model.modelId) {
         // Resuming without an override otherwise inherits the thread's last
@@ -249,7 +251,10 @@ export class CodexProvider implements Provider {
         if (modelId) await session.setModel({ modelId });
       }
       const version = initialized && codexVersion(initialized.userAgent);
-      await session.open(resumeId, !!version && atLeast(version, '0.180.0'));
+      await session.open(
+        resumeId,
+        process.platform !== 'win32' && !!version && atLeast(version, '0.180.0'),
+      );
     } catch (error) {
       // A session that never opened must not leave its process behind.
       await client.close();

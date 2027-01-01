@@ -34,7 +34,12 @@ test('folder grants allow edits within them and hold outside writes for the user
     [],
   );
   assert.equal(withinFolders(step(own, 'edit', { filePath: '/work/other/a' }), own), false);
+  assert.equal(withinFolders(step(own, 'edit', { filePath: '~/elsewhere' }), own), false);
   assert.equal(withinFolders(step(own, 'exec', { command: 'cat /work/other/a' }), own), true);
+  assert.deepEqual(
+    allowedMerges(step(own, 'exec', { command: 'cat /work/other/a' }), own, 'off'),
+    [],
+  );
   assert.equal(withinFolders(step(own, 'exec', { command: 'touch /work/other/a' }), own), false);
 });
 

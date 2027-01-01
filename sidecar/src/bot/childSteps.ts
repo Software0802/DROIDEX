@@ -1,4 +1,4 @@
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import type { Autonomy } from '@droidex/protocol';
 import {
@@ -79,6 +79,8 @@ export function allowedMerges(
   own: Own,
   autonomy: Autonomy,
 ): PullRequestMerge[] | undefined {
+  const prompts = gatePrompts(approval);
+  if (prompts.length > 0 && prompts.every(isReadOnly)) return [];
   if (autonomy === 'off' || watchesCi(approval)) return;
   if (own.folders && !withinFolders(approval, own)) return;
   const merges = botMerges(approval, own);
@@ -88,7 +90,8 @@ export function allowedMerges(
     if (toolKind !== 'edit' && toolKind !== 'delete') return autonomy === 'medium';
     const isOwn = (path: string) => {
       // A link in its folder can lead out of it.
-      const file = canonicalPath(resolve(cwd ?? own.cwd, path));
+      const named = path.replace(/^~(?=\/|$)/, () => homedir());
+      const file = canonicalPath(resolve(own.cwd, cwd ?? '.', named));
       return folders.some((folder) => isPathInside(folder, file));
     };
     return filePaths.length > 0 && filePaths.every(isOwn);
@@ -101,17 +104,25 @@ export function withinFolders(approval: ProviderApprovalRequest, own: Own): bool
   if (!own.folders) return true;
   const roots = [...(own.noCwdGrant ? [] : [own.cwd]), ...(own.folders ?? [])].map(canonicalPath);
   return gatePrompts(approval).every(({ toolKind, filePaths = [], command, cwd }) => {
-    if (toolKind === 'read') return true;
-    if (toolKind === 'shell') return !!command && isReadOnlyCommand(command);
+    if (isReadOnly({ toolKind, command })) return true;
     if (toolKind !== 'edit' && toolKind !== 'delete') return false;
     return (
       filePaths.length > 0 &&
       filePaths.every((path) => {
-        const file = canonicalPath(resolve(cwd ?? own.cwd, path));
+        const named = path.replace(/^~(?=\/|$)/, () => homedir());
+        const file = canonicalPath(resolve(own.cwd, cwd ?? '.', named));
         return roots.some((root) => isPathInside(root, file));
       })
     );
   });
+}
+
+function isReadOnly({ toolKind, command }: { toolKind?: string; command?: string }): boolean {
+  if (toolKind === 'read') return true;
+  // Git can run programs from repository configuration; this path does not set READ_ONLY_ENV.
+  return (
+    toolKind === 'shell' && !!command && !/\bgit\b/.test(command) && isReadOnlyCommand(command)
+  );
 }
 
 /**

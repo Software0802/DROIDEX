@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { deferred } from '../../testing/deferred.js';
 import type { ProviderVoiceEvent } from '../session.js';
 import type { AppServerClient } from './appServer.js';
 import { CodexVoice } from './codexVoice.js';
@@ -47,10 +48,10 @@ test('sends a saved voice only to Codex app servers that accept it', async () =>
 });
 
 test('redial waits for a cancelled handshake and takes only its own answer', async () => {
-  const first = Promise.withResolvers<void>();
-  const offered = Promise.withResolvers<void>();
-  const closed = Promise.withResolvers<void>();
-  const stopping = Promise.withResolvers<void>();
+  const first = deferred();
+  const offered = deferred();
+  const closed = deferred();
+  const stopping = deferred();
   let offers = 0;
   const { voice, requests, notifications } = voiceClient('0.174.0', {
     'thread/realtime/start': () => {

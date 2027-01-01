@@ -30,6 +30,12 @@ import {
 import type { ProjectRecord, ProjectTidy } from './types.js';
 
 const TIDY_HISTORY = 'notes/from-memory.md';
+const INVALID_TEAM = 'Review TEAM.md in Project Memory before starting a session.';
+type CleanupText = Pick<ProjectMemoryDraft, ProjectMemoryLayer>;
+
+function privateDraft(draft: CleanupText, entries: { id: string }[]): ProjectMemoryDraft {
+  return { ...draft, privateEntries: entries.map(({ id }) => id), discardEntries: [] };
+}
 
 export type ProjectMemoryLibrary = Partial<
   Pick<LibraryService, 'memory' | 'standingProjectMemory'>
@@ -208,6 +214,7 @@ export class ProjectMemoryStore {
         await this.port.replace(nextRecord);
         return;
       }
+      if ('draft' in proposal) throw new Error('Use Review cleanup to apply this proposal.');
       const file = await this.folder.read(projectId, 'TEAM.md');
       if (file.version !== proposal.baseVersion) {
         if ((requireMemoryTeam(file.content)[proposal.layer] ?? []).includes(proposal.stored)) {
@@ -227,6 +234,43 @@ export class ProjectMemoryStore {
         await this.folder.restore(projectId, 'TEAM.md', file.content);
         throw error;
       }
+    });
+  }
+
+  proposeCleanup(
+    projectId: string,
+    baseVersion: string,
+    draft: CleanupText,
+    checkCurrent: () => void,
+  ) {
+    return this.port.change(async () => {
+      checkCurrent();
+      const record = this.port.leadRecord(projectId);
+      this.port.assertLeadStateConfirmed(projectId);
+      if (record.memoryProposal && !('draft' in record.memoryProposal))
+        throw new Error('There is already a proposal in Project Memory awaiting the user.');
+      const file = await this.folder.read(projectId, 'TEAM.md');
+      if (file.version !== baseVersion)
+        throw new Error(
+          'Project memory changed. Read the current Project memory and update the draft.',
+        );
+      if (teamCleanupId(file.content)) throw new Error('Memory cleanup was already applied.');
+      const entries = memoryCleanupEntries(file.content).map(({ entry }) => entry);
+      const plan = planMemoryCleanup(
+        file.content,
+        privateDraft(draft, entries),
+        this.libraryMemoryBudget(projectId),
+        this.port.now(),
+      );
+      if (plan.problems.length) throw new Error(plan.problems.join('\n'));
+      await this.port.replace(
+        { ...record, memoryProposal: { id: randomUUID(), baseVersion, draft } },
+        checkCurrent,
+      );
+      return {
+        pending: true,
+        next: 'The user can open Review cleanup in Project Settings → Memory to review and apply the draft.',
+      };
     });
   }
 
@@ -258,23 +302,22 @@ export class ProjectMemoryStore {
       ? (this.port.library()?.standingProjectMemory?.({ projectId, cwd: record.cwd }) ?? '')
       : '';
     const problems = projectMemoryProblems(usage);
-    if (content !== undefined && !parseTeam(content).ok)
-      problems.push('Review TEAM.md in Project Memory before starting a session.');
+    const invalid = content !== undefined && !parseTeam(content).ok;
+    if (invalid) problems.push(INVALID_TEAM);
     if (global && usage.global > MEMORY_BUDGET.global)
       problems.push(
         'Global memory is over budget. Shorten it in Memory settings or turn off global sharing for this Project.',
       );
-    return { library, usage, global, problems };
+    return { library, usage, global, problems, invalid };
   }
 
   forStart(projectId: string) {
     return this.port.change(async () => {
       const record = this.port.leadRecord(projectId);
       const file = await this.folder.readIfPresent(projectId, 'TEAM.md');
-      const { global, problems } = this.memoryState(record, file?.content);
-      if (problems.length)
-        throw new Error(`${problems.join('\n')} Review Project Memory before starting a session.`);
-      return { content: file?.content, global };
+      const { global, invalid, problems } = this.memoryState(record, file?.content);
+      if (invalid) throw new Error(INVALID_TEAM);
+      return { content: file?.content, global, overBudget: problems.length > 0 };
     });
   }
 
@@ -282,33 +325,44 @@ export class ProjectMemoryStore {
     return this.port.change(async () => {
       const record = this.port.record(projectId);
       const file = await this.folder.readIfPresent(projectId, 'TEAM.md');
-      const { usage, library, global, problems } = this.memoryState(record, file?.content);
+      const { usage, library, global, problems, invalid } = this.memoryState(record, file?.content);
       const journal = file && (await this.memoryJournal(projectId, file.content));
-      const preview =
-        file && draft && !journal
-          ? planMemoryCleanup(file.content, draft, library, this.port.now())
-          : undefined;
+      const entries = file
+        ? memoryCleanupEntries(journal?.before ?? file.content).map(({ entry }) => entry)
+        : [];
       const proposal = record.memoryProposal;
+      const cleanupProposal = proposal && 'draft' in proposal && !journal ? proposal : undefined;
+      const proposedDraft =
+        cleanupProposal && cleanupProposal.baseVersion === file?.version
+          ? privateDraft(cleanupProposal.draft, entries)
+          : undefined;
+      const reviewed = draft ?? proposedDraft;
+      const preview =
+        file && reviewed && !journal
+          ? planMemoryCleanup(file.content, reviewed, library, this.port.now())
+          : undefined;
       return {
         file,
         usage,
         global,
         problems,
+        invalid,
         preview,
-        proposal: proposal && {
-          id: proposal.id,
-          baseVersion: proposal.baseVersion,
-          layer: proposal.layer,
-          text: proposal.text,
-          replaces: proposal.replaces,
-        },
+        proposal:
+          proposal && !('draft' in proposal)
+            ? {
+                id: proposal.id,
+                baseVersion: proposal.baseVersion,
+                layer: proposal.layer,
+                text: proposal.text,
+                replaces: proposal.replaces,
+              }
+            : undefined,
         cleanup: file && {
           version: file.version,
           libraryVersion: library.libraryVersion,
-          entries: (journal
-            ? memoryCleanupEntries(journal.before)
-            : memoryCleanupEntries(file.content)
-          ).map(({ entry }) => entry),
+          entries,
+          proposal: cleanupProposal && { id: cleanupProposal.id, draft: proposedDraft },
           appliedAt: journal?.at,
         },
       };
@@ -320,11 +374,19 @@ export class ProjectMemoryStore {
     baseVersion: string,
     libraryVersion: string,
     draft: ProjectMemoryDraft,
+    proposalId?: string,
   ) {
     return this.port.change(async () => {
-      this.port.leadRecord(projectId);
+      const record = this.port.leadRecord(projectId);
+      const pending = record.memoryProposal;
+      const proposal = pending && 'draft' in pending ? pending : undefined;
       const file = await this.folder.read(projectId, 'TEAM.md');
       if (teamCleanupId(file.content)) throw new Error('Memory cleanup was already applied.');
+      if (
+        proposalId !== undefined &&
+        (proposal?.id !== proposalId || proposal.baseVersion !== baseVersion)
+      )
+        throw new Error('The cleanup proposal changed. Reopen Review cleanup.');
       const library = this.libraryMemoryBudget(projectId);
       if (file.version !== baseVersion || library.libraryVersion !== libraryVersion)
         throw new Error('Memory changed since the preview. Review the cleanup again.');
@@ -337,6 +399,16 @@ export class ProjectMemoryStore {
         if (this.libraryMemoryBudget(projectId).libraryVersion !== libraryVersion)
           throw new Error('Library memory changed since the preview. Review the cleanup again.');
       });
+      if (proposal) {
+        const nextRecord = { ...record };
+        delete nextRecord.memoryProposal;
+        try {
+          await this.port.replace(nextRecord);
+        } catch (error) {
+          await this.folder.restore(projectId, 'TEAM.md', file.content);
+          throw error;
+        }
+      }
     });
   }
 
@@ -350,7 +422,7 @@ export class ProjectMemoryStore {
         throw new Error(
           'Project memory was edited after cleanup. The newer changes and historical originals are still available.',
         );
-      // Legacy over-budget text remains readable in settings; start checks keep it out of new sessions.
+      // Undo restores the installed original, including any legacy over-budget entries.
       await this.folder.restore(projectId, 'TEAM.md', journal.before);
     });
   }

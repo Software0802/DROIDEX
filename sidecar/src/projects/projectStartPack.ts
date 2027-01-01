@@ -1,5 +1,8 @@
 /* The start projection and the Context page use the same memory text. */
 import {
+  MEMORY_BUDGET,
+  PROJECT_MEMORY_LAYERS,
+  memoryBytes,
   memorySection,
   readProjectMemoryText,
   type ProjectContext,
@@ -41,27 +44,49 @@ function projectStartItems(content: string | undefined, global: string, role: 'l
   const parsed = content ? parseTeam(content) : undefined;
   const team = parsed?.ok ? parsed.value : undefined;
   const textOf = (stored: string) => readMemoryEntry(stored).text;
+  let remaining: number = MEMORY_BUDGET.project;
+  const bounded = (text: string, limit: number) => {
+    const bytes = memoryBytes(text);
+    if (bytes > limit || bytes > remaining) return { text: '', omitted: true };
+    remaining -= bytes;
+    return { text, omitted: false };
+  };
+  const rules = bounded(
+    memorySection('Instructions', (team?.rules ?? []).map(textOf)).trimEnd(),
+    PROJECT_MEMORY_LAYERS.rules.bytes,
+  );
+  const lead =
+    role === 'lead'
+      ? bounded(
+          memorySection('Lead instructions', (team?.leadRules ?? []).map(textOf)).trimEnd(),
+          PROJECT_MEMORY_LAYERS.leadRules.bytes,
+        )
+      : undefined;
+  const decisions = bounded(
+    memorySection(
+      'Feature decisions',
+      (team?.decisions ?? []).map((entry) => memoryTitle(textOf(entry))),
+    ).trimEnd(),
+    PROJECT_MEMORY_LAYERS.decisions.bytes,
+  );
   const items = [
-    item({
-      kind: 'instructions',
-      title: 'Instructions',
-      text: memorySection('Instructions', (team?.rules ?? []).map(textOf)).trimEnd(),
-    }),
-    item({
-      kind: 'memory',
-      title: 'Feature decision titles',
-      text: memorySection(
-        'Feature decisions',
-        (team?.decisions ?? []).map((entry) => memoryTitle(textOf(entry))),
-      ).trimEnd(),
-    }),
+    item({ kind: 'instructions', title: 'Instructions', text: rules.text }),
+    item({ kind: 'memory', title: 'Feature decision titles', text: decisions.text }),
   ];
-  if (role === 'lead') {
-    const lead = memorySection('Lead instructions', (team?.leadRules ?? []).map(textOf)).trimEnd();
-    if (lead) items.push(item({ kind: 'instructions', title: 'Lead instructions', text: lead }));
-  }
-  if (global) items.push(item({ kind: 'global', title: 'Global memory', text: global }));
-  items.push(item({ kind: 'index', title: 'What it can open', text: LOOKUP }));
+  if (lead?.text)
+    items.push(item({ kind: 'instructions', title: 'Lead instructions', text: lead.text }));
+  if (global && memoryBytes(global) <= MEMORY_BUDGET.global)
+    items.push(item({ kind: 'global', title: 'Global memory', text: global }));
+  items.push(
+    item({
+      kind: 'index',
+      title: 'What it can open',
+      text:
+        rules.omitted || lead?.omitted || decisions.omitted
+          ? `Project startup memory reached its limit. Before working, use read_team (file: team) to read the full Project instructions and decision titles.\n\n${LOOKUP}`
+          : LOOKUP,
+    }),
+  );
   return items;
 }
 
@@ -69,9 +94,9 @@ export async function readProjectStart(
   projects: Pick<ProjectService, 'memory'>,
   projectId: string,
   role: 'lead' | 'worker',
-): Promise<string> {
-  const { content, global } = await projects.memory.forStart(projectId);
-  return packText(projectStartItems(content, global, role));
+) {
+  const { content, global, overBudget } = await projects.memory.forStart(projectId);
+  return { text: packText(projectStartItems(content, global, role)), overBudget };
 }
 
 export async function readProjectContext(
@@ -96,7 +121,7 @@ export async function readProjectContext(
     yours: false,
   };
 
-  const { file, global, problems, usage, proposal, cleanup, preview } = memoryState;
+  const { file, global, problems, invalid, usage, proposal, cleanup, preview } = memoryState;
   const parsed = file && parseTeam(file.content);
   const team = parsed?.ok ? parsed.value : undefined;
   const entries = team?.decisions.map(readMemoryEntry) ?? [];
@@ -106,7 +131,7 @@ export async function readProjectContext(
   );
   const instructions = (lines: readonly string[]) =>
     lines.map((rule) => readMemoryEntry(rule).text.replaceAll('\n', '\n  ')).join('\n');
-  const every = problems.length ? [] : projectStartItems(file?.content, global, 'worker');
+  const every = invalid ? [] : projectStartItems(file?.content, global, 'worker');
   return {
     tokens: approxTokens(packText(every)),
     ...(file && team && { teamVersion: file.version }),
@@ -259,6 +284,7 @@ export async function changeProjectContext(
         change.baseVersion,
         change.libraryVersion,
         change.draft,
+        change.proposalId,
       );
     case 'memory-cleanup-undo':
       return projects.memory.undoCleanup(projectId, change.baseVersion);

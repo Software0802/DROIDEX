@@ -23,6 +23,7 @@ export const LEAD_TOOL_NAMES = [
   'read_handoff',
   'update_plan',
   'remember',
+  'propose_memory_cleanup',
   'tidy_memory',
   'read_team',
   'pr_status',

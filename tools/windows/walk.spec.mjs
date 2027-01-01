@@ -144,12 +144,13 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('textbox').first().fill(project);
       await dialog.getByPlaceholder('/path/to/repository').fill(repo);
-      await dialog.getByLabel('Goal').fill(`${project}. Write the walkthrough note.`);
+      await dialog.getByLabel('Goal').fill(`${project}. Write the walkthrough note using the Codex Walk model.`);
       await click('button', 'Create project');
       await click('button', 'Project options');
       await click('menuitem', 'Settings…');
       await page.getByRole('switch', { name: 'Unattended mode' }).click();
       await page.keyboard.press('Escape');
+      await shot('4-project-open');
       await expect.poll(() => recorded(home).find(({ checked }) => checked)?.windowsWorktree, { timeout: 60_000 }).toBeTruthy();
       worker = recorded(home).find(({ checked }) => checked).windowsWorktree;
       expect(readFileSync(join(worker, 'walkthrough.mjs'), 'utf8')).toContain('已验收');
@@ -192,16 +193,22 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await shot('6-project-reopened');
     });
   } finally {
-    await testInfo.attach('fake Codex activity', {
-      contentType: 'application/json',
-      body: JSON.stringify(recorded(home).map(({ text, completed, checked, tool, result }) => ({
+    writeFileSync(testInfo.outputPath('fake-codex-activity.json'), JSON.stringify(
+      recorded(home).map(({ text, completed, checked, tool, result, workerCheckError }) => ({
         receivedApprovalPrompt: text?.includes(approvalPrompt),
+        receivedProjectGoal: text?.includes(project),
+        receivedLeadWake: text?.includes('The user sent a message (wake '),
         turnCompleted: completed !== undefined,
         checked,
+        workerCheckError,
         tool,
         decision: tool === 'windows-approval' ? result?.decision : undefined,
-      }))),
-    });
+        projectToolSuccess: result?.success,
+        projectToolError: result?.success === false
+          ? result.contentItems?.find(({ type }) => type === 'inputText')?.text?.slice(0, 400)
+          : undefined,
+      })), null, 2,
+    ));
     await app.close();
   }
 });

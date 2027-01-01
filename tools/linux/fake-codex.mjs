@@ -160,6 +160,7 @@ async function lead(thread, text) {
       task_text: windows ? 'Write and check walkthrough.mjs in the assigned checkout.' : 'Report done. Change nothing.',
       may_touch: windows ? ['walkthrough.mjs'] : [],
       kind: windows ? 'implement' : 'research',
+      ...(windows ? { harness: 'codex', model: model.id } : {}),
     });
   } else if (/^T1 \(W\d+,[^\n]*reported done/m.test(text)) {
     await call(thread, 'resolve_task', { task: 'T1', summary: 'The worker reported done.' });
@@ -171,10 +172,16 @@ async function worker(thread) {
   if (process.platform === 'win32') {
     const file = join(thread.cwd, 'walkthrough.mjs');
     writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');
-    execFileSync(process.execPath, ['--preserve-symlinks-main', '--check', file], {
-      windowsHide: true,
-      stdio: 'inherit',
-    });
+    try {
+      execFileSync(process.execPath, ['--preserve-symlinks-main', '--check', file], {
+        timeout: 10_000,
+        windowsHide: true,
+        stdio: 'inherit',
+      });
+    } catch (error) {
+      log({ workerCheckError: error.code ?? error.status });
+      throw error;
+    }
     log({ windowsWorktree: thread.cwd, checked: true });
   }
   await call(thread, 'report', {

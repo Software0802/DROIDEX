@@ -35,7 +35,6 @@ import { chatPrUrls } from '../lib/shownPullRequest';
 import { useForkChat, useForkPending, useOpenForkSource } from '../hooks/useForkChat';
 import { useScrolling } from './ui/useScrolling';
 import { useViewportLayout } from '../hooks/useViewportLayout';
-import { ConversationTimeline } from './ConversationTimeline';
 import { NewChatHeading } from './NewChatHome';
 import { isChatWorktreePath } from '../lib/chatWorkspace';
 import { useConversationScrollWindow } from '../hooks/useConversationScrollWindow';
@@ -60,12 +59,17 @@ import { activeProduct, showsTabStrip, viewRowLeadPx } from '../features/tabs/ta
 import type { TileChrome } from '../features/tabs/TileChrome';
 import { SESSION_CONTROLS_TRAIL_PX } from '../lib/windowChrome';
 import { isTextEntry } from './ui/openingFocus';
+import { LazyBoundary } from './ui/LazyBoundary';
+import { toast } from '../lib/toast';
 
 const NO_LIVE_PROCESSES: readonly AgentProcess[] = [];
 
 // Shown only once a chat this one started asks the user something, so the list
 // and the question and approval cards it reuses stay off the entry.
 const NeedsYouList = lazy(() => import('./NeedsYouList'));
+const ConversationTimeline = lazy(() =>
+  import('./ConversationTimeline').then((module) => ({ default: module.ConversationTimeline })),
+);
 
 // The loaded feed's two boxes: a padded max-w-4xl frame holding max-w-transcript
 // rows. Placeholders sit in the same boxes so content lands where they were.
@@ -736,15 +740,29 @@ export default function ChatView({
               <ScrollEdgeFade scrollRef={scrollRef} edges="both" color="var(--bg)" size="3rem" />
             )}
             {showTimelineRail && (
-              <ConversationTimeline
-                key={visibleConversationKey}
-                scrollRef={scrollRef}
-                viewportLayoutRef={viewportLayoutRef}
-                anchors={timelineAnchors}
-                measureRefreshRef={timelineMeasureRefreshRef}
-                isPinnedRef={isPinnedRef}
-                onJumpToAnchor={jumpToTimelineAnchor}
-              />
+              <LazyBoundary
+                onError={() => toast.error('The chat timeline could not load. Reload to retry.')}
+                loading={
+                  <div
+                    role="status"
+                    aria-label="Loading chat timeline"
+                    className="skeleton-delayed pointer-events-none absolute inset-y-0 left-0 flex flex-col justify-center gap-2 pl-2"
+                  >
+                    <div className="skeleton-block h-0.5 w-3" />
+                    <div className="skeleton-block h-0.5 w-3" />
+                  </div>
+                }
+              >
+                <ConversationTimeline
+                  key={visibleConversationKey}
+                  scrollRef={scrollRef}
+                  viewportLayoutRef={viewportLayoutRef}
+                  anchors={timelineAnchors}
+                  measureRefreshRef={timelineMeasureRefreshRef}
+                  isPinnedRef={isPinnedRef}
+                  onJumpToAnchor={jumpToTimelineAnchor}
+                />
+              </LazyBoundary>
             )}
             <JumpToLatest
               visible={isAwayFromLatest}

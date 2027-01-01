@@ -196,6 +196,8 @@ export type ProjectContextItem = ProjectContext['every'][number];
 export type ProjectContextNote = ProjectContext['notes'][number];
 
 export type ProjectContextChange =
+  /** What should be true when the Project is done. The lead is told. */
+  | { kind: 'goal'; text: string }
   | { kind: 'pin'; path: string; pinned: boolean }
   /** Without `path` it adds a note; with it, it rewrites one the user wrote. */
   | { kind: 'note'; path?: string; title: string; body: string; baseVersion?: string }

@@ -407,7 +407,9 @@ Context tab.
 | Kept inside one task        | Each task's briefs and handoffs                               | That task's workers and the lead                   |
 
 Instructions are `TEAM.md`'s Rules and memory is its Decisions; the goal is
-already a field of every brief. The user edits instructions, adds and forgets
+already a field of every brief. The user changes the goal on the Memory page of
+the Project's settings, which tells the lead and records any restriction the new
+words carry. The user edits instructions, adds and forgets
 memory, adds notes, edits their own, and pins a note to move it into the first
 layer or unpins it to move it back. `pinnedNotes` in the record names the pinned
 ones. A change reaches the workers that start or restart after it, never a

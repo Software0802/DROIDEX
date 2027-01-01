@@ -19,3 +19,15 @@ STARTED lead, no model, the check of Codex failed
           codex status when sent: error, default none; "ran on gpt-6.3-astra"
 
 all 9 started
+
+codex-cli 0.180.0, scratch /private/tmp/t109-w302/run-Jim4
+STARTED reopen setup: chat, no model
+          codex status when sent: ready, default gpt-6.3-astra; "ran on gpt-6.3-astra"
+STARTED reopen setup: chat, model named
+          codex status when sent: ready, default gpt-6.3-astra; "ran on gpt-6.2-sol"
+STARTED reopened chat, saved model none, before Codex was checked
+          codex status: not checked yet; opened
+STARTED reopened chat, saved model gpt-6.2-sol, before Codex was checked
+          codex status: not checked yet; opened
+
+all 4 started

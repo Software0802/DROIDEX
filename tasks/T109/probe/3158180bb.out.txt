@@ -19,3 +19,15 @@ FAILED  lead, no model, the check of Codex failed
           codex status when sent: error, default none; {"type":"error","code":"session.create_failed","clientRef":"project:1ad57284-7523-4fda-86ec-caf71e45c064","message":"This Codex session has no thread to apply settings to."}; 12 s later: still not started, codex status error; a second message: nothing in 8 s
 
 4 of 9 did not start
+
+codex-cli 0.180.0, scratch /private/tmp/t109-w302/run-F3iv
+STARTED reopen setup: chat, no model
+          codex status when sent: ready, default gpt-6.3-astra; "ran on gpt-6.3-astra"
+STARTED reopen setup: chat, model named
+          codex status when sent: ready, default gpt-6.3-astra; "ran on gpt-6.2-sol"
+FAILED  reopened chat, saved model none, before Codex was checked
+          codex status: not checked yet; {"type":"error","code":"session.resume_failed","appSessionId":"e1957541-b137-495b-a064-bf6b9d37e38e","providerSessionId":"e1957541-b137-495b-a064-bf6b9d37e38e","message":"This Codex session has no thread to apply settings to."}
+STARTED reopened chat, saved model gpt-6.2-sol, before Codex was checked
+          codex status: not checked yet; opened
+
+1 of 4 did not start

@@ -124,9 +124,10 @@ async function sidecar(name: string, codex = CODEX) {
   const send = (c: object) => ws.send(JSON.stringify(c));
   const status = () =>
     events.findLast((e) => e.type === 'provider.status')?.statuses.find((s: any) => s.provider === 'codex');
-  logs.set(name, events);
+  logs.set(logs.has(name) ? `${name}-again` : name, events);
   send({ type: 'connect' });
-  return { repo, send, events, status };
+  const stop = () => new Promise((r) => (child.once('exit', r), child.kill()));
+  return { repo, send, events, status, stop };
 }
 const logs = new Map<string, any[]>();
 type Sidecar = Awaited<ReturnType<typeof sidecar>>;
@@ -246,6 +247,32 @@ const scenarios: Record<string, () => Promise<unknown>> = {
     await chat(s, 'chat, model named, the check of Codex failed', MODEL);
     await lead(s, 'lead, no model, the check of Codex failed');
   },
+};
+// Both chats answered once, then DROIDEX restarts and the chats are reopened at once.
+scenarios.reopen = async () => {
+  const s = await sidecar('reopen');
+  await until(() => s.status()?.readiness === 'ready' && s.status()?.defaultModelId, 40000);
+  await chat(s, 'reopen setup: chat, no model');
+  await chat(s, 'reopen setup: chat, model named', MODEL);
+  await pause(1500);
+  const chats = [...new Map(s.events.filter((e) => /^session\.(created|updated)$/.test(e.type)).map((e) => [e.session.appSessionId, e.session])).values()];
+  await s.stop();
+  const again = await sidecar('reopen');
+  for (const { appSessionId, modelId } of chats) {
+    const from = again.events.length;
+    again.send({ type: 'session.resume', appSessionId });
+    const end = await until(
+      () => again.events.slice(from).find((e) =>
+        (e.type === 'error' && !/^catalog\./.test(e.message)) ||
+        (e.type === 'session.created' && e.session.appSessionId === appSessionId)),
+      10000,
+    );
+    report(
+      `reopened chat, saved model ${modelId ?? 'none'}, before Codex was checked`,
+      end?.type === 'session.created',
+      `codex status: ${again.status()?.readiness ?? 'not checked yet'}; ${end?.type === 'session.created' ? 'opened' : JSON.stringify(end ?? 'nothing in 10 s')}`,
+    );
+  }
 };
 const wanted = process.argv.slice(2);
 await Promise.all(

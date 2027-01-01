@@ -480,7 +480,9 @@ function serviceAddress(address: string): string {
   const url = new URL(written);
   const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal))
-    throw new Error('The address has to start with https://, unless it is on this Mac.');
+    throw new Error(
+      `The address has to start with https://, unless it is on this ${process.platform === 'linux' ? 'computer' : 'Mac'}.`,
+    );
   if (url.username || url.password)
     throw new Error('Leave the password out of the address and add it as a header.');
   url.hash = '';

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { secretVault } from '../../lib/secrets';
 import { ApprovalAnswers } from '../Approval';
 import { useVaultAction } from './useVaultAction';
+import { hostNoun, useLinuxHost } from '../../lib/hostComputer';
 
 const ALLOW_ONCE = { label: 'Allow once', means: 'Only this request.', lasting: false };
 
@@ -51,5 +52,8 @@ export function SecretApprovalAnswers({
 }
 
 export function AnswerOnMac() {
-  return <p className="pb-1.5 text-body text-secondary">Answer this in DROIDEX on your Mac.</p>;
+  useLinuxHost(); // A paired browser may learn the laptop's system after this draws.
+  return (
+    <p className="pb-1.5 text-body text-secondary">Answer this in DROIDEX on your {hostNoun()}.</p>
+  );
 }

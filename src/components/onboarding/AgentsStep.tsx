@@ -16,6 +16,7 @@ import { InstallChoice, InstallLog } from './InstallPanel';
 import { ReadyBody, SignIn } from './SignInPanel';
 import { StepHeader } from './StepHeader';
 import { recheckAgents, type InstallRun, type InstallRuns } from './useAgentSetup';
+import { hostNoun } from '../../lib/hostComputer';
 
 function runLine(run: InstallRun, installer: string, skippedNote: string): ReactNode {
   if (run.outcome === 'running') {
@@ -83,7 +84,7 @@ function AgentRow({
       />
     );
   } else if (status.state === 'checking') {
-    line = <span className="shimmer-text">Checking this Mac</span>;
+    line = <span className="shimmer-text">Checking this {hostNoun()}</span>;
   } else if (status.state === 'missing') {
     line = `${skippedNote}Not installed`;
     action = 'Install';
@@ -287,7 +288,7 @@ export function AgentsStep({
   );
 
   let note = `${String(ready.length)} of ${String(chosen.length)} ready`;
-  if (scanning) note = 'Checking this Mac for agent CLIs';
+  if (scanning) note = `Checking this ${hostNoun()} for agent CLIs`;
   else if (chosen.length === 0) note = 'Pick at least one agent to continue.';
 
   return (

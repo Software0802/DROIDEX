@@ -1,6 +1,7 @@
 import type { SecretConnection } from '@droidex/protocol';
 import { Approval } from '../Approval';
 import { SecretApprovalAnswers } from './SecretApprovalAnswers';
+import { hostNoun } from '../../lib/hostComputer';
 
 /** The approval for using a saved key with one site, from any program an agent sets up. */
 export function SecretConnectionCard({
@@ -27,7 +28,9 @@ export function SecretConnectionCard({
         agent={agent}
         allow={{
           label: `Allow with ${host}`,
-          means: 'Agents and apps on this Mac can use it there until you turn it off in Settings.',
+          get means() {
+            return `Agents and apps on this ${hostNoun()} can use it there until you turn it off in Settings.`;
+          },
           lasting: true,
         }}
       />

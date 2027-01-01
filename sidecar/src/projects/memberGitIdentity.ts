@@ -1,0 +1,142 @@
+import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { git } from '../gitWorktrees.js';
+
+const hooks = [
+  'applypatch-msg',
+  'pre-applypatch',
+  'post-applypatch',
+  'pre-commit',
+  'pre-merge-commit',
+  'prepare-commit-msg',
+  'commit-msg',
+  'post-commit',
+  'pre-rebase',
+  'post-checkout',
+  'post-merge',
+  'pre-push',
+  'pre-auto-gc',
+  'post-rewrite',
+  'sendemail-validate',
+  'fsmonitor-watchman',
+  'p4-changelist',
+  'p4-prepare-changelist',
+  'p4-post-changelist',
+  'p4-pre-submit',
+  'post-index-change',
+  'reference-transaction',
+  'pre-receive',
+  'update',
+  'proc-receive',
+  'post-receive',
+  'post-update',
+  'push-to-checkout',
+];
+
+function quote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function parsePolicy(text: string): {
+  repository: string;
+  baseline: string;
+  name: string;
+  email: string;
+} {
+  const policy: unknown = JSON.parse(text);
+  if (
+    !policy ||
+    typeof policy !== 'object' ||
+    !('repository' in policy) ||
+    typeof policy.repository !== 'string' ||
+    !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(policy.repository) ||
+    !('name' in policy) ||
+    typeof policy.name !== 'string' ||
+    !policy.name ||
+    !('email' in policy) ||
+    typeof policy.email !== 'string' ||
+    !/^[^\s<>@]+@users\.noreply\.github\.com$/i.test(policy.email) ||
+    !('baseline' in policy) ||
+    typeof policy.baseline !== 'string' ||
+    !/^refs\/heads\//.test(policy.baseline)
+  )
+    throw new Error();
+  return {
+    repository: policy.repository,
+    baseline: policy.baseline,
+    name: policy.name,
+    email: policy.email,
+  };
+}
+
+/** Apply an opted-in repository policy only to the new member checkout. */
+export async function configureMemberGit(cwd: string, requireCurrent: () => void): Promise<void> {
+  requireCurrent();
+  const guarded = async <T>(promise: Promise<T>): Promise<T> => {
+    const result = await promise;
+    requireCurrent();
+    return result;
+  };
+  const policyPath = join(cwd, 'tools', 'public-push-policy.json');
+  let text: string;
+  try {
+    text = await guarded(readFile(policyPath, 'utf8'));
+  } catch (error) {
+    requireCurrent();
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return;
+    }
+    throw new Error('Unable to configure the member Git identity.');
+  }
+  try {
+    const policy = parsePolicy(text);
+    const repository = policy.repository;
+    const remotes = await guarded(git(cwd, ['remote', '-v']));
+    const selected = remotes.split('\n').some((line) => {
+      const url = line.split(/\s+/)[1] ?? '';
+      const match = url.match(
+        /^(?:https:\/\/(?:[^/@]+@)?github\.com(?::443)?\/|ssh:\/\/(?:git@)?(?:github\.com(?::22)?|ssh\.github\.com:443)\/|(?:git@)?github\.com:)([^/]+\/[^/]+?)(?:\.git)?\/?$/i,
+      );
+      return match?.[1].toLowerCase() === repository.toLowerCase();
+    });
+    if (!selected) return;
+    if (
+      (await guarded(git(cwd, ['config', '--bool', '--get', 'extensions.worktreeConfig']))) !==
+      'true'
+    )
+      throw new Error();
+    const configured = await guarded(
+      git(cwd, ['config', '--path', '--get', 'core.hooksPath']).catch(() => ''),
+    );
+    const original = configured
+      ? resolve(cwd, configured)
+      : await guarded(git(cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']));
+    const directory = await guarded(
+      git(cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'droidex-member-hooks']),
+    );
+    await guarded(mkdir(directory, { recursive: true }));
+    const runner = join(directory, 'member-git-hook.mjs');
+    const checker = join(directory, 'check-public-push.mjs');
+    const pinnedPolicy = join(directory, 'public-push-policy.json');
+    await guarded(copyFile(join(cwd, 'tools', 'member-git-hook.mjs'), runner));
+    await guarded(copyFile(join(cwd, 'tools', 'check-public-push.mjs'), checker));
+    await guarded(writeFile(pinnedPolicy, text));
+    for (const hook of hooks) {
+      const path = join(directory, hook);
+      await guarded(
+        writeFile(
+          path,
+          `#!/bin/sh\nif ! command -v node >/dev/null 2>&1 || [ ! -r ${quote(runner)} ] || [ ! -r ${quote(checker)} ] || [ ! -r ${quote(pinnedPolicy)} ]; then\n  printf '%s\\n' 'Unable to verify Git identity or public baseline.' >&2\n  exit 1\nfi\nexec node ${quote(runner)} ${quote(join(original, hook))} ${quote(hook)} ${quote(pinnedPolicy)} "$@"\n`,
+          { mode: 0o755 },
+        ),
+      );
+      await guarded(chmod(path, 0o755));
+    }
+    await guarded(git(cwd, ['config', '--worktree', 'user.name', policy.name]));
+    await guarded(git(cwd, ['config', '--worktree', 'user.email', policy.email]));
+    await guarded(git(cwd, ['config', '--worktree', 'core.hooksPath', directory]));
+  } catch {
+    requireCurrent();
+    throw new Error('Unable to configure the member Git identity and hooks.');
+  }
+}

@@ -28,7 +28,7 @@ import {
   botToolRole,
   shouldAutoApproveBotTool,
 } from './bot/botMcpServer.js';
-import { reachesAnotherBot, type BotData } from './bot/anotherBots.js';
+import { botSandboxPaths, reachesAnotherBot, type BotData } from './bot/anotherBots.js';
 import {
   isAlwaysOutcome,
   isApprovalOutcome,
@@ -256,6 +256,10 @@ export class SessionInteractions {
       );
     };
     return {
+      botSandboxPaths: () => {
+        const own = this.botData?.(ref.id);
+        return own && botSandboxPaths(own);
+      },
       isBlockedDuringAutoFix,
       runsUnasked: ({ serverName, toolName }) => {
         const role = botToolRole(this.dependencies.getLiveSession(ref.id)?.summary.botTools);

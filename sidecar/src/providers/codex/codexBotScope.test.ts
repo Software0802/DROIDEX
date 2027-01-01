@@ -89,6 +89,7 @@ function botSession(
     inAppMcpServers: options.servers ?? [createBotMcpServer(role), BROWSER, COMPUTER],
     model: {},
     interactions: {
+      botSandboxPaths: () => ({ denied: ['/saved'], readable: ['/saved/own.json'] }),
       requestApproval: () => {
         asked += 1;
         return Promise.resolve('cancel');
@@ -100,6 +101,43 @@ function botSession(
   });
   return { session, sent, notifications, requests, asked: () => asked };
 }
+
+test('Bot profiles survive thread start, resume, and a change of autonomy', async () => {
+  const answer = (params: Record<string, unknown>) => ({
+    ...nativeSettings({
+      ...params,
+      sandbox: params.permissions === 'droidex-bot-read' ? 'read-only' : 'workspace-write',
+    }),
+    activePermissionProfile: { id: params.permissions },
+  });
+  const { session, sent } = botSession('writer', 'high', { answer });
+  await session.open(undefined, true);
+  await session.open('thread-1', true);
+  await session.setAutonomy('off');
+  for (const { params } of sent.slice(0, 2)) {
+    assert.equal(params.sandbox, undefined);
+    assert.equal(params.permissions, 'droidex-bot-write');
+    const config = params.config as Record<string, unknown>;
+    assert.deepEqual(config['permissions.droidex-bot-write.filesystem'], {
+      '/': 'read',
+      '/saved': 'deny',
+      '/saved/own.json': 'read',
+      ':workspace_roots': 'write',
+    });
+  }
+  const update = sent.find(({ method }) => method === 'thread/settings/update')?.params;
+  assert.equal(update?.permissions, 'droidex-bot-read');
+  assert.equal(update?.sandboxPolicy, undefined);
+  const turn = turnStartParams('thread-1', 'go', undefined, {
+    autonomy: 'off',
+    role: 'writer',
+    botProfiles: true,
+    model: {},
+  });
+  assert.equal(turn.permissions, 'droidex-bot-read');
+  assert.equal(turn.sandboxPolicy, undefined);
+  await session.close();
+});
 
 function expectedOpen(role: BotToolRole, autonomy: Autonomy) {
   if (role === 'reader') return { sandbox: 'read-only', approvalPolicy: 'never' };

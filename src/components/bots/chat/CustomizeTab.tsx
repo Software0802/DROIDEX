@@ -52,6 +52,11 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
       </SettingsGroup>
       <AccentPicker snapshot={snapshot} />
       <ThinksWith snapshot={snapshot} />
+      {snapshot.home.settings?.login.provider === 'codex' && (
+        <p className="px-3 text-body text-muted">
+          Codex versions older than 0.180 cannot block access to other Bots’ saved files.
+        </p>
+      )}
       <SkillSettings key={botId} />
       <DelegationSettings snapshot={snapshot} />
       <Notes snapshot={snapshot} />

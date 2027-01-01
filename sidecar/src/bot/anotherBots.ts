@@ -24,6 +24,18 @@ const SHARED_FILES = [
   'suggested-tasks.sqlite-shm',
 ];
 
+/** Paths a Bot's native sandbox must deny, except for its own record and folder. */
+export function botSandboxPaths(own: BotData): { denied: string[]; readable: string[] } {
+  return {
+    denied: [
+      botStoreDirectory(droidexHistoryDir()),
+      botFolder(),
+      ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
+    ].map(canonicalPath),
+    readable: [own.record, own.folder].filter((path): path is string => !!path).map(canonicalPath),
+  };
+}
+
 /**
  * Whether a step names what another Bot saved or its folder, to read, change or
  * delete it. A command is read, never confined: a path it only puts together

@@ -10,12 +10,14 @@ import {
   codexAutonomy,
   codexReviewer,
   codexSandboxPolicy,
+  botProfile,
   type LaunchRole,
 } from './codexApprovals.js';
 
 export interface TurnSettings {
   autonomy: Autonomy;
   role?: LaunchRole;
+  botProfiles?: boolean;
   model: ProviderModelSettings;
   // The model the thread resolved to, which is what a cleared model goes back
   // to: a turn's overrides stick to the thread, so omitting the field would
@@ -39,7 +41,9 @@ export function turnStartParams(
     input: turnInput(prompt, mentions, media),
     approvalPolicy,
     ...codexReviewer(settings.role),
-    sandboxPolicy: codexSandboxPolicy(sandbox, settings.role),
+    ...(settings.botProfiles
+      ? { permissions: botProfile(sandbox), sandboxPolicy: undefined }
+      : { permissions: undefined, sandboxPolicy: codexSandboxPolicy(sandbox, settings.role) }),
     ...(model ? { model } : {}),
     ...(settings.model.reasoningEffort ? { effort: settings.model.reasoningEffort } : {}),
     // Codex reports no reasoning at all until a turn asks for a summary: the

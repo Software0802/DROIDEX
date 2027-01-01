@@ -224,7 +224,9 @@ async function changeGoal(
   await projects.ingestTrustedUserMessage(projectId, { text: goal, source: 'project.message' });
   const saved = await projects.changeStops(projectId, (record) => ({
     record: { ...record, goal },
-    tell: `The user changed the goal of this Project. It is now: ${goal}\nBring PLAN.md and the running tasks in line with it.`,
+    tell: `I changed the goal of this Project. It is now: ${goal}\nBring PLAN.md and the running tasks in line with it.`,
+    // The user's own words, which a lead acts on; a report is only information to it.
+    as: 'message',
   }));
   if (!saved) throw new Error('Restore the Project to change its goal.');
 }

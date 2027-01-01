@@ -1254,7 +1254,9 @@ export class ProjectService {
   /** Saves a change to a Project not archived, to its stops or tidy-up; `tell` wakes the lead. */
   changeStops(
     projectId: string,
-    change: (record: ProjectRecord) => { record: ProjectRecord; tell?: string } | undefined,
+    change: (
+      record: ProjectRecord,
+    ) => { record: ProjectRecord; tell?: string; as?: 'message' } | undefined,
     checkCurrent?: () => void,
   ): Promise<boolean> {
     return this.change(async () => {
@@ -1264,7 +1266,7 @@ export class ProjectService {
       if (!next) return false;
       const { tell } = next;
       const inbox = tell
-        ? this.appendWake(next.record, this.leadWake('report', tell))
+        ? this.appendWake(next.record, this.leadWake(next.as ?? 'report', tell))
         : next.record.inbox;
       await this.writeLeadAfter(await this.replace({ ...next.record, inbox }, checkCurrent));
       return true;

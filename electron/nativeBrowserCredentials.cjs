@@ -87,6 +87,7 @@ function createNativeBrowserCredentials({ app, appName, safeStorage, dialog, get
   // Returns the decrypted credential for an origin. Callers must never forward
   // the password to the renderer or agent; it is injected in-page only.
   function readCredential(row) {
+    if (process.platform === 'win32') return undefined;
     try {
       const login = JSON.parse(safeStorage.decryptString(Buffer.from(row.enc, 'base64')));
       // Logins saved by earlier versions name no site, so they are never "always".

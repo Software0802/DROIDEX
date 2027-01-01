@@ -2640,6 +2640,7 @@ export class SessionManager {
     phase: 'install' | 'update',
     cmd: ReturnType<typeof buildInstallCommand>,
   ): Promise<void> {
+    if (process.platform === 'win32') throw new Error('Windows development supports Codex.');
     const exitCode = await runStreaming(cmd, ({ stream, line }) => {
       this.emit({ type: 'cli.install.progress', phase, stream, line });
     });

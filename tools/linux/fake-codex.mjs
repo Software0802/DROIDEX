@@ -6,7 +6,8 @@
 //
 // It writes what it was asked to ~/walk-codex.jsonl. While ~/walk-hold exists, a
 // worker waits before it reports, so a walkthrough can close the window first.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -62,7 +63,7 @@ function openThread(params) {
   const id = params.threadId ?? `thread-walk-${String(process.pid)}-${String(threads.size + 1)}`;
   if (params.dynamicTools) writeFileSync(toolsFile(id), JSON.stringify(params.dynamicTools));
   const given = existsSync(toolsFile(id)) ? JSON.parse(readFileSync(toolsFile(id), 'utf8')) : [];
-  threads.set(id, { given });
+  threads.set(id, { given, cwd: params.cwd });
   return {
     thread: { id },
     model: model.id,
@@ -98,24 +99,24 @@ function answer(method, params) {
 const asked = new Map();
 function call(thread, name, args) {
   const namespace = thread.given.find((entry) => entry.tools.some((tool) => tool.name === name));
+  return ask('item/tool/call', {
+    threadId: thread.id,
+    turnId: thread.turnId,
+    callId: `walk-${String(asked.size + 1)}`,
+    namespace: namespace?.name,
+    tool: name,
+    arguments: args,
+  }, name);
+}
+
+function ask(method, params, name) {
   const id = `walk-${String(asked.size + 1)}`;
-  write({
-    id,
-    method: 'item/tool/call',
-    params: {
-      threadId: thread.id,
-      turnId: thread.turnId,
-      callId: id,
-      namespace: namespace?.name,
-      tool: name,
-      arguments: args,
-    },
-  });
   return new Promise((resolve) => {
     asked.set(id, (result) => {
       log({ tool: name, result });
       resolve(result);
     });
+    write({ id, method, params });
   });
 }
 
@@ -126,6 +127,15 @@ async function work(thread, text) {
     await compileCanvas(thread);
   else if (names.includes('start_agent')) await lead(thread, text);
   else if (names.includes('report')) await worker(thread);
+  else if (text === 'Request the Windows walkthrough approval.') {
+    await ask('item/commandExecution/requestApproval', {
+      threadId: thread.id,
+      turnId: thread.turnId,
+      itemId: 'windows-walk-approval',
+      command: 'echo windows-approval',
+      reason: 'Windows walkthrough approval',
+    }, 'windows-approval');
+  }
 }
 
 async function compileCanvas(thread) {
@@ -156,6 +166,7 @@ async function lead(thread, text) {
   // The goal reaches a new Project's lead as the user's own message. Every wake
   // also explains that heading, in quotes, so only the heading itself counts.
   if (/^The user sent a message \(wake /m.test(text)) {
+    const windows = text.includes('Windows Project walkthrough');
     await call(thread, 'update_plan', {
       reason: 'walkthrough',
       tasks: [
@@ -172,9 +183,10 @@ async function lead(thread, text) {
     });
     await call(thread, 'start_agent', {
       task: 'T1',
-      task_text: 'Report done. Change nothing.',
-      may_touch: [],
-      kind: 'research',
+      task_text: windows ? 'Write and check walkthrough.mjs in the assigned checkout.' : 'Report done. Change nothing.',
+      may_touch: windows ? ['walkthrough.mjs'] : [],
+      kind: windows ? 'implement' : 'research',
+      ...(windows ? { harness: 'codex', model: model.id } : {}),
     });
   } else if (/^T1 \(W\d+,[^\n]*reported done/m.test(text)) {
     await call(thread, 'resolve_task', { task: 'T1', summary: 'The worker reported done.' });
@@ -183,6 +195,24 @@ async function lead(thread, text) {
 
 async function worker(thread) {
   while (existsSync(hold)) await sleep(500);
+  if (process.platform === 'win32') {
+    const file = join(thread.cwd, 'walkthrough.mjs');
+    writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');
+    const source = openSync(file, 'r');
+    try {
+      execFileSync(process.execPath, ['--input-type=module', '--check'], {
+        timeout: 10_000,
+        windowsHide: true,
+        stdio: [source, 'inherit', 'inherit'],
+      });
+    } catch (error) {
+      log({ workerCheckError: error.code ?? error.status });
+      throw error;
+    } finally {
+      closeSync(source);
+    }
+    log({ windowsWorktree: thread.cwd, checked: true });
+  }
   await call(thread, 'report', {
     status: 'done',
     message: 'The walkthrough note is written.',

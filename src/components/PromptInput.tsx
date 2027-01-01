@@ -365,15 +365,16 @@ function resolveSendButtonTitle(appUpdateInstalling: boolean): string {
 function WorkerAutonomy({ session }: { session: SessionSummary }) {
   const project = projectOfChat(useProjects().projects, session.appSessionId, null);
   const asksLead = project?.autoApprove === false;
+  const windowsCodex = useHostPlatform() === 'win32' && session.provider === 'codex';
   return (
     <Tooltip
-      label={`${asksLead ? 'The lead answers what this worker asks to do.' : 'Routine steps run on their own.'} Merging to main, releases, changes outside its folders, payments, messages and sign-ins wait for you.`}
+      label={`${windowsCodex ? 'Codex runs inside the Windows sandbox. ' : ''}${asksLead ? 'The lead answers what this worker asks to do.' : 'Routine steps run on their own.'} Merging to main, releases, changes outside its folders, payments, messages and sign-ins wait for you.`}
     >
       <span
         tabIndex={0}
         className="flex h-control-sm shrink-0 items-center rounded-md px-2.5 text-label text-muted"
       >
-        {AUTONOMY_LABELS[asksLead ? session.autonomy : 'bypass']}
+        {windowsCodex ? 'Sandboxed' : AUTONOMY_LABELS[asksLead ? session.autonomy : 'bypass']}
       </span>
     </Tooltip>
   );

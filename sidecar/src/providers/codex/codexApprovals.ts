@@ -62,6 +62,7 @@ export function codexAutonomy(
   sandbox: SandboxMode;
 } {
   if (role === 'rescue' || role === 'reader') return READ_ONLY;
+  if (process.platform === 'win32') return autonomy === 'off' ? AUTONOMY.off : AUTONOMY.low;
   if (asksFirst && (role === 'lead' || role === 'worker'))
     return autonomy === 'off' ? AUTONOMY.off : AUTONOMY.low;
   // Home and a Bot writer never lose their sandbox. From medium DROIDEX lets them out for any step it does not gate.
@@ -111,7 +112,9 @@ export function codexReviewer(
   role: LaunchRole | undefined,
   asksFirst = false,
 ): { approvalsReviewer?: 'user' } {
-  return isBotRole(role) || role === 'worker' || asksFirst ? { approvalsReviewer: 'user' } : {};
+  return process.platform === 'win32' || isBotRole(role) || role === 'worker' || asksFirst
+    ? { approvalsReviewer: 'user' }
+    : {};
 }
 
 /**

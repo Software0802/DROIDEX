@@ -152,6 +152,9 @@ function validateRelative(rootDir, relativePath) {
   if ([...relativePath].some((character) => character.charCodeAt(0) <= 0x1f)) {
     throw new Error('invalid characters in path');
   }
+  if (process.platform === 'win32' && relativePath.includes(':')) {
+    throw new Error('drive-relative paths and alternate data streams are rejected');
+  }
   const target = path.resolve(root, relativePath);
   const relative = path.relative(root, target);
   if (escapesRoot(relative)) {
@@ -162,6 +165,34 @@ function validateRelative(rootDir, relativePath) {
 
 function escapesRoot(relative) {
   return path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`);
+}
+
+/**
+ * Worktree creation only follows real directories beneath the registered repository.
+ * @param {string} root
+ * @param {string} target
+ * @param {string} outsideMessage
+ */
+async function requireRealDirectoryPath(root, target, outsideMessage) {
+  const relative = path.relative(root, target);
+  if (!relative || escapesRoot(relative)) throw new Error(outsideMessage);
+  let current = root;
+  for (const segment of relative.split(path.sep)) {
+    current = path.join(current, segment);
+    const entry = await fsp.lstat(current).catch((error) => {
+      if (process.platform === 'win32' && error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (!entry) return;
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      throw new Error(
+        `Could not create the worktree because ${current} is not a real directory. Remove or rename it and try again.`,
+      );
+    }
+    if (process.platform === 'win32' && path.relative(current, await fsp.realpath(current))) {
+      throw new Error(outsideMessage);
+    }
+  }
 }
 
 /**
@@ -243,6 +274,7 @@ async function assertNoSymlinkEscape(rootReal, targetLexical) {
 }
 
 module.exports = {
+  requireRealDirectoryPath,
   validateRelative,
   resolveWithin,
   canonicalDirectory,

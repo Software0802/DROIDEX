@@ -1,15 +1,27 @@
-import { cpSync, rmSync } from 'node:fs';
-import process from 'node:process';
+import { rmSync } from 'node:fs';
+import { cp } from 'node:fs/promises';
+
+const dist = new URL('../sidecar/dist/', import.meta.url);
 
 switch (process.argv[2]) {
-  case 'main':
-    rmSync('dist/chunks', { recursive: true, force: true });
-    cpSync('../src/components/computer-use/cursors', 'dist/cursors', { recursive: true });
+  case 'clean-chunks':
+    rmSync(new URL('chunks', dist), { recursive: true, force: true });
+    break;
+  case 'cursors':
+    await cp(
+      new URL('../src/components/computer-use/cursors', import.meta.url),
+      new URL('cursors', dist),
+      { recursive: true },
+    );
     break;
   case 'presets':
-    rmSync('dist/presets', { recursive: true, force: true });
-    cpSync('src/canvas/presets/droidex', 'dist/presets/droidex', { recursive: true });
+    rmSync(new URL('presets', dist), { recursive: true, force: true });
+    await cp(
+      new URL('../sidecar/src/canvas/presets/droidex', import.meta.url),
+      new URL('presets/droidex', dist),
+      { recursive: true },
+    );
     break;
   default:
-    throw new Error('Expected main or presets.');
+    throw new Error('Specify clean-chunks, cursors, or presets.');
 }

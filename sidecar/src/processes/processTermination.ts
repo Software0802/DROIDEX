@@ -1,15 +1,20 @@
-import { descendantsOf, sameProcess, type ProcessRecord } from './processTree.js';
+import {
+  descendantsOf,
+  sameProcess,
+  type ProcessRecord,
+  WINDOWS_PROCESS_QUERY_TIMEOUT_MS,
+} from './processTree.js';
 
 interface ProcessTerminationDependencies {
   listProcesses(signal?: AbortSignal): Promise<ProcessRecord[]>;
-  kill(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void;
+  kill(pid: number, signal: 'SIGTERM' | 'SIGKILL', startedAt: number): void | Promise<void>;
   scheduleKillPoll(callback: () => void, ms: number): { cancel(): void };
   now(): number;
 }
 
 const KILL_GRACE_MS = 3000;
 const KILL_POLL_MS = 150;
-const DISCOVERY_TIMEOUT_MS = 500;
+const DISCOVERY_TIMEOUT_MS = process.platform === 'win32' ? WINDOWS_PROCESS_QUERY_TIMEOUT_MS : 500;
 
 export class OwnedProcessesFoundError extends Error {
   constructor() {
@@ -35,11 +40,15 @@ export async function killProcessTree(
   const terminated = new Map<number, ProcessRecord>();
   const graceExpired = (poll: number) =>
     dependencies.now() >= deadline || poll >= KILL_GRACE_MS / KILL_POLL_MS;
+  const ignoreExited = (error: unknown) => {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+  };
   const signal = (row: ProcessRecord, value: 'SIGTERM' | 'SIGKILL') => {
     try {
-      dependencies.kill(row.pid, value);
+      const stopping = dependencies.kill(row.pid, value, row.startedAt);
+      if (stopping) return stopping.catch(ignoreExited);
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+      ignoreExited(error);
     }
   };
 
@@ -81,12 +90,16 @@ export async function killProcessTree(
     if (survivors.length === 0 && (terminated.size === 0 || !discovery)) return;
     if (options?.abortIfFound?.()) throw new OwnedProcessesFoundError();
     if (graceExpired(poll)) {
-      for (const row of survivors) signal(row, 'SIGKILL');
+      for (const row of survivors) {
+        const stopping = signal(row, 'SIGKILL');
+        if (stopping) await stopping;
+      }
       return;
     }
     for (const row of survivors) {
       if (sameProcess(row, terminated.get(row.pid))) continue;
-      signal(row, 'SIGTERM');
+      const stopping = signal(row, 'SIGTERM');
+      if (stopping) await stopping;
       terminated.set(row.pid, row);
     }
     await new Promise<void>((resolve) => {

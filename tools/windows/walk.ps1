@@ -16,7 +16,7 @@ $exe = $shell.CreateShortcut($link[0].FullName).TargetPath
 
 # Playwright uses the Chromium that ships in the test package, via loopback CDP.
 $env:DROIDEX_WALK_PORT = '4141'
-$env:CODEX_PATH = (Resolve-Path 'tools/linux/fake-codex.mjs').Path
+$env:DROIDEX_WINDOWS_CODEX_OFFLINE = '1'
 $env:SHELL = ''
 $failed = @()
 foreach ($percent in @(125, 150)) {
@@ -24,17 +24,23 @@ foreach ($percent in @(125, 150)) {
     $env:HOME = Join-Path $env:RUNNER_TEMP "droidex-walk-$percent"
     $env:USERPROFILE = $env:HOME
     $env:DROIDEX_USER_DATA_DIR = Join-Path $env:HOME '中文'
+    $env:DROIDEX_WINDOWS_CODEX_HOME = Join-Path $env:HOME 'Codex'
+    $env:DROIDEX_WALK_WORKSPACE = Join-Path $env:HOME 'Workspace'
     New-Item -ItemType Directory -Path $env:HOME | Out-Null
+    $env:CODEX_PATH = node tools/windows/walk-codex.mjs $env:DROIDEX_WINDOWS_CODEX_HOME $env:DROIDEX_WALK_WORKSPACE
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $env:CODEX_PATH -PathType Leaf)) {
+        throw 'Could not prepare the synthetic Codex launcher.'
+    }
     $scale = if ($percent -eq 125) { '1.25' } else { '1.50' }
     $stdout = Join-Path $env:EVIDENCE_DIR "$percent-app.stdout.log"
     $stderr = Join-Path $env:EVIDENCE_DIR "$percent-app.stderr.log"
     $app = Start-Process -FilePath $exe -ArgumentList "--force-device-scale-factor=$scale", '--lang=zh-CN' `
         -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     try {
-        & ./node_modules/.bin/playwright.cmd test --config tools/windows/playwright.config.mjs
+        & ./node_modules/.bin/playwright.cmd test --config tools/windows/installed.config.mjs
         if ($LASTEXITCODE -ne 0) { $failed += "$percent% walkthrough" }
     } finally {
-        $codexLog = Join-Path $env:HOME 'walk-codex.jsonl'
+        $codexLog = Join-Path $env:DROIDEX_WINDOWS_CODEX_HOME 'walk-codex.jsonl'
         if (Test-Path -LiteralPath $codexLog) {
             Copy-Item -LiteralPath $codexLog -Destination (Join-Path $env:EVIDENCE_DIR "$percent-codex.log")
         }

@@ -4,8 +4,10 @@
 import type { McpServerConfig } from '@factory/droid-sdk';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { sandboxedCodexCommand } from '../../../../electron/windowsCodexSandbox.cjs';
 import { errMsg } from '../../errors.js';
 import { CODEX_APPS_SERVER, codexServers } from './codexMcpServers.js';
 import { mcpSwitches } from '../../mcpSwitches.js';
@@ -70,16 +72,17 @@ export class AppServerClient {
       'tools.update_plan.enabled=true',
       ...HARNESSES.codex.cli.launchArgs,
     ]);
-    const env = { ...invocation.env, ...extraEnv };
-    const launch = backgroundInvocation(invocation.command, invocation.args, {
+    const command = process.platform === 'win32'
+      ? sandboxedCodexCommand(invocation, cwd === tmpdir() ? undefined : cwd)
+      : { ...invocation, env: { ...invocation.env, ...extraEnv } };
+    const launch = backgroundInvocation(command.command, command.args, {
       cwd,
-      env,
+      env: command.env,
     });
     this.child = spawn(launch.command, launch.args, {
       cwd,
-      env,
+      env: command.env,
       windowsHide: true,
-      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     applyBackgroundPriority(this.child);

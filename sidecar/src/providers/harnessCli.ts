@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 
+import { sandboxedCodexCommand } from '../../../electron/windowsCodexSandbox.cjs';
 import {
   buildInstallCommand,
   completedProcessExitCode,
@@ -118,10 +119,12 @@ async function installedVersion(
   path: string,
 ): Promise<string | undefined> {
   try {
+    const args = ['--version'];
+    const command = provider === 'codex'
+      ? wrapCodexInvocation(path, args)
+      : { command: path, args, env: childEnv() };
     const invocation = streamingInvocation(
-      provider === 'codex'
-        ? wrapCodexInvocation(path, ['--version'])
-        : { command: path, args: ['--version'], env: childEnv() },
+      provider === 'codex' && process.platform === 'win32' ? sandboxedCodexCommand(command) : command,
     );
     const { stdout } = await execFileAsync(invocation.command, invocation.args, {
       timeout: VERSION_TIMEOUT_MS,

@@ -226,6 +226,7 @@ async function createWorktree(dir, options = {}) {
   }
 }
 
+/** @param {{ path?: string, force?: boolean, deleteBranch?: boolean, timeout?: number }} [options] */
 async function removeWorktree(
   dir,
   { path: target, force = false, deleteBranch = false, timeout = WRITE_TIMEOUT } = {},

@@ -387,7 +387,9 @@ export class CodexSession implements ProviderSession {
       this.requireBotTools(botRole);
       await this.requireNoExecutionRules();
     }
-    const contained = this.role === 'rescue' || botRole !== undefined;
+    const windows = process.platform === 'win32';
+    const contained = windows || this.role === 'rescue' || botRole !== undefined;
+    if (windows && !botRole) await this.requireNoExecutionRules();
     const config = await effectiveConfig(this.client, this.cwd);
     // A contained session must not open with servers it could not see to turn off.
     if (!config && contained)
@@ -400,7 +402,8 @@ export class CodexSession implements ProviderSession {
       ...outsideServersOff(config, contained, this.cwd).config,
       ...givenServers(config, this.mcpServers),
       ...skillsOff(this.cwd),
-      ...(botRole ? BOT_THREAD_CONFIG : {}),
+      ...(windows || botRole ? BOT_THREAD_CONFIG : {}),
+      ...(windows ? { 'windows.sandbox': 'unelevated', web_search: 'disabled' } : {}),
       ...(paths ? botProfileConfig(paths) : {}),
     };
     const settings = {

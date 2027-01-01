@@ -1,0 +1,251 @@
+const { isAbsolute, join } = require('node:path');
+const { powershellCommand, windowsSystemFile } = require('./windowsPowerShell.cjs');
+
+// A native AppContainer owns the agent and every process it starts. The job
+// closes with the trusted launcher, including if Electron is stopped abruptly.
+const LAUNCHER = String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+
+public static class DroidexCodex {
+  private const string Profile = "DROIDEX.Codex";
+  private static readonly IntPtr SecurityCapabilities = new IntPtr(0x20009);
+  private static readonly IntPtr HandleList = new IntPtr(0x20002);
+  private static readonly IntPtr JobList = new IntPtr(0x2000D);
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct Startup {
+    public int Size;
+    public IntPtr Reserved, Desktop, Title;
+    public int X, Y, XSize, YSize, Columns, Rows, Fill, Flags;
+    public short Show, ReservedSize;
+    public IntPtr ReservedBytes, Input, Output, Error, Attributes;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct ProcessInfo {
+    public IntPtr Process, Thread;
+    public int Pid, Tid;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct Capabilities {
+    public IntPtr AppContainerSid, Sids;
+    public int Count, Reserved;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct SidAndAttributes {
+    public IntPtr Sid;
+    public int Attributes;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct JobLimits {
+    public long ProcessTime, JobTime;
+    public uint Flags;
+    public UIntPtr MinWorkingSet, MaxWorkingSet;
+    public uint ActiveProcesses;
+    public UIntPtr Affinity;
+    public uint Priority, Scheduling;
+    public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes;
+    public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+  }
+
+  [DllImport("userenv.dll", CharSet = CharSet.Unicode)]
+  private static extern int CreateAppContainerProfile(string name, string display, string description,
+    IntPtr capabilities, uint count, out IntPtr sid);
+  [DllImport("userenv.dll", CharSet = CharSet.Unicode)]
+  private static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
+  [DllImport("advapi32.dll")]
+  private static extern IntPtr FreeSid(IntPtr sid);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags,
+    ref IntPtr size);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool UpdateProcThreadAttribute(IntPtr list, int flags, IntPtr name,
+    IntPtr value, IntPtr size, IntPtr previous, IntPtr sizeReturned);
+  [DllImport("kernel32.dll")]
+  private static extern void DeleteProcThreadAttributeList(IntPtr list);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern IntPtr CreateJobObject(IntPtr security, IntPtr name);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, int size);
+  [DllImport("kernel32.dll")]
+  private static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")]
+  private static extern IntPtr GetStdHandle(int index);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool DuplicateHandle(IntPtr source, IntPtr handle, IntPtr target,
+    out IntPtr copy, int access, bool inherit, int options);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern bool CreateProcess(string app, StringBuilder command,
+    IntPtr processSecurity, IntPtr threadSecurity, bool inheritHandles, int flags,
+    IntPtr environment, string directory, ref Startup startup, out ProcessInfo process);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern uint WaitForSingleObject(IntPtr handle, uint timeout);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool GetExitCodeProcess(IntPtr process, out int code);
+  [DllImport("kernel32.dll")]
+  private static extern bool CloseHandle(IntPtr handle);
+
+  private static void Check(bool success, string operation) {
+    if (!success) throw new Win32Exception(Marshal.GetLastWin32Error(), operation);
+  }
+
+  private static IntPtr OpenProfile() {
+    IntPtr sid;
+    int result = CreateAppContainerProfile(Profile, "DROIDEX Codex", "DROIDEX Codex isolation",
+      IntPtr.Zero, 0, out sid);
+    if (result == unchecked((int)0x800700B7))
+      result = DeriveAppContainerSidFromAppContainerName(Profile, out sid);
+    if (result != 0) Marshal.ThrowExceptionForHR(result);
+    return sid;
+  }
+
+  public static string ProfileSid() {
+    IntPtr sid = OpenProfile();
+    try { return new SecurityIdentifier(sid).Value; }
+    finally { FreeSid(sid); }
+  }
+
+  private static IntPtr Argument<T>(T value) where T : struct {
+    IntPtr buffer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(T)));
+    Marshal.StructureToPtr(value, buffer, false);
+    return buffer;
+  }
+
+  private static void Attribute(IntPtr list, IntPtr kind, IntPtr value, int size) {
+    Check(UpdateProcThreadAttribute(list, 0, kind, value, new IntPtr(size), IntPtr.Zero,
+      IntPtr.Zero), "Could not set a Codex sandbox attribute");
+  }
+
+  private static IntPtr CopyStandardHandle(int number) {
+    IntPtr copy;
+    IntPtr self = GetCurrentProcess();
+    Check(DuplicateHandle(self, GetStdHandle(number), self, out copy, 0, true, 2),
+      "Could not connect a Codex standard stream");
+    return copy;
+  }
+
+  public static int Run(string app, string command, string cwd, string environment, bool internet) {
+    IntPtr profile = OpenProfile();
+    IntPtr attributes = IntPtr.Zero, sids = IntPtr.Zero, internetSid = IntPtr.Zero;
+    IntPtr capability = IntPtr.Zero, handles = IntPtr.Zero, jobs = IntPtr.Zero, env = IntPtr.Zero;
+    IntPtr job = IntPtr.Zero;
+    Startup startup = new Startup();
+    ProcessInfo child = new ProcessInfo();
+    bool initialized = false;
+    try {
+      job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
+      Check(job != IntPtr.Zero, "Could not create the Codex job");
+      var limits = new JobLimits { Flags = 0x2000 };
+      Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits))),
+        "Could not limit the Codex job");
+
+      IntPtr size = IntPtr.Zero;
+      InitializeProcThreadAttributeList(IntPtr.Zero, 3, 0, ref size);
+      attributes = Marshal.AllocHGlobal(size);
+      Check(InitializeProcThreadAttributeList(attributes, 3, 0, ref size),
+        "Could not initialize the Codex sandbox");
+      initialized = true;
+
+      if (internet) {
+        var sid = new SecurityIdentifier("S-1-15-3-1");
+        var bytes = new byte[sid.BinaryLength];
+        sid.GetBinaryForm(bytes, 0);
+        internetSid = Marshal.AllocHGlobal(bytes.Length);
+        Marshal.Copy(bytes, 0, internetSid, bytes.Length);
+        sids = Argument(new SidAndAttributes { Sid = internetSid, Attributes = 4 });
+      }
+      capability = Argument(new Capabilities { AppContainerSid = profile, Sids = sids, Count = internet ? 1 : 0 });
+      Attribute(attributes, SecurityCapabilities, capability, Marshal.SizeOf(typeof(Capabilities)));
+
+      startup.Size = Marshal.SizeOf(typeof(Startup));
+      startup.Flags = 0x100;
+      startup.Input = CopyStandardHandle(-10);
+      startup.Output = CopyStandardHandle(-11);
+      startup.Error = CopyStandardHandle(-12);
+      startup.Attributes = attributes;
+      handles = Marshal.AllocHGlobal(IntPtr.Size * 3);
+      Marshal.WriteIntPtr(handles, 0, startup.Input);
+      Marshal.WriteIntPtr(handles, IntPtr.Size, startup.Output);
+      Marshal.WriteIntPtr(handles, IntPtr.Size * 2, startup.Error);
+      Attribute(attributes, HandleList, handles, IntPtr.Size * 3);
+      jobs = Marshal.AllocHGlobal(IntPtr.Size);
+      Marshal.WriteIntPtr(jobs, job);
+      Attribute(attributes, JobList, jobs, IntPtr.Size);
+
+      env = Marshal.StringToHGlobalUni(environment);
+      Check(CreateProcess(app, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, true,
+        0x08080400, env, cwd, ref startup, out child), "Could not start Codex in the Windows AppContainer");
+      Check(WaitForSingleObject(child.Process, uint.MaxValue) == 0, "Could not wait for Codex");
+      int code;
+      Check(GetExitCodeProcess(child.Process, out code), "Could not get the Codex exit code");
+      return code;
+    } finally {
+      foreach (var handle in new[] { job, child.Process, child.Thread, startup.Input, startup.Output, startup.Error })
+        if (handle != IntPtr.Zero) CloseHandle(handle);
+      if (initialized) DeleteProcThreadAttributeList(attributes);
+      foreach (var buffer in new[] { env, attributes, capability, sids, internetSid, handles, jobs })
+        Marshal.FreeHGlobal(buffer);
+      FreeSid(profile);
+    }
+  }
+}
+'@
+`;
+
+const SYSTEM_ENV = new Set([
+  'COMSPEC', 'NUMBER_OF_PROCESSORS', 'OS', 'PATH', 'PATHEXT', 'PROCESSOR_ARCHITECTURE',
+  'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'SYSTEMDRIVE', 'SYSTEMROOT', 'WINDIR',
+]);
+
+function appContainerProfileCommand() {
+  return powershellCommand(`${LAUNCHER}\n[DroidexCodex]::ProfileSid()`);
+}
+
+/** @param {string} value */
+function quoteArgument(value) {
+  return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/g, '$&$&')}"`;
+}
+
+/**
+ * @param {{ command: string, args: string[], windowsVerbatimArguments?: boolean }} invocation
+ * @param {string} [cwd]
+ */
+function sandboxedCodexCommand(invocation, cwd) {
+  const home = process.env.DROIDEX_WINDOWS_CODEX_HOME;
+  if (!home || !isAbsolute(home))
+    throw new Error('Configure a dedicated Windows Codex home and grant the DROIDEX.Codex AppContainer access.');
+  const app = invocation.command.toLowerCase() === 'cmd.exe'
+    ? windowsSystemFile('cmd.exe')
+    : invocation.command;
+  if (!isAbsolute(app)) throw new Error('Windows Codex launchers must use an absolute path.');
+  const args = invocation.windowsVerbatimArguments ? invocation.args : invocation.args.map(quoteArgument);
+  const command = [quoteArgument(app), ...args].join(' ');
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key, value]) => value !== undefined && SYSTEM_ENV.has(key.toUpperCase())),
+  );
+  const temp = join(home, 'tmp');
+  Object.assign(env, { HOME: home, USERPROFILE: home, CODEX_HOME: home, TEMP: temp, TMP: temp });
+  const environment = Object.entries(env)
+    .sort(([left], [right]) => left.toUpperCase().localeCompare(right.toUpperCase()))
+    .map(([key, value]) => `${key}=${value}`).join('\0') + '\0';
+  const parameters = Buffer.from(JSON.stringify({ app, command, cwd: cwd ?? home, environment }), 'utf8').toString('base64');
+  const internet = process.env.DROIDEX_WINDOWS_CODEX_OFFLINE === '1' ? '$false' : '$true';
+  const launcher = powershellCommand(`${LAUNCHER}
+$launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DROIDEX_CODEX_LAUNCH_ARGS)) | ConvertFrom-Json
+exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet}))`);
+  return {
+    command: launcher.file,
+    args: launcher.args,
+    env: { ...env, TEMP: process.env.TEMP, TMP: process.env.TMP, DROIDEX_CODEX_LAUNCH_ARGS: parameters },
+  };
+}
+
+module.exports = { appContainerProfileCommand, sandboxedCodexCommand };

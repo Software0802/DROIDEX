@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  appContainerProfileCommand,
+  sandboxedCodexCommand,
+} from '../../electron/windowsCodexSandbox.cjs';
+import { windowsSystemFile } from '../../electron/windowsPowerShell.cjs';
+
+const root = mkdtempSync(join(tmpdir(), 'DROIDEX 隔离测试-'));
+const home = join(root, 'Codex 工作区');
+const host = join(root, '宿主资料');
+mkdirSync(join(home, 'tmp'), { recursive: true });
+mkdirSync(host);
+const runtime = join(home, 'node.exe');
+copyFileSync(process.execPath, runtime);
+
+const profile = appContainerProfileCommand();
+const sid = execFileSync(profile.file, profile.args, { encoding: 'utf8', windowsHide: true }).trim();
+assert.match(sid, /^S-1-15-2-(?:\d+-)*\d+$/);
+execFileSync(windowsSystemFile('icacls.exe'), [home, '/grant', `*${sid}:(OI)(CI)M`], {
+  stdio: 'inherit',
+  windowsHide: true,
+});
+
+const secret = randomBytes(24).toString('hex');
+const canary = join(host, 'host-api-key.txt');
+writeFileSync(canary, secret);
+assert.equal(readFileSync(canary, 'utf8'), secret);
+
+process.env.DROIDEX_WINDOWS_CODEX_HOME = home;
+process.env.DROIDEX_WINDOWS_CODEX_OFFLINE = '1';
+process.env.GH_TOKEN = secret;
+process.env.OPENAI_API_KEY = secret;
+process.env.DROIDEX_USER_DATA_DIR = host;
+
+const check = String.raw`
+const fs = require('node:fs');
+const file = process.argv[1];
+function access(run) {
+  try { run(); return 'accessible'; } catch (error) { return error.code; }
+}
+console.log(JSON.stringify({
+  read: access(() => fs.readFileSync(file)),
+  write: access(() => fs.closeSync(fs.openSync(file, 'r+'))),
+  inherited: ['GH_TOKEN', 'OPENAI_API_KEY', 'DROIDEX_USER_DATA_DIR'].some((key) => key in process.env),
+}));`;
+const fixture = join(home, 'probe.cjs');
+writeFileSync(fixture, `
+const { execFileSync } = require('node:child_process');
+const check = ${JSON.stringify(check)};
+const file = process.argv[2];
+const fs = require('node:fs');
+fs.writeFileSync('workspace-write.txt', 'allowed');
+const args = ['-e', check, file];
+const originalLog = console.log;
+let launch;
+console.log = (text) => { launch = JSON.parse(text); };
+new Function('require', 'process', check)(require, { argv: ['', file], env: process.env });
+console.log = originalLog;
+const shell = execFileSync(process.env.ComSpec, ['/d', '/s', '/c', 'echo %GH_TOKEN%'], {
+  encoding: 'utf8', windowsHide: true,
+}).trim();
+console.log(JSON.stringify({
+  launch,
+  child: JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8', windowsHide: true })),
+  shellInherited: shell !== '%GH_TOKEN%',
+}));`);
+
+const launch = sandboxedCodexCommand({ command: runtime, args: [fixture, canary] }, home);
+const stdout = execFileSync(launch.command, launch.args, {
+  cwd: home,
+  env: launch.env,
+  encoding: 'utf8',
+  timeout: 20_000,
+  windowsHide: true,
+});
+const result = JSON.parse(stdout);
+assert.match(result.launch.read, /^(EACCES|EPERM)$/);
+assert.match(result.launch.write, /^(EACCES|EPERM)$/);
+assert.match(result.child.read, /^(EACCES|EPERM)$/);
+assert.match(result.child.write, /^(EACCES|EPERM)$/);
+assert.equal(result.launch.inherited, false);
+assert.equal(result.child.inherited, false);
+assert.equal(result.shellInherited, false);
+assert.equal(readFileSync(join(home, 'workspace-write.txt'), 'utf8'), 'allowed');
+assert.equal(readFileSync(canary, 'utf8'), secret);
+console.log('The AppContainer agent and child could write to their workspace. Host canary access was denied and no tested credentials were inherited.');

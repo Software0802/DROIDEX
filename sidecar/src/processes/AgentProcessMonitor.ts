@@ -256,7 +256,7 @@ export class AgentProcessMonitor {
   }
 
   async usesWorktree(cwd: string): Promise<boolean> {
-    if (this.d.probeWorktreeUse) return this.d.probeWorktreeUse(canonicalPath(cwd));
+    if (this.d.probeWorktreeUse) return this.d.probeWorktreeUse(cwd);
     const before = await this.inspectWorkSnapshot(true);
     // Deletion must yield to any process using the checkout, not only process
     // trees the agent monitor happens to own: utility terminals are hosted by

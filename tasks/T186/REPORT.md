@@ -1,28 +1,33 @@
 # 验证两台电脑能连通
 
-**Mac 能通过 SSH 到达 Windows，DROIDEX 需要的 Tailscale Serve HTTPS/WSS 入口还未建立。** 两机 Tailscale 都在线，Windows 的 MagicDNS 已开启，但 Tailscale 状态返回空的 HTTPS 证书域名列表。Serve 启动等待超时，状态检查没有发现测试监听。Windows 的探针已停止，专用临时目录已删除，Serve 和 Funnel 的文本及 JSON 回读与测试前一致。
+**Windows 与 Mac 已通过 Tailscale Serve 的无证书 HTTP 模式连通。** Mac 的隐藏 Electron 主进程在实际 Tailnet 上完成 WebSocket 升级与应用层加密握手，`tailscale status` 显示活跃直连。桌面端首版采用 Serve HTTP/WebSocket 加 DROIDEX 固定主机身份与加密帧为默认入口，HTTPS 作为可选项。
 
-**使用方式**：Windows A 安装 DROIDEX，持有项目文件、会话、agent 和审批。Mac B 继续用桌面 DROIDEX，已分享的会话出现在 Workspaces，可读历史和发文字。Windows 安装包与项目迁移由另一项任务处理。
+Windows A 持有项目文件、会话、agent 和审批。Mac B 的已分享会话显示在桌面 DROIDEX 的 Workspaces，可读历史和发文字。本次是真机传输与授权探针，A 用 Windows 原生 Node 运行合成会话，B 用隐藏 Electron 主进程，完整产品集成仍待 Windows DROIDEX 可用后验证。
 
 ## Windows 与 Mac 真机验证
 
 | 项目 | 本次结果 |
 | --- | --- |
-| Mac 到 Windows 基础连通 | 已通过。按授权用 SSH 连接 Windows 的 WSL 入口，再调用 Windows 原生 PowerShell、Tailscale 1.106.6 和 Node 24.18.0。Mac 的 Tailscale 1.106.4 在沙箱外只读确认运行且在线。 |
-| Windows 原生回环后端 | 已通过。用既有 Node 运行本地打包的合成探针，Windows 侧确认只有探针进程持有 IPv4 回环监听，本机 HTTP 返回 200。并发绑定同一后端端口返回 `EADDRINUSE`。Windows 无新增软件安装。 |
-| Tailnet HTTPS 前提 | 未满足。Windows 的 `tailscale status --json` 显示 MagicDNS 已启用，`CertDomains` 为空。Serve 启动等待超时，期间只读检查未发现测试 Serve 监听。Funnel 一直未启用。 |
-| Windows 后端关停与回读 | 已通过。探针和本次 Serve 启动超时后留下的专用启动进程均已停止，临时目录和本地监听均已消失。测试前后的 Serve 和 Funnel 文本及 JSON 状态一致。 |
-| Windows Serve 正向验收 | 未测。HTTPS/WSS 入口未出现，无法复验实际链路的一次配对、中文流式输出、三分钟长连、断线补播和发送去重、会话与设备撤销、后端停机时 Mac 的表现。 |
-| LAN 与公网反向验收 | 未测。只确认 Windows 探针的监听只在回环，未从 Mac 对 Windows 的 LAN 地址发起反向验证。实际入口未建立，非 Tailnet 公网访问也留待验收。 |
-| Windows 重启、睡眠与锁屏 | 未测。此次授权未包括这些系统操作。外层 Serve 测试端口占用也未测，已验证的是 Windows 里同一回环后端端口的占用行为。 |
+| Windows 后端与 Tailnet 入口 | Windows 原生 Node 24.18.0 只监听 IPv4 回环。Windows 的 Tailscale 1.106.6 用 `serve --http` 代理，Mac 的 Tailscale 1.106.4 实际完成 WebSocket HTTP 101。未启用 Funnel、未申请 HTTPS 证书、未安装软件，且无需回退至 TCP 转发。 |
+| 直连还是中转 | 在真实 WebSocket 联通并流式回传后，Mac 的 `tailscale status` 将 Windows 对端标记为 `active; direct`。这是本次所在网络的观察。其他网络可能走 DERP 或 Peer Relay。 [Tailscale 连接类型](https://tailscale.com/docs/reference/connection-types) · [状态解释](https://tailscale.com/docs/reference/tailscale-cli#status) |
+| 主机身份与消息完整性 | B 按事先通过受控通道取得的指纹验证 A 的签名 hello。Windows 返回由另一把合成主机钥匙正常签署的 hello 时，B 在发送应用命令前拒绝并断开。受控测试帧的密文改动被 A 拒绝并以 4402 断开，未触发配对。A 在全新加密连接上也拒绝已经使用的邀请码，待批准次数保持为一次。 |
+| 配对、列表与中文流式 | A 批准一次，未配对 B 无法列出会话，配对后 B 只看到 A 分享的合成会话，给未分享会话写入被拒。B 发中文，A 逐片回传三个精确的 UTF-8 片段。B 观察到 hello 以后的入站报文均为加密帧。 |
+| 长连接 | 同一条 WebSocket 持续 180 秒，收到 36 个加密心跳，无重连。 |
+| 断线、补播与发送去重 | A 接收消息后故意切断实际 WebSocket 并丢弃回执。B 自动带凭据和游标重连，补齐有序事件后用原消息 ID 获得重复回执。Windows 合成运行端只收到一条重试消息，相同 ID 换正文被拒。长连与掉线恢复使用两轮独立真机连接。 |
+| 仅 A 可审批和在线撤销 | A 收到审批时合成任务暂停，B 的审批命令被拒，A 点准后续跑。取消分享立即发空清单并拒写。撤销设备主动推送加密通知并以 4403 关闭，旧凭据重连失败。从发出 Windows 控制指令到完成关闭和旧凭据复查，共观测 2.415 秒，包含 SSH 控制往返与重连。 |
+| 停掉 Windows 后端 | Mac 上仍在线的 WebSocket 关闭，Windows 探针正常退出，尚未移除的 Serve 路由返回 HTTP 502。 |
+| 浏览器上下文 | 实际 Tailnet HTTP 源在 Electron 渲染进程中是 `isSecureContext: false`，`crypto.subtle` 和 `crypto.randomUUID` 不可用。连接、主机指纹与设备凭据由主进程持有，渲染进程只收已授权的 DTO。 [MDN SubtleCrypto](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto) |
+| LAN 与公网边界 | Mac 通过 LAN 接口尝试连接 Windows LAN 地址，两轮中两端口分别返回 `EHOSTUNREACH` 和连接超时。Windows 对自身 LAN 地址的两个端口均返回 `ConnectionRefused`。Tailnet 成员通路成功，Windows 后端只绑定回环，Funnel 未启用。未从独立的非 Tailnet 公网客户端探测。 [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) |
+| 清理 | 只移除本次创建的 Serve 端口，停止探针并删除专用临时目录。Windows Serve 和 Funnel 的文本与 JSON 状态及测试端口列表都与基线完全一致。 |
+| 重启、睡眠和锁屏 | 未测，未在本次授权内。上轮在 Windows 验证了同一回环后端端口冲突返回 `EADDRINUSE`，外层 Serve 端口占用未测。 |
 
-**继续验收的前提**是 Tailnet 管理员打开 [Tailscale 管理后台的 DNS 页面](https://console.tailscale.com/admin/dns)，在 **HTTPS Certificates** 选择 **Enable HTTPS**，确认页面提示。这个选项由管理员操作。后续首次签发证书时，设备的完整域名会进入公开的 Certificate Transparency 日志。这个记录无法从公共日志删除。 [Tailscale HTTPS 证书说明](https://tailscale.com/docs/how-to/set-up-https-certificates)
+上轮的 HTTPS Serve 因 Tailnet 的证书域名列表为空而无法建立。桌面默认入口无需开启这个管理选项。若后续选择支持浏览器的 HTTPS 入口，再考虑由管理员启用，该方式首次签发证书时会把设备完整域名加入公开证书日志。 [Tailscale HTTPS 证书](https://tailscale.com/docs/how-to/set-up-https-certificates)
 
-### 「跨电脑配对和会话授权」可以开工的范围
+### 「跨电脑配对和会话授权」开工依据
 
-- Windows 原生 Node 的回环入口已经实测，产品可以先实现 A 的配对、信任记录、会话 ACL 与设备撤销。把 HTTPS 入口准备状态和未满足的证书前提显示出来。
-- 两个本机隔离实例已经验证 A 批准配对、B 列表裁剪、未分享会话拒写、在线撤销和旧凭据拒绝。Mac 可据此接 Workspaces 和文字入口。B 仅持有看/发能力，运行和审批仍在 A。
-- 可并行实现按消息 ID 的回执登记与授权流的游标恢复。本机实测分别覆盖丢回执去重和丢事件补读。产品需要补齐 sidecar 收件与队列的事务边界，真实 WSS 稳定性与网络隔离仍是双机验收项。
+- Windows 的回环监听与 Mac 主进程的 Serve HTTP/WebSocket 已实测。优先实现无证书入口的状态、A 身份固定、设备批准和逐会话 ACL。A 的指纹通过二维码或可信带外路径首次导入，B 桌面主进程持有凭据。连接地址或 Tailnet 身份本身不授予会话访问。
+- Windows A 端使用受控的短期单次邀请，A 明确批准 B，连接成功后仅投影已分享会话。沿用 Remote 的身份验证和加密帧代码，产品仍需融合现有设备挑战签名、受管凭据存储与 ACL 更新。
+- 按消息 ID 的回执登记与授权事件游标独立，先接入现有 sidecar。合成探针不能证明 Windows 产品进程中的回执与运行队列具备同一事务边界。
 
 ## 本机探针结果
 
@@ -37,7 +42,7 @@
 | 会话与设备撤销 | 取消分享后 B 列表和正文清空，发送被拒，重连仍无该会话。再次撤销设备后在线连接收到撤销并关闭，旧凭据重连失败。本机这次撤销通知的观测上界为 2 ms。 |
 | 关闭、重启与端口 | 回环重绑占用端口返回 `EADDRINUSE`，本机通过自身 LAN 地址请求失败。关闭入口后请求失败，重开后 B 复用保存的凭据，旧消息 ID 仍去重，A sidecar 一直在运行。这一项重启了探针网关，系统重启与实际睡眠仍待真机验证。 |
 
-独立的 `wire-only.mjs` 也在本机另外起进程验证。结束后以同一目录启动，历史片段、设备凭据和旧回执都能恢复；心跳、取消分享和撤销通过。它使用合成运行端，Windows 原生运行仍待实测。两种探针都没有接入真实 Tailnet、产品 Remote relay、真实模型或用户会话。网关 JSON 状态只够做一次性实验，进程退出时正在生成的回复和待审批不会恢复。
+独立的 `wire-only.mjs` 也在本机另外起进程验证。结束后以同一目录启动，历史片段、设备凭据和旧回执都能恢复；心跳、取消分享和撤销通过。早期本机探针未接入 Tailnet。之后的真机实验使用同一套合成网关，加上 Remote 加密帧和真实 Serve 传输。探针不读取真实模型或用户会话。网关 JSON 状态只够做一次性实验，进程退出时正在生成的回复和待审批不会恢复。
 
 ## 首版复用和新增接口
 
@@ -46,7 +51,7 @@
 | 部位 | 可复用 | 需要补齐 |
 | --- | --- | --- |
 | Mac DROIDEX | Workspaces、聊天历史和文本渲染、输入框、加载与重连提示。参考浏览器 Remote 的 socket 生命周期和通道适配。 | Mac 同时保存本机会话与远程会话，两者用来源区分。远程 key 用 `(hostId, appSessionId)`；Windows cwd 不进入 Mac 文件选择器、Git、终端或本地运行路由。 |
-| Windows DROIDEX | A 的 sidecar、会话历史与 timeline、bridge 批次/快照恢复、本机审批。借鉴 Remote 的信任保存和主动踢掉 peer 的生命周期。 | Windows loopback HTTPS 代理后端、设备邀请/批准/撤销、每会话分享授权、最小 DTO、具备持久接收回执的发文字入口。服务由 A 跟随用户/应用生命周期维护。 |
+| Windows DROIDEX | A 的 sidecar、会话历史与 timeline、bridge 批次/快照恢复、本机审批。借鉴 Remote 的信任保存和主动踢掉 peer 的生命周期。 | Windows IPv4 回环 WebSocket 后端、设备邀请/批准/撤销、每会话分享授权、最小 DTO、具备持久接收回执的发文字入口。服务由 A 跟随用户/应用生命周期维护。 |
 | 当前浏览器 Remote | 事件恢复、背压、连接生命周期和审批前状态展示经验。 | 现有连接以 Cloudflare handle 为入口，`PeerSession` 会把已配对客户端直接接到完整本机 bridge，另有 Desktop IPC 和终端能力。首版开放单独的窄接口。 |
 | 状态恢复 | 产品 bridge 已有 generation/seq、环形补播和超界快照；现有 `session.send.requestId` 可把失败回传给发送方。 | 现有 bridge 的全量批次含其他会话和审批，输出必须按授权投影。产品层要登记 B 的发送，给出正向结果并支持幂等重试。 |
 
@@ -54,7 +59,7 @@
 
 ### 建议的协议
 
-1. **连接与设备。** A 仅监听 `127.0.0.1`，Serve 对 Tailnet 提供 HTTPS/WSS。握手带协议版本与客户端能力。A 生成短期、单次邀请并由本机批准，B 获得绑定这台 A 的设备凭据。先通过 TLS 和 Tailnet 访问规则，再由 DROIDEX 给设备与会话授权。Serve 的登录名可作辅助审计，同一账号的多台电脑共享登录名，仍需逐设备的 DROIDEX 凭据。短期凭据用 TLS 连接内消息传输，避开 URL 查询参数。浏览器来路校验只作为附加控制。现有探针只模拟一次人工批准和持久化凭据摘要，产品还需邀请到期、凭据轮换、限速和系统密钥存储。
+1. **连接与设备。** A 仅监听 IPv4 回环，Tailnet 默认走 Serve HTTP 和 WebSocket，WireGuard 保护两端链路。应用层复用 Remote 的固定身份签名校验、会话密钥协商和有序加密帧，Mac 主进程执行握手，渲染进程只走窄 IPC。B 先校验固定指纹，再发送单次邀请或设备凭据，凭据只在加密帧内传输。A 批准配对后为该设备授权，后续按会话校验。Serve 的登录名可作辅助审计，同一账号的多台电脑仍需逐设备凭据。保留可选 HTTPS，使用 HTTPS 时也保留相同的应用层授权。 [Remote 签名握手与加密帧](https://github.com/Software0802/DROIDEX/blob/b42c95d7fc1701ad001de06b2f8b7e6951e7b870/packages/remote/src/crypto.ts#L163) · [Tailscale WireGuard 保护](https://tailscale.com/docs/reference/connection-types)
 2. **分享与访问。** `listSharedSessions → subscribeSession / getHistory → sendText`。传会话 ID、展示元数据、文本片段和可公开状态；每次订阅、回放和写入都验证远程总开关与会话 ACL。按已确认的 UI 规则，总开关关闭时拒绝远端操作且会话开关置灰，总开关打开时，新会话默认分享，旧会话默认关闭，显式会话开关覆盖默认值。撤销先更新 A 权限，再让在线订阅失效并禁止回执或历史再读取。客户端即时移除；此前已读或复制的内容无法收回。
 3. **发送与回执。** B 在提交前生成并保存 `clientMessageId`；A 按 `(deviceId, appSessionId, clientMessageId)` 与内容摘要唯一登记。相同请求返回同一结果，不同正文返回冲突。A 的 sidecar 持久收件箱和会话队列应共享提交/领取边界，再返回 `accepted`。区分 `accepted`、`running`、`finished`、`failed` 和 `delivery_uncertain`。崩溃时若无法确定 provider 是否已领走，重连查状态而不另启一轮。探针在网关记录 `dispatching` 和 `accepted`，证明正常重试和状态回读；网关写入和现有 sidecar 的真正收件并不是同一个事务。
 4. **事件恢复。** B 按 `{epoch, seq}` 的授权流应用事件，断线后重传最后已应用的游标。使用只含授权会话的事件序号，避免从全量序号缺口泄漏其他会话。超出缓冲、重启换代或 ACL 变更时返回授权快照并续读。历史、实时事件和本地待发气泡用稳定 ID 合并。要同时测丢回执、丢事件、两者同时发生、B 重启与 A 中途退出。
@@ -80,46 +85,18 @@
 
 人日是基于已有会话和 Remote 代码的工程估算，排除 Windows 版本开发、安装包发布和操作系统后台服务改造。建议先沿用 A 本机审批并在 B 展示等待原因；若日常审批频繁，再决定是否开放按设备与会话限定的一次性 Mac 审批。普通发送权限应独立于这个选择。
 
-## 启用 HTTPS 后的双机复测
+## 复测与产品验收
 
-等 Tailnet 管理员启用 HTTPS 后，再安排 Windows 和 Mac 复测。两机要在线并加入同一 Tailnet，A 的 Windows Tailscale 管理控制台可用，管理员已允许 MagicDNS 和 HTTPS，访问策略放行 Mac 到 Windows 的测试 TCP 端口。A 上可复用已验证的 Node.js 24，测试入口只监听 `127.0.0.1:4150`。首轮验证传输可只跑合成 `wire-only.mjs` 和 Mac 上的浏览器探针。等 Windows DROIDEX 可用后，必须用 Windows A 与 Mac DROIDEX B 再走一遍产品链路。 [Windows 安装](https://tailscale.com/docs/install/windows) · [Serve 命令](https://tailscale.com/docs/reference/tailscale-cli/serve) · [MagicDNS](https://tailscale.com/docs/features/magicdns) · [HTTPS 证书](https://tailscale.com/docs/how-to/set-up-https-certificates)
+- 从项目库取得探针或在仓库执行 `node tasks/T186/build-secure.mjs`。把打包后的 `secure-host.mjs` 与 `client.html`、`client.js` 放入 Windows 专用临时目录，用已装的 Node 运行。真机夹具把一次性邀请摘要和有效期写入临时目录，Windows 在该进程内生成主机身份，Mac 通过受控通道获取其指纹。在 Mac 用 `secure-main.cjs` 载入打包后的 `secure-client.mjs`，由主进程连 WebSocket。探针用合成内容，临时目录和配置都按实测结束流程回收。
+- 用 `tailscale serve status` 和 `tailscale funnel status` 保存初始状态，确认测试端口空闲。在 Windows 管理员控制台给回环后端临时加 Serve HTTP。结束时仅关闭本次端口并回读两种状态。默认走 HTTP。TCP 转发可作为故障诊断路径，本次无需启用。 [Serve 参数和关闭](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
-1. **Windows A 启动本地测试入口。** 解压探针到独立目录，用 Node.js 22 或更新版本执行以下命令。仅允许复用现有依赖时，在开发机把 `ws` 随探针打包，再上传打包后的探针和浏览器资产到 Windows。下方的 npm 命令供允许安装测试依赖的独立环境使用。将状态父目录设为当前测试目录，将 FQDN 换成 A 的实际 Tailnet 域名。探针只使用合成会话与指定的测试目录。另开管理员 PowerShell。先查看 Serve 与 Funnel 状态，确认测试端口、路径和 Funnel 都没有冲突。保留既有配置。路径形式的挂载与后端请求路径应一起核对；本次使用独立端口的根挂载。
+```powershell
+tailscale serve --bg --http=4154 http://127.0.0.1:4150
+tailscale serve --http=4154 off
+```
 
-   在探针目录的普通 PowerShell 中运行：
-
-   ```powershell
-   npm install --no-save --no-package-lock --ignore-scripts ws@8.23.4
-   node .\wire-only.mjs --origin https://A_NAME.TAILNET.ts.net:4154 --state-parent .
-   ```
-
-   从第二个 PowerShell 查看本地入口：
-
-   ```powershell
-   curl.exe --fail http://127.0.0.1:4150/cross-pc-probe
-   ```
-
-   在管理员 PowerShell 中运行：
-
-   ```powershell
-   tailscale status
-   tailscale serve status
-   tailscale funnel status
-   tailscale serve --bg --https=4154 http://127.0.0.1:4150
-   tailscale serve status
-   tailscale funnel status
-   ```
-
-2. **Mac B 测真实传输。** `tailscale status` 确认对端、记录两端版本；在终端对 A 的域名进行 HTTPS 验证，再用浏览器打开 `https://A_NAME.TAILNET.ts.net:4154/cross-pc-probe`，在 Network → WS 记录协商协议、握手、事件及关闭码。Mac 请求配对后，Windows 控制台输入 `approve <页面显示的请求 ID>`。B 发普通合成文本并看到三个片段，再发 `probe approval`，确认 A 允许前会停住且 B 无该操作。保持同一 WSS 至少 3 分钟，核对每 5 秒心跳；再在另一个仍可连 Tailnet 的网络重测。若 HTTPS 可达但 WSS 有问题，记录 ALPN、客户端/Tailscale 版本、是否自动重连；用明确 HTTP/1.1 upgrade 的诊断客户端区分协议协商。上游已有 HTTP/2 WebSocket 和定期掉线报告，是否命中由实机来判定。 [Tailscale WSS 协商报告](https://github.com/tailscale/tailscale/issues/20882) · [Tailscale WSS 掉线报告](https://github.com/tailscale/tailscale/issues/18827)
-3. **真机恢复和隔离。** 逐项记录两端状态、耗时、WSS 关闭码、Tailnet/TLS 恢复时间、是否要重新配对及 A 执行次数。测试 B 断网再连及丢回执后重试，A 锁屏、实际睡眠和唤醒，Windows 重启后登录前与登录后，Tailscale 重启与探针重启，后端端口冲突与试验 Serve 端口占用，结束探针、关闭试验 Serve、应用取消分享及撤销设备。持久化状态目录复用时，独立探针可验证已完成历史、凭据和回执恢复；跨重启未完的真实任务需产品复验。对照组用已退出 Tailnet 的另一条网络试 A 的私网/LAN 地址和公网入口，用同一 LAN 的非 Tailnet 客户端试 A 的 LAN IP 两个端口，并用未授权 Tailnet 设备试 Serve。普通 LAN 和公网均应到不了测试入口；只看到公网 DNS 解析或证书名称并不代表端口可访问。全过程确认 Funnel 未开放测试端口。 [Serve 与访问策略](https://tailscale.com/docs/features/tailscale-serve) · [Funnel](https://tailscale.com/docs/reference/tailscale-cli/funnel)
-4. **结束。** 在 A 控制台输入 `quit`，远端确认不可用。管理员只关闭本次配置的监听 `tailscale serve --https=4154 off`，然后回读 Serve/Funnel 状态，与测试前比较。若需要从未登录状态挂起服务，另行安排授权，分别验证 Unattended、A 运行端、Windows 登录和密钥可用。 [Serve 关闭与持久模式](https://tailscale.com/docs/reference/tailscale-cli/serve)
-
-| 真机情况 | 预期及记录项 |
-| --- | --- |
-| Windows 进睡眠、唤醒 | 实际睡眠期间 B 应报告离线，唤醒后测 Tailnet、TLS、WSS 各自恢复时间。观察休眠前已接收消息是否重发。 |
-| Windows 重启、退出登录 | `--bg` 保存 Serve 配置，后端是否随登录或以服务启动要单独验证。分别记录重启后登录前和登录后 B 看到的状态。 |
-| 端口占用、关应用、停 Serve | 后端启动失败时提示原始绑定错误。后端关闭后 HTTP/WSS 不可用，Serve 规则可能仍在；关闭测试 Serve 规则后入口也应关闭。 |
-| 非 Tailnet LAN、公网、无授权的 Tailnet 设备 | 测试端口不可用，记录发起设备与路径。取证避免记录账户邮箱、设备凭据或真实会话内容。 |
+- 产品上线前在真实 Windows DROIDEX 与 Mac DROIDEX 中复跑 Workspaces、从历史继续、窗口关闭与长连。经另行授权后验证实际睡眠、锁屏、重启、登录前后的运行端，以及非 Tailnet 公网侧和其他 Tailnet 成员的访问对照。Windows DROIDEX 应单独处理系统保留端口、Serve 端口冲突和 Windows 登录会话生命周期。
+- 浏览器 Remote 继续使用现有 HTTPS 与 relay。若后续选配 Tailnet HTTPS，另测 TLS、WSS、客户端协商与版本。之前的证书能力不足只影响这条可选入口。 [Tailscale HTTPS 证书](https://tailscale.com/docs/how-to/set-up-https-certificates)
 
 ## 本机复跑
 

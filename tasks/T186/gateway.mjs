@@ -16,7 +16,13 @@ const html = readFileSync(new URL('./client.html', import.meta.url));
 const script = readFileSync(new URL('./client.js', import.meta.url));
 const digest = (token) => createHash('sha256').update(token).digest('hex');
 
-export async function startGateway({ port, stateDirectory, externalOrigin, onPending }) {
+export async function startGateway({
+  port,
+  stateDirectory,
+  externalOrigin,
+  onPending,
+  secureLink,
+}) {
   const stateFile = join(stateDirectory, 'state.json');
   const stagingFile = join(stateDirectory, 'state.next.json');
   let state = existsSync(stateFile)
@@ -29,7 +35,7 @@ export async function startGateway({ port, stateDirectory, externalOrigin, onPen
   }
 
   const localOrigin = `http://127.0.0.1:${port}`;
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: secureLink ? 64_000 : 4096 });
   const server = createServer((req, res) => {
     const pages = {
       [prefix]: ['text/html; charset=utf-8', html],
@@ -49,10 +55,11 @@ export async function startGateway({ port, stateDirectory, externalOrigin, onPen
     });
     res.end(page[1]);
   });
+  const allowedOrigins = [localOrigin, ...[externalOrigin].flat()];
   server.on('upgrade', (request, socket, head) => {
     if (
       request.url !== prefix + '/socket' ||
-      ![localOrigin, externalOrigin].includes(request.headers.origin) ||
+      !allowedOrigins.includes(request.headers.origin) ||
       !request.headers.origin
     ) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -70,16 +77,25 @@ export async function startGateway({ port, stateDirectory, externalOrigin, onPen
   let hold = false;
   let loseReply = false;
   const paired = new Map();
+  const secured = new Map();
   const send = (ws, payload) => {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const link = secured.get(ws);
+    if (link) return link.send(payload);
+    ws.send(JSON.stringify(payload));
   };
   function isAuthorized(ws) {
     return Boolean(state.device && paired.get(ws) === state.device.id);
   }
   function revokeSocket(ws) {
     paired.delete(ws);
-    send(ws, { type: 'revoked' });
-    ws.close(4403, 'revoked');
+    const written = send(ws, { type: 'revoked' });
+    if (written)
+      void written.then(
+        () => ws.close(4403, 'revoked'),
+        () => ws.terminate(),
+      );
+    else ws.close(4403, 'revoked');
   }
 
   wss.on('connection', (ws) => {
@@ -90,17 +106,26 @@ export async function startGateway({ port, stateDirectory, externalOrigin, onPen
     }
     ws.on('close', () => {
       paired.delete(ws);
+      secured.delete(ws);
       if (pending?.ws === ws) pending = undefined;
     });
-    ws.on('message', (raw) => {
+    const receive = (request) => {
       try {
-        const request = JSON.parse(String(raw));
         if (request?.v !== 1) return send(ws, { type: 'error', code: 'bad_version' });
         handle(ws, request);
       } catch {
         send(ws, { type: 'error', code: 'request_failed' });
       }
-    });
+    };
+    if (secureLink) secured.set(ws, secureLink(ws, receive));
+    else
+      ws.on('message', (raw) => {
+        try {
+          receive(JSON.parse(String(raw)));
+        } catch {
+          send(ws, { type: 'error', code: 'request_failed' });
+        }
+      });
   });
 
   function handle(ws, request) {

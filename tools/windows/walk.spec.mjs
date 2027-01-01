@@ -9,6 +9,7 @@ import { passWelcome } from '../linux/app.mjs';
 
 const project = 'Windows Project walkthrough';
 const task = 'Write the walkthrough note';
+const approvalPrompt = 'Request the Windows walkthrough approval.';
 
 function git(cwd, ...args) {
   return execFileSync('git', ['-C', cwd, ...args], {
@@ -21,7 +22,7 @@ function git(cwd, ...args) {
 function recorded(home) {
   const log = join(home, 'walk-codex.jsonl');
   return existsSync(log)
-    ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    ? readFileSync(log, 'utf8').split('\n').slice(0, -1).filter(Boolean).map((line) => JSON.parse(line))
     : [];
 }
 
@@ -86,6 +87,7 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
   };
   let app = await launch();
   let page = await app.firstWindow();
+  page.setDefaultTimeout(20_000);
   let worker;
   const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
   const shot = (name) => page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
@@ -113,7 +115,8 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
     });
 
     await test.step('deny a command approval through the chat', async () => {
-      await prompt('Request the Windows walkthrough approval.');
+      await prompt(approvalPrompt);
+      await expect.poll(() => recorded(home).some(({ text }) => text?.includes(approvalPrompt))).toBe(true);
       const request = page.getByRole('group', { name: 'Codex wants to run a command' });
       await expect(request.getByText('Windows walkthrough approval', { exact: true })).toBeVisible();
       await shot('2-approval');
@@ -178,6 +181,7 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await app.close();
       app = await launch();
       page = await app.firstWindow();
+      page.setDefaultTimeout(20_000);
       await page.getByTestId('sidebar-project').filter({ hasText: project }).click();
       await expect(page.getByText(task).first()).toBeVisible();
       const result = await page.evaluate(async ({ repo, worker }) =>
@@ -188,6 +192,16 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await shot('6-project-reopened');
     });
   } finally {
+    await testInfo.attach('fake Codex activity', {
+      contentType: 'application/json',
+      body: JSON.stringify(recorded(home).map(({ text, completed, checked, tool, result }) => ({
+        receivedApprovalPrompt: text?.includes(approvalPrompt),
+        turnCompleted: completed !== undefined,
+        checked,
+        tool,
+        decision: tool === 'windows-approval' ? result?.decision : undefined,
+      }))),
+    });
     await app.close();
   }
 });

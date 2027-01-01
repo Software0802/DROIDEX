@@ -113,7 +113,7 @@ export type FailureChoice =
   | { kind: 'keep-paused' };
 
 /** Where the automatic removal of a finished worker's checkout stands. */
-export type WorkerCleanup =
+type WorkerCleanup =
   | { state: 'kept'; reason: string }
   /** Saved before anything is deleted, so an interrupted removal finishes later. */
   | { state: 'removing'; head: string; bytes: number }

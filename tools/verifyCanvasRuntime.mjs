@@ -26,7 +26,11 @@ import process from 'node:process';
 /** Also read by sidecar/src/canvas/canvasRuntime.ts, which owns its contract. */
 export const CANVAS_RUNTIME_MANIFEST = 'manifest.json';
 
-const EXECUTABLE_ARCH = { arm64: 'arm64', x64: 'x86_64' };
+/** What `file` calls each architecture, in a Mach-O and an ELF binary. */
+export const EXECUTABLE_ARCH = {
+  darwin: { arm64: 'arm64', x64: 'x86_64' },
+  linux: { arm64: 'ARM aarch64', x64: 'x86-64' },
+};
 // victory-vendor embeds these distributions without their package manifests.
 // Keep their reviewed notice inventory when pruning its browser module graph.
 const VICTORY_VENDOR_LICENSES = [
@@ -102,8 +106,8 @@ const FILE_ENTRY = /\.m?js$/;
  * be the tree staging produced and must carry `arch`'s esbuild binary and no
  * other architecture's.
  */
-export function verifyCanvasRuntime(runtimePath, arch) {
-  const executableArch = EXECUTABLE_ARCH[arch];
+export function verifyCanvasRuntime(runtimePath, arch, platform = 'darwin') {
+  const executableArch = EXECUTABLE_ARCH[platform]?.[arch];
   if (!executableArch) fail(`${arch} is not a packaged architecture`);
   const root = realpathSync(runtimePath);
   // Its type before its contents: reading a FIFO named manifest.json blocks for
@@ -145,7 +149,7 @@ export function verifyCanvasRuntime(runtimePath, arch) {
   if (!described.includes(executableArch)) fail(`${manifest.binary} is not ${executableArch}`);
 
   const foreign = arch === 'arm64' ? 'x64' : 'arm64';
-  if (existsSync(join(modulesPath, '@esbuild', `darwin-${foreign}`)))
+  if (existsSync(join(modulesPath, '@esbuild', `${platform}-${foreign}`)))
     fail(`the ${foreign} esbuild binary ships alongside the ${arch} one`);
 
   verifyBrowserGraph(root, proveLoadable(root, manifest.binary));
@@ -172,7 +176,7 @@ function verifyNotices(manifest) {
   const licenses = expected.filter((path) => isLicense(path) || README_LICENSES.has(path));
   for (const packagePath of packages) {
     let directory = packagePath.slice(0, -'/package.json'.length);
-    if (directory.startsWith('node_modules/@esbuild/darwin-')) {
+    if (/^node_modules\/@esbuild\/(?:darwin|linux)-/.test(directory)) {
       if (!files.has('node_modules/esbuild/LICENSE.md')) fail(`${directory} has no esbuild license`);
       continue;
     }

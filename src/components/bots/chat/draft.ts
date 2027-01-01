@@ -8,9 +8,11 @@ import { readLibraryArtifact } from '../../../features/library/libraryClient';
 import { useStoreSelector } from '../../../hooks/useStore';
 import { discardAttachment, pathForFile, saveAttachment, saveImage } from '../../../lib/desktop';
 import { isDurableAttachmentPath } from '../../../lib/fileKind';
-import { blobToDataUrl, processImage } from '../../../lib/imageFiles';
+import { blobToDataUrl, processImage, readImageDataUrl } from '../../../lib/imageFiles';
 import { isDrawableImage, type ImagePasteQuality } from '../../../lib/images';
+import { isImageFilePath } from '../../../lib/localImage';
 import { toast } from '../../../lib/toast';
+import { commitOwnedAttachments } from '../../composer/commitOwnedAttachments';
 
 export interface LibraryItem {
   artifact: ArtifactRecord;
@@ -46,7 +48,7 @@ const EMPTY: Draft = { text: '', pasted: [], files: [], library: [], saving: 0, 
 const drafts = new Map<string, Draft>();
 const listeners = new Set<() => void>();
 
-function readDraft(id: string): Draft {
+export function readDraft(id: string): Draft {
   return drafts.get(id) ?? EMPTY;
 }
 
@@ -102,7 +104,7 @@ export function removePaste(id: string, pasteId: string): void {
   editDraft(id, { pasted: readDraft(id).pasted.filter((paste) => paste.id !== pasteId) });
 }
 
-export function addPaths(id: string, paths: readonly string[]): void {
+function addPaths(id: string, paths: readonly string[]): void {
   editDraft(id, { files: [...new Set([...readDraft(id).files, ...paths])] });
 }
 
@@ -129,14 +131,25 @@ export function removeFromLibrary(id: string, artifactId: string): void {
   editDraft(id, { library: library.filter(({ artifact }) => artifact.id !== artifactId) });
 }
 
-/** A picture is copied, as a screenshot's own file may not last; another file stays where it is. */
-async function keep(file: File, quality: ImagePasteQuality): Promise<string> {
-  if (isDrawableImage(file))
-    return saveImage(await processImage(await blobToDataUrl(file), quality));
+const keepImage = async (dataUrl: string, quality: ImagePasteQuality) =>
+  saveImage(await processImage(dataUrl, quality));
+
+/**
+ * A picture is copied, as a screenshot's own file may not last; another file stays where it is.
+ * A string is the path of one you chose from your computer.
+ */
+async function keep(file: File | string, quality: ImagePasteQuality): Promise<string> {
+  if (typeof file === 'string')
+    return isImageFilePath(file) ? keepImage(await readImageDataUrl(file), quality) : file;
+  if (isDrawableImage(file)) return keepImage(await blobToDataUrl(file), quality);
   return pathForFile(file) || saveAttachment(file.name, await blobToDataUrl(file));
 }
 
-async function addFiles(id: string, files: File[], quality: ImagePasteQuality): Promise<void> {
+async function addFiles(
+  id: string,
+  files: readonly (File | string)[],
+  quality: ImagePasteQuality,
+): Promise<void> {
   editDraft(id, { saving: readDraft(id).saving + files.length });
   const kept = await Promise.allSettled(files.map((file) => keep(file, quality)));
   const paths = kept.flatMap((one) => (one.status === 'fulfilled' ? [one.value] : []));
@@ -145,6 +158,19 @@ async function addFiles(id: string, files: File[], quality: ImagePasteQuality): 
   if (paths.length < files.length)
     toast.error(files.length === 1 ? 'Could not add that file.' : 'Could not add all of those.');
 }
+
+/** Adds what you chose from your computer: paths, or files where the app runs in a browser. */
+export function addPicked(
+  id: string,
+  { paths, files }: { paths: readonly string[]; files: readonly File[] },
+  quality: ImagePasteQuality,
+): Promise<void> {
+  return addFiles(id, [...paths, ...files], quality);
+}
+
+/** Keeps the store's copies that a message takes with it. A file that stayed in place has none. */
+export const keepSentFiles = (files: readonly string[]) =>
+  commitOwnedAttachments(files.filter(isDurableAttachmentPath));
 
 /** Adds what you paste or drop. */
 export function useAddFiles(id: string): (files: File[]) => void {

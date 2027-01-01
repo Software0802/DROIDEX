@@ -4,7 +4,6 @@ import { ArrowUp } from '@droidex/icons';
 import { BOT_MESSAGE_LIMIT } from '@droidex/protocol';
 import type { ComposerDraftPastedText } from '../../../features/composer-drafts/composerDrafts';
 import { toast } from '../../../lib/toast';
-import { commitOwnedAttachments } from '../../composer/commitOwnedAttachments';
 import type { ComposerHandle } from '../../composer/ComposerEditor';
 import { Button } from '../../ui/Button';
 import { AddToMessage } from './AddToMessage';
@@ -12,6 +11,7 @@ import {
   addPaste,
   editDraft,
   isBlank,
+  keepSentFiles,
   restoreDraft,
   useAddFiles,
   useDraft,
@@ -78,7 +78,7 @@ export function MessageField({
       return;
     }
     editDraft(draftId, wordsAlone ? { text: '' } : { text: '', ...NOTHING });
-    if ((await commitOwnedAttachments([...files])) && (await onSend(said))) return;
+    if ((await keepSentFiles(files)) && (await onSend(said))) return;
     flushSync(() => {
       restoreDraft(draftId, said);
     });

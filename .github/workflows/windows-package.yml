@@ -58,11 +58,20 @@ jobs:
         run: npm run dist:win
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Install and open the package
+      - name: Package the preceding preview version for the upgrade check
+        run: |
+          $env:GITHUB_RUN_NUMBER = [string]([int]$env:GITHUB_RUN_NUMBER - 1)
+          npx --no-install electron-builder --win --x64 --publish never -c electron-builder.win.config.cjs -c.directories.output=release/previous
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install, open, upgrade and uninstall the delivery package
+        timeout-minutes: 12
         run: |
           $installers = @(Get-ChildItem release -Filter 'DROIDEX-Dev-*-x64-Setup.exe' -File)
           if ($installers.Count -ne 1) { throw 'Expected one x64 installer.' }
-          & ./tools/windows/check-install.ps1 $installers[0].FullName
+          $previous = @(Get-ChildItem release/previous -Filter 'DROIDEX-Dev-*-x64-Setup.exe' -File)
+          if ($previous.Count -ne 1) { throw 'Expected one installer of the preceding version.' }
+          & ./tools/windows/check-install.ps1 -Installer $installers[0].FullName -Previous $previous[0].FullName
         env:
           EVIDENCE_DIR: ${{ github.workspace }}/evidence/windows
       - name: Package the walkthrough build
@@ -88,6 +97,8 @@ jobs:
             evidence/windows/install.txt
             evidence/windows/app.stdout.log
             evidence/windows/app.stderr.log
+            evidence/windows/previous.stdout.log
+            evidence/windows/previous.stderr.log
             evidence/windows/walk/*.log
             evidence/windows/walk/*.png
           retention-days: 7

@@ -13,7 +13,7 @@ import { Button } from '../ui/Button';
 import { Menu } from '../ui/Menu';
 import { canStartChats, type AgentStatus, type AgentStatuses } from './agents';
 import { StepHeader } from './StepHeader';
-import { hostNoun } from '../../lib/hostComputer';
+import { hostNoun, usesManualAppUpdates } from '../../lib/hostComputer';
 
 export interface Defaults {
   editor: EditorId;
@@ -209,19 +209,21 @@ export function DefaultsStep({
             />
           </SettingRow>
         )}
-        <SettingRow
-          switchControl
-          label="Keep DROIDEX up to date"
-          description="Off by default in this local version. An official release replaces it when you restart or quit."
-        >
-          <Switch
+        {!usesManualAppUpdates() && (
+          <SettingRow
+            switchControl
             label="Keep DROIDEX up to date"
-            checked={values.localAppAutoUpdate}
-            onChange={(localAppAutoUpdate) => {
-              onChange({ localAppAutoUpdate });
-            }}
-          />
-        </SettingRow>
+            description="Off by default in this local version. An official release replaces it when you restart or quit."
+          >
+            <Switch
+              label="Keep DROIDEX up to date"
+              checked={values.localAppAutoUpdate}
+              onChange={(localAppAutoUpdate) => {
+                onChange({ localAppAutoUpdate });
+              }}
+            />
+          </SettingRow>
+        )}
       </div>
     </div>
   );

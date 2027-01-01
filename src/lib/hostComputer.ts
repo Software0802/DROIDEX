@@ -38,6 +38,7 @@ export function useHostPlatform(): HostPlatform {
 
 /** Native app control, iOS simulation and the other macOS integrations. */
 export const supportsMacFeatures = (platform = hostPlatform()) => platform === 'darwin';
+export const usesManualAppUpdates = () => hostPlatform() === 'win32';
 
 const HOST_LABELS = {
   darwin: { system: 'macOS', settings: 'macOS System Settings', keys: 'Keychain', files: 'Finder' },

@@ -49,6 +49,11 @@ test(`the installed Windows app at ${percent}% scale`, async () => {
         await expect(page.getByText(/Import sign-ins/)).toHaveCount(0);
         await nav.getByRole('button', { name: 'General', exact: true }).click();
         await expect(page.getByText('Voice input', { exact: true })).toHaveCount(0);
+        await nav.getByRole('button', { name: 'Setup & updates', exact: true }).click();
+        await expect(page.getByText(/run the newer installer/)).toBeVisible();
+        await expect(
+          page.getByRole('button', { name: 'Check for updates', exact: true }),
+        ).toHaveCount(0);
         await page.keyboard.press('Escape');
         await expectSettingsGone(page);
         await expect(page.getByRole('textbox', { name: 'Prompt' })).toBeInViewport();

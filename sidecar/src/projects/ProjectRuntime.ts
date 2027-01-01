@@ -115,6 +115,7 @@ import type {
 import type { WorkerToolPort } from './workerTools.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
 import { MergedWorktreeCleanup, restrictsNetwork } from './worktreeReclaim.js';
+import { reportFollowUpOf, WorkerReportRecovery } from './workerReportFollowUp.js';
 
 const runsRescue = (harness: ProviderKind) => harnessDefinition(harness).projects?.rescue === true;
 
@@ -164,14 +165,11 @@ interface PromotionBatch {
 interface WorkerTurn {
   generation: object;
   assignmentId: string;
-  ended: boolean;
+  ended: false | string;
   pendingActions: number;
   reportedOrInterrupted: boolean;
-  lastText: string;
-  messageId?: string;
+  waitingForStart?: true;
 }
-
-const SNIPPET_LIMIT = 300;
 
 /**
  * Runs every Project's chats: it starts and wakes the lead, gives each Project
@@ -217,6 +215,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private readonly restartedLeads = new Set<string>();
   /** Retain an idle turn until its tools and any resulting lead wake settle. */
   private readonly workerTurns = new Map<string, WorkerTurn>();
+  private readonly reportRecovery: WorkerReportRecovery;
   /** In-flight trusted restriction persistence writes, tracked for deterministic flush/reconcile. */
   private readonly pendingRestrictionSaves = new Set<Promise<void>>();
   /** Last observed providerSessionId for each Project lead, used to detect missed compaction notifications. */
@@ -238,6 +237,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     studio?: DesignStudio,
   ) {
     if (library) projects.useLibrary(library);
+    this.reportRecovery = new WorkerReportRecovery(projects, this.sessions, library);
     const continuation = projectPrContinuation(projects, () => this.closed);
     prWatch?.setProjectCurrent?.(continuation.current);
     prWatch?.setProjectHead?.(continuation.head);
@@ -274,6 +274,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     this.unsubscribeLeads = projects.onChange((id) => {
       this.retireReviews();
       this.stopReplacedLead(id);
+      for (const [chat, turn] of this.workerTurns)
+        if (turn.waitingForStart && this.findWorker(chat)?.projectId === id)
+          this.finishWorkerTurn(chat, turn);
     });
   }
 
@@ -339,12 +342,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         // One that could not start its turn settles too.
         await continued.get(appSessionId);
         const found = this.findWorker(appSessionId);
-        const isStopped = () => !this.closed && this.leftWorking.has(appSessionId);
-        if (found && isStopped())
-          await this.tellLeadOfSilence(
+        if (found)
+          await this.recoverWorkerReport(
             found,
-            'has had no turn running since DROIDEX restarted.',
-            isStopped,
+            () => this.leftWorking.has(appSessionId) && !this.hasPendingPrompt(appSessionId),
+            'DROIDEX restarted before the worker reported.',
           );
       }),
     );
@@ -515,7 +517,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       case 'session.closed':
         this.retireReviews(event.appSessionId);
         this.turnErrors.delete(event.appSessionId);
-        this.workerTurns.delete(event.appSessionId);
+        this.workerTurnEnded(event.appSessionId, 'closed');
         this.questions.delete(event.appSessionId);
         this.retireWorkerPrompts(event.appSessionId);
         this.closedRescue(event.appSessionId);
@@ -533,7 +535,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         if (row.role !== 'primary' || row.sourceSessionId !== row.appSessionId) return;
         // A child's error, or one its harness retries past, ends nothing.
         if (row.kind === 'error') this.turnErrors.set(row.appSessionId, row);
-        else this.workerSaid(row);
         return;
       }
       case 'session.updated': {
@@ -613,23 +614,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         ended: false,
         pendingActions: 0,
         reportedOrInterrupted: false,
-        lastText: '',
       });
-  }
-
-  private workerSaid(row: TranscriptEvent): void {
-    const turn = this.workerTurns.get(row.appSessionId);
-    if (!turn || turn.ended || row.author === 'user') return;
-    if (row.kind === 'tool_call') {
-      delete turn.messageId;
-      return;
-    }
-    if (row.kind !== 'text') return;
-    // Droid deltas can lack an id. Only join them within one uninterrupted message.
-    const messageId = row.textUpdate?.messageId ?? '';
-    const continues = turn.messageId === messageId && row.textUpdate?.kind !== 'snapshot';
-    turn.lastText = ((continues ? turn.lastText : '') + (row.text ?? '')).slice(-4 * SNIPPET_LIMIT);
-    turn.messageId = messageId;
   }
 
   private hasPendingPrompt(appSessionId: string): boolean {
@@ -643,12 +628,15 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private workerTurnEnded(appSessionId: string, phase: string): void {
     const turn = this.workerTurns.get(appSessionId);
     if (!turn) return;
-    if (phase !== 'running' || this.hasPendingPrompt(appSessionId)) {
+    if (
+      this.hasPendingPrompt(appSessionId) ||
+      (phase !== 'running' && this.findWorker(appSessionId)?.reportFollowUp?.state !== 'requested')
+    ) {
       this.workerTurns.delete(appSessionId);
       return;
     }
-    if (turn.ended) return;
-    turn.ended = true;
+    if (turn.ended && phase !== 'closed') return;
+    turn.ended = phase;
     this.finishWorkerTurn(appSessionId, turn);
   }
 
@@ -666,53 +654,55 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private finishWorkerTurn(appSessionId: string, turn: WorkerTurn): void {
     if (turn.pendingActions || this.workerTurns.get(appSessionId) !== turn) return;
     const found = this.findWorker(appSessionId);
-    if (
-      turn.reportedOrInterrupted ||
-      this.manager.chatGeneration(appSessionId) !== turn.generation ||
-      found?.worker.assignmentId !== turn.assignmentId ||
-      found.worker.state !== 'working' ||
-      found.worker.pendingQuestion ||
-      this.prWatch?.awaitingProject?.(appSessionId)
-    ) {
+    if (!found || found.worker.assignmentId !== turn.assignmentId || turn.reportedOrInterrupted) {
       this.workerTurns.delete(appSessionId);
       return;
     }
-    const chars = Array.from(turn.lastText.replace(/\s+/g, ' ').trim());
-    const snippet =
-      chars.length > SNIPPET_LIMIT ? `…${chars.slice(1 - SNIPPET_LIMIT).join('')}` : chars.join('');
-    void this.tellLeadOfSilence(
-      found,
-      `ended its turn without calling report.${snippet ? ` Its last message: ${snippet}` : ''}`,
-      () =>
-        this.workerTurns.get(appSessionId) === turn &&
-        !turn.reportedOrInterrupted &&
-        this.manager.chatGeneration(appSessionId) === turn.generation &&
-        !this.hasPendingPrompt(appSessionId),
-    ).finally(() => {
-      if (this.workerTurns.get(appSessionId) === turn) this.workerTurns.delete(appSessionId);
-    });
+    if (found.worker.pendingStart) {
+      turn.waitingForStart = true;
+      return;
+    }
+    delete turn.waitingForStart;
+    const disconnected = turn.ended === 'closed' || turn.ended === 'failed';
+    void this.sessions
+      .holdOpen(appSessionId, () =>
+        this.recoverWorkerReport(
+          found,
+          (delivering) => {
+            const generation = this.manager.chatGeneration(appSessionId);
+            return (
+              (delivering ?? this.workerTurns.get(appSessionId) === turn) &&
+              !turn.reportedOrInterrupted &&
+              !turn.pendingActions &&
+              (generation === turn.generation || (disconnected && generation === undefined)) &&
+              !this.hasPendingPrompt(appSessionId)
+            );
+          },
+          disconnected ? 'The worker disconnected before completing the follow-up.' : undefined,
+        ),
+      )
+      .finally(() => {
+        if (this.workerTurns.get(appSessionId) === turn) this.workerTurns.delete(appSessionId);
+      });
   }
 
-  private async tellLeadOfSilence(
-    { projectId, taskId, worker }: FoundWorker,
-    what: string,
-    isCurrent: () => boolean,
+  private async recoverWorkerReport(
+    run: FoundWorker,
+    isCurrent: (delivering?: true) => boolean,
+    reason?: string,
   ): Promise<void> {
-    const text = [
-      `${taskId} (${worker.id}, ${worker.label}, ${names[worker.harness]}) ${what}`,
-      'Check read_handoff or list_agents, or follow up with message_agent.',
-    ].join('\n');
-    const stale = new Error('The worker is no longer idle.');
     try {
-      await this.projects.wakeForSilentWorker(projectId, taskId, worker, text, () => {
-        if (!isCurrent()) throw stale;
-      });
+      await this.reportRecovery.run(
+        run,
+        (delivering) => !this.closed && isCurrent(delivering),
+        this.prWatch,
+        reason,
+      );
     } catch (error) {
-      if (error !== stale)
-        this.failed(
-          projectId,
-          `Could not tell the lead ${worker.id} went quiet: ${errorMessage(error)}`,
-        );
+      this.failed(
+        run.projectId,
+        `Could not recover ${run.worker.id}'s report: ${errorMessage(error)}`,
+      );
     }
   }
 
@@ -729,6 +719,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           taskId: task.id,
           taskTitle: task.title,
           worker,
+          reportFollowUp: reportFollowUpOf(record, worker),
           cwd: record.cwd,
           worktree,
           branch: worker.branch,
@@ -1533,7 +1524,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       beginLeadContact: ({ appSessionId, assignmentId }) => {
         if (!appSessionId) return;
         const turn = this.workerTurns.get(appSessionId);
-        if (!turn || turn.ended || turn.assignmentId !== assignmentId) return;
+        if (!turn || turn.assignmentId !== assignmentId) return;
         return this.beginTurnAction(appSessionId, turn);
       },
     };

@@ -24,17 +24,22 @@ import { createProjectCommandHandler } from './bridge.js';
 import { packText, readProjectContext } from './projectStartPack.js';
 import { PortRanges } from './portRanges.js';
 
-test('a worker finishing silently after a rejected interrupt still wakes the lead', async (t) => {
-  const { call, h, projects, id } = await leadWithLimits(t);
+test('a worker finishing silently after a rejected interrupt is asked to report', async (t) => {
+  const { call, h, projects, runtime, id } = await leadWithLimits(t);
   await initWorktreeRepo(h.home);
   const worker = new FakeFactorySession('worker', {}, h.calls);
   h.runtime.createQueue.push(worker);
   const { app_session_id: appSessionId }: { app_session_id: string } = JSON.parse(
     await call('start_agent', start),
   );
-  await worker.waitForPrompts(1);
-  await h.waitForIdle();
-  await projects.readFile(id, 'TEAM.md');
+  await worker.waitForPrompts(2);
+  await t.waitFor(() => assert.ok(projects.read(id).tasks[0].workers[0].missingReport));
+  const member = await runtime.serve({ id: appSessionId, isCurrent: () => true });
+  assert.ok(member);
+  await toolCaller(member.server)('report', {
+    status: 'working',
+    summary: 'Ready for another turn.',
+  });
   const before = projects.leadRecord(id).inbox.length;
   const stream = worker.deferNextStream();
   t.mock.method(worker, 'interrupt', async () => {
@@ -42,17 +47,18 @@ test('a worker finishing silently after a rejected interrupt still wakes the lea
   });
   const sending = h.handle({ type: 'session.send', appSessionId, text: 'Check the tests' });
   try {
-    await worker.waitForPrompts(2);
+    await worker.waitForPrompts(3);
     await call('interrupt_agent', { ...end, mode: 'turn' }, /Interrupt refused/);
   } finally {
     stream.resolve();
     await sending;
   }
-  await h.waitForIdle();
-  await projects.readFile(id, 'TEAM.md');
+  await worker.waitForPrompts(4);
+  assert.match(worker.prompts[3], /ended without a report/);
+  await t.waitFor(() => assert.ok(projects.read(id).tasks[0].workers[0].missingReport));
   const { inbox } = projects.leadRecord(id);
   assert.equal(inbox.length, before + 1);
-  assert.match(inbox[before].text, /T1 .*ended its turn without calling report/);
+  assert.match(inbox[before].text, /Report still needed/);
 });
 
 test('start_agent and limit-reset use the exhausted window, not an earlier reset', async (t) => {
@@ -309,11 +315,11 @@ test(
         '- PLAN.md, about 55 tokens',
       ].join('\n'),
     );
-    // The fake stream is empty. Let the lead receive its wake before reading the handoff.
+    // The fake ignores the follow-up. Let its notice reach the lead before asking a question.
     await fastForward(t, lead.waitForPrompts(2));
     assert.match(
       lead.prompts[1],
-      /T1 \(W1, builder, Droid\) ended its turn without calling report/,
+      /Report still needed\. The worker ended the follow-up without reporting/,
     );
     assert.equal(h.manager.sessionSummary(workerId)?.projectTools, 'worker-5');
     const questions = [
@@ -509,11 +515,12 @@ test(
     await toolCaller(firstServer)('report', { status: 'done', message: 'T1 done' });
     await stop.entered;
     try {
+      const prompts = workers[0].prompts.length;
       assert.equal(await contender.reserve('first', firstRange), false);
       assert.equal(h.runtime.createCalls.length, 4);
       await h.handle({ type: 'session.send', appSessionId: 'T1', text: 'One more thing' });
       assert.match(errorEvents(h.events).at(-1)?.message ?? '', /W1 has finished/);
-      assert.equal(workers[0].prompts.length, 1);
+      assert.equal(workers[0].prompts.length, prompts);
     } finally {
       stop.resolve();
     }

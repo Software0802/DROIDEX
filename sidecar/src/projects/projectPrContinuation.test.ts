@@ -75,6 +75,8 @@ test(
   { timeout: 15_000 },
   async (t) => {
     const { h, runtime, projects, id, appSessionId, worker, record } = await runningWorker(t);
+    await worker.waitForPrompts(2);
+    await t.waitFor(() => assert.equal(record().reportFollowUps?.W1?.state, 'failed'));
     const member = record().tasks[0].workers[0];
     assert.ok(member.worktree && member.branch);
     await git(member.worktree, ['remote', 'add', 'fork', 'https://github.com/o/r.git']);
@@ -153,14 +155,16 @@ test(
     Object.assign(runtime, { prWatch: watches });
     const entry = await runtime.serve({ id: appSessionId, isCurrent: () => true });
     assert.ok(entry);
-    await toolCaller(entry.server)('pr_watch_set', { mode: 'once', pr: url });
+    const call = toolCaller(entry.server);
+    await call('report', { status: 'working', summary: 'Preparing the pull request.' });
+    await call('pr_watch_set', { mode: 'once', pr: url });
     assert.equal(watches.awaitingProject(appSessionId), true);
     const turn = worker.deferNextStream();
     conclusion = 'FAILURE';
     await watches.check();
-    await worker.waitForPrompts(2);
-    assert.match(worker.prompts[1], /Continue your assigned Project task/);
-    assert.match(worker.prompts[1], /fix it and push/);
+    await worker.waitForPrompts(3);
+    assert.match(worker.prompts[2], /Continue your assigned Project task/);
+    assert.match(worker.prompts[2], /fix it and push/);
     await git(member.worktree, [
       '-c',
       'user.name=Fixture',
@@ -177,11 +181,13 @@ test(
     assert.equal(watches.awaitingProject(appSessionId), true);
     turn.resolve();
     await h.waitForIdle();
+    assert.equal(record().reportFollowUps?.W1?.state, 'reported');
+    assert.equal(worker.prompts.length, 3);
     const passingTurn = worker.deferNextStream();
     conclusion = 'SUCCESS';
     await watches.check();
-    await worker.waitForPrompts(3);
-    assert.match(worker.prompts[2], /authorized integration/);
+    await worker.waitForPrompts(4);
+    assert.match(worker.prompts[3], /authorized integration/);
     passingTurn.resolve();
     await h.waitForIdle();
     assert.equal(projects.find(id)?.tasks[0].cancelled, undefined);

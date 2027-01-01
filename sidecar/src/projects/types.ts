@@ -121,7 +121,7 @@ type WorkerCleanup =
 
 export interface ProjectWorker extends Omit<
   ProjectWorkerView,
-  'title' | 'cleanup' | 'canContinue'
+  'title' | 'cleanup' | 'canContinue' | 'missingReport'
 > {
   cleanup?: WorkerCleanup;
   title?: string;
@@ -166,6 +166,11 @@ export interface ProjectWorker extends Omit<
   };
   resumeState?: 'queued' | 'working' | 'paused';
 }
+
+export type WorkerReportFollowUp = { assignmentId?: string } & (
+  | { state: 'requested' | 'reported' }
+  | { state: 'failed'; note: string }
+);
 
 /** What a polled pull request showed last, so a change while the app was closed still wakes the lead. */
 export interface PullRequestSeen {
@@ -619,6 +624,7 @@ export interface ProjectRecord {
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];
   tasks: ProjectTask[];
+  reportFollowUps?: Record<string, WorkerReportFollowUp>;
   dispatch?: ProjectDispatch;
   /** Monotonic revision incremented on every acceptance condition add/edit/delete/bind/unbind. */
   conditionRevision?: number;

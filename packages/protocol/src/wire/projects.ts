@@ -104,6 +104,7 @@ export const projectWorkerViewSchema = z.object({
   pauseReason: nonEmptyStr.optional(),
   canContinue: z.literal(true).optional(),
   lastReport: z.string().optional(),
+  missingReport: nonEmptyStr.optional(),
   reportedAt: finiteNum.optional(),
   changedFiles: nonNegInt.optional(),
   baseCommit: nonEmptyStr.optional(),

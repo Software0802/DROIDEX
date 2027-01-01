@@ -265,6 +265,14 @@ export class ProjectSessions implements ProjectPort {
     return this.host.registry.getLive(appSessionId) !== undefined;
   }
 
+  hasBackgroundWork(appSessionId: string): Promise<boolean> {
+    return this.host.agentProcesses.hasOwnedProcesses(appSessionId);
+  }
+
+  holdOpen<T>(appSessionId: string, work: () => Promise<T>): Promise<T> {
+    return this.host.runtimeRetirement.holding(appSessionId, work);
+  }
+
   currentTurn(appSessionId: string) {
     const live = this.host.registry.getLive(appSessionId);
     if (!live) return;

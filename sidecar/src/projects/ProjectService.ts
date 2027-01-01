@@ -141,6 +141,7 @@ import {
   withoutHeldLead,
   withoutLeadFailure,
   workersOf,
+  saveReportFollowUp,
   type Gate,
   type ProjectServiceInspection,
   type ProjectStorageDiagnostics,
@@ -194,6 +195,7 @@ import type {
   WakeRequest,
   WorkerRequest,
   WorktreeRegistration,
+  WorkerReportFollowUp,
   StopsChange,
 } from './types.js';
 import { harnessNames } from '../providers/harnessNames.js';
@@ -3009,32 +3011,29 @@ export class ProjectService {
     });
   }
 
-  /** A working worker ended a turn without reaching the lead; the lead hears of it, unless the worker has since moved on. */
-  wakeForSilentWorker(
+  updateReportFollowUp(
     projectId: string,
-    taskId: string,
-    { appSessionId, assignmentId }: ProjectWorker,
-    text: string,
-    checkCurrent: () => void,
-  ): Promise<void> {
-    return this.change(async () => {
-      checkCurrent();
+    workerId: string,
+    followUp: WorkerReportFollowUp,
+    isCurrent: () => boolean,
+    notice?: string,
+  ): Promise<boolean> {
+    return this.change(() => {
       const record = this.find(projectId);
-      const worker = record?.tasks
-        .find((task) => task.id === taskId)
-        ?.workers.find((w) => w.appSessionId === appSessionId);
-      if (
-        !record ||
-        record.archivedAt !== undefined ||
-        !worker ||
-        worker.assignmentId !== assignmentId ||
-        worker.state !== 'working' ||
-        worker.pendingQuestion ||
-        record.waiting.some((item) => item.workerId === worker.id)
-      )
-        return;
-      const inbox = this.appendWake(record, this.leadWake('report', text));
-      await this.writeLeadAfter(await this.replace({ ...record, inbox }, checkCurrent));
+      if (!record || !isCurrent()) return false;
+      const inbox = notice
+        ? this.appendWake(record, this.leadWake('report', notice))
+        : record.inbox;
+      return saveReportFollowUp(
+        { ...record, inbox },
+        workerId,
+        followUp,
+        isCurrent,
+        async (next, check) => {
+          const saved = await this.replace(next, check);
+          if (notice) await this.writeLeadAfter(saved);
+        },
+      );
     });
   }
 

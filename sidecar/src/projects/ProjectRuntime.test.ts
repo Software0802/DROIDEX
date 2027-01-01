@@ -280,16 +280,21 @@ test(
       worktree: string;
       ports: string;
     } = JSON.parse(await callLead('start_agent', start));
+    const registration = projects
+      .find(id)
+      ?.worktreeRegistrations?.find((entry) => entry.workerId === 'W1');
+    assert.ok(registration?.resourceRoot);
     const env = {
       DROIDEX_PORT_RANGE: '4100-4109',
       DROIDEX_PORT_START: '4100',
       DROIDEX_PORT_END: '4109',
     };
+    const workerEnv = { ...env, DROIDEX_PROJECT_CLEANUP_ROOT: registration.resourceRoot.path };
     assert.equal(ports, '4100-4109');
     const brief = (await projects.readFile(id, 'tasks/T1/BRIEF.md')).content;
     assert.match(brief, /^ports: 4100-4109$/m);
     assert.ok(brief.includes(WORKER_REPORT_GUIDE));
-    assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, env);
+    assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, workerEnv);
     assert.equal(h.runtime.createCalls.at(-1)?.systemPrompt, PROJECT_WORKER_GUIDE);
     await worker.waitForPrompts(1);
     // The brief, then the only thing this Project's tasks start with: what they can open.
@@ -351,14 +356,14 @@ test(
       new FakeFactorySession(worker.sessionId, {}, h.calls),
     ]);
     await h.handle({ type: 'session.resume', appSessionId: workerId });
-    assert.deepEqual(h.runtime.loadCalls.at(-1)?.handlers.extraEnv, env);
+    assert.deepEqual(h.runtime.loadCalls.at(-1)?.handlers.extraEnv, workerEnv);
     await openChildForParent(h, workerId, {
       childSessionId: 'child-logical',
       providerSessionId: 'child-backend',
       role: 'worker',
       modelId: 'worker-model',
     });
-    assert.deepEqual(h.runtime.loadCalls.at(-1)?.handlers.extraEnv, env);
+    assert.deepEqual(h.runtime.loadCalls.at(-1)?.handlers.extraEnv, workerEnv);
     const resumedServer = served.get('worker')?.server;
     assert.ok(resumedServer && resumedServer !== workerServer);
     await callWorker(
@@ -372,7 +377,16 @@ test(
     await callLead('interrupt_agent', end);
     h.runtime.createQueue.push(new Error('Fixture refused the start'));
     await callLead('start_agent', { ...start, task: 'T2' }, /Fixture refused the start/);
-    assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, env);
+    const refusedEnv = h.runtime.createCalls.at(-1)?.extraEnv;
+    assert.ok(refusedEnv?.DROIDEX_PROJECT_CLEANUP_ROOT);
+    assert.notEqual(
+      refusedEnv.DROIDEX_PROJECT_CLEANUP_ROOT,
+      workerEnv.DROIDEX_PROJECT_CLEANUP_ROOT,
+    );
+    assert.deepEqual(refusedEnv, {
+      ...env,
+      DROIDEX_PROJECT_CLEANUP_ROOT: refusedEnv.DROIDEX_PROJECT_CLEANUP_ROOT,
+    });
     assert.match(await callLead('start_agent', { ...start, task: 'T2' }), /"ports":"4100-4109"/);
   },
 );

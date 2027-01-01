@@ -46,7 +46,11 @@ import {
   type WorktreeCleanupPreviewResult,
 } from './projectCleanupPreview.js';
 import { cleanupTarget } from './cleanupLanding.js';
-import { inspectProjectCleanup, withWorkerCleanup } from './projectCleanupPlan.js';
+import {
+  inspectProjectCleanup,
+  precedingRegistration,
+  withWorkerCleanup,
+} from './projectCleanupPlan.js';
 import type { LeadStatePacket } from './projectMessages.js';
 import {
   applyConditionEvidenceToRecord,
@@ -2235,7 +2239,8 @@ export class ProjectService {
       now: this.now(),
     });
     const attempt = worker.assignmentId ? this.starting.get(worker.assignmentId) : undefined;
-    const reg = admitted ? attempt?.worktreeRegistration : undefined;
+    const reg =
+      admitted && (attempt?.worktreeRegistration ?? precedingRegistration(record, taskId, worker));
     const worktreeRegistrations = reg
       ? [
           ...(record.worktreeRegistrations ?? []).filter(

@@ -1243,8 +1243,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!range) throw new Error(`${taskId} has no reserved port range.`);
     this.portUsers.set(key, (this.portUsers.get(key) ?? 0) + 1);
     let released = false;
+    const launchRoot = this.sessions.launchCleanupRoot(session.clientRef);
     return {
-      extraEnv: { ...portRangeEnv(range), ...cleanupResourceEnv(record, workerId) },
+      extraEnv: { ...portRangeEnv(range), ...cleanupResourceEnv(record, workerId, launchRoot) },
       release: () => {
         if (released) return;
         released = true;
@@ -2554,6 +2555,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         worktree: workspace.worktree,
         branch: workspace.branch,
         ports,
+        cleanupRoot: worktreeRegistration?.resourceRoot.path,
       };
       const opened = await this.openWorker(projectId, input, assignment, bindWorkspace, isCurrent);
       started = Boolean(opened);
@@ -2568,15 +2570,16 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
   }
 
-  /**
-   * Opens the worker's chat with its brief as the first prompt. Null once a
-   * refused start cannot run; 'unknown' when the worker may have taken the
-   * brief, or could not be stopped.
-   */
+  // An uncertain start keeps its workspace so no live work can be reclaimed.
   private async openWorker(
     projectId: string,
     input: StartInput,
-    { worktree, branch, ports }: { worktree: string; branch: string; ports: PortRange },
+    {
+      worktree,
+      branch,
+      ports,
+      cleanupRoot,
+    }: { worktree: string; branch: string; ports: PortRange; cleanupRoot?: string },
     bind: Bind,
     isCurrent: () => boolean,
   ) {
@@ -2609,6 +2612,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         // review hook still turns gated actions into Project approvals.
         autonomy: input.harness === 'claude' ? 'high' : 'medium',
         cwd: assignment.worktree,
+        ...(cleanupRoot && { cleanupRoot }),
         project: { projectId, role: 'worker', taskId: input.taskId, workerId: input.workerId },
       },
       async ({ appSessionId }) => {

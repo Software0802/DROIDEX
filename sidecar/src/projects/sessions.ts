@@ -48,6 +48,7 @@ export interface ChatLaunch {
  */
 export type ProjectLaunch = Omit<ChatLaunch, 'prompt' | 'startedBy'> & {
   project: ProjectRole;
+  cleanupRoot?: string;
 };
 
 export interface ProjectPort {
@@ -91,6 +92,7 @@ export interface ProjectPort {
 interface Launch {
   bind?: (session: SessionSummary) => Promise<void>;
   project?: ProjectRole;
+  cleanupRoot?: string;
   session?: SessionSummary;
   error?: string;
 }
@@ -140,7 +142,7 @@ export class ProjectSessions implements ProjectPort {
     bind: (session: SessionSummary) => Promise<string>,
     isCurrent: () => boolean,
   ): Promise<{ session: SessionSummary; receipt: AutomationDeliveryReceipt } | null | undefined> {
-    const { project, reasoningEffort: asked, ...rest } = input;
+    const { project, cleanupRoot, reasoningEffort: asked, ...rest } = input;
     const reasoningEffort = effortFor(await this.modelRow(rest), asked);
     // The lead may have been replaced while the catalog was read.
     if (!isCurrent()) return undefined;
@@ -152,6 +154,7 @@ export class ProjectSessions implements ProjectPort {
         prompt = await bind(session);
       },
       project,
+      ...(cleanupRoot && { cleanupRoot }),
     };
     const created = await this.launch(settings, '', launch, undefined, {
       firstTurn: {
@@ -230,6 +233,10 @@ export class ProjectSessions implements ProjectPort {
   /** The Project role a chat still opening was launched with. */
   launchRole(clientRef: string): ProjectRole | undefined {
     return this.launching.get(clientRef)?.project;
+  }
+
+  launchCleanupRoot(clientRef?: string): string | undefined {
+    return clientRef ? this.launching.get(clientRef)?.cleanupRoot : undefined;
   }
 
   async beforeFirstTurn(session: SessionSummary, clientRef: string): Promise<void> {

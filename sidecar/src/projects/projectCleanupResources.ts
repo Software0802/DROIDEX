@@ -53,11 +53,12 @@ export async function registerProjectCheckout(
 export function cleanupResourceEnv(
   record: Readonly<ProjectRecord>,
   workerId: string,
+  launchRoot?: string,
 ): Record<string, string> {
-  const root = record.worktreeRegistrations?.find(
-    (entry) => entry.workerId === workerId,
-  )?.resourceRoot;
-  return root ? { DROIDEX_PROJECT_CLEANUP_ROOT: root.path } : {};
+  const root =
+    launchRoot ??
+    record.worktreeRegistrations?.find((entry) => entry.workerId === workerId)?.resourceRoot?.path;
+  return root ? { DROIDEX_PROJECT_CLEANUP_ROOT: root } : {};
 }
 
 const manifest = z.object({

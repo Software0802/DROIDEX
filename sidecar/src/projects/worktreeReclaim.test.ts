@@ -123,6 +123,10 @@ async function fixture(t: TestContext, method: 'merge' | 'squash' | 'rebase', in
 const fs = require('node:fs');
 const endpoint = process.argv[5] || '';
 if (endpoint === 'repos/fixture/fork/pulls/1') process.stdout.write(fs.readFileSync(process.env.CLEANUP_TEST_PR));
+else if (endpoint.startsWith('search/issues?q=')) {
+  const mode = fs.existsSync(process.env.CLEANUP_TEST_OPEN) ? fs.readFileSync(process.env.CLEANUP_TEST_OPEN, 'utf8') : '';
+  process.stdout.write(JSON.stringify({ incomplete_results: false, total_count: mode === 'cross-repo' ? 1 : 0 }));
+}
 else if (endpoint.startsWith('repos/fixture/fork/pulls?state=open')) {
   const mode = fs.existsSync(process.env.CLEANUP_TEST_OPEN) ? fs.readFileSync(process.env.CLEANUP_TEST_OPEN, 'utf8') : '';
   process.stdout.write(endpoint.includes('&' + mode + '=') ? '[{}]' : '[]');
@@ -233,7 +237,7 @@ test('main cleanup rechecks open pull requests, local changes, borrowed dependen
     (await projects.previewWorktreeCleanup(id)).find((entry) => entry.resourceKind === 'worktree');
   await projects.setAutoCleanup(id, true, 'merged-task-resources-v1');
   const sweep = sweeper(setup);
-  for (const filter of ['head', 'base']) {
+  for (const filter of ['head', 'base', 'cross-repo']) {
     await writeFile(open, filter);
     assert.match((await worktreeEntry())?.retainReasons[0] ?? '', /open pull request/);
     await sweep();

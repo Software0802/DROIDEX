@@ -367,7 +367,7 @@ async function gitReadOnly(cwd: string, args: readonly string[]): Promise<string
   return stdout;
 }
 
-function currentOriginDeviceId(): string {
+export function currentOriginDeviceId(): string {
   return `host:${hostname()}`;
 }
 

@@ -7,6 +7,7 @@ import { canonicalPrRepo } from '../pullRequests/prRepo.js';
 import { cleanupLanding, cleanupTarget, type CleanupLanding } from './cleanupLanding.js';
 import {
   cleanupEntry,
+  currentOriginDeviceId,
   probeWorktreeCleanupReadOnly,
   type WorktreeCleanupPreviewResult,
 } from './projectCleanupPreview.js';
@@ -126,6 +127,8 @@ async function planWorkerCleanup(
       result.entries.push(...(await unregisteredResources(path, branch)));
     if (!registration || !registration.assignmentId || !path || !worker.branch)
       return keep('This branch or worktree has no Project ownership record for this assignment.');
+    if (registration.originDeviceId !== currentOriginDeviceId())
+      return keep('The worktree is registered to a different device.');
     if (
       record.archivedAt !== undefined ||
       task.state !== 'done' ||
@@ -255,9 +258,16 @@ async function planWorkerCleanup(
       if (preview.verdict !== 'eligible-candidate') {
         if (preview.errorCode !== null) {
           delete result.resources;
+          const canStopTest = preview.retainReasons.every(
+            (reason) =>
+              reason === 'active-lock-or-open-file-handles' ||
+              reason.startsWith('active-running-process:'),
+          );
+          if (!canStopTest) delete result.tests;
           for (const entry of result.entries.filter(
             (item) =>
-              item.verdict === 'eligible-candidate' && item.resourceKind !== 'test-instance',
+              item.verdict === 'eligible-candidate' &&
+              (!canStopTest || item.resourceKind !== 'test-instance'),
           )) {
             entry.verdict = 'retain';
             entry.retainReasons.push('The owning worktree still has work or may be in use.');
@@ -389,4 +399,20 @@ export async function inspectProjectCleanup(
     entries.push(...plan.entries);
   }
   return { entries };
+}
+
+export function precedingRegistration(
+  record: ProjectRecord,
+  taskId: string,
+  worker: ProjectWorker,
+) {
+  return record.worktreeRegistrations?.find(
+    (entry) =>
+      entry.assignmentId &&
+      entry.projectId === record.id &&
+      entry.taskId === taskId &&
+      entry.workerId === worker.id &&
+      entry.branch === worker.branch &&
+      entry.canonicalPath === worker.worktree,
+  );
 }

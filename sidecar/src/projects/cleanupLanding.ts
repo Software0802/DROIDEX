@@ -146,11 +146,22 @@ export async function cleanupLanding(
       return keep('The remote task branch has a different tip.');
     const latest = oid.parse(refs.get(headRef(pr.base.ref)));
     const query = `${endpoint}?state=open&per_page=1`;
-    const [asHead, asBase] = await Promise.all([
+    const globalQuery = encodeURIComponent(`is:open is:pr head:${branch}`);
+    const [asHead, asBase, acrossRepositories] = await Promise.all([
       api(run, cwd, `${query}&${filter}`),
       api(run, cwd, `${query}&base=${encodeURIComponent(branch)}`),
+      api(run, cwd, `search/issues?q=${globalQuery}&per_page=1`),
     ]);
-    if (z.array(z.unknown()).parse(asHead).length || z.array(z.unknown()).parse(asBase).length)
+    const crossRepo = z
+      .object({ incomplete_results: z.boolean(), total_count: z.number().int().nonnegative() })
+      .parse(acrossRepositories);
+    if (crossRepo.incomplete_results)
+      return keep('The search for open pull requests across repositories was incomplete.');
+    if (
+      crossRepo.total_count ||
+      z.array(z.unknown()).parse(asHead).length ||
+      z.array(z.unknown()).parse(asBase).length
+    )
       return keep('An open pull request uses this branch as its head or base.');
     const base = await preservedChange(cwd, head, pr.merge_commit_sha, latest);
     if (!base)

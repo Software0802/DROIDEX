@@ -88,7 +88,7 @@ async function scopeHeads(record: ProjectRecord, taskId: string | undefined, fol
 }
 
 /** The branch a merge has to land on: the Project's own, or the folder's current one. */
-export async function mergeTargetRef(record: ProjectRecord): Promise<string> {
+async function mergeTargetRef(record: ProjectRecord): Promise<string> {
   const branch = record.integrationBranch;
   if (branch) return branch.startsWith('refs/') ? branch : `refs/heads/${branch}`;
   try {

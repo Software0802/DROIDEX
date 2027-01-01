@@ -260,10 +260,11 @@ function GeneralPage({ project }: { project: ProjectView }) {
         >
           <DialogTitle>Authorize automatic cleanup?</DialogTitle>
           <p id="project-cleanup-description" className="mt-3 text-body text-secondary">
-            DROIDEX can remove eligible registered worktrees, local task branches, and temporary
-            resources after a task merges into this Project’s integration branch or main. Remote
-            branches stay available for manual review. You can revoke this permission in Project
-            settings.
+            After a task merges into this Project’s integration branch or main, DROIDEX can clean up
+            eligible registered worktrees, local task branches, dependency copies, build outputs,
+            and temporary directories. It can stop isolated tests that their launchers still own.
+            Remote branches stay available for manual review. You can revoke this permission in
+            Project settings.
           </p>
           <DialogActions>
             <Button

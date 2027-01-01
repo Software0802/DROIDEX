@@ -436,7 +436,7 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
   assert.ok(cond1Reply?.type === 'project.result' && cond1Reply.ok === true);
 
   // D2: unbound condition explicitly marked scope='project' in detail & overview
-  const detail = await service.readDetail(created.id);
+  const detail = service.readDetail(created.id);
   const projCond = detail.conditions.find((c) => c.id === 'C_PROJ');
   assert.equal(projCond?.scope, 'project');
   assert.ok(projCond?.scopeNote);

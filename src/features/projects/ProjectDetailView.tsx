@@ -443,7 +443,7 @@ export function ProjectDetailView({
         {section === 'restrictions' && (
           <RestrictionsSection project={project} detail={detail} onRefresh={detailRead.retry} />
         )}
-        {section === 'cleanup' && <CleanupSection project={project} detail={detail} />}
+        {section === 'cleanup' && <CleanupSection project={project} />}
       </div>
     </div>
   );
@@ -1970,17 +1970,11 @@ const CLEANUP_RESOURCE_LABELS: Record<
   'test-instance': 'Test instance',
 };
 
-function CleanupSection({ project, detail }: { project: ProjectView; detail: ProjectDetailView }) {
-  const [previews, setPreviews] = useState<readonly ProjectCleanupPreviewEntry[]>(
-    detail.cleanupPreview,
-  );
+function CleanupSection({ project }: { project: ProjectView }) {
+  const [previews, setPreviews] = useState<readonly ProjectCleanupPreviewEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [ranOnce, setRanOnce] = useState(detail.cleanupPreview.length > 0);
-
-  useEffect(() => {
-    setPreviews(detail.cleanupPreview);
-  }, [detail.cleanupPreview]);
+  const [ranOnce, setRanOnce] = useState(false);
 
   const runPreview = async () => {
     setLoading(true);

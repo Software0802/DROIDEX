@@ -34,6 +34,15 @@ start_desktop() {
   echo -n walkthrough | gnome-keyring-daemon --unlock --components=secrets >/dev/null
 }
 
+# The stand-in for the top bar. Its pid is in tray_host_pid.
+start_tray_host() {
+  tray_item=$(mktemp -u)
+  python3 "$here/tray-host.py" "$tray_item" >"$EVIDENCE_DIR/tray-host.log" 2>&1 &
+  tray_host_pid=$!
+  until_ok 20 gdbus call --session --dest=org.kde.StatusNotifierWatcher \
+    --object-path=/StatusNotifierWatcher --method=org.freedesktop.DBus.Peer.Ping
+}
+
 # Starts the installed command as a person would, marking everything it spawns.
 # start_app <log name> [arguments]
 start_app() {

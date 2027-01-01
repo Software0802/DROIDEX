@@ -73,6 +73,8 @@ module.exports = {
       'git',
       'lsof',
       'procps',
+      // gdbus, which says whether the top bar can show an icon.
+      'libglib2.0-bin',
     ],
     recommends: ['gnome-keyring | kwallet6 | libkf5wallet-bin', 'bubblewrap'],
   },

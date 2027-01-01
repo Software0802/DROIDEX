@@ -91,6 +91,80 @@ settings() {
   quit_with_keyboard
 }
 
+# The app's own key for closing its window, as a person would press it.
+close_window() {
+  xdotool windowfocus --sync "$(window)"
+  xdotool key --clearmodifiers ctrl+shift+w
+}
+no_window() { ! window; }
+service() { pgrep -f 'utility-sub-type=node[.]mojom[.]NodeService' | sort | tr '\n' ' '; }
+
+# A second launch hands over to the running app, whose window comes back.
+launch_again() {
+  env DROIDEX_CHECK_MARK=1 timeout 60 droidex-dev >"$EVIDENCE_DIR/$1.log" 2>&1 ||
+    fail 'the second launch did not exit cleanly'
+  grep -q 'another instance already owns' "$EVIDENCE_DIR/$1.log" || fail 'a second app started'
+  until_ok 30 window
+  kill -0 "$app_pid" || fail 'the first app is gone'
+}
+
+# With a top bar, closing the window leaves the app running behind its icon.
+tray() {
+  start_tray_host
+  trap 'kill "$tray_host_pid"' EXIT
+  open_app tray
+  until_ok 30 test -s "$tray_item"
+  before=$(service)
+  [ -n "$before" ] || fail 'the background service is not running'
+  close_window
+  until_ok 20 no_window
+  sleep 40 # Longer than the wait before an idle background service is stopped.
+  [ "$(service)" = "$before" ] || fail 'the background service did not survive the closed window'
+  shot tray-1-closed
+
+  launch_again tray-second
+  close_window
+  until_ok 20 no_window
+  python3 "$here/tray-host.py" "$tray_item" click 'Open DROIDEX Dev'
+  until_ok 30 window
+  sleep 8
+  shot tray-2-reopened
+  [ "$(service)" = "$before" ] || fail 'reopening restarted the background service'
+  close_window
+  until_ok 20 no_window
+  python3 "$here/tray-host.py" "$tray_item" click 'Quit DROIDEX Dev'
+  expect_clean_exit
+}
+
+# Without one, closing asks: the window must never vanish with the app running.
+no_tray() {
+  openbox >"$EVIDENCE_DIR/openbox.log" 2>&1 &
+  wm_pid=$!
+  trap 'kill "$wm_pid"' EXIT
+  open_app no-tray
+  prompt() {
+    close_window
+    sleep 3
+    shot "$1"
+    convert "$EVIDENCE_DIR/$1.png" -resize 200% png:- | tesseract - - >"$EVIDENCE_DIR/$1.txt" 2>/dev/null
+    grep -q 'Minimize' "$EVIDENCE_DIR/$1.txt" || fail 'closing did not ask to minimize or quit'
+  }
+  prompt no-tray-1-cancel
+  xdotool key Escape
+  sleep 2
+  window || fail 'Cancel closed the window'
+
+  prompt no-tray-2-minimize
+  xdotool key Return
+  until_ok 20 no_window
+  kill -0 "$app_pid" || fail 'Minimize quit the app'
+  launch_again no-tray-second
+
+  prompt no-tray-3-quit
+  xdotool key Tab Return
+  expect_clean_exit
+}
+
 # A packaged app must refuse to be driven through a debugging port.
 debug_port() {
   start_app debug-port --remote-debugging-port=4111
@@ -149,7 +223,7 @@ removal() {
 # Each stage runs even after another failed, so one run shows every problem. A
 # stage is a subshell of its own, so that `set -e` still stops inside it.
 failed=()
-for stage in first_run settings debug_port wayland upgrade removal; do
+for stage in first_run settings tray no_tray debug_port wayland upgrade removal; do
   echo "== $stage"
   set +e
   (

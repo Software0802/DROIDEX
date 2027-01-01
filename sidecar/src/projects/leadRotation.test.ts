@@ -6,7 +6,10 @@ import test, { type TestContext } from 'node:test';
 import { deferred } from '../testing/deferred.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { projectRuntime } from '../testing/projectRuntimeFixture.js';
+import { renderTeam } from './formats.js';
 import { LEAD_SEGMENT_AGE, currentLeadSegment, leadSegmentDue } from './leadSegment.js';
+import { ProjectFolder } from './projectFolder.js';
+import { projectToolSet } from './projectSessionTools.js';
 import { ProjectStore } from './projectStore.js';
 
 async function startLead(t: TestContext) {
@@ -31,6 +34,7 @@ async function startLead(t: TestContext) {
 test('the fifteenth proven completion waits until the current turn settles and keeps the chat key', async (t) => {
   const { h, runtime, projects, id, old, summary } = await startLead(t);
   const { appSessionId } = summary;
+  h.manager.registry.updateSummary(appSessionId, { projectTools: 'lead-12' });
   for (let count = 1; count < 15; count++)
     await runtime.notifyCompaction(appSessionId, `completion-${String(count)}`);
   await runtime.notifyCompaction(appSessionId, 'completion-14');
@@ -83,6 +87,7 @@ test('the fifteenth proven completion waits until the current turn settles and k
   assert.equal(changed?.providerSessionId, 'new-lead');
   assert.equal(changed?.appSessionId, appSessionId);
   assert.equal(changed?.title, summary.title);
+  assert.equal(changed?.projectTools, projectToolSet('lead'));
   assert.deepEqual(changed?.compactedFromProviderSessionIds, ['old-lead']);
   assert.match(next.prompts[0], /Continue on the same page/);
   assert.match(next.prompts[1], /First queued message/);
@@ -242,6 +247,35 @@ test('a received composer input remains recoverable if opening an emergency cand
   assert.deepEqual(await reopened.claimLeadWake(id), []);
 });
 
+test('renewal keeps working with the bounded projection of oversized Project memory', async (t) => {
+  const { h, projects, id, summary } = await startLead(t);
+  const folder = new ProjectFolder(join(h.home, 'projects'));
+  const content = renderTeam({
+    rules: ['Keep the synthetic project local.'],
+    leadRules: ['Legacy oversized entry. '.repeat(100)],
+    decisions: [],
+    routing: [],
+  });
+  await folder.put(id, 'TEAM.md', content);
+  await projects.leadSessions.editLeadSegment(
+    id,
+    summary,
+    () => true,
+    (segment, now) => ({
+      ...segment,
+      startedAt: now - LEAD_SEGMENT_AGE,
+    }),
+  );
+  const next = new FakeFactorySession('new-lead', {}, h.calls);
+  h.runtime.createQueue.push(next);
+  await h.handle({ type: 'session.send', appSessionId: summary.appSessionId, text: 'Continue' });
+  assert.match(next.prompts[0], /Keep the synthetic project local/);
+  assert.match(next.prompts[0], /Project startup memory reached its limit/);
+  assert.doesNotMatch(next.prompts[0], /Legacy oversized entry/);
+  assert.equal(projects.leadRecord(id).leadSegment?.needsContinuity, undefined);
+  assert.equal((await folder.read(id, 'TEAM.md')).content, content);
+});
+
 test('a failed history write rolls back the candidate and sends the input to the old lead once', async (t) => {
   const { h, projects, id, old, summary } = await startLead(t);
   const { appSessionId } = summary;
@@ -276,8 +310,6 @@ test('a failed history write rolls back the candidate and sends the input to the
 test('automatic stow archives dated team facts and leaves protected entries available', async (t) => {
   const { project } = await import('../testing/leadToolFixture.js');
   const { makeMemory } = await import('./projectMemory.js');
-  const { renderTeam } = await import('./formats.js');
-  const { ProjectFolder } = await import('./projectFolder.js');
   const { ProjectService } = await import('./ProjectService.js');
   const fixture = await project(t);
   const { root, id } = fixture;

@@ -1416,10 +1416,11 @@ export class SessionLifecycle {
       await prepareCommit(next.providerSessionId);
       if (!candidateCurrent()) return false;
       const wasDroid = this.primaryAutomaticCompactionTarget(live);
+      const projectTools = projectToolSet('lead');
       const committed = await d.registry.commitProviderReplacement(
         live,
         next.providerSessionId,
-        { resumeId: next.resumeId, contextTokens: 0, contextAccuracy: undefined },
+        { resumeId: next.resumeId, projectTools, contextTokens: 0, contextAccuracy: undefined },
         candidateCurrent,
         () => {
           live.unsubscribe?.();

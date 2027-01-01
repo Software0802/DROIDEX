@@ -405,21 +405,6 @@ export class ProjectMemoryStore {
     });
   }
 
-  forLeadContinuity(projectId: string) {
-    return this.port.change(async () => {
-      const record = this.port.leadRecord(projectId);
-      const file = await this.folder.readIfPresent(projectId, 'TEAM.md');
-      const { global, usage, problems } = this.memoryState(record, file?.content);
-      const team = file && teamForAgent(file.content, true);
-      const text = [team, global].filter(Boolean).join('\n\n');
-      const fits = problems.length === 0 && usage.total <= MEMORY_BUDGET.total;
-      return {
-        text: fits ? text : 'Read the standing Project rules in read_team before acting.',
-        fits,
-      };
-    });
-  }
-
   state(projectId: string, draft?: ProjectMemoryDraft) {
     return this.port.change(async () => {
       const record = this.port.record(projectId);

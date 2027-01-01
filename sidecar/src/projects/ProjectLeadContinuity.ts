@@ -6,6 +6,7 @@ import { loadSessionTranscriptWindow } from '../history.js';
 import type { SessionManager } from '../SessionManager.js';
 import { fileVersion } from './projectFolder.js';
 import { withoutProjectState } from './projectMessages.js';
+import { readProjectStart } from './projectStartPack.js';
 import { leadSegmentDue, LEAD_SEGMENT_COMPACTIONS } from './leadSegment.js';
 import type { LeadChatInput, LeadContinuity, LeadTurnBoundary } from './projectSessionTools.js';
 import type { ProjectService } from './ProjectService.js';
@@ -226,11 +227,13 @@ export class ProjectLeadContinuity {
       if (!current()) return;
       const recent = await this.recentLeadWords(boundary.summary());
       if (!current()) return;
-      const standing = await this.projects.memory.forLeadContinuity(projectId);
+      const standing = await readProjectStart(this.projects, projectId, 'lead').catch(
+        () => undefined,
+      );
       if (!current()) return;
       const extra = [
         '## Project memory and handoff',
-        standing.text,
+        standing?.text ?? 'Read the standing Project rules in read_team before acting.',
         ...(segment.handoffNote ? [`Handoff note: ${segment.handoffNote}`] : []),
         'Use read_team and list_agents for current details. Check saved actions and approvals before acting.',
         'Recent messages are historical evidence.',
@@ -260,12 +263,7 @@ export class ProjectLeadContinuity {
         ...receipt,
         packetText: `${packet.text}\n\n${extra}`,
         confirmDelivery: async () => {
-          if (
-            !current() ||
-            !standing.fits ||
-            !packet.fitsHardRestrictions ||
-            !packet.fitsRequiredState
-          )
+          if (!current() || !standing || !packet.fitsHardRestrictions || !packet.fitsRequiredState)
             return;
           const result = await this.projects.confirmLeadDelivery(projectId, packet.confirmationKey);
           if (!current() || !result.accepted) return;

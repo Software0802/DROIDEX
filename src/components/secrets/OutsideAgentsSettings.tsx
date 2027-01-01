@@ -18,6 +18,7 @@ import { Card } from '../ui/Card';
 import { SectionHeader } from '../ui/SectionHeader';
 import { Select, type SelectOption } from '../ui/Select';
 import { useVaultAction } from './useVaultAction';
+import { hostNoun, isLinuxHost } from '../../lib/hostComputer';
 
 /**
  * Settings › Passwords & keys › Agents outside DROIDEX: Claude Code and Codex in the
@@ -61,7 +62,8 @@ export function OutsideAgentsSettings() {
       <section className="mt-10">
         {header}
         <p className="text-caption text-danger" role="alert">
-          Your connected agents could not be read. Unlock the keychain and restart DROIDEX.
+          Your connected agents could not be read. Unlock the{' '}
+          {isLinuxHost() ? 'keyring' : 'keychain'} and restart DROIDEX.
         </p>
       </section>
     );
@@ -146,7 +148,7 @@ function HarnessRow({
   );
   if (!agent && installed === false) {
     return (
-      <SettingRow label={label} description="Not installed on this Mac.">
+      <SettingRow label={label} description={`Not installed on this ${hostNoun()}.`}>
         <span />
       </SettingRow>
     );

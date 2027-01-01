@@ -8,6 +8,7 @@ import {
   FINISH_NOTIFICATION_TOGGLES,
 } from './finishNotificationControls';
 import { SHORTCUT_DEFINITIONS } from './shortcuts';
+import { isLinuxHost } from '../lib/hostComputer';
 
 export type SettingsTab =
   | 'General'
@@ -39,6 +40,8 @@ interface SettingsSearchEntry {
   /** Extra tokens matched case-insensitively. */
   keywords?: string[];
   desktopDictation?: boolean;
+  /** A setting only a macOS window has. */
+  macWindow?: boolean;
 }
 
 function e(tab: SettingsTab, label: string, keywords: string[] = []): SettingsSearchEntry {
@@ -114,7 +117,7 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
 
   // ── Appearance ───────────────────────────────────────────────────────────
   e('Appearance', 'Color scheme', ['light', 'dark', 'system', 'look', 'mode', 'appearance']),
-  e('Appearance', 'App icon', ['icon', 'dock', 'light icon', 'dark icon']),
+  { ...e('Appearance', 'App icon', ['icon', 'dock', 'light icon', 'dark icon']), macWindow: true },
   e('Appearance', 'Logo', ['new chat', 'harness logo', 'wordmark']),
   e('Appearance', 'Background', [
     'new chat',
@@ -151,7 +154,10 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   e('Appearance', 'Spacing', ['density', 'compact', 'roomy', 'row height', 'icon size', 'zoom']),
   e('Appearance', 'Code font size', ['monospace', 'code size', 'editor font']),
   e('Appearance', 'Contrast', ['high contrast']),
-  e('Appearance', 'Translucent sidebar', ['blur', 'frosted', 'glass', 'transparency', 'vibrancy']),
+  {
+    ...e('Appearance', 'Translucent sidebar', ['blur', 'frosted', 'glass', 'transparency']),
+    macWindow: true,
+  },
 
   // ── General ──────────────────────────────────────────────────────────────
   e('General', 'Enter while working', [
@@ -456,6 +462,7 @@ export function searchSettings(
   const pages = new Map<SettingsTab, { group: SettingsSearchGroup; score: number }>();
   for (const entry of SETTINGS_SEARCH_ENTRIES) {
     if (entry.desktopDictation && !desktopDictation) continue;
+    if (entry.macWindow && isLinuxHost()) continue;
     const { tab, label } = entry;
     const match = hiddenTabs.has(tab) ? null : matchEntry(entry, words);
     if (!match) continue;

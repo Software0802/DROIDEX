@@ -13,6 +13,7 @@ import { Button } from '../ui/Button';
 import { Menu } from '../ui/Menu';
 import { canStartChats, type AgentStatus, type AgentStatuses } from './agents';
 import { StepHeader } from './StepHeader';
+import { hostNoun } from '../../lib/hostComputer';
 
 export interface Defaults {
   editor: EditorId;
@@ -171,7 +172,7 @@ export function DefaultsStep({
               disabledReason:
                 installedEditors.length === 0 || installedEditors.includes(id)
                   ? undefined
-                  : 'Not installed on this Mac',
+                  : `Not installed on this ${hostNoun()}`,
             }))}
             onChange={(editor) => {
               onChange({ editor });

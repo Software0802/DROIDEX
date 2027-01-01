@@ -26,6 +26,7 @@ import {
 } from '../../lib/commands';
 import { pathWithin, uniqueRepositoryWorkspaceCwds, workspaceName } from '../../lib/workspaces';
 import { SuggestionModelPicker } from './SuggestionModelPicker';
+import { hostNoun } from '../../lib/hostComputer';
 
 const TASK_SEARCH_OPTIONS = [
   { value: 'off', label: 'Off' },
@@ -106,7 +107,7 @@ export function SuggestionsSettings() {
         </SettingRow>
         <SettingRow
           label="Learn your habits"
-          description="At most once a day, the prediction model reads what you typed after recent replies and writes down what you tend to ask for and how you write. The lines stay on this Mac and go along with each guess to the prediction model."
+          description={`At most once a day, the prediction model reads what you typed after recent replies and writes down what you tend to ask for and how you write. The lines stay on this ${hostNoun()} and go along with each guess to the prediction model.`}
         >
           <Switch
             label="Learn your habits"

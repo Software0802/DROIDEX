@@ -4,6 +4,7 @@ import { connect, detectEnv, installCli, updateCli } from '../lib/commands';
 import { setApiKey as persistApiKey } from '../lib/desktop';
 import { getOnboarding, setOnboarding, type OnboardingState } from '../lib/onboarding';
 import type { EnvironmentReport, InstallChannel } from '@droidex/protocol';
+import { noteHostPlatform } from '../lib/hostComputer';
 
 interface RuntimeStatus {
   mode: 'cli_auth';
@@ -142,6 +143,7 @@ function initializeController(): void {
         }
         break;
       case 'env.report':
+        noteHostPlatform(ev.report.platform);
         publishControllerState({ env: ev.report });
         break;
       case 'cli.install.progress':

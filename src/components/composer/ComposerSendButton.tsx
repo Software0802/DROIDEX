@@ -7,6 +7,7 @@ import { Menu } from '../ui/Menu';
 import { useLongPress } from '../../hooks/useLongPress';
 import { TRANSITION } from '../../lib/motion';
 import type { SubmitMode } from './submitComposerPrompt';
+import { PRIMARY_MODIFIER_LABEL, keysLabel } from '../../lib/shortcuts';
 
 // What each way of sending while the agent works does, for touch, where no ⌘⏎ says it.
 const SUBMIT_MODE_COPY: Record<SubmitMode, { label: string; description: string }> = {
@@ -121,11 +122,11 @@ export function ComposerSendButton({
   const hintRows = live
     ? [
         { label: enterSteers ? 'Steer' : 'Queue', keys: ['⏎'] },
-        { label: enterSteers ? 'Queue' : 'Steer', keys: ['⌘', '⏎'] },
+        { label: enterSteers ? 'Queue' : 'Steer', keys: [PRIMARY_MODIFIER_LABEL, '⏎'] },
       ]
     : [
         { label: 'Send', keys: ['⏎'] },
-        { label: 'New line', keys: ['⇧', '⏎'] },
+        { label: 'New line', keys: [keysLabel('⇧', 'Shift'), '⏎'] },
       ];
   // The hint names keys, which touch has none of; a tap would only flash it.
   const showHint = hintOpen && !parked && !disabled && !touch;

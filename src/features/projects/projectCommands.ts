@@ -156,6 +156,17 @@ export async function deleteProject(projectId: string): Promise<void> {
   }));
 }
 
+/** The user accepts a task DROIDEX finished on its merged pull request. */
+export async function acceptProjectTask(projectId: string, taskId: string): Promise<void> {
+  await requestProject('project.result', (requestId) => ({
+    type: 'project.task.accept',
+    requestId,
+    projectId,
+    taskId,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  }));
+}
+
 export async function messageProject(projectId: string, text: string): Promise<void> {
   await requestProject('project.result', (requestId) => ({
     type: 'project.message',

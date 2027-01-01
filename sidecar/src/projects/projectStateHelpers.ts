@@ -270,6 +270,7 @@ function unfinishedDependencies(
         !tasks.some(
           (task) =>
             task.id === id &&
+            !task.cancelled &&
             (task.design
               ? task.design.approval !== undefined
               : task.state === 'done' &&
@@ -454,7 +455,7 @@ export function checkPlanEdits(
     if (old && state === 'done' && next.doneWhen !== old.doneWhen)
       throw new Error(`${task.id} is done; its done-when stays as it was.`);
     if (
-      (state === 'done' || task.workers.some(holdsSlot)) &&
+      ((state === 'done' && !task.cancelled) || task.workers.some(holdsSlot)) &&
       isBlocked(record.tasks, next, record.conditions)
     )
       throw new Error(`${task.id} has already started and cannot wait for unfinished work.`);
@@ -864,6 +865,8 @@ export function projectView(
         resolvedAt,
         dependsOn,
         design,
+        cancelled,
+        unaccepted,
       }) => {
         const title = planTitle ?? id;
         const waitsFor =
@@ -876,6 +879,8 @@ export function projectView(
           state,
           ...(resolvedSummary && { resolvedSummary }),
           ...(resolvedAt && { resolvedAt }),
+          ...(cancelled && { cancelled }),
+          ...(unaccepted && { unaccepted }),
           ...(dependsOn?.length && { dependsOn }),
           ...(design && {
             design: {
@@ -1323,6 +1328,8 @@ export function validateTaskResolution(params: {
   conditions?: readonly AcceptanceCondition[];
   leadSelfDeliverable?: boolean;
   hasVerifiedEvidence?: boolean;
+  /** Closing a task that will not be done asks only that nothing still runs on it. */
+  cancelled?: boolean;
 }): ProjectTask {
   const { record, tasks, taskId, leadSelfDeliverable, hasVerifiedEvidence } = params;
   const effectiveConditions = params.conditions ?? record.conditions;
@@ -1339,6 +1346,7 @@ export function validateTaskResolution(params: {
     throw new Error(
       `${taskId} still has active worker ${active.id} (${active.state}). Wait for it to report or end it with interrupt_agent first.`,
     );
+  if (params.cancelled) return task;
   if (isBlocked(tasks, task, effectiveConditions))
     throw new Error(`${taskId} still has unresolved dependencies.`);
   if (task.design && !task.design.approval)

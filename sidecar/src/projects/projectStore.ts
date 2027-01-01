@@ -593,6 +593,8 @@ const recordShape = {
         handoffFrom: workerId.optional(),
         resolvedSummary: boundedText(400).optional(),
         resolvedAt: time.optional(),
+        cancelled: z.literal(true).optional(),
+        unaccepted: z.literal(true).optional(),
         pendingQuestion: text.optional(),
         rescue: z
           .object({
@@ -1120,6 +1122,8 @@ const TASK_FIELDS_LEGACY_DROPS = [
   'newCommitsAfterVerification',
   'verificationStatus',
   'authorChain',
+  'cancelled',
+  'unaccepted',
   'design',
 ] as const;
 

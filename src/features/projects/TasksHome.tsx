@@ -349,7 +349,7 @@ function TaskRow({
     pullRequestOpen,
     onOpenTask,
   });
-  const done = status.glyph === 'settled';
+  const done = !need && task.state === 'done';
   const filesWorker = task.workers.findLast((worker) => worker.changedFiles);
   const files = pullRequests.length ? undefined : filesWorker;
   const at = task.resolvedAt ?? Math.max(0, ...task.workers.map((w) => w.reportedAt ?? 0));

@@ -4,7 +4,9 @@ import type { ProjectService } from './ProjectService.js';
 import { askTidy } from './projectTidy.js';
 import { errorMessage } from './projectTools.js';
 import type { PullRequestPort, PullRequestReading } from './pullRequests.js';
+import { deliveredTasks, landedPullRequest, landingKey } from './taskLanding.js';
 import type { LeadWake, ProjectRecord, ProjectWake, PullRequestSeen } from './types.js';
+import { restrictsNetwork } from './worktreeReclaim.js';
 
 /** Wakes that arrive within this time of each other go to the lead in one turn. */
 const COALESCE_MS = 500;
@@ -47,6 +49,8 @@ type Projects = Pick<
   | 'claimLeadWake'
   | 'isLeadWakeCurrent'
   | 'settleLeadWake'
+  | 'completeMerged'
+  | 'activeRestrictions'
 >;
 
 /** What the queue keeps for one Project: nothing runs here while the Project has nothing to wait for. */
@@ -69,6 +73,8 @@ interface Watch {
   polling: boolean;
   /** The last problem reported for each pull request wake and URL, so a poll that keeps failing says so once. */
   problems: Map<string, string>;
+  /** The delivered tasks whose pull requests were read, as they stood then. */
+  landingsRead: Set<string>;
 }
 
 /**
@@ -131,7 +137,7 @@ export class ProjectWakeQueue {
       watch.coalescing = undefined;
     }
     this.armTimer(projectId, watch, record);
-    this.armPoll(projectId, watch, record.wakes);
+    this.armPoll(projectId, watch, record);
     if (record.inbox.length && !watch.turn && !watch.stalled && !watch.coalescing)
       watch.coalescing = setTimeout(
         () => {
@@ -156,6 +162,7 @@ export class ProjectWakeQueue {
         refused: 0,
         polling: false,
         problems: new Map(),
+        landingsRead: new Set(),
       };
       this.watches.set(projectId, watch);
     }
@@ -209,9 +216,11 @@ export class ProjectWakeQueue {
     return resumed;
   }
 
-  /** The poll runs only while the Project has a pull request wake. */
-  private armPoll(projectId: string, watch: Watch, wakes: readonly ProjectWake[]): void {
-    const watching = wakes.some((wake) => wake.kind === 'pull-request');
+  /** The poll runs only while a pull request wake or a delivered task waits on GitHub. */
+  private armPoll(projectId: string, watch: Watch, record: ProjectRecord): void {
+    const { wakes } = record;
+    const delivered = deliveredTasks(record);
+    const watching = delivered.length > 0 || wakes.some((wake) => wake.kind === 'pull-request');
     let readNow = false;
     if (watching && !watch.poll) {
       watch.poll = setInterval(() => void this.pollPullRequests(projectId), PULL_REQUEST_POLL_MS);
@@ -227,7 +236,8 @@ export class ProjectWakeQueue {
     // could not be read waits for the next poll.
     const isUnread = (wake: ProjectWake) =>
       wake.kind === 'pull-request' && !wake.seen && !watch.problems.has(problemKey(wake));
-    if (readNow || wakes.some(isUnread)) void this.pollPullRequests(projectId);
+    const justDelivered = delivered.some((task) => !watch.landingsRead.has(landingKey(task)));
+    if (readNow || justDelivered || wakes.some(isUnread)) void this.pollPullRequests(projectId);
   }
 
   private async deliver(projectId: string, watch: Watch): Promise<void> {
@@ -337,8 +347,27 @@ export class ProjectWakeQueue {
     try {
       for (const wake of this.projects.find(projectId)?.wakes ?? [])
         if (wake.kind === 'pull-request') await this.pollPullRequest(projectId, watch, wake.id);
+      await this.completeLanded(projectId, watch);
     } finally {
       watch.polling = false;
+    }
+  }
+
+  /** Marks done each delivered task whose pull request merged with its checks passing. */
+  private async completeLanded(projectId: string, watch: Watch): Promise<void> {
+    const record = this.projects.find(projectId);
+    if (!record || restrictsNetwork(this.projects, projectId)) return;
+    for (const task of deliveredTasks(record)) {
+      if (this.closed || this.watches.get(projectId) !== watch) return;
+      watch.landingsRead.add(landingKey(task));
+      try {
+        const landing = await landedPullRequest(record, task, this.pullRequests);
+        // Closing drops the watch, so a late reading writes nothing.
+        if (landing && this.watches.get(projectId) === watch)
+          await this.projects.completeMerged(projectId, task, landing);
+      } catch (error) {
+        console.warn(`Could not tell whether ${task.id} has merged:`, error);
+      }
     }
   }
 

@@ -213,6 +213,13 @@ const commandSchema = z.discriminatedUnion('type', [
     .strict(),
   z
     .object({
+      type: z.literal('project.task.accept'),
+      ...project,
+      taskId: id,
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal('project.task_commit.record'),
       ...projectWrite,
       taskId: id,
@@ -722,6 +729,11 @@ async function runCommand(
           ok: true,
           project: projects.read(command.projectId),
         };
+      }
+      case 'project.task.accept': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        await projects.acceptTask(command.projectId, command.taskId);
+        return { type: 'project.result', requestId, ok: true };
       }
       case 'project.restriction.decide': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);

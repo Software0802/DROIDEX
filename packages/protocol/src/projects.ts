@@ -425,6 +425,14 @@ export type ProjectCommand =
       expectedRevision?: number;
       clientProtocolVersion?: number;
     }
+  /** The user accepts a task DROIDEX finished by itself. */
+  | {
+      type: 'project.task.accept';
+      requestId: string;
+      projectId: string;
+      taskId: string;
+      clientProtocolVersion?: number;
+    }
   | {
       type: 'project.conditions.update';
       requestId: string;

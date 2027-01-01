@@ -109,6 +109,10 @@ export const projectTaskViewSchema = z.object({
   workers: z.array(projectWorkerViewSchema),
   resolvedSummary: nonEmptyStr.optional(),
   resolvedAt: finiteNum.optional(),
+  /** Done only in that it is closed: the work will not be made. */
+  cancelled: z.literal(true).optional(),
+  /** DROIDEX finished it from its merged pull request; the user has not accepted it. */
+  unaccepted: z.literal(true).optional(),
   state: z.enum(PROJECT_TASK_STATES),
   /** The tasks this one builds on, by id, and those of them still unfinished. */
   dependsOn: z.array(nonEmptyStr).optional(),

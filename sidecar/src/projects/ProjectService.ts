@@ -59,13 +59,11 @@ import {
   type MergeProofInput,
 } from './projectProofs.js';
 import {
-  mergeTargetRef,
   observedMergeInput,
   refreshAcceptance,
-  verifyArtifact,
-  verifyCommit,
-  verifyReviewer,
   type ArtifactSource,
+  verifiedEvidence,
+  verifyCommit,
 } from './projectEvidence.js';
 import { unreadableProjects } from './unreadableProjects.js';
 import {
@@ -141,6 +139,7 @@ import {
   type WorkerAdmission,
   type WorkerLaunchInput,
 } from './projectStateHelpers.js';
+import { landingKey, type Landing } from './taskLanding.js';
 export {
   checkReview,
   isBlocked,
@@ -1650,6 +1649,7 @@ export class ProjectService {
     planVersion: string,
     checkCurrent: () => void,
     options?: {
+      cancelled?: boolean;
       leadSelfDeliverable?: boolean;
       evidenceConditionId?: string;
       evidence?: Parameters<typeof applyConditionEvidenceToRecord>[2];
@@ -1668,7 +1668,10 @@ export class ProjectService {
         workingRecord = applyConditionEvidenceToRecord(
           workingRecord,
           options.evidenceConditionId,
-          await this.verifiedEvidence(workingRecord, options.evidenceConditionId, options.evidence),
+          await verifiedEvidence(workingRecord, options.evidenceConditionId, options.evidence, {
+            library: this.library,
+            folder: this.folder,
+          }),
           this.now(),
         ).next;
       }
@@ -1682,32 +1685,105 @@ export class ProjectService {
         conditions: workingRecord.conditions,
         leadSelfDeliverable: options?.leadSelfDeliverable,
         hasVerifiedEvidence: hasVerifiedCondition,
+        cancelled: options?.cancelled,
       });
       const resolved: ProjectTask = {
         ...task,
         state: 'done',
         resolvedSummary: summary,
         resolvedAt: this.now(),
+        ...(options?.cancelled && { cancelled: true }),
       };
-      const base: ProjectRecord = {
-        ...workingRecord,
-        tasks: workingRecord.tasks.map((t) => (t === task ? resolved : t)),
-      };
-      const next = this.appendDeliveryEvent(
-        base,
-        'task',
-        `${taskId} resolved: ${summary}`,
-        undefined,
-        true,
-      );
-      await this.writeLeadAfter(
-        await this.replace(next, () => {
-          checkCurrent();
-          this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
+      await this.saveResolved(workingRecord, task, resolved, () => {
+        checkCurrent();
+        this.assertActionAllowed(projectId, { kind: 'resolve_task', taskId, text: summary });
+      });
+      const blocked = options?.cancelled
+        ? workingRecord.tasks.filter((t) => t.state !== 'done' && t.dependsOn?.includes(taskId))
+        : [];
+      return {
+        task: taskId,
+        state: options?.cancelled ? 'cancelled' : resolved.state,
+        summary,
+        ...(blocked.length > 0 && {
+          stillDependOnIt: blocked.map((t) => t.id),
+          next: 'They never start while they depend on a cancelled task. Change depends_on with update_plan.',
         }),
-      );
-      return { task: taskId, state: resolved.state, summary };
+      };
     });
+  }
+
+  /**
+   * Finishes a task on its merged pull request, without the lead. Does nothing
+   * unless the task is still as it was when the pull request was read and passes
+   * every check the lead's own resolve does.
+   */
+  completeMerged(projectId: string, read: ProjectTask, landing: Landing) {
+    return this.change(async () => {
+      const record = this.find(projectId);
+      if (!record || record.archivedAt !== undefined) return;
+      const current = await refreshAcceptance(record, this.library, this.now());
+      const task = current.tasks.find((t) => t.id === read.id);
+      if (!task || landingKey(task) !== landingKey(read)) return;
+      const url = landing.map((pr) => pr.url).join(', ');
+      const summary = `Merged with its checks passing: ${url}`.slice(0, 400);
+      try {
+        this.assertActionAllowed(projectId, {
+          kind: 'resolve_task',
+          taskId: task.id,
+          text: summary,
+        });
+        validateTaskResolution({ record: current, tasks: current.tasks, taskId: task.id });
+      } catch {
+        // Something the lead has to settle first: a later look tries again.
+        return;
+      }
+      const resolved: ProjectTask = {
+        ...task,
+        state: 'done',
+        resolvedSummary: summary,
+        resolvedAt: this.now(),
+        unaccepted: true,
+        // So the task shows the pull request it was finished on.
+        workers: task.workers.map((worker) => {
+          const merged = landing.find((pr) => pr.workerId === worker.id);
+          return merged ? { ...worker, pullRequestUrl: merged.url } : worker;
+        }),
+      };
+      const told = `DROIDEX marked ${task.id} done: ${url} merged and its checks passed. Do not resolve it again. The user has not accepted it yet; if its done-when is not met, plan the fix as a new task.`;
+      const inbox = this.appendWake(current, this.leadWake('pull-request', told));
+      await this.saveResolved({ ...current, inbox }, task, resolved);
+    });
+  }
+
+  /** The user accepts a task DROIDEX finished by itself. */
+  acceptTask(projectId: string, taskId: string) {
+    return this.change(async () => {
+      const record = this.leadRecord(projectId);
+      const task = record.tasks.find((t) => t.id === taskId);
+      if (!task) throw new Error(`${taskId} is not in this Project.`);
+      if (!task.unaccepted) return;
+      const accepted = { ...task };
+      delete accepted.unaccepted;
+      const tasks = record.tasks.map((t) => (t === task ? accepted : t));
+      await this.writeLeadAfter(await this.replace({ ...record, tasks }));
+    });
+  }
+
+  private async saveResolved(
+    record: ProjectRecord,
+    task: ProjectTask,
+    resolved: ProjectTask,
+    checkCurrent?: () => void,
+  ) {
+    const next = this.appendDeliveryEvent(
+      { ...record, tasks: record.tasks.map((t) => (t === task ? resolved : t)) },
+      'task',
+      `${task.id} ${resolved.cancelled ? 'cancelled' : 'resolved'}: ${resolved.resolvedSummary ?? ''}`,
+      undefined,
+      true,
+    );
+    await this.writeLeadAfter(await this.replace(next, checkCurrent));
   }
 
   setConditions(projectId: string, conditions: AcceptanceCondition[]) {
@@ -1731,91 +1807,6 @@ export class ProjectService {
       const next = await refreshAcceptance(record, this.library, this.now());
       if (next !== record) await this.writeLead(await this.replace(next));
     });
-  }
-
-  /** Evidence as the repository, Library and member list support it, or a refusal. */
-  private async verifiedEvidence(
-    record: ProjectRecord,
-    conditionId: string,
-    claim: Parameters<typeof applyConditionEvidenceToRecord>[2],
-  ): Promise<Parameters<typeof applyConditionEvidenceToRecord>[2]> {
-    const condition = record.conditions?.find((entry) => entry.id === conditionId);
-    if (!condition) throw new Error(`Acceptance condition ${conditionId} does not exist.`);
-    const evidence = { ...claim };
-    delete evidence.heads;
-    delete evidence.reviewer;
-    delete evidence.merge;
-    delete evidence.precomputedMergeVerification;
-    const taskId = condition.boundTaskId;
-    if (evidence.mergeProofInput) {
-      const observed = await observedMergeInput(record, evidence.mergeProofInput);
-      const verification = await verifyMergeProofInRepo(record.cwd, observed);
-      evidence.mergeProofInput = observed;
-      evidence.precomputedMergeVerification = verification;
-      if (verification.allowed) {
-        evidence.sourceCommit = observed.expectedSourceCommit;
-        evidence.merge = {
-          commit: observed.mergeCommit ?? '',
-          parent: observed.expectedTargetParent,
-          targetRef: await mergeTargetRef(record),
-        };
-      }
-    }
-    const claimedCommit = evidence.sourceCommit ?? evidence.candidateTree;
-    if (evidence.candidateTree && !evidence.sourceCommit) {
-      throw new Error('EVIDENCE_ANCHOR_REQUIRED: Name the commit, not only its tree.');
-    }
-    if (claimedCommit) {
-      const { commit, heads } = await verifyCommit(
-        record,
-        condition,
-        claimedCommit,
-        evidence.merge !== undefined,
-      );
-      evidence.sourceCommit = commit;
-      evidence.heads = heads;
-    }
-    if (
-      evidence.libraryObjectId &&
-      evidence.libraryObjectVersion !== undefined &&
-      evidence.contentSha256
-    ) {
-      await verifyArtifact(this.library, record, taskId, {
-        id: evidence.libraryObjectId,
-        version: evidence.libraryObjectVersion,
-        sha256: evidence.contentSha256,
-      });
-    }
-    if (condition.kind === 'independent-review' || evidence.kind === 'independent-review') {
-      const candidate = evidence.reviewerCandidate;
-      if (!candidate) {
-        throw new Error('REVIEW_IDENTITY_REQUIRED: Name the reviewer who checked this version.');
-      }
-      const file = await this.folder.readIfPresent(record.id, 'PLAN.md');
-      const plan = file ? parsePlan(file.content) : undefined;
-      const reviewTasks = new Set(
-        plan?.ok
-          ? plan.value.tasks.filter((spec) => spec.reviews === taskId).map((spec) => spec.id)
-          : [],
-      );
-      const reviewer = await verifyReviewer(
-        record,
-        taskId,
-        candidate.actorId,
-        reviewTasks,
-        evidence.sourceCommit,
-      );
-      evidence.reviewer = reviewer;
-      evidence.reviewerCandidate = {
-        ...candidate,
-        actorId: reviewer.actorId,
-        tool: reviewer.tool,
-        vendor: undefined,
-        model: reviewer.model,
-        modelFamily: reviewer.modelFamily,
-      };
-    }
-    return evidence;
   }
 
   recordTaskCommit(
@@ -1896,7 +1887,10 @@ export class ProjectService {
     return this.change(async () => {
       checkCurrent?.();
       const record = await refreshAcceptance(this.leadRecord(projectId), this.library, this.now());
-      const verified = await this.verifiedEvidence(record, conditionId, evidence);
+      const verified = await verifiedEvidence(record, conditionId, evidence, {
+        library: this.library,
+        folder: this.folder,
+      });
       checkCurrent?.();
       const applied = applyConditionEvidenceToRecord(record, conditionId, verified, this.now());
       await this.writeLeadAfter(await this.replace(applied.next, checkCurrent));

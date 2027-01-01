@@ -185,6 +185,7 @@ const SNAPSHOT: BotSnapshot = {
   botId: SAMPLE_BOT_ID,
   seq: 0,
   paused: false,
+  asksBots: false,
   profile: { appearance: appearanceOf(CURATED_LOOKS[0], 'blue'), revision: 0 },
   instructions: { text: '', limit: 4000, revision: 0 },
   memory: {

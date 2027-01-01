@@ -116,6 +116,7 @@ export const makeSnapshot = (patch: Partial<BotSnapshot> = {}): BotSnapshot => (
   botId: 'bot-1',
   seq: 9,
   paused: false,
+  asksBots: false,
   profile: { name: 'Scout', revision: 1 },
   instructions: { text: 'Prefer small PRs.', limit: 4_000, revision: 3 },
   memory: { items: [], revision: 0 },

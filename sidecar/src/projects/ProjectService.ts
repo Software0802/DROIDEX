@@ -19,6 +19,7 @@ import {
 } from '@droidex/protocol';
 
 import { DispatchSettingsFile } from './dispatchSettings.js';
+import { planChanges } from './planChanges.js';
 import { lastUsed, settledStops, withRoute } from './dispatchStops.js';
 import {
   parsePlan,
@@ -1554,16 +1555,6 @@ export class ProjectService {
         this.assertActionAllowed(projectId, { kind: 'update_plan', text: activePlanText });
       };
       checkWithRules();
-      const nextPlan = parsePlan(rendered);
-      if (!nextPlan.ok) throw new Error(nextPlan.problems.join('\n'));
-      const changed = new Set(
-        nextPlan.value.tasks
-          .filter((spec) => {
-            const before = planned.find((entry) => entry.id === spec.id);
-            return !before || JSON.stringify(before) !== JSON.stringify(spec);
-          })
-          .map(({ id }) => id),
-      );
       const result = await this.writePlan(
         record,
         rendered,
@@ -1571,18 +1562,9 @@ export class ProjectService {
         baseVersion,
         checkWithRules,
       );
-      return {
-        version: result.version,
-        tasks: result.tasks.filter(
-          (task) =>
-            changed.has(task.id) ||
-            record.tasks.find((old) => old.id === task.id)?.state !== task.state,
-        ),
-        removed: remove.filter((id) => record.tasks.some((task) => task.id === id)),
-      };
+      return planChanges(rendered, planned, record.tasks, result, remove);
     });
   }
-
   /** The user moved this task's worker, so the harness its plan names moves too. */
   movePlannedHarness(projectId: string, taskId: string, harness: ProviderKind) {
     return this.change(async () => {

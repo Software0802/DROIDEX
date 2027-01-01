@@ -337,7 +337,10 @@ test(
     const input = { task: 'T1', request_id: requested.question.requestId };
     const listed = await callLead('list_agents', {});
     assert.ok(listed.includes(input.request_id));
-    assert.match(listed, /1\. Which example.*First.*2\. Which color/);
+    assert.match(
+      await callLead('list_agents', { task: 'T1' }),
+      /1\. Which example.*First.*2\. Which color/,
+    );
     await callLead('answer_agent', { ...input, text: 'First' }, /one non-empty line/);
     await callLead('answer_agent', { ...input, text: 'First\nBlue' });
     assert.deepEqual((await pending).answers, [

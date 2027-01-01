@@ -1731,7 +1731,7 @@ export function leadTools(
               })),
           ...(onlyTask || start + page.length >= listed.length
             ? {}
-            : { next_after_task: `open:${page.at(-1)?.id}` }),
+            : { next_after_task: `open:${page[page.length - 1].id}` }),
         };
       },
     ),

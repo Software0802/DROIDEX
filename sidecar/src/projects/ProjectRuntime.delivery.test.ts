@@ -118,7 +118,7 @@ test('done Auto-fix and independent starts run together on distinct ports', asyn
     }
     const listing = await call('list_agents', {});
     assert.match(listing, /"running":3/);
-    assert.ok(listing.includes(env.DROIDEX_PORT_RANGE));
+    assert.ok((await call('list_agents', { task: 'T1' })).includes(env.DROIDEX_PORT_RANGE));
     h.runtime.createQueue.push(next);
     assert.match(await call('start_agent', start), /"state":"working"/);
     await next.waitForPrompts(1);

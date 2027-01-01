@@ -331,7 +331,7 @@ test('lead tools choose only matching workers and name every ambiguous target', 
   assert.match(await call('read_handoff', { ...target, worker: 'W2' }), /summary: Reviewed/);
   await call('pr_status', { ...target, worker: 'W2' });
   assert.match(await call('set_wake', { ...wake, worker: 'W2' }), /W2\/pull/);
-  const list = JSON.parse(await call('list_agents', {}));
+  const list = JSON.parse(await call('list_agents', { task: 'T1' }));
   assert.equal(list.running, 2);
   assert.match(list.tasks[0].workers[0].pull_request, /W1\/pull/);
   assert.match(list.tasks[0].workers[1].pull_request, /W2\/pull/);

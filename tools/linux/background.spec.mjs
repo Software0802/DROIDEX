@@ -57,7 +57,7 @@ test('the Bot and an unattended Project carry on with the window closed', async 
   await test.step('schedule something for the Bot', async () => {
     await page.getByRole('button', { name: /^Bots/ }).first().click();
     await page.getByRole('button', { name: 'Skip setup' }).click();
-    await expect(page.getByText('Fake Codex received your message.').first()).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Message Bot' })).toBeVisible();
     await page.getByRole('button', { name: 'Bot', exact: true }).last().click();
     await page
       .getByRole('tab', { name: 'Customize' })

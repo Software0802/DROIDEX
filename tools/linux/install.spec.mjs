@@ -9,6 +9,8 @@ test('Install in the window installs an agent', async () => {
   await click('button', 'Get started');
   const claude = page.locator('.ob-panel').filter({ hasText: 'Claude Code' });
   await expect(claude.getByText('Not installed')).toBeVisible({ timeout: 60_000 });
+  await settle(page);
+  await shot('install-agent-0-nothing-installed');
   await claude.getByRole('button', { name: 'Install', exact: true }).click();
   await settle(page);
   await shot('install-agent-1-offer');

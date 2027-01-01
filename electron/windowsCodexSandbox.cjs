@@ -347,6 +347,12 @@ function sandboxedCodexCommand(invocation, cwd) {
   }
   const app = invocation.command;
   if (!isAbsolute(app)) throw new Error('Windows Codex launchers must use an absolute path.');
+  const localAppData = process.env.LOCALAPPDATA;
+  if (!localAppData || !isAbsolute(localAppData)) {
+    throw new Error(
+      'Windows Codex requires the Windows Local AppData path for AppContainer setup.',
+    );
+  }
   const command = [app, ...invocation.args].map(quoteArgument).join(' ');
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -354,7 +360,15 @@ function sandboxedCodexCommand(invocation, cwd) {
     ),
   );
   const temp = join(home, 'tmp');
-  Object.assign(env, { HOME: home, USERPROFILE: home, CODEX_HOME: home, TEMP: temp, TMP: temp });
+  // Windows uses this path to initialize and redirect the AppContainer's Local AppData.
+  Object.assign(env, {
+    HOME: home,
+    USERPROFILE: home,
+    CODEX_HOME: home,
+    LOCALAPPDATA: localAppData,
+    TEMP: temp,
+    TMP: temp,
+  });
   const environment =
     Object.entries(env)
       .sort(([left], [right]) => left.toUpperCase().localeCompare(right.toUpperCase()))

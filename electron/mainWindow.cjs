@@ -73,6 +73,7 @@ function createMainWindowController({
   forgetShownSimulators,
   cleanupClosedWindow,
   attachPowerTier,
+  onClose,
   getInitialWindowAppearance = defaultWindowAppearance,
 }) {
   const rendererOomRecovery = createRendererOomRecovery();
@@ -166,6 +167,7 @@ function createMainWindowController({
       deliverPendingNotificationOpen();
     });
 
+    if (onClose) mainWindow.on('close', (event) => onClose(event, createdWindow));
     mainWindow.on('closed', () => {
       cancelMainWindowReveal();
       rendererOomRecovery.cancel();

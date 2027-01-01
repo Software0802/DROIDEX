@@ -178,11 +178,12 @@ export class SessionInteractions {
     approval: ProviderApprovalRequest,
   ) => Promise<boolean> | undefined;
   projectGate?: {
+    unattended(appSessionId: string): boolean;
     delegates(appSessionId: string): boolean;
     route(
       appSessionId: string,
       approval: ProviderApprovalRequest,
-    ): MemberGate | ProjectReview | undefined;
+    ): MemberGate | ProjectReview | { kind: 'refuse'; detail: string } | undefined;
     /** Whether a worker's step edits a file outside the folders it may change. */
     outsideFolders(appSessionId: string, approval: GateApproval): boolean;
   };
@@ -255,6 +256,7 @@ export class SessionInteractions {
       );
     };
     return {
+      projectUnattended: () => this.projectGate?.unattended(ref.id) === true,
       isBlockedDuringAutoFix,
       runsUnasked: ({ serverName, toolName }) => {
         const role = botToolRole(this.dependencies.getLiveSession(ref.id)?.summary.botTools);
@@ -262,8 +264,11 @@ export class SessionInteractions {
       },
       requiresApprovalReview: (kind, raw, source) => {
         const live = this.dependencies.getLiveSession(ref.id);
+        const unattended =
+          !!live && this.projectGate?.unattended(live.summary.appSessionId) === true;
         // An interrupting gated agent must still reach decideApproval's Stop gate.
-        if (live && isGatedAgent(live.summary) && live.turn?.interrupting) return true;
+        if (live && (unattended || isGatedAgent(live.summary)) && live.turn?.interrupting)
+          return true;
         // A Bot session's unreviewed steps are a fixed list, not what a classifier lets by.
         if (live?.summary.botTools)
           return (
@@ -274,14 +279,14 @@ export class SessionInteractions {
             })
           );
         if (requestsSandboxAccess(kind, raw) || isBlockedDuringAutoFix(kind, raw)) return true;
-        if (!live || !isGatedAgent(live.summary)) return false;
+        if (!live || (!unattended && !isGatedAgent(live.summary))) return false;
         // PreToolUse observes every step. Only an actual request needs the lead's decision.
         if (source !== 'observation' && this.projectGate?.delegates(live.summary.appSessionId))
           return true;
         const step = { request: { kind, raw }, confirmationType: kind };
         return (
-          classifyApproval(step, worktreeGateContext(live.summary.cwd)) !== 'none' ||
-          !!this.projectGate?.outsideFolders(live.summary.appSessionId, step)
+          classifyApproval(step, { ...worktreeGateContext(live.summary.cwd), unattended }) !==
+            'none' || !!this.projectGate?.outsideFolders(live.summary.appSessionId, step)
         );
       },
       sessionFolder: () => {
@@ -409,10 +414,12 @@ export class SessionInteractions {
   ): Promise<PermissionOutcome> {
     const liveSession = this.dependencies.getLiveSession(sessionId);
     if (!liveSession) return 'cancel';
+    const { appSessionId } = liveSession.summary;
+    const unattended = this.projectGate?.unattended(appSessionId) === true;
     // A Stop ends a gated agent's authority at once: a step it asks for while
     // the provider unwinds is cancelled, not allowed or shown to the user.
-    if (isGatedAgent(liveSession.summary) && liveSession.turn?.interrupting) return 'cancel';
-    const { appSessionId } = liveSession.summary;
+    if ((unattended || isGatedAgent(liveSession.summary)) && liveSession.turn?.interrupting)
+      return 'cancel';
     // Refused before any level, grant or card could let it run.
     if (liveSession.summary.botTools && this.reachesAnotherBots(liveSession.summary, approval))
       return 'refuse';
@@ -442,6 +449,28 @@ export class SessionInteractions {
       return 'cancel';
     const gate =
       projectRole === 'worker' ? this.projectGate?.route(appSessionId, approval) : undefined;
+    const tools = approval.mcpTools ?? [];
+    if (
+      unattended &&
+      projectRole &&
+      tools.length &&
+      tools.every(({ serverName, toolName }) =>
+        shouldAutoApproveProjectTool(serverName, toolName, projectRole),
+      )
+    )
+      return 'proceed_once';
+    if (typeof gate === 'object' && gate.kind === 'refuse') {
+      this.dependencies.emitError({ appSessionId, message: gate.detail });
+      return 'refuse';
+    }
+    const held =
+      unattended &&
+      (projectRole === 'worker'
+        ? gate !== 'none'
+        : classifyApproval(approval, {
+            ...worktreeGateContext(liveSession.summary.cwd),
+            unattended,
+          }) !== 'none');
     const runs =
       projectRole === 'worker'
         ? gate === 'none'
@@ -451,15 +480,14 @@ export class SessionInteractions {
           approval.confirmationType !== COMPUTER_USE_CONFIRMATION &&
           approval.confirmationType !== SIMULATOR_CONFIRMATION &&
           approval.request.kind !== 'spec';
-    if (runs)
+    if (runs && !held)
       return liveSession.closePromise || approval.signal?.aborted ? 'cancel' : 'proceed_once';
-    const tools = approval.mcpTools ?? [];
     const sameSession = () =>
       this.dependencies.getLiveSession(sessionId) === liveSession &&
       liveSession.session === providerSession;
     const isCurrent = () => !approval.signal?.aborted && sameSession();
     const autoApproved = (unattended: boolean) => {
-      if (!isCurrent() || liveSession.closePromise) return false;
+      if (held || !isCurrent() || liveSession.closePromise) return false;
       const autonomy = liveSession.session.autonomy;
       // A Bot session runs its own role's tools, the browser and computer use without a card, nothing else.
       const allowed = (tool: (typeof tools)[number]) =>
@@ -528,7 +556,7 @@ export class SessionInteractions {
       this.scopes.get(appSessionId) === scope;
     const scopeCurrent = () => ownsScope() && !approval.signal?.aborted;
     const grantCurrent = () => scopeCurrent() && isGatedAgent(liveSession.summary);
-    if (!isBotAppCard && grantCurrent()) {
+    if (!held && !isBotAppCard && grantCurrent()) {
       const consume = botRole ? this.consumeBotGrant : this.consumeProjectGrant;
       const consuming = consume?.(appSessionId, approval);
       if (consuming) {
@@ -575,7 +603,7 @@ export class SessionInteractions {
       const canAlwaysAllow =
         request.canAlwaysAllow &&
         Boolean(signature) &&
-        (!isGatedAgent(liveSession.summary) || isBotAppCard);
+        ((!unattended && !isGatedAgent(liveSession.summary)) || isBotAppCard);
       if (canAlwaysAllow && signature && scope.permissionGrants.has(signature)) {
         resolve('proceed_always');
         return;

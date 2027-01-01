@@ -16,6 +16,7 @@ import {
 export interface TurnSettings {
   autonomy: Autonomy;
   role?: LaunchRole;
+  unattended?: boolean;
   model: ProviderModelSettings;
   // The model the thread resolved to, which is what a cleared model goes back
   // to: a turn's overrides stick to the thread, so omitting the field would
@@ -31,14 +32,18 @@ export function turnStartParams(
   settings: TurnSettings,
   media?: TurnMedia,
 ) {
-  const { approvalPolicy, sandbox } = codexAutonomy(settings.autonomy, settings.role);
+  const { approvalPolicy, sandbox } = codexAutonomy(
+    settings.autonomy,
+    settings.role,
+    settings.unattended,
+  );
   const model = settings.model.modelId ?? settings.threadModel;
   return {
     threadId,
     serviceTier: settings.model.fastMode ? 'priority' : 'default',
     input: turnInput(prompt, mentions, media),
     approvalPolicy,
-    ...codexReviewer(settings.role),
+    ...codexReviewer(settings.role, settings.unattended),
     sandboxPolicy: codexSandboxPolicy(sandbox, settings.role),
     ...(model ? { model } : {}),
     ...(settings.model.reasoningEffort ? { effort: settings.model.reasoningEffort } : {}),

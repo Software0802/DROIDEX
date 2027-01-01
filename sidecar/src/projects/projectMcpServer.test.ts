@@ -189,7 +189,7 @@ test('HTTP exposes flat Codex-safe schemas and refuses bad inputs in one plain t
   const { server } = await project(t);
   const client = await connect(t, server);
   const { tools } = await client.listTools();
-  assert.equal(projectToolSet('lead'), 'lead-10');
+  assert.equal(projectToolSet('lead'), 'lead-11');
   assert.equal(tools.length, 26);
   for (const { inputSchema } of tools) {
     assert.doesNotMatch(

@@ -76,7 +76,7 @@ test(
   async (t) => {
     const { h, runtime, projects, id, appSessionId, worker, record } = await runningWorker(t);
     await worker.waitForPrompts(2);
-    await t.waitFor(() => assert.equal(record().tasks[0].reportFollowUps?.W1?.state, 'failed'));
+    await t.waitFor(() => assert.equal(record().reportFollowUps?.W1?.state, 'failed'));
     const member = record().tasks[0].workers[0];
     assert.ok(member.worktree && member.branch);
     await git(member.worktree, ['remote', 'add', 'fork', 'https://github.com/o/r.git']);
@@ -181,7 +181,7 @@ test(
     assert.equal(watches.awaitingProject(appSessionId), true);
     turn.resolve();
     await h.waitForIdle();
-    assert.equal(record().tasks[0].reportFollowUps?.W1?.state, 'reported');
+    assert.equal(record().reportFollowUps?.W1?.state, 'reported');
     assert.equal(worker.prompts.length, 3);
     const passingTurn = worker.deferNextStream();
     conclusion = 'SUCCESS';

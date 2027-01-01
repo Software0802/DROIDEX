@@ -4,7 +4,7 @@ import type { PrWatchPort } from '../pullRequests/prWatchTools.js';
 import type { ProjectService } from './ProjectService.js';
 import { errorMessage } from './projectTools.js';
 import type { ProjectSessions } from './sessions.js';
-import type { ProjectTask, ProjectWorker, WorkerReportFollowUp } from './types.js';
+import type { ProjectRecord, ProjectWorker, WorkerReportFollowUp } from './types.js';
 
 interface WorkerRun {
   projectId: string;
@@ -14,8 +14,8 @@ interface WorkerRun {
   reportFollowUp?: WorkerReportFollowUp;
 }
 
-export function reportFollowUpOf(task: ProjectTask | undefined, worker: ProjectWorker) {
-  const followUp = task?.reportFollowUps?.[worker.id];
+export function reportFollowUpOf(record: ProjectRecord, worker: ProjectWorker) {
+  const followUp = record.reportFollowUps?.[worker.id];
   return followUp?.assignmentId === worker.assignmentId ? followUp : undefined;
 }
 
@@ -35,7 +35,6 @@ export class WorkerReportRecovery {
     const { projectId, taskId, worker } = run;
     const { appSessionId, assignmentId } = worker;
     if (!appSessionId) return;
-    const target = { taskId, workerId: worker.id };
     let followUp = run.reportFollowUp;
     if (followUp?.state === 'failed' || (interrupted && followUp?.state === 'reported')) return;
     const ready = (delivering?: true) => {
@@ -52,7 +51,7 @@ export class WorkerReportRecovery {
         current.assignmentId === assignmentId &&
         current.state === 'working' &&
         !current.pendingStart &&
-        reportFollowUpOf(task, current) === followUp &&
+        reportFollowUpOf(record, current) === followUp &&
         !current.pendingQuestion &&
         !record.waiting.some((item) => item.workerId === worker.id) &&
         !record.wakes.some((wake) => wake.kind === 'time' && wake.resumes === appSessionId) &&
@@ -60,7 +59,14 @@ export class WorkerReportRecovery {
         !prWatch?.status(appSessionId).some(({ checks }) => (checks?.pending ?? 0) > 0)
       );
     };
-    const backgroundWork = () => this.sessions.hasBackgroundWork(appSessionId).catch(() => true);
+    const backgroundWork = async () => {
+      try {
+        return await this.sessions.hasBackgroundWork(appSessionId);
+      } catch {
+        // Another chat can change the process snapshot during the first inspection.
+        return !ready() || this.sessions.hasBackgroundWork(appSessionId).catch(() => true);
+      }
+    };
     if (!ready() || (await backgroundWork()) || !ready()) return;
 
     let reason =
@@ -71,7 +77,8 @@ export class WorkerReportRecovery {
     if (!reason) {
       const requested = { state: 'requested', assignmentId } as const;
       // Persist the request before delivery. A crash can make the receipt ambiguous.
-      if (!(await this.projects.updateReportFollowUp(projectId, target, requested, ready))) return;
+      if (!(await this.projects.updateReportFollowUp(projectId, worker.id, requested, ready)))
+        return;
       followUp = requested;
       if (!ready()) return;
       reason = await this.request(run, appSessionId, ready, backgroundWork);
@@ -82,7 +89,7 @@ export class WorkerReportRecovery {
     const failed: WorkerReportFollowUp = { state: 'failed', assignmentId, note };
     await this.projects.updateReportFollowUp(
       projectId,
-      target,
+      worker.id,
       failed,
       ready,
       `${run.taskTitle ?? worker.title ?? 'Project task'}\n${note}`,
@@ -96,8 +103,7 @@ export class WorkerReportRecovery {
     backgroundWork: () => Promise<boolean>,
   ): Promise<string | undefined> {
     const prompt = `Your previous turn on ${taskTitle ?? worker.title ?? 'this task'} ended without a report. Use report now to update HANDOFF.md with the actual status, what changed, what you verified, and anything still pending. For done, blocked, needs input or stopped, include a short message to the lead. Only report done if the task's requested checks and delivery are complete. This turn is for the report.`;
-    let prepared = false;
-    let deferred = false;
+    const admission = { prepared: false, waiting: false };
     try {
       this.projects.assertActionAllowed(
         projectId,
@@ -107,17 +113,17 @@ export class WorkerReportRecovery {
       const receipt = await this.sessions.deliver(
         appSessionId,
         prompt,
-        () => ready(prepared ? true : undefined),
+        () => ready(admission.prepared ? true : undefined),
         {
           prepare: async () => {
-            deferred = (await backgroundWork()) || !ready();
-            if (deferred) return 'The worker is no longer idle.';
+            admission.waiting = (await backgroundWork()) || !ready();
+            if (admission.waiting) return 'The worker is no longer idle.';
             // Scheduled delivery now owns its new turn. Its streaming update replaces the old one.
-            prepared = true;
+            admission.prepared = true;
           },
         },
       );
-      if (deferred) return;
+      if (admission.waiting) return;
       switch (receipt.status) {
         case 'accepted':
           return;

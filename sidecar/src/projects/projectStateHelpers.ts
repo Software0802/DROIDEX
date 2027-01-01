@@ -139,11 +139,11 @@ export function applyWorkerReport(
     ? undefined
     : { state: 'reported' as const, assignmentId: worker.assignmentId };
   const next = {
-    ...record,
+    ...withReportFollowUp(record, worker.id, followUp),
     tasks: record.tasks.map((t) =>
       t === task
         ? {
-            ...withReportFollowUp(t, worker.id, followUp),
+            ...t,
             handoffFrom: worker.id,
             workers: t.workers.map((w) => (w === current ? worker : w)),
           }
@@ -213,17 +213,14 @@ export function mapWorkers(tasks: ProjectTask[], edit: (worker: ProjectWorker) =
 
 export async function saveReportFollowUp(
   record: ProjectRecord,
-  { taskId, workerId }: { taskId: string; workerId: string },
-  followUp: NonNullable<ProjectTask['reportFollowUps']>[string],
+  workerId: string,
+  followUp: NonNullable<ProjectRecord['reportFollowUps']>[string],
   isCurrent: () => boolean,
   save: (record: ProjectRecord, checkCurrent: () => void) => Promise<void>,
 ): Promise<boolean> {
   const stale = new Error('The worker is no longer waiting to report.');
-  const tasks = record.tasks.map((task) =>
-    task.id === taskId ? withReportFollowUp(task, workerId, followUp) : task,
-  );
   try {
-    await save({ ...record, tasks }, () => {
+    await save(withReportFollowUp(record, workerId, followUp), () => {
       if (!isCurrent()) throw stale;
     });
     return true;
@@ -234,17 +231,17 @@ export async function saveReportFollowUp(
 }
 
 function withReportFollowUp(
-  task: ProjectTask,
+  record: ProjectRecord,
   workerId: string,
-  followUp?: NonNullable<ProjectTask['reportFollowUps']>[string],
-): ProjectTask {
-  if (!followUp && !task.reportFollowUps?.[workerId]) return task;
+  followUp?: NonNullable<ProjectRecord['reportFollowUps']>[string],
+): ProjectRecord {
+  if (!followUp && !record.reportFollowUps?.[workerId]) return record;
   const reportFollowUps = followUp
-    ? { ...task.reportFollowUps, [workerId]: followUp }
+    ? { ...record.reportFollowUps, [workerId]: followUp }
     : Object.fromEntries(
-        Object.entries(task.reportFollowUps ?? {}).filter(([id]) => id !== workerId),
+        Object.entries(record.reportFollowUps ?? {}).filter(([id]) => id !== workerId),
       );
-  return { ...task, reportFollowUps };
+  return { ...record, reportFollowUps };
 }
 
 export function ownsGate(record: ProjectRecord, gate: Gate): boolean {
@@ -987,7 +984,6 @@ export function projectView(
         title: planTitle,
         state,
         workers,
-        reportFollowUps,
         resolvedSummary,
         resolvedAt,
         dependsOn,
@@ -1048,9 +1044,9 @@ export function projectView(
               ...(appSessionId && { appSessionId }),
               ...(pullRequestUrl && { pullRequestUrl }),
               ...(lastReport && { lastReport }),
-              ...(reportFollowUps?.[id]?.state === 'failed' &&
-                reportFollowUps[id].assignmentId === assignmentId && {
-                  missingReport: reportFollowUps[id].note,
+              ...(record.reportFollowUps?.[id]?.state === 'failed' &&
+                record.reportFollowUps[id].assignmentId === assignmentId && {
+                  missingReport: record.reportFollowUps[id].note,
                 }),
               ...(state === 'paused' && pauseReason && { pauseReason }),
               ...(state === 'paused' &&

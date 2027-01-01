@@ -3013,7 +3013,7 @@ export class ProjectService {
 
   updateReportFollowUp(
     projectId: string,
-    target: { taskId: string; workerId: string },
+    workerId: string,
     followUp: WorkerReportFollowUp,
     isCurrent: () => boolean,
     notice?: string,
@@ -3026,7 +3026,7 @@ export class ProjectService {
         : record.inbox;
       return saveReportFollowUp(
         { ...record, inbox },
-        target,
+        workerId,
         followUp,
         isCurrent,
         async (next, check) => {

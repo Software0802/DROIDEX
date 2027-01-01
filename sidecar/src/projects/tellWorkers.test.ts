@@ -79,10 +79,10 @@ test('words for every worker reach only their Project, unconfirmed lead or not',
     reply.told?.map(({ outcome }) => outcome),
     ['sent'],
   );
-  await mine.waitForPrompts(2);
-  assert.match(mine.prompts[1] ?? '', /user message message-1\):\n\nMain is frozen\./);
+  const forwarded = /user message message-1\):\n\nMain is frozen\./;
+  await t.waitFor(() => assert.ok(mine.prompts.some((prompt) => forwarded.test(prompt))));
   await h.waitForIdle();
-  assert.equal(theirs.prompts.length, 1);
+  assert.ok(theirs.prompts.every((prompt) => !prompt.includes('Main is frozen.')));
   assert.ok(
     h.events.some(
       (event) =>

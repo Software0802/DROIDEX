@@ -670,7 +670,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           (delivering) => {
             const generation = this.manager.chatGeneration(appSessionId);
             return (
-              (delivering || this.workerTurns.get(appSessionId) === turn) &&
+              (delivering ?? this.workerTurns.get(appSessionId) === turn) &&
               !turn.reportedOrInterrupted &&
               !turn.pendingActions &&
               (generation === turn.generation || (disconnected && generation === undefined)) &&
@@ -718,7 +718,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           taskId: task.id,
           taskTitle: task.title,
           worker,
-          reportFollowUp: reportFollowUpOf(task, worker),
+          reportFollowUp: reportFollowUpOf(record, worker),
           cwd: record.cwd,
           worktree,
           branch: worker.branch,

@@ -375,7 +375,7 @@ test(
     assert.deepEqual(await inbox(), [
       'T2 (W1, builder, Droid) reported done: T2 done\nVerified the result.',
     ]);
-    assert.equal(projects.find(id)?.tasks[1].reportFollowUps?.W1, undefined);
+    assert.equal(projects.find(id)?.reportFollowUps?.W1, undefined);
   },
 );
 
@@ -736,14 +736,12 @@ test('after a restart the lead hears of a working worker with no turn, unless it
       title: 'Verify the handoff',
       state: 'working',
       workers: [{ ...worker('W3', 'follow-up'), assignmentId: 'follow-up-run' }],
-      reportFollowUps: { W3: { state: 'requested', assignmentId: 'follow-up-run' } },
     },
     {
       id: 'T4',
       title: 'Keep the saved progress',
       state: 'working',
       workers: [{ ...worker('W4', 'reported'), assignmentId: 'reported-run' }],
-      reportFollowUps: { W4: { state: 'reported', assignmentId: 'reported-run' } },
     },
   ]);
   t.after(async () => {
@@ -756,6 +754,18 @@ test('after a restart the lead hears of a working worker with no turn, unless it
     note: 'The limit resets.',
     resumes: 'limited',
   });
+  await projects.updateReportFollowUp(
+    id,
+    'W3',
+    { state: 'requested', assignmentId: 'follow-up-run' },
+    () => true,
+  );
+  await projects.updateReportFollowUp(
+    id,
+    'W4',
+    { state: 'reported', assignmentId: 'reported-run' },
+    () => true,
+  );
   historyLoaded.resolve();
   await runtime.start();
   await runtime.reportStoppedWorkers();

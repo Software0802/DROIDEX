@@ -62,7 +62,6 @@ export interface ProjectTask {
   title?: string;
   state: ProjectTaskState;
   workers: ProjectWorker[];
-  reportFollowUps?: Record<string, WorkerReportFollowUp>;
   /** The workers whose BRIEF.md and HANDOFF.md the task folder's copies mirror. */
   briefFrom?: string;
   handoffFrom?: string;
@@ -625,6 +624,7 @@ export interface ProjectRecord {
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];
   tasks: ProjectTask[];
+  reportFollowUps?: Record<string, WorkerReportFollowUp>;
   dispatch?: ProjectDispatch;
   /** Monotonic revision incremented on every acceptance condition add/edit/delete/bind/unbind. */
   conditionRevision?: number;

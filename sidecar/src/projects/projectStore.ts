@@ -584,6 +584,19 @@ const recordShape = {
         .strict(),
     )
     .optional(),
+  reportFollowUps: z
+    .record(
+      workerId,
+      z.discriminatedUnion('state', [
+        z
+          .object({ state: z.enum(['requested', 'reported']), assignmentId: text.optional() })
+          .strict(),
+        z
+          .object({ state: z.literal('failed'), assignmentId: text.optional(), note: text })
+          .strict(),
+      ]),
+    )
+    .optional(),
   tasks: z.array(
     z
       .object({
@@ -607,19 +620,6 @@ const recordShape = {
           .optional(),
         state: z.enum(PROJECT_TASK_STATES),
         workers: z.array(worker),
-        reportFollowUps: z
-          .record(
-            workerId,
-            z.discriminatedUnion('state', [
-              z
-                .object({ state: z.enum(['requested', 'reported']), assignmentId: text.optional() })
-                .strict(),
-              z
-                .object({ state: z.literal('failed'), assignmentId: text.optional(), note: text })
-                .strict(),
-            ]),
-          )
-          .optional(),
         briefFrom: workerId.optional(),
         handoffFrom: workerId.optional(),
         resolvedSummary: boundedText(400).optional(),

@@ -54,6 +54,7 @@ function readBuildMetadata() {
       updateInstallMode: 'sparkle',
       isSignedRelease: false,
       posthog: {},
+      appName: '',
     };
   }
   try {
@@ -64,6 +65,8 @@ function readBuildMetadata() {
       updateInstallMode: metadata.updateInstallMode === 'automatic' ? 'automatic' : 'sparkle',
       isSignedRelease: metadata.isSignedRelease === true,
       posthog: metadata.posthog || {},
+      // Set by a package that ships under its own name, such as the Linux one.
+      appName: typeof metadata.appName === 'string' ? metadata.appName : '',
     };
   } catch {
     return {
@@ -72,6 +75,7 @@ function readBuildMetadata() {
       updateInstallMode: 'sparkle',
       isSignedRelease: false,
       posthog: {},
+      appName: '',
     };
   }
 }

@@ -8,6 +8,7 @@ import {
   AUTONOMY_LABELS,
   AUTONOMY_LEVELS,
 } from '../lib/autonomy';
+import { useHostPlatform } from '../lib/hostComputer';
 import type { BypassConfirmDialogProps } from './BypassConfirmDialog';
 import { Chip } from './ui/Chip';
 import { cn } from './ui/cn';
@@ -28,6 +29,7 @@ export const SHORT_LABELS: Record<Autonomy, string> = {
 // In the composer the pill already says which chat it belongs to; only the
 // settings copy needs to say what its choice applies to.
 const CHAT_HEADING = 'When should the agent ask first?';
+const WINDOWS_CODEX_LEVELS = ['off', 'low'] as const;
 const HEADINGS: Record<AutonomyScope, string> = {
   draft: CHAT_HEADING,
   session: CHAT_HEADING,
@@ -84,6 +86,9 @@ export default function AutonomySelector({
   const [prevValue, setPrevValue] = useState(value);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const consequenceId = useId();
+  const windowsCodex = useHostPlatform() === 'win32' && (!provider || provider === 'codex');
+  const levels = windowsCodex ? WINDOWS_CODEX_LEVELS : AUTONOMY_LEVELS;
+  const current = windowsCodex && value !== 'off' ? 'low' : value;
 
   // Clear stale menu/dialog state whenever a change is pending or another
   // surface already moved the session into bypass.
@@ -121,7 +126,7 @@ export default function AutonomySelector({
   // Each level's number picks it; Menu owns the arrows and type-ahead.
   const pickByNumber = (e: KeyboardEvent<HTMLDivElement>) => {
     if (pending || e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
-    const level = AUTONOMY_LEVELS.at(Number(e.key) - 1);
+    const level = levels.at(Number(e.key) - 1);
     if (!level) return;
     e.preventDefault();
     choose(level);
@@ -129,9 +134,9 @@ export default function AutonomySelector({
 
   const title = pending
     ? 'Updating autonomy…'
-    : `${AUTONOMY_LABELS[value]} — ${AUTONOMY_DESCRIPTIONS[value]}`;
+    : `${AUTONOMY_LABELS[current]} — ${AUTONOMY_DESCRIPTIONS[current]}`;
 
-  const consequence = autonomyConsequence(provider, value);
+  const consequence = autonomyConsequence(provider, current);
 
   return (
     <>
@@ -144,7 +149,7 @@ export default function AutonomySelector({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-busy={pending}
-        aria-label={`Autonomy: ${AUTONOMY_LABELS[value]}`}
+        aria-label={`Autonomy: ${AUTONOMY_LABELS[current]}`}
         title={title}
         className={compact ? 'touch-target shrink-0' : undefined}
       >
@@ -152,14 +157,14 @@ export default function AutonomySelector({
           <span
             className={cn(
               'truncate [@container(max-width:329px)]:hidden',
-              !pending && levelTone(value),
+              !pending && levelTone(current),
             )}
           >
-            {SHORT_LABELS[value]}
+            {SHORT_LABELS[current]}
           </span>
         ) : (
-          <span className={cn('truncate', !pending && levelTone(value))}>
-            {AUTONOMY_LABELS[value]}
+          <span className={cn('truncate', !pending && levelTone(current))}>
+            {AUTONOMY_LABELS[current]}
           </span>
         )}
       </Chip>
@@ -176,13 +181,13 @@ export default function AutonomySelector({
         onKeyDown={pickByNumber}
       >
         <Menu.Label>{HEADINGS[scope]}</Menu.Label>
-        {AUTONOMY_LEVELS.map((level) => (
+        {levels.map((level) => (
           <Fragment key={level}>
             {level === 'bypass' && <Menu.Divider />}
             <Menu.Item
               danger={level === 'bypass'}
-              checked={level === value}
-              aria-describedby={level === value && consequence ? consequenceId : undefined}
+              checked={level === current}
+              aria-describedby={level === current && consequence ? consequenceId : undefined}
               onSelect={() => {
                 choose(level);
               }}
@@ -200,7 +205,7 @@ export default function AutonomySelector({
         {consequence && <Menu.Note id={consequenceId}>{consequence}</Menu.Note>}
       </Menu>
 
-      {confirmBypassOpen && !pending && (
+      {confirmBypassOpen && !pending && !windowsCodex && (
         <BypassConfirmDialog scope={scope} onCancel={cancelBypass} onConfirm={confirmBypass} />
       )}
     </>

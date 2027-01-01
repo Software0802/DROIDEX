@@ -326,6 +326,8 @@ const powerTier = createPowerTier({
 });
 
 app.setName(appName);
+if (process.platform === 'win32' && buildMetadata.appUserModelId)
+  app.setAppUserModelId(buildMetadata.appUserModelId);
 // Must run before the app is ready: the renderer loads transcript images through
 // this scheme, and Chromium only treats it as a normal, fetchable origin when it
 // is declared up front.

@@ -3,6 +3,7 @@ import { useHarnessClis } from '../../hooks/useHarnessClis';
 import type { OnboardingController } from '../../hooks/useOnboarding';
 import { useStoreSelector } from '../../hooks/useStore';
 import { bridge } from '../../lib/bridge';
+import { useHostPlatform } from '../../lib/hostComputer';
 import {
   checkHarnessClis,
   detectEnv,
@@ -37,6 +38,7 @@ export function recheckAgents(): void {
 export function useAgentSetup(controller: OnboardingController) {
   const { env, installing, installLog, lastResult, install: installDroid } = controller;
   const providerStatuses = useStoreSelector((state) => state.providerStatuses);
+  const platform = useHostPlatform();
   const clis = useHarnessClis();
   const [droidChannel, setDroidChannel] = useState<InstallChannel | null>(null);
   const [harnessRuns, setHarnessRuns] = useState<InstallRuns>(() => mapHarnesses(() => null));
@@ -65,14 +67,14 @@ export function useAgentSetup(controller: OnboardingController) {
 
   const statuses = useMemo<AgentStatuses>(() => {
     return mapHarnesses((provider) =>
-      provider === 'droid'
+      provider === 'droid' && platform !== 'win32'
         ? droidStatus(env)
         : harnessStatus(
             providerStatuses.find((status) => status.provider === provider),
             clis?.find((cli) => cli.provider === provider),
           ),
     );
-  }, [env, providerStatuses, clis]);
+  }, [env, providerStatuses, clis, platform]);
 
   let droidRun: InstallRun | null = null;
   if (droidChannel !== null && installing === 'install') {

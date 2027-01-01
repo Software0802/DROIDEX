@@ -18,7 +18,7 @@ import { Card } from '../ui/Card';
 import { SectionHeader } from '../ui/SectionHeader';
 import { Select, type SelectOption } from '../ui/Select';
 import { useVaultAction } from './useVaultAction';
-import { hostNoun, isLinuxHost } from '../../lib/hostComputer';
+import { hostNoun, hostPlatform } from '../../lib/hostComputer';
 
 /**
  * Settings › Passwords & keys › Agents outside DROIDEX: Claude Code and Codex in the
@@ -58,12 +58,15 @@ export function OutsideAgentsSettings() {
     />
   );
   if (!listing) {
+    const platform = hostPlatform();
     return (
       <section className="mt-10">
         {header}
         <p className="text-caption text-danger" role="alert">
-          Your connected agents could not be read. Unlock the{' '}
-          {isLinuxHost() ? 'keyring' : 'keychain'} and restart DROIDEX.
+          Your connected agents could not be read.{' '}
+          {platform === 'win32'
+            ? 'Restart DROIDEX and try again.'
+            : `Unlock the ${platform === 'linux' ? 'keyring' : 'keychain'} and restart DROIDEX.`}
         </p>
       </section>
     );

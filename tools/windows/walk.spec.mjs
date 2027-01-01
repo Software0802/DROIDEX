@@ -1,11 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { appContainerProfileCommand } from '../../electron/windowsCodexSandbox.cjs';
-import { windowsSystemFile } from '../../electron/windowsPowerShell.cjs';
 import { passWelcome } from '../linux/app.mjs';
+import { prepareWalkCodex } from './walk-codex.mjs';
 
 const project = 'Windows Project walkthrough';
 const task = 'Write the walkthrough note';
@@ -36,26 +35,7 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
   const repo = join(scratch, '开发仓库');
   const home = join(scratch, 'Codex 工具');
   const profile = join(scratch, '桌面资料');
-  mkdirSync(repo);
-  mkdirSync(join(home, 'tmp'), { recursive: true });
-  copyFileSync(process.execPath, join(home, 'node.exe'));
-  const cliPackage = join(home, 'node_modules', '@openai', 'codex');
-  mkdirSync(join(cliPackage, 'bin'), { recursive: true });
-  writeFileSync(join(cliPackage, 'package.json'), JSON.stringify({ type: 'module' }));
-  copyFileSync(resolve('tools/linux/fake-codex.mjs'), join(cliPackage, 'bin', 'codex.js'));
-  const shim = join(home, 'Codex.CMD');
-  writeFileSync(shim, '@echo off\r\n"%~dp0node.exe" "%~dp0node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
-  const appContainer = appContainerProfileCommand();
-  const sid = execFileSync(appContainer.file, appContainer.args, { encoding: 'utf8', windowsHide: true }).trim();
-  expect(sid).toMatch(/^S-1-15-2-(?:\d+-)*\d+$/);
-  for (const directory of [home, repo]) {
-    execFileSync(windowsSystemFile('icacls.exe'), [directory, '/grant', `*${sid}:(OI)(CI)M`], {
-      windowsHide: true,
-    });
-    execFileSync(windowsSystemFile('icacls.exe'), [directory, '/setintegritylevel', '(OI)(CI)L'], {
-      windowsHide: true,
-    });
-  }
+  const shim = prepareWalkCodex(home, repo);
   git(repo, 'init', '-b', 'main');
   git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');
   git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
@@ -180,6 +160,8 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       page.setDefaultTimeout(20_000);
       await page.getByTestId('sidebar-project').filter({ hasText: project }).click();
       await expect(page.getByText(task).first()).toBeVisible();
+      await expect(page.getByText('Finish setting up Droid to start running agents.')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Autonomy: Auto-accept edits' })).toBeVisible();
       const result = await page.evaluate(async ({ repo, worker }) =>
         window.droidex.gitRemoveWorktree(repo, { path: worker }), { repo, worker });
       expect(result).toMatchObject({ ok: true });

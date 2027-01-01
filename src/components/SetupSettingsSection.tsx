@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useOnboarding } from '../hooks/useOnboarding';
 import { desktopApi, isRemoteClient } from '../lib/desktop';
 import { usePrivacyMode } from '../lib/privacyMode';
+import { usesManualAppUpdates } from '../lib/hostComputer';
 import { getAppVersion } from '../lib/onboarding';
 import {
   appUpdateLabel,
@@ -45,6 +46,7 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
   };
 
   const privacyMode = usePrivacyMode();
+  const manualUpdates = usesManualAppUpdates();
   const cliAuto = onboarding?.cliAutoUpdate ?? true;
   const appAuto = onboarding?.localAppAutoUpdate ?? false;
   const signedIn = Boolean(env?.auth.loginPresent) || Boolean(env?.auth.apiKeyConfigured);
@@ -56,9 +58,11 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
     setChecking(false);
   };
 
-  const hasUpdate = update !== null && update.status !== 'idle';
+  const hasUpdate = !manualUpdates && update !== null && update.status !== 'idle';
   let updateStatus = `Installed v${appVersion}`;
-  if (hasUpdate) {
+  if (manualUpdates) {
+    updateStatus += '. To update, quit DROIDEX and run the newer installer.';
+  } else if (hasUpdate) {
     updateStatus = appUpdateLabel(update);
     if (update.status === 'available') updateStatus = `${update.version} is available`;
     else if (update.status === 'downloading') updateStatus += `, ${String(update.percent)}%`;
@@ -155,7 +159,7 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
         >
           {hasUpdate && <AppUpdateButton update={update} />}
           {/* A phone shows the laptop's version, and only the laptop can update it. */}
-          {!hasUpdate && !isRemoteClient() && (
+          {!manualUpdates && !hasUpdate && !isRemoteClient() && (
             <Button
               size="sm"
               onClick={() => {
@@ -167,17 +171,19 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
             </Button>
           )}
         </SettingRow>
-        <SettingRow
-          switchControl
-          label="Keep DROIDEX up to date"
-          description="Off by default in this local version. An official release replaces it when you restart or quit."
-        >
-          <Switch
+        {!manualUpdates && (
+          <SettingRow
+            switchControl
             label="Keep DROIDEX up to date"
-            checked={appAuto}
-            onChange={(v) => void onboard.patch({ localAppAutoUpdate: v })}
-          />
-        </SettingRow>
+            description="Off by default in this local version. An official release replaces it when you restart or quit."
+          >
+            <Switch
+              label="Keep DROIDEX up to date"
+              checked={appAuto}
+              onChange={(v) => void onboard.patch({ localAppAutoUpdate: v })}
+            />
+          </SettingRow>
+        )}
       </Card>
 
       <SectionHeader title="Onboarding" />

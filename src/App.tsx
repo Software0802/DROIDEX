@@ -29,6 +29,7 @@ import {
 import { isEmbedded } from './lib/embed';
 import { archiveLegacyProjectThreads } from './lib/legacyProjectThreads';
 import { isRemoteClient, terminalHasChildren } from './lib/desktop';
+import { useHostPlatform } from './lib/hostComputer';
 import { hasNativeBrowser } from './lib/nativeBrowser';
 import { chatOrganization } from './lib/chatMetadata';
 import Sidebar from './components/Sidebar';
@@ -795,7 +796,9 @@ function AppShell() {
         (status) => status.provider !== 'droid' && status.readiness === 'ready',
       ),
   );
+  const platform = useHostPlatform();
   const setupBlocker =
+    platform !== 'win32' &&
     !showWizard &&
     !embedded &&
     onboard.ready &&

@@ -1,4 +1,4 @@
-import { hostNoun, isLinuxHost } from '../../lib/hostComputer';
+import { hostNoun } from '../../lib/hostComputer';
 import { dictationApi } from './api';
 
 export type MicrophoneProblem = 'denied' | 'restricted' | 'unavailable' | 'failed';
@@ -21,7 +21,7 @@ export async function microphoneProblem(error: unknown): Promise<MicrophoneProbl
 
 export function microphoneSettingsAction() {
   const api = dictationApi();
-  if (!api || isLinuxHost()) return undefined;
+  if (!api) return undefined;
   return { label: 'Open System Settings', open: () => api.openMicrophoneSettings() };
 }
 

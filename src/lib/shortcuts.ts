@@ -84,7 +84,7 @@ export const keysLabel = (apple: string, other: string) => (APPLE ? apple : othe
 export const terminalClipboardAction = (
   event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>,
 ): 'copy' | 'paste' | null => {
-  if (!LINUX || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return null;
+  if (APPLE || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return null;
   if (event.code === 'KeyC') return 'copy';
   return event.code === 'KeyV' ? 'paste' : null;
 };

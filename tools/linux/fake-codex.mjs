@@ -123,7 +123,9 @@ function ask(method, params, name) {
 // What a lead or a worker does in one turn; any other chat only replies.
 async function work(thread, text) {
   const names = thread.given.flatMap((entry) => entry.tools.map((tool) => tool.name));
-  if (names.includes('start_agent')) await lead(thread, text);
+  if (text.includes('Windows Canvas compile check') && names.includes('canvas_create'))
+    await compileCanvas(thread);
+  else if (names.includes('start_agent')) await lead(thread, text);
   else if (names.includes('report')) await worker(thread);
   else if (text === 'Request the Windows walkthrough approval.') {
     await ask('item/commandExecution/requestApproval', {
@@ -134,6 +136,30 @@ async function work(thread, text) {
       reason: 'Windows walkthrough approval',
     }, 'windows-approval');
   }
+}
+
+async function compileCanvas(thread) {
+  const board = await call(thread, 'canvas_read', {});
+  if (!board.success) return;
+  const { pinned } = JSON.parse(board.contentItems[0].text);
+  const response = await call(thread, 'canvas_create', {
+    mutationId: 'windows-create',
+    frames: [
+      { name: 'Windows Canvas check', width: 440, height: 280, designSystem: pinned.designSystem },
+    ],
+  });
+  if (!response.success) return;
+  const { created } = JSON.parse(response.contentItems[0].text);
+  await call(thread, 'canvas_write', {
+    mutationId: 'windows-write',
+    designId: created.frames[0].designId,
+    expectedRevisionId: null,
+    files: {
+      'main.tsx': `export default function Main() {
+  return <main className="p-8 text-xl">你好，Canvas！</main>;
+}`,
+    },
+  });
 }
 
 async function lead(thread, text) {

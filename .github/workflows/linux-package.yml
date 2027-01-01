@@ -10,9 +10,12 @@ on:
       - electron-builder*.cjs
       - electron/apiKeyStore.cjs
       - electron/appPaths.cjs
+      - electron/appQuit.cjs
       - electron/instanceIdentity.cjs
       - electron/main.cjs
+      - electron/mainWindow.cjs
       - electron/secretsFile.cjs
+      - electron/tray.cjs
       - package.json
       - package-lock.json
       - packages/protocol/src/harnesses.ts
@@ -114,7 +117,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y dbus xvfb xdotool x11-utils imagemagick weston gnome-keyring \
-            tesseract-ocr fonts-noto-cjk
+            tesseract-ocr fonts-noto-cjk openbox python3-gi
       - name: Install, start, upgrade and remove
         run: bash tools/linux/check-install.sh package/*.deb
         env:
@@ -153,7 +156,7 @@ jobs:
           sudo apt-get update
           # Every Ubuntu desktop has the Chinese fonts; these machines do not.
           sudo apt-get install -y dbus xvfb xdotool x11-utils imagemagick gnome-keyring \
-            fonts-noto-cjk
+            fonts-noto-cjk python3-gi
       - name: Walk through the installed app
         run: bash tools/linux/walk.sh package/*.deb
         env:

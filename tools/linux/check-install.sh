@@ -91,6 +91,137 @@ settings() {
   quit_with_keyboard
 }
 
+# The app's own key for closing its window, as a person would press it.
+close_window() {
+  xdotool windowfocus --sync "$(window)"
+  xdotool key --clearmodifiers ctrl+shift+w
+}
+no_window() { ! window; }
+service() { pgrep -f 'utility-sub-type=node[.]mojom[.]NodeService' | sort | tr '\n' ' '; }
+
+# A second launch hands over to the running app, whose window comes back.
+launch_again() {
+  env DROIDEX_CHECK_MARK=1 timeout 60 droidex-dev >"$EVIDENCE_DIR/$1.log" 2>&1 ||
+    fail 'the second launch did not exit cleanly'
+  grep -q 'another instance already owns' "$EVIDENCE_DIR/$1.log" || fail 'a second app started'
+  until_ok 30 window
+  kill -0 "$app_pid" || fail 'the first app is gone'
+}
+
+# With a top bar, closing the window leaves the app running behind its icon.
+tray() {
+  start_tray_host
+  trap 'kill "$tray_host_pid"' EXIT
+  open_app tray
+  until_ok 30 test -s "$tray_item"
+  before=$(service)
+  [ -n "$before" ] || fail 'the background service is not running'
+  close_window
+  until_ok 20 no_window
+  sleep 40 # Longer than the wait before an idle background service is stopped.
+  [ "$(service)" = "$before" ] || fail 'the background service did not survive the closed window'
+  shot tray-1-closed
+
+  launch_again tray-second
+  close_window
+  until_ok 20 no_window
+  python3 "$here/tray-host.py" "$tray_item" click 'Open DROIDEX Dev'
+  until_ok 30 window
+  sleep 8
+  shot tray-2-reopened
+  [ "$(service)" = "$before" ] || fail 'reopening restarted the background service'
+  close_window
+  until_ok 20 no_window
+  python3 "$here/tray-host.py" "$tray_item" click 'Quit DROIDEX Dev'
+  expect_clean_exit
+}
+
+# The app's question: its one visible window that belongs to another.
+dialog() {
+  local id
+  for id in $(xdotool search --onlyvisible --class .); do
+    if xprop -id "$id" WM_TRANSIENT_FOR | grep -q 'window id'; then
+      echo "$id"
+      return 0
+    fi
+  done
+  return 1
+}
+no_dialog() { ! dialog; }
+
+# What the app logged about closing its window.
+requests() { grep -c '^\[window\] close requested' "$app_log" || true; }
+note_focus() {
+  echo "$1: window=$(window) focus=$(xdotool getwindowfocus) active=$(xdotool getactivewindow)" |
+    tee -a "$EVIDENCE_DIR/no-tray-close.txt"
+}
+# The close button openbox draws at the right of the window's title bar.
+click_title_close() { xdotool mousemove 1428 9 click 1; }
+
+# Clicks an answer with the mouse once the app has asked. GTK lays the three
+# buttons in equal thirds along the bottom: 0 Cancel, 1 Minimize, 2 Quit.
+answer() {
+  local asked WINDOW X Y WIDTH HEIGHT SCREEN
+  (until_ok 20 dialog) || {
+    shot "no-tray-$2-missing"
+    note_focus "$2, no question"
+    grep '^\[window\]' "$app_log" || true
+    fail "the app did not ask ($2), after $(requests) close requests"
+  }
+  asked=$(dialog)
+  sleep 2
+  shot "no-tray-$2"
+  eval "$(xdotool getwindowgeometry --shell "$asked")"
+  xdotool mousemove --window "$asked" $((WIDTH * (2 * $1 + 1) / 6)) $((HEIGHT - 17)) click 1
+  until_ok 20 no_dialog
+}
+
+# Without one, closing asks: the window must never vanish with the app running.
+no_tray() {
+  openbox >"$EVIDENCE_DIR/openbox.log" 2>&1 &
+  wm_pid=$!
+  trap 'kill "$wm_pid"' EXIT
+  open_app no-tray
+  main_window=$(window)
+  before=$(service)
+
+  note_focus 'first close'
+  close_window
+  answer 0 1-cancel
+  sleep 3
+  window >/dev/null || fail 'Cancel closed the window'
+  kill -0 "$app_pid" || fail 'Cancel quit the app'
+
+  close_window
+  answer 1 2-minimize
+  until_ok 20 no_window
+  xprop -id "$main_window" WM_STATE | grep -q 'Iconic' || fail 'Minimize did not minimize the window'
+  kill -0 "$app_pid" || fail 'Minimize quit the app'
+  [ "$(service)" = "$before" ] || fail 'minimizing stopped the background service'
+  launch_again no-tray-second
+
+  # Closing again after being restored, first by key without touching the window.
+  # A key the app never received is the desktop's focus; one it received must ask.
+  sent=$(requests)
+  note_focus 'key after restore'
+  xdotool key --clearmodifiers ctrl+shift+w
+  sleep 3
+  if [ "$(requests)" -gt "$sent" ]; then
+    echo 'key after restore: the app received the close' | tee -a "$EVIDENCE_DIR/no-tray-close.txt"
+    answer 0 3-restored-key
+  else
+    echo 'key after restore: no close reached the app' | tee -a "$EVIDENCE_DIR/no-tray-close.txt"
+  fi
+
+  # Then by the title bar, as a person would.
+  sent=$(requests)
+  click_title_close
+  sleep 3
+  [ "$(requests)" -gt "$sent" ] || fail 'the title bar button sent no close request'
+  answer 2 4-quit
+  expect_clean_exit
+}
+
 # A packaged app must refuse to be driven through a debugging port.
 debug_port() {
   start_app debug-port --remote-debugging-port=4111
@@ -149,7 +280,7 @@ removal() {
 # Each stage runs even after another failed, so one run shows every problem. A
 # stage is a subshell of its own, so that `set -e` still stops inside it.
 failed=()
-for stage in first_run settings debug_port wayland upgrade removal; do
+for stage in first_run settings tray no_tray debug_port wayland upgrade removal; do
   echo "== $stage"
   set +e
   (

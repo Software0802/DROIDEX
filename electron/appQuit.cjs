@@ -12,6 +12,7 @@ function installAppQuit({
   getMainWindow,
   openMainWindow,
   keepsSidecarWithoutWindows,
+  hasTrayIcon = () => false,
   isRestartConfirmed,
   hideWindows,
   saveDocuments,
@@ -38,11 +39,12 @@ function installAppQuit({
   });
 
   // macOS keeps the app open without windows, so agents still working keep
-  // their sidecar until they finish or the user quits.
+  // their sidecar until they finish or the user quits. Linux does so while a
+  // top bar icon can bring the window back, and keeps the sidecar until Quit.
   app.on('window-all-closed', () => {
     // electron-updater closes the windows itself before it quits the app.
     if (isRestartConfirmed()) return;
-    if (platform !== 'darwin') {
+    if (platform !== 'darwin' && !hasTrayIcon()) {
       app.quit();
       return;
     }
@@ -86,7 +88,7 @@ function installAppQuit({
   }
 
   function needsSidecar() {
-    return keepsSidecarWithoutWindows() || Boolean(getMainWindow());
+    return hasTrayIcon() || keepsSidecarWithoutWindows() || Boolean(getMainWindow());
   }
 
   async function stopSidecarWhenIdle(hasAsked) {
@@ -178,7 +180,10 @@ function installAppQuit({
     return response === 1;
   }
 
-  return { confirmRestart };
+  // True once only the exit itself is left, which nothing may hold up.
+  const isExiting = () => isReadyToExit || isRestartConfirmed();
+
+  return { confirmRestart, isExiting };
 }
 
 function workingMessage(working) {

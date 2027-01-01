@@ -1,5 +1,6 @@
 // The walkthrough of an installed app: open it, send a message, use the
-// terminal, check that it speaks of Ubuntu, and reach it from a phone.
+// terminal, check that it speaks of Ubuntu, and reach it from a phone, also once
+// its window is closed to the top bar.
 // tools/linux/walk.sh starts the app with the fake Codex, beside a local relay
 // and web client, and quits it.
 import { Buffer } from 'node:buffer';
@@ -14,6 +15,7 @@ const repository = process.env.DROIDEX_WALK_REPOSITORY;
 const evidence = process.env.EVIDENCE_DIR;
 const relayUrl = process.env.DROIDEX_WALK_RELAY_URL;
 const clientUrl = process.env.DROIDEX_WALK_CLIENT_URL;
+const trayItem = process.env.DROIDEX_WALK_TRAY_ITEM;
 
 // What only a Mac calls things. None of it may show on Ubuntu.
 const MAC_ONLY = /⌘|⌥|⌃|⇧|\bMacs?\b|\bmacOS\b|Keychain|\bFinder\b/;
@@ -31,7 +33,12 @@ function authenticatorCode(secret, step) {
 }
 
 test('the installed app works and speaks like an Ubuntu app', async () => {
-  const { browser, page, click, shot } = await openApp();
+  const app = await openApp();
+  const { browser } = app;
+  // The window is closed and reopened below, which makes a new page.
+  let { page } = app;
+  const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
+  const shot = (name) => page.screenshot({ path: path.join(evidence, `${name}.png`) });
   // A stuck action fails with its reason rather than running out the whole test.
   page.setDefaultTimeout(30_000);
   const errors = [];
@@ -201,9 +208,46 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await expect(phone.getByText('stay on this computer')).toBeVisible();
     await expect(phone.getByText('this Mac')).toHaveCount(0);
     await phoneShot('walk-11-phone-this-computer');
+
+    // Back from Settings to the chat made on the computer, then the computer's
+    // window goes, as a person closes it, and the phone carries on. A new chat
+    // on this phone would start with Droid, which is not set up here.
+    await phone.getByRole('button', { name: 'Back to settings' }).click();
+    await phone.getByRole('button', { name: 'Back to app' }).click();
+    await phone.getByRole('button', { name: 'Open navigation' }).click();
+    await phone.getByText('你好，Ubuntu').first().click();
+    const replies = phone.getByText('Fake Codex received your message.');
+    await expect(replies).toHaveCount(1);
+    const closed = page.waitForEvent('close');
+    execFileSync('bash', [
+      '-c',
+      'xdotool windowfocus --sync "$(xdotool search --onlyvisible --name DROIDEX | head -1)" && xdotool key --clearmodifiers ctrl+shift+w',
+    ]);
+    await closed;
+    await phone.getByRole('textbox', { name: 'Prompt' }).fill('Still there?');
+    await phone.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(replies).toHaveCount(2);
+    await phoneShot('walk-12-phone-window-closed');
+
+    execFileSync('python3', [
+      path.join(import.meta.dirname, 'tray-host.py'),
+      trayItem,
+      'click',
+      'Open DROIDEX Dev',
+    ]);
+    const reopened = () =>
+      browser
+        .contexts()[0]
+        .pages()
+        .find((candidate) => candidate.url().includes('index.html'));
+    await expect.poll(reopened, { timeout: 30_000 }).toBeTruthy();
+    page = reopened();
+    page.on('pageerror', (error) => errors.push(error.message));
+    await expect(page.getByRole('textbox', { name: 'Prompt' })).toBeVisible();
+    await shot('walk-13-reopened');
     } finally {
       // Also what the phone showed when a step above failed.
-      await phoneShot('walk-12-phone-last');
+      await phoneShot('walk-14-phone-last');
     }
     await chrome.close();
     await page.evaluate(() => window.droidex.configureRemote({ enabled: false }));

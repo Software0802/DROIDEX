@@ -8,7 +8,7 @@ apt-get update
 # Without recommends, so that nothing but the dependencies is pulled in.
 apt-get install -y --no-install-recommends "$1"
 
-for command in droidex-dev curl git lsof pgrep ps xdg-open; do
+for command in droidex-dev curl gdbus git lsof pgrep ps xdg-open; do
   command -v "$command" >/dev/null || { echo "FAILED: $command is missing" >&2; exit 1; }
 done
 

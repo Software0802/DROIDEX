@@ -13,6 +13,8 @@ function harness({
   closeSimulators = () => {},
   unsaved = [],
   isRestarting = false,
+  platform = 'darwin',
+  hasTrayIcon = false,
 }) {
   const calls = [];
   const dialogs = [];
@@ -58,7 +60,8 @@ function harness({
         return { response: answer };
       },
     },
-    platform: 'darwin',
+    platform,
+    hasTrayIcon: () => hasTrayIcon,
     sidecar,
     getMainWindow: () => window,
     openMainWindow: async () => calls.push('open window'),
@@ -163,6 +166,17 @@ test('closing the last window on macOS keeps the sidecar until its agents and re
     t.mock.timers.tick(30_000);
     await settle();
     assert.deepEqual(calls, ['stop sidecar'], busy);
+  }
+});
+
+test('closing the last window on Linux quits, unless a top bar icon keeps it running', async () => {
+  for (const hasTrayIcon of [false, true]) {
+    const { app, calls } = harness({ working: 0, window: null, platform: 'linux', hasTrayIcon });
+    app.emit('window-all-closed');
+    await settle();
+    assert.equal(calls.includes('quit'), !hasTrayIcon);
+    // Behind an icon the idle sidecar stays, for Bot, Projects and the phone.
+    if (hasTrayIcon) assert.deepEqual(calls, []);
   }
 });
 

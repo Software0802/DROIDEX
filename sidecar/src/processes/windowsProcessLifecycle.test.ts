@@ -36,11 +36,14 @@ server.listen(0, '127.0.0.1', () => console.log(process.pid + ' ' + server.addre
 
 test('closing a Windows session leaves unrelated listeners alive', windowsOnly, async (t) => {
   const unrelated = runNode(t, listener);
-  const session = runNode(t, `
+  const session = runNode(
+    t,
+    `
 const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(listener)}], {
   stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
 });
-child.on('error', (error) => { throw error; });`);
+child.on('error', (error) => { throw error; });`,
+  );
   const reports = await Promise.all([once(unrelated.output, 'line'), once(session.output, 'line')]);
   const [unrelatedPid, unrelatedPort] = String(reports[0][0]).split(' ').map(Number);
   const [descendantPid, descendantPort] = String(reports[1][0]).split(' ').map(Number);

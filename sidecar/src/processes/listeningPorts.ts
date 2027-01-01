@@ -26,9 +26,7 @@ function parseNetstatListeners(stdout: string): Map<number, number[]> {
   const ports = new Map<number, number[]>();
   for (const line of stdout.split('\n')) {
     // The foreign wildcard on a TCP listener is stable across Windows locales.
-    const match = /^\s*TCP\s+\S+:(\d+)\s+(?:0\.0\.0\.0|\[::\]):0\s+\S+\s+(\d+)\s*$/i.exec(
-      line,
-    );
+    const match = /^\s*TCP\s+\S+:(\d+)\s+(?:0\.0\.0\.0|\[::\]):0\s+\S+\s+(\d+)\s*$/i.exec(line);
     if (!match) continue;
     const port = Number(match[1]);
     const pid = Number(match[2]);

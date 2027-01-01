@@ -11,7 +11,7 @@ const project = 'Windows Project walkthrough';
 const task = 'Write the walkthrough note';
 
 function git(cwd, ...args) {
-  return execFileSync('git.exe', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true });
+  return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true });
 }
 
 function recorded(home) {
@@ -41,6 +41,9 @@ test('Windows opens, edits, commits and reopens a real Project', async ({}, test
   expect(sid).toMatch(/^S-1-15-2-(?:\d+-)*\d+$/);
   for (const directory of [home, repo]) {
     execFileSync(windowsSystemFile('icacls.exe'), [directory, '/grant', `*${sid}:(OI)(CI)M`], {
+      windowsHide: true,
+    });
+    execFileSync(windowsSystemFile('icacls.exe'), [directory, '/setintegritylevel', '(OI)(CI)L'], {
       windowsHide: true,
     });
   }

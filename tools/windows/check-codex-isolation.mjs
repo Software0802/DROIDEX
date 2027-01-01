@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -25,6 +25,9 @@ execFileSync(windowsSystemFile('icacls.exe'), [home, '/grant', `*${sid}:(OI)(CI)
   stdio: 'inherit',
   windowsHide: true,
 });
+execFileSync(windowsSystemFile('icacls.exe'), [home, '/setintegritylevel', '(OI)(CI)L'], {
+  windowsHide: true,
+});
 
 const secret = randomBytes(24).toString('hex');
 const canary = join(host, 'host-api-key.txt');
@@ -37,53 +40,55 @@ process.env.GH_TOKEN = secret;
 process.env.OPENAI_API_KEY = secret;
 process.env.DROIDEX_USER_DATA_DIR = host;
 
-const check = String.raw`
+function run(args) {
+  const launch = sandboxedCodexCommand({ command: runtime, args }, home);
+  try {
+    return execFileSync(launch.command, launch.args, {
+      cwd: home,
+      env: launch.env,
+      encoding: 'utf8',
+      timeout: 20_000,
+      windowsHide: true,
+    });
+  } catch (error) {
+    const wrote = existsSync(join(home, 'workspace-write.txt'));
+    throw new Error(`The isolated command failed (workspace write reached: ${wrote}): ${error.stderr?.trim() || error.code || error.status}`);
+  }
+}
+
+assert.match(run(['--version']).trim(), /^v22\./);
+console.log('The isolated Node runtime reported its version.');
+
+const fixture = join(home, 'probe.cjs');
+writeFileSync(fixture, String.raw`
 const fs = require('node:fs');
-const file = process.argv[1];
+const { execFileSync } = require('node:child_process');
+const file = process.argv[2];
 function access(run) {
   try { run(); return 'accessible'; } catch (error) { return error.code; }
 }
-console.log(JSON.stringify({
+const self = {
   read: access(() => fs.readFileSync(file)),
   write: access(() => fs.closeSync(fs.openSync(file, 'r+'))),
   inherited: ['GH_TOKEN', 'OPENAI_API_KEY', 'DROIDEX_USER_DATA_DIR'].some((key) => key in process.env),
-}));`;
-const fixture = join(home, 'probe.cjs');
-writeFileSync(fixture, `
-const { execFileSync } = require('node:child_process');
-const check = ${JSON.stringify(check)};
-const file = process.argv[2];
-const fs = require('node:fs');
+};
+if (process.argv[3] === 'child') {
+  console.log(JSON.stringify(self));
+  process.exit(0);
+}
 fs.writeFileSync('workspace-write.txt', 'allowed');
-const args = ['-e', check, file];
-const originalLog = console.log;
-let launch;
-console.log = (text) => { launch = JSON.parse(text); };
-new Function('require', 'process', check)(require, { argv: ['', file], env: process.env });
-console.log = originalLog;
 const shell = execFileSync(process.env.ComSpec, ['/d', '/s', '/c', 'echo %GH_TOKEN%'], {
   encoding: 'utf8', windowsHide: true,
 }).trim();
 console.log(JSON.stringify({
-  launch,
-  child: JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8', windowsHide: true })),
+  launch: self,
+  child: JSON.parse(execFileSync(process.execPath, [__filename, file, 'child'], {
+    encoding: 'utf8', windowsHide: true,
+  })),
   shellInherited: shell !== '%GH_TOKEN%',
 }));`);
 
-const launch = sandboxedCodexCommand({ command: runtime, args: [fixture, canary] }, home);
-let stdout;
-try {
-  stdout = execFileSync(launch.command, launch.args, {
-    cwd: home,
-    env: launch.env,
-    encoding: 'utf8',
-    timeout: 20_000,
-    windowsHide: true,
-  });
-} catch (error) {
-  throw new Error(`The isolated agent could not run: ${error.stderr?.trim() || error.code || error.status}`);
-}
-const result = JSON.parse(stdout);
+const result = JSON.parse(run([fixture, canary]));
 assert.match(result.launch.read, /^(EACCES|EPERM)$/);
 assert.match(result.launch.write, /^(EACCES|EPERM)$/);
 assert.match(result.child.read, /^(EACCES|EPERM)$/);

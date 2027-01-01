@@ -40,7 +40,10 @@ test(
     const target = threadWorkspaceTarget(root, '33333333-3333-4333-8333-333333333333', baseCommit);
     const junction = join(root, '.worktrees');
     await symlink(elsewhere, junction, 'junction');
-    await assert.rejects(openThreadWorkspace(target, () => undefined), /not a real directory/);
+    await assert.rejects(
+      openThreadWorkspace(target, () => undefined),
+      /not a real directory/,
+    );
     await rm(junction);
 
     await openThreadWorkspace(target, () => undefined);

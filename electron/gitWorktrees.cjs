@@ -226,13 +226,14 @@ async function createWorktree(dir, options = {}) {
   }
 }
 
-/** @param {{ path?: string, force?: boolean, deleteBranch?: boolean, timeout?: number }} [options] */
-async function removeWorktree(
-  dir,
-  { path: target, force = false, deleteBranch = false, timeout = WRITE_TIMEOUT } = {},
-  beforeRemove,
-  checkProcesses,
-) {
+/**
+ * @param {string} dir
+ * @param {{ path?: string, force?: boolean, deleteBranch?: boolean, timeout?: number }} [options]
+ * @param {() => void} [beforeRemove]
+ * @param {() => Promise<boolean>} [checkProcesses]
+ */
+async function removeWorktree(dir, options = {}, beforeRemove, checkProcesses) {
+  const { path: target, force = false, deleteBranch = false, timeout = WRITE_TIMEOUT } = options;
   const root = await repoRootOf(dir);
   if (!root) return { ok: false, reason: 'not_a_repo' };
   if (!target)

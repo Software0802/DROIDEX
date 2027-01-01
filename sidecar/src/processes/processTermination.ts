@@ -40,11 +40,15 @@ export async function killProcessTree(
   const terminated = new Map<number, ProcessRecord>();
   const graceExpired = (poll: number) =>
     dependencies.now() >= deadline || poll >= KILL_GRACE_MS / KILL_POLL_MS;
-  const signal = async (row: ProcessRecord, value: 'SIGTERM' | 'SIGKILL') => {
+  const ignoreExited = (error: unknown) => {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+  };
+  const signal = (row: ProcessRecord, value: 'SIGTERM' | 'SIGKILL') => {
     try {
-      await dependencies.kill(row.pid, value, row.startedAt);
+      const stopping = dependencies.kill(row.pid, value, row.startedAt);
+      if (stopping) return stopping.catch(ignoreExited);
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+      ignoreExited(error);
     }
   };
 
@@ -86,12 +90,16 @@ export async function killProcessTree(
     if (survivors.length === 0 && (terminated.size === 0 || !discovery)) return;
     if (options?.abortIfFound?.()) throw new OwnedProcessesFoundError();
     if (graceExpired(poll)) {
-      for (const row of survivors) await signal(row, 'SIGKILL');
+      for (const row of survivors) {
+        const stopping = signal(row, 'SIGKILL');
+        if (stopping) await stopping;
+      }
       return;
     }
     for (const row of survivors) {
       if (sameProcess(row, terminated.get(row.pid))) continue;
-      await signal(row, 'SIGTERM');
+      const stopping = signal(row, 'SIGTERM');
+      if (stopping) await stopping;
       terminated.set(row.pid, row);
     }
     await new Promise<void>((resolve) => {

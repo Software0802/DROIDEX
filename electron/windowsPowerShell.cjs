@@ -9,7 +9,7 @@ function windowsSystemFile(...parts) {
 
 /** @param {string} script */
 function powershellCommand(script) {
-  const command = `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n${script}`;
+  const command = `$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n${script}`;
   return {
     file: windowsSystemFile('WindowsPowerShell', 'v1.0', 'powershell.exe'),
     args: [

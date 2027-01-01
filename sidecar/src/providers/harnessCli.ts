@@ -120,11 +120,14 @@ async function installedVersion(
 ): Promise<string | undefined> {
   try {
     const args = ['--version'];
-    const command = provider === 'codex'
-      ? wrapCodexInvocation(path, args)
-      : { command: path, args, env: childEnv() };
+    const command =
+      provider === 'codex'
+        ? wrapCodexInvocation(path, args)
+        : { command: path, args, env: childEnv() };
     const invocation = streamingInvocation(
-      provider === 'codex' && process.platform === 'win32' ? sandboxedCodexCommand(command) : command,
+      provider === 'codex' && process.platform === 'win32'
+        ? sandboxedCodexCommand(command)
+        : command,
     );
     const { stdout } = await execFileAsync(invocation.command, invocation.args, {
       timeout: VERSION_TIMEOUT_MS,
@@ -197,6 +200,8 @@ export class HarnessCliInstaller {
   ) {}
 
   async handle(cmd: HarnessCliCommand): Promise<void> {
+    if (process.platform === 'win32' && cmd.type !== 'harness.cli.check')
+      throw new Error('Manage the Windows Codex CLI from your development shell.');
     switch (cmd.type) {
       case 'harness.cli.check':
         await this.report();
@@ -291,6 +296,7 @@ export class HarnessCliInstaller {
   }
 
   private async state(provider: HarnessCliProvider): Promise<HarnessCliState> {
+    if (process.platform === 'win32' && provider !== 'codex') return { provider, installed: false };
     const install = findInstall(provider);
     if (!install) return { provider, installed: false };
     const version = await installedVersion(provider, install.path);

@@ -62,10 +62,10 @@ export async function stopWindowsProcess(
   // The handle pins this process across the identity check and Kill. Never
   // terminate a process by a PID that could have been reused since discovery.
   await runWindowsPowerShell(run, `
-try { $child = [Diagnostics.Process]::GetProcessById(${pid}) } catch [ArgumentException] { return }
+try { $child = [Diagnostics.Process]::GetProcessById(${String(pid)}) } catch [ArgumentException] { return }
 try {
   $null = $child.Handle
-  if (!$child.HasExited -and ([DateTimeOffset]$child.StartTime).ToUnixTimeMilliseconds() -eq ${startedAt}) {
+  if (!$child.HasExited -and ([DateTimeOffset]$child.StartTime).ToUnixTimeMilliseconds() -eq ${String(startedAt)}) {
     $child.Kill()
   }
 } finally { $child.Dispose() }`);

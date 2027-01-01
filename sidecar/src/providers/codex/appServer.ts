@@ -72,9 +72,10 @@ export class AppServerClient {
       'tools.update_plan.enabled=true',
       ...HARNESSES.codex.cli.launchArgs,
     ]);
-    const command = process.platform === 'win32'
-      ? sandboxedCodexCommand(invocation, cwd === tmpdir() ? undefined : cwd)
-      : { ...invocation, env: { ...invocation.env, ...extraEnv } };
+    const command =
+      process.platform === 'win32'
+        ? sandboxedCodexCommand(invocation, cwd === tmpdir() ? undefined : cwd)
+        : { ...invocation, env: { ...invocation.env, ...extraEnv } };
     const launch = backgroundInvocation(command.command, command.args, {
       cwd,
       env: command.env,

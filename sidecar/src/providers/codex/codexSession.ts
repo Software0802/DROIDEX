@@ -400,7 +400,7 @@ export class CodexSession implements ProviderSession {
     // Given again on resume too: Codex applies config overrides per load.
     const threadConfig = {
       ...outsideServersOff(config, contained, this.cwd).config,
-      ...givenServers(config, this.mcpServers),
+      ...(!windows ? givenServers(config, this.mcpServers) : {}),
       ...skillsOff(this.cwd),
       ...(windows || botRole ? BOT_THREAD_CONFIG : {}),
       ...(windows ? { 'windows.sandbox': 'unelevated', web_search: 'disabled' } : {}),

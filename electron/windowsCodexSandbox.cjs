@@ -97,6 +97,8 @@ public static class DroidexCodex {
   private static extern bool GetExitCodeProcess(IntPtr process, out int code);
   [DllImport("kernel32.dll")]
   private static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll")]
+  private static extern uint SetErrorMode(uint mode);
 
   private static void Check(bool success, string operation) {
     if (success) return;
@@ -185,6 +187,8 @@ public static class DroidexCodex {
       Marshal.WriteIntPtr(handles, IntPtr.Size * 2, startup.Error);
       Attribute(attributes, HandleList, handles, IntPtr.Size * 3);
       env = Marshal.StringToHGlobalUni(environment);
+      // The launcher is noninteractive. A loader failure must exit, not show a dialog.
+      SetErrorMode(0x8003);
       Check(CreateProcess(app, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, true,
         0x08080404, env, cwd, ref startup, out child), "Could not create the Codex AppContainer process");
       assigned = AssignProcessToJobObject(job, child.Process);
@@ -209,8 +213,18 @@ public static class DroidexCodex {
 `;
 
 const SYSTEM_ENV = new Set([
-  'COMSPEC', 'NUMBER_OF_PROCESSORS', 'OS', 'PATH', 'PATHEXT', 'PROCESSOR_ARCHITECTURE',
-  'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'SYSTEMDRIVE', 'SYSTEMROOT', 'WINDIR',
+  'COMSPEC',
+  'NUMBER_OF_PROCESSORS',
+  'OS',
+  'PATH',
+  'PATHEXT',
+  'PROCESSOR_ARCHITECTURE',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'SYSTEMDRIVE',
+  'SYSTEMROOT',
+  'WINDIR',
 ]);
 
 function appContainerProfileCommand() {
@@ -229,22 +243,34 @@ function quoteArgument(value) {
 function sandboxedCodexCommand(invocation, cwd) {
   const home = process.env.DROIDEX_WINDOWS_CODEX_HOME;
   if (!home || !isAbsolute(home))
-    throw new Error('Configure a dedicated Windows Codex home and grant the DROIDEX.Codex AppContainer access.');
-  const app = invocation.command.toLowerCase() === 'cmd.exe'
-    ? windowsSystemFile('cmd.exe')
-    : invocation.command;
+    throw new Error(
+      'Configure a dedicated Windows Codex home and grant the DROIDEX.Codex AppContainer access.',
+    );
+  const app =
+    invocation.command.toLowerCase() === 'cmd.exe'
+      ? windowsSystemFile('cmd.exe')
+      : invocation.command;
   if (!isAbsolute(app)) throw new Error('Windows Codex launchers must use an absolute path.');
-  const args = invocation.windowsVerbatimArguments ? invocation.args : invocation.args.map(quoteArgument);
+  const args = invocation.windowsVerbatimArguments
+    ? invocation.args
+    : invocation.args.map(quoteArgument);
   const command = [quoteArgument(app), ...args].join(' ');
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key, value]) => value !== undefined && SYSTEM_ENV.has(key.toUpperCase())),
+    Object.entries(process.env).filter(
+      ([key, value]) => value !== undefined && SYSTEM_ENV.has(key.toUpperCase()),
+    ),
   );
   const temp = join(home, 'tmp');
   Object.assign(env, { HOME: home, USERPROFILE: home, CODEX_HOME: home, TEMP: temp, TMP: temp });
-  const environment = Object.entries(env)
-    .sort(([left], [right]) => left.toUpperCase().localeCompare(right.toUpperCase()))
-    .map(([key, value]) => `${key}=${value}`).join('\0') + '\0';
-  const parameters = Buffer.from(JSON.stringify({ app, command, cwd: cwd ?? home, environment }), 'utf8').toString('base64');
+  const environment =
+    Object.entries(env)
+      .sort(([left], [right]) => left.toUpperCase().localeCompare(right.toUpperCase()))
+      .map(([key, value]) => `${key}=${value}`)
+      .join('\0') + '\0';
+  const parameters = Buffer.from(
+    JSON.stringify({ app, command, cwd: cwd ?? home, environment }),
+    'utf8',
+  ).toString('base64');
   const internet = process.env.DROIDEX_WINDOWS_CODEX_OFFLINE === '1' ? '$false' : '$true';
   const launcher = powershellCommand(`${LAUNCHER}
 $launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DROIDEX_CODEX_LAUNCH_ARGS)) | ConvertFrom-Json
@@ -253,7 +279,12 @@ catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exi
   return {
     command: launcher.file,
     args: launcher.args,
-    env: { ...env, TEMP: process.env.TEMP, TMP: process.env.TMP, DROIDEX_CODEX_LAUNCH_ARGS: parameters },
+    env: {
+      ...env,
+      TEMP: process.env.TEMP,
+      TMP: process.env.TMP,
+      DROIDEX_CODEX_LAUNCH_ARGS: parameters,
+    },
   };
 }
 

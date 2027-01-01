@@ -183,6 +183,7 @@ function availableChannels(
 }
 
 async function resolveCliPath(): Promise<string | undefined> {
+  if (process.platform === 'win32') return undefined;
   if (process.env.DROID_PATH && isExecutable(process.env.DROID_PATH)) return process.env.DROID_PATH;
   // Shared resolution order so what onboarding reports as "installed" is exactly
   // what DroidRuntime will spawn for login/update/session commands.

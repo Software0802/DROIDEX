@@ -17,7 +17,7 @@ export async function readDroidCliModelCatalog(
   droidPath: string,
   signal?: AbortSignal,
 ): Promise<ModelInfo[]> {
-  // Route a Windows .cmd/.bat shim through cmd.exe; execFile can't run it directly.
+  if (process.platform === 'win32') return [];
   const { execPath, execArgs } = wrapDroidInvocation(droidPath, ['exec', '--help']);
   const { stdout } = await execFileAsync(execPath, execArgs, {
     maxBuffer: 1024 * 1024,

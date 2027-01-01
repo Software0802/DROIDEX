@@ -136,32 +136,55 @@ tray() {
   expect_clean_exit
 }
 
+# The app's question: its one visible window that belongs to another.
+dialog() {
+  local id
+  for id in $(xdotool search --onlyvisible --class .); do
+    if xprop -id "$id" WM_TRANSIENT_FOR | grep -q 'window id'; then
+      echo "$id"
+      return 0
+    fi
+  done
+  return 1
+}
+no_dialog() { ! dialog; }
+
+# Closes the window and clicks an answer with the mouse. GTK lays the three
+# buttons in equal thirds along the bottom: 0 Cancel, 1 Minimize, 2 Quit.
+answer_close() {
+  local asked WINDOW X Y WIDTH HEIGHT SCREEN
+  close_window
+  until_ok 20 dialog
+  asked=$(dialog)
+  sleep 2
+  shot "no-tray-$2"
+  eval "$(xdotool getwindowgeometry --shell "$asked")"
+  xdotool mousemove --window "$asked" $((WIDTH * (2 * $1 + 1) / 6)) $((HEIGHT - 17)) click 1
+  until_ok 20 no_dialog
+}
+
 # Without one, closing asks: the window must never vanish with the app running.
 no_tray() {
   openbox >"$EVIDENCE_DIR/openbox.log" 2>&1 &
   wm_pid=$!
   trap 'kill "$wm_pid"' EXIT
   open_app no-tray
-  prompt() {
-    close_window
-    sleep 3
-    shot "$1"
-    convert "$EVIDENCE_DIR/$1.png" -resize 200% png:- | tesseract - - >"$EVIDENCE_DIR/$1.txt" 2>/dev/null
-    grep -q 'Minimize' "$EVIDENCE_DIR/$1.txt" || fail 'closing did not ask to minimize or quit'
-  }
-  prompt no-tray-1-cancel
-  xdotool key Escape
-  sleep 2
-  window || fail 'Cancel closed the window'
+  main_window=$(window)
+  before=$(service)
 
-  prompt no-tray-2-minimize
-  xdotool key Return
+  answer_close 0 1-cancel
+  sleep 3
+  window >/dev/null || fail 'Cancel closed the window'
+  kill -0 "$app_pid" || fail 'Cancel quit the app'
+
+  answer_close 1 2-minimize
   until_ok 20 no_window
+  xprop -id "$main_window" WM_STATE | grep -q 'Iconic' || fail 'Minimize did not minimize the window'
   kill -0 "$app_pid" || fail 'Minimize quit the app'
+  [ "$(service)" = "$before" ] || fail 'minimizing stopped the background service'
   launch_again no-tray-second
 
-  prompt no-tray-3-quit
-  xdotool key Tab Return
+  answer_close 2 3-quit
   expect_clean_exit
 }
 

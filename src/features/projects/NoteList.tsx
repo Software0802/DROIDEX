@@ -241,7 +241,7 @@ function NoteRow({
 }) {
   return (
     <div
-      className={`group flex items-center gap-2.5 py-1.5 pl-3 pr-2 phone:min-h-control-touch ${rowFill(false)}`}
+      className={`group flex items-center gap-2 py-1.5 pl-3 pr-2 phone:min-h-control-touch ${rowFill(false)}`}
     >
       <button
         type="button"

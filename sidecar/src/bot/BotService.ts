@@ -477,6 +477,7 @@ function snapshotFields(bot: BotRecord) {
     instructions: bot.instructions,
     memory: bot.memory,
     tidy: tidyView(bot),
+    asksBots: bot.asksBots === true,
     home: {
       ...bot.home,
       queued: bot.home.queued.filter(({ messageId }) => !isHandedOver(bot, messageId)),
@@ -980,6 +981,19 @@ export class BotService {
       if (notifies === true) delete draft.notifies;
       else if (notifies === false) draft.notifies = false;
     });
+  }
+
+  async setAsksBots(on: boolean): Promise<number> {
+    const { seq } = await this.mutate((draft) => {
+      if (on) draft.asksBots = true;
+      else delete draft.asksBots;
+    });
+    return seq;
+  }
+
+  /** Saves the change, made by botHelp.ts, to a question between two Bots. */
+  async saveHelp<T>(apply: (draft: BotRecord) => T): Promise<T> {
+    return (await this.mutate(apply)).value;
   }
 
   /** Saved before anything of a removed Bot is stopped. */

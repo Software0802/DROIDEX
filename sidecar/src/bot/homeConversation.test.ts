@@ -78,7 +78,9 @@ async function talking(t: TestContext) {
 
 function spoken(messages: readonly BotHomeMessage[]) {
   return messages.map((message) =>
-    message.kind === 'divider' ? ['divider', message.segment] : [message.kind, message.text],
+    message.kind === 'divider'
+      ? ['divider', message.segment]
+      : [message.kind, message.kind === 'help' ? message.question : message.text],
   );
 }
 

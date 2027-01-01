@@ -438,7 +438,7 @@ export type BotHomeSegment = z.infer<typeof segmentSchema>;
 const inboxItemSchema = z
   .object({
     id: z.string().min(1),
-    source: z.enum(['child', 'timer', 'pr', 'decision', 'home', 'chat', 'tidy']),
+    source: z.enum(['child', 'timer', 'pr', 'decision', 'home', 'chat', 'tidy', 'bot']),
     text: z.string().min(1),
     at: counter,
     commitmentId: z.string().regex(BOT_COMMITMENT_ID).optional(),
@@ -508,6 +508,21 @@ const outputSchema = z
 
 export type BotOutput = z.infer<typeof outputSchema>;
 
+const helpSchema = z
+  .object({
+    id: z.string().min(1),
+    /** The asker's name when it asked. */
+    name: z.string(),
+    question: z.string().min(1),
+    /** How far the asker goes by itself: the answering chat goes no further. */
+    autonomy: autonomySchema,
+    /** The one-off chat answering it, once it was started. */
+    session: z.string().min(1).optional(),
+  })
+  .strict();
+
+export type BotHelp = z.infer<typeof helpSchema>;
+
 const holdSchema = z.object({ until: counter, reason: z.string().min(1).optional() }).strict();
 
 const recordSchema = botSnapshotSchema
@@ -518,6 +533,7 @@ const recordSchema = botSnapshotSchema
     customize: true,
     reminders: true,
     tidy: true,
+    asksBots: true,
   })
   .extend({
     tidy: storedTidySchema.optional(),
@@ -566,6 +582,12 @@ const recordSchema = botSnapshotSchema
     createdAt: counter.optional(),
     /** When the user pinned it. Absent, only DROIDEX's own Bot is pinned; null is unpinned. */
     pinnedAt: counter.nullable().optional(),
+    /** Whether the user lets it put a question to another Bot. */
+    asksBots: z.literal(true).optional(),
+    /** Questions it put to other Bots and still waits on. */
+    asks: z.array(z.object({ id: z.string().min(1) }).strict()).optional(),
+    /** Questions other Bots put to it, each answered in a one-off chat, one at a time. */
+    helps: z.array(helpSchema).optional(),
     /** Absent, the user is told when it writes. */
     notifies: z.literal(false).optional(),
     /** Set before anything of a removed Bot is stopped, so a restart finishes the removal. */

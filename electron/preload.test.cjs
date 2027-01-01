@@ -15,6 +15,7 @@ function loadApi(invokeResult) {
   };
   const source = readFileSync(path.join(__dirname, 'preload.cjs'), 'utf8');
   vm.runInNewContext(source, {
+    process: { platform: 'darwin' },
     require(name) {
       // The preview guest's owned source has one owner; the preload reads it
       // from there rather than repeating the URL.

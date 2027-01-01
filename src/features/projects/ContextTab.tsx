@@ -286,9 +286,15 @@ function Readers({ project, onAccess }: { project: ProjectView; onAccess: () => 
 function readers(project: ProjectView, projects: readonly ProjectView[]): string {
   const { access } = project;
   const bots = Object.keys(access?.bots ?? {}).length;
+  const shut = access?.closedBots?.length ?? 0;
+  const count = (n: number) => (n === 1 ? 'one Bot' : `${String(n)} Bots`);
   const names = [
     ...projects.filter(({ id }) => access && id in access.projects).map(({ name }) => name),
-    ...(bots ? [bots === 1 ? 'one Bot' : `${String(bots)} Bots`] : []),
+    ...(access?.otherBots
+      ? [shut ? `every Bot but ${count(shut)}` : 'every Bot']
+      : bots
+        ? [count(bots)]
+        : []),
   ];
   return names.length
     ? `Also open to ${new Intl.ListFormat('en').format(names)}`

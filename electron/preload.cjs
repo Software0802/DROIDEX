@@ -286,6 +286,25 @@ contextBridge.exposeInMainWorld('droidex', {
       ipcRenderer.invoke('simulator-run', { appSessionId, folder, scheme }),
     cancelRun: (appSessionId) => ipcRenderer.invoke('simulator-cancel-run', { appSessionId }),
   },
+  dictation:
+    process.platform === 'darwin'
+      ? {
+          getSettings: () => ipcRenderer.invoke('dictation-settings-get'),
+          setSettings: (settings) => ipcRenderer.invoke('dictation-settings-set', settings),
+          modelStatus: () => ipcRenderer.invoke('dictation-model-status'),
+          downloadModel: () => ipcRenderer.invoke('dictation-model-download'),
+          cancelDownload: () => ipcRenderer.invoke('dictation-model-cancel'),
+          deleteModel: () => ipcRenderer.invoke('dictation-model-delete'),
+          onDownloadProgress: (handler) => on('dictation-model-progress', handler),
+          onModelStatusChanged: (handler) => on('dictation-model-changed', handler),
+          microphoneStatus: () => ipcRenderer.invoke('dictation-microphone-status'),
+          openMicrophoneSettings: () => ipcRenderer.invoke('dictation-microphone-settings'),
+          transcribe: (requestId, samples, sampleRate) =>
+            ipcRenderer.invoke('dictation-transcribe', { requestId, samples, sampleRate }),
+          cancelTranscription: (requestId) =>
+            ipcRenderer.invoke('dictation-cancel-transcription', { requestId }),
+        }
+      : undefined,
   macPermissions: {
     status: () => ipcRenderer.invoke('mac-permissions-status'),
     request: (name) => ipcRenderer.invoke('mac-permissions-request', { name }),

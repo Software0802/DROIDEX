@@ -37,7 +37,7 @@ export class WorkerReportRecovery {
     if (!appSessionId) return;
     const target = { taskId, workerId: worker.id };
     let followUp = run.reportFollowUp;
-    if (followUp?.state === 'failed') return;
+    if (followUp?.state === 'failed' || (interrupted && followUp?.state === 'reported')) return;
     const ready = (delivering?: true) => {
       const record = this.projects.find(projectId);
       const task = record?.tasks.find(({ id }) => id === taskId);
@@ -64,7 +64,10 @@ export class WorkerReportRecovery {
     if (!ready() || (await backgroundWork()) || !ready()) return;
 
     let reason =
-      interrupted ?? (followUp ? 'The worker ended the follow-up without reporting.' : undefined);
+      interrupted ??
+      (followUp?.state === 'requested'
+        ? 'The worker ended the follow-up without reporting.'
+        : undefined);
     if (!reason) {
       const requested = { state: 'requested', assignmentId } as const;
       // Persist the request before delivery. A crash can make the receipt ambiguous.
@@ -117,8 +120,9 @@ export class WorkerReportRecovery {
       if (deferred) return;
       switch (receipt.status) {
         case 'accepted':
-        case 'cancelled':
           return;
+        case 'cancelled':
+          return 'The follow-up ended before the worker could take it.';
         case 'busy':
           return receipt.retryOn === 'capacity'
             ? 'No session capacity was available for the follow-up.'

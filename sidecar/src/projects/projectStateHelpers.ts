@@ -135,12 +135,15 @@ export function applyWorkerReport(
   )
     throw new Error('This task’s worker changed. Try reporting again.');
   const worker = { ...current };
+  const followUp = terminal
+    ? undefined
+    : { state: 'reported' as const, assignmentId: worker.assignmentId };
   const next = {
     ...record,
     tasks: record.tasks.map((t) =>
       t === task
         ? {
-            ...withReportFollowUp(t, worker.id),
+            ...withReportFollowUp(t, worker.id, followUp),
             handoffFrom: worker.id,
             workers: t.workers.map((w) => (w === current ? worker : w)),
           }

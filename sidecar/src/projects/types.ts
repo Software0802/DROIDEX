@@ -169,7 +169,7 @@ export interface ProjectWorker extends Omit<
 }
 
 export type WorkerReportFollowUp = { assignmentId?: string } & (
-  | { state: 'requested' }
+  | { state: 'requested' | 'reported' }
   | { state: 'failed'; note: string }
 );
 

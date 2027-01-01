@@ -611,7 +611,9 @@ const recordShape = {
           .record(
             workerId,
             z.discriminatedUnion('state', [
-              z.object({ state: z.literal('requested'), assignmentId: text.optional() }).strict(),
+              z
+                .object({ state: z.enum(['requested', 'reported']), assignmentId: text.optional() })
+                .strict(),
               z
                 .object({ state: z.literal('failed'), assignmentId: text.optional(), note: text })
                 .strict(),

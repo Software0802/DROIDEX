@@ -634,7 +634,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.workerTurns.delete(appSessionId);
       return;
     }
-    if (turn.ended) return;
+    if (turn.ended && phase !== 'closed') return;
     turn.ended = phase;
     this.finishWorkerTurn(appSessionId, turn);
   }
@@ -663,22 +663,26 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
     delete turn.waitingForStart;
     const disconnected = turn.ended === 'closed' || turn.ended === 'failed';
-    void this.recoverWorkerReport(
-      found,
-      (delivering) => {
-        const generation = this.manager.chatGeneration(appSessionId);
-        return (
-          (delivering || this.workerTurns.get(appSessionId) === turn) &&
-          !turn.reportedOrInterrupted &&
-          !turn.pendingActions &&
-          (generation === turn.generation || (disconnected && generation === undefined)) &&
-          !this.hasPendingPrompt(appSessionId)
-        );
-      },
-      disconnected ? 'The worker disconnected before completing the follow-up.' : undefined,
-    ).finally(() => {
-      if (this.workerTurns.get(appSessionId) === turn) this.workerTurns.delete(appSessionId);
-    });
+    void this.sessions
+      .holdOpen(appSessionId, () =>
+        this.recoverWorkerReport(
+          found,
+          (delivering) => {
+            const generation = this.manager.chatGeneration(appSessionId);
+            return (
+              (delivering || this.workerTurns.get(appSessionId) === turn) &&
+              !turn.reportedOrInterrupted &&
+              !turn.pendingActions &&
+              (generation === turn.generation || (disconnected && generation === undefined)) &&
+              !this.hasPendingPrompt(appSessionId)
+            );
+          },
+          disconnected ? 'The worker disconnected before completing the follow-up.' : undefined,
+        ),
+      )
+      .finally(() => {
+        if (this.workerTurns.get(appSessionId) === turn) this.workerTurns.delete(appSessionId);
+      });
   }
 
   private async recoverWorkerReport(

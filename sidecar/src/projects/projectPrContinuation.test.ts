@@ -181,7 +181,7 @@ test(
     assert.equal(watches.awaitingProject(appSessionId), true);
     turn.resolve();
     await h.waitForIdle();
-    assert.equal(record().tasks[0].reportFollowUps?.W1, undefined);
+    assert.equal(record().tasks[0].reportFollowUps?.W1?.state, 'reported');
     assert.equal(worker.prompts.length, 3);
     const passingTurn = worker.deferNextStream();
     conclusion = 'SUCCESS';

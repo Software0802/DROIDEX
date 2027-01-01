@@ -342,6 +342,20 @@ test('a replaced assignment is left alone while its background work is checked',
   assert.equal(worker.prompts.length, 1);
 });
 
+test('an unavailable member leaves a reason for the lead without completing the task', async (t) => {
+  const { h, projects, id, worker, update, inbox } = await reportingWorker(t);
+  t.mock.method(h.manager.chatLaunches, 'deliver', () =>
+    Promise.resolve({ status: 'unavailable', error: 'The original chat disconnected.' } as const),
+  );
+  update(true);
+  update(false);
+  const member = () => projects.read(id).tasks[1].workers[0];
+  await t.waitFor(() => assert.match(member().missingReport ?? '', /original chat disconnected/));
+  assert.equal(member().state, 'working');
+  assert.equal(worker.prompts.length, 1);
+  assert.equal((await inbox()).length, 1);
+});
+
 test(
   'a silent turn asks the same member once and accepts their normal report',
   { timeout: 10_000 },
@@ -724,6 +738,13 @@ test('after a restart the lead hears of a working worker with no turn, unless it
       workers: [{ ...worker('W3', 'follow-up'), assignmentId: 'follow-up-run' }],
       reportFollowUps: { W3: { state: 'requested', assignmentId: 'follow-up-run' } },
     },
+    {
+      id: 'T4',
+      title: 'Keep the saved progress',
+      state: 'working',
+      workers: [{ ...worker('W4', 'reported'), assignmentId: 'reported-run' }],
+      reportFollowUps: { W4: { state: 'reported', assignmentId: 'reported-run' } },
+    },
   ]);
   t.after(async () => {
     runtime.close();
@@ -746,4 +767,5 @@ test('after a restart the lead hears of a working worker with no turn, unless it
   assert.match(projects.read(id).tasks[0].workers[0].missingReport ?? '', /DROIDEX restarted/);
   assert.equal(projects.read(id).tasks[1].workers[0].missingReport, undefined);
   assert.match(projects.read(id).tasks[2].workers[0].missingReport ?? '', /DROIDEX restarted/);
+  assert.equal(projects.read(id).tasks[3].workers[0].missingReport, undefined);
 });

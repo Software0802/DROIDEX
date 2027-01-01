@@ -129,6 +129,8 @@ export type ClientCommand =
       type: 'session.send';
       appSessionId: string;
       text: string;
+      // Identifies the composer echo if this prompt cannot reach a runtime.
+      requestId?: string;
       mentions?: ProviderMention[];
       responseFormat?: ResponseFormat;
       // The user typed every word: nothing pasted, dictated or filled in for

@@ -8,7 +8,9 @@ import { isDroidCoreModel } from '../../components/modelCategories';
 import { ModelIcon, providerOf } from '../../components/ModelIcon';
 import { listModels } from '../../lib/commands';
 import { searchModels } from '../../lib/modelSearch';
+import { useStoreSelector } from '../../hooks/storeContext';
 import type { ModelInfo, ReasoningEffort } from '@droidex/protocol';
+import { modelsUnlistedReason } from '../providers/providerIdentity';
 import { reasoningForModel } from './modelSelection';
 
 type ModelCategory = 'core' | 'factory' | 'custom';
@@ -49,6 +51,9 @@ export function AutomationModelPicker({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const selectedModel = models.find((model) => model.id === modelId);
   const selectedReasoning = reasoningForModel(selectedModel, reasoningEffort);
+  const unlistedReason = useStoreSelector((state) =>
+    modelsUnlistedReason('droid', models, state.providerStatuses),
+  );
 
   const close = useCallback(() => {
     setOpen(false);
@@ -73,10 +78,7 @@ export function AutomationModelPicker({
   }, [models]);
 
   const reasoningOptions = reasoningOptionsForModel(selectedModel, selectedReasoning);
-  const label =
-    selectedModel?.displayName ??
-    modelId ??
-    (models.length === 0 ? 'Loading models…' : 'Choose model');
+  const label = selectedModel?.displayName ?? modelId ?? 'Choose model';
 
   // Picking an effort dot on another row selects that model and then its
   // effort in one gesture, before this component re-renders; the second call
@@ -120,7 +122,8 @@ export function AutomationModelPicker({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-body-strong text-primary">{label}</span>
           <span className="block text-caption capitalize text-muted">
-            {modelId ? `${selectedReasoning} reasoning` : 'Select from your model catalog'}
+            {unlistedReason ??
+              (modelId ? `${selectedReasoning} reasoning` : 'Select from your model catalog')}
           </span>
         </span>
         <ChevronDown
@@ -228,7 +231,7 @@ export function AutomationModelPicker({
 
               <ModelCatalogList
                 models={filteredModels}
-                unlistedReason={models.length === 0 ? 'Loading models…' : undefined}
+                unlistedReason={unlistedReason}
                 provider="droid"
                 selectedModelId={modelId ?? undefined}
                 reasoning={selectedReasoning}

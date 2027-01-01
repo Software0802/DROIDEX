@@ -6,6 +6,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/session.sh"
 sudo apt-get install -y "$(realpath "$1")" 2>&1 | tee "$EVIDENCE_DIR/install.log"
 start_desktop
+start_tray_host
+export DROIDEX_WALK_TRAY_ITEM=$tray_item
 
 export CODEX_PATH="$here/fake-codex.mjs"
 export DROIDEX_WALK_PORT=4110
@@ -18,6 +20,7 @@ VITE_REMOTE_RELAY_URL="$DROIDEX_WALK_RELAY_URL" \
 npx vite preview --config remote-web/vite.config.ts --port 4112 \
   >>"$EVIDENCE_DIR/web-client.log" 2>&1 &
 servers=($!)
+servers+=("$tray_host_pid")
 WRANGLER_SEND_METRICS=false npx --yes wrangler@4 dev --config relay/wrangler.jsonc \
   --ip 127.0.0.1 --port 4111 --var "WEB_ORIGIN:$DROIDEX_WALK_CLIENT_URL" \
   >"$EVIDENCE_DIR/relay.log" 2>&1 &

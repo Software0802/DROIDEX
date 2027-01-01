@@ -247,6 +247,7 @@ test('the first prompt opens a chat and a queued follow-up waits for its turn', 
     .toEqual({
       type: 'session.send',
       appSessionId: 'composer-test-chat',
+      requestId: expect.stringMatching(/^local-q-/),
       text: 'Keep going',
       typed: true,
     });
@@ -355,6 +356,7 @@ test('a queued follow-up sends when its attachment finishes after the current tu
       {
         type: 'session.send',
         appSessionId: 'composer-test-chat',
+        requestId: expect.stringMatching(/^local-q-/),
         text: 'Read my notes\n\n@/tmp/notes.txt',
         fileBlock: { paths: ['/tmp/notes.txt'], after: 0 },
       },
@@ -407,6 +409,7 @@ test('a long paste becomes a chip that can be edited, queued, taken back and sen
     .toEqual({
       type: 'session.send',
       appSessionId: 'composer-test-chat',
+      requestId: expect.stringMatching(/^local-q-/),
       text: [
         'Explain this log',
         '',

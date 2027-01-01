@@ -23,6 +23,7 @@ const {
   session,
   shell,
   systemPreferences,
+  Tray,
   webContents,
 } = require('electron');
 
@@ -36,6 +37,7 @@ if (
   app.exit(1);
   return;
 }
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -53,6 +55,7 @@ const { createRootAccessRegistry } = require('./filesPathSecurity.cjs');
 const localImages = require('./localImages.cjs');
 const favicons = require('./favicons.cjs');
 const { createKeepAwake } = require('./keepAwake.cjs');
+const { createBackgroundTray } = require('./tray.cjs');
 const { createLinkPreviews } = require('./linkPreviews.cjs');
 const canvasPreview = require('./canvasPreview.cjs');
 const { createCanvasPreviewHosts } = require('./canvasPreviewHosts.cjs');
@@ -382,6 +385,8 @@ if (!app.requestSingleInstanceLock()) {
 // Startup makes the first window; one made here before it would be a second.
 app.on('second-instance', () => {
   if (getMainWindow()) focusMainWindow();
+  // Left running behind its top bar icon, so open the window that was closed.
+  else if (tray?.hasIcon()) reopenMainWindow();
 });
 const hardwareAccelerationPreferencePath = hardwareAccelerationPreferenceFilePath(
   app.getPath('userData'),
@@ -429,6 +434,23 @@ const { registerLocalImageProtocol, registerFaviconProtocol, registerCanvasPrevi
   createAppProtocols({ app, session, nativeImage, sidecarSupervisor, canvasPreviewHosts });
 const notificationActivation = createNotificationActivation({ openMainWindow });
 const { deliverPendingNotificationOpen } = notificationActivation;
+// Linux only: macOS has the Dock for this.
+const tray =
+  process.platform === 'linux'
+    ? createBackgroundTray({
+        appName,
+        iconPath: path.join(__dirname, 'assets', 'icon.png'),
+        Tray,
+        Menu,
+        nativeImage,
+        dialog,
+        execFile,
+        openWindow: () => reopenMainWindow(),
+        quit: () => app.quit(),
+        isExiting: () => appQuit.isExiting(),
+        logError: (message, error) => console.error('[tray] %s:', message, error),
+      })
+    : null;
 const { createMainWindow, reloadFromMenu } = createMainWindowController({
   appName,
   devInstance,
@@ -450,6 +472,7 @@ const { createMainWindow, reloadFromMenu } = createMainWindowController({
     forgetShownSimulators();
   },
   attachPowerTier: powerTier.attachWindow,
+  onClose: tray?.handleClose,
   getInitialWindowAppearance: () => updateWindowAppearance.getCurrent(),
 });
 // Startup and activation wait for the preview guest session's network to be off.
@@ -578,6 +601,7 @@ app.whenReady().then(async () => {
   registerFaviconProtocol();
   void sidecarSupervisor.start().catch((error) => console.error(error));
   await openMainWindow();
+  void tray?.ensureIcon();
   powerTier.start();
   sidecarSupervisor.setPowerTier(powerTier.current());
   const metricsTimer = setInterval(() => performanceMetrics.collect(), 30_000);
@@ -611,7 +635,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') quitReason = 'all windows closed';
+  if (process.platform !== 'darwin' && !tray?.hasIcon()) quitReason = 'all windows closed';
 });
 
 const DOCUMENT_SAVE_MS = 2000;
@@ -626,6 +650,7 @@ const appQuit = installAppQuit({
   getMainWindow: () => (isWindowUsable(getMainWindow()) ? getMainWindow() : null),
   openMainWindow,
   keepsSidecarWithoutWindows: () => remoteAccess.isEnabled(),
+  hasTrayIcon: () => Boolean(tray?.hasIcon()),
   hideWindows: () => {
     cancelMainWindowReveal();
     for (const window of BrowserWindow.getAllWindows()) {
@@ -650,7 +675,9 @@ const appQuit = installAppQuit({
   logError: (message, error) => console.error('[quit] %s:', message, error),
 });
 
-app.on('activate', () => {
+app.on('activate', reopenMainWindow);
+
+function reopenMainWindow() {
   void openMainWindow().then(() => {
     deliverPendingNotificationOpen();
   });
@@ -660,7 +687,7 @@ app.on('activate', () => {
     .catch(() =>
       console.error('[remote] Could not resume. Open Remote settings to review configuration.'),
     );
-});
+}
 
 app.on('child-process-gone', (_event, details) => {
   const error = new Error(

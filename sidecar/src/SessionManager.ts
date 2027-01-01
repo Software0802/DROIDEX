@@ -167,7 +167,7 @@ import { openChats } from './chatMcpServers.js';
 import { McpSettings } from './McpSettings.js';
 import { loadFactoryMcpServers } from './FactoryMcpConfig.js';
 import { formatAppRepairPrompt } from './appPrompt.js';
-import { sessionPrompt, type FramedPrompt } from './sessionPrompt.js';
+import { sessionPrompt, unsentPromptReporter, type FramedPrompt } from './sessionPrompt.js';
 import { AccountUsage } from './providers/accountUsage.js';
 import { HarnessLimits } from './providers/harnessLimits.js';
 import { droidCatalogItems, droidCommandItems, isSlashCommand } from './providers/catalog.js';
@@ -1938,6 +1938,7 @@ export class SessionManager {
               this.computerUse.followUser(appSessionId, cmd.text);
             },
             isCurrent: this.stillOrdinary(cmd.appSessionId),
+            ...unsentPromptReporter(cmd, this.emit),
           },
           resolved.attachments,
           project,

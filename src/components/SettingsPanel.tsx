@@ -227,20 +227,23 @@ export default function SettingsPanel() {
   useScrolling(navRef);
   const phoneDetailOpen = phone && active !== null;
 
-  // Escape on a phone's open section goes back to the list before it closes settings.
-  useEscapeLayer(phoneDetailOpen, () => {
-    setActive(null);
-  });
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dispatch({ type: 'TOGGLE_SETTINGS' });
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      const field = e.target;
+      if (
+        field instanceof HTMLElement &&
+        (field.matches('input, textarea, select') || field.isContentEditable)
+      )
+        return;
+      if (phoneDetailOpen) setActive(null);
+      else dispatch({ type: 'TOGGLE_SETTINGS' });
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [dispatch]);
+  }, [dispatch, phoneDetailOpen]);
 
   const close = () => {
     dispatch({ type: 'TOGGLE_SETTINGS' });

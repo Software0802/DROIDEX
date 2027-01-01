@@ -139,6 +139,7 @@ export const sendToSession = (
   text: string,
   options: {
     typed?: true;
+    requestId?: string;
     responseFormat?: ResponseFormat;
     mentions?: ProviderMention[];
     steerId?: string;
@@ -150,6 +151,7 @@ export const sendToSession = (
 ) => {
   const {
     typed,
+    requestId,
     responseFormat,
     mentions,
     steerId,
@@ -163,6 +165,7 @@ export const sendToSession = (
     type: 'session.send',
     appSessionId,
     text,
+    ...(requestId ? { requestId } : {}),
     ...(typed ? { typed } : {}),
     ...(mentions?.length ? { mentions } : {}),
     ...(responseFormat ? { responseFormat } : {}),

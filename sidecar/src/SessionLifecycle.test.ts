@@ -345,7 +345,20 @@ test('a create or resume that fails at any stage closes what it opened and publi
   const resumed = createHarness([summary('failed-resume-app', 'failed-resume-provider')]);
   queueLoad(resumed, 'failed-resume-provider');
   resumed.setEnableAutoCompaction(() => Promise.reject(new Error('resume setup failed')));
-  await resumed.lifecycle.resume('failed-resume-app');
+  let unsent = 0;
+  await resumed.lifecycle.send(
+    'failed-resume-app',
+    'Keep this message',
+    undefined,
+    undefined,
+    undefined,
+    {
+      onUnsent: () => {
+        unsent++;
+      },
+    },
+  );
+  assert.equal(unsent, 1);
   assert.deepEqual(openedResourceCloses(resumed), [
     ['mcp.close', 'mcp-1'],
     ['session.close', 'failed-resume-provider'],

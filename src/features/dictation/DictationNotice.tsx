@@ -23,7 +23,9 @@ export function DictationNotice({ field }: { field: DictationField }) {
           onOpenSettings={() => {
             void dictationApi()
               ?.openMicrophoneSettings()
-              .catch(() => setOpenFailed(true));
+              .catch(() => {
+                setOpenFailed(true);
+              });
           }}
           onDismiss={() => {
             setOpenFailed(false);
@@ -49,9 +51,12 @@ export function DictationNotice({ field }: { field: DictationField }) {
         <Button
           size="sm"
           variant="ghost"
-          onClick={() =>
-            dispatch({ type: 'OPEN_SETTINGS', request: { tab: 'General', setting: 'Voice model' } })
-          }
+          onClick={() => {
+            dispatch({
+              type: 'OPEN_SETTINGS',
+              request: { tab: 'General', setting: 'Voice model' },
+            });
+          }}
         >
           Open Settings
         </Button>

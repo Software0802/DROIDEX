@@ -1,4 +1,3 @@
-import captureWorkletUrl from './captureWorklet.js?url&no-inline';
 import type { PcmClip } from './pcm.worker';
 import { ClipPreparer } from './prepareClip';
 import { RecordingPieces } from './recordingPieces';
@@ -9,11 +8,13 @@ function getCaptureContext(): Promise<AudioContext> {
   if (captureContext) return captureContext;
   const ctx = new AudioContext({ sinkId: { type: 'none' } } as AudioContextOptions);
   captureContext = ctx.audioWorklet
-    .addModule(captureWorkletUrl)
+    .addModule(new URL('./captureWorklet.js?url&no-inline', import.meta.url))
     .then(() => ctx)
-    .catch((error) => {
+    .catch((error: unknown) => {
       captureContext = null;
-      void ctx.close().catch(() => {});
+      void ctx.close().catch(() => {
+        /* The original error is more useful. */
+      });
       throw error;
     });
   return captureContext;
@@ -60,8 +61,12 @@ export class MicRecorder {
   start(): Promise<AnalyserNode> {
     const starting = this.openMicrophone();
     this.pendingStart = starting.then(
-      () => {},
-      () => {},
+      () => {
+        /* Wait for the microphone request to settle. */
+      },
+      () => {
+        /* The caller handles the start failure. */
+      },
     );
     return starting;
   }

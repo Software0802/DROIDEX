@@ -8,7 +8,11 @@ export type PcmRequest =
   /** Posts the piece captured so far and goes on capturing the next one. */
   | { type: 'cut'; overlap: boolean }
   | { type: 'end' };
-export type PcmClip = { samples: Float32Array; silent: boolean; overlapSeconds?: number };
+export interface PcmClip {
+  samples: Float32Array;
+  silent: boolean;
+  overlapSeconds?: number;
+}
 
 const ctx = self as unknown as {
   onmessage: (event: MessageEvent<PcmRequest>) => void;
@@ -62,7 +66,7 @@ function post(retainOverlap: boolean): void {
   let wanted = retainOverlap ? Math.round(OVERLAP_SECONDS * sampleRate) : 0;
   const tail: Float32Array[] = [];
   for (let index = captured.length - 1; index >= 0 && wanted > 0; index--) {
-    const frame = captured[index];
+    const frame = captured.at(index);
     if (!frame) continue;
     const taken = Math.min(wanted, frame.length);
     tail.unshift(frame.subarray(frame.length - taken));

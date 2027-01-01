@@ -1,12 +1,12 @@
 import type { DictationResult } from '../../lib/desktopContract';
 
-type Aligned = {
+interface Aligned {
   characters: string;
   starts: number[];
   ends: number[];
   tokenStarts: number[];
   times: number[];
-};
+}
 
 /** Returns a character map only when the model's tokens account for its text. */
 function align(result: DictationResult): Aligned | undefined {
@@ -30,18 +30,18 @@ function align(result: DictationResult): Aligned | undefined {
   const times: number[] = [];
   let lastTime = -1;
   for (let index = 0; index < result.tokens.length; index++) {
-    const token = result.tokens[index];
-    const time = result.timestamps[index];
+    const token = result.tokens.at(index);
+    const time = result.timestamps.at(index);
     if (token === undefined || time === undefined || !Number.isFinite(time) || time < lastTime)
       return;
     lastTime = time;
     tokenStarts.push(tokenText.length);
-    const letters = [...token]
+    const letters = Array.from(token)
       .filter((char) => /[\p{L}\p{N}]/u.test(char))
       .join('')
       .toLowerCase();
     tokenText += letters;
-    for (let i = 0; i < letters.length; i++) times.push(time);
+    times.push(...Array.from({ length: letters.length }, () => time));
   }
   if (tokenText !== characters) return;
   return { characters, starts, ends, tokenStarts, times };
@@ -97,10 +97,10 @@ export function joinOverlap(
   const matchingTime = (length: number): boolean => {
     const common = prefix.slice(0, length);
     if (!suffix.endsWith(common)) return false;
-    const before = a.times[a.times.length - length];
+    const before = a.times.at(a.times.length - length);
     const beforeEnd = a.times.at(-1);
-    const after = b.times[0];
-    const afterEnd = b.times[length - 1];
+    const after = b.times.at(0);
+    const afterEnd = b.times.at(length - 1);
     if (
       before === undefined ||
       beforeEnd === undefined ||
@@ -125,16 +125,16 @@ export function joinOverlap(
     const confident = /\p{Script=Han}/u.test(common)
       ? nextLength >= (approximate ? 4 : 2)
       : nextLength >= (approximate ? 8 : 4);
-    const end = b.ends[nextLength - 1];
+    const end = b.ends.at(nextLength - 1);
     if (!confident || end === undefined) return;
     // Do not cut a word into two differently spaced pieces.
     const last = next.text.slice(end - 1, end);
     const after = next.text.slice(end, end + 1);
     if (/[\p{Script=Latin}\p{N}]/u.test(last) && /[\p{Script=Latin}\p{N}]/u.test(after)) return;
-    const startA = a.times[a.times.length - previousLength];
+    const startA = a.times.at(a.times.length - previousLength);
     const endA = a.times.at(-1);
-    const startB = b.times[0];
-    const endB = b.times[nextLength - 1];
+    const startB = b.times.at(0);
+    const endB = b.times.at(nextLength - 1);
     if (
       startA === undefined ||
       endA === undefined ||
@@ -166,8 +166,8 @@ export function joinOverlap(
         if (later.length >= earlier.length) j++;
         continue;
       }
-      const atA = a.times[previousOffset + i];
-      const atB = b.times[j];
+      const atA = a.times.at(previousOffset + i);
+      const atB = b.times.at(j);
       if (atA !== undefined && atB !== undefined) {
         const inPrevious = atA >= offset && atA <= previousSeconds;
         const inNext = atB >= 0 && atB <= overlapSeconds;
@@ -203,8 +203,8 @@ export function joinOverlap(
     let text = '';
     let cursor = 0;
     for (const at of [...remove].sort((left, right) => left - right)) {
-      const start = b.starts[at];
-      const endAt = b.ends[at];
+      const start = b.starts.at(at);
+      const endAt = b.ends.at(at);
       if (start === undefined || endAt === undefined) continue;
       text += next.text.slice(cursor, start);
       cursor = endAt;

@@ -30,7 +30,7 @@ interface Recorder {
   whenReleased(): Promise<void>;
 }
 
-type Session = {
+interface Session {
   field: DictationField;
   recorder: Recorder;
   ready: boolean;
@@ -38,7 +38,7 @@ type Session = {
   queue: Promise<void>;
   abort: AbortController;
   previous?: { result: DictationResult; seconds: number };
-};
+}
 
 const HOLD_MS = 250;
 // Infin drops holds under 0.4 seconds; apply that floor to every clip so a
@@ -79,7 +79,7 @@ export function followDictationKey(
     // Observe failures immediately even if an earlier transcription is still running.
     const observed = piece.then(
       (clip) => ({ clip }),
-      (error) => ({ error }),
+      (error: unknown) => ({ error }),
     );
     one.queue = one.queue.then(async () => {
       const result = await observed;
@@ -111,7 +111,7 @@ export function followDictationKey(
       one.previous = { result: recognized, seconds: result.clip.samples.length / 16000 };
     });
     // Record failure now rather than leaving a rejected promise unobserved.
-    one.queue = one.queue.catch((error) => {
+    one.queue = one.queue.catch((error: unknown) => {
       if (current(one)) {
         one.previous = undefined;
         one.field.insert('[Voice input could not transcribe this part]');
@@ -149,8 +149,12 @@ export function followDictationKey(
     };
     session = one;
     field.begin();
-    one.recorder.onPiece = (piece) => enqueue(one, piece);
-    one.recorder.onLimitReached = () => finish(one);
+    one.recorder.onPiece = (piece) => {
+      enqueue(one, piece);
+    };
+    one.recorder.onLimitReached = () => {
+      finish(one);
+    };
     setState('starting');
     void one.recorder
       .start()
@@ -164,7 +168,7 @@ export function followDictationKey(
         setState('recording');
         if (one.finishRequested) finish(one);
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         if (!current(one)) return;
         cancel();
         options.onError(error);

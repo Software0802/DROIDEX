@@ -3,10 +3,10 @@ import { followDictationKey, type DictationState } from './controller';
 import { focusedDictationField, onFieldRemoved, type DictationField } from './fields';
 import { MicRecorder } from './micRecorder';
 
-export type DictationNotice = {
+export interface DictationNotice {
   kind: 'state' | 'denied' | 'restricted' | 'unavailable' | 'error' | 'model';
   text: string;
-};
+}
 const notices = new WeakMap<DictationField, DictationNotice>();
 const listeners = new Set<() => void>();
 const hosts = new Set<{ isCallActive: () => boolean }>();
@@ -85,7 +85,10 @@ export async function saveDictationSettings(next: DictationSettings): Promise<vo
 /** First mounted composer starts the window listener; the last one removes it. */
 export function attachDictation(isCallActive: () => boolean): () => void {
   const api = dictationApi();
-  if (!api) return () => {};
+  if (!api)
+    return () => {
+      /* Nothing was attached. */
+    };
   const host = { isCallActive };
   hosts.add(host);
   if (!stop) {
@@ -99,15 +102,17 @@ export function attachDictation(isCallActive: () => boolean): () => void {
       }
       if (state === 'idle') {
         if (issue) {
-          return notice(target, {
+          notice(target, {
             kind: 'error',
             text:
               issue === 'missing'
                 ? 'Some audio could not be transcribed. The missing part is marked in your draft.'
                 : 'A voice segment boundary needs review. It is marked in your draft.',
           });
+          return;
         }
-        return notice(target);
+        notice(target);
+        return;
       }
       const text =
         state === 'starting'
@@ -153,7 +158,7 @@ export function attachDictation(isCallActive: () => boolean): () => void {
           });
         },
         onBoundaryUncertain: () => {
-          if (!issue) issue = 'boundary';
+          issue ??= 'boundary';
           notice(target, {
             kind: 'error',
             text: 'A voice segment boundary needs review. It is marked in your draft.',
@@ -165,17 +170,21 @@ export function attachDictation(isCallActive: () => boolean): () => void {
           ![...hosts].some((item) => item.isCallActive()),
         onUnavailable: () => {
           target = focusedDictationField();
-          if (!settings)
-            return notice(target, {
+          if (!settings) {
+            notice(target, {
               kind: 'error',
               text: 'Voice input settings could not load. Try again.',
             });
+            return;
+          }
           if (!settings.enabled) return;
-          if ([...hosts].some((item) => item.isCallActive()))
-            return notice(target, {
+          if ([...hosts].some((item) => item.isCallActive())) {
+            notice(target, {
               kind: 'error',
               text: 'Voice input is unavailable during a call.',
             });
+            return;
+          }
           if (!installed) {
             notice(target, {
               kind: 'model',
@@ -208,7 +217,9 @@ export function attachDictation(isCallActive: () => boolean): () => void {
           if (status === 'granted' && target === field && attempt === noticeGeneration)
             notice(field);
         })
-        .catch(() => {});
+        .catch(() => {
+          /* Keep the existing permission notice. */
+        });
     };
     window.addEventListener('focus', onFocus);
     const stopController = stop;

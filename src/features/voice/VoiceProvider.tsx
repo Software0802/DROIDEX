@@ -194,8 +194,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     else ended(callGeneration.current);
   }, [close, ended]);
 
-  const onOpened = useCallback(() => opened(generation), [generation, opened]);
-  const onEnded = useCallback(() => ended(generation), [ended, generation]);
+  const onOpened = useCallback(() => {
+    opened(generation);
+  }, [generation, opened]);
+  const onEnded = useCallback(() => {
+    ended(generation);
+  }, [ended, generation]);
   const onCallChange = useCallback(
     (next: Voice | null) => {
       if (generation === callGeneration.current) setCall(next);

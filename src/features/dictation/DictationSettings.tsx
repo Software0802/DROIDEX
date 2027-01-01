@@ -96,7 +96,8 @@ export default function DictationSettings() {
       if (alive.current && view === generation.current && current === downloadGeneration.current) {
         setDownloading(false);
         setProgress(undefined);
-        if (!cancelling.current) setError('Download failed. Check your connection and try again.');
+        const wasCancelled = () => cancelling.current;
+        if (!wasCancelled()) setError('Download failed. Check your connection and try again.');
       }
     }
   };
@@ -172,7 +173,7 @@ export default function DictationSettings() {
           label="Voice model"
           description={
             downloading
-              ? `Downloading… ${percent}%`
+              ? `Downloading… ${String(percent)}%`
               : installed
                 ? 'Downloaded. Works offline.'
                 : hasData

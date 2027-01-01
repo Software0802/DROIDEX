@@ -1,6 +1,9 @@
 import type { PcmClip, PcmRequest } from './pcm.worker';
 
-type Waiting = { resolve: (clip: PcmClip) => void; reject: (error: Error) => void };
+interface Waiting {
+  resolve: (clip: PcmClip) => void;
+  reject: (error: Error) => void;
+}
 
 /** Owns PCM off the window thread; a cut or release sends one constant-size message, not a clip-sized buffer list. */
 export class ClipPreparer {

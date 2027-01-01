@@ -1,3 +1,4 @@
+/* global AudioWorkletProcessor, registerProcessor */
 // AudioWorklet processor: forwards mono microphone frames to the main
 // thread from the audio thread, so capture never drops samples when the UI
 // is busy (the Firstmate animation, React, GC). It batches into

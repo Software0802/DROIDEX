@@ -207,8 +207,8 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
         const isWord = (char: string) => /[\p{Script=Latin}\p{N}]/u.test(char);
         const before = dictationAt > 0 ? doc.sliceString(dictationAt - 1, dictationAt) : '';
         const after = dictationAt < doc.length ? doc.sliceString(dictationAt, dictationAt + 1) : '';
-        const lead = before && isWord(before) && isWord(words[0] ?? '') ? ' ' : '';
-        const tail = after && isWord(after) && isWord(words[words.length - 1] ?? '') ? ' ' : '';
+        const lead = before && isWord(before) && isWord(words.charAt(0)) ? ' ' : '';
+        const tail = after && isWord(after) && isWord(words.charAt(words.length - 1)) ? ' ' : '';
         view.dispatch({
           changes: { from: dictationAt, insert: `${lead}${words}${tail}` },
           annotations: Transaction.userEvent.of('input.dictation'),

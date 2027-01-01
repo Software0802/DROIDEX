@@ -26,7 +26,7 @@ function registerDictationIpc({
     model,
     recognizer: createRecognizerProcess({
       fork: utilityProcess.fork,
-      entry: path.join(__dirname, 'recognizerEntry.cjs'),
+      entry: path.join(__dirname, '..', 'dictationRecognizer.cjs'),
       args: [directory],
     }),
     settings: createDictationSettings(userDataPath),

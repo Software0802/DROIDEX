@@ -36,7 +36,14 @@ previous=("$installed".previous-*)
 backup=("$work/data".before-*)
 test "${#previous[@]}" -eq 1 && test -d "${previous[0]}/Contents.off"
 test "${#backup[@]}" -eq 1 && test "$(cat "${backup[0]}/sentinel")" = 'synthetic data'
-mv "$installed/Contents" "$installed/Contents.off"
+printf 'changed after upgrade\n' > "$work/data/sentinel"
+mv "$installed" "$installed.replaced"
+mv "$installed.replaced/Contents" "$installed.replaced/Contents.off"
 mv "${previous[0]}/Contents.off" "${previous[0]}/Contents"
-codesign --verify --deep --strict "${previous[0]}"
+mv "${previous[0]}" "$installed"
+mv "$work/data" "$work/data.changed"
+mv "${backup[0]}" "$work/data"
+codesign --verify --deep --strict "$installed"
+test "$(cat "$work/data/sentinel")" = 'synthetic data'
+test "$(cat "$work/data.changed/sentinel")" = 'changed after upgrade'
 echo "Rehearsed $version at $sha; ZIP checksum above."

@@ -9,7 +9,7 @@ import { createHmac } from 'node:crypto';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium, expect, test } from '@playwright/test';
-import { inBothThemes, openApp, settle } from './app.mjs';
+import { expectSettingsGone, inBothThemes, openApp, settle } from './app.mjs';
 
 const repository = process.env.DROIDEX_WALK_REPOSITORY;
 const evidence = process.env.EVIDENCE_DIR;
@@ -45,6 +45,10 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
   page.on('pageerror', (error) => errors.push(error.message));
 
   await test.step('first run shows the welcome page and the signed-in Codex', async () => {
+    // A new profile is dark whatever the desktop says; follow it instead, to
+    // see the first pages in both looks. Dark stays on for what comes after.
+    await page.evaluate(() => localStorage.setItem('droid-theme', '{"mode":"system"}'));
+    await page.reload();
     await expect(page.getByRole('heading', { name: 'Welcome to' })).toBeVisible();
     for (const colorScheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme });
@@ -53,12 +57,11 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     }
     await click('button', 'Get started');
     await expect(page.getByText('Ready · 9.9.9')).toBeVisible();
-    await settle(page);
-    await shot('walk-2-agents');
-    await page.emulateMedia({ colorScheme: 'light' });
-    await settle(page);
-    await shot('walk-2-agents-light');
-    await page.emulateMedia({ colorScheme: null });
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      await settle(page);
+      await shot(`walk-2-agents-${colorScheme}`);
+    }
     await click('button', 'Continue');
     await click('button', 'Continue');
     await click('button', 'Not now');
@@ -172,6 +175,8 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
         await shot(`walk-8-${tab.split(' ')[0].toLowerCase()}-${name}`);
       }
       await page.keyboard.press('Escape');
+      await expectSettingsGone(page);
+      await settle(page);
       await shot(`walk-9-chat-${name}`);
     });
   }
@@ -222,6 +227,7 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     const leaveSettings = async () => {
       await phone.getByRole('button', { name: 'Back to settings' }).click();
       await phone.getByRole('button', { name: 'Back to app' }).click();
+      await expectSettingsGone(phone);
     };
     const openChat = async () => {
       await phone.getByRole('button', { name: 'Open navigation' }).click();

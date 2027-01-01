@@ -33,6 +33,12 @@ export async function setTheme(page, theme) {
   await page.getByRole('button', { name: theme, exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
   await page.keyboard.press('Escape');
+  await expectSettingsGone(page);
+}
+
+// Settings fades out over the page; a picture taken before it has left shows both.
+export async function expectSettingsGone(page) {
+  await expect(page.getByRole('textbox', { name: 'Search settings' })).toHaveCount(0);
 }
 
 // Waits out entrances and other short animations, so a picture shows the page as

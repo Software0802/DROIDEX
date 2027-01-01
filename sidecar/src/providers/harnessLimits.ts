@@ -124,9 +124,14 @@ export class HarnessLimits {
   constructor(
     private readonly accounts: Pick<AccountUsage, 'limits'> &
       Partial<Pick<AccountUsage, 'refresh'>>,
+    /** `immediate` wants an answer even for a harness nothing has asked about yet. */
     private readonly status: (
       provider: ProviderKind,
-    ) => Pick<ProbeStatus, 'readiness' | 'timedOut'> | undefined,
+      immediate: boolean,
+    ) =>
+      | Pick<ProbeStatus, 'readiness' | 'timedOut'>
+      | undefined
+      | Promise<Pick<ProbeStatus, 'readiness' | 'timedOut'> | undefined>,
     private readonly hasFactoryKey: () => boolean,
     private readonly readLogin: (profile?: DroidProfile) => Promise<DroidLogin>,
   ) {}
@@ -164,7 +169,7 @@ export class HarnessLimits {
       const reading = await this.login(profile, immediate);
       return { signedIn: reading !== undefined, reading };
     }
-    const status = this.status(harness);
+    const status = await this.status(harness, immediate);
     if (!status) return { signedIn: null, unavailable: 'loading' };
     const { readiness } = status;
     if (readiness === 'unauthenticated') return { signedIn: false };

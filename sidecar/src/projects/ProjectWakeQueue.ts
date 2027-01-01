@@ -15,6 +15,8 @@ const MAX_REDELIVERY_MS = 60_000;
 const PULL_REQUEST_POLL_MS = 3 * 60_000;
 /** How long to wait before trying again when a due wake could not be saved. */
 const FIRE_RETRY_MS = 30_000;
+/** Where `problems` keeps why the lead did not start. */
+const LEAD_START = 'lead start';
 
 /** The lead's chat, which step 3 implements: DROIDEX's one way to start a lead turn. */
 export interface LeadPort {
@@ -62,8 +64,12 @@ interface Watch {
   lead?: string;
   /** The lead's running turn; no wake is delivered until it settles. */
   turn?: Promise<void>;
-  /** Delivery stopped (the lead was busy, or unavailable) until `kick`. */
-  stalled: boolean;
+  /**
+   * Delivery stopped (the lead was busy, or unavailable) until `kick`. A lead
+   * with no chat that did not start keeps the wakes it was tried with, and one
+   * not among them tries again.
+   */
+  stalled: boolean | ReadonlySet<string>;
   /** Counts kicks, so one that lands while a delivery is awaiting its receipt is not undone by it. */
   kicks: number;
   /** Failed or at once retried deliveries in a row; each one doubles the wait before the next. */
@@ -71,7 +77,7 @@ interface Watch {
   timer?: { handle: NodeJS.Timeout; at: number };
   poll?: NodeJS.Timeout;
   polling: boolean;
-  /** The last problem reported for each pull request wake and URL, so a poll that keeps failing says so once. */
+  /** The last problem reported for each thing that is retried, so one that keeps failing says so once. */
   problems: Map<string, string>;
   /** The delivered tasks whose pull requests were read, as they stood then. */
   landingsRead: Set<string>;
@@ -119,6 +125,11 @@ export class ProjectWakeQueue {
     this.react(projectId);
   }
 
+  /** A chat can start now. That is no reason to try again a lead that did not start. */
+  roomFreed(projectId: string): void {
+    if (typeof this.watches.get(projectId)?.stalled !== 'object') this.kick(projectId);
+  }
+
   private react(projectId: string): void {
     if (this.closed) return;
     const record = this.projects.find(projectId);
@@ -136,6 +147,9 @@ export class ProjectWakeQueue {
       clearTimeout(watch.coalescing);
       watch.coalescing = undefined;
     }
+    const { stalled } = watch;
+    if (typeof stalled === 'object' && record.inbox.some(({ id }) => !stalled.has(id)))
+      watch.stalled = false;
     this.armTimer(projectId, watch, record);
     this.armPoll(projectId, watch, record);
     if (record.inbox.length && !watch.turn && !watch.stalled && !watch.coalescing)
@@ -266,11 +280,17 @@ export class ProjectWakeQueue {
         // A lead that fails each delivery at once kicks as it fails: waiting
         // longer each time keeps that from becoming a loop.
         if (retryNow || receipt.status === 'unavailable') watch.refused += 1;
-        if (receipt.status === 'unavailable') this.failed(projectId, receipt.error);
+        // Still no chat, so what failed was starting one.
+        const notStarted = receipt.status === 'unavailable' && watch.lead === undefined;
+        if (receipt.status === 'unavailable') {
+          if (notStarted) this.report(projectId, watch, LEAD_START, receipt.error);
+          else this.failed(projectId, receipt.error);
+        }
         // A kick during a busy delivery says the lead can take it now. A launch
         // that failed kicks as it frees its room, and that is no reason to retry.
         if (retryNow) this.react(projectId);
-        else watch.stalled = true;
+        // All it held then, one already sent included: only a later wake is new.
+        else watch.stalled = notStarted ? new Set(record?.inbox.map((wake) => wake.id)) : true;
       }
     } else if (
       receipt.status === 'accepted' &&
@@ -278,6 +298,7 @@ export class ProjectWakeQueue {
       (lead === undefined || this.projects.find(projectId)?.lead.appSessionId === lead)
     ) {
       watch.refused = 0;
+      watch.problems.delete(LEAD_START);
       this.trackTurn(projectId, watch, receipt.settled);
     } else if (receipt.status === 'unknown' && currentBatch) {
       // The lead may have taken these wakes, so they are settled and never sent again.
@@ -290,7 +311,8 @@ export class ProjectWakeQueue {
       claimed.map((wake) => wake.id),
       receipt.status === 'accepted' || receipt.status === 'unknown',
     );
-    if (!wakes.length || !currentBatch) this.react(projectId);
+    // A failed start also looks again, for what arrived while it was starting.
+    if (!wakes.length || !currentBatch || receipt.status === 'unavailable') this.react(projectId);
   }
 
   // The PR watch owns retry and persistence. Serialize with inbox claims but never

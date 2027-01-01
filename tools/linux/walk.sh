@@ -41,7 +41,13 @@ failed=
 run() {
   export DROIDEX_WALK_RUN=$1
   start_app "$1"
-  npx playwright test -c "$here/playwright.config.mjs" "$2" || failed="$failed $1"
+  if ! npx playwright test -c "$here/playwright.config.mjs" "$2"; then
+    failed="$failed $1"
+    # A spec that stopped midway may have left no window to quit from.
+    pkill -f '^/opt/droidex-dev/' || true
+    until_ok 30 no_leftovers
+    return
+  fi
   xdotool windowfocus --sync "$(xdotool search --onlyvisible --name DROIDEX | head -1)"
   xdotool key --clearmodifiers ctrl+q
   expect_clean_exit
@@ -57,7 +63,7 @@ run app walk.spec.mjs
 [ -d "$XDG_CONFIG_HOME/DROIDEX Dev" ] || fail 'the data is not under XDG_CONFIG_HOME'
 [ ! -e "$HOME/Library" ] || fail 'the app created a macOS folder'
 git -C "$DROIDEX_WALK_REPOSITORY" worktree list | tee "$EVIDENCE_DIR/worktrees.txt"
-[ "$(wc -l <"$EVIDENCE_DIR/worktrees.txt")" = 2 ] || fail 'the new chat made no worktree'
+[ "$(wc -l <"$EVIDENCE_DIR/worktrees.txt")" = 2 ] || failed="$failed worktree"
 
 # The Bot and an unattended Project, carried on with the window closed.
 new_profile
@@ -69,8 +75,8 @@ export DROIDEX_WALK_KEY=fk-walk-not-a-real-key
 new_profile
 key="$XDG_CONFIG_HOME/DROIDEX Dev/factory-api-key.bin"
 DROIDEX_WALK_KEYS=save run keys-save keys.spec.mjs
-[ -f "$key" ] || fail 'the key was not saved'
-if grep -q "$DROIDEX_WALK_KEY" "$key"; then fail 'the key is on disk in plain text'; fi
+[ -f "$key" ] || failed="$failed key-not-saved"
+if grep -qs "$DROIDEX_WALK_KEY" "$key"; then failed="$failed key-in-plain-text"; fi
 DROIDEX_WALK_KEYS=saved run keys-saved keys.spec.mjs
 
 # Chromium does not recognise this desktop, and so has no keyring to use.
@@ -78,7 +84,7 @@ unset XDG_CURRENT_DESKTOP
 new_profile
 key="$XDG_CONFIG_HOME/DROIDEX Dev/factory-api-key.bin"
 DROIDEX_WALK_KEYS=refuse run keys-refuse keys.spec.mjs
-[ ! -e "$key" ] || fail 'a key was written without a keyring'
+[ ! -e "$key" ] || failed="$failed key-without-keyring"
 # Last, on a HOME with no agent: install one from the window, from its real
 # installer. Nothing is signed in.
 export HOME XDG_CURRENT_DESKTOP=ubuntu:GNOME

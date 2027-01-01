@@ -35,13 +35,13 @@ export async function setTheme(page, theme) {
   await page.keyboard.press('Escape');
 }
 
-// Waits out entrances and other animations that end, so a picture shows the page
-// as a person sees it a moment later.
+// Waits out entrances and other short animations, so a picture shows the page as
+// a person sees it a moment later. Loops and long ambient ones are left running.
 export async function settle(page) {
   await page.waitForFunction(() =>
     document
       .getAnimations()
-      .every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity),
+      .every((a) => a.playState !== 'running' || !(a.effect.getComputedTiming().endTime < 5000)),
   );
 }
 

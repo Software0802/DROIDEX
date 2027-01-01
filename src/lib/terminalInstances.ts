@@ -7,6 +7,24 @@ import { closeTerminalForTab, ensureTerminalForTab } from './terminal';
 import { createTerminalOutputPump } from './terminalOutputPump';
 import { isTerminalTabShortcut } from './keyboardShortcuts';
 import { TERMINAL_FONT_SIZE_BASE_PX } from './theme';
+import { terminalClipboardAction } from './shortcuts';
+
+function runTerminalClipboard(
+  terminal: { getSelection(): string; paste(data: string): void },
+  action: 'copy' | 'paste',
+): void {
+  const selection = action === 'copy' ? terminal.getSelection() : '';
+  if (action === 'copy' && !selection) return;
+  const done =
+    action === 'copy'
+      ? navigator.clipboard.writeText(selection)
+      : navigator.clipboard.readText().then((text) => {
+          terminal.paste(text);
+        });
+  done.catch((error: unknown) => {
+    console.error(`Could not ${action} in the terminal.`, error);
+  });
+}
 
 type TerminalStatus = 'starting' | 'running' | 'exited' | 'error';
 
@@ -239,10 +257,14 @@ function createInstance(
       });
       fitAddon = new fitAddonCtor();
       terminal.loadAddon(fitAddon);
+      const shell = terminal;
       terminal.attachCustomKeyEventHandler((event) => {
-        if (!isTerminalTabShortcut(event)) return true;
+        // A Linux shell keeps Ctrl+C to interrupt, so copy and paste add Shift.
+        const clipboard = terminalClipboardAction(event);
+        if (!clipboard && !isTerminalTabShortcut(event)) return true;
         event.preventDefault();
         event.stopPropagation();
+        if (clipboard && event.type === 'keydown') runTerminalClipboard(shell, clipboard);
         return false;
       });
       terminal.open(element);

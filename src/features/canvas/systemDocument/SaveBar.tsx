@@ -11,6 +11,7 @@ import { canvasClient } from '../canvasClient';
 import { canvasMessage, CanvasRequestError } from '../client';
 import { currentDraft, discardDraft, type DocumentDraft } from './documentDraft';
 import type { ProposalDecision } from './proposalReview';
+import { formatChord } from '../../../lib/shortcuts';
 
 const BAR_CLASS =
   'sticky bottom-4 mx-auto mb-4 flex max-w-2xl animate-fade-in items-center gap-2 rounded-lg bg-raised py-2 pl-4 pr-2 shadow-lg';
@@ -117,7 +118,7 @@ export function SaveBar({
       <Button variant="ghost" size="sm" disabled={state.status === 'saving'} onClick={onDiscard}>
         {conflict === null ? 'Discard' : 'Discard mine'}
       </Button>
-      <Tooltip label="⌘S">
+      <Tooltip label={formatChord('Meta+S')}>
         <Button
           variant="primary"
           size="sm"

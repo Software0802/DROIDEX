@@ -2,6 +2,7 @@ import { dictationApi, transcribe, type DictationSettings } from './api';
 import { followDictationKey, type DictationState } from './controller';
 import { focusedDictationField, onFieldRemoved, type DictationField } from './fields';
 import { MicRecorder } from './micRecorder';
+import { keysLabel } from '../../lib/shortcuts';
 
 export interface DictationNotice {
   kind: 'state' | 'denied' | 'restricted' | 'unavailable' | 'error' | 'model';
@@ -41,7 +42,11 @@ export function getNotice(field: DictationField): DictationNotice | undefined {
 }
 export function getDictationHint(): string | undefined {
   if (!settings?.enabled) return undefined;
-  const key = { AltRight: 'right ⌥', MetaRight: 'right ⌘', ControlRight: 'right ⌃' }[settings.key];
+  const key = {
+    AltRight: keysLabel('right ⌥', 'right Alt'),
+    MetaRight: keysLabel('right ⌘', 'right Super'),
+    ControlRight: keysLabel('right ⌃', 'right Ctrl'),
+  }[settings.key];
   return `Hold ${key} to speak`;
 }
 export function dismissNotice(field: DictationField): void {

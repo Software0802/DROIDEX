@@ -256,6 +256,7 @@ export default function BotWelcome({
       customize={customize}
       statuses={statuses}
       channels={controller.env?.availableChannels ?? []}
+      platform={controller.env?.platform}
       onLogins={setLogins}
       onThinksWith={onAgent}
       say={say}

@@ -1,6 +1,7 @@
 const { app, safeStorage } = require('electron');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { keychainProblem, SecretsRefusal } = require('./secretsFile.cjs');
 
 async function getApiKey() {
   try {
@@ -13,9 +14,9 @@ async function getApiKey() {
 }
 
 async function setApiKey(key) {
-  if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error('Electron safeStorage encryption is not available on this system.');
-  }
+  // Also refuses Linux's keyring-less backend, which is as good as plain text.
+  const problem = keychainProblem(safeStorage);
+  if (problem) throw new SecretsRefusal(problem);
   await fsp.mkdir(path.dirname(apiKeyPath()), { recursive: true });
   await fsp.writeFile(apiKeyPath(), safeStorage.encryptString(key));
 }

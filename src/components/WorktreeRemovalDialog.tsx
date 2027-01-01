@@ -6,6 +6,7 @@ import type { GitWorktree } from '../types/vcs';
 import { Button } from './ui/Button';
 import { Dialog, DialogActions, DialogTitle } from './ui/Dialog';
 import { WorktreeLossList } from './WorktreeLossList';
+import { hostNoun } from '../lib/hostComputer';
 
 interface WorktreeRemovalDialogProps {
   worktree: GitWorktree;
@@ -71,7 +72,7 @@ function RemovalStatus({
   }
   return (
     <p className="text-body text-secondary">
-      The worktree directory will be removed from this Mac.
+      The worktree directory will be removed from this {hostNoun()}.
     </p>
   );
 }

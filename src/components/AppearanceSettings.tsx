@@ -29,6 +29,7 @@ import { SchemePreview } from './ThemePreview';
 import { Switch } from './Switch';
 import { Card } from './ui/Card';
 import { SectionHeader } from './ui/SectionHeader';
+import { isLinuxHost } from '../lib/hostComputer';
 
 const SPACINGS = [
   { value: 'compact', label: 'Compact' },
@@ -211,29 +212,33 @@ export function AppearanceSection() {
             updateTheme({ contrast: v });
           }}
         />
-        <SettingRow
-          label="Translucent sidebar"
-          description="Lets what is behind the window show through"
-        >
-          <Switch
-            label="Translucent sidebar"
-            checked={theme.translucentSidebar}
-            onChange={(v) => {
-              updateTheme({ translucentSidebar: v });
-            }}
-          />
-        </SettingRow>
-        <SettingRow label="App icon" description="The DROIDEX icon in the Dock">
-          <SegmentedControl
-            size="md"
-            label="App icon"
-            options={APP_ICON_MODES}
-            value={theme.appIconMode}
-            onChange={(appIconMode) => {
-              updateTheme({ appIconMode });
-            }}
-          />
-        </SettingRow>
+        {!isLinuxHost() && (
+          <>
+            <SettingRow
+              label="Translucent sidebar"
+              description="Lets what is behind the window show through"
+            >
+              <Switch
+                label="Translucent sidebar"
+                checked={theme.translucentSidebar}
+                onChange={(v) => {
+                  updateTheme({ translucentSidebar: v });
+                }}
+              />
+            </SettingRow>
+            <SettingRow label="App icon" description="The DROIDEX icon in the Dock">
+              <SegmentedControl
+                size="md"
+                label="App icon"
+                options={APP_ICON_MODES}
+                value={theme.appIconMode}
+                onChange={(appIconMode) => {
+                  updateTheme({ appIconMode });
+                }}
+              />
+            </SettingRow>
+          </>
+        )}
       </Card>
 
       <NewChatLookSettings />

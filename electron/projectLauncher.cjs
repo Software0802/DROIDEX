@@ -67,7 +67,8 @@ function openApp(editor, macAppName, command, targetPath) {
 function openTerminal(root) {
   if (process.platform === 'darwin') return spawnDetached('open', ['-a', 'Terminal', root]);
   if (process.platform === 'win32') return spawnDetached('cmd.exe', ['/k'], { cwd: root });
-  return spawnDetached('x-terminal-emulator', ['--working-directory', root]);
+  // Whichever terminal the system uses need not take GNOME Terminal's flags.
+  return spawnDetached('x-terminal-emulator', [], { cwd: root });
 }
 
 function spawnDetached(command, args, options = {}) {

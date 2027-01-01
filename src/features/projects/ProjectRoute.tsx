@@ -318,7 +318,6 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
         getLocalStorage()?.setItem(PANEL_WIDTH_KEY, String(width));
       }}
       onRetryOutputs={outputs.retry}
-      onShowNeedsYou={showNeedsYou}
     />
   );
 
@@ -442,8 +441,7 @@ function viewKey(view: PanelView): string {
   if (view.kind === 'outputs') return 'outputs';
   if (view.kind === 'doc') return `doc:${view.id}`;
   if (view.kind === 'file') return `file:${view.path}`;
-  if (view.kind === 'detail')
-    return `detail:${view.section ?? 'conditions'}:${view.focusConditionId ?? ''}`;
+  if (view.kind === 'detail') return `detail:${view.section}`;
   return `artifact:${view.artifactId}:${view.version === undefined ? 'latest' : String(view.version)}`;
 }
 

@@ -29,8 +29,9 @@ import {
   verifyProjectMergeProof,
 } from './projectCommands';
 import { taskName } from './projectNames';
-import type { ProjectDetailSection } from './ProjectOverviewStrip';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
+
+export type ProjectDetailSection = 'conditions' | 'delivery' | 'restrictions' | 'cleanup';
 
 export const UNBOUND_TASK_VALUE = '__project_level__';
 
@@ -352,13 +353,11 @@ function shortCommit(commit: string): string {
 export function ProjectDetailView({
   project,
   initialSection = 'conditions',
-  focusConditionId,
   detailOverride,
   onOpenArtifactVersion,
 }: {
   project: ProjectView;
   initialSection?: ProjectDetailSection;
-  focusConditionId?: string;
   /** Optional injected read state for deterministic rendering tests. */
   detailOverride?: ProjectRead<ProjectDetailView>;
   onOpenArtifactVersion: (artifactId: string, version?: number) => void;
@@ -371,7 +370,7 @@ export function ProjectDetailView({
 
   useEffect(() => {
     setSection(initialSection);
-  }, [initialSection, focusConditionId]);
+  }, [initialSection]);
 
   if (detailRead.error && !detailRead.value) {
     return (
@@ -434,7 +433,6 @@ export function ProjectDetailView({
           <ConditionsSection
             project={project}
             detail={detail}
-            focusConditionId={focusConditionId}
             onRefresh={detailRead.retry}
             onOpenArtifactVersion={onOpenArtifactVersion}
           />
@@ -471,13 +469,11 @@ function taskBindingOptionsFor(
 function ConditionsSection({
   project,
   detail,
-  focusConditionId,
   onRefresh,
   onOpenArtifactVersion,
 }: {
   project: ProjectView;
   detail: ProjectDetailView;
-  focusConditionId?: string;
   onRefresh: () => void;
   onOpenArtifactVersion: (artifactId: string, version?: number) => void;
 }) {
@@ -595,7 +591,6 @@ function ConditionsSection({
           <ConditionList
             project={project}
             conditions={detail.conditions}
-            focusConditionId={focusConditionId}
             onOpenArtifactVersion={onOpenArtifactVersion}
           />
         )}
@@ -621,7 +616,6 @@ function ConditionsSection({
               <RecordEvidenceCard
                 project={project}
                 detail={detail}
-                focusConditionId={focusConditionId}
                 onRecorded={() => {
                   setEvidenceOpen(false);
                   onRefresh();
@@ -797,18 +791,15 @@ export function ConditionEditorCard({
 export function RecordEvidenceCard({
   project,
   detail,
-  focusConditionId,
   onRecorded,
   onRefresh,
 }: {
   project: ProjectView;
   detail: ProjectDetailView;
-  focusConditionId?: string;
   onRecorded: () => void;
   onRefresh: () => void;
 }) {
-  const defaultCondition =
-    detail.conditions.find((c) => c.id === focusConditionId) ?? detail.conditions.at(0);
+  const defaultCondition = detail.conditions.at(0);
   const [conditionId, setConditionId] = useState(defaultCondition?.id ?? '');
   const [kind, setKind] = useState<RecordableEvidenceKind>(
     detail.hasGit ? 'verified-before-after-test' : 'library-report',
@@ -1063,12 +1054,10 @@ function evidenceCaption(
 function ConditionList({
   project,
   conditions,
-  focusConditionId,
   onOpenArtifactVersion,
 }: {
   project: ProjectView;
   conditions: ProjectDetailView['conditions'];
-  focusConditionId?: string;
   onOpenArtifactVersion: (artifactId: string, version?: number) => void;
 }) {
   if (conditions.length === 0) {
@@ -1078,7 +1067,6 @@ function ConditionList({
     <ul className="flex min-w-0 flex-col gap-1">
       {conditions.map((condition) => {
         const meta = CONDITION_STATUS_META[condition.status];
-        const focused = focusConditionId === condition.id;
         const evidence = condition.latestEvidence;
         const isProjectScoped = condition.scope === 'project' || !condition.boundTaskId;
         const scopeNote = isProjectScoped
@@ -1089,8 +1077,7 @@ function ConditionList({
             key={condition.id}
             data-testid={`condition-item-${condition.id}`}
             data-scope={isProjectScoped ? 'project' : 'task'}
-            data-focused={focused || undefined}
-            className={`flex min-w-0 flex-col gap-1 rounded-md px-3 py-2 ${focused ? 'bg-active' : ''}`}
+            className="flex min-w-0 flex-col gap-1 rounded-md px-3 py-2"
           >
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="min-w-0 flex-1 break-words text-body-strong text-primary">

@@ -7,6 +7,7 @@ import { Field, Input } from '../../../components/ui/Field';
 import { openExternal } from '../../../lib/onboarding';
 import { ConnectorDialog } from './ConnectorDialog';
 import type { ConnectorRequests } from './useConnectorRequests';
+import { hostNoun } from '../../../lib/hostComputer';
 
 // Google's own setup for personal use, opened with Gmail and a desktop app picked.
 const GOOGLE_SETUP =
@@ -60,7 +61,7 @@ export function GmailSetupDialog({
         <Step
           number={3}
           title="Paste what Google shows you"
-          text="Both are kept encrypted on this Mac."
+          text={`Both are kept encrypted on this ${hostNoun()}.`}
         >
           <div className="flex w-full gap-4">
             <Field label="Client ID" className="min-w-0 flex-1">

@@ -19,7 +19,16 @@ export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
 /** One documented way to install a harness's CLI. */
 export type HarnessInstaller =
-  | { channel: 'script'; label: string; url: string; shell: 'sh' | 'bash' }
+  | {
+      channel: 'script';
+      label: string;
+      url: string;
+      shell: 'sh' | 'bash';
+      /** The one system this script is offered on; every system with a shell without it. */
+      platform?: 'linux';
+      /** An assignment for the script's run, so it never stops to ask. */
+      env?: string;
+    }
   | { channel: Exclude<InstallChannel, 'script'>; label: string; command: string };
 
 /** What Bot gives each role on a harness, and where the harness stands in its lists. */
@@ -349,6 +358,15 @@ export const HARNESSES = {
       launchArgs: ['app-server'],
       updateArgs: ['update'],
       installers: [
+        // A new Ubuntu has no npm. macOS keeps its two installers.
+        {
+          channel: 'script',
+          label: 'Official installer',
+          url: 'https://chatgpt.com/codex/install.sh',
+          shell: 'sh',
+          platform: 'linux',
+          env: 'CODEX_NON_INTERACTIVE=1',
+        },
         { channel: 'brew', label: 'Homebrew', command: 'brew install --cask codex' },
         { channel: 'npm', label: 'npm', command: 'npm install -g @openai/codex' },
       ],

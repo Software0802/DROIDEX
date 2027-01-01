@@ -7,6 +7,7 @@ import type { SecretResult } from '../../lib/desktopContract';
 import { SECRET_MIN_LENGTH } from '../../lib/secrets';
 import { SecretInput } from './SecretInput';
 import { useVaultAction } from './useVaultAction';
+import { keyStoreName } from '../../lib/hostComputer';
 
 // Every dialog here stays open on a refusal and says why, and closes once the
 // vault has applied the change.
@@ -98,7 +99,7 @@ export function AddSecretDialog({
         <Field
           label="Value"
           error={error ?? undefined}
-          hint="Encrypted with your Keychain. An agent asks you before it uses it."
+          hint={`Encrypted with your ${keyStoreName()}. An agent asks you before it uses it.`}
         >
           <SecretInput
             ref={valueRef}
@@ -166,7 +167,7 @@ export function ReplaceSecretDialog({
         <Field
           label="New value"
           error={error ?? undefined}
-          hint="Kept in your Keychain. Agents can use it but never see it."
+          hint={`Kept in your ${keyStoreName()}. Agents can use it but never see it.`}
         >
           <SecretInput
             ref={inputRef}
@@ -267,8 +268,8 @@ export function DeleteSecretDialog({
       <DialogTitle>Delete {secret.label}?</DialogTitle>
       <DialogBody>
         <p className="text-body text-secondary">
-          It is removed from your Keychain. Agents that use {secret.name} will have to ask you for
-          it again. This can’t be undone.
+          It is removed from your {keyStoreName()}. Agents that use {secret.name} will have to ask
+          you for it again. This can’t be undone.
         </p>
         {error && (
           <p className="mt-3 text-caption text-danger" role="alert">

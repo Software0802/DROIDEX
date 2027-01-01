@@ -31,10 +31,13 @@ export function buildInstallCommand(provider: ProviderKind, channel: InstallChan
   const installer = installers.find((entry) => entry.channel === channel);
   if (!installer) throw new Error(`${provider} has no ${channel} installer.`);
   if (installer.channel === 'script') {
+    if (installer.platform && installer.platform !== process.platform)
+      throw new Error(`${provider} has no script installer on this system.`);
+    const shell = installer.env ? `${installer.env} ${installer.shell}` : installer.shell;
     // Download to a temp file first so a failed curl aborts before the shell
     // runs; a piped `curl | sh` would swallow download errors and could
     // report a successful install with nothing installed.
-    const script = `f="$(mktemp)" && curl -fsSL ${installer.url} -o "$f" && ${installer.shell} "$f"; r=$?; rm -f "$f"; exit $r`;
+    const script = `f="$(mktemp)" && curl -fsSL ${installer.url} -o "$f" && ${shell} "$f"; r=$?; rm -f "$f"; exit $r`;
     return { command: 'sh', args: ['-c', script] };
   }
   const [command, ...args] = installer.command.split(' ');

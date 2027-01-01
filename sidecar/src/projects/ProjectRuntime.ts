@@ -2521,10 +2521,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           base: input.reviewBase ?? (await startingPoint(record, !skipRemoteFetch)),
           branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
         });
-        await configureMemberGit(created.cwd, () => {
-          if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-          checkAllowed();
-        });
+        await configureMemberGit(created.cwd, isCurrent, checkAllowed);
         workspace = { worktree: created.cwd, branch: created.branch };
         worktreeRegistration = await captureWorktreeRegistration({
           projectId,

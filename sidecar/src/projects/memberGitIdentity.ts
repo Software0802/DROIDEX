@@ -70,7 +70,15 @@ function parsePolicy(text: string): {
 }
 
 /** Apply an opted-in repository policy only to the new member checkout. */
-export async function configureMemberGit(cwd: string, requireCurrent: () => void): Promise<void> {
+export async function configureMemberGit(
+  cwd: string,
+  isCurrent: () => boolean,
+  checkAllowed: () => void,
+): Promise<void> {
+  const requireCurrent = () => {
+    if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+    checkAllowed();
+  };
   requireCurrent();
   const guarded = async <T>(promise: Promise<T>): Promise<T> => {
     const result = await promise;

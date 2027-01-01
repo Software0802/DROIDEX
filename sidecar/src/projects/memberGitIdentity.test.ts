@@ -34,7 +34,11 @@ test('member identity and signoff are isolated and preserve existing hooks', asy
     mode: 0o755,
   });
   await git(root, ['worktree', 'add', '-q', '-b', 'member', member]);
-  await configureMemberGit(member, () => undefined);
+  await configureMemberGit(
+    member,
+    () => true,
+    () => undefined,
+  );
   await writeFile(join(member, 'tools', 'public-push-policy.json'), '{}');
   await git(member, ['commit', '-q', '--allow-empty', '-m', 'member work']);
   const [name, email, committer, committerEmail, message] = (
@@ -108,13 +112,19 @@ test('does not change shared Git configuration when worktree configuration is un
   const before = await readFile(join(root, '.git', 'config'), 'utf8');
   let checks = 0;
   await assert.rejects(
-    configureMemberGit(member, () => {
-      if (++checks === 2) throw new Error('replaced');
-    }),
+    configureMemberGit(
+      member,
+      () => ++checks < 2,
+      () => undefined,
+    ),
   );
   assert.equal(await readFile(join(root, '.git', 'config'), 'utf8'), before);
   await assert.rejects(
-    configureMemberGit(member, () => undefined),
+    configureMemberGit(
+      member,
+      () => true,
+      () => undefined,
+    ),
     /Unable to configure the member Git identity/,
   );
   assert.equal(await readFile(join(root, '.git', 'config'), 'utf8'), before);

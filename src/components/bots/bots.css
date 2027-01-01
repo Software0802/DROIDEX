@@ -600,7 +600,17 @@
   border-top-right-radius: theme('borderRadius.sm');
 }
 .bot-field {
+  container-type: inline-size;
   border-radius: theme('borderRadius.2xl');
+}
+@container (max-width: 14rem) {
+  .bot-field-row[data-dictation] {
+    flex-wrap: wrap;
+  }
+  .bot-field-row[data-dictation] .bot-field-editor {
+    order: -1;
+    flex-basis: 100%;
+  }
 }
 
 /* The chat fits its own pane, not the window: the sidebar and the side panel

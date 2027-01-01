@@ -60,6 +60,7 @@ export function MessageField({
   const addFiles = useAddFiles(draftId);
   const frame = useRef<HTMLFormElement>(null);
   const [dictationField, setDictationField] = useState<DictationField | null>(null);
+  const showDictation = Boolean(dictationApi());
   const { pasted, files, library } = wordsAlone ? NOTHING : draft;
   const empty = isBlank({ text: draft.text, pasted, files, library });
 
@@ -112,14 +113,17 @@ export function MessageField({
         library={library}
         onOpenPaste={onOpenPaste}
       />
-      {dictationField && dictationApi() && (
+      {showDictation && dictationField && (
         <Suspense fallback={null}>
           <DictationNotice field={dictationField} />
         </Suspense>
       )}
-      <div className="flex items-end gap-1">
+      <div
+        className="bot-field-row flex items-end gap-1"
+        data-dictation={showDictation || undefined}
+      >
         {!wordsAlone && <AddToMessage draftId={draftId} frame={frame} field={field} />}
-        <div className="min-h-control-md min-w-0 flex-1">
+        <div className="bot-field-editor min-h-control-md min-w-0 flex-1">
           <Suspense
             fallback={
               <p className="truncate px-2 py-1 text-prose text-muted">
@@ -152,20 +156,22 @@ export function MessageField({
             />
           </Suspense>
         </div>
-        {dictationField && dictationApi() && (
-          <Suspense fallback={null}>
-            <DictationButton field={dictationField} />
-          </Suspense>
-        )}
-        <Button
-          type="submit"
-          className="bot-accent-fill"
-          variant="primary"
-          shape="round"
-          icon={ArrowUp}
-          aria-label="Send"
-          disabled={empty || draft.saving > 0}
-        />
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {showDictation && dictationField && (
+            <Suspense fallback={null}>
+              <DictationButton field={dictationField} />
+            </Suspense>
+          )}
+          <Button
+            type="submit"
+            className="bot-accent-fill"
+            variant="primary"
+            shape="round"
+            icon={ArrowUp}
+            aria-label="Send"
+            disabled={empty || draft.saving > 0}
+          />
+        </div>
       </div>
     </form>
   );

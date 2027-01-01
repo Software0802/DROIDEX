@@ -486,12 +486,17 @@ test('a picture steered into a running turn goes with the message', async (t) =>
     },
     { type: 'text', text: '@shot.png' },
   ]);
-  // Too big to steer: an older CLI would send it unshrunk and fail the turn.
-  writeFileSync(join(cwd, 'huge.png'), Buffer.concat([png, Buffer.alloc(4 * 1024 * 1024)]));
-  const declined = await session.steer('@huge.png', undefined, randomUUID(), undefined, [
-    { paths: ['huge.png'], after: 0 },
-  ]);
-  assert.equal(declined, false);
+  // An older CLI steers these unshrunk and the API refuses them: too big a file, too long a side.
+  const huge = Buffer.concat([png, Buffer.alloc(4 * 1024 * 1024)]);
+  const wide = Buffer.concat([png, Buffer.alloc(16)]);
+  wide.writeUInt32BE(3001, 16);
+  for (const [name, bytes] of Object.entries({ 'huge.png': huge, 'wide.png': wide })) {
+    writeFileSync(join(cwd, name), bytes);
+    const declined = await session.steer(`@${name}`, undefined, randomUUID(), undefined, [
+      { paths: [name], after: 0 },
+    ]);
+    assert.equal(declined, false, name);
+  }
   await session.close();
   await rest;
 });

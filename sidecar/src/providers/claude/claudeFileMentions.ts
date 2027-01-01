@@ -14,7 +14,7 @@ import type {
   TextBlockParam,
 } from '@anthropic-ai/sdk/resources/messages/messages.js';
 
-import { imageExtension } from '../../imageSignature.js';
+import { imageExtension, imageLongestSide } from '../../imageSignature.js';
 import {
   buildClaudeUserMessageContent,
   MAX_CLAUDE_IMAGE_BYTES,
@@ -65,7 +65,11 @@ export function claudeUserContent(
   return { content: [...files, ...pictures, words], notices };
 }
 
+// Claude Code before 2.1.358 or so shrinks a picture only in a message that starts a
+// turn. Steered unshrunk, one fails over 5 MB (base64), or over a side limit that drops
+// once a request holds more than 20 pictures; Anthropic's vision guide calls 3000 px safe.
 const MAX_STEERED_PICTURE_CHARS = 5 * 1024 * 1024;
+const MAX_STEERED_PICTURE_SIDE = 3000;
 
 export function hasOversizedPicture(
   content: ReturnType<typeof buildClaudeUserMessageContent>['content'],
@@ -76,7 +80,8 @@ export function hasOversizedPicture(
       (block) =>
         block.type === 'image' &&
         block.source.type === 'base64' &&
-        block.source.data.length > MAX_STEERED_PICTURE_CHARS,
+        (block.source.data.length > MAX_STEERED_PICTURE_CHARS ||
+          imageLongestSide(Buffer.from(block.source.data, 'base64')) > MAX_STEERED_PICTURE_SIDE),
     )
   );
 }

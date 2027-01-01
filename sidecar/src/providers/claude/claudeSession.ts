@@ -472,8 +472,7 @@ export class ClaudeSession implements ProviderSession {
       fileBlocks,
       this.input.projectRole === 'lead' ? 'steer' : undefined,
     );
-    // Claude Code before 2.1.358 or so shrinks a picture only in a message that starts a
-    // turn. One over the API's limit waits for the next turn rather than fail this one.
+    // A picture the API may refuse unshrunk waits for the next turn, where it is shrunk.
     if (hasOversizedPicture(content)) return Promise.resolve(false);
     const delivery = new Promise<SteerOutcome>((resolve) => {
       this.steerDeliveries.set(uuid, { resolve, notices });

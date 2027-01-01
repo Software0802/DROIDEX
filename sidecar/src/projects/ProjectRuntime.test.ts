@@ -321,7 +321,7 @@ test(
       lead.prompts[1],
       /Report still needed\. The worker ended the follow-up without reporting/,
     );
-    assert.equal(h.manager.sessionSummary(workerId)?.projectTools, 'worker-5');
+    assert.equal(h.manager.sessionSummary(workerId)?.projectTools, 'worker-6');
     const questions = [
       { index: 2, question: 'Which example?', options: [{ label: 'First' }] },
       { index: 5, question: 'Which color?', options: [] },
@@ -712,7 +712,7 @@ test('native worker interactions wake the lead once and retire unanswered delive
   await h.handle({ type: 'session.resume', appSessionId: 'worker' });
   assert.ok(h.manager.isSessionLive('worker'));
   const summary = h.manager.sessionSummary('worker');
-  assert.ok(summary && summary.projectTools === 'worker-5');
+  assert.ok(summary && summary.projectTools === 'worker-6');
   await h.handle({ type: 'session.send', appSessionId: 'worker', text: 'Continue' });
   assert.match(errorEvents(h.events).at(-1)?.message ?? '', /no reserved port range/);
   assert.deepEqual(worker.prompts, []);

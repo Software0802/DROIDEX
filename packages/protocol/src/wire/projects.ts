@@ -480,8 +480,62 @@ const projectTidySchema = z.object({
   removed: z.array(z.object({ text: z.string(), at: finiteNum })),
 });
 
+const layerUsage = z.object({ bytes: nonNegInt, entries: nonNegInt });
+const memoryUsage = z.object({
+  global: nonNegInt,
+  projectLibrary: nonNegInt,
+  project: nonNegInt,
+  total: nonNegInt,
+  rules: layerUsage,
+  leadRules: layerUsage,
+  decisions: layerUsage,
+});
+const memoryLayer = z.enum(['rules', 'leadRules', 'decisions']);
+const memoryCleanupEntry = z.object({
+  id: nonEmptyStr,
+  layer: memoryLayer,
+  text: z.string(),
+  source: z.string(),
+  original: z.string().optional(),
+});
+export const projectMemoryProposalSchema = z
+  .object({
+    id: nonEmptyStr,
+    baseVersion: nonEmptyStr,
+    layer: memoryLayer,
+    text: z.string(),
+    stored: z.string(),
+    replaces: z.string().optional(),
+  })
+  .strict();
+
 export const projectContextSchema = z.object({
   tidy: projectTidySchema,
+  memoryBudget: memoryUsage.optional(),
+  memoryProblems: z.array(z.string()).optional(),
+  leadInstructions: z.string().optional(),
+  memoryProposal: projectMemoryProposalSchema.omit({ stored: true }).optional(),
+  memoryCleanup: z
+    .object({
+      version: nonEmptyStr,
+      libraryVersion: nonEmptyStr,
+      entries: z.array(memoryCleanupEntry),
+      appliedAt: finiteNum.optional(),
+    })
+    .optional(),
+  memoryCleanupPreview: z
+    .object({
+      usage: memoryUsage,
+      problems: z.array(z.string()),
+      entries: z.array(
+        memoryCleanupEntry.extend({
+          action: z.enum(['keep', 'merge', 'archive', 'delete']),
+          replacement: z.string().optional(),
+          shared: z.boolean(),
+        }),
+      ),
+    })
+    .optional(),
   /** The estimate for `every` as it is sent. */
   tokens: nonNegInt,
   /** Absent when TEAM.md cannot be edited here. */
@@ -495,13 +549,16 @@ export const projectContextSchema = z.object({
         source: z.string(),
         at: finiteNum,
         original: z.string().optional(),
+        authorship: z.enum(['user', 'lead']).optional(),
+        lifetime: z.enum(['lasting', '30-days', '7-days']).optional(),
+        lastUsedAt: finiteNum.optional(),
       }),
     )
     .optional(),
   /** What every task's worker is sent, in order. An empty `text` sends nothing. */
   every: z.array(
     z.object({
-      kind: z.enum(['instructions', 'memory', 'note', 'index']),
+      kind: z.enum(['instructions', 'memory', 'note', 'index', 'global']),
       title: z.string(),
       path: nonEmptyStr.optional(),
       by: z.string().optional(),
@@ -533,6 +590,7 @@ export const projectContextSchema = z.object({
         z.object({
           path: nonEmptyStr,
           kind: z.enum(['brief', 'handoff']),
+          temporary: z.enum(['active', 'ended']).optional(),
           workerId: workerId.optional(),
           updatedAt: finiteNum,
           tokens: nonNegInt,

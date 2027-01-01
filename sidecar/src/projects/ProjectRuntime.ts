@@ -96,6 +96,7 @@ import {
 import { fromProject } from './projectPreferences.js';
 import { errorMessage } from './projectTools.js';
 import { privateState, TIDY_HEADING, type LeadStatePacket } from './projectMessages.js';
+import { readProjectStart } from './projectStartPack.js';
 import { ProjectWakeQueue, type LeadPort } from './ProjectWakeQueue.js';
 import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
@@ -2212,23 +2213,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         ...(quiet && { permissionReview: true }),
       });
     if (autoFix) return { status: 'cancelled' };
-    // A new chat for a lead that ran before carries on from the Project's files.
+    const memory = await readProjectStart(this.projects, projectId, 'lead');
+    if (!ownsWake()) return { status: 'cancelled' };
+    // A replacement can open the plan and lead state when it needs them.
     const restarting = !owner && this.restartedLeads.has(projectId);
-    if ((owner && prior) || restarting || this.projects.find(projectId)?.earlierLeads?.length) {
-      const files = await Promise.all(
-        ['LEAD.md', 'TEAM.md'].map((path) => this.projects.readFile(projectId, path)),
-      );
-      const plan = await this.projects.readPlan(projectId);
-      if (!ownsWake()) return { status: 'cancelled' };
-      text = [
-        `LEAD.md\n${files[0].content}`,
-        `TEAM.md\n${files[1].content}`,
-        plan && `PLAN.md\n${plan.content}`,
-        text,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-    }
+    text = `${privateState(memory)}\n\n${text}`;
     const modelId =
       lead.modelId ??
       modelChoice(

@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
   LIBRARY_HARNESSES,
+  MEMORY_BUDGET,
+  memoryBytes,
+  memorySection,
   type ArtifactAuthorKind,
   type ArtifactChangeLink,
   type ArtifactContentResponse,
@@ -77,6 +80,21 @@ const SNAPSHOT_QUOTE_MAX_CHARS = 400;
 const SNAPSHOT_TOTAL_BUDGET_BYTES = 3 * 1024 * 1024;
 const SNAPSHOT_ARTIFACT_BUDGET_BYTES = 1_500_000;
 const SNAPSHOT_MEMORY_BUDGET_BYTES = 1_500_000;
+
+function profileMemoryText(profile: LibraryUserProfile): string {
+  return memorySection(
+    'Profile',
+    [
+      profile.preferredName,
+      profile.howToAddress,
+      profile.timezone,
+      profile.roleTitle,
+      profile.workingStyle,
+    ]
+      .map((text) => text.trim())
+      .filter(Boolean),
+  );
+}
 
 function libraryOnlyHarnesses(
   chosen: Partial<Record<LibraryHarnessKey, unknown>>,
@@ -798,6 +816,7 @@ export class LibraryService {
       () => {
         this.cachedDefaultSnapshot = null;
       },
+      () => profileMemoryText(this.getProfile()),
     );
     this.tidy = new MemoryTidy(
       this.store,
@@ -1221,11 +1240,14 @@ export class LibraryService {
   /** Library options for a provider launch; the memory header is built fresh each time. */
   private launchOptions(target: SessionLaunch, ctx: SessionContextRecord) {
     const { provider } = target;
+    const shareGlobal = this.memory.sharesGlobal(target);
+    if (takesHeader(provider) && this.standingProjectMemory(target))
+      this.requireGlobalMemoryBudget();
     // "No slot, no header": a harness without a native system prompt slot must never receive memory headers in user messages.
     const systemPromptAppend = takesHeader(provider)
       ? this.previewHeader({
           provider,
-          shareGlobal: this.memory.sharesGlobal(target),
+          shareGlobal,
           projectId: ctx.projectId,
           workspaceKey: ctx.workspaceKey,
         }).text
@@ -1286,21 +1308,13 @@ export class LibraryService {
     const next: LibraryUserProfile = {
       memorySharing: current.memorySharing,
       preferredName:
-        patch.preferredName !== undefined
-          ? patch.preferredName.trim().slice(0, 80)
-          : current.preferredName,
+        patch.preferredName !== undefined ? patch.preferredName.trim() : current.preferredName,
       howToAddress:
-        patch.howToAddress !== undefined
-          ? patch.howToAddress.trim().slice(0, 120)
-          : current.howToAddress,
-      timezone:
-        patch.timezone !== undefined ? patch.timezone.trim().slice(0, 80) : current.timezone,
-      roleTitle:
-        patch.roleTitle !== undefined ? patch.roleTitle.trim().slice(0, 120) : current.roleTitle,
+        patch.howToAddress !== undefined ? patch.howToAddress.trim() : current.howToAddress,
+      timezone: patch.timezone !== undefined ? patch.timezone.trim() : current.timezone,
+      roleTitle: patch.roleTitle !== undefined ? patch.roleTitle.trim() : current.roleTitle,
       workingStyle:
-        patch.workingStyle !== undefined
-          ? patch.workingStyle.trim().slice(0, 1000)
-          : current.workingStyle,
+        patch.workingStyle !== undefined ? patch.workingStyle.trim() : current.workingStyle,
       libraryOnlyHarnesses: patch.libraryOnlyHarnesses
         ? libraryOnlyHarnesses(patch.libraryOnlyHarnesses)
         : current.libraryOnlyHarnesses,
@@ -1312,6 +1326,11 @@ export class LibraryService {
       updatedAt: Date.now(),
     };
     this.store.transaction(() => {
+      const before = this.memory.budgetText().global;
+      this.memory.checkGlobalBudget(
+        before,
+        profileMemoryText(next) + before.slice(profileMemoryText(current).length),
+      );
       if (patch.memorySharing !== undefined)
         next.memorySharing = saveSharing(this.store, patch.memorySharing);
       this.store
@@ -3043,6 +3062,30 @@ export class LibraryService {
 
   // ── Memory header & import ──
 
+  requireGlobalMemoryBudget(): void {
+    const global = memoryBytes(this.memory.budgetText().global);
+    if (global > MEMORY_BUDGET.global)
+      throw new Error(
+        `Global memory uses ${global} B of ${MEMORY_BUDGET.global} B. Shorten it in Memory settings, or turn off global sharing for this chat before opening it.`,
+      );
+  }
+
+  standingProjectMemory(target: MemoryTarget): string {
+    if (!this.memory.sharesGlobal(target)) return '';
+    const { preferredName, howToAddress, timezone } = this.getProfile();
+    const rules = this.memory
+      .list('active')
+      .filter((entry) => entry.scope === 'preference' && entry.kind === 'rule' && !entry.personal);
+    return memorySection('Global memory', [
+      ...(preferredName.trim() ? [`Preferred name: ${preferredName.trim()}`] : []),
+      ...(howToAddress.trim() ? [`Address the user as: ${howToAddress.trim()}`] : []),
+      ...(timezone.trim() ? [`User timezone: ${timezone.trim()}`] : []),
+      ...rules.map(({ text, whenCondition }) =>
+        whenCondition ? `[when: ${whenCondition}] ${text}` : text,
+      ),
+    ]).trimEnd();
+  }
+
   previewHeader(opts?: {
     shareGlobal?: boolean;
     provider?: ProviderKind;
@@ -3133,11 +3176,14 @@ export class LibraryService {
       'utf8',
     );
     const remainingBudget = Math.max(256 * 1024, SNAPSHOT_TOTAL_BUDGET_BYTES - fixedBytes);
-    const memoryBudget = Math.min(SNAPSHOT_MEMORY_BUDGET_BYTES, Math.floor(remainingBudget * 0.55));
+    const snapshotMemoryBudget = Math.min(
+      SNAPSHOT_MEMORY_BUDGET_BYTES,
+      Math.floor(remainingBudget * 0.55),
+    );
 
     const allMemories = this.memory.listForSnapshot(SNAPSHOT_MEMORY_LIMIT);
     const memories = [];
-    let memoryBytes = 0;
+    let snapshotMemoryBytes = 0;
     for (const entry of allMemories) {
       if (memories.length >= SNAPSHOT_MEMORY_LIMIT) break;
       const bounded =
@@ -3145,14 +3191,14 @@ export class LibraryService {
           ? { ...entry, sourceQuote: entry.sourceQuote.slice(0, SNAPSHOT_QUOTE_MAX_CHARS) }
           : entry;
       const entryBytes = estimateMemoryBytes(bounded);
-      if (memories.length > 0 && memoryBytes + entryBytes > memoryBudget) break;
+      if (memories.length > 0 && snapshotMemoryBytes + entryBytes > snapshotMemoryBudget) break;
       memories.push(bounded);
-      memoryBytes += entryBytes;
+      snapshotMemoryBytes += entryBytes;
     }
 
     const artifactBudget = Math.min(
       SNAPSHOT_ARTIFACT_BUDGET_BYTES,
-      Math.max(128 * 1024, remainingBudget - memoryBytes),
+      Math.max(128 * 1024, remainingBudget - snapshotMemoryBytes),
     );
     const activeFileRows = this.store
       .stmt(
@@ -3248,6 +3294,7 @@ export class LibraryService {
       memoryTidy,
       memoryLearning,
       memorySuggestions,
+      globalMemoryBytes: memoryBytes(this.memory.budgetText().global),
       artifactTags,
       artifactProjects: this.listArtifactProjects(),
       counts: {

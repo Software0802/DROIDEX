@@ -11,7 +11,6 @@ import {
 } from '@droidex/protocol';
 
 import { setTeamSection } from './formats.js';
-import { localTime } from './localTime.js';
 import { makeMemory, memoryFits, memoryLines, readMemoryEntry } from './projectMemory.js';
 import { TIDY_HEADING } from './projectMessages.js';
 import { holdsSlot } from './projectStateHelpers.js';
@@ -26,7 +25,6 @@ const LATER_MS = 60 * 60_000;
 const ANSWER_MS = 24 * 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const KEPT_REMOVED = 200;
-const NOTE = 'notes/from-memory.md';
 
 type Projects = Pick<ProjectService, 'find' | 'readFile' | 'changeStops'>;
 
@@ -162,9 +160,15 @@ export async function askTidy(
 /** What tidy_memory may change, for the lead to read. */
 export async function tidyLines(projects: Projects, projectId: string) {
   const tidy = openRequest(projects, projectId);
-  const { lines } = await readMemory(projects, projectId);
-  const theirs = lines.filter((line) => tidy.team?.includes(line));
+  const { entries } = await readMemory(projects, projectId);
+  const theirs = tidyable(tidy, entries);
   return { lines: theirs, mayRemove: limitOf(theirs.length) };
+}
+
+function tidyable(tidy: ProjectTidy, entries: ReadonlyMap<string, string>) {
+  return [...entries].flatMap(([line, stored]) =>
+    tidy.team?.includes(line) && !readMemoryEntry(stored).details?.authorship ? [line] : [],
+  );
 }
 
 const limitOf = (count: number) => Math.max(2, Math.floor(count / 2));
@@ -216,14 +220,14 @@ function tidied(lines: readonly string[], team: readonly string[], changes: read
   return { next, removed, added, moved };
 }
 
-type Writer = Projects & Pick<ProjectService, 'writeFile' | 'readFileIfPresent'>;
+type Writer = Projects & Pick<ProjectService, 'writeFile'>;
 
 /**
  * The lead's one answer. What it takes out is saved for the user before TEAM.md
  * changes, and TEAM.md changes only from the version that was read.
  */
 export async function tidyMemory(
-  projects: Writer,
+  projects: Writer & Pick<ProjectService, 'memory'>,
   projectId: string,
   changes: readonly TidyChange[],
   checkCurrent: () => void,
@@ -243,89 +247,47 @@ export async function tidyMemory(
       originals.join('\n\n'),
       first?.source ?? 'Project memory',
       first?.at ?? Date.now(),
-      { format },
+      { format, lifetime: first?.lifetime, lastUsedAt: first?.lastUsedAt },
     );
     if (!memoryFits(entry.text, change.lines.join('\n- ')))
       throw new Error('A memory replacement must fit in the space of the lines it replaces.');
     replacements.set(entry.text, entry.stored);
     return { ...change, replacement: entry.text };
   });
-  const result = tidied(lines, asked.team ?? [], prepared);
+  const result = tidied(lines, tidyable(asked, entries), prepared);
   const { next, removed, added, moved } = result;
   const now = Date.now();
-  if (removed.length) {
-    await save(projects, projectId, (tidy) => ({
-      ...tidy,
-      removed: binned(tidy, removed, now, entries),
-    }));
-    if (moved.length)
-      await appendNote(
-        projects,
-        projectId,
-        moved.map((line) => readMemoryEntry(entries.get(line) ?? line).details?.original ?? line),
-      );
-    checkCurrent();
-    openRequest(projects, projectId);
-    await projects.writeFile(
-      projectId,
-      'TEAM.md',
-      setTeamSection(
-        content,
-        'decisions',
-        next.map((line) => entries.get(line) ?? replacements.get(line) ?? line),
-      ),
+  const removedHistory = removed.length ? binned(asked, removed, now, entries) : asked.removed;
+  const tidy: ProjectTidy = {
+    ...asked,
+    lastAt: now,
+    seen: next,
+    team: [...without(asked.team, removed), ...added],
+    removed: removedHistory,
+    ...(removed.length && { undo: { removed, added } }),
+  };
+  delete tidy.askedAt;
+  await projects.memory.commitTidy(
+    projectId,
+    {
       version,
-    );
-  }
-  await save(projects, projectId, (tidy) => {
-    const done: ProjectTidy = {
-      ...tidy,
-      lastAt: now,
-      seen: next,
-      team: [...without(tidy.team, removed), ...added],
-      ...(removed.length && { undo: { removed, added } }),
-    };
-    delete done.askedAt;
-    return done;
-  });
+      askedAt: asked.askedAt,
+      removed: removedHistory,
+      tidy,
+      next: removed.length
+        ? setTeamSection(
+            content,
+            'decisions',
+            next.map((line) => entries.get(line) ?? replacements.get(line) ?? line),
+          )
+        : content,
+      moved: moved.map(
+        (line) => readMemoryEntry(entries.get(line) ?? line).details?.original ?? line,
+      ),
+    },
+    checkCurrent,
+  );
   return { removed: removed.length, moved: moved.length };
-}
-
-async function appendNote(projects: Writer, projectId: string, lines: readonly string[]) {
-  const note = await projects.readFileIfPresent(projectId, NOTE);
-  const start = `by Tidy, ${localTime(Date.now())}\n\n# Moved from memory\n\n`;
-  const before = note ? `${note.content.trimEnd()}\n` : start;
-  const added = lines.map((line) => `- ${line.replaceAll('\n', '\n  ')}\n`).join('');
-  await projects.writeFile(projectId, NOTE, before + added, note?.version);
-}
-
-/**
- * The lead's `remember`. A line it wrote on its own is the team's to tidy; one
- * the user asked for, or that replaces one of theirs, stays theirs.
- */
-export async function leadRemembered(
-  projects: Projects,
-  projectId: string,
-  change: { text: string; replaces?: string; asked: boolean },
-  write: () => Promise<{ changed: boolean }>,
-) {
-  const { text, replaces, asked } = change;
-  const { lines, entries } = await readMemory(projects, projectId);
-  const replaced = replaces !== undefined && replaces !== text && lines.includes(replaces);
-  if (replaced)
-    await save(projects, projectId, (tidy) => ({
-      ...tidy,
-      removed: binned(tidy, [replaces], Date.now(), entries),
-    }));
-  const result = await write();
-  if (result.changed && !lines.includes(text)) {
-    await save(projects, projectId, (tidy) => {
-      const theirs = !asked && (replaces === undefined || tidy.team?.includes(replaces));
-      const team = without(tidy.team, [text, ...(replaced ? [replaces] : [])]);
-      return { ...tidy, team: theirs ? [...team, text] : team };
-    });
-  }
-  return result;
 }
 
 /** The user changed memory themselves: a tidy-up under way is off, and the line is theirs. */

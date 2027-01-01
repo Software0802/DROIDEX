@@ -205,7 +205,12 @@ export default function ProjectMemory({
         ...(details ? readProjectMemoryText(text, details.category) : prepareProjectMemory(text)),
         text,
         legacy: details === undefined,
-        source: details?.source ?? 'Project memory',
+        source:
+          details?.authorship === 'user'
+            ? 'Written by you'
+            : details?.authorship === 'lead'
+              ? 'Lead proposal · approved by you'
+              : 'Legacy · source unconfirmed',
         at: details?.at ?? meta?.updatedAt,
         original: details ? details.original : text,
       };

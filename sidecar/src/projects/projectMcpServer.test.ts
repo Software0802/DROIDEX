@@ -9,7 +9,7 @@ import type { PrWatchPort } from '../pullRequests/prWatchTools.js';
 import { plan, project, start, toolCaller } from '../testing/leadToolFixture.js';
 
 const watchTools = ['pr_watch_set', 'pr_watch_status'];
-const sharedTools = [...watchTools, 'remember'];
+const sharedTools = [...watchTools, 'read_team'];
 
 test('the Project server exposes and auto-approves only the tools of its role', async (t) => {
   const { server, id, service } = await project(t);
@@ -29,6 +29,7 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     ...watchTools,
     'read_handoff',
     'read_project',
+    'read_team',
     'record_condition_evidence',
     'record_task_commit',
     'remember',
@@ -67,7 +68,6 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     'library_add',
     ...watchTools,
     'read_team',
-    'remember',
     'report',
     'request_gate',
     'write_note',
@@ -191,8 +191,8 @@ test('HTTP exposes flat Codex-safe schemas and refuses bad inputs in one plain t
   const { server } = await project(t);
   const client = await connect(t, server);
   const { tools } = await client.listTools();
-  assert.equal(projectToolSet('lead'), 'lead-11');
-  assert.equal(tools.length, 26);
+  assert.equal(projectToolSet('lead'), 'lead-12');
+  assert.equal(tools.length, 27);
   for (const { inputSchema } of tools) {
     assert.doesNotMatch(
       JSON.stringify(inputSchema),

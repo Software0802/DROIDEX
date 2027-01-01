@@ -2,8 +2,11 @@ import { useId, useState } from 'react';
 import { ChevronDown, FileText, Trash } from '@droidex/icons';
 import {
   PROJECT_MEMORY_CATEGORIES,
+  PROJECT_MEMORY_ENTRY_GUIDE_BYTES,
   PROJECT_MEMORY_LINE_LIMIT,
   PROJECT_MEMORY_TITLE_LIMIT,
+  PROJECT_MEMORY_TITLE_BYTES,
+  memoryBytes,
   isProjectMemorySummary,
   projectMemoryText,
   type ProjectMemoryCategory,
@@ -162,11 +165,13 @@ export function EditMemory({
   const tooLong = projectMemoryText(fields).length > PROJECT_MEMORY_LINE_LIMIT;
   const tooManySentences = !isProjectMemorySummary(fields.body);
   const badTitle = /[:：]/.test(fields.title);
+  const titleBytes = memoryBytes(fields.title.trim());
   const ready =
     Boolean(fields.title.trim() && fields.body.trim()) &&
     !tooLong &&
     !tooManySentences &&
-    !badTitle;
+    !badTitle &&
+    titleBytes <= PROJECT_MEMORY_TITLE_BYTES;
   const introduction =
     kind === 'tidy'
       ? 'Review the suggested format. The original stays available after you save.'
@@ -183,7 +188,10 @@ export function EditMemory({
         }}
       >
         {introduction && <p className="text-body text-secondary">{introduction}</p>}
-        <Field label="Title" error={badTitle ? 'Leave the colon out of the title.' : undefined}>
+        <Field
+          label={`Title · ${titleBytes} / ${PROJECT_MEMORY_TITLE_BYTES} B`}
+          error={badTitle ? 'Leave the colon out of the title.' : undefined}
+        >
           <Input
             autoFocus
             value={fields.title}
@@ -215,7 +223,7 @@ export function EditMemory({
           >
             {tooLong
               ? 'Keep the title and summary within 300 characters.'
-              : 'Use one or two sentences.'}
+              : `Use one or two sentences. ${memoryBytes(projectMemoryText(fields))} B for this entry, ${PROJECT_MEMORY_ENTRY_GUIDE_BYTES} B suggested.`}
           </p>
         </div>
         <div className="max-w-52 space-y-2">

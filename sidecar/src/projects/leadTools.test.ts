@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { seedLegacyMemory } from '../library/legacyMemoryFixture.js';
+import { readMemoryEntry } from './projectMemory.js';
 import { join } from 'node:path';
 import test from 'node:test';
 import type { ReasoningEffort } from '@droidex/protocol';
@@ -34,9 +36,9 @@ test('library_search returns only active Project artifacts and applicable non-pe
     kind: 'fact',
     sourceKind: 'agent',
   } as const;
-  const { entry } = library.memory.remember(fact);
-  library.memory.remember({ ...fact, projectId: 'another' });
-  library.memory.remember({ ...fact, text: 'Private launch', personal: true });
+  const entry = seedLegacyMemory(library, fact);
+  seedLegacyMemory(library, { ...fact, projectId: 'another' });
+  seedLegacyMemory(library, { ...fact, text: 'Private launch', personal: true });
   library.memory.remember({
     ...fact,
     scope: 'workspace',
@@ -147,20 +149,32 @@ test('a stale replacement returns the user edit and its version, without losing 
   ]);
 });
 
-test('TEAM edits are atomic, exact and idempotent, with grammar failures leaving the file alone', async (t) => {
-  const { read, call } = await project(t);
-  const line = { section: 'rules', text: 'No push' };
-  await Promise.all([call('remember', line), call('remember', { ...line, text: 'Test first' })]);
-  assert.match(await call('remember', line), /"changed":false/);
+test('lead proposals stay pending, validate their layer and replacement, and publish once approved', async (t) => {
+  const { read, call, id, service } = await project(t);
+  const line = { section: 'rules', text: 'Pushes：No push.' };
   const file = await read('TEAM.md');
-  await call('remember', { ...line, text: 'two\nlines' }, /^Write one line/);
-  await call('remember', { ...line, replaces: 'no push' }, /no Rules line "no push"/);
-  await call('remember', { section: 'routing', text: 'review: cursor' }, /^section:/);
+  assert.match(await call('remember', line), /"pending":true/);
   assert.deepEqual(await read('TEAM.md'), file);
-  await call('remember', { ...line, text: 'Test twice', replaces: 'Test first' });
+  await call('remember', { ...line, text: 'Testing：Test first.' }, /already a proposal/);
+  const approve = async () => {
+    const proposal = service.leadRecord(id).memoryProposal;
+    assert.ok(proposal);
+    await service.memory.answerProposal(id, proposal.id, true);
+  };
+  await approve();
+  assert.match(await call('remember', line), /"pending":false/);
+  const after = await read('TEAM.md');
+  await call('remember', { ...line, text: 'two\nlines' }, /^Use one line/);
+  await call('remember', { ...line, replaces: 'no push' }, /memory changed/i);
+  await call('remember', { section: 'routing', text: 'review: cursor' }, /^section:/);
+  assert.deepEqual(await read('TEAM.md'), after);
+  await call('remember', { ...line, text: 'Pushes：Confirm before pushing.', replaces: line.text });
+  assert.deepEqual(await read('TEAM.md'), after);
+  await approve();
   const team = parseTeam((await read('TEAM.md')).content);
   assert.ok(team.ok);
-  assert.deepEqual(team.value.rules, ['No push', 'Test twice']);
+  assert.equal(readMemoryEntry(team.value.rules[0]).text, 'Pushes：Confirm before pushing.');
+  assert.equal(readMemoryEntry(team.value.rules[0]).details?.authorship, 'lead');
 });
 
 test('five independent starts respect model and provenance across display orders', async (t) => {
@@ -339,7 +353,11 @@ test('a replacement lead invalidates a TEAM edit queued behind another write', a
     },
   );
   const first = service.writeFile(id, 'notes/first.md', 'A note');
-  const edit = call('remember', { section: 'rules', text: 'Old lead' }, /no longer active/);
+  const edit = call(
+    'remember',
+    { section: 'rules', text: 'Old lead：Superseded.' },
+    /no longer active/,
+  );
   await Promise.resolve();
   port.isCurrent = () => false;
   release();

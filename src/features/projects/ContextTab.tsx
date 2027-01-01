@@ -67,11 +67,7 @@ export function ContextTab({
     ) : (
       <p className="px-5 text-body text-muted">Reading…</p>
     );
-  // Pinned notes are listed with the notes; the card names the rest of what every task reads.
-  const parts = [
-    ...value.every.filter(({ kind }) => kind !== 'note'),
-    ...value.every.filter(({ kind }) => kind === 'note'),
-  ];
+  const parts = value.every.filter(({ kind }) => kind !== 'note');
 
   return (
     <>
@@ -88,6 +84,29 @@ export function ContextTab({
         )}
         <section aria-label="Every task starts with" className="rounded-lg bg-raised p-1">
           <Meter tokens={value.tokens} parts={parts} />
+          {value.memoryProblems?.length ? (
+            <div className="px-3 py-2 text-caption text-warning">
+              <p>{value.memoryProblems.join(' ')}</p>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setSettings(true);
+                }}
+              >
+                Open Memory settings
+              </Button>
+            </div>
+          ) : (
+            <details className="px-3 py-2 text-caption text-muted">
+              <summary className="cursor-pointer">Preview task start memory</summary>
+              <p className="whitespace-pre-wrap break-words pt-2 text-secondary">
+                {parts
+                  .map(({ text }) => text)
+                  .filter(Boolean)
+                  .join('\n\n')}
+              </p>
+            </details>
+          )}
           <div className="mt-2">
             {parts
               .filter(({ kind }) => kind !== 'note')
@@ -159,7 +178,14 @@ export function ContextTab({
                       const worker = project.tasks
                         .find((task) => task.id === taskId)
                         ?.workers.find((entry) => entry.id === file.workerId);
-                      const name = file.kind === 'brief' ? 'Brief' : 'Handoff';
+                      const name =
+                        file.temporary === 'ended'
+                          ? 'Brief · expired requirement'
+                          : file.temporary === 'active'
+                            ? 'Brief · temporary requirement'
+                            : file.kind === 'brief'
+                              ? 'Brief'
+                              : 'Handoff';
                       const label = worker ? `${name}, ${worker.title}` : name;
                       return (
                         <div key={file.path} className="pl-4">
@@ -191,7 +217,7 @@ export function ContextTab({
       {settings && (
         <ProjectSettingsDialog
           project={project}
-          page="access"
+          page={value.memoryProblems?.length ? 'memory' : 'access'}
           onClose={() => {
             setSettings(false);
           }}

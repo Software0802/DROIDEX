@@ -254,6 +254,10 @@ export async function copyProjectFileReadOnly(params: {
   if (sourceProjectId === target.id) {
     throw new Error('Source and target Projects must differ for a cross-project copy.');
   }
+  if (sourcePath === 'TEAM.md' || sourcePath === 'LEAD.md')
+    throw new Error(
+      'Copy project notes or task files. Project memory belongs to its original Project.',
+    );
   const sourceFile = await folder.read(sourceProjectId, sourcePath);
   const targetPath = `notes/${targetSlug}.md`;
   const baseProvenance = {

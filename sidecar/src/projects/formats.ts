@@ -238,11 +238,22 @@ interface TeamRoute {
 
 export interface Team {
   rules: string[];
+  leadRules?: string[];
   decisions: string[];
   routing: TeamRoute[];
 }
 
-const TEAM_SECTIONS = ['Rules', 'Decisions', 'Routing'] as const;
+const TEAM_SECTIONS = ['Rules', 'Lead instructions', 'Decisions', 'Routing'] as const;
+const TEAM_SECTION = { rules: 'Rules', leadRules: 'Lead instructions', decisions: 'Decisions' };
+const MEMORY_CLEANUP_MARK = /^<!-- droidex-memory-cleanup ([a-f0-9]{16}) -->$/;
+
+export function teamCleanupId(text: string): string | undefined {
+  const first = lines(text)
+    .filter(({ text }) => text.trim())
+    .slice(0, 2);
+  if (first[0]?.text !== '# TEAM') return;
+  return MEMORY_CLEANUP_MARK.exec(first[1]?.text ?? '')?.[1];
+}
 
 function teamBullets(lines: Line[], problems?: string[]) {
   const entries: Line[] = [];
@@ -264,8 +275,8 @@ function teamBullets(lines: Line[], problems?: string[]) {
 function teamEntries(text: string, problems: string[]) {
   const { rest } = body(text, /^# TEAM$/, '# TEAM', problems);
   const { before, found } = sections(rest);
-  if (before.some((line) => line.text.trim()))
-    problems.push('TEAM.md holds only the sections Rules, Decisions and Routing.');
+  if (before.some((line) => line.text.trim() && !MEMORY_CLEANUP_MARK.test(line.text)))
+    problems.push(`TEAM.md holds only the sections ${TEAM_SECTIONS.join(', ')}.`);
   const items = new Map<string, { heading: Line; entries: Line[]; last: number }>();
   for (const section of found) {
     const name = section.heading.text.slice(3).trim();
@@ -282,7 +293,8 @@ function teamEntries(text: string, problems: string[]) {
     items.set(name, { heading: section.heading, entries, last });
   }
   for (const name of TEAM_SECTIONS)
-    if (!items.has(name)) problems.push(`TEAM.md needs a "## ${name}" section, even empty.`);
+    if (name !== 'Lead instructions' && !items.has(name))
+      problems.push(`TEAM.md needs a "## ${name}" section, even empty.`);
   return items;
 }
 
@@ -293,6 +305,14 @@ function teamRoute(entry: string): TeamRoute | undefined {
   if (!harnesses.every((kind) => kind !== undefined) || new Set(harnesses).size < harnesses.length)
     return undefined;
   return { kind: route[1].trim(), harnesses };
+}
+
+/** Preserve valid dispatch preferences when a user cleans up an older draft. */
+export function parseTeamRouting(text: string): TeamRoute[] {
+  return (teamEntries(text, []).get('Routing')?.entries ?? []).flatMap(({ text }) => {
+    const route = teamRoute(text);
+    return route ? [route] : [];
+  });
 }
 
 export function parseTeam(text: string): Parsed<Team> {
@@ -309,6 +329,9 @@ export function parseTeam(text: string): Parsed<Team> {
   }
   return result(problems, {
     rules: items.get('Rules')?.entries.map((entry) => entry.text) ?? [],
+    ...(items.has('Lead instructions') && {
+      leadRules: items.get('Lead instructions')?.entries.map((entry) => entry.text) ?? [],
+    }),
     decisions: items.get('Decisions')?.entries.map((entry) => entry.text) ?? [],
     routing,
   });
@@ -322,6 +345,7 @@ export function renderTeam(team: Team): string {
     '',
     '## Rules',
     ...entries(team.rules),
+    ...(team.leadRules ? ['', '## Lead instructions', ...entries(team.leadRules)] : []),
     '',
     '## Decisions',
     ...entries(team.decisions),
@@ -334,16 +358,17 @@ export function renderTeam(team: Team): string {
 
 export function editTeamLine(
   content: string,
-  section: 'rules' | 'decisions',
+  section: keyof typeof TEAM_SECTION,
   text: string,
   replaces?: string,
 ): string {
   const problems: string[] = [];
   const items = teamEntries(content, problems);
   if (problems.length) throw new Error(problems.join('\n'));
-  const name = section[0].toUpperCase() + section.slice(1);
+  const name = TEAM_SECTION[section];
   const group = items.get(name);
-  if (!group) throw new Error(`TEAM.md needs a "## ${name}" section, even empty.`);
+  if (!group && replaces === undefined) return setTeamSection(content, section, [text]);
+  if (!group) throw new Error(`TEAM.md needs a "## ${name}" section to replace an entry.`);
   const old = group.entries.find((entry) => entry.text === replaces);
   if (replaces !== undefined && !old)
     throw new Error(`TEAM.md has no ${name} line "${replaces}". Leave replaces out to add a line.`);
@@ -366,13 +391,16 @@ export function editTeamLine(
 /** Replaces one section's lines and leaves every other line as it was. */
 export function setTeamSection(
   content: string,
-  section: 'rules' | 'decisions',
+  section: keyof typeof TEAM_SECTION,
   entries: readonly string[],
 ): string {
   const problems: string[] = [];
   const items = teamEntries(content, problems);
-  const group = items.get(section === 'rules' ? 'Rules' : 'Decisions');
-  if (problems.length || !group) throw new Error(problems.join('\n') || 'TEAM.md is incomplete.');
+  if (problems.length) throw new Error(problems.join('\n'));
+  const name = TEAM_SECTION[section];
+  const group = items.get(name);
+  if (!group)
+    return `${content.trimEnd()}\n\n## ${name}\n${entries.map((entry) => `- ${entry.replaceAll('\n', '\n  ')}\n`).join('')}`;
   const raw = content.split(/(?<=\n)|(?<=\r)(?!\n)/);
   const heading = raw[group.heading.number - 1];
   const eol = /[\r\n]+$/.exec(heading)?.[0] ?? '\n';
@@ -394,6 +422,7 @@ const BRIEF_KEYS = [
   'done when',
   'context',
   'already decided',
+  'until accepted',
   'may touch',
   'ports',
   'needs a yes',
@@ -401,12 +430,14 @@ const BRIEF_KEYS = [
 ] as const;
 
 type BriefKey = (typeof BRIEF_KEYS)[number];
+type OptionalBriefKey = 'ports' | 'until accepted';
 
 export interface Brief {
   taskId: string;
   title: string;
   /** `ports` is absent when the task runs nothing that listens. */
-  fields: Record<Exclude<BriefKey, 'ports'>, string> & { ports?: string };
+  fields: Record<Exclude<BriefKey, OptionalBriefKey>, string> &
+    Partial<Record<OptionalBriefKey, string>>;
 }
 
 export function parseBrief(text: string, taskId: string): Parsed<Brief> {
@@ -435,10 +466,19 @@ export function parseBrief(text: string, taskId: string): Parsed<Brief> {
     'when done': value('when done'),
   };
   const ports = values.get('ports');
+  const temporary = values.get('until accepted');
+  if (temporary && !/^T[1-9]\d*\n\S/.test(temporary))
+    problems.push(
+      'An "until accepted" requirement starts with the task ID and then its instructions.',
+    );
   return result(problems, {
     taskId,
     title: match?.[2]?.trim() ?? '',
-    fields: ports ? { ...parsed, ports } : parsed,
+    fields: {
+      ...parsed,
+      ...(ports && { ports }),
+      ...(temporary && { 'until accepted': temporary }),
+    },
   });
 }
 
@@ -452,6 +492,23 @@ export function renderBrief(brief: Brief): string {
     }),
     '',
   ].join('\n');
+}
+
+export function temporaryBriefState(
+  brief: Brief,
+  tasks: readonly Pick<ProjectTask, 'id' | 'state' | 'cancelled' | 'unaccepted'>[],
+): 'active' | 'ended' | undefined {
+  const temporary = brief.fields['until accepted'];
+  if (!temporary) return;
+  const task = tasks.find(({ id }) => id === temporary.split('\n', 1)[0]);
+  return task?.state === 'done' && !task.cancelled && !task.unaccepted ? 'ended' : 'active';
+}
+
+export function briefForStart(brief: Brief, tasks: Parameters<typeof temporaryBriefState>[1]) {
+  if (temporaryBriefState(brief, tasks) !== 'ended') return renderBrief(brief);
+  const fields = { ...brief.fields };
+  delete fields['until accepted'];
+  return renderBrief({ ...brief, fields });
 }
 
 // tasks/T<n>/HANDOFF.md

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
+import { MEMORY_BUDGET, memoryBudgetError, memoryBytes, memorySection } from '@droidex/protocol';
 import type {
   LibraryHarnessKey,
   MemoryBulkAction,
@@ -25,7 +26,6 @@ import { readSharing, sharesGlobal, type MemoryTarget } from './memorySharing.js
 import { MemoryRefusals } from './memoryRefusals.js';
 
 const TEAM_CLAIMED = 'team_memory_claimed';
-const MAX_MEMORY_TEXT_CHARS = 300;
 const MAX_MEMORY_SEARCH_RESULTS = 8;
 
 // Agents search with the user's question ("what do I like?"); these words
@@ -180,9 +180,9 @@ function trimOrNull(value: string | null | undefined): string | null {
   return trimmed;
 }
 
-/** One line, bounded: the form every memory is stored and compared in. */
+/** One line: the form every memory is stored and compared in. */
 function cleanMemoryText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().slice(0, MAX_MEMORY_TEXT_CHARS);
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 function normalizeTopics(topics?: readonly string[]): string[] {
@@ -227,8 +227,67 @@ export class LibraryMemory {
     private readonly store: LibraryDatabase,
     private readonly changed: () => void,
     private readonly onRead?: () => void,
+    private readonly profileText: () => string = () => '',
   ) {
     this.refusals = new MemoryRefusals(store);
+  }
+
+  private activeText(projectId?: string): string {
+    const target =
+      projectId === undefined
+        ? "(scope != 'team' OR project_id IS NULL)"
+        : "scope = 'team' AND project_id = ?";
+    const rows = this.store
+      .stmt(
+        `SELECT text, when_condition, topics_json FROM memories WHERE status = 'active' AND ${target} ORDER BY id`,
+      )
+      .all(...(projectId === undefined ? [] : [projectId])) as Pick<
+      MemoryRow,
+      'text' | 'when_condition' | 'topics_json'
+    >[];
+    return memorySection(
+      'Library memory',
+      rows.map((row) =>
+        [
+          row.text,
+          ...(row.when_condition ? [`[when: ${row.when_condition}]`] : []),
+          ...parseJson<string[]>(row.topics_json, []).map((topic) => `#${topic}`),
+        ].join(' '),
+      ),
+    );
+  }
+
+  budgetText(projectId?: string) {
+    return {
+      global: this.profileText() + this.activeText(),
+      projectLibrary: projectId === undefined ? '' : this.activeText(projectId),
+    };
+  }
+
+  checkGlobalBudget(before: string, after: string) {
+    const was = memoryBytes(before);
+    const next = memoryBytes(after);
+    if (next > MEMORY_BUDGET.global && after !== before && next >= was)
+      throw new Error(memoryBudgetError('Global memory', was, next, MEMORY_BUDGET.global));
+  }
+
+  private writeMemory<T>(write: () => T, projectIds: readonly (string | null | undefined)[]): T {
+    return this.store.transaction(() => {
+      const before = this.budgetText().global;
+      const projects = [...new Set(projectIds)].flatMap((id) =>
+        id ? [{ id, text: this.activeText(id) }] : [],
+      );
+      const result = write();
+      this.checkGlobalBudget(before, this.budgetText().global);
+      for (const { id, text } of projects) {
+        const after = this.activeText(id);
+        if (after !== text && memoryBytes(after) >= memoryBytes(text))
+          throw new Error(
+            'Save new or expanded Project memory from the Project’s Memory settings. Existing Library entries can be shortened or archived here.',
+          );
+      }
+      return result;
+    });
   }
 
   sharesGlobal(target?: MemoryTarget): boolean {
@@ -236,7 +295,7 @@ export class LibraryMemory {
   }
 
   remember(input: RememberInput): RememberResult {
-    const result = this.store.transaction(() => this.rememberInTx(input));
+    const result = this.writeMemory(() => this.rememberInTx(input), [trimOrNull(input.projectId)]);
     if (!result.duplicate) this.changed();
     return result;
   }
@@ -250,18 +309,21 @@ export class LibraryMemory {
     if (items.length === 0) {
       return { importedCount: 0, skippedDuplicateCount: 0, replacedCount: 0 };
     }
-    const summary = this.store.transaction(() => {
-      let importedCount = 0;
-      let skippedDuplicateCount = 0;
-      let replacedCount = 0;
-      for (const item of items) {
-        const result = this.rememberInTx(item);
-        if (result.duplicate) skippedDuplicateCount += 1;
-        else importedCount += 1;
-        if (result.replaced) replacedCount += 1;
-      }
-      return { importedCount, skippedDuplicateCount, replacedCount };
-    });
+    const summary = this.writeMemory(
+      () => {
+        let importedCount = 0;
+        let skippedDuplicateCount = 0;
+        let replacedCount = 0;
+        for (const item of items) {
+          const result = this.rememberInTx(item);
+          if (result.duplicate) skippedDuplicateCount += 1;
+          else importedCount += 1;
+          if (result.replaced) replacedCount += 1;
+        }
+        return { importedCount, skippedDuplicateCount, replacedCount };
+      },
+      items.map(({ projectId }) => trimOrNull(projectId)),
+    );
     if (summary.importedCount > 0) this.changed();
     return summary;
   }
@@ -390,8 +452,9 @@ export class LibraryMemory {
    */
   undoAgentChange(id: string): void {
     const row = this.requireRow(id);
+    const replaced = row.replaces_id ? this.findRow(row.replaces_id) : undefined;
     const now = Date.now();
-    this.store.transaction(() => {
+    this.writeMemory(() => {
       if (row.status === 'retired' && row.retired_by) {
         this.refuse('retired', row);
         this.setStatus(row.id, 'active', now);
@@ -402,9 +465,8 @@ export class LibraryMemory {
       }
       this.refuse('added', row);
       this.removeRow(row.id);
-      const replaced = row.replaces_id ? this.findRow(row.replaces_id) : undefined;
       if (replaced?.status === 'retired') this.setStatus(replaced.id, 'active', now);
-    });
+    }, [row.project_id, replaced?.project_id]);
     this.changed();
   }
 
@@ -434,7 +496,7 @@ export class LibraryMemory {
         ? existing.workspace_key
         : workspaceKeyOf(input.workspaceKey);
 
-    const updated = this.store.transaction(() => {
+    const updated = this.writeMemory(() => {
       this.store.db
         .prepare(
           `UPDATE memories SET
@@ -466,7 +528,7 @@ export class LibraryMemory {
       const row = this.rowById(existing.id);
       this.syncFts(row);
       return rowToMemory(row);
-    });
+    }, [existing.project_id, patchedText(input.projectId, existing.project_id)]);
     this.changed();
     return updated;
   }

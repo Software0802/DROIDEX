@@ -1,0 +1,397 @@
+import { randomUUID } from 'node:crypto';
+import {
+  MEMORY_BUDGET,
+  memoryBytes,
+  memorySection,
+  type ProjectMemoryDraft,
+  type ProjectMemoryLayer,
+} from '@droidex/protocol';
+import type { LibraryService } from '../library/LibraryService.js';
+import { parseTeam, teamCleanupId } from './formats.js';
+import { accessOf } from './projectAccess.js';
+import { fileVersion, type ProjectFolder } from './projectFolder.js';
+import { localTime } from './localTime.js';
+import {
+  checkMemoryTeam,
+  memoryCleanupEntries,
+  memoryCleanupJournal,
+  memoryCleanupRevision,
+  memoryTitle,
+  planMemoryCleanup,
+  projectMemoryProblems,
+  projectMemoryUsage,
+  readMemoryEntry,
+  requireMemoryTeam,
+  writeMemoryEntry,
+  type makeMemory,
+} from './projectMemory.js';
+import type { ProjectRecord, ProjectTidy } from './types.js';
+
+const TIDY_HISTORY = 'notes/from-memory.md';
+
+export type ProjectMemoryLibrary = Partial<
+  Pick<LibraryService, 'memory' | 'standingProjectMemory'>
+>;
+
+interface MemoryPort {
+  change<T>(edit: () => Promise<T>): Promise<T>;
+  record(id: string): ProjectRecord;
+  leadRecord(id: string): Readonly<ProjectRecord>;
+  replace(record: ProjectRecord, check?: () => void): Promise<ProjectRecord>;
+  assertLeadStateConfirmed(id: string): void;
+  library(): ProjectMemoryLibrary | undefined;
+  now(): number;
+}
+
+export class ProjectMemoryStore {
+  constructor(
+    private readonly folder: ProjectFolder,
+    private readonly port: MemoryPort,
+  ) {}
+
+  /** Caller already holds the Project mutation queue. */
+  async writeTeam(
+    projectId: string,
+    content: string,
+    baseVersion?: string,
+    checkCurrent?: () => void,
+  ) {
+    const previous = (await this.folder.readIfPresent(projectId, 'TEAM.md'))?.content;
+    if (teamCleanupId(content) !== teamCleanupId(previous ?? ''))
+      throw new Error('Use the Memory cleanup controls to change the cleanup revision.');
+    checkMemoryTeam(content, previous, this.libraryMemoryBudget(projectId));
+    return this.folder.write(projectId, 'TEAM.md', content, baseVersion, checkCurrent);
+  }
+
+  commitTidy(
+    projectId: string,
+    input: {
+      next: string;
+      version: string;
+      askedAt?: number;
+      removed: ProjectTidy['removed'];
+      moved: string[];
+      tidy: ProjectTidy;
+    },
+    checkCurrent: () => void,
+  ) {
+    return this.port.change(async () => {
+      checkCurrent();
+      const record = this.port.leadRecord(projectId);
+      const file = await this.folder.read(projectId, 'TEAM.md');
+      if (file.version !== input.version || input.askedAt !== record.tidy?.askedAt)
+        throw new Error('Project memory changed. Open the tidy-up again.');
+      if (input.next === file.content) {
+        await this.port.replace({ ...record, tidy: input.tidy }, checkCurrent);
+        return;
+      }
+      checkMemoryTeam(input.next, file.content, this.libraryMemoryBudget(projectId));
+      const note = input.moved.length
+        ? await this.folder.readIfPresent(projectId, TIDY_HISTORY)
+        : undefined;
+      await this.port.replace(
+        { ...record, tidy: { ...record.tidy, removed: input.removed } },
+        checkCurrent,
+      );
+      let savedTeam = false;
+      let savedNote = false;
+      try {
+        await this.writeTeam(projectId, input.next, file.version, checkCurrent);
+        savedTeam = true;
+        if (input.moved.length) {
+          const start = note?.content.trimEnd() ?? 'by Tidy, Project memory\n\n# Historical memory';
+          const history = memorySection(`Moved on ${localTime(this.port.now())}`, input.moved);
+          await this.folder.write(
+            projectId,
+            TIDY_HISTORY,
+            `${start}\n\n${history}`,
+            note?.version,
+            checkCurrent,
+          );
+          savedNote = true;
+        }
+        await this.port.replace({ ...record, tidy: input.tidy }, checkCurrent);
+      } catch (error) {
+        if (savedTeam) await this.folder.restore(projectId, 'TEAM.md', file.content);
+        if (savedNote) await this.folder.restore(projectId, TIDY_HISTORY, note?.content);
+        await this.port.replace(record);
+        throw error;
+      }
+    });
+  }
+
+  propose(
+    projectId: string,
+    layer: ProjectMemoryLayer,
+    entry: ReturnType<typeof makeMemory>,
+    replaces: string | undefined,
+    checkCurrent: () => void,
+  ) {
+    return this.port.change(async () => {
+      checkCurrent();
+      const record = this.port.leadRecord(projectId);
+      this.port.assertLeadStateConfirmed(projectId);
+      if (record.memoryProposal)
+        throw new Error('There is already a proposal in Project Memory awaiting the user.');
+      const file = await this.folder.read(projectId, 'TEAM.md');
+      const next = writeMemoryEntry(file.content, layer, entry, replaces);
+      if (next === file.content) return { pending: false, version: file.version };
+      checkMemoryTeam(next, file.content, this.libraryMemoryBudget(projectId));
+      await this.port.replace(
+        {
+          ...record,
+          memoryProposal: {
+            id: randomUUID(),
+            baseVersion: file.version,
+            layer,
+            ...entry,
+            replaces,
+          },
+        },
+        checkCurrent,
+      );
+      return {
+        pending: true,
+        next: 'The user can approve this proposal in Project Memory settings.',
+      };
+    });
+  }
+
+  answerProposal(projectId: string, id: string, approve: boolean) {
+    return this.port.change(async () => {
+      const record = this.port.leadRecord(projectId);
+      const proposal = record.memoryProposal;
+      if (proposal?.id !== id)
+        throw new Error('The memory proposal changed. Reopen Project Memory.');
+      const nextRecord = { ...record };
+      delete nextRecord.memoryProposal;
+      if (!approve) {
+        await this.port.replace(nextRecord);
+        return;
+      }
+      const file = await this.folder.read(projectId, 'TEAM.md');
+      if (file.version !== proposal.baseVersion) {
+        if ((requireMemoryTeam(file.content)[proposal.layer] ?? []).includes(proposal.stored)) {
+          await this.port.replace(nextRecord);
+          return;
+        }
+        throw new Error(
+          'Project memory changed since this proposal. Ask the lead for an updated proposal.',
+        );
+      }
+      const next = writeMemoryEntry(file.content, proposal.layer, proposal, proposal.replaces);
+      checkMemoryTeam(next, file.content, this.libraryMemoryBudget(projectId));
+      await this.folder.write(projectId, 'TEAM.md', next, file.version);
+      try {
+        await this.port.replace(nextRecord);
+      } catch (error) {
+        await this.folder.restore(projectId, 'TEAM.md', file.content);
+        throw error;
+      }
+    });
+  }
+
+  private libraryMemoryBudget(projectId: string) {
+    const text = this.port.library()?.memory?.budgetText(projectId) ?? {
+      global: '',
+      projectLibrary: '',
+    };
+    return {
+      global: memoryBytes(text.global),
+      projectLibrary: memoryBytes(text.projectLibrary),
+      libraryVersion: fileVersion(JSON.stringify(text)),
+    };
+  }
+
+  private async memoryJournal(projectId: string, content: string) {
+    const id = teamCleanupId(content);
+    if (!id) return;
+    const raw = await this.folder.readMemoryCleanup(projectId, id);
+    if (!raw) throw new Error('The Project memory cleanup snapshot is missing.');
+    return memoryCleanupJournal.parse(JSON.parse(raw));
+  }
+
+  private memoryState(record: ProjectRecord, content?: string) {
+    const { id: projectId } = record;
+    const library = this.libraryMemoryBudget(projectId);
+    const usage = projectMemoryUsage(content, library);
+    const global = accessOf(record).personalMemory
+      ? (this.port.library()?.standingProjectMemory?.({ projectId, cwd: record.cwd }) ?? '')
+      : '';
+    const problems = projectMemoryProblems(usage);
+    if (content !== undefined && !parseTeam(content).ok)
+      problems.push('Review TEAM.md in Project Memory before starting a session.');
+    if (global && usage.global > MEMORY_BUDGET.global)
+      problems.push(
+        'Global memory is over budget. Shorten it in Memory settings or turn off global sharing for this Project.',
+      );
+    return { library, usage, global, problems };
+  }
+
+  forStart(projectId: string) {
+    return this.port.change(async () => {
+      const record = this.port.leadRecord(projectId);
+      const file = await this.folder.readIfPresent(projectId, 'TEAM.md');
+      const { global, problems } = this.memoryState(record, file?.content);
+      if (problems.length)
+        throw new Error(`${problems.join('\n')} Review Project Memory before starting a session.`);
+      return { content: file?.content, global };
+    });
+  }
+
+  state(projectId: string, draft?: ProjectMemoryDraft) {
+    return this.port.change(async () => {
+      const record = this.port.record(projectId);
+      const file = await this.folder.readIfPresent(projectId, 'TEAM.md');
+      const { usage, library, global, problems } = this.memoryState(record, file?.content);
+      const journal = file && (await this.memoryJournal(projectId, file.content));
+      const preview =
+        file && draft && !journal ? planMemoryCleanup(file.content, draft, library) : undefined;
+      const proposal = record.memoryProposal;
+      return {
+        file,
+        usage,
+        global,
+        problems,
+        preview,
+        proposal: proposal && {
+          id: proposal.id,
+          baseVersion: proposal.baseVersion,
+          layer: proposal.layer,
+          text: proposal.text,
+          replaces: proposal.replaces,
+        },
+        cleanup: file && {
+          version: file.version,
+          libraryVersion: library.libraryVersion,
+          entries: (journal
+            ? memoryCleanupEntries(journal.before)
+            : memoryCleanupEntries(file.content)
+          ).map(({ stored: _stored, ...entry }) => entry),
+          appliedAt: journal?.at,
+        },
+      };
+    });
+  }
+
+  cleanup(
+    projectId: string,
+    baseVersion: string,
+    libraryVersion: string,
+    draft: ProjectMemoryDraft,
+  ) {
+    return this.port.change(async () => {
+      this.port.leadRecord(projectId);
+      const file = await this.folder.read(projectId, 'TEAM.md');
+      if (teamCleanupId(file.content)) throw new Error('Memory cleanup was already applied.');
+      const library = this.libraryMemoryBudget(projectId);
+      if (file.version !== baseVersion || library.libraryVersion !== libraryVersion)
+        throw new Error('Memory changed since the preview. Review the cleanup again.');
+      const plan = planMemoryCleanup(file.content, draft, library);
+      if (plan.problems.length) throw new Error(plan.problems.join('\n'));
+      const { id, next, journal } = memoryCleanupRevision(file.content, plan, this.port.now());
+      await this.folder.putMemoryCleanup(projectId, id, JSON.stringify(journal));
+      await this.folder.write(projectId, 'TEAM.md', next, baseVersion, () => {
+        if (this.libraryMemoryBudget(projectId).libraryVersion !== libraryVersion)
+          throw new Error('Library memory changed since the preview. Review the cleanup again.');
+      });
+    });
+  }
+
+  undoCleanup(projectId: string, baseVersion: string) {
+    return this.port.change(async () => {
+      this.port.leadRecord(projectId);
+      const file = await this.folder.read(projectId, 'TEAM.md');
+      const journal = await this.memoryJournal(projectId, file.content);
+      if (!journal) throw new Error('There is no memory cleanup to undo.');
+      if (file.version !== baseVersion || file.version !== journal.afterVersion)
+        throw new Error(
+          'Project memory was edited after cleanup. The newer changes and historical originals are still available.',
+        );
+      // Legacy over-budget text remains readable in settings; start checks keep it out of new sessions.
+      await this.folder.restore(projectId, 'TEAM.md', journal.before);
+    });
+  }
+
+  async readForAgent(
+    projectId: string,
+    role: 'lead' | 'worker' | 'visitor',
+    file: 'team' | 'decision' | 'history',
+    name?: string,
+  ) {
+    this.port.record(projectId);
+    const { content, version } = await this.port.change(() =>
+      this.folder.read(projectId, 'TEAM.md'),
+    );
+    if (file === 'history') {
+      const journal = role === 'visitor' ? undefined : await this.memoryJournal(projectId, content);
+      const automatic =
+        role === 'visitor' ? undefined : await this.folder.readIfPresent(projectId, TIDY_HISTORY);
+      if (name === 'tidied' && automatic)
+        return {
+          path: TIDY_HISTORY,
+          version: automatic.version,
+          content: `Historical memory · for reference only\n\n${automatic.content}`,
+        };
+      if (!journal)
+        return {
+          path: 'Memory history',
+          version,
+          content:
+            automatic && !name
+              ? 'Historical memory · for reference only\n\n- tidied: Entries moved by automatic tidying'
+              : 'No matching shared history.',
+        };
+      const heading = `Historical memory · ${new Date(journal.at).toISOString()} · for reference only`;
+      const result = name
+        ? journal.shared.find(({ id }) => id === name)?.text
+        : [
+            ...journal.shared.map(({ id, text }) => `- ${id}: ${memoryTitle(text)}`),
+            ...(automatic ? ['- tidied: Entries moved by automatic tidying'] : []),
+          ].join('\n');
+      return {
+        path: 'Memory history',
+        version,
+        content: `${heading}\n\n${result || 'No matching shared entry.'}`,
+      };
+    }
+    const team = parseTeam(content);
+    if (!team.ok)
+      return {
+        path: 'TEAM.md',
+        version,
+        content: 'The user needs to review TEAM.md in Project Memory.',
+      };
+    const decisions = team.value.decisions;
+    if (file === 'decision') {
+      const matches = decisions
+        .map(readMemoryEntry)
+        .filter((entry) => memoryTitle(entry.text).toLowerCase() === name?.trim().toLowerCase());
+      if (matches.length !== 1)
+        throw new Error('Choose a unique feature decision title from read_team (file: team).');
+      return { path: 'Feature decision', version, content: matches[0].text };
+    }
+    return {
+      path: 'TEAM.md',
+      version,
+      content: [
+        memorySection(
+          'Instructions',
+          team.value.rules.map((entry) => readMemoryEntry(entry).text),
+        ),
+        role === 'lead' &&
+          memorySection(
+            'Lead instructions',
+            (team.value.leadRules ?? []).map((entry) => readMemoryEntry(entry).text),
+          ),
+        memorySection(
+          'Feature decisions',
+          decisions.map((entry) => memoryTitle(readMemoryEntry(entry).text)),
+        ),
+      ]
+        .filter(Boolean)
+        .join('\n')
+        .trimEnd(),
+    };
+  }
+}

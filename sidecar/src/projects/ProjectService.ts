@@ -21,6 +21,7 @@ import {
 import { DispatchSettingsFile } from './dispatchSettings.js';
 import { lastUsed, settledStops, withRoute } from './dispatchStops.js';
 import {
+  briefForStart,
   parsePlan,
   renderBrief,
   renderLead,
@@ -99,7 +100,7 @@ import {
 import { environmentChanged, isEnvironmentChange, readEnvironment } from './projectEnvironment.js';
 import { changedPreferences } from './projectPreferences.js';
 import { newTidy } from './projectTidy.js';
-import { writeMemoryEntry, type makeMemory } from './projectMemory.js';
+import { ProjectMemoryStore, type ProjectMemoryLibrary } from './ProjectMemoryStore.js';
 import {
   applyGateAnswerToRecord,
   areTaskBoundConditionsSatisfied,
@@ -309,7 +310,8 @@ export class ProjectService {
   /** The Project of every session in `records`, read once per save since a list asks for each chat. */
   private owners?: { records: ProjectRecord[]; bySession: Map<string, ProjectRecord> };
 
-  private library?: ArtifactSource;
+  private library?: ArtifactSource & ProjectMemoryLibrary;
+  readonly memory: ProjectMemoryStore;
   /** The work levels every Project shares. */
   readonly dispatch: DispatchSettingsFile;
 
@@ -324,6 +326,15 @@ export class ProjectService {
     private readonly accessFile: ProjectAccessFile,
   ) {
     this.dispatch = new DispatchSettingsFile(join(folder.rootDir(), 'dispatch.json'));
+    this.memory = new ProjectMemoryStore(folder, {
+      change: (edit) => this.change(edit),
+      record: (id) => this.record(id),
+      leadRecord: (id) => this.leadRecord(id),
+      replace: (record, check) => this.replace(record, check),
+      assertLeadStateConfirmed: (id) => this.assertLeadStateConfirmed(id, 'remember'),
+      library: () => this.library,
+      now,
+    });
   }
 
   /** Pure read-only inspection of Projects storage without writing, repairing, or migrating. */
@@ -1474,6 +1485,7 @@ export class ProjectService {
           `${path} is a read-only copy from another Project and cannot be modified.`,
         );
       }
+      if (path === 'TEAM.md') return this.memory.writeTeam(projectId, content, baseVersion);
       if (path !== 'PLAN.md') {
         const mirror = await this.taskFileMirror(record, path);
         if (!mirror) return this.folder.write(projectId, path, content, baseVersion);
@@ -1616,31 +1628,6 @@ export class ProjectService {
     }
     await this.writeLead(this.record(record.id), plan.value);
     return { version, tasks };
-  }
-
-  remember(
-    projectId: string,
-    section: 'rules' | 'decisions',
-    text: string | ReturnType<typeof makeMemory>,
-    replaces: string | undefined,
-    checkCurrent: () => void,
-  ) {
-    return this.change(async () => {
-      checkCurrent();
-      this.leadRecord(projectId);
-      this.assertLeadStateConfirmed(projectId, 'remember');
-      const file = await this.folder.read(projectId, 'TEAM.md');
-      const content = writeMemoryEntry(file.content, section, text, replaces);
-      if (content === file.content) return { section, changed: false, version: file.version };
-      const version = await this.folder.write(
-        projectId,
-        'TEAM.md',
-        content,
-        file.version,
-        checkCurrent,
-      );
-      return { section, changed: true, version };
-    });
   }
 
   private async tasksAt(record: ProjectRecord, planVersion?: string) {
@@ -1809,7 +1796,7 @@ export class ProjectService {
   }
 
   /** The Library used to check that accepted artifacts exist. Without it none count. */
-  useLibrary(library: ArtifactSource) {
+  useLibrary(library: NonNullable<ProjectService['library']>) {
     this.library = library;
   }
 
@@ -2005,6 +1992,7 @@ export class ProjectService {
         launch.brief.fields['done when'],
         launch.brief.fields.context,
         launch.brief.fields['already decided'],
+        launch.brief.fields['until accepted'],
       ].join('\n');
       const checkWithRules = () => {
         launch.checkCurrent();
@@ -2059,10 +2047,11 @@ export class ProjectService {
     const latest = await this.folder.readIfPresent(projectId, canonical);
     if (oldBrief?.version !== launch.baseVersion)
       throw new Error(`${path} changed since you read it; read it again and redo the edit.`);
-    const brief = renderBrief({
+    const storedBrief = {
       ...launch.brief,
       fields: { ...launch.brief.fields, ports: bound.ports },
-    });
+    };
+    const brief = renderBrief(storedBrief);
     bound.pendingStart = buildPendingWorkerStart({
       previous: launch.expectedWorker,
       bound,
@@ -2119,7 +2108,7 @@ export class ProjectService {
         this.starting.set(assignmentId, { ...cleanup, status: outcome });
         await this.finishWorkerStart(latest, taskId, worker, accepted);
       });
-    return { brief, settle };
+    return { brief: briefForStart(storedBrief, record.tasks), settle };
   }
 
   assertWorkerSettled(worker: ProjectWorker) {
@@ -2626,33 +2615,6 @@ export class ProjectService {
       const updatedAt = await this.folder.modifiedAt(projectId, path);
       return updatedAt === undefined ? undefined : { ...file, path, updatedAt };
     });
-  }
-
-  async readTeam(
-    projectId: string,
-    taskId: string,
-    file: 'team' | 'plan' | 'brief' | 'handoff' | 'all',
-    workerId?: string,
-  ) {
-    this.leadRecord(projectId);
-    if (file === 'handoff' && workerId) {
-      const handoff = await this.readHandoff(projectId, taskId, workerId);
-      return handoff
-        ? [{ path: handoff.path, content: handoff.content, version: handoff.version }]
-        : [];
-    }
-    const paths: string[] = [];
-    if (workerId && (file === 'brief' || file === 'all'))
-      paths.push(`${workerFolder(taskId, workerId)}/BRIEF.md`);
-    if (file === 'team' || file === 'all') paths.push('TEAM.md');
-    if (file === 'plan' || file === 'all') paths.push('PLAN.md');
-    const files = await Promise.all(
-      paths.map(async (path) => {
-        const entry = await this.folder.readIfPresent(projectId, path);
-        return entry && { path, ...entry };
-      }),
-    );
-    return files.filter((entry) => entry !== undefined);
   }
 
   writeNote(projectId: string, edit: WorkerEdit, slug: string, content: string) {

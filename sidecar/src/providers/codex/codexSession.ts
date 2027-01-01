@@ -661,7 +661,8 @@ export class CodexSession implements ProviderSession {
         // Not swallowed: a turn Codex starts for a spoken request runs on what
         // the thread has, so a rejected write means the selection the chat shows
         // is not the one that would run.
-        await this.applyThreadSettings();
+        // Before open() there is no thread yet; open() sends this.model with thread/start or thread/resume.
+        if (this.threadId) await this.applyThreadSettings();
       } catch (error) {
         this.model = previous;
         this.effortCleared = previousEffortCleared;

@@ -5,7 +5,7 @@ import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
 import { Button } from '../../components/ui/Button';
 import { Collapse } from '../../components/ui/Collapse';
-import { Dialog, DialogTitle } from '../../components/ui/Dialog';
+import { Dialog, DialogActions, DialogTitle } from '../../components/ui/Dialog';
 import { Field, Input } from '../../components/ui/Field';
 import { LazyBoundary } from '../../components/ui/LazyBoundary';
 import { SettingRow } from '../../components/settingsKit';
@@ -139,6 +139,7 @@ export function ProjectSettingsDialog({
 }
 
 function GeneralPage({ project }: { project: ProjectView }) {
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [name, setName] = useState(project.name);
   const { busy, run } = useBusyAction();
   const [error, setError] = useState<string>();
@@ -235,19 +236,56 @@ function GeneralPage({ project }: { project: ProjectView }) {
       {/* The row brings its own inset, which the page already has. */}
       <div className="-mx-4">
         <SettingRow
-          label="Remove merged worktrees"
-          description="Frees their disk space once a finished task’s work is in the Project branch. Anything unsaved keeps them."
+          label="Automatically clean up merged tasks"
+          description="Starts in preview mode. You can authorize cleanup for this Project and turn it off at any time."
           switchControl
         >
           <Switch
-            label="Remove merged worktrees"
-            checked={project.autoCleanup !== false}
+            label="Automatically clean up merged tasks"
+            checked={project.cleanupAuthorized === true}
             onChange={(enabled) => {
-              void change(() => setProjectCleanup(project.id, enabled));
+              if (enabled) setConfirmCleanup(true);
+              else void change(() => setProjectCleanup(project.id, false));
             }}
           />
         </SettingRow>
       </div>
+      {confirmCleanup && (
+        <Dialog
+          role="alertdialog"
+          onClose={() => {
+            setConfirmCleanup(false);
+          }}
+          aria-describedby="project-cleanup-description"
+        >
+          <DialogTitle>Authorize automatic cleanup?</DialogTitle>
+          <p id="project-cleanup-description" className="mt-3 text-body text-secondary">
+            DROIDEX can remove eligible registered worktrees, local task branches, and temporary
+            resources after a task merges into this Project’s integration branch or main. Remote
+            branches stay available for manual review. You can revoke this permission in Project
+            settings.
+          </p>
+          <DialogActions>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setConfirmCleanup(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirmCleanup(false);
+                void change(() => setProjectCleanup(project.id, true));
+              }}
+            >
+              Authorize cleanup
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
       <RoutingRationaleSection
         project={project}
         detail={detail}
@@ -447,11 +485,11 @@ function RoutingRationaleBody({
       )}
       <div data-testid="settings-cleanup-summary" className="flex min-w-0 flex-col gap-1">
         <p className="text-label tabular-nums text-muted">
-          Worktree preview ({cleanupEntries.length})
+          Cleanup preview ({cleanupEntries.length})
         </p>
         <p className="text-caption text-muted">Read-only preview (no files deleted).</p>
         {cleanupEntries.length === 0 ? (
-          <p className="text-caption text-muted">No registered worktrees.</p>
+          <p className="text-caption text-muted">No task resources found.</p>
         ) : (
           <>
             <p className="text-caption tabular-nums text-secondary">
@@ -460,7 +498,7 @@ function RoutingRationaleBody({
             <ul className="flex flex-col gap-1">
               {cleanupEntries.map((entry) => (
                 <li
-                  key={`${entry.canonicalPath}:${entry.branch}`}
+                  key={`${entry.resourceKind ?? 'worktree'}:${entry.canonicalPath}:${entry.branch}`}
                   data-verdict={entry.verdict}
                   className="flex min-w-0 flex-col text-caption"
                 >

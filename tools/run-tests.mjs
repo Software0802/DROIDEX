@@ -21,6 +21,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changedFiles, relatedTests } from './related-tests.mjs';
 import takeTestLock from './test-lock.mjs';
+import { allocateCleanupResource, watchCleanupRequest } from './project-cleanup-resources.cjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -197,13 +198,15 @@ async function run({ suite, files }, nodeFlags) {
     tests = compiled;
   }
   if (stopped) return false;
-  const home = mkdtempSync(join(tmpdir(), 'droidex-test-home-'));
+  const managedHome = allocateCleanupResource('temporary', 'test-home-', 'test');
+  const home = managedHome ?? mkdtempSync(join(tmpdir(), 'droidex-test-home-'));
   try {
     child = spawn(process.execPath, [...flags, ...tests], {
       cwd: suite.cwd,
       stdio: 'inherit',
       env: testEnv(home),
     });
+    watchCleanupRequest(managedHome, child);
     return await new Promise((done, fail) => {
       child.on('error', fail);
       child.on('exit', (code) => done(code === 0));

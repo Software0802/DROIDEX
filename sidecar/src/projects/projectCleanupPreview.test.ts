@@ -1,3 +1,4 @@
+import { ProjectStore } from './projectStore.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -350,8 +351,11 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
     mergeProofRef: 'made-up',
     originDeviceId: 'dev-local-origin',
   });
-  await service.registerWorktree(created.id, fakeReg);
-  const fabricatedPreview = await service.previewWorktreeCleanup(created.id, {
+  const store = new ProjectStore(join(projectsRoot, 'records.json'));
+  const stored = await store.load();
+  await store.save(stored.map((project) => ({ ...project, worktreeRegistrations: [fakeReg] })));
+  const reloaded = await ProjectService.open(projectsRoot, () => undefined);
+  const fabricatedPreview = await reloaded.previewWorktreeCleanup(created.id, {
     currentDeviceId: 'dev-local-origin',
     externalLinksByPath: new Map([[fakeReg.canonicalPath, []]]),
   });
@@ -360,7 +364,7 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
   assert.ok(fabricatedPreview[0].retainReasons.includes('unmerged-to-target'));
 
   // Record a REAL verified merge proof in the repo (also links mergeProofRef onto matching registration).
-  const verifiedMerge = await service.verifyMergeProofForCondition(
+  const verifiedMerge = await reloaded.verifyMergeProofForCondition(
     created.id,
     'c-merge',
     {
@@ -383,11 +387,11 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
     { forTaskRevision: 1, forConditionRevision: 1 },
   );
   assert.equal(verifiedMerge.allowed, true);
-  const reg = service.find(created.id)!.worktreeRegistrations![0];
+  const reg = reloaded.find(created.id)!.worktreeRegistrations![0];
   assert.ok(reg.mergeProofRef && reg.mergeProofRef !== 'made-up');
 
   // C4: Without an explicit external borrowing scan result, even a clean merged worktree MUST be unverifiable-retain!
-  const unscannedPreview = await service.previewWorktreeCleanup(created.id, {
+  const unscannedPreview = await reloaded.previewWorktreeCleanup(created.id, {
     currentDeviceId: 'dev-local-origin',
   });
   assert.equal(unscannedPreview.length, 1);
@@ -395,7 +399,7 @@ test('probeWorktreeCleanupReadOnly: real temporary Git worktree probe has identi
   assert.ok(unscannedPreview[0].retainReasons.includes('external-borrowing-unverified'));
 
   // 1. Clean merged owned worktree WITH explicit empty external borrowing scan -> eligible-candidate, 0 side effects
-  const cleanPreview = await service.previewWorktreeCleanup(created.id, {
+  const cleanPreview = await reloaded.previewWorktreeCleanup(created.id, {
     currentDeviceId: 'dev-local-origin',
     externalLinksByPath: new Map([[reg.canonicalPath, []]]),
   });
@@ -569,10 +573,10 @@ test('B6 (C6 + strict lsof + real start_agent auto-registration): core.fsmonitor
   const record = projects.find(id)!;
   assert.equal(record.worktreeRegistrations?.length, 1);
   const previews = await projects.previewWorktreeCleanup(id);
-  assert.equal(previews.length, 1);
-  assert.equal(previews[0].verdict, 'unverifiable-retain');
-  assert.ok(previews[0].retainReasons.includes('external-borrowing-unverified'));
-  assert.ok(previews[0].retainReasons.includes('unmerged-to-target'));
+  assert.equal(previews.length, 2);
+  assert.equal(previews[0].verdict, 'retain');
+  assert.match(previews[0].retainReasons[0], /still using/);
+  assert.equal(previews[1].resourceKind, 'local-branch');
   assert.equal(previews[0].allowedToDeleteInBatch1, false);
   assert.deepEqual(previews[0].sideEffects, {
     moved: 0,

@@ -71,7 +71,7 @@ import {
 import { leadWords } from './leadWords.js';
 import { mergesElsewhere } from './mergeBases.js';
 import { parsePortRange, portRangeEnv, PortRanges, type PortRange } from './portRanges.js';
-import { captureWorktreeRegistration } from './projectCleanupPreview.js';
+import { cleanupResourceEnv, registerProjectCheckout } from './projectCleanupResources.js';
 import type { ProjectRole } from './projectMcpPolicy.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
 import {
@@ -243,7 +243,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     this.designs = new ProjectDesigns(projects, studio, library);
     this.mergedWorktrees = new MergedWorktreeCleanup({
       projects,
-      removeProjectWorktree: (cwd, root) => manager.removeProjectWorktree(cwd, root),
+      removeProjectWorktree: (cwd, root, check) => manager.removeProjectWorktree(cwd, root, check),
       checkoutSettled: (cwd) =>
         this.updatingCheckouts.get(cwd)?.catch(() => undefined) ?? Promise.resolve(),
       claimWorker: (projectId, workerId) => this.claimWorker(projectId, workerId),
@@ -317,7 +317,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     };
   }
 
-  /** Removes the checkouts of finished tasks whose work has merged. */
   reclaimWorktrees(projectId: string, again = false): void {
     this.mergedWorktrees.reclaim(projectId, again);
   }
@@ -1240,7 +1239,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     this.portUsers.set(key, (this.portUsers.get(key) ?? 0) + 1);
     let released = false;
     return {
-      extraEnv: portRangeEnv(range),
+      extraEnv: { ...portRangeEnv(range), ...cleanupResourceEnv(record, workerId) },
       release: () => {
         if (released) return;
         released = true;
@@ -2451,7 +2450,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const task = record.tasks.find((t) => t.id === input.taskId);
     const existing = task?.workers.find((w) => w.id === input.workerId);
     let created: ThreadWorkspace | undefined;
-    let worktreeRegistration: Awaited<ReturnType<typeof captureWorktreeRegistration>> | undefined;
+    let worktreeRegistration: Awaited<ReturnType<typeof registerProjectCheckout>> | undefined;
     let started = false;
     const removeUnstartedWorktree = async () => {
       const workspace = created;
@@ -2516,7 +2515,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
         });
         workspace = { worktree: created.cwd, branch: created.branch };
-        worktreeRegistration = await captureWorktreeRegistration({
+        worktreeRegistration = await registerProjectCheckout({
           projectId,
           taskId: input.taskId,
           workerId: input.workerId,

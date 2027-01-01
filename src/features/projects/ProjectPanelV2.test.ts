@@ -510,7 +510,7 @@ test('ProjectDetailView renders loading, error retry, four-stage delivery, activ
       }),
     ),
     [
-      /Read-only preview \(no files deleted\)/,
+      /This preview only checks resources/,
       /data-verdict="retain"/,
       /data-verdict="unverifiable-retain"/,
       /data-verdict="eligible-candidate"/,

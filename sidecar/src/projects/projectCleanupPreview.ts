@@ -5,6 +5,7 @@ import { hostname } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
+import { CLEANUP_PATHSPEC } from './cleanupLanding.js';
 import type { ProjectRecord, WorktreeBorrowingRelation, WorktreeRegistration } from './types.js';
 
 const execFileAsync = promisify(execFile);
@@ -14,6 +15,7 @@ export interface WorktreeRunningProcess {
   syntheticPid?: number;
   pid?: number;
   command: string;
+  files?: string[];
 }
 
 interface ThreeVersionFileSample {
@@ -92,6 +94,14 @@ type CleanupPreviewErrorCode =
 export interface WorktreeCleanupPreviewResult {
   canonicalPath: string;
   branch: string;
+  resourceKind?:
+    | 'worktree'
+    | 'local-branch'
+    | 'remote-branch'
+    | 'dependencies'
+    | 'build'
+    | 'temporary'
+    | 'test-instance';
   verdict: 'eligible-candidate' | 'retain' | 'unverifiable-retain';
   /** Batch 1 invariant: preview NEVER deletes or authorizes deletion. */
   allowedToDeleteInBatch1: false;
@@ -307,6 +317,34 @@ export function evaluateWorktreeCleanupPreview(
   };
 }
 
+export function cleanupEntry(
+  canonicalPath: string,
+  branch: string,
+  resourceKind: NonNullable<WorktreeCleanupPreviewResult['resourceKind']>,
+  retainReasons: string[],
+  authorized = false,
+): WorktreeCleanupPreviewResult {
+  return {
+    canonicalPath,
+    branch,
+    resourceKind,
+    verdict: retainReasons.length ? 'retain' : 'eligible-candidate',
+    allowedToDeleteInBatch1: false,
+    missingPermission:
+      !retainReasons.length && !authorized ? 'separate-delete-authorization' : null,
+    retainReasons,
+    evidenceLocations: [],
+    estimatedLogicalBytes: 0,
+    actualReclaimedBytesReported: null,
+    recheckTrigger: 'recheck-before-cleanup',
+    sideEffects: { ...ZERO_SIDE_EFFECTS },
+    beforeFingerprint: '',
+    afterFingerprint: '',
+    fingerprintsUnchanged: true,
+    errorCode: null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Read-only filesystem & Git probes (STRICTLY ZERO MUTATION / ZERO PRUNE)
 // ---------------------------------------------------------------------------
@@ -336,6 +374,7 @@ function currentOriginDeviceId(): string {
 async function readDirectoryIdentity(dirPath: string): Promise<{
   canonicalPath: string;
   directoryIdentity: string;
+  birthtimeMs: number;
   dev: number;
 }> {
   const canonicalPath = await realpath(dirPath);
@@ -344,6 +383,7 @@ async function readDirectoryIdentity(dirPath: string): Promise<{
     canonicalPath,
     directoryIdentity: `dev${String(info.dev)}:ino${String(info.ino)}`,
     dev: info.dev,
+    birthtimeMs: info.birthtimeMs,
   };
 }
 
@@ -395,6 +435,7 @@ export async function captureWorktreeRegistration(input: {
     gitCommonDir,
     canonicalPath: identity.canonicalPath,
     directoryIdentity: identity.directoryIdentity,
+    directoryBirthtimeMs: identity.birthtimeMs,
     creationEpoch: input.creationEpoch ?? 1,
     branch: input.branch,
     sourceHead: input.sourceHead,
@@ -413,6 +454,7 @@ interface TreeScanSummary {
   hasActiveMountPoint: boolean;
   hasSymlinkHazard: boolean;
   hasLockFile: boolean;
+  protectedPath: boolean;
   unreadableDirectories: string[];
   cacheMixedEvidenceFiles: string[];
 }
@@ -424,7 +466,10 @@ const EVIDENCE_FILE_PATTERN = /\.(?:log|png|jpg|jpeg|webp|har|trace)$/i;
  * Pure read-only directory walk that never follows symlinks, never modifies mtimes/files,
  * computes a deterministic directory fingerprint, logical byte sum, and safety hazards.
  */
-async function scanWorktreeReadOnly(rootPath: string): Promise<TreeScanSummary> {
+export async function scanWorktreeReadOnly(
+  rootPath: string,
+  managed?: { testBuild: boolean },
+): Promise<TreeScanSummary> {
   const rootStat = await lstat(rootPath);
   const rootDev = rootStat.dev;
   const hash = createHash('sha256');
@@ -433,6 +478,7 @@ async function scanWorktreeReadOnly(rootPath: string): Promise<TreeScanSummary> 
   let hasActiveMountPoint = false;
   let hasSymlinkHazard = false;
   let hasLockFile = false;
+  let protectedPath = false;
   const unreadableDirectories: string[] = [];
   const cacheMixedEvidenceFiles: string[] = [];
 
@@ -448,6 +494,14 @@ async function scanWorktreeReadOnly(rootPath: string): Promise<TreeScanSummary> 
     for (const entry of entries) {
       const fullPath = join(current, entry.name);
       const rel = relative(rootPath, fullPath).replaceAll('\\', '/');
+      if (
+        rel === 'sidecar/regression' ||
+        /(?:^|\/)(?:[^/]*backup[^/]*|\.worktrees)(?:\/|$)/i.test(rel) ||
+        (!managed?.testBuild && /(?:^|\/)[^/]*\.app(?:\/|$)/i.test(rel))
+      ) {
+        protectedPath = true;
+        continue;
+      }
       let st;
       try {
         st = await lstat(fullPath);
@@ -463,7 +517,8 @@ async function scanWorktreeReadOnly(rootPath: string): Promise<TreeScanSummary> 
         continue;
       }
       if (st.isSymbolicLink()) {
-        hasSymlinkHazard = true;
+        const target = managed ? await realpath(fullPath).catch(() => '') : '';
+        if (!target.startsWith(`${rootPath}/`)) hasSymlinkHazard = true;
         continue;
       }
       if (st.dev !== rootDev) {
@@ -492,6 +547,7 @@ async function scanWorktreeReadOnly(rootPath: string): Promise<TreeScanSummary> 
     hasActiveMountPoint,
     hasSymlinkHazard,
     hasLockFile,
+    protectedPath,
     unreadableDirectories,
     cacheMixedEvidenceFiles,
   };
@@ -528,7 +584,7 @@ export function interpretLsofProbeResult(result: {
   };
 }
 
-async function probeOsWorktreeOccupancyReadOnly(canonicalPath: string): Promise<{
+export async function probeOsWorktreeOccupancyReadOnly(canonicalPath: string): Promise<{
   complete: boolean;
   runningProcesses: WorktreeRunningProcess[];
   openFileHandlesDetected: boolean;
@@ -576,6 +632,9 @@ function parseLsofProcesses(stdout: string): WorktreeRunningProcess[] {
             : 'other';
         byPid.set(currentPid, { kind, pid: currentPid, command: currentCmd });
       }
+    } else if (tag === 'n' && currentPid !== undefined) {
+      const proc = byPid.get(currentPid);
+      if (proc) (proc.files ??= []).push(value);
     }
   }
   return [...byPid.values()];
@@ -596,6 +655,9 @@ export async function probeWorktreeCleanupReadOnly(
     occupancyProbeComplete?: boolean;
     openFileHandlesDetected?: boolean;
     actualCreationEpoch?: number;
+    expectedHead?: string;
+    targetHead?: string;
+    authorized?: boolean;
   } = {},
 ): Promise<WorktreeCleanupPreviewResult> {
   const currentDeviceId = options.currentDeviceId ?? currentOriginDeviceId();
@@ -604,10 +666,13 @@ export async function probeWorktreeCleanupReadOnly(
 
   let actualCanonical = registration.canonicalPath;
   let actualInode = 'missing';
+  let actualBirthtimeMs;
+
   try {
     const id = await readDirectoryIdentity(registration.canonicalPath);
     actualCanonical = id.canonicalPath;
     actualInode = id.directoryIdentity;
+    actualBirthtimeMs = id.birthtimeMs;
   } catch {
     return evaluateWorktreeCleanupPreview({
       registeredOriginDeviceId: registration.originDeviceId,
@@ -647,7 +712,33 @@ export async function probeWorktreeCleanupReadOnly(
     });
   }
 
+  if (currentDeviceId !== registration.originDeviceId)
+    return {
+      ...cleanupEntry(registration.canonicalPath, registration.branch, 'worktree', [
+        'non-origin-device',
+        'occupancy-probe-incomplete',
+      ]),
+      verdict: 'unverifiable-retain',
+      errorCode: 'WORKTREE_UNVERIFIABLE_NON_ORIGIN_OR_INCOMPLETE_PROBE',
+    };
+  if (
+    actualCanonical !== registration.canonicalPath ||
+    actualInode !== registration.directoryIdentity ||
+    (registration.directoryBirthtimeMs !== undefined &&
+      actualBirthtimeMs !== registration.directoryBirthtimeMs)
+  )
+    return {
+      ...cleanupEntry(registration.canonicalPath, registration.branch, 'worktree', [
+        'path-reused-identity-mismatch',
+      ]),
+      errorCode: 'WORKTREE_RETAINED_PATH_REUSE',
+    };
+
   const beforeScan = await scanWorktreeReadOnly(actualCanonical);
+  if (beforeScan.protectedPath)
+    return cleanupEntry(actualCanonical, registration.branch, 'worktree', [
+      'The worktree contains a protected path.',
+    ]);
 
   // Read-only git inspections (--no-optional-locks ensures zero index.lock writes).
   const porcelain = await gitReadOnly(actualCanonical, [
@@ -656,6 +747,8 @@ export async function probeWorktreeCleanupReadOnly(
     '--ignored=matching',
     '-uall',
     '-z',
+    '--',
+    ...CLEANUP_PATHSPEC,
   ]).catch(() => null);
 
   let headStagedUnstagedDivergence = false;
@@ -714,8 +807,9 @@ export async function probeWorktreeCleanupReadOnly(
   if (reflogShas.length > 0) {
     const reachableRaw = await gitReadOnly(actualCanonical, [
       'rev-list',
-      '--branches',
-      '--remotes',
+      ...(options.expectedHead
+        ? [options.expectedHead, ...(options.targetHead ? [options.targetHead] : [])]
+        : ['--branches', '--remotes']),
     ]).catch(() => '');
     const reachable = new Set(
       reachableRaw
@@ -735,7 +829,8 @@ export async function probeWorktreeCleanupReadOnly(
   const actualHead = (
     await gitReadOnly(actualCanonical, ['rev-parse', 'HEAD']).catch(() => '')
   ).trim();
-  const headDriftedFromSource = Boolean(actualHead) && actualHead !== registration.sourceHead;
+  const expectedHead = options.expectedHead ?? registration.sourceHead;
+  const headDriftedFromSource = Boolean(actualHead) && actualHead !== expectedHead;
 
   // Unpushed commits check against upstream if configured, AND against registered sourceHead when HEAD drifted.
   let unpushedCommitsCount = 0;
@@ -744,7 +839,7 @@ export async function probeWorktreeCleanupReadOnly(
     '--count',
     '@{upstream}..HEAD',
   ]).catch(() => null);
-  if (upstreamAhead !== null) {
+  if (upstreamAhead !== null && !options.expectedHead) {
     const parsed = Number.parseInt(upstreamAhead.trim(), 10);
     if (Number.isFinite(parsed) && parsed > 0) unpushedCommitsCount = parsed;
   }
@@ -752,7 +847,7 @@ export async function probeWorktreeCleanupReadOnly(
     const driftAhead = await gitReadOnly(actualCanonical, [
       'rev-list',
       '--count',
-      `${registration.sourceHead}..HEAD`,
+      `${expectedHead}..HEAD`,
     ]).catch(() => null);
     const parsedDrift = driftAhead !== null ? Number.parseInt(driftAhead.trim(), 10) : 1;
     unpushedCommitsCount = Math.max(
@@ -775,6 +870,11 @@ export async function probeWorktreeCleanupReadOnly(
   }
 
   const afterScan = await scanWorktreeReadOnly(actualCanonical);
+
+  if (afterScan.protectedPath)
+    return cleanupEntry(actualCanonical, registration.branch, 'worktree', [
+      'The worktree contains a protected path.',
+    ]);
 
   const inboundLinks = [
     ...(registration.borrowingRelations ?? []),
@@ -818,6 +918,7 @@ export async function probeWorktreeCleanupReadOnly(
     cacheMixedEvidenceFiles: beforeScan.cacheMixedEvidenceFiles,
     occupancyProbeComplete,
     estimatedLogicalBytes: beforeScan.logicalBytes,
+    deleteAuthorizationPresent: options.authorized,
     beforeFingerprint: beforeScan.fingerprint,
     afterFingerprint: afterScan.fingerprint,
   });

@@ -747,7 +747,7 @@ test('Group 6a product entrypoints: bridge commands & Lead MCP tools drive 0/2 -
   ) as { state: string };
   assert.equal(resolved.state, 'done');
 
-  // Cleanup preview via bridge reports the registered worktree with zero side effects and conservative external-borrowing-unverified retain!
+  // A local merge proof can settle a task, but cleanup still needs its published target.
   const cleanup = await send(handler, events, {
     type: 'project.cleanup.preview',
     requestId: 'g6a-cleanup',
@@ -757,9 +757,13 @@ test('Group 6a product entrypoints: bridge commands & Lead MCP tools drive 0/2 -
   assert.equal(cleanup.type, 'project.cleanup.preview.result');
   assert.equal(cleanup.ok, true);
   assert.equal(cleanup.readOnly, true);
-  assert.equal(cleanup.previews.length, 1);
-  assert.equal(cleanup.previews[0].verdict, 'unverifiable-retain');
-  assert.ok(cleanup.previews[0].retainReasons.includes('external-borrowing-unverified'));
-  // And because real merge proof was verified and linked, unmerged-to-target is NOT among retain reasons!
-  assert.equal(cleanup.previews[0].retainReasons.includes('unmerged-to-target'), false);
+  assert.deepEqual(
+    cleanup.previews.map(({ resourceKind, verdict }) => ({ resourceKind, verdict })),
+    [
+      { resourceKind: 'worktree', verdict: 'retain' },
+      { resourceKind: 'local-branch', verdict: 'retain' },
+    ],
+  );
+  for (const entry of cleanup.previews)
+    assert.match(entry.retainReasons[0], /still using this work/);
 });

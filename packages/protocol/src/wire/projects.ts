@@ -341,6 +341,7 @@ export const projectViewSchema = z
     folder: nonEmptyStr,
     integrationBranch: nonEmptyStr.optional(),
     autoCleanup: z.literal(false).optional(),
+    cleanupAuthorized: z.literal(true).optional(),
     /** Absent, it is on. */
     autoApprove: z.literal(false).optional(),
     unattended: projectUnattendedSchema.optional(),
@@ -566,6 +567,17 @@ export const projectUsageResultSchema = z.discriminatedUnion('ok', [
 ]);
 
 export const projectCleanupPreviewEntrySchema = z.object({
+  resourceKind: z
+    .enum([
+      'worktree',
+      'local-branch',
+      'remote-branch',
+      'dependencies',
+      'build',
+      'temporary',
+      'test-instance',
+    ])
+    .optional(),
   canonicalPath: nonEmptyStr,
   branch: nonEmptyStr,
   verdict: z.enum(['eligible-candidate', 'retain', 'unverifiable-retain']),

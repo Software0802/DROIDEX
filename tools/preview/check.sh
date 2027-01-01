@@ -5,7 +5,11 @@ app="$(cd "$1" && pwd -P)"
 test "$(plutil -extract LSUIElement raw -o - "$app/Contents/Info.plist")" = true
 test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = app.software0802.droidex.dev
 codesign --verify --deep --strict "$app"
-tmp="$(mktemp -d /private/tmp/droidex-preview-test-XXXXXXXX)"
+tmp=""
+if [[ -n "${DROIDEX_PROJECT_CLEANUP_ROOT:-}" ]]; then
+  tmp="$(node "$(dirname "$0")/../project-cleanup-resources.cjs")"
+fi
+if [[ -z "$tmp" ]]; then tmp="$(mktemp -d /private/tmp/droidex-preview-test-XXXXXXXX)"; fi
 cd "$tmp"
 echo "$tmp"
 mkdir tmp

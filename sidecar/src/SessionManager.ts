@@ -6,6 +6,7 @@ import { TemporaryWorktreeCleanup, type RemovableWorktree } from './TemporaryWor
 import {
   clearRemovalIntent,
   clearRemovalIntentsForTarget,
+  readRemovalIntents,
   writeRemovalIntent,
 } from './worktreeRemovalIntents.js';
 import { removeFinishedWorktree, removeTemporaryWorktree } from '../../electron/gitWorktrees.cjs';
@@ -342,6 +343,7 @@ export class SessionManager {
   readonly childHistoryWatch: ChildHistoryWatch;
   readonly lifecycle: SessionLifecycle;
   private readonly removalIntentsBaseDir = droidexUserDataDir();
+  private readonly projectRemovalGuards = new Map<string, () => void>();
   private readonly worktreeCleanup = new TemporaryWorktreeCleanup({
     reserve: (cwd, cancel) => this.lifecycle.reserveWorktreeRemoval(cwd, cancel),
     remove: (root, cwd, commit, requireActive, which) =>
@@ -700,6 +702,12 @@ export class SessionManager {
       this.lifecycle.clearOrphanedRemovalTarget(cwd);
       return true;
     }
+    if (
+      readRemovalIntents(this.removalIntentsBaseDir).some(
+        (intent) => intent.target === cwd && intent.op.startsWith('project-'),
+      )
+    )
+      return false;
     await this.worktreeCleanup.remove(`interrupted-${randomUUID()}`, cwd, root, 10_000, 'finished');
     return false;
   }
@@ -1706,8 +1714,15 @@ export class SessionManager {
     }
   }
 
-  removeProjectWorktree(cwd: string, root: string) {
-    return this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished');
+  async removeProjectWorktree(cwd: string, root: string, check?: () => void) {
+    if (this.projectRemovalGuards.has(cwd)) return { status: 'skipped' } as const;
+    if (!check) return this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished');
+    this.projectRemovalGuards.set(cwd, check);
+    try {
+      return await this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished');
+    } finally {
+      this.projectRemovalGuards.delete(cwd);
+    }
   }
 
   private async removeWorktree(
@@ -1726,7 +1741,8 @@ export class SessionManager {
     if (!(await this.releaseWorktreeRuntimes(cwd, requireActive)))
       return { ok: false, reason: 'unsafe' } as const;
     const reanchor = this.registry.prepareCwdReanchor(cwd, root);
-    const op = randomUUID();
+    const guard = this.projectRemovalGuards.get(cwd);
+    const op = guard ? `project-${randomUUID()}` : randomUUID();
     const recordIntent = () => {
       writeRemovalIntent(this.removalIntentsBaseDir, {
         op,
@@ -1742,6 +1758,7 @@ export class SessionManager {
       () => {
         // Durable before admission commits: no crash after this point can
         // lose the evidence that Git may still be deleting this checkout.
+        guard?.();
         recordIntent();
         commit();
       },

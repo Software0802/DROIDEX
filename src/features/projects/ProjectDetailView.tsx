@@ -1957,6 +1957,19 @@ function RestrictionsSection({
   );
 }
 
+const CLEANUP_RESOURCE_LABELS: Record<
+  NonNullable<ProjectCleanupPreviewEntry['resourceKind']>,
+  string
+> = {
+  worktree: 'Worktree',
+  'local-branch': 'Local branch',
+  'remote-branch': 'Remote branch',
+  dependencies: 'Dependencies',
+  build: 'Build output',
+  temporary: 'Temporary directory',
+  'test-instance': 'Test instance',
+};
+
 function CleanupSection({ project, detail }: { project: ProjectView; detail: ProjectDetailView }) {
   const [previews, setPreviews] = useState<readonly ProjectCleanupPreviewEntry[]>(
     detail.cleanupPreview,
@@ -1989,7 +2002,7 @@ function CleanupSection({ project, detail }: { project: ProjectView; detail: Pro
 
   return (
     <PanelSection
-      title="Worktree cleanup preview"
+      title="Merged task cleanup preview"
       action={
         <Button
           variant="ghost"
@@ -2006,7 +2019,7 @@ function CleanupSection({ project, detail }: { project: ProjectView; detail: Pro
       }
     >
       <p data-testid="cleanup-readonly-notice" className="px-3 pb-2 text-caption text-muted">
-        Read-only preview (no files deleted). Never moves, deletes, prunes, or stops processes.
+        This preview only checks resources. Automatic cleanup requires Project authorization.
       </p>
 
       {error && (
@@ -2029,8 +2042,8 @@ function CleanupSection({ project, detail }: { project: ProjectView; detail: Pro
       {previews.length === 0 ? (
         <p className="px-3 py-1 text-body text-muted">
           {ranOnce
-            ? 'No registered worktrees.'
-            : 'Run preview to inspect registered worktrees and retention reasons.'}
+            ? 'No task resources found.'
+            : 'Run preview to see task resources and why they are eligible or retained.'}
         </p>
       ) : (
         <>
@@ -2042,14 +2055,14 @@ function CleanupSection({ project, detail }: { project: ProjectView; detail: Pro
               const verdict = VERDICT_META[entry.verdict];
               return (
                 <li
-                  key={`${entry.canonicalPath}:${entry.branch}`}
+                  key={`${entry.resourceKind ?? 'worktree'}:${entry.canonicalPath}:${entry.branch}`}
                   data-verdict={entry.verdict}
                   className="flex min-w-0 flex-col gap-1 px-3 py-1"
                 >
                   <div className="flex min-w-0 items-baseline gap-2">
                     <Tooltip label={entry.canonicalPath} className="min-w-0 flex-1">
                       <span className="block truncate text-body-strong text-primary">
-                        {entry.branch}
+                        {entry.branch} · {CLEANUP_RESOURCE_LABELS[entry.resourceKind ?? 'worktree']}
                       </span>
                     </Tooltip>
                     <StatusText tone={verdict.tone}>{verdict.label}</StatusText>

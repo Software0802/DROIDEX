@@ -6,7 +6,7 @@ import { useState, type PointerEvent, type ReactNode } from 'react';
 import { BOT_DEFAULT_NAME, type BotLook } from '@droidex/protocol';
 import { Globe } from '@droidex/icons';
 import { describeLink } from '../../../lib/linkPresentation';
-import { AgentCursor } from '../../AgentCursor';
+import { AgentCursor, AgentCursorLayer } from '../../AgentCursor';
 import { LinkBadge } from '../../transcript/LinkBadge';
 import { Button } from '../../ui/Button';
 import { cn } from '../../ui/cn';
@@ -31,17 +31,14 @@ export function BrowserStage({
     <div className={cn('relative aspect-browser overflow-hidden bg-elevated', className)}>
       {page}
       {cursor && mood !== 'done' && (
-        <div
-          aria-hidden="true"
-          className="agent-cursor-layer pointer-events-none absolute inset-0 overflow-hidden"
-        >
+        <AgentCursorLayer>
           <AgentCursor
             x={`${String(cursor.x)}%`}
             y={`${String(cursor.y)}%`}
             look="droidex"
             name={BOT_DEFAULT_NAME}
           />
-        </div>
+        </AgentCursorLayer>
       )}
     </div>
   );

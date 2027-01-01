@@ -12,6 +12,8 @@ export interface QuietStep {
 
 /** How a Project chat tells its steps apart from an ordinary chat's. */
 export interface ProjectSteps {
+  /** A member's conversation shows only its results and these notices. */
+  workerNotice?: (item: FeedItem) => boolean;
   /** The events left after omitting recovered failures and successful Project tool loads. */
   visibleEvents: (events: TranscriptEvent[], live: boolean) => TranscriptEvent[];
   /** Whether a tool run is only the lead's steps with its workers, each with its result. */

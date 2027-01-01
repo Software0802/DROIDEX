@@ -16,7 +16,6 @@ import { ChatDraftContext } from '../features/composer-drafts/chatDraft';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import type { TranscriptEvent } from '@droidex/protocol';
-import { SpecRenderer } from './SpecRenderer';
 import type { FileChange } from '../lib/diff';
 import type { OpenReviewFileHandler } from '../lib/reviewFocus';
 import { ProseFileLinks } from './transcript/ProseFileLink';
@@ -64,6 +63,11 @@ import {
 } from './transcript/primitives';
 import { CardHeader } from './transcript/CardHeader';
 import { TimeDivider, turnBreakTime } from './transcript/TimeDivider';
+import { LazyBoundary } from './ui/LazyBoundary';
+
+const SpecRenderer = lazy(() =>
+  import('./SpecRenderer').then((module) => ({ default: module.SpecRenderer })),
+);
 
 const QuoteSelection = lazy(() => import('./transcript/QuoteSelection'));
 
@@ -101,7 +105,20 @@ const InlineSpecCard = memo(function InlineSpecCard({
       />
       <Expand open={expanded}>
         <div className="px-4 pb-4 pt-2">
-          <SpecRenderer content={content} />
+          <LazyBoundary
+            loading={
+              <p role="status" className="text-body text-muted">
+                Loading specification…
+              </p>
+            }
+            error={
+              <p role="alert" className="text-body text-secondary">
+                The specification could not load. Reload to retry.
+              </p>
+            }
+          >
+            <SpecRenderer content={content} />
+          </LazyBoundary>
         </div>
       </Expand>
     </Card>
@@ -245,7 +262,11 @@ export function MessageFeed({
     const feed =
       providedItems ??
       groupTurns(
-        buildFeed(events, { childSessionCards: rich, groupChildSessions: dockEnabled }),
+        buildFeed(events, {
+          childSessionCards: rich,
+          groupChildSessions: dockEnabled,
+          showStopNotice: project?.workerNotice !== undefined,
+        }),
         pending,
         specContent,
         changes,
@@ -448,7 +469,9 @@ export function MessageFeed({
                   onOpenChildSession={rich ? callbacks.onOpenChildSession : undefined}
                   liveTiming={rich}
                   specContent={specContent}
-                  density={density}
+                  density={
+                    item.type === 'tools' && project?.workerNotice?.(item) ? 'balanced' : density
+                  }
                   inlineDiffs={inlineDiffs}
                   inProject={inProject}
                   isFinalResponse={isCopyableFinalResponse(item.key, finalResponseState, pending)}

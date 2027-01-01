@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useContext, useMemo } from 'react';
 import type { ProjectView, ProjectWorkerView, SessionSummary } from '@droidex/protocol';
 import { useStoreSelector, type AppState } from '../../hooks/useStore';
 import { sessionIsLive } from '../../lib/sessions';
 import PermissionInline from '../../components/PermissionInline';
 import PromptInput from '../../components/PromptInput';
+import { ProjectTranscript } from '../../components/transcript/projectTranscript';
 import { SectionHeader } from '../../components/ui/SectionHeader';
 import {
   handoffBody,
@@ -18,6 +19,7 @@ import { DesignSection } from './DesignSection';
 import { PanelSection, PanelText } from './PanelSection';
 import { workerIsRunning } from './projectActivity';
 import { readProjectFile } from './projectCommands';
+import { workerConversationSteps } from './projectSteps';
 import { SessionFeed } from './SessionFeed';
 import { workerStatus } from './statusWords';
 import { StatusWithHarness } from './TaskBadges';
@@ -46,6 +48,11 @@ export function WorkerDetail({
   onOpenFile: (path: string) => void;
 }) {
   const { appSessionId } = worker;
+  const transcript = useContext(ProjectTranscript);
+  const workerTranscript = useMemo(
+    () => transcript && workerConversationSteps(transcript),
+    [transcript],
+  );
   const designTask = project.tasks.find(
     (task) => task.id === taskId && task.design?.workerId === worker.id,
   );
@@ -108,15 +115,17 @@ export function WorkerDetail({
       </div>
       {session ? (
         <ChatDraftContext.Provider value={running ? editDraft : null}>
-          <SessionFeed
-            parts={parts}
-            live={live}
-            cwd={session.cwd}
-            compact
-            className="min-w-0 px-5 pb-3"
-            empty="This worker hasn't started yet."
-            head={head}
-          />
+          <ProjectTranscript.Provider value={workerTranscript}>
+            <SessionFeed
+              parts={parts}
+              live={live}
+              cwd={session.cwd}
+              compact
+              className="min-w-0 px-5 pb-3"
+              empty="This worker hasn't started yet."
+              head={head}
+            />
+          </ProjectTranscript.Provider>
         </ChatDraftContext.Provider>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">

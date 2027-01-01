@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { ChevronRight } from '@droidex/icons';
 import type { TranscriptEvent } from '@droidex/protocol';
 import type { ToolActivityDensity } from '../../lib/toolActivity';
@@ -21,6 +21,7 @@ import { ChangeCount } from './ChangeCount';
 import { Button } from '../ui/Button';
 import { hasPendingCall, renderToolEvents, summarizeTools } from './rows';
 import { ImageFold, toolEventImages } from './toolImages';
+import { ProjectTranscript } from './projectTranscript';
 
 /* ── One run of tool calls at the configured density. Compact folds the run to
    a single aggregate line ("Explored 4 files, 1 search") that expands to the
@@ -103,12 +104,17 @@ export function WorkedGroup({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const workerResults = useContext(ProjectTranscript)?.workerNotice !== undefined;
   // The fold shows the pictures inside it as one strip under its header, open
   // or closed: they are what the agent looked at, not detail.
   const images = useMemo(
     () =>
-      toolEventImages(item.items.flatMap((child) => (child.type === 'tools' ? child.events : []))),
-    [item.items],
+      open || !workerResults
+        ? toolEventImages(
+            item.items.flatMap((child) => (child.type === 'tools' ? child.events : [])),
+          )
+        : [],
+    [item.items, open, workerResults],
   );
   return (
     <div

@@ -56,6 +56,8 @@ test('the installed app opens, answers a message and runs a terminal', async () 
     await page.locator('.xterm-helper-textarea').pressSequentially('echo walk-$((40+2))\n');
     await expect(screen).toContainText('walk-42');
     await shot('walk-4-terminal');
+    // A focused terminal keeps Ctrl+Q for the shell; walk.sh quits with it.
+    await page.getByRole('textbox', { name: 'Prompt' }).click();
   });
 
   expect(errors).toEqual([]);

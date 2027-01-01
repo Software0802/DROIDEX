@@ -119,6 +119,7 @@ export function MessageField({
             }
           >
             <MessageEditor
+              key={draftId}
               ref={field}
               value={draft.text}
               ariaLabel={label}

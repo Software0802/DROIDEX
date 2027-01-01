@@ -1,5 +1,5 @@
 import { ChevronDown, Plus, X } from '@droidex/icons';
-import { memo, useCallback, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useRef, useState } from 'react';
 import type { ModelInfo } from '@droidex/protocol';
 import { shallowEqual, useStoreDispatch, useStoreSelector } from '../hooks/useStore';
 import { useViewportLayout } from '../hooks/useViewportLayout';
@@ -20,6 +20,8 @@ import { Card } from './ui/Card';
 import { PickedMark } from './ui/PickedMark';
 import { SectionHeader } from './ui/SectionHeader';
 import { ITEM_HIGHLIGHT, ITEM_ROW } from './ui/Menu';
+
+const DictationSettings = lazy(() => import('../features/dictation/DictationSettings'));
 
 /* ── compaction token limit helpers ── */
 // Format a raw token count for display: 200000 → "200K", 1500000 → "1.5M".
@@ -392,6 +394,10 @@ export function GeneralSettingsSection() {
           />
         </SettingRow>
       </Card>
+
+      <Suspense fallback={null}>
+        <DictationSettings />
+      </Suspense>
 
       <SectionHeader title="Voice mode" />
       <Card className="mb-8">

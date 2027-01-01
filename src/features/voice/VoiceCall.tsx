@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { shallowEqual, useStoreSelector, type AppState } from '../../hooks/useStore';
 import { useVoice, type Voice } from './useVoice';
 import { closeVoiceAnalysis } from './voiceAnalysis';
+import { waitForDictationRelease } from '../dictation/microphone';
+import { startWhenReleased } from './voiceCallStart';
 
 /**
  * The running call: the microphone, the connection to the provider, and where
@@ -41,8 +43,10 @@ export function VoiceCall({
   // session hook is bound to the chat it was opened on.
   useEffect(() => {
     if (!opening) return;
-    onOpened();
-    voice.open();
+    return startWhenReleased(waitForDictationRelease, () => {
+      onOpened();
+      voice.open();
+    });
   }, [onOpened, opening, voice]);
 
   // The voice and the narration are chosen when a conversation opens, so

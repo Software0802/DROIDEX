@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { git } from '../gitWorktrees.js';
@@ -68,6 +69,27 @@ function parsePolicy(text: string): {
     email: policy.email,
   };
 }
+
+/** The pinned policy belongs to the member's Git directory and survives branch switches. */
+export function memberGitIdentityConfigured(cwd: string): boolean {
+  try {
+    const gitDir = /^gitdir: (.+)$/m.exec(readFileSync(join(cwd, '.git'), 'utf8'))?.[1];
+    if (!gitDir) return false;
+    parsePolicy(
+      readFileSync(resolve(cwd, gitDir, 'droidex-member-hooks', 'public-push-policy.json'), 'utf8'),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const localMerge =
+  'Fetch the latest integration branch and the checked pull request head. In your worktree, start at that integration tip, run git merge --no-ff --signoff on the checked head, and verify the merge author, committer and Signed-off-by use GitHub noreply. Then push normally with git push <remote> HEAD:<integration branch>.';
+
+export const hostedMergeRefusal = `This Project protects commit identities. GitHub can expose the account email when it makes the merge commit. ${localMerge}`;
+
+export const protectedMergeGuidance = `To merge into the Project's integration branch, merge locally after the pull request checks pass. ${localMerge} GitHub creates commits with its own author selection when it merges via the website or an API, which can also expose the account email on main. Merging to main still requires the user's approval.`;
 
 /** Apply an opted-in repository policy only to the new member checkout. */
 export async function configureMemberGit(

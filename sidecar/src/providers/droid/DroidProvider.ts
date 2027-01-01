@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import { DroidInteractionMode } from '@factory/droid-sdk/node';
 
 import { sessionGuidance } from '../../sessionGuidance.js';
+import {
+  memberGitIdentityConfigured,
+  protectedMergeGuidance,
+} from '../../projects/memberGitIdentity.js';
 import type { DroidProfile, Autonomy } from '@droidex/protocol';
 
 import { normalizeAutonomy } from '../../values.js';
@@ -66,7 +70,7 @@ export class DroidProvider implements Provider {
     const extraEnv = botEnv ? { ...launchEnv, ...botEnv } : launchEnv;
     const autonomy = droidBotAutonomy(botTools, asked);
     const gated = asksFirst({ projectRole, botTools });
-    const guidance = sessionGuidance(sessionPurpose, appDesignSystem, projectRole);
+    const guidance = sessionGuidance(sessionPurpose, appDesignSystem, projectRole, undefined, cwd);
     const append = droidSessionAppend(
       sessionPurpose === 'design' ? guidance : undefined,
       systemPromptAppend,
@@ -151,11 +155,16 @@ export class DroidProvider implements Provider {
     const extraEnv = botEnv ? { ...launchEnv, ...botEnv } : launchEnv;
     const autonomy = droidBotAutonomy(botTools, asked);
     const gated = asksFirst({ projectRole, botTools });
+    // A resumed worker can still have the guide saved before local merging was required.
+    const mergeUpdate =
+      projectRole === 'worker' && memberGitIdentityConfigured(cwd)
+        ? protectedMergeGuidance
+        : undefined;
     const append = droidSessionAppend(
       // Design's guidance is not kept with the session; a drawing worker's also names its role.
       sessionPurpose === 'design'
-        ? sessionGuidance(sessionPurpose, undefined, projectRole)
-        : undefined,
+        ? sessionGuidance(sessionPurpose, undefined, projectRole, undefined, cwd)
+        : mergeUpdate,
       systemPromptAppend,
       extraEnv?.DROIDEX_OUTPUTS,
     );

@@ -58,6 +58,8 @@ export interface GateContext {
    * base branch can be looked up. What could make that another one still gates.
    */
   mergeNotes?: { merges: PullRequestMerge[]; mayHaveSwitched: boolean };
+  /** Look only for merges made by the host, even after another gated step. */
+  hostedMergesOnly?: boolean;
 }
 
 const reasons = {
@@ -89,6 +91,14 @@ export function classifyGatePrompt(request: GatePrompt, context: GateContext): G
     held(deletes ? 'delete' : mcpGate(request, name), context) ??
     shellGate(command, context);
   return kind ? { kind, reason: reasons[kind] } : { kind: 'none', reason: null };
+}
+
+export function usesHostedMerge(request: GatePrompt, context: GateContext): boolean {
+  const name = request.mcpTool ?? request.toolName;
+  return (
+    mcpGate(request, name) === 'git-risk' ||
+    shellGate(request.command, { ...context, hostedMergesOnly: true }) === 'merge-to-main'
+  );
 }
 
 /** `kind`, unless this agent passes it by itself. */
@@ -194,7 +204,7 @@ function shellSequenceGate(
     let kind: PromptGate | undefined;
     if (shells.includes(tool)) {
       const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/i.test(arg));
-      if (context.member && runsRelease(tool, args)) return 'deploy';
+      if (context.member && !context.hostedMergesOnly && runsRelease(tool, args)) return 'deploy';
       if (index < 0) continue;
       // As written, since the script may set the variables it names.
       const [next, afterNext] = written.slice(written.length - args.length + index + 1);
@@ -212,6 +222,10 @@ function shellSequenceGate(
       kind =
         (run && shellSequenceGate([{ words: run, nested: [] }], runContext, commandCwd)) ??
         held(classifyCommand(tool, args, context, commandCwd), context);
+      if (context.hostedMergesOnly) {
+        if (kind) return kind;
+        continue;
+      }
       if (tool === 'git' && checksOutDefault(args, context)) {
         settledBranches = () => 'main';
         context = { ...context, branchForDir: settledBranches };
@@ -816,6 +830,7 @@ function githubGate(args: string[], context: GateContext, cwd: string): PromptGa
   if (action === 'api') return githubApi(args.slice(args.indexOf(action) + 1), context, cwd);
   const operation = `${action} ${sub}`;
   if (operation === 'pr merge') return mergeGate(args, context, cwd);
+  if (context.hostedMergesOnly) return;
   if (context.mergeNotes && (operation === 'pr checkout' || action === 'co'))
     context.mergeNotes.mayHaveSwitched = true;
   if (['release create', 'release edit', 'workflow run'].includes(operation)) return 'deploy';
@@ -855,8 +870,10 @@ function mergeGate(
 
 /** The writes of GitHub's API that change a branch with no pull request to look up. */
 const branchWrite = /\/(?:merges|merge-upstream|contents\/.+|git\/refs\/heads\/(.+))$/;
-const branchMutation =
-  /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch|(?:update|delete)Refs?|createCommitOnBranch)\b/;
+const mergeMutation =
+  /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)\b/;
+const refMutation = /\b(?:(?:update|delete)Refs?|createCommitOnBranch)\b/;
+const hostedMergePath = /\/(?:pulls\/[^/]+\/merge|merges|merge-upstream)$/;
 
 /** What can give a pull request another base once that was looked up. */
 const baseMutation = /\b(?:create|update)PullRequest\b/;
@@ -913,11 +930,21 @@ function githubApi(args: string[], context: GateContext, cwd: string): PromptGat
   const method = explicitMethod ?? (hasFields ? 'POST' : 'GET');
   if (method === 'GET' || method === 'HEAD') return;
   const path = endpoint?.split('?')[0].replace(/\/$/, '') ?? '';
-  if (writesDefault(path, context, branch) || branchMutation.test(query ?? ''))
-    return 'merge-to-main';
-  if (context.mergeNotes && baseMutation.test(query ?? '')) return 'merge-to-main';
   // One kept in a file, or filled in by the shell, may merge unseen.
   const isUnread = sendsFile || !query || /^query=\s*[@$]/.test(query);
+  if (context.hostedMergesOnly)
+    return hostedMergePath.test(path) ||
+      mergeMutation.test(query ?? '') ||
+      (endpoint === 'graphql' && isUnread)
+      ? 'merge-to-main'
+      : undefined;
+  if (
+    writesDefault(path, context, branch) ||
+    mergeMutation.test(query ?? '') ||
+    refMutation.test(query ?? '')
+  )
+    return 'merge-to-main';
+  if (context.mergeNotes && baseMutation.test(query ?? '')) return 'merge-to-main';
   if (endpoint === 'graphql' && context.passes && isUnread) return 'merge-to-main';
   if (/\/pulls\/\d+\/merge$/.test(path)) {
     const [, merged, pr] = prMerge.exec(path) ?? [];
@@ -1010,7 +1037,8 @@ function mergesByHttp(args: string[], context: GateContext): boolean {
     // A body kept in a file, or filled in by the shell, may merge unseen.
     return args.some(
       (arg) =>
-        branchMutation.test(arg) ||
+        mergeMutation.test(arg) ||
+        (!context.hostedMergesOnly && refMutation.test(arg)) ||
         (!!context.mergeNotes && baseMutation.test(arg)) ||
         /^(?:--[a-z-]+=)?[@$]/.test(arg),
     );
@@ -1018,6 +1046,7 @@ function mergesByHttp(args: string[], context: GateContext): boolean {
   return args.some((arg) => {
     const path = githubPath.exec(arg)?.[1];
     if (!path) return false;
+    if (context.hostedMergesOnly) return hostedMergePath.test(path);
     if (context.mergeNotes && /\/pulls(?:\/\d+)?$/.test(path)) return true;
     return /\/pulls\/\d+\/merge$/.test(path) || writesDefault(path, context);
   });
@@ -1103,6 +1132,12 @@ function classifyCommand(
   context: GateContext,
   cwd: string,
 ): PromptGate | undefined {
+  if (context.hostedMergesOnly) {
+    if (tool === 'gh' || tool === 'gh-axi') return githubGate(args, context, cwd);
+    if (HTTP_CLIENTS.has(tool) && sendsHttp(tool, args) && mergesByHttp(args, context))
+      return 'merge-to-main';
+    return;
+  }
   if (context.member || context.unattended) {
     const [action, option] = operands(args, valueOptions.get(tool));
     if (

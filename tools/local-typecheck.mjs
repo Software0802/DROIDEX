@@ -9,6 +9,10 @@ import {
 
 const sidecarRoot = process.cwd();
 const tsc = join(sidecarRoot, 'node_modules', '@typescript', 'native', 'bin', 'tsc');
+const incremental = process.argv.includes('--incremental');
+const tscArgs = incremental
+  ? ['--noEmit', '--incremental', '--tsBuildInfoFile', 'node_modules/.cache/tsc/sidecar.tsbuildinfo']
+  : ['--noEmit'];
 const run = (args) => {
   const result = spawnSync(process.execPath, [tsc, ...args], { stdio: 'inherit' });
   if (result.error) throw result.error;
@@ -16,7 +20,7 @@ const run = (args) => {
 };
 
 if (!isLocalCheck()) {
-  process.exitCode = run(['--noEmit']);
+  process.exitCode = run(tscArgs);
 } else {
   console.log(
     `Local check excludes ${LOCAL_CHECK_EXCLUDES.join(', ')}; CI checks the full configured scope.`,
@@ -33,7 +37,7 @@ if (!isLocalCheck()) {
         ...localTypecheckConfig(baseConfig, sidecarRoot),
       })}\n`,
     );
-    process.exitCode = run(['--project', configPath]);
+    process.exitCode = run([...tscArgs, '--project', configPath]);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

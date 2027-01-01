@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 import { LOCAL_CHECK_EXCLUDES, pathsRelativeTo } from '../tools/local-check-exclusions.mjs';
 
 const configPath = fileURLToPath(new URL('./knip.json', import.meta.url));

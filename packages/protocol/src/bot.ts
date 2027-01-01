@@ -39,6 +39,8 @@ export const BOT_MESSAGE_LIMIT = 20_000;
 export const BOT_QUIET_REPLY = 'NO_MESSAGE';
 /** One thing Bot remembers, and everything it remembers together: all of it is in each Home prompt. */
 export const BOT_MEMORY_ITEM_LIMIT = 500;
+export const BOT_HELP_QUESTION_LIMIT = 4_000;
+export const BOT_HELP_STATES = ['waiting', 'answered', 'failed', 'cancelled'] as const;
 export const BOT_MEMORY_LIMIT = 12_000;
 /** The longest wait between two tidy-ups of Bot's memory. */
 export const BOT_TIDY_MAX_DAYS = 14;
@@ -236,6 +238,7 @@ export const BOT_RESULT_CODES = [
 
 /** A harness account. Droid's Main login has no profile; Alt and Alt 2 are separate accounts. */
 export type BotLogin = z.infer<typeof botLoginSchema>;
+export type BotHelpState = (typeof BOT_HELP_STATES)[number];
 export type BotHomeSettings = z.infer<typeof botHomeSettingsSchema>;
 export type BotHomeSettingsRequest = z.infer<typeof botHomeSettingsRequestSchema>;
 export type BotDelegation = z.infer<typeof botDelegationSchema>;

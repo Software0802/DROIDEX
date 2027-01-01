@@ -25,6 +25,7 @@ import {
   BOT_REMINDER_TEXT_LIMIT,
   BOT_RESULT_CODES,
   BOT_TIDY_MAX_DAYS,
+  BOT_HELP_STATES,
   BOT_TIMELINE_KINDS,
   BOT_TOOL_ROLES,
   isBotReaction,
@@ -560,6 +561,20 @@ export const botHomeMessageSchema = z.discriminatedUnion('kind', [
     /** Set when the account ran out, and when it has room again. */
     limit: usageLimitSchema.optional(),
   }),
+  /** A question one Bot put to another, on both sides. The id is the request's own. */
+  z.object({
+    kind: z.literal('help'),
+    id: wireId,
+    at,
+    /** Whether this Bot asked it, or was asked. */
+    direction: z.enum(['asked', 'received']),
+    /** The other Bot's name when it was asked. */
+    name: z.string(),
+    question: z.string(),
+    state: z.enum(BOT_HELP_STATES),
+    /** The other Bot's answer, or why there is none. */
+    answer: z.string().optional(),
+  }),
   /** Where a new Home segment or model begins, with the settings it runs on from there. */
   z.object({
     kind: z.literal('divider'),
@@ -595,6 +610,8 @@ export const botSnapshotSchema = z.object({
   instructions: botInstructionsSchema,
   memory: botMemorySchema,
   tidy: botTidySchema,
+  /** Whether it may put a question to another Bot. */
+  asksBots: z.boolean(),
   home: botHomeSchema,
   delegation: botDelegationSchema,
   rules: z.object({ items: z.array(botRuleSchema), revision }),
@@ -617,6 +634,7 @@ export const botEventSchema = z.discriminatedUnion('kind', [
         instructions: true,
         memory: true,
         tidy: true,
+        asksBots: true,
         home: true,
         delegation: true,
         rules: true,
@@ -759,6 +777,10 @@ export const botCommandSchema = z.discriminatedUnion('type', [
     .strict(),
   z.object({ type: z.literal('bot.tidy.now'), ...request }).strict(),
   z.object({ type: z.literal('bot.tidy.undo'), ...request }).strict(),
+  /** Whether this Bot may put a question to another one. */
+  z.object({ type: z.literal('bot.asks.set'), ...request, on: z.boolean() }).strict(),
+  /** Ends a question between two Bots that is not answered yet, from either side. */
+  z.object({ type: z.literal('bot.help.cancel'), ...request, helpId: wireId }).strict(),
   z.object({ type: z.literal('bot.reminder.cancel'), ...request, reminderId: wireId }).strict(),
   /**
    * A new one, or with `reminderId` another wording for one that is set. A `schedule` gives it a

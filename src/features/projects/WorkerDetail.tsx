@@ -17,6 +17,7 @@ import {
 import { ChatDraftContext, useEditChatDraft } from '../composer-drafts/chatDraft';
 import { DesignSection } from './DesignSection';
 import { PanelSection, PanelText } from './PanelSection';
+import { PausedWorker } from './PausedWorker';
 import { workerIsRunning } from './projectActivity';
 import { readProjectFile } from './projectCommands';
 import { workerConversationSteps } from './projectSteps';
@@ -53,9 +54,8 @@ export function WorkerDetail({
     () => transcript && workerConversationSteps(transcript),
     [transcript],
   );
-  const designTask = project.tasks.find(
-    (task) => task.id === taskId && task.design?.workerId === worker.id,
-  );
+  const task = project.tasks.find((item) => item.id === taskId);
+  const designTask = task?.design?.workerId === worker.id ? task : undefined;
   // An archived Project drops its PR watches.
   const archived = project.archivedAt !== undefined;
   const session = useStoreSelector((state): SessionSummary | undefined => {
@@ -84,6 +84,9 @@ export function WorkerDetail({
   // Its to-do list, handoff, changes and pull request, above its conversation in one scroll.
   const head = (
     <div className="flex flex-col px-2">
+      {task && worker.state === 'paused' && (
+        <PausedWorker project={project} task={task} worker={worker} />
+      )}
       {session && (
         <WorkerSteps
           key={session.appSessionId}

@@ -17,7 +17,6 @@ import { Button } from '../../components/ui/Button';
 import { Chip } from '../../components/ui/Chip';
 import { rowFill } from '../../components/ui/Row';
 import { Tooltip } from '../../components/ui/Tooltip';
-import { ARTIFACT_KIND_META } from '../library/libraryFormat';
 import { OutputStrip } from './OutputStrip';
 import { OutputsError } from './OutputsPage';
 import { ProjectAgentStack } from './ProjectAgentAvatar';
@@ -186,10 +185,9 @@ export function TasksHome({
                   project={project}
                   need={needsYou.get(item.task.id)}
                   leadRunning={leadRunning}
-                  artifacts={made.get(item.task.id)}
+                  outputCount={made.get(item.task.id)?.length ?? 0}
                   onOpenTask={onOpenTask}
                   onOpenWorker={onOpenWorker}
-                  onOpenArtifact={onOpenArtifact}
                 />
               ) : (
                 <GroupHeading
@@ -255,21 +253,18 @@ function TaskRow({
   project,
   need,
   leadRunning,
-  artifacts = [],
+  outputCount,
   onOpenTask,
   onOpenWorker,
-  onOpenArtifact,
 }: {
   task: ProjectTaskView;
   project: ProjectView;
   /** What the task waits on the user for, asked in the lead's chat. */
   need: NeedingYou | undefined;
   leadRunning: boolean;
-  /** The Library outputs its workers saved. */
-  artifacts: readonly ArtifactRecord[] | undefined;
+  outputCount: number;
   onOpenTask: (taskId: string) => void;
   onOpenWorker: (workerId: string) => void;
-  onOpenArtifact: (artifact: ArtifactRecord) => void;
 }) {
   const { touch } = useViewportLayout();
   const { shown, current } = rowWorkers(task);
@@ -299,7 +294,7 @@ function TaskRow({
     ?.map((id) => project.tasks.find((other) => other.id === id)?.title ?? 'another task')
     .join(', ');
   const line = waitsFor && !need ? { ...status, text: `After ${waitsFor}` } : status;
-  const hasMade = pullRequests.length > 0 || files !== undefined || artifacts.length > 0;
+  const hasChanges = pullRequests.length > 0 || !!files?.changedFiles;
 
   return (
     <div data-testid="project-task" className={`group px-3 py-2 ${rowFill(false)}`}>
@@ -357,8 +352,8 @@ function TaskRow({
           </span>
         </div>
       </div>
-      {hasMade && (
-        <div className="relative ml-7 flex min-w-0 flex-wrap gap-1 pt-1">
+      {(hasChanges || outputCount > 0) && (
+        <div className="relative ml-7 flex min-w-0 gap-1 pt-1">
           {/* What the task made hangs off its mark. */}
           <span
             aria-hidden="true"
@@ -366,31 +361,32 @@ function TaskRow({
             className="absolute w-3 rounded-bl-md border-b border-l border-divider-strong"
             style={{ top: -14, bottom: 'calc(100% - 14px)', left: -18 }}
           />
-          {pullRequests.map((read) => (
-            <PullRequestChip key={read.url} url={read.url} read={read} />
-          ))}
-          {files?.changedFiles && (
-            <FilesChip
-              count={files.changedFiles}
-              onOpen={() => {
-                onOpenWorker(files.id);
-              }}
-            />
+          {hasChanges && (
+            <div className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]">
+              {pullRequests.map((read) => (
+                <PullRequestChip key={read.url} url={read.url} read={read} />
+              ))}
+              {files?.changedFiles && (
+                <FilesChip
+                  count={files.changedFiles}
+                  onOpen={() => {
+                    onOpenWorker(files.id);
+                  }}
+                />
+              )}
+            </div>
           )}
-          {artifacts.map((artifact) => (
+          {outputCount > 0 && (
             <Chip
-              key={artifact.id}
-              data-panel-trigger={`artifact:${artifact.id}`}
-              icon={ARTIFACT_KIND_META[artifact.kind].icon}
-              aria-label={`Open ${artifact.title}`}
+              data-panel-trigger={`task-outputs:${task.id}`}
               onClick={() => {
-                onOpenArtifact(artifact);
+                onOpenTask(task.id);
               }}
-              className="max-w-full"
+              className="shrink-0 whitespace-nowrap tabular-nums"
             >
-              <span className="min-w-0 truncate">{artifact.title}</span>
+              {outputCount} {outputCount === 1 ? 'output' : 'outputs'}
             </Chip>
-          ))}
+          )}
         </div>
       )}
     </div>

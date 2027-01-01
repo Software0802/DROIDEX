@@ -20,6 +20,7 @@ import {
   runningWorker,
 } from '../testing/projectRuntimeFixture.js';
 import { errorEvents } from '../testing/sessionManagerTestContext.js';
+import { createProjectCommandHandler } from './bridge.js';
 import { packText, readProjectContext } from './projectStartPack.js';
 import { PortRanges } from './portRanges.js';
 
@@ -602,9 +603,10 @@ test('a ready worker starts past an exhausted harness without retrying it', asyn
   assert.deepEqual(problems, []);
 });
 
-test('a queued worker whose session fails to open pauses and informs the lead', async (t) => {
-  const { h, runtime, id, problems, task, lead, finishDependency } = await queuedWorker(t, false);
-  t.mock.method(h.manager.chatLaunches, 'open', () =>
+test('a failed queued start exposes its reason and can be continued as the same worker', async (t) => {
+  const { h, runtime, projects, id, problems, task, lead, worker, finishDependency } =
+    await queuedWorker(t, false);
+  const unavailable = t.mock.method(h.manager.chatLaunches, 'open', () =>
     Promise.reject(new Error('Harness unavailable')),
   );
   await finishDependency();
@@ -613,6 +615,29 @@ test('a queued worker whose session fails to open pauses and informs the lead', 
   assert.equal(task('T5')?.state, 'paused');
   await lead.waitForPrompts(2);
   assert.match(lead.prompts[1], /T5.*could not start: Harness unavailable/);
+  const paused = projects.read(id).tasks.find((entry) => entry.id === 'T5')?.workers[0];
+  assert.ok(paused);
+  assert.match(paused.pauseReason ?? '', /Harness unavailable/);
+  assert.equal(paused.canContinue, true);
+
+  unavailable.mock.restore();
+  const replies: unknown[] = [];
+  const handle = createProjectCommandHandler(
+    () => Promise.resolve({ projects, runtime }),
+    (reply) => replies.push(reply),
+  );
+  await handle({
+    type: 'project.worker.continue',
+    projectId: id,
+    workerId: paused.id,
+    requestId: 'continue-worker',
+  });
+  assert.deepEqual(replies, [{ type: 'project.result', requestId: 'continue-worker', ok: true }]);
+  await worker.waitForPrompts(1);
+  await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false));
+  assert.equal(task('T5')?.id, paused.id);
+  assert.equal(task('T5')?.state, 'working');
+  assert.equal(task('T5')?.pauseReason, undefined);
 });
 
 test('a queued worker skips a port block another owner takes before promotion', async (t) => {

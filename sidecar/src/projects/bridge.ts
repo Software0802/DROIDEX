@@ -1,6 +1,7 @@
 import { z } from 'zod/v3';
 import {
   PROJECT_HARNESSES,
+  PROJECT_MEMORY_CATEGORIES,
   PROJECT_PROTOCOL_VERSION,
   type ProjectEvent,
   type ServerEvent,
@@ -15,7 +16,7 @@ import {
 } from '@droidex/protocol/wire';
 
 import { effectiveDowngradeProtection } from './projectIsolation.js';
-import { changeProjectContext, readProjectContext } from './projectStartPack.js';
+import { changeProjectContext, readProjectContext, searchNotes } from './projectStartPack.js';
 import { type ProjectUsagePort, readProjectUsage } from './projectUsage.js';
 import type { ProjectRuntime } from './ProjectRuntime.js';
 import type { ProjectService } from './ProjectService.js';
@@ -72,6 +73,7 @@ const accessChange = z.discriminatedUnion('kind', [
 ]);
 
 const notePath = z.string().regex(/^notes\/[a-z0-9-]{1,64}\.md$/);
+const memoryText = z.string().min(1).max(100_000);
 const contextChange = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('goal'), text: z.string().trim().min(1).max(20_000) }).strict(),
   z.object({ kind: z.literal('pin'), path: notePath, pinned: z.boolean() }).strict(),
@@ -87,8 +89,23 @@ const contextChange = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('instructions'), text: z.string().max(20_000), baseVersion: id })
     .strict(),
-  z.object({ kind: z.literal('remember'), text: message }).strict(),
-  z.object({ kind: z.literal('forget'), text: message }).strict(),
+  z
+    .object({
+      kind: z.literal('remember'),
+      text: memoryText,
+      format: z
+        .object({
+          title: z.string().max(90),
+          body: z.string().max(300),
+          category: z.enum(PROJECT_MEMORY_CATEGORIES),
+        })
+        .strict()
+        .optional(),
+      replaces: memoryText.optional(),
+      baseVersion: id.optional(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('forget'), text: memoryText, baseVersion: id.optional() }).strict(),
   z
     .object({
       kind: z.literal('tidy-every'),
@@ -97,7 +114,7 @@ const contextChange = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ kind: z.literal('tidy-now') }).strict(),
   z.object({ kind: z.literal('tidy-undo') }).strict(),
-  z.object({ kind: z.literal('restore'), text: message }).strict(),
+  z.object({ kind: z.literal('restore'), text: memoryText }).strict(),
 ]);
 
 const narrowedKind = z.enum([
@@ -164,6 +181,7 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.delete'), ...projectWrite }).strict(),
   z.object({ type: z.literal('project.files.list'), ...project }).strict(),
   z.object({ type: z.literal('project.message'), ...projectWrite, text: message }).strict(),
+  z.object({ type: z.literal('project.worker.continue'), ...projectWrite, workerId: id }).strict(),
   /** The user's yes to a task's drawn screens. No agent can send it. */
   z.object({ type: z.literal('project.design.approve'), ...projectWrite, taskId: id }).strict(),
   z
@@ -248,6 +266,9 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.worker.plan.read'), ...project, appSessionId: id }).strict(),
   z.object({ type: z.literal('project.worker.diff.read'), ...project, workerId: id }).strict(),
   z.object({ type: z.literal('project.context.read'), ...project }).strict(),
+  z
+    .object({ type: z.literal('project.notes.search'), ...project, query: z.string().max(200) })
+    .strict(),
   z.object({ type: z.literal('project.environment.read'), ...project }).strict(),
   z.object({ type: z.literal('project.usage.read'), ...project }).strict(),
   z
@@ -273,6 +294,7 @@ interface Projects {
       ProjectRuntime,
       | 'answerGate'
       | 'answerFailure'
+      | 'continueWorker'
       | 'recordAnswer'
       | 'setLead'
       | 'archive'
@@ -292,6 +314,7 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.worker.plan.read',
   'project.worker.diff.read',
   'project.context.read',
+  'project.notes.search',
   'project.environment.read',
   'project.usage.read',
 ]);
@@ -732,6 +755,11 @@ async function runCommand(
           project: projects.read(command.projectId),
         };
       }
+      case 'project.worker.continue':
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        await runtime.continueWorker(command.projectId, command.workerId);
+        return { type: 'project.result', requestId, ok: true };
       case 'project.task.accept': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         await projects.acceptTask(command.projectId, command.taskId);
@@ -791,6 +819,10 @@ async function runCommand(
         const context = await readProjectContext(projects, command.projectId);
         return { type: 'project.context.result', requestId, ok: true, context };
       }
+      case 'project.notes.search': {
+        const paths = await searchNotes(projects, command.projectId, command.query);
+        return { type: 'project.notes.result', requestId, ok: true, paths };
+      }
       case 'project.usage.read': {
         if (!options?.usage) throw new Error('Usage cannot be read here.');
         const usage = await readProjectUsage(projects, command.projectId, options.usage);
@@ -831,6 +863,8 @@ function resultType(commandType: string): Reply['type'] {
       return 'project.environment.result';
     case 'project.context.read':
       return 'project.context.result';
+    case 'project.notes.search':
+      return 'project.notes.result';
     case 'project.usage.read':
       return 'project.usage.result';
     case 'project.file.read':

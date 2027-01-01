@@ -4,6 +4,7 @@ import { listPullRequests } from '../../../lib/github';
 import { initialPrListState, mergePullRequestLists, reducePrList } from '../lib/prListState';
 
 const POLL_MS = 20000;
+export const INBOX_OPEN_PR_LIMIT = 50;
 
 export function usePullRequestList(cwds: string[], enabled: boolean) {
   const [state, dispatch] = useReducer(reducePrList, initialPrListState);
@@ -34,7 +35,10 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
         dispatch({ type: 'load-start', generation });
       }
       void Promise.all(
-        listedCwds.map(async (cwd) => ({ cwd, result: await listPullRequests(cwd) })),
+        listedCwds.map(async (cwd) => ({
+          cwd,
+          result: await listPullRequests(cwd, { limit: INBOX_OPEN_PR_LIMIT }),
+        })),
       )
         .then((entries) => {
           if (generation !== generationRef.current || request !== requestRef.current) return;
@@ -46,6 +50,7 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
             viewerLogin: merged.viewerLogin,
             repoErrors: merged.repoErrors,
             error: merged.error,
+            cwds: listedCwds,
           });
         })
         .catch(() => {
@@ -57,6 +62,7 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
             viewerLogin: null,
             repoErrors: [],
             error: 'Could not load pull requests',
+            cwds: listedCwds,
           });
         })
         .finally(() => {
@@ -73,9 +79,9 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
   // request too, or re-enabling the same set renders its rows.
   useLayoutEffect(() => {
     bindingRef.current = bindingKey;
-    dispatch({ type: 'bind' });
+    dispatch({ type: 'bind', cwds: enabled ? listedCwds : [] });
     generationRef.current += 1;
-  }, [bindingKey]);
+  }, [bindingKey, enabled, listedCwds]);
 
   useLayoutEffect(() => {
     if (!enabled || listedCwds.length === 0) return;

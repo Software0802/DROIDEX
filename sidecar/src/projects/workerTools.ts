@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
-import type { ProviderKind } from '@droidex/protocol';
+import { PROJECT_MEMORY_CATEGORIES, type ProviderKind } from '@droidex/protocol';
 import { z } from 'zod';
 import type { LibraryService } from '../library/LibraryService.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
@@ -22,7 +22,9 @@ import type { WORKER_TOOL_NAMES } from './projectMcpPolicy.js';
 import { type ProjectService } from './ProjectService.js';
 import { bounded, gateInput, savableArtifactKind, text } from './projectInputs.js';
 import { localTime } from './localTime.js';
-import { noteLine, readProjectContext } from './projectStartPack.js';
+import { noteLine, readNotes } from './projectStartPack.js';
+import { makeMemory, MEMORY_GUIDE, teamForAgent } from './projectMemory.js';
+import { leadRemembered } from './projectTidy.js';
 import { cut, minutesAgo, projectTool } from './projectTools.js';
 import type { ProjectWorker } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
@@ -174,7 +176,18 @@ export function workerTools(
               text: `${input.mode} ${input.prUrl ?? (input.prNumber !== undefined ? `PR #${String(input.prNumber)}` : 'pr_watch_set')}`,
             });
           }
-          return rawPrWatch.set(input, caller, assertCurrent);
+          const active = current('watch');
+          const project =
+            input.mode === 'once' && active.worker.branch && active.worker.state === 'working'
+              ? {
+                  projectId,
+                  taskId,
+                  workerId,
+                  assignmentId: active.attempt.assignmentId,
+                  branch: active.worker.branch,
+                }
+              : undefined;
+          return rawPrWatch.set(input, caller, assertCurrent, project);
         },
         check() {
           projects.assertActionAllowed(projectId, {
@@ -200,6 +213,7 @@ export function workerTools(
       () => {
         current('watch');
       },
+      true,
     ),
     define(
       'library_add',
@@ -353,6 +367,20 @@ export function workerTools(
       },
     ),
     define(
+      'remember',
+      `Add one lasting memory for this Project. Never store secrets. ${MEMORY_GUIDE}`,
+      z.object({ text: text(300), category: z.enum(PROJECT_MEMORY_CATEGORIES).optional() }),
+      async ({ text, category }, worker) => {
+        const context = await edit(worker);
+        const memory = makeMemory(text, worker.title ?? context.task.title, Date.now(), {
+          category,
+        });
+        return leadRemembered(projects, projectId, { text: memory.text, asked: false }, () =>
+          projects.remember(projectId, 'decisions', memory, undefined, context.checkCurrent),
+        );
+      },
+    ),
+    define(
       'write_note',
       `Add a shared Markdown note. Each task can write twenty notes. ${PROJECT_PROSE_GUIDE}`,
       z.object({ title: text(80), text: text(4_000) }),
@@ -379,15 +407,13 @@ async function openNote(projects: ProjectService, projectId: string, name = '') 
 
 /** Every note by title, so a task opens only what it needs. */
 async function noteList(projects: ProjectService, projectId: string) {
-  const { notes } = await readProjectContext(projects, projectId);
-  const content = notes
-    .filter(({ path }) => path !== 'PLAN.md')
-    .map(noteLine)
-    .join('\n');
+  const notes = await readNotes(projects, projectId, await projects.files(projectId));
+  const content = notes.map(({ note, name }) => noteLine({ ...note, title: name })).join('\n');
   return { path: 'notes/', content: content || 'No notes yet.', version: fileVersion(content) };
 }
 
 function teamResult(files: Awaited<ReturnType<ProjectService['readTeam']>>) {
+  for (const file of files) if (file.path === 'TEAM.md') file.content = teamForAgent(file.content);
   // Include the metadata and JSON escaping in the budget. The brief comes first and the
   // note list last, so what is cut is never the assignment.
   let excess = Array.from(JSON.stringify({ files })).length - 32_000;

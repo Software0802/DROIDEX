@@ -167,6 +167,20 @@ export async function acceptProjectTask(projectId: string, taskId: string): Prom
   }));
 }
 
+export async function continueProjectWorker(projectId: string, workerId: string): Promise<void> {
+  await requestProject(
+    'project.result',
+    (requestId) => ({
+      type: 'project.worker.continue',
+      requestId,
+      projectId,
+      workerId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }),
+    null,
+  );
+}
+
 export async function messageProject(projectId: string, text: string): Promise<void> {
   await requestProject('project.result', (requestId) => ({
     type: 'project.message',
@@ -271,6 +285,18 @@ export async function readProjectContext(projectId: string): Promise<ProjectCont
       clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
     }))
   ).context;
+}
+
+export async function searchProjectNotes(projectId: string, query: string): Promise<string[]> {
+  return (
+    await requestProject('project.notes.result', (requestId) => ({
+      type: 'project.notes.search',
+      requestId,
+      projectId,
+      query,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).paths;
 }
 
 export async function readProjectEnvironment(projectId: string): Promise<ProjectEnvironment> {

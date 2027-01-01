@@ -1,4 +1,5 @@
 import type { PullRequestListResult } from '../../../types/vcs';
+import { comparablePath } from '../../../lib/pathComparison';
 import { workspaceName } from '../../../lib/workspaces';
 import { prBacklogId } from './prBacklog';
 import type { InboxPullRequest } from './prInbox';
@@ -31,7 +32,7 @@ export const initialPrListState: PrListState = {
 };
 
 export type PrListEvent =
-  | { type: 'bind' }
+  | { type: 'bind'; cwds?: readonly string[] }
   | { type: 'load-start'; generation: number }
   | {
       type: 'load-success';
@@ -40,11 +41,19 @@ export type PrListEvent =
       viewerLogin: string | null;
       repoErrors: InboxRepoError[];
       error: string | null;
+      cwds?: readonly string[];
     };
 
 export function reducePrList(state: PrListState, event: PrListEvent): PrListState {
   if (event.type === 'bind') {
-    return { ...initialPrListState, generation: state.generation + 1 };
+    const allowed = event.cwds && new Set(event.cwds.map(comparablePath));
+    const prs = allowed ? state.prs.filter((pr) => allowed.has(comparablePath(pr.cwd))) : [];
+    return {
+      ...initialPrListState,
+      generation: state.generation + 1,
+      prs,
+      viewerLogin: prs.length ? state.viewerLogin : null,
+    };
   }
   // load-start may adopt a newer generation so a load can begin without bind.
   if (event.type === 'load-start') {
@@ -52,14 +61,24 @@ export function reducePrList(state: PrListState, event: PrListEvent): PrListStat
     return { ...state, generation: event.generation, loading: true };
   }
   if (event.generation !== state.generation) return state;
+  const allowed = event.cwds && new Set(event.cwds.map(comparablePath));
+  const failed = new Set(event.repoErrors.map((item) => comparablePath(item.cwd)));
+  const globalFailure =
+    event.error !== null && event.repoErrors.length === 0 && event.prs.length === 0;
+  const retained = state.prs.filter((pr) => {
+    const cwd = comparablePath(pr.cwd);
+    return (!allowed || allowed.has(cwd)) && (globalFailure || failed.has(cwd));
+  });
+  const incoming = new Set(event.prs.map(prBacklogId));
+  const prs = [...event.prs, ...retained.filter((pr) => !incoming.has(prBacklogId(pr)))];
   return {
     ...state,
     loading: false,
     loaded: true,
     error: event.error,
     repoErrors: event.repoErrors,
-    prs: event.prs,
-    viewerLogin: event.viewerLogin,
+    prs,
+    viewerLogin: event.viewerLogin ?? (prs.length ? state.viewerLogin : null),
   };
 }
 

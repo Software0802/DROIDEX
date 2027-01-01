@@ -90,3 +90,24 @@ test('a global GitHub CLI failure stays a full inbox error when nothing loaded',
   assert.equal(merged.error, 'GitHub CLI was not found.');
   assert.equal(merged.repoErrors.length, 0);
 });
+
+test('a failed repository refresh keeps its previous rows while successful repositories update', () => {
+  const other = {
+    ...sample,
+    cwd: '/other',
+    repoName: 'other',
+    number: 2,
+    url: 'https://github.com/acme/other/pull/2',
+  };
+  const old = { ...initialPrListState, loaded: true, prs: [sample, other], viewerLogin: 'ana' };
+  const next = reducePrList(old, {
+    type: 'load-success',
+    generation: 0,
+    prs: [],
+    viewerLogin: 'ana',
+    error: null,
+    repoErrors: [{ cwd: '/repo', repoName: 'repo', message: 'offline' }],
+  });
+  assert.deepEqual(next.prs, [sample]);
+  assert.equal(next.repoErrors[0]?.message, 'offline');
+});

@@ -1,15 +1,12 @@
-import { useCallback, useState, type SyntheticEvent } from 'react';
-import { Trash } from '@droidex/icons';
+import { useState } from 'react';
 import type { ProjectContext, ProjectContextChange, ProjectView } from '@droidex/protocol';
-import { MessageBody } from '../../components/MessageBody';
 import { Button } from '../../components/ui/Button';
 import { Field, Input } from '../../components/ui/Field';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
-import { PanelText } from './PanelSection';
-import { changeProjectContext, readProjectFile } from './projectCommands';
+import { NoteDetail } from './NoteDetail';
+import { changeProjectContext } from './projectCommands';
 import { tokenCount, type ContextRead } from './projectContext';
-import { useProjectRead } from './useProjectRead';
 
 const BODY = 'min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-1 text-body';
 export const TEXTAREA =
@@ -90,82 +87,50 @@ function Doc({
   busy: boolean;
   save: (change: ProjectContextChange, saved?: () => void) => Promise<void>;
 }) {
-  const item = context.every.find((entry) => (entry.path ?? entry.kind) === id);
   const note = context.notes.find((entry) => entry.path === id);
-  const tokens = item?.tokens ?? note?.tokens;
-  const updatedAt = item?.updatedAt ?? note?.updatedAt;
+  if (note)
+    return (
+      <NoteDetail
+        project={project}
+        note={note}
+        editor={(done) => (
+          <NoteEditor
+            title={note.title}
+            body={note.body ?? ''}
+            busy={busy}
+            onCancel={done}
+            onSave={(title, body) =>
+              save({ kind: 'note', path: id, title, body, baseVersion: note.version }, done)
+            }
+          />
+        )}
+      />
+    );
+  const item = context.every.find((entry) => (entry.path ?? entry.kind) === id);
+  if (!item) return <p className="text-muted">This is no longer in the Project.</p>;
   const from = [
-    note?.by ?? item?.by,
-    updatedAt !== undefined && formatRelativeTime(updatedAt),
-    tokens !== undefined && tokens > 0 && `about ${tokenCount(tokens)} tokens`,
+    item.by,
+    item.updatedAt !== undefined && formatRelativeTime(item.updatedAt),
+    item.tokens > 0 && `about ${tokenCount(item.tokens)} tokens`,
   ]
     .filter(Boolean)
     .join(' · ');
-  const [editing, setEditing] = useState(false);
-  if (!item && !note) return <p className="text-muted">This is no longer in the Project.</p>;
 
   return (
     <>
       <p className="text-caption text-muted">{from}</p>
-      <p className="pb-3 text-caption text-muted">
-        {item ? 'Every task reads this first.' : 'A task opens this when it needs it.'}
-      </p>
-      {id === 'memory' ? (
-        <Memory notes={context.memory} busy={busy} save={save} />
-      ) : id === 'instructions' && context.teamVersion !== undefined ? (
+      <p className="pb-3 text-caption text-muted">Every task reads this first.</p>
+      {id === 'instructions' && context.teamVersion !== undefined ? (
         <Instructions
           text={context.instructions}
           version={context.teamVersion}
           busy={busy}
           save={save}
         />
-      ) : id === 'instructions' || id === 'index' ? (
-        <p className="whitespace-pre-wrap break-words text-primary">{item?.text}</p>
-      ) : editing && note?.yours ? (
-        <NoteEditor
-          title={note.title}
-          body={note.body ?? ''}
-          busy={busy}
-          onCancel={() => {
-            setEditing(false);
-          }}
-          onSave={(title, body) =>
-            save({ kind: 'note', path: id, title, body, baseVersion: note.version }, () => {
-              setEditing(false);
-            })
-          }
-        />
       ) : (
-        <>
-          {note?.yours && (
-            <Button
-              size="sm"
-              onClick={() => {
-                setEditing(true);
-              }}
-            >
-              Edit
-            </Button>
-          )}
-          <NoteText project={project} path={id} />
-        </>
+        <p className="whitespace-pre-wrap break-words text-primary">{item.text}</p>
       )}
     </>
-  );
-}
-
-function NoteText({ project, path }: { project: ProjectView; path: string }) {
-  const read = useCallback((id: string) => readProjectFile(id, path), [path]);
-  const file = useProjectRead(project.id, project.updatedAt, read);
-  if (file.value) return <MessageBody text={file.value.content} live={false} />;
-  if (!file.error) return <p className="text-muted">Opening…</p>;
-  return (
-    <div role="alert" className="flex items-center gap-2 text-caption text-danger">
-      <span className="min-w-0 flex-1 break-words">Couldn&apos;t read it: {file.error}</span>
-      <Button size="sm" onClick={file.retry}>
-        Retry
-      </Button>
-    </div>
   );
 }
 
@@ -228,68 +193,6 @@ export function Instructions({
         }}
       />
     </form>
-  );
-}
-
-export function Memory({
-  notes,
-  busy,
-  save,
-}: {
-  notes: readonly string[];
-  busy: boolean;
-  save: (change: ProjectContextChange, saved?: () => void) => Promise<void>;
-}) {
-  const [text, setText] = useState('');
-  const add = (event: SyntheticEvent) => {
-    event.preventDefault();
-    if (!text.trim() || busy) return;
-    void save({ kind: 'remember', text: text.trim() }, () => {
-      setText('');
-    });
-  };
-  return (
-    <>
-      <form onSubmit={add} className="flex items-center gap-2 pb-2">
-        <div className="min-w-0 flex-1">
-          <Input
-            aria-label="Something to remember"
-            variant="compact"
-            placeholder="Something every task should know"
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value);
-            }}
-          />
-        </div>
-        <Button type="submit" disabled={!text.trim() || busy}>
-          Remember
-        </Button>
-      </form>
-      {notes.length === 0 ? (
-        <PanelText muted>Nothing yet. The team notes what later tasks should know.</PanelText>
-      ) : (
-        <ul className="-mx-3 flex flex-col">
-          {notes.map((note) => (
-            <li key={note} className="flex items-start gap-2 pr-2">
-              <div className="min-w-0 flex-1">
-                <PanelText>{note}</PanelText>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={Trash}
-                aria-label={`Forget: ${note}`}
-                disabled={busy}
-                onClick={() => {
-                  void save({ kind: 'forget', text: note });
-                }}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
   );
 }
 

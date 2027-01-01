@@ -2,7 +2,7 @@
 // (WYSIWYG) and are rolled back on cancel; saving hands the draft to the
 // parent, which persists the preset and selects it.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Moon, Sun, X, type IconComponent } from '@droidex/icons';
 import { useStoreSelector } from '../hooks/useStore';
 import { applyTheme, resolveScheme, type ThemeColors } from '../lib/theme';
@@ -11,11 +11,39 @@ import { MiniAppFrame, ThemeSwatches } from './ThemePreview';
 import { Button } from './ui/Button';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from './ui/Dialog';
 import { Field, Input } from './ui/Field';
-
 export interface ThemeDraft {
   name: string;
   light: ThemeColors;
   dark: ThemeColors;
+}
+
+interface SavedThemeDraft {
+  draft: ThemeDraft;
+  baseline: ThemeDraft;
+}
+
+const savedThemeDrafts = new Map<string, SavedThemeDraft>();
+
+export function clearThemeDraft(draftKey: string): void {
+  savedThemeDrafts.delete(draftKey);
+}
+
+function sameColors(a: ThemeColors, b: ThemeColors): boolean {
+  return (
+    a.accent === b.accent &&
+    a.bg === b.bg &&
+    a.fg === b.fg &&
+    a.surface === b.surface &&
+    a.border === b.border
+  );
+}
+
+function isThemeDraftDirty(draft: ThemeDraft, baseline: ThemeDraft): boolean {
+  return (
+    draft.name !== baseline.name ||
+    !sameColors(draft.light, baseline.light) ||
+    !sameColors(draft.dark, baseline.dark)
+  );
 }
 
 const COLOR_FIELDS: { key: keyof ThemeColors; label: string; description: string }[] = [
@@ -28,12 +56,15 @@ const COLOR_FIELDS: { key: keyof ThemeColors; label: string; description: string
 
 export function ThemeEditor({
   title,
+  draftKey,
   initial,
   error,
   onSave,
   onCancel,
 }: {
   title: string;
+  /** Keys the in-memory draft preserved across Escape closes. */
+  draftKey?: string;
   initial: ThemeDraft;
   /** Save/persistence failure from the parent; the dialog stays open so the
    * user can retry. */
@@ -54,7 +85,18 @@ export function ThemeEditor({
     latestTheme.current = theme;
   });
   const savedRef = useRef(false);
-  const [draft, setDraft] = useState<ThemeDraft>(initial);
+  const [initialState] = useState<SavedThemeDraft>(() => {
+    const saved = draftKey ? savedThemeDrafts.get(draftKey) : undefined;
+    return saved ?? { draft: initial, baseline: initial };
+  });
+  const [draft, setDraft] = useState<ThemeDraft>(initialState.draft);
+  const dirty = isThemeDraftDirty(draft, initialState.baseline);
+
+  useLayoutEffect(() => {
+    if (!draftKey) return;
+    if (dirty) savedThemeDrafts.set(draftKey, { draft, baseline: initialState.baseline });
+    else savedThemeDrafts.delete(draftKey);
+  }, [draftKey, dirty, draft, initialState.baseline]);
   // Resolve System mode so the editor opens on the variant actually on screen.
   const [editing, setEditing] = useState<'light' | 'dark'>(() => resolveScheme(theme.mode));
 
@@ -91,17 +133,25 @@ export function ThemeEditor({
     setDraft((d) => ({ ...d, [editing]: { ...d[editing], [key]: value } }));
   };
 
+  const discardAndClose = () => {
+    if (draftKey) savedThemeDrafts.delete(draftKey);
+    onCancel();
+  };
+
   const name = draft.name.trim();
   const save = () => {
     if (!name) return;
     // Latch "saved" only when the parent confirms persistence — otherwise a
     // failed save followed by Cancel would skip the rollback and leave the
     // unsaved preview palette applied with no state behind it.
-    if (onSave({ ...draft, name })) savedRef.current = true;
+    if (onSave({ ...draft, name })) {
+      savedRef.current = true;
+      if (draftKey) savedThemeDrafts.delete(draftKey);
+    }
   };
 
   return (
-    <Dialog size="form" onClose={onCancel} initialFocusRef={nameRef}>
+    <Dialog size="form" onClose={onCancel} dismissOnBackdrop={!dirty} initialFocusRef={nameRef}>
       <div className="flex items-center justify-between gap-4">
         <DialogTitle>{title}</DialogTitle>
         <Button
@@ -188,7 +238,7 @@ export function ThemeEditor({
       </DialogBody>
 
       <DialogActions>
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" onClick={discardAndClose}>
           Cancel
         </Button>
         <Button variant="primary" onClick={save} disabled={!name}>

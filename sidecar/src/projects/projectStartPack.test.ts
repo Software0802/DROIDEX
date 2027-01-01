@@ -6,7 +6,12 @@ import test, { type TestContext } from 'node:test';
 import { approxTokens } from '../library/approxTokens.js';
 import { project, start, tasks, toolCaller } from '../testing/leadToolFixture.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
-import { changeProjectContext, packText, readProjectContext } from './projectStartPack.js';
+import {
+  changeProjectContext,
+  packText,
+  readProjectContext,
+  searchNotes,
+} from './projectStartPack.js';
 
 /** A Project whose workers' first messages are kept. */
 async function launches(t: TestContext) {
@@ -60,7 +65,7 @@ test('a worker is sent the text the Context page shows and counts, and a pin rea
   assert.doesNotMatch(sent.get('T1') ?? '', /A lead plans/);
 
   // Restarting a worker sends what every task starts with now.
-  await change({ kind: 'forget', text: 'Tests need the database up' });
+  await change({ kind: 'forget', text: 'Tests need the database up：Tests need the database up' });
   await call('interrupt_agent', { task: 'T1', mode: 'end', reason: 'Restart' });
   await call('start_agent', { ...start, worker: 'W1' });
   const restarted = sent.get('T1') ?? '';
@@ -102,7 +107,7 @@ test('the first message is exactly the brief and this Project’s first layer', 
     [
       await brief('T1'),
       '## Instructions\n\n- Keep it small',
-      '## Memory\n\n- Tests need the database up',
+      '## Memory\n\n- Tests need the database up：Tests need the database up',
       `## Note: Given (notes/given.md)\n\n${(await read('notes/given.md')).content.trim()}`,
       [
         '## Open only when your task needs it',
@@ -126,6 +131,22 @@ test('a Project with nothing written yet has nothing to add to a brief', async (
   const { every, tokens } = await readProjectContext(service, empty.id);
   assert.equal(packText(every), '');
   assert.equal(tokens, 0);
+});
+
+test('a worker saves the same memory format and reads the task text without the original', async (t) => {
+  const { call, context, worker } = await launches(t);
+  await call('start_agent', start);
+  const member = worker('T1');
+  const original = 'Default port: Use port 4100 for the test server.';
+  const text = 'Default port：Use port 4100 for the test server.';
+  await member('remember', { text: original, category: 'environment' });
+  const stored = await context();
+  assert.deepEqual(stored.memory, [text]);
+  assert.equal(stored.memoryDetails?.[text]?.original, original);
+  assert.equal(stored.memoryDetails?.[text]?.category, 'environment');
+  const team = await member('read_team', { file: 'team' });
+  assert.ok(team.includes(text));
+  assert.doesNotMatch(team, /droidex-memory|Default port: /);
 });
 
 test('a task lists the notes, opens one, and keeps its brief whole when the rest is long', async (t) => {
@@ -199,4 +220,28 @@ test('the user edits their own words only, and from the version they read', asyn
   const next = (await context()).teamVersion ?? '';
   await change({ kind: 'instructions', text: '- First\n  carried on\nSecond', baseVersion: next });
   assert.equal((await context()).instructions, 'First\n  carried on\nSecond');
+});
+
+test('an older note reads by its first sentence on the page, and a task is told no more than before', async (t) => {
+  const { context, change, service, id } = await launches(t);
+  const write = (path: string, body: string) =>
+    service.writeFile(id, path, `by T1 (Codex), 5:00 PM\n\n${body}`);
+  await write('notes/note-82.md', '升级到 1.8.4 后先看替换日志。再打开项目。\n');
+  await write('notes/note.md', '');
+
+  const before = await context();
+  const titles = () => before.notes.map(({ title }) => title);
+  assert.ok(titles().includes('升级到 1.8.4 后先看替换日志'));
+  assert.ok(titles().includes('Untitled note'));
+  assert.match(packText(before.every), /notes\/note-82\.md: Note 82, by/);
+  assert.doesNotMatch(packText(before.every), /替换日志/);
+
+  // The list carries no one else's words, so they are searched where they are.
+  assert.ok(before.notes.every(({ body }) => body === undefined));
+  assert.deepEqual(await searchNotes(service, id, '打开项目'), ['notes/note-82.md']);
+
+  await change({ kind: 'pin', path: 'notes/note-82.md', pinned: true });
+  const pinned = (await context()).every.find(({ path }) => path === 'notes/note-82.md');
+  assert.equal(pinned?.title, '升级到 1.8.4 后先看替换日志');
+  assert.ok(pinned.text.startsWith('## Note: Note 82 (notes/note-82.md)\n'));
 });

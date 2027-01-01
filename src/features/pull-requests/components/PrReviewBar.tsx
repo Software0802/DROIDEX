@@ -29,7 +29,7 @@ export function PrReviewBar({
           onClick={onClear}
           title="Discard every note"
         >
-          Clear
+          Clear notes
         </Button>
         <Button
           variant="primary"

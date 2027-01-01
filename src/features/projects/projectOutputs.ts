@@ -18,6 +18,19 @@ const LIBRARY_CHANGE_COALESCE_MS = 180;
 /** Returned when an output has no verifiable task or lead session provenance. */
 export const UNKNOWN_OUTPUT_SOURCE = 'Unknown source';
 
+/** Hide the task ID used by older exports while keeping their Library records intact. */
+export function withTaskOutputTitles(project: ProjectView, artifacts: readonly ArtifactRecord[]) {
+  const taskOf = tasksBySession(project);
+  return artifacts.map((artifact) => {
+    const task = artifact.appSessionId ? taskOf.get(artifact.appSessionId) : undefined;
+    if (!task) return artifact;
+    const prefix = `${task.id} `;
+    return artifact.title.startsWith(prefix)
+      ? { ...artifact, title: artifact.title.slice(prefix.length) }
+      : artifact;
+  });
+}
+
 export interface ProjectOutputsRead {
   artifacts: ArtifactRecord[];
   loading: boolean;

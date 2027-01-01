@@ -25,6 +25,7 @@ async function projects(t: TestContext) {
   const runtime = {
     answerGate: () => Promise.reject(new Error('No gates in these tests.')),
     answerFailure: () => Promise.reject(new Error('No failure choices in these tests.')),
+    continueWorker: () => Promise.reject(new Error('No worker continues in these tests.')),
     recordAnswer: () => undefined,
     designs: { approve: () => Promise.reject(new Error('No designs in these tests.')) },
     messageWorker: async () => 'now' as const,

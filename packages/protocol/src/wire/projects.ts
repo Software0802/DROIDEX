@@ -498,7 +498,7 @@ const memoryCleanupEntry = z.object({
   source: z.string(),
   original: z.string().optional(),
 });
-export const projectMemoryProposalSchema = z
+const memoryEntryProposal = z
   .object({
     id: nonEmptyStr,
     baseVersion: nonEmptyStr,
@@ -508,18 +508,36 @@ export const projectMemoryProposalSchema = z
     replaces: z.string().optional(),
   })
   .strict();
+export const projectMemoryCleanupTextSchema = z
+  .object({
+    rules: z.string().max(100_000),
+    leadRules: z.string().max(100_000),
+    decisions: z.string().max(100_000),
+  })
+  .strict();
+const memoryDraft = projectMemoryCleanupTextSchema.extend({
+  privateEntries: z.array(nonEmptyStr).max(2000),
+  discardEntries: z.array(nonEmptyStr).max(2000),
+});
+export const projectMemoryProposalSchema = z.union([
+  memoryEntryProposal,
+  z
+    .object({ id: nonEmptyStr, baseVersion: nonEmptyStr, draft: projectMemoryCleanupTextSchema })
+    .strict(),
+]);
 
 export const projectContextSchema = z.object({
   tidy: projectTidySchema,
   memoryBudget: memoryUsage.optional(),
   memoryProblems: z.array(z.string()).optional(),
   leadInstructions: z.string().optional(),
-  memoryProposal: projectMemoryProposalSchema.omit({ stored: true }).optional(),
+  memoryProposal: memoryEntryProposal.omit({ stored: true }).optional(),
   memoryCleanup: z
     .object({
       version: nonEmptyStr,
       libraryVersion: nonEmptyStr,
       entries: z.array(memoryCleanupEntry),
+      proposal: z.object({ id: nonEmptyStr, draft: memoryDraft.optional() }).optional(),
       appliedAt: finiteNum.optional(),
     })
     .optional(),

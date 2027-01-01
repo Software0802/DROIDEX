@@ -132,6 +132,7 @@ const contextChange = z.discriminatedUnion('kind', [
       baseVersion: id,
       libraryVersion: id,
       draft: memoryDraft,
+      proposalId: id.optional(),
     })
     .strict(),
   z.object({ kind: z.literal('memory-cleanup-undo'), baseVersion: id }).strict(),

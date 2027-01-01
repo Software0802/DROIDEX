@@ -111,7 +111,7 @@ test('the first message includes only the assigned brief and authorized start pr
     /private lead roster|Dispatch|other Project knows|Only T2|Start the test database/,
   );
   assert.match(
-    await readProjectStart(service, id, 'lead'),
+    (await readProjectStart(service, id, 'lead')).text,
     /Dispatch：Use the private lead roster/,
   );
   const member = worker('T1');
@@ -290,8 +290,34 @@ test('an older note reads by its first sentence on the page, and a task is told 
   assert.ok(pinned.pinned);
 });
 
+test('an oversized installed Project still starts a worker with a cleanup warning', async (t) => {
+  const { call, context, change, service, id, sent } = await launches(t);
+  const file = join(service.read(id).folder, 'TEAM.md');
+  const original = (await service.readFile(id, 'TEAM.md')).content
+    .replace('## Rules\n', `## Rules\n- Older instructions：${'字'.repeat(1000)}\n`)
+    .replace(
+      '## Decisions\n',
+      `## Decisions\n${Array.from({ length: 17 }, (_, index) => `- Past ${index}：${'歷'.repeat(150)}`).join('\n')}\n`,
+    );
+  await writeFile(file, original);
+  const before = await context();
+  assert.match(before.memoryProblems?.join(' ') ?? '', /over|16 or fewer/);
+
+  const started = await call('start_agent', start);
+  assert.match(started, /"state":"working"/);
+  assert.match(started, /Review cleanup/);
+  assert.ok(sent.get('T1')?.endsWith(packText(before.every)));
+  assert.match(sent.get('T1') ?? '', /Before working, use read_team/);
+  assert.doesNotMatch(sent.get('T1') ?? '', /字{50}|歷{50}/);
+  await assert.rejects(
+    change({ kind: 'remember', text: 'New decision：Use a test workspace.' }),
+    /over|16 or fewer/,
+  );
+  assert.equal((await service.readFile(id, 'TEAM.md')).content, original);
+});
+
 test('one-time memory cleanup checks the preview version and keeps only permitted history visible', async (t) => {
-  const { context, change, service, id } = await launches(t);
+  const { call, context, change, service, id, open } = await launches(t);
   const file = join(service.read(id).folder, 'TEAM.md');
   const before = [
     '# TEAM',
@@ -311,8 +337,8 @@ test('one-time memory cleanup checks the preview version and keeps only permitte
   await writeFile(file, before);
   const recorded = await context();
   assert.ok(recorded.memoryCleanup);
-  assert.equal(recorded.every.length, 0);
-  await assert.rejects(readProjectStart(service, id, 'worker'), /over|16 or fewer/);
+  assert.match(packText(recorded.every), /Old rule/);
+  assert.doesNotMatch(packText(recorded.every), /Lead only|歷/);
   const draft = {
     rules: 'Safety：Always use a demo workspace.',
     leadRules: 'Lead only：Use the private roster.',
@@ -322,15 +348,52 @@ test('one-time memory cleanup checks the preview version and keeps only permitte
       .map(({ id }) => id),
     discardEntries: [],
   };
+  const { version: baseVersion, libraryVersion } = recorded.memoryCleanup;
+  const { rules, leadRules, decisions } = draft;
+  const submission = { base_version: baseVersion, rules, leadRules, decisions };
+  await call('propose_memory_cleanup', { ...submission, base_version: 'stale' }, /changed/);
+  await call(
+    'propose_memory_cleanup',
+    { ...submission, decisions: recorded.memory.join('\n') },
+    /Keep 16 or fewer/,
+  );
+  await call('propose_memory_cleanup', submission);
+  const pending = (await context()).memoryCleanup?.proposal;
+  assert.ok(pending?.draft);
+  assert.deepEqual(pending.draft, {
+    rules,
+    leadRules,
+    decisions,
+    privateEntries: recorded.memoryCleanup.entries.map(({ id }) => id),
+    discardEntries: [],
+  });
+  assert.deepEqual((await context()).memoryCleanupPreview?.problems, []);
+  assert.deepEqual((await readProjectContext(await open(), id)).memoryCleanup?.proposal, pending);
+  await assert.rejects(
+    change({ kind: 'memory-proposal', id: pending.id, approve: true }),
+    /Use Review cleanup/,
+  );
+  await call('propose_memory_cleanup', submission);
+  const updated = (await context()).memoryCleanup?.proposal;
+  assert.ok(updated && updated.id !== pending.id);
+  await assert.rejects(
+    change({ kind: 'memory-cleanup', baseVersion, libraryVersion, draft, proposalId: pending.id }),
+    /proposal changed/,
+  );
   const preview = await readProjectContext(service, id, draft);
   assert.deepEqual(preview.memoryCleanupPreview?.problems, []);
-  const { version: baseVersion, libraryVersion } = recorded.memoryCleanup;
   await assert.rejects(
     change({ kind: 'memory-cleanup', baseVersion: 'stale', libraryVersion, draft }),
     /changed/,
   );
   assert.equal((await service.readFile(id, 'TEAM.md')).content, before);
-  await change({ kind: 'memory-cleanup', baseVersion, libraryVersion, draft });
+  await change({
+    kind: 'memory-cleanup',
+    baseVersion,
+    libraryVersion,
+    draft,
+    proposalId: updated.id,
+  });
   const current = await context();
   assert.ok(current.memoryCleanup?.appliedAt);
   assert.equal(current.memoryBudget?.project, preview.memoryCleanupPreview?.usage.project);
@@ -347,7 +410,8 @@ test('one-time memory cleanup checks the preview version and keeps only permitte
   );
   await change({ kind: 'memory-cleanup-undo', baseVersion: current.memoryCleanup?.version ?? '' });
   assert.equal((await service.readFile(id, 'TEAM.md')).content, before);
-  await assert.rejects(readProjectStart(service, id, 'worker'), /Review Project Memory/);
+  assert.equal((await readProjectStart(service, id, 'worker')).overBudget, true);
+  assert.equal((await context()).memoryCleanup?.proposal, undefined);
   assert.doesNotMatch(
     (await service.memory.readForAgent(id, 'worker', 'history')).content,
     /Old rule/,

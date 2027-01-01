@@ -81,7 +81,7 @@ export function ContextTab({
               </span>
             </Tooltip>
           </div>
-          {value.memoryProblems?.length ? (
+          {!!value.memoryProblems?.length && (
             <div className="px-3 py-2 text-caption text-warning">
               <p>{value.memoryProblems.join(' ')}</p>
               <Button
@@ -93,7 +93,8 @@ export function ContextTab({
                 Open Memory settings
               </Button>
             </div>
-          ) : (
+          )}
+          {parts.length > 0 && (
             <details className="px-3 py-2 text-caption text-muted">
               <summary className="cursor-pointer">Preview task start memory</summary>
               <p className="whitespace-pre-wrap break-words pt-2 text-secondary">

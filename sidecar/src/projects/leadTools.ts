@@ -16,6 +16,7 @@ import {
 } from '@droidex/protocol';
 import {
   projectMergeProofInputSchema,
+  projectMemoryCleanupTextSchema,
   projectReviewCandidateInputSchema,
   projectTaskCommitContributorSchema,
   reasoningEffortSchema,
@@ -740,7 +741,7 @@ export function leadTools(
         await unmark?.();
         throw new Error(`${id} was not admitted. Try starting it again.`);
       }
-      const { result, queuePosition } = started;
+      const { result, queuePosition, overBudget } = started;
       if (input.escalate_from) await closeAttempt(task, input.escalate_from);
       return {
         task: id,
@@ -755,6 +756,10 @@ export function leadTools(
         branch: result.branch,
         ports: result.ports,
         brief_path: path,
+        ...(overBudget && {
+          memory_warning:
+            'Project memory is over budget. Review cleanup options in Project Settings → Memory.',
+        }),
         ...(queuePosition === undefined
           ? { app_session_id: result.appSessionId }
           : { queue_position: queuePosition }),
@@ -1838,6 +1843,13 @@ export function leadTools(
       },
     ),
     define(
+      'propose_memory_cleanup',
+      `Submit the complete compacted Project memory for the user to review. Use the version from read_team with file "team" and open each decision by title. Supply all three sections, one title and summary per line. Use an empty string for an empty section. ${MEMORY_GUIDE}`,
+      projectMemoryCleanupTextSchema.extend({ base_version: bounded(200) }),
+      async ({ base_version: baseVersion, ...draft }) =>
+        projects.memory.proposeCleanup(projectId, baseVersion, draft, current),
+    ),
+    define(
       'read_team',
       'Read the Project rules and feature titles, a feature decision by title, a note, the plan, the lead state, or shared memory history. History is for reference only.',
       z.object({
@@ -2047,6 +2059,7 @@ export async function launchWorker(
   };
   const handoff = settings.moved && (await projects.readHandoff(projectId, taskId, workerId));
   let queuePosition: number | undefined;
+  let overBudget = false;
   let settle: ((outcome: 'accepted' | 'refused' | 'unknown') => Promise<void>) | undefined;
   let result: Awaited<ReturnType<LeadToolPort['startWorker']>>;
   let startFailure: { error: unknown } | undefined;
@@ -2054,6 +2067,7 @@ export async function launchWorker(
     result = await start({ ...settings, reviewBase }, async (assignment) => {
       checkCurrent();
       const memory = await readProjectStart(projects, projectId, 'worker');
+      overBudget = memory.overBudget;
       checkCurrent();
       const admission = await projects.admitWorker(projectId, taskId, {
         appSessionId: assignment.appSessionId,
@@ -2089,7 +2103,7 @@ export async function launchWorker(
         admission.brief,
         handoff && `HANDOFF.md:\n\n${handoff.content}`,
         buildingNote(projects.leadRecord(projectId), taskId),
-        memory,
+        memory.text,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -2115,7 +2129,7 @@ export async function launchWorker(
   if (startFailure) throw startFailure.error;
   if (result === 'unknown')
     throw new Error(unsettledStartText(taskId, workerId, title ?? previous?.title ?? brief.title));
-  return result && settle ? { result, queuePosition } : undefined;
+  return result && settle ? { result, queuePosition, overBudget } : undefined;
 }
 
 function briefWords(input: z.infer<typeof startInput>, record: RecordSnapshot, port: LeadToolPort) {

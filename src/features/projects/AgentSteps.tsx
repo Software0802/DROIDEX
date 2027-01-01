@@ -98,15 +98,25 @@ function StartStep({ project, args, outcome, running }: StepProps) {
       <RowObject className="group-hover:text-secondary">{`${title}${where}`}</RowObject>
     </>
   );
-  if (!worker || !thread) return <RowLine>{line}</RowLine>;
   return (
-    <RowButton
-      onClick={() => {
-        thread.openWorker(worker.id);
-      }}
-    >
-      {line}
-    </RowButton>
+    <>
+      {worker && thread ? (
+        <RowButton
+          onClick={() => {
+            thread.openWorker(worker.id);
+          }}
+        >
+          {line}
+        </RowButton>
+      ) : (
+        <RowLine>{line}</RowLine>
+      )}
+      {typeof outcome.memory_warning === 'string' && (
+        <p role="status" className="px-3 text-caption text-warning">
+          {outcome.memory_warning}
+        </p>
+      )}
+    </>
   );
 }
 

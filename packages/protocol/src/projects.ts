@@ -82,6 +82,7 @@ export const PROJECT_TOOL_SETS = [
   'lead-10',
   'lead-11',
   'lead-12',
+  'lead-13',
   'worker-1',
   'worker-2',
   'worker-3',
@@ -235,6 +236,7 @@ export type ProjectContextChange =
       baseVersion: string;
       libraryVersion: string;
       draft: ProjectMemoryDraft;
+      proposalId?: string;
     }
   | { kind: 'memory-cleanup-undo'; baseVersion: string }
   /** Brings back a line a tidy-up or the lead took out. */

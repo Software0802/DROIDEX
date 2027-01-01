@@ -327,19 +327,24 @@ legacy Library entry tied to a unique Project counts inside that Project.
 | Feature decisions | 2,000 | 16 | Titles only, with the text available by title |
 
 Open Project Settings → Memory to see usage, approve a lead proposal, or review
-a one-time cleanup. The lead can suggest an addition or replacement. Project
+a one-time cleanup. The lead can suggest an addition or replacement, or submit
+all three sections for review with `propose_memory_cleanup`. Project
 members report findings in task notes and handoffs. Temporary rules belong in
 their task brief and stop appearing in startup prompts once the named task is
 accepted. The Context tab previews the memory sent to a new task. Pinned notes
 stay at the top of the notes list for lookup.
 
-Cleanup offers the original text, proposed edits, and usage before confirmation.
+Review cleanup opens a lead draft with all three fields filled and the byte
+counts before and after. Apply this cleanup saves the reviewed draft in one
+step. The original text is available during review.
 A user can share eligible historical entries with members, who can list and open
 them using `read_team` with `file: history`. Lead rules stay within their
 own audience. Undo preserves the installed original. If edits followed cleanup,
 the app keeps the newer edits and provides the originals in Memory history.
-Existing oversized data remains available for review. New sessions wait if
-their required memory exceeds the relevant limits.
+Existing oversized data stays available for review. New sessions still start.
+The task start shows a cleanup warning, and Context shows the startup memory
+and links to Memory settings. Project sections too large for startup are
+available through `read_team`.
 
 Tidying keeps its schedule and undo. It uses the same write budget and leaves
 user-authored and user-approved entries protected. Entries it moves out of

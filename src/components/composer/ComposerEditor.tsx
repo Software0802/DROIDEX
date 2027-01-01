@@ -19,6 +19,7 @@ import { ghostText } from './ghostText';
 import { inlineSkills, setKnownSkills } from './inlineSkills';
 import { isLongPaste } from '../../lib/pastedText';
 import { noteComposerInteractive } from '../../lib/rendererPerf';
+import { offerDictationField } from '../../features/dictation/fields';
 
 export interface ComposerHandle {
   focus(): void;
@@ -123,6 +124,7 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
     const host = hostRef.current;
     if (!host) return;
     noteComposerInteractive();
+    let dictationAt: number | undefined;
     const view = new EditorView({
       state: EditorState.create({
         doc: value,
@@ -140,6 +142,9 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
             autocapitalize: 'off',
           }),
           EditorView.updateListener.of((update) => {
+            if (dictationAt !== undefined && update.docChanged) {
+              dictationAt = update.changes.mapPos(dictationAt, 1);
+            }
             if (update.docChanged) {
               isTyped.current =
                 update.state.doc.length === 0 ||
@@ -165,6 +170,30 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
       parent: host,
     });
     viewRef.current = view;
+    const withdrawDictation = offerDictationField({
+      element: () => view.contentDOM,
+      begin: () => {
+        dictationAt = view.state.selection.main.head;
+      },
+      insert: (text) => {
+        if (dictationAt === undefined || !text) return;
+        const words = text.trim();
+        if (!words) return;
+        const doc = view.state.doc;
+        const isWord = (char: string) => /[\p{Script=Latin}\p{N}]/u.test(char);
+        const before = dictationAt > 0 ? doc.sliceString(dictationAt - 1, dictationAt) : '';
+        const after = dictationAt < doc.length ? doc.sliceString(dictationAt, dictationAt + 1) : '';
+        const lead = before && isWord(before) && isWord(words[0] ?? '') ? ' ' : '';
+        const tail = after && isWord(after) && isWord(words[words.length - 1] ?? '') ? ' ' : '';
+        view.dispatch({
+          changes: { from: dictationAt, insert: `${lead}${words}${tail}` },
+          annotations: Transaction.userEvent.of('input.dictation'),
+        });
+      },
+      cancel: () => {
+        dictationAt = undefined;
+      },
+    });
     // The composer's keydown handling runs before the editor's: capture on the
     // host sees events headed for the content element first, and stopping
     // propagation keeps the editor keymap out of keys it must not interpret.
@@ -192,6 +221,7 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
     host.addEventListener('paste', onHostPaste, true);
     propsRef.current.onReady();
     return () => {
+      withdrawDictation();
       host.removeEventListener('keydown', onHostKeyDown, true);
       host.removeEventListener('paste', onHostPaste, true);
       view.destroy();

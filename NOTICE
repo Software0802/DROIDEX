@@ -64,7 +64,8 @@ commit 8ab27715521cbd4f87ae6886cd989cbb678f6de7), used under the MIT License:
   SOFTWARE.
 
 How a Project lead splits work and how its workers get their models
-(sidecar/src/projects/workSteps.ts and dispatchRouting.ts) are taken from
+(sidecar/src/projects/workSteps.ts and dispatchRouting.ts), and the dictation
+audio capture and preparation code (src/features/dictation/), are adapted from
 Infinitary (https://github.com/infinitary-labs/infinitary-apps, version 0.8.24,
 commit 4bba6f4b748b3530e4e0316963631a79d35bef12), used under the MIT License:
 

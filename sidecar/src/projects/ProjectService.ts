@@ -19,6 +19,7 @@ import {
 } from '@droidex/protocol';
 
 import { DispatchSettingsFile } from './dispatchSettings.js';
+import { planChanges } from './planChanges.js';
 import { lastUsed, settledStops, withRoute } from './dispatchStops.js';
 import {
   briefForStart,
@@ -1561,11 +1562,8 @@ export class ProjectService {
         .join('\n');
       this.assertActionAllowed(projectId, { kind: 'update_plan', text: activePlanText });
       if (current && current.version !== baseVersion) {
-        const reason = baseVersion
-          ? `PLAN.md changed since version ${baseVersion.slice(0, 4)}… (the user edited it).`
-          : 'PLAN.md already exists.';
         throw new Error(
-          `${reason} Current plan below; apply your change to it.\n${current.content}\nVersion: ${current.version}`,
+          `PLAN.md ${baseVersion ? 'changed' : 'already exists'}. Read PLAN.md and retry with version ${current.version}.`,
         );
       }
       const checkWithRules = () => {
@@ -1573,7 +1571,14 @@ export class ProjectService {
         this.assertActionAllowed(projectId, { kind: 'update_plan', text: activePlanText });
       };
       checkWithRules();
-      return this.writePlan(record, rendered, current?.content, baseVersion, checkWithRules);
+      const result = await this.writePlan(
+        record,
+        rendered,
+        current?.content,
+        baseVersion,
+        checkWithRules,
+      );
+      return planChanges(rendered, planned, record.tasks, result, remove);
     });
   }
 

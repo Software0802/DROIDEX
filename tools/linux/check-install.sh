@@ -83,8 +83,11 @@ settings() {
   xdotool key --clearmodifiers ctrl+comma
   sleep 3
   shot install-3-settings
-  tesseract "$EVIDENCE_DIR/install-3-settings.png" - 2>/dev/null | grep -q 'Keyboard shortcuts' ||
-    fail 'Ctrl+, did not open Settings'
+  # Read the list of pages alone, dark on light: OCR misses pale words on an
+  # all-black window.
+  convert "$EVIDENCE_DIR/install-3-settings.png" -crop 288x900+0+0 +repage -negate -resize 200% png:- |
+    tesseract - - >"$EVIDENCE_DIR/settings-words.txt" 2>/dev/null
+  grep -q 'Keyboard shortcuts' "$EVIDENCE_DIR/settings-words.txt" || fail 'Ctrl+, did not open Settings'
   quit_with_keyboard
 }
 

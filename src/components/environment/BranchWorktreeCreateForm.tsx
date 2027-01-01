@@ -78,7 +78,10 @@ export function BranchWorktreeCreateForm({
         onChange={(event) => {
           setName(event.target.value);
         }}
-        onKeyDown={(event) => event.key === 'Enter' && !pickingBase && void doCreate()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && !pickingBase)
+            void doCreate();
+        }}
         placeholder="new-branch-name"
         aria-label="New branch name"
         spellCheck={false}

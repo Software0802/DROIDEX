@@ -8,11 +8,14 @@ on:
     paths:
       - .github/workflows/linux-package.yml
       - electron-builder*.cjs
+      - electron/apiKeyStore.cjs
       - electron/appPaths.cjs
       - electron/instanceIdentity.cjs
       - electron/main.cjs
+      - electron/secretsFile.cjs
       - package.json
       - package-lock.json
+      - packages/protocol/src/harnesses.ts
       - sidecar/package-lock.json
       - tools/linux/**
       - tools/stage-canvas-runtime.mjs
@@ -139,7 +142,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      # Only the Playwright library is used; the app under test is the installed one.
+      # Playwright and the Remote web client's build; the app under test is the installed one.
       - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -149,7 +152,8 @@ jobs:
         run: |
           sudo apt-get update
           # Every Ubuntu desktop has the Chinese fonts; these machines do not.
-          sudo apt-get install -y dbus xvfb xdotool x11-utils gnome-keyring fonts-noto-cjk
+          sudo apt-get install -y dbus xvfb xdotool x11-utils imagemagick gnome-keyring \
+            fonts-noto-cjk
       - name: Walk through the installed app
         run: bash tools/linux/walk.sh package/*.deb
         env:
@@ -158,5 +162,50 @@ jobs:
         if: always()
         with:
           name: walkthrough-evidence-ubuntu-${{ matrix.ubuntu }}
+          path: evidence/
+          retention-days: 7
+
+  agents:
+    name: Agents (${{ matrix.ubuntu }})
+    needs: build
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['24.04', '26.04']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: droidex-dev-ubuntu-x64-fork-preview
+          path: package
+      # The Node that Electron carries, to run the installed service in a container.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install the desktop tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus xvfb x11-utils gnome-keyring
+      - name: Run the Codex sandbox from the installed app
+        run: bash tools/linux/sandbox.sh package/*.deb
+        env:
+          EVIDENCE_DIR: ${{ github.workspace }}/evidence
+      - name: Install every agent without npm
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          docker run --rm -v "$PWD/package:/package:ro" -v "$PWD/tools/linux:/tools:ro" \
+            -v "$(command -v node):/driver/node:ro" \
+            ubuntu:${{ matrix.ubuntu }} bash -c 'bash /tools/agents.sh /package/*.deb' \
+            2>&1 | tee evidence/agents.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: agents-evidence-ubuntu-${{ matrix.ubuntu }}
           path: evidence/
           retention-days: 7

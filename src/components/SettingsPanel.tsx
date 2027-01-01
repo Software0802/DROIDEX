@@ -77,6 +77,7 @@ import { SECTION_GAP, SidebarHeading } from './SidebarSectionHeading';
 import { Row } from './ui/Row';
 import { Card } from './ui/Card';
 import { SectionHeader } from './ui/SectionHeader';
+import { useLinuxHost } from '../lib/hostComputer';
 
 interface NavItem {
   label: SettingsTab;
@@ -128,6 +129,8 @@ const LAPTOP_ONLY_TABS: ReadonlySet<SettingsTab> = new Set([
   'Computer use',
   'Passwords & keys',
 ]);
+// Computer use works in Mac apps only, and DroidProxy is a Mac app.
+const MAC_ONLY_TABS: ReadonlySet<SettingsTab> = new Set(['Computer use', 'DroidProxy']);
 // A touch screen has no keyboard to rebind.
 const TOUCH_HIDDEN_TABS: ReadonlySet<SettingsTab> = new Set(['Keyboard shortcuts']);
 
@@ -245,7 +248,8 @@ export default function SettingsPanel() {
   const q = query.trim();
   const remote = isRemoteClient();
   const desktopDictation = !remote && Boolean(desktopApi()?.dictation);
-  const hiddenTabs = hiddenSettingsTabs(remote, touch);
+  const linux = useLinuxHost();
+  const hiddenTabs = hiddenSettingsTabs(remote, touch, linux);
   const showsTab = (label: SettingsTab) => !hiddenTabs.has(label);
   const groups = searchSettings(q, hiddenTabs, desktopDictation);
 
@@ -506,9 +510,17 @@ export default function SettingsPanel() {
   );
 }
 
-function hiddenSettingsTabs(remote: boolean, touch: boolean): ReadonlySet<SettingsTab> {
-  if (!remote && !touch) return NO_HIDDEN_TABS;
-  return new Set([...(remote ? LAPTOP_ONLY_TABS : []), ...(touch ? TOUCH_HIDDEN_TABS : [])]);
+function hiddenSettingsTabs(
+  remote: boolean,
+  touch: boolean,
+  linux: boolean,
+): ReadonlySet<SettingsTab> {
+  if (!remote && !touch && !linux) return NO_HIDDEN_TABS;
+  return new Set([
+    ...(remote ? LAPTOP_ONLY_TABS : []),
+    ...(touch ? TOUCH_HIDDEN_TABS : []),
+    ...(linux ? MAC_ONLY_TABS : []),
+  ]);
 }
 
 /** The phone's top row in settings, drawn like the app's PhoneTopBar. */

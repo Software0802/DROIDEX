@@ -294,7 +294,7 @@ export function StartBranchMenu({
                       setNewName(e.target.value);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void createNewBranch();
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) void createNewBranch();
                     }}
                     placeholder="new-branch-name"
                     aria-label="New branch name"

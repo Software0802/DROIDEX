@@ -70,6 +70,8 @@ module.exports = {
       'libasound2t64 | libasound2',
       // A fresh Ubuntu has neither, and agent installers and checkouts need them.
       'curl',
+      // curl cannot fetch an installer over HTTPS without it.
+      'ca-certificates',
       'git',
       'lsof',
       'procps',

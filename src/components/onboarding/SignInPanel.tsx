@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { CircleCheckFilled, KeyRound } from '@droidex/icons';
 import { PROVIDER_LABELS } from '../../features/providers/providerIdentity';
+import { ipcErrorMessage } from '../../lib/ipcError';
 import { HARNESSES, type ProviderKind } from '@droidex/protocol';
 import { Expand } from '../transcript/primitives';
 import { Button } from '../ui/Button';
@@ -8,6 +9,7 @@ import { Input } from '../ui/Field';
 import type { AgentInstall, AgentStatus } from './agents';
 import { CommandLine } from './CommandLine';
 import { recheckAgents } from './useAgentSetup';
+import { hostNoun } from '../../lib/hostComputer';
 
 // A re-check answers through the bridge; past this, stop showing it as busy.
 const CHECK_TIMEOUT_MS = 8000;
@@ -40,8 +42,14 @@ function ApiKeyForm({
       await saveApiKey(key);
       setKey('');
       onClose();
-    } catch {
-      setError("Couldn't save the API key. Check that secure storage is available and try again.");
+    } catch (error) {
+      // Linux has something to install or unlock, which only the refusal names.
+      const reason = ipcErrorMessage(error);
+      setError(
+        reason.includes('keyring')
+          ? reason
+          : "Couldn't save the API key. Check that secure storage is available and try again.",
+      );
     } finally {
       setSaving(false);
     }
@@ -79,7 +87,7 @@ function ApiKeyForm({
         </Button>
       </div>
       <p id={noteId} className={`text-caption ${error ? 'text-danger' : 'text-muted'}`}>
-        {error ?? 'Saved to secure storage on this Mac.'}
+        {error ?? `Saved to secure storage on this ${hostNoun()}.`}
       </p>
     </form>
   );

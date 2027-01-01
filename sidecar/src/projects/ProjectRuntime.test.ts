@@ -602,6 +602,19 @@ test('a ready worker starts past an exhausted harness without retrying it', asyn
   assert.deepEqual(problems, []);
 });
 
+test('a queued worker whose session fails to open pauses and informs the lead', async (t) => {
+  const { h, runtime, id, problems, task, lead, finishDependency } = await queuedWorker(t, false);
+  t.mock.method(h.manager.chatLaunches, 'open', () =>
+    Promise.reject(new Error('Harness unavailable')),
+  );
+  await finishDependency();
+  await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 1500 });
+  assert.match(problems[0], /Harness unavailable/);
+  assert.equal(task('T5')?.state, 'paused');
+  await lead.waitForPrompts(2);
+  assert.match(lead.prompts[1], /T5.*could not start: Harness unavailable/);
+});
+
 test('a queued worker skips a port block another owner takes before promotion', async (t) => {
   const { h, task, worker, finishDependency } = await queuedWorker(t, false);
   assert.equal(task('T5')?.ports, undefined);

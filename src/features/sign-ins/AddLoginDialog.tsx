@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components/ui/Dialog';
 import { Field, Input } from '../../components/ui/Field';
 import type { SignInResult } from '../../lib/desktopContract';
+import { keyStoreName } from '../../lib/hostComputer';
 
 /** Saves a website's login before any agent needs it. The password stays in its field. */
 export function AddLoginDialog({
@@ -67,7 +68,7 @@ export function AddLoginDialog({
         <Field
           label="Password"
           error={error ?? undefined}
-          hint="Encrypted with your Keychain. Agents ask before they use it."
+          hint={`Encrypted with your ${keyStoreName()}. Agents ask before they use it.`}
         >
           <SecretInput
             ref={passwordRef}

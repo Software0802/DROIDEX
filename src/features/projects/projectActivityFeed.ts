@@ -95,7 +95,7 @@ function activities(
   });
 }
 
-export function reportActivity(
+function reportActivity(
   project: ProjectView,
   section: ReturnType<typeof projectWakeSections>[number],
   ts: number,

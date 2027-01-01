@@ -39,27 +39,34 @@
 
 ## 未验证
 - 真实 agent、真实额度、真实 GitHub。
-- 替换脚本只在假目录里彩排过：`launchd` 下改 `/Applications` 是否被系统拦截没有试过。被拦时脚本写日志退出，旧版不动。
+- 修好后的替换脚本没有替换过真实应用。
 
-## 替换办法
-见 `tools/preview/README.md`。用户同意后在任务工作树里运行（参数都写在脚本里）：
+## 实际替换（2027-01-01）
+用修复前的脚本（`c35d7636d`）。16:54:54 新版复制到应用旁的 `.incoming-` 目录；16:56:46 旧版退出；16:56:48 用户再打开时，系统启动的是 `.incoming-` 里的新版（系统日志）；脚本只认正式路径，没发现它，16:56:52–55 复制资料，16:56:56 换名，日志写 `DONE`。那个实例随后找不到 sidecar 文件，16:57:59 退出；16:58:14 起从正式路径运行。
 
-```
-bash release/replace-preview9.sh
-```
+原因（推断）：`.incoming-` 目录里是完整且版本更新的应用，macOS 按应用标识挑中了它。
 
-脚本先把新版复制到应用旁边并核对，再等应用和它启动的进程全部退出，最多等 24 小时。当前脚本在假目录里试过：`launchd` 全流程、残留进程 80 秒、复制资料时重新打开应用。日志在 `release/replace.log`。
-取消等待：`launchctl bootout gui/$(id -u)/<启动时打印的名称>`。
+后续处理：
+- 资料副本在新版写入之后才复制（25 个文件晚于启动时间），已改名为 `….NOT-CLEAN-copied-after-preview9-started` 并附说明文件。
+- 旧版只挪不删，签名校验通过。挪回：
+  `mv ~/Library/Application\ Support/.droidex-dev-replaced/DROIDEX\ Dev.app.previous-20270101-165450 /Applications/`
+- 挪走后系统按标识默认打开正式版；Spotlight 索引仍只收录挪走的旧版，没有收录正式版（索引状态为只读，没有重建）。
 
-然后用户退出应用。日志末行出现 `DONE` 后再打开；耗时取决于资料目录大小。
+## 替换脚本的修复与演练
+只有正式路径下保留 `Contents/`，其余副本改为 `Contents.off`；按应用标识查运行中的副本；复制资料时一旦应用启动就停下。用法见 `tools/preview/README.md`。
+
+用假应用和临时资料演练（`tasks/T134/walk/rehearse-swap.sh`、`rehearse-reopen.sh`、`rehearse-linger.sh`，假的 `lsappinfo` 让演练看不到用户正在用的应用），全部通过：正常替换；另一路径的副本在跑时一直等待；复制途中从正式路径或别处打开都停下、旧版原样、半份副本标 `.not-clean`；子进程残留时等待；换入后校验失败则换回旧版。另在真实 `launchd` 下用假应用启动，它因用户正在用的应用而一直等待，说明按标识查得到；随后注销，未走到换入。
+
+`Contents.off` 挡住系统打开这一点，没有对真实 LaunchServices 单独验证。
 
 ## 走查脚本的两个注意点
 - 不要点打开系统原生文件框的菜单项（Library 的 `Upload file…`），隐藏实例会直接退出；用 Playwright 给 `input[type=file]` 设文件。
 - 测试包要放在 `/private/tmp` 这类工作树之外的位置运行，否则沙箱读不到上层 `.git`，主聊会报 `This temporary worktree is being removed`。
 
 ## 待清理（未删除）
-- `/private/tmp/t134-walk`（测试包克隆、截图、假安装目录）
+- `/private/tmp/t134-walk`（测试包克隆、截图、假安装目录和演练目录；显示 17 GiB，多为 APFS 克隆，当天演练独占约 7 MiB）
 - `/private/tmp/droidex-preview-test-t134-*`、`/private/tmp/droidex-preview-test-RpkfYiWs`（沙箱资料）
 - `/private/tmp/t134-build.log`、`t134-stage.log`、`t134-probe.log`、`t134-check.log`
-- 任务工作树：`release/test-6378f525b-*`；候选包和依赖在替换完成、核对通过前保留
+- 任务工作树：`release/test-6378f525b-*`、`release/stage-6378f525b-*`（演练用到）、`release/replace-run-*`、`release/verify-w315`
 - preview.7 测试包仍引用 `thread-project-6ae201b6-t127-w303-seed7`（已克隆到 `/private/tmp`，原树可清）
+- 旧版应用和两份资料副本：等用户确认新版正常后单独申请删除

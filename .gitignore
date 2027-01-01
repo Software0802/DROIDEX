@@ -1,5 +1,6 @@
 node_modules/
 sidecar/node_modules/
+.droidex-dependencies*/
 # Staged by tools/stage-canvas-runtime.mjs for packaging
 sidecar/canvas-runtime/
 dist/

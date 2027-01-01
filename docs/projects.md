@@ -707,12 +707,39 @@ one at a time, so two never pick the same branch. `LEAD.md` names the branch:
 the lead pushes it to origin before the first pull request, workers open their
 pull requests against it (their brief names it) and merge them there, and only
 its final merge into main involves the user.
-Before a new builder's worktree is cut, DROIDEX fetches the branch from origin
-and fast-forwards the Project's worktree to it, skipping quietly when offline or
-before the first push. A checkout Git cannot fast-forward, such as one with
-local commits, refuses the worker with Git's reason, for the lead to settle. If the branch or worktree cannot be made, creating the
-Project fails and what that attempt made is removed. A folder outside Git is
-used as it is, and Projects made before this keep their folder.
+If a Project repository has a remote named `fork`, a new builder defaults to
+the latest commit on the Project's integration branch there. DROIDEX fetches
+that branch without moving the lead's checkout. If the fetch fails, the sidecar
+logs the fallback and uses the last fetched commit or the local integration
+branch, then the Project checkout if neither ref exists. When network access is
+restricted, DROIDEX uses the same local refs without fetching. A starting branch
+explicitly set in Project settings takes
+precedence. Projects without a `fork` remote use the existing `origin`
+fast-forward flow.
+
+### Prepare DROIDEX dependencies for new members on macOS
+
+Keep a trusted dependency seed in a fixed local directory on the same volume
+as the worktrees. The seed needs the root and `sidecar` manifests, lockfiles and
+installed `node_modules`, including the Electron distribution under
+`node_modules/electron/dist`. Use the Node version and architecture that members
+will use to run tests. Set the seed once for the Project's own checkout.
+
+```sh
+node tools/pin-member-dependencies.mjs /absolute/path/to/seed
+git config --local extensions.worktreeConfig true
+git config --worktree droidex.dependencySeed /absolute/path/to/seed
+```
+
+Run the Git commands from the Project's checkout. Use a new seed directory when
+refreshing the packages or Node version. DROIDEX compares the four package files
+and checks Node's major version, native ABI, OS and architecture before cloning.
+Both dependency paths resolve into the member's own copy. The sidecar logs why
+it skipped preparation if a seed is missing or incompatible, Electron is
+incomplete, or available disk space is below 3 GiB. The member can still start.
+This preparation uses local files and skips checkout hooks, with no package
+installation or download. To disable it, run
+`git config --worktree --unset droidex.dependencySeed` in the Project checkout.
 
 Another model on the lead's harness carries on in the lead's chat.
 Another harness takes over at once in a new chat, woken from LEAD.md, TEAM.md

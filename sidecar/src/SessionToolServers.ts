@@ -1,3 +1,4 @@
+import { PROJECT_LIBRARY_TOOL_NAMES } from './projects/projectMcpPolicy.js';
 import type { McpServerConfig } from '@factory/droid-sdk';
 import type { SdkMcpServer } from '@factory/droid-sdk/node';
 import {
@@ -130,7 +131,7 @@ export class SessionToolServers {
       const files =
         role === 'rescue'
           ? undefined
-          : await this.libraryMcpServer(ref, undefined, ['artifact_search', 'artifact_read']);
+          : await this.libraryMcpServer(ref, undefined, PROJECT_LIBRARY_TOOL_NAMES);
       const mcp = await this.startProjectMcpServers(
         [project.server, ...(files ? [files] : [])],
         role,
@@ -317,8 +318,10 @@ export class SessionToolServers {
     );
   }
 
-  private async libraryMcpServer(ref: ProjectSessionRef, botId?: string, only?: string[]) {
+  private async libraryMcpServer(ref: ProjectSessionRef, botId?: string, only?: readonly string[]) {
     if (!this.d.library) return undefined;
+    // Its reach is asked of the Projects, which a resumed member may be the first to need.
+    await this.d.projectsKnown();
     const { createLibraryMcpServer } = await import('./library/libraryMcpServer.js');
     return createLibraryMcpServer(
       this.d.library,

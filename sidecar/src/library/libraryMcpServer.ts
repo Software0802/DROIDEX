@@ -532,6 +532,8 @@ export function createLibraryMcpServer(
             kind: args.kind,
             limit: limit + 1,
             reach: ctx().reach,
+            // A Project member looks for deliverables; its team files come from read_team.
+            ...(only && { teamFiles: false }),
           });
           const artifacts = found.slice(0, limit);
           return Promise.resolve(

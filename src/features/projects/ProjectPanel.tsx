@@ -115,7 +115,9 @@ export function ProjectPanel({
   const [folded, setFolded] = useState<FoldedGroups>({});
   const homeOffset = useRef(0);
 
-  useEscapeLayer(depth > 0, onBack);
+  // Settings opens over the panel, and Escape is then its own.
+  const settingsOpen = useStoreSelector((state) => state.settingsOpen);
+  useEscapeLayer(depth > 0 && !settingsOpen, onBack);
 
   const openWithReturnFocus = (nextView: PanelView, fallbackTriggerId?: string) => {
     const active = typeof document !== 'undefined' ? document.activeElement : null;

@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from 'react';
+import type { ComponentType } from 'react';
 import { BookOpen, Brain, FileText, Pencil } from '@droidex/icons';
 import { rowFill } from '../../components/ui/Row';
 import { formatRelativeTime } from '../../lib/time';
@@ -11,15 +11,14 @@ export const CONTEXT_ICONS = {
   index: BookOpen,
 } satisfies Record<string, ComponentType<{ className?: string }>>;
 
-/** One document: who wrote it and when, what it weighs, and one action on it. */
+/** One document: who wrote it and when, and what it weighs. */
 export function ContextRow({
   icon: Icon,
   title,
   by,
   updatedAt,
   tokens,
-  swatch,
-  action,
+
   trigger,
   onOpen,
 }: {
@@ -28,10 +27,6 @@ export function ContextRow({
   by?: string;
   updatedAt?: number;
   tokens?: number;
-  /** How strongly its part of the meter is drawn. */
-  swatch?: number;
-  /** Takes the size's place while the row is under the pointer or has focus. */
-  action?: ReactNode;
   trigger: string;
   onOpen: () => void;
 }) {
@@ -53,18 +48,8 @@ export function ContextRow({
         {from && <p className="truncate text-caption text-muted">{from}</p>}
       </div>
       {tokens !== undefined && (
-        <span className="flex shrink-0 items-center gap-2 text-caption tabular-nums text-muted">
-          {tokenCount(tokens)}
-          {swatch !== undefined && (
-            <span
-              aria-hidden="true"
-              className="size-2 rounded-full bg-secondary"
-              style={{ opacity: swatch }}
-            />
-          )}
-        </span>
+        <span className="shrink-0 text-caption tabular-nums text-muted">{tokenCount(tokens)}</span>
       )}
-      {action && <span className="relative shrink-0">{action}</span>}
     </div>
   );
 }

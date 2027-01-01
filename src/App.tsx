@@ -788,12 +788,21 @@ function AppShell() {
     toggleUtilityPane,
   });
 
+  const otherAgentsUnready = useStoreSelector(
+    ({ providerStatuses }) =>
+      providerStatuses.length > 0 &&
+      !providerStatuses.some(
+        (status) => status.provider !== 'droid' && status.readiness === 'ready',
+      ),
+  );
   const setupBlocker =
     !showWizard &&
     !embedded &&
     onboard.ready &&
     onboard.onboarding?.completed === true &&
-    hasSetupBlocker(onboard.env);
+    hasSetupBlocker(onboard.env) &&
+    // Only Droid's setup is unfinished: another ready agent runs without it.
+    otherAgentsUnready;
   const showBanner = !bannerDismissed && setupBlocker;
   // Banners stack above the title row; the floating window controls sit just
   // below whatever is showing.

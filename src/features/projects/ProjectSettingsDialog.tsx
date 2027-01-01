@@ -183,14 +183,6 @@ function GeneralPage({ project }: { project: ProjectView }) {
           void change(() => setProjectLook(project.id, { mark }));
         }}
       />
-      <ProjectInstructions project={project} />
-      <ProjectModels project={project} />
-      {error && (
-        <p role="alert" className="text-body text-danger">
-          {error}
-        </p>
-      )}
-      {/* The row brings its own inset, which the page already has. */}
       <div className="-mx-4">
         <SettingRow
           label="Unattended mode"
@@ -212,6 +204,17 @@ function GeneralPage({ project }: { project: ProjectView }) {
             }}
           />
         </SettingRow>
+      </div>
+      {project.unattended && <UnattendedActivity project={project} period={project.unattended} />}
+      <ProjectInstructions project={project} />
+      <ProjectModels project={project} />
+      {error && (
+        <p role="alert" className="text-body text-danger">
+          {error}
+        </p>
+      )}
+      {/* The row brings its own inset, which the page already has. */}
+      <div className="-mx-4">
         <SettingRow
           label="Remove merged worktrees"
           description="Frees their disk space once a finished task’s work is in the Project branch. Anything unsaved keeps them."
@@ -226,7 +229,6 @@ function GeneralPage({ project }: { project: ProjectView }) {
           />
         </SettingRow>
       </div>
-      {project.unattended && <UnattendedActivity project={project} period={project.unattended} />}
       <RoutingRationaleSection
         project={project}
         detail={detail}

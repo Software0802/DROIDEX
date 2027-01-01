@@ -262,13 +262,24 @@ test('Bypass cannot delegate gates, persistent access, opaque steps or the leadâ
 test('a cancelled, downgraded or replaced review stays withdrawn across replay and restart', async (t) => {
   const { h, lead, ask, record, flush, id, projects, ticket, decide, interactions } =
     await reviewingLead(t);
-  const pending = ask('stop', 'git status');
-  await flush();
-  const stopped = ticket();
-  const reopened = await ProjectService.open(join(h.home, 'projects'), () => undefined);
-  assert.ok(!reopened.leadRecord(id).inbox.some((wake) => wake.nativeRequest));
-  interactions.cancelPending();
-  assert.equal(await pending, 'cancel');
+  const chat = h.provider.session('lead');
+  const after = chat.prompts.length + 1;
+  const busy = chat.deferNextStream();
+  const turn = h.handle({ type: 'session.send', appSessionId: lead, text: 'Check progress' });
+  let stopped: string;
+  try {
+    await chat.waitForPrompts(after);
+    const pending = ask('stop', 'git status');
+    await flush();
+    stopped = ticket();
+    const reopened = await ProjectService.open(join(h.home, 'projects'), () => undefined);
+    assert.ok(!reopened.leadRecord(id).inbox.some((wake) => wake.nativeRequest));
+    interactions.cancelPending();
+    assert.equal(await pending, 'cancel');
+  } finally {
+    busy.resolve();
+    await turn;
+  }
   await decide(stopped, 'allow', /no request/);
   const next = ask('downgrade', 'git status');
   await flush();

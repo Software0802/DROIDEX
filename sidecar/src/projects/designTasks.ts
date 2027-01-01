@@ -10,7 +10,7 @@ import type { LibraryService } from '../library/LibraryService.js';
 import type { ProjectService } from './ProjectService.js';
 import type { ProjectRecord, ProjectTask, TaskDesign } from './types.js';
 
-export interface DesignFrame {
+interface DesignFrame {
   designId: string;
   name: string;
   width: number;

@@ -41,6 +41,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const githubVcs = require('./github.cjs');
+const { useProfileDirectory } = require('./instanceIdentity.cjs');
 const { createTerminalManager } = require('./terminal.cjs');
 const { createTerminalSubscriptionRegistry } = require('./terminalPort.cjs');
 const { createPerformanceMetricsCollector } = require('./performanceMetrics.cjs');
@@ -136,6 +137,7 @@ const devInstance = app.isPackaged ? null : describeDevInstance();
 // Set only by quit paths that know their cause; a Dock, menu or signal quit leaves it null.
 let quitReason = null;
 const buildMetadata = readBuildMetadata();
+const appName = buildMetadata.appName || APP_NAME;
 const terminalManager = createTerminalManager({
   acquireAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
   defaultCwd: async () => {
@@ -288,7 +290,7 @@ const saveCanvasImage = createCanvasImageSave({
 const nativeBrowserShortcuts = createNativeBrowserShortcuts({ getMainWindow });
 const nativeBrowserManager = createNativeBrowserManager({
   app,
-  appName: APP_NAME,
+  appName,
   session,
   nativeImage,
   dialog,
@@ -320,7 +322,7 @@ const powerTier = createPowerTier({
   rssPressureBytes: MEMORY_PRESSURE_RSS_BYTES,
 });
 
-app.setName(APP_NAME);
+app.setName(appName);
 // Must run before the app is ready: the renderer loads transcript images through
 // this scheme, and Chromium only treats it as a normal, fetchable origin when it
 // is declared up front.
@@ -344,7 +346,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 // Overridable so a second dev instance (e.g. a feature worktree) can run beside
 // the main one without fighting over the Chromium profile lock.
-const userDataPath = userDataOverride || path.join(app.getPath('appData'), APP_NAME);
+const userDataPath = userDataOverride || path.join(app.getPath('appData'), appName);
 try {
   profileImport.finish(userDataPath);
 } catch (error) {
@@ -360,6 +362,7 @@ try {
   );
 }
 app.setPath('userData', userDataPath);
+useProfileDirectory(userDataPath);
 const privacyMode = createPrivacyMode({ userDataPath });
 if (!app.isPackaged) {
   // Electron turns SIGTERM, SIGINT and SIGHUP into the same clean exit 0 as a
@@ -427,7 +430,7 @@ const { registerLocalImageProtocol, registerFaviconProtocol, registerCanvasPrevi
 const notificationActivation = createNotificationActivation({ openMainWindow });
 const { deliverPendingNotificationOpen } = notificationActivation;
 const { createMainWindow, reloadFromMenu } = createMainWindowController({
-  appName: APP_NAME,
+  appName,
   devInstance,
   installWebviewAttachment,
   deliverPendingNotificationOpen,
@@ -472,7 +475,7 @@ app.whenReady().then(async () => {
   installApplicationMenu({
     Menu,
     app,
-    appName: APP_NAME,
+    appName,
     appUpdater,
     reload: reloadFromMenu,
     shell,

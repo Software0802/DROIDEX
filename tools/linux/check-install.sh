@@ -1,0 +1,163 @@
+#!/bin/bash
+# Installs the delivered package on this machine and uses it the only way it
+# allows: a display, a keyboard and screenshots. check-install.sh <package.deb>
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/session.sh"
+deb=$(realpath "$1")
+data="$HOME/.config/DROIDEX Dev"
+
+sudo apt-get install -y "$deb" 2>&1 | tee "$EVIDENCE_DIR/install.log"
+[ "$(command -v droidex-dev)" = /usr/bin/droidex-dev ] || fail 'droidex-dev is not on PATH'
+
+# The kernel restriction the installed AppArmor profile exists to satisfy.
+restricted=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)
+echo "kernel.apparmor_restrict_unprivileged_userns=$restricted" | tee "$EVIDENCE_DIR/system.txt"
+[ "$restricted" = 1 ] || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+[ -f /etc/apparmor.d/droidex-dev ] || fail 'no AppArmor profile was installed'
+
+start_desktop
+
+window() { xdotool search --onlyvisible --name DROIDEX | head -1 | grep .; }
+ready() { grep -q '^SIDECAR_READY ' "$app_log"; }
+shot() { import -window root "$EVIDENCE_DIR/$1.png"; }
+open_app() {
+  start_app "$1"
+  until_ok 90 window
+  until_ok 60 ready
+  sleep 8 # For the first paint; nothing outside the page can ask it.
+}
+quit_with_keyboard() {
+  xdotool windowfocus --sync "$(window)"
+  xdotool key --clearmodifiers ctrl+q
+  expect_clean_exit
+}
+
+first_run() {
+  open_app first-run
+  shot install-1-first-run
+  # Recorded only: real desktops are matched by the Wayland app id checked below.
+  xprop -id "$(window)" WM_CLASS | tee -a "$EVIDENCE_DIR/system.txt"
+  grep -q '^StartupWMClass=droidex-dev$' /usr/share/applications/droidex-dev.desktop ||
+    fail 'the launcher entry names another window class'
+
+  # The app starts with Chromium's sandbox on, under the installed profile. The
+  # window and browser pages turn it off for their own renderers in code, on
+  # macOS too; those are recorded, not failed.
+  ps -eo pid=,args= | grep '[/]opt/droidex-dev/' >"$EVIDENCE_DIR/processes.txt"
+  main=$(awk 'NF == 2 && $2 == "/opt/droidex-dev/droidex-dev" { print $1; exit }' "$EVIDENCE_DIR/processes.txt")
+  [ -n "$main" ] || fail 'no main process, or it was started with arguments'
+  sudo cat "/proc/$main/attr/current" | tee -a "$EVIDENCE_DIR/system.txt" | grep -q '^droidex-dev ' ||
+    fail 'the app does not run under its AppArmor profile'
+  zygotes=$(grep -- '--type=zygote' "$EVIDENCE_DIR/processes.txt" | grep -v -- '--no-zygote-sandbox' || true)
+  [ -n "$zygotes" ] || fail 'no sandboxing zygote'
+  if grep -q -- '--no-sandbox' <<<"$zygotes"; then fail 'the zygote runs without the sandbox'; fi
+  separated=0
+  for pid in $(awk '{ print $1 }' <<<"$zygotes"); do
+    [ "$(sudo readlink "/proc/$pid/ns/user")" = "$(readlink /proc/self/ns/user)" ] || separated=1
+  done
+  [ "$separated" = 1 ] || fail 'the sandbox has no user namespace of its own'
+  echo "renderers without a sandbox: $(grep -- '--type=renderer' "$EVIDENCE_DIR/processes.txt" |
+    grep -c -- '--no-sandbox' || true)" | tee -a "$EVIDENCE_DIR/system.txt"
+  grep -q 'utility-sub-type=node.mojom.NodeService' "$EVIDENCE_DIR/processes.txt" ||
+    fail 'the background service is not running'
+
+  [ -d "$data" ] || fail "no data folder at $data"
+  [ ! -e "$HOME/Library" ] || fail 'the app created a macOS folder'
+  quit_with_keyboard
+}
+
+# Past the welcome page, then Settings, by keyboard alone.
+settings() {
+  echo '{"version":1,"completed":true}' >"$data/onboarding.json"
+  open_app second-run
+  # After a few idle seconds Bot introduces itself over the whole window: Escape
+  # skips its film, and the first Tab stop after it is "Not now".
+  sleep 5
+  xdotool windowfocus --sync "$(window)"
+  xdotool key Escape
+  sleep 3
+  xdotool key Tab Return
+  sleep 3
+  shot install-2-app
+  xdotool key --clearmodifiers ctrl+comma
+  sleep 3
+  shot install-3-settings
+  tesseract "$EVIDENCE_DIR/install-3-settings.png" - 2>/dev/null | grep -q 'Keyboard shortcuts' ||
+    fail 'Ctrl+, did not open Settings'
+  quit_with_keyboard
+}
+
+# A packaged app must refuse to be driven through a debugging port.
+debug_port() {
+  start_app debug-port --remote-debugging-port=4111
+  until_ok 30 app_exited
+  if wait "$app_pid"; then fail 'the app accepted a debugging port'; fi
+  grep -q 'remote debugging is disabled' "$app_log" || fail 'the app exited for another reason'
+  until_ok 20 no_leftovers
+}
+
+# Real desktops run Wayland, which Xvfb is not.
+wayland() {
+  export XDG_RUNTIME_DIR
+  XDG_RUNTIME_DIR=$(mktemp -d)
+  (cd "$EVIDENCE_DIR" && exec weston --backend=headless --renderer=pixman --socket=droidex-wayland \
+    --width=1440 --height=900 --idle-time=0 --debug >weston.log 2>&1) &
+  weston_pid=$!
+  until_ok 20 test -S "$XDG_RUNTIME_DIR/droidex-wayland"
+  env -u DISPLAY WAYLAND_DISPLAY=droidex-wayland XDG_SESSION_TYPE=wayland WAYLAND_DEBUG=1 \
+    DROIDEX_CHECK_MARK=1 droidex-dev >"$EVIDENCE_DIR/wayland.log" 2>&1 &
+  app_pid=$!
+  app_log="$EVIDENCE_DIR/wayland.log"
+  until_ok 90 grep -q 'set_app_id("droidex-dev")' "$app_log"
+  until_ok 60 ready
+  sleep 8
+  (cd "$EVIDENCE_DIR" && WAYLAND_DISPLAY=droidex-wayland weston-screenshooter)
+  kill -TERM "$app_pid"
+  expect_clean_exit
+  kill "$weston_pid"
+}
+
+# A newer package replaces this one and keeps the data.
+upgrade() {
+  echo kept >"$data/check-sentinel"
+  work=$(mktemp -d)
+  dpkg-deb -R "$deb" "$work/package"
+  sed -i 's/^Version: .*/&+upgrade/' "$work/package/DEBIAN/control"
+  dpkg-deb --root-owner-group -Zgzip -b "$work/package" "$work/upgrade.deb"
+  sudo apt-get install -y "$work/upgrade.deb" 2>&1 | tee "$EVIDENCE_DIR/upgrade.log"
+  dpkg-query -W -f='${Version}\n' droidex-dev | grep -q '+upgrade$' || fail 'the upgrade did not apply'
+  [ "$(cat "$data/check-sentinel")" = kept ] || fail 'the upgrade lost data'
+  open_app upgraded
+  quit_with_keyboard
+}
+
+removal() {
+  sudo apt-get remove -y droidex-dev 2>&1 | tee "$EVIDENCE_DIR/remove.log"
+  [ ! -e /opt/droidex-dev ] || fail 'the program is still installed'
+  [ ! -e /usr/bin/droidex-dev ] || fail 'the command is still installed'
+  [ ! -e /etc/apparmor.d/droidex-dev ] || fail 'the AppArmor profile file remains'
+  if sudo grep -q '^droidex-dev ' /sys/kernel/security/apparmor/profiles; then
+    fail 'the AppArmor profile is still loaded'
+  fi
+  [ "$(cat "$data/check-sentinel")" = kept ] || fail 'removing the package lost data'
+}
+
+# Each stage runs even after another failed, so one run shows every problem. A
+# stage is a subshell of its own, so that `set -e` still stops inside it.
+failed=()
+for stage in first_run settings debug_port wayland upgrade removal; do
+  echo "== $stage"
+  set +e
+  (
+    set -e
+    "$stage"
+  )
+  status=$?
+  set -e
+  [ "$status" = 0 ] || failed+=("$stage")
+  # Whatever a failed stage left running would spoil the next one.
+  leftovers | awk '{print $1}' | xargs -r kill -9 || true
+done
+[ "${#failed[@]}" = 0 ] || fail "stages: ${failed[*]}"
+echo 'install check passed' | tee -a "$EVIDENCE_DIR/system.txt"

@@ -10,7 +10,6 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
-  useState,
   useSyncExternalStore,
 } from 'react';
 import { Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
@@ -27,13 +26,16 @@ import { ghostText } from './ghostText';
 import { inlineSkills, setKnownSkills } from './inlineSkills';
 import { isLongPaste } from '../../lib/pastedText';
 import { noteComposerInteractive } from '../../lib/rendererPerf';
-import { offerDictationField, type DictationField } from '../../features/dictation/fields';
+import {
+  offerDictationField,
+  spaceDictation,
+  type DictationField,
+} from '../../features/dictation/fields';
 import {
   attachDictation,
   getDictationHint,
   subscribeNotice,
 } from '../../features/dictation/runtime';
-import { DictationNotice } from '../../features/dictation/DictationNotice';
 import { useVoiceCallActive } from '../../features/voice/VoiceProvider';
 
 export interface ComposerHandle {
@@ -85,6 +87,7 @@ interface ComposerEditorProps {
   onPasteLongText: (text: string) => void;
   // The editor loads lazily; edits queued before it exists apply on this.
   onReady: () => void;
+  onDictationField: (field: DictationField | null) => void;
 }
 
 function emptyFieldText(
@@ -115,11 +118,11 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
     onPasteFiles,
     onPasteLongText,
     onReady,
+    onDictationField,
   },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [dictationField, setDictationField] = useState<DictationField | null>(null);
   const withdrawDictationRef = useRef<(() => void) | null>(null);
   const dictationHint = useSyncExternalStore(subscribeNotice, getDictationHint, () => undefined);
   const isCallActive = useVoiceCallActive();
@@ -204,13 +207,10 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
         const words = text.trim();
         if (!words) return;
         const doc = view.state.doc;
-        const isWord = (char: string) => /[\p{Script=Latin}\p{N}]/u.test(char);
         const before = dictationAt > 0 ? doc.sliceString(dictationAt - 1, dictationAt) : '';
         const after = dictationAt < doc.length ? doc.sliceString(dictationAt, dictationAt + 1) : '';
-        const lead = before && isWord(before) && isWord(words.charAt(0)) ? ' ' : '';
-        const tail = after && isWord(after) && isWord(words.charAt(words.length - 1)) ? ' ' : '';
         view.dispatch({
-          changes: { from: dictationAt, insert: `${lead}${words}${tail}` },
+          changes: { from: dictationAt, insert: spaceDictation(words, before, after) },
           annotations: Transaction.userEvent.of('input.dictation'),
         });
       },
@@ -221,7 +221,7 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
     const withdrawDictation = offerDictationField(field);
     withdrawDictationRef.current = withdrawDictation;
     const detachDictation = attachDictation(isCallActive);
-    setDictationField(field);
+    onDictationField(field);
     // The composer's keydown handling runs before the editor's: capture on the
     // host sees events headed for the content element first, and stopping
     // propagation keeps the editor keymap out of keys it must not interpret.
@@ -268,8 +268,9 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
     () => () => {
       withdrawDictationRef.current?.();
       withdrawDictationRef.current = null;
+      onDictationField(null);
     },
-    [],
+    [onDictationField],
   );
 
   useEffect(() => {
@@ -343,10 +344,7 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
   );
 
   return (
-    <>
-      <div ref={hostRef} className="w-full text-prose text-primary" onContextMenu={onContextMenu} />
-      {dictationField && <DictationNotice field={dictationField} />}
-    </>
+    <div ref={hostRef} className="w-full text-prose text-primary" onContextMenu={onContextMenu} />
   );
 });
 

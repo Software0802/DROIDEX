@@ -114,6 +114,9 @@ import { submitComposerPrompt, type SubmitMode } from './composer/submitComposer
 import { useDraftEditing } from './composer/useDraftEditing';
 import { useFocusAfterChipRemoved } from './composer/useFocusAfterChipRemoved';
 import type { ComposerHandle } from './composer/ComposerEditor';
+import { DictationButton, DictationNotice } from './composer/ComposerDictation';
+import { dictationApi } from '../features/dictation/api';
+import type { DictationField } from '../features/dictation/fields';
 import { DraftSelections, type DraftSelection } from './composer/DraftSelections';
 import ComposerMenu from './ComposerMenu';
 import { useComposerSlashCommands } from './composer/useComposerSlashCommands';
@@ -644,6 +647,7 @@ export default function PromptInput({
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [turnStarting, setTurnStarting] = useState(false);
   const editorRef = useRef<ComposerHandle>(null);
+  const [dictationField, setDictationField] = useState<DictationField | null>(null);
   const editorCardRef = useRef<HTMLDivElement>(null);
   // Flips once the lazy editor mounts, so a caret queued for it is applied.
   const [editorReady, setEditorReady] = useState(false);
@@ -1870,6 +1874,7 @@ export default function PromptInput({
     };
   }, [needsPreview, chipCount]);
   const stopBesideSend = isLive && hasContent && !turnStarting && !voiceHere;
+  const showDictation = Boolean(dictationApi());
   // Reserve room for both actions so the draft and chips don't sit under them.
   const actionsWide = stopBesideSend || voiceHere;
   let fieldStyle = ROW_FIELD;
@@ -1886,6 +1891,12 @@ export default function PromptInput({
   } else if (voiceHere || stopBesideSend) {
     fieldStyle = TWO_ACTION_ROW_FIELD;
     fieldInsets = TWO_ACTION_ROW_FIELD_INSETS;
+  }
+  if (showDictation && (fieldStyle === ROW_FIELD || fieldStyle === TWO_ACTION_ROW_FIELD)) {
+    fieldStyle = {
+      ...fieldStyle,
+      '--composer-trail': `calc(${fieldStyle['--composer-trail']} + var(--size-control-md) + 8px)`,
+    };
   }
 
   // Autonomy: read-only for a Project worker, whose
@@ -2057,6 +2068,11 @@ export default function PromptInput({
         if (touch) event.preventDefault();
       }}
     >
+      {showDictation && dictationField && (
+        <Suspense fallback={null}>
+          <DictationButton field={dictationField} />
+        </Suspense>
+      )}
       {stopBesideSend && <StopBesideSend onStop={stopTurn} />}
       <div ref={scheduleAnchorRef}>{actionSlotContent}</div>
     </div>
@@ -2265,6 +2281,11 @@ export default function PromptInput({
             </Suspense>
           )}
 
+          {showDictation && dictationField && !questionCoversField && (
+            <Suspense fallback={null}>
+              <DictationNotice field={dictationField} />
+            </Suspense>
+          )}
           <div
             // A phone's chip row reads this width to drop the autonomy label:
             // the field's, which a running turn's Stop does not change.
@@ -2307,6 +2328,7 @@ export default function PromptInput({
                 }}
                 onPasteFiles={addComposerFiles}
                 onPasteLongText={addPastedText}
+                onDictationField={setDictationField}
                 onReady={() => {
                   setEditorReady(true);
                 }}
@@ -2320,7 +2342,13 @@ export default function PromptInput({
                 'absolute bottom-0 left-2 flex min-w-0 items-center gap-1',
                 phone && (actionsWide ? 'right-24' : 'right-12'),
               )}
-              style={{ height: ROW_HEIGHT }}
+              style={{
+                height: ROW_HEIGHT,
+                right:
+                  phone && showDictation
+                    ? `calc(${actionsWide ? '6rem' : '3rem'} + var(--size-control-md) + 8px)`
+                    : undefined,
+              }}
             >
               <AddMenu
                 open={addMenuOpen}

@@ -5,18 +5,19 @@ import { joinOverlap } from './overlap';
 import { trackMicrophoneRelease, waitForMicrophoneRelease } from './microphone';
 
 export type DictationState = 'idle' | 'starting' | 'recording' | 'processing';
+type Trigger = 'key' | 'button';
 export interface DictationOptions {
   transcribe(
     samples: Float32Array,
     sampleRate: number,
     signal: AbortSignal,
   ): Promise<DictationResult>;
-  onState(state: DictationState): void;
+  onState(state: DictationState, field: DictationField, cancelled: boolean): void;
   onError(error: unknown): void;
   onPieceError?(error: unknown): void;
   onBoundaryUncertain?(): void;
   isAvailable(): boolean;
-  onUnavailable?(): void;
+  onUnavailable?(field: DictationField, trigger: Trigger): void;
   callMuteAction?(): (() => void) | undefined;
   key(): 'AltRight' | 'MetaRight' | 'ControlRight';
 }
@@ -38,6 +39,8 @@ interface Session {
   finishRequested: boolean;
   queue: Promise<void>;
   abort: AbortController;
+  // A click-to-record draft changes only once the whole recording finishes.
+  pendingText?: string[];
   previous?: { result: DictationResult; seconds: number };
 }
 
@@ -46,11 +49,11 @@ const HOLD_MS = 250;
 // short click or burst of noise cannot become a transcription.
 const MIN_CLIP_SAMPLES = 16000 * 0.4;
 
-/** One listener owns the microphone for all offered fields in this window. */
-export function followDictationKey(
+/** One controller owns the microphone for all offered fields in this window. */
+export function createDictationController(
   options: DictationOptions,
   createRecorder: () => Recorder,
-): () => void {
+) {
   let session: Session | undefined;
   let press:
     | {
@@ -62,9 +65,9 @@ export function followDictationKey(
       }
     | undefined;
   let state: DictationState = 'idle';
-  const setState = (next: DictationState) => {
+  const setState = (next: DictationState, one: Session, cancelled = false) => {
     state = next;
-    options.onState(next);
+    options.onState(next, one.field, cancelled);
   };
   const current = (one: Session) => session === one;
   const cancel = () => {
@@ -75,7 +78,11 @@ export function followDictationKey(
     one.recorder.stop();
     trackMicrophoneRelease(one.recorder.whenReleased());
     one.field.cancel();
-    setState('idle');
+    setState('idle', one, true);
+  };
+  const insert = (one: Session, text: string) => {
+    if (one.pendingText) one.pendingText.push(text);
+    else one.field.insert(text);
   };
   const enqueue = (one: Session, piece: Promise<PcmClip>) => {
     // Observe failures immediately even if an earlier transcription is still running.
@@ -104,19 +111,19 @@ export function followDictationKey(
       if (overlap > 0 && one.previous) {
         const joined = joinOverlap(one.previous.result, one.previous.seconds, recognized, overlap);
         if (joined.uncertain) {
-          one.field.insert('[Check voice segment boundary]');
+          insert(one, '[Check voice segment boundary]');
           options.onBoundaryUncertain?.();
         }
         text = joined.text;
       }
-      if (text) one.field.insert(text);
+      if (text) insert(one, text);
       one.previous = { result: recognized, seconds: result.clip.samples.length / 16000 };
     });
     // Record failure now rather than leaving a rejected promise unobserved.
     one.queue = one.queue.catch((error: unknown) => {
       if (current(one)) {
         one.previous = undefined;
-        one.field.insert('[Voice input could not transcribe this part]');
+        insert(one, '[Voice input could not transcribe this part]');
         options.onPieceError?.(error);
       }
     });
@@ -127,19 +134,19 @@ export function followDictationKey(
       one.finishRequested = true;
       return;
     }
-    setState('processing');
+    setState('processing', one);
     enqueue(one, one.recorder.endCapture());
     one.recorder.stop();
     void one.queue.then(() => {
       if (!current(one)) return;
+      for (const text of one.pendingText ?? []) one.field.insert(text);
       one.field.cancel();
       session = undefined;
-      setState('idle');
+      setState('idle', one);
     });
   };
-  const start = () => {
+  const start = (field = focusedDictationField(), trigger: Trigger = 'key') => {
     if (session || !options.isAvailable()) return;
-    const field = focusedDictationField();
     if (!field) return;
     const one: Session = {
       field,
@@ -148,6 +155,7 @@ export function followDictationKey(
       finishRequested: false,
       queue: Promise.resolve(),
       abort: new AbortController(),
+      pendingText: trigger === 'button' ? [] : undefined,
     };
     session = one;
     field.begin();
@@ -157,7 +165,7 @@ export function followDictationKey(
     one.recorder.onLimitReached = () => {
       finish(one);
     };
-    setState('starting');
+    setState('starting', one);
     void waitForMicrophoneRelease()
       .then(async () => {
         if (!current(one)) return;
@@ -168,7 +176,7 @@ export function followDictationKey(
         }
         one.recorder.beginCapture();
         one.ready = true;
-        setState('recording');
+        setState('recording', one);
         if (one.finishRequested) finish(one);
       })
       .catch((error: unknown) => {
@@ -181,15 +189,35 @@ export function followDictationKey(
     if (press?.timer) clearTimeout(press.timer);
     press = undefined;
   };
+  const toggle = (field: DictationField) => {
+    if (session) {
+      if (session.field !== field) return false;
+      finish(session);
+      return true;
+    }
+    clearPress();
+    if (options.isAvailable()) start(field, 'button');
+    else options.onUnavailable?.(field, 'button');
+    return true;
+  };
   const down = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && session) {
       event.preventDefault();
+      event.stopImmediatePropagation();
       clearPress();
       cancel();
       return;
     }
     // The composer must not send a draft while its voice input is pending.
-    if (event.key === 'Enter' && session) {
+    if (
+      event.key === 'Enter' &&
+      session &&
+      !(
+        typeof HTMLElement !== 'undefined' &&
+        event.target instanceof HTMLElement &&
+        event.target.hasAttribute('data-dictation-toggle')
+      )
+    ) {
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
@@ -209,7 +237,8 @@ export function followDictationKey(
       return;
     }
     if (!options.isAvailable()) {
-      options.onUnavailable?.();
+      const field = focusedDictationField();
+      if (field) options.onUnavailable?.(field, 'key');
       return;
     }
     event.preventDefault();
@@ -257,7 +286,7 @@ export function followDictationKey(
   window.addEventListener('blur', blur);
   window.addEventListener('droidex:voice-start', blur);
   window.addEventListener('droidex:dictation-settings-changed', blur);
-  return () => {
+  const stop = () => {
     blur();
     stopWatchingFields();
     window.removeEventListener('keydown', down, true);
@@ -266,4 +295,5 @@ export function followDictationKey(
     window.removeEventListener('droidex:voice-start', blur);
     window.removeEventListener('droidex:dictation-settings-changed', blur);
   };
+  return { toggle, stop };
 }

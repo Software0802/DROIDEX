@@ -358,6 +358,8 @@ function WakeComposer({
   return (
     <>
       <CompactComposer
+        key={project.id}
+        dictation
         value={text}
         onChange={setText}
         onSend={() => void send()}

@@ -6,7 +6,7 @@ import type { DictationField } from './fields';
 import { MicrophoneNotice } from './MicrophoneNotice';
 import { dismissNotice, getNotice, subscribeNotice } from './runtime';
 
-export function DictationNotice({ field }: { field: DictationField }) {
+export default function DictationNotice({ field }: { field: DictationField }) {
   const dispatch = useStoreDispatch();
   const notice = useSyncExternalStore(
     subscribeNotice,
@@ -47,14 +47,17 @@ export function DictationNotice({ field }: { field: DictationField }) {
       className="flex flex-wrap items-center gap-2 px-3 text-caption text-muted"
     >
       <span>{notice.text}</span>
-      {notice.kind === 'model' && (
+      {(notice.kind === 'model' || notice.kind === 'disabled') && (
         <Button
           size="sm"
           variant="ghost"
           onClick={() => {
             dispatch({
               type: 'OPEN_SETTINGS',
-              request: { tab: 'General', setting: 'Voice model' },
+              request: {
+                tab: 'General',
+                setting: notice.kind === 'model' ? 'Voice model' : 'Voice input',
+              },
             });
           }}
         >

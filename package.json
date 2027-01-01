@@ -67,6 +67,7 @@
     "perf:gates": "npm --prefix sidecar run perf:replay -- --gates --enforce-gates",
     "perf:ab-probes": "tsx tools/perf-ab-probes.ts",
     "perf:canvas": "tsx tests/perf/canvas/run.ts",
+    "perf:project": "tsx tests/perf/project/run.ts",
     "gui-bench:seed": "tsx tools/gui-bench-seed.ts",
     "gui-bench:run": "tsx tools/gui-bench-run.ts",
     "precommit": "node tools/precommit.mjs",

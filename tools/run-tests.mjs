@@ -25,6 +25,7 @@ const SUITES = {
   frontend: {
     cwd: root,
     globs: ['src/**/*.test.ts', 'tools/**/*.test.ts', 'packages/protocol/src/**/*.test.ts'],
+    preload: 'sidecar/src/testing/isolatedTestEnv.ts',
   },
   sidecar: {
     cwd: join(root, 'sidecar'),

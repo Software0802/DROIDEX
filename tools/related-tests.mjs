@@ -4,6 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path/posix';
+import { gitExcludePathspecs, isLocalCheck } from './local-check-exclusions.mjs';
 
 const TEST_FILE = /\.test\.(ts|cjs)$/;
 const SOURCE_FILE = /\.(ts|tsx|js|mjs|cjs)$/;
@@ -28,8 +29,25 @@ function git(root, ...args) {
 export function changedFiles(root, base) {
   const mergeBase = git(root, 'merge-base', base, 'HEAD')[0].trim();
   return [
-    ...git(root, 'diff', '--name-only', '--no-renames', '-z', mergeBase),
-    ...git(root, 'ls-files', '--others', '--exclude-standard', '-z'),
+    ...git(
+      root,
+      'diff',
+      '--name-only',
+      '--no-renames',
+      '-z',
+      mergeBase,
+      ...(isLocalCheck() ? ['--', '.', ...gitExcludePathspecs()] : []),
+    ),
+    ...git(
+      root,
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      '.',
+      ...(isLocalCheck() ? gitExcludePathspecs() : []),
+    ),
   ];
 }
 
@@ -56,11 +74,21 @@ function importedFile(files, from, path) {
 export function relatedTests(root, changed) {
   // A deleted file has no code of its own, but whatever still imports it counts.
   const known = [
-    ...git(root, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'),
+    ...git(
+      root,
+      'ls-files',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      '.',
+      ...(isLocalCheck() ? gitExcludePathspecs() : []),
+    ),
     ...changed,
   ];
   // The held-out suite runs in CI only and is never read here.
-  const files = new Set(known.filter((file) => !file.startsWith('sidecar/regression/')));
+  const files = new Set(known);
 
   const importers = new Map();
   for (const file of files) {

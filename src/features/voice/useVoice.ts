@@ -106,16 +106,16 @@ export function useVoice(
   // Asked once per conversation rather than once per chat: what the renderer
   // knows about a chat's voice does not outlive a closed runtime, so a later
   // conversation would otherwise be left with an empty list.
-  const asked = useRef<string | null>(null);
+  const asked = useRef(false);
   useEffect(() => {
-    if (!appSessionId || placement === 'off') {
-      asked.current = null;
+    if (status !== 'live') {
+      asked.current = false;
       return;
     }
-    if (status !== 'live' || asked.current === appSessionId) return;
-    asked.current = appSessionId;
+    if (asked.current) return;
+    asked.current = true;
     session.refreshVoices();
-  }, [appSessionId, placement, session, status]);
+  }, [session, status]);
 
   // Reading another chat takes the conversation down to the bar whether it was
   // docked or full: a surface over someone else's chat would cover the

@@ -242,6 +242,7 @@ export function followRevision(
   if (frame.revisionId === draft.element.revisionId) return draft;
   const { build } = frame;
   if (build.status === 'ready' && build.revisionId === frame.revisionId) {
+    if (!('elements' in build)) return draft;
     const site = build.elements.find(
       (element) =>
         element.file === draft.site.file &&

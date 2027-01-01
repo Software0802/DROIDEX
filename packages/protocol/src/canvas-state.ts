@@ -1,6 +1,8 @@
 import type { z } from 'zod/v3';
 import type {
   canvasBuildStateSchema,
+  canvasBuildSummarySchema,
+  canvasBuildDetailsSchema,
   canvasDiagnosticSchema,
   designSystemAdherenceSchema,
   outlineNodeSchema,
@@ -109,15 +111,23 @@ export type SourceOutline = z.infer<typeof sourceOutlineSchema>;
 
 /** One design's build state and the attempt it belongs to. */
 export type CanvasBuildState = z.infer<typeof canvasBuildStateSchema>;
+export type CanvasBuildSummary = z.infer<typeof canvasBuildSummarySchema>;
+export type CanvasBuildDetails = z.infer<typeof canvasBuildDetailsSchema>;
 
 /** What one design's build is doing, on its own. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type CanvasBuildOutcome = DistributiveOmit<CanvasBuildState, 'generation'>;
 
-export type CanvasFrame = z.infer<typeof canvasFrameSchema>;
+type FrameSummary = z.infer<typeof canvasFrameSchema>;
+/** A frame can also hold the exact build details a reader asked for. */
+export type CanvasFrame =
+  | FrameSummary
+  | (Omit<FrameSummary, 'build'> & { build: CanvasBuildState });
 
 // `sequence` orders renderer projections; it is not the source CAS token.
-export type CanvasSnapshot = z.infer<typeof canvasSnapshotSchema>;
+export type CanvasSnapshot = Omit<z.infer<typeof canvasSnapshotSchema>, 'frames'> & {
+  frames: CanvasFrame[];
+};
 
 /** A frame as a change reports it: its build travels apart, and only when it changed. */
 export type ChangedFrame = z.infer<typeof changedFrameSchema>;

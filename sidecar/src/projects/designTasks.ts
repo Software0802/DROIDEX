@@ -149,13 +149,13 @@ export class ProjectDesigns {
   private async update(
     projectId: string,
     taskId: string,
-    change: (design: TaskDesign | undefined) => TaskDesign | undefined,
+    change: (design: TaskDesign | undefined, task: ProjectTask) => TaskDesign | undefined,
     tell?: string,
-  ): Promise<void> {
-    await this.projects.changeStops(projectId, (record) => {
+  ): Promise<boolean> {
+    return this.projects.changeStops(projectId, (record) => {
       const task = record.tasks.find((entry) => entry.id === taskId);
       if (!task) return undefined;
-      const design = change(task.design);
+      const design = change(task.design, task);
       if (design === task.design) return undefined;
       const tasks = record.tasks.map((entry) => (entry === task ? { ...task, design } : entry));
       return { record: { ...record, tasks }, ...(tell && { tell }) };
@@ -172,7 +172,9 @@ export class ProjectDesigns {
         ? design
         : { workerId, ...(design?.canvasId && !gone && { canvasId: design.canvasId }) },
     );
-    return () => this.update(projectId, taskId, () => before);
+    return async () => {
+      await this.update(projectId, taskId, () => before);
+    };
   }
 
   /** Records which canvas the drawing chat got, so a later run reopens it. */
@@ -219,6 +221,7 @@ export class ProjectDesigns {
     if (!record || record.archivedAt !== undefined)
       throw new Error('This Project is no longer active.');
     const task = record.tasks.find((entry) => entry.id === taskId);
+    if (task?.cancelled) throw new Error('This design task was cancelled.');
     const drawer = task?.design && task.workers.find((w) => w.id === task.design?.workerId);
     if (!task?.design || !drawer) throw new Error('This task has no design to approve.');
     const { studio, library } = this;
@@ -245,17 +248,22 @@ export class ProjectDesigns {
     const revisions = Object.fromEntries(frames.map((f) => [f.designId, f.revisionId]));
     if (!sameRevisions(revisions, (await studio.frames(canvasId)) ?? []))
       throw new Error('The design changed while it was being saved. Look again, then approve.');
-    await this.update(
+    const saved = await this.update(
       projectId,
       taskId,
-      (design) =>
-        design && {
+      (design, current) => {
+        if (current.cancelled) throw new Error('This design task was cancelled.');
+        if (design?.workerId !== drawer.id || (design.canvasId && design.canvasId !== canvasId))
+          throw new Error('The design task changed. Look again, then approve.');
+        return {
           workerId: design.workerId,
           canvasId,
           approval: { at: Date.now(), revisions, files },
-        },
+        };
+      },
       `The user approved the screens of ${names(task)}. The approved pictures and source are in the Library, and each worker building on them gets the paths. Tasks that depend on ${taskId} start now. If ${drawer.id} is still open, end it with interrupt_agent, then resolve ${taskId}.`,
     );
+    if (!saved) throw new Error('This design task is no longer available.');
   }
 }
 

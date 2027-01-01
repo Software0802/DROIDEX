@@ -1,5 +1,6 @@
 import type {
   CanvasFrame,
+  CanvasBuildState,
   DesignSystemAdherence,
   RevisionRef,
   SourceFiles,
@@ -7,7 +8,7 @@ import type {
 
 /** What a build pins its result to, as the canvas stands right now. */
 export interface BuildTarget {
-  frame: CanvasFrame;
+  frame: CanvasFrame & { build: CanvasBuildState };
   /** The revision this design falls back to, as the manifest records it. */
   lastWorkingRevisionId: string | null;
   /** The canvas's rule for holding designs to their kit. */

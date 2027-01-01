@@ -252,7 +252,7 @@ export function CanvasNote({ children }: { children: ReactNode }) {
   return <p className="text-label font-normal leading-relaxed text-secondary">{children}</p>;
 }
 
-function CanvasFailure({ children }: { children: ReactNode }) {
+export function CanvasFailure({ children }: { children: ReactNode }) {
   return (
     <p role="alert" className="text-label font-normal leading-relaxed text-danger">
       {children}

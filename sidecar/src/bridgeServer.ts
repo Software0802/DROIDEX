@@ -443,6 +443,24 @@ export function startBridgeServer(options: {
     const startedAt = performance.now();
     const data = JSON.stringify(message);
     const payloadBytes = Buffer.byteLength(data);
+    // A single canvas read must not take other canvases' subscriptions with it.
+    if (
+      (message.type === 'canvas.snapshot' || message.type === 'canvas.result') &&
+      ws.bufferedAmount + payloadBytes >= HARD_CLIENT_BUFFER_BYTES
+    ) {
+      const refusal = JSON.stringify({
+        type: 'canvas.result',
+        requestId: message.requestId,
+        ok: false,
+        error: {
+          code: 'storage_failed',
+          message: 'DROIDEX could not load this canvas data in one request. Try again.',
+        },
+      });
+      if (ws.bufferedAmount + Buffer.byteLength(refusal) < HARD_CLIENT_BUFFER_BYTES)
+        ws.send(refusal);
+      return;
+    }
     if (disconnectIfBackpressured(ws, payloadBytes)) return;
     ws.send(data);
     hotPathMetrics.recordTransport(performance.now() - startedAt, payloadBytes, 1);

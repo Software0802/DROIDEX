@@ -3,7 +3,7 @@
 // that picks, shows or sends an element uses this one shape.
 
 import type { PreviewFinding } from './previewDocument';
-import type { CanvasFrame, FrameRect, OutlineNode } from '@droidex/protocol';
+import type { CanvasBuildState, CanvasFrame, FrameRect, OutlineNode } from '@droidex/protocol';
 
 export interface PickedElement {
   designId: string;
@@ -51,7 +51,8 @@ export function elementSite(
   elementId: string,
 ) {
   const { build } = frame;
-  if (build.status !== 'ready' || build.revisionId !== revisionId) return undefined;
+  if (build.status !== 'ready' || build.revisionId !== revisionId || !('elements' in build))
+    return undefined;
   return build.elements.find((element) => element.elementId === elementId);
 }
 
@@ -77,7 +78,8 @@ export function pickedLayer(
   elementId: string,
 ): PickedLayer | undefined {
   const { build } = frame;
-  if (build.status !== 'ready' || build.revisionId !== revisionId) return undefined;
+  if (build.status !== 'ready' || build.revisionId !== revisionId || !('outline' in build))
+    return undefined;
   const { nodes } = build.outline;
   const rows = nodes.filter((node) => node.elementId === elementId);
   if (rows.length === 0) return undefined;
@@ -98,7 +100,7 @@ export function pickedLayer(
   return { row: drawsOnlyRow ? usage : row };
 }
 
-type ReadyBuild = Extract<CanvasFrame['build'], { status: 'ready' }>;
+type ReadyBuild = Extract<CanvasBuildState, { status: 'ready' }>;
 
 function siteOf(build: ReadyBuild, node: OutlineNode | undefined) {
   return build.elements.find((element) => element.elementId === node?.elementId);

@@ -29,7 +29,6 @@ import type {
   CanvasBuildState,
   CanvasChange,
   CanvasDiagnostic,
-  CanvasFrame,
   SourceElement,
   WriteReceipt,
 } from '@droidex/protocol';
@@ -304,7 +303,7 @@ export interface Board {
   fleet: CompilerFleet;
   deadlines: ReturnType<typeof fakeDeadlines>;
   changes: CanvasChange[];
-  frame(designId: string): CanvasFrame;
+  frame(designId: string): ReturnType<CanvasWorkspace['snapshot']>['frames'][number];
   create(...names: string[]): Promise<string[]>;
   write(designId: string, expected: string | null, text: string): Promise<WriteReceipt>;
   /** Resolves once a change published from now on reports that state. */

@@ -34,7 +34,6 @@ import {
 import { canvasChange, canvasSnapshot, canvasSummary, toFrame } from './canvasProjection.js';
 import { recordedArrange, recordedRevision } from './canvasReceipts.js';
 import type {
-  CanvasSnapshot,
   CanvasSummary,
   CreateFramesInput,
   CreateFramesResult,
@@ -115,7 +114,7 @@ export class CanvasWorkspace {
     }
   }
 
-  snapshot(canvasId: string): CanvasSnapshot {
+  snapshot(canvasId: string): ReturnType<typeof canvasSnapshot> {
     return canvasSnapshot(this.heads.require(canvasId), this.builds);
   }
 

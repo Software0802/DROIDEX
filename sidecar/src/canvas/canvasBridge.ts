@@ -5,6 +5,7 @@
 
 import { CanvasCaptures, type CanvasCapture } from './canvasCaptures.js';
 import { CanvasWatches } from './canvasWatches.js';
+import { canvasSnapshotForPane } from './canvasProjection.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { z } from 'zod/v3';
 import type {
@@ -34,6 +35,9 @@ import type { CanvasScopes } from './canvasScopes.js';
 import type { KitPreviews } from './kitPreviews.js';
 
 const MAX_PENDING_REQUESTS = 128;
+
+type CanvasReplyEvent = Extract<CanvasEvent, { type: 'canvas.snapshot' | 'canvas.result' }>;
+type CanvasResponse = CanvasReplyEvent | Extract<ServerEvent, { type: 'error' }>;
 
 const UNAVAILABLE = 'Canvas storage is unavailable. Reopen DROIDEX to try again.';
 const NO_PAGE = 'Canvas needs a renderer page ID. Reload DROIDEX.';
@@ -87,7 +91,7 @@ class CanvasDispatch {
   async run(
     command: Exclude<CanvasCommand, { type: 'canvas.reportCapture' }>,
     pageId: string | null,
-  ): Promise<CanvasEvent> {
+  ): Promise<CanvasReplyEvent> {
     try {
       if (command.type === 'canvas.subscribe' || command.type === 'canvas.unsubscribe')
         return await this.watch(command, pageId);
@@ -115,7 +119,7 @@ class CanvasDispatch {
   private async watch(
     command: Extract<CanvasCommand, { type: `canvas.${'subscribe' | 'unsubscribe'}` }>,
     pageId: string | null,
-  ): Promise<CanvasEvent> {
+  ): Promise<CanvasReplyEvent> {
     if (pageId === null) throw canvasError('invalid_input', NO_PAGE);
     if (command.type === 'canvas.unsubscribe') {
       this.watches.unwatch(pageId, command.canvasId);
@@ -127,14 +131,20 @@ class CanvasDispatch {
       };
     }
     const watch = this.watches.begin(pageId, command.canvasId);
-    const workspace = await this.workspace;
-    if (!this.watches.watch(watch)) throw canvasError('scope_expired', WATCH_ENDED);
-    // Opening a canvas is when its derived build cache is recovered, so the
-    // projection below already reports the frames that are building again, and
-    // the client that holds it is exactly the one watching for what extends it.
-    this.builds.requestRebuilds(workspace.snapshot(command.canvasId));
-    const snapshot = workspace.snapshot(command.canvasId);
-    return { type: 'canvas.snapshot', requestId: command.requestId, snapshot };
+    try {
+      const workspace = await this.workspace;
+      const snapshot = workspace.snapshot(command.canvasId);
+      if (!this.watches.watch(watch)) throw canvasError('scope_expired', WATCH_ENDED);
+      this.builds.requestRebuilds(snapshot);
+      return {
+        type: 'canvas.snapshot',
+        requestId: command.requestId,
+        snapshot: canvasSnapshotForPane(workspace.snapshot(command.canvasId)),
+      };
+    } catch (error) {
+      this.watches.fail(watch);
+      throw error;
+    }
   }
 
   private async answer(
@@ -208,6 +218,21 @@ class CanvasDispatch {
         workspace.snapshot(command.canvasId);
         workspace.previews.record(command.canvasId, command.report);
         return { kind: 'ok' };
+      case 'canvas.readBuildDetails': {
+        const { canvasId, designId, revisionId, generation } = command;
+        const build = workspace.buildTarget(canvasId, designId)?.frame.build;
+        if (
+          build?.status !== 'ready' ||
+          build.revisionId !== revisionId ||
+          build.generation !== generation
+        )
+          throw canvasError(
+            'stale_revision',
+            'This frame changed. Select it again to read its layers.',
+          );
+        const { elements, outline } = build;
+        return { kind: 'buildDetails', details: { elements, outline } };
+      }
       case 'canvas.readSource': {
         // The source drawer and history read one committed revision; an
         // uncommitted tree on disk is refused, and the head never moves.
@@ -225,7 +250,7 @@ class CanvasDispatch {
 
   private async readArtifact(
     command: Extract<CanvasCommand, { type: 'canvas.readArtifact' }>,
-  ): Promise<CanvasEvent> {
+  ): Promise<CanvasReplyEvent> {
     const canRebuild = this.watches.rebuildAuthority(command.canvasId, command.designId);
     await this.workspace;
     const artifact = await this.builds.readArtifact(
@@ -358,17 +383,28 @@ export function createCanvasCommandHandler(
   emit: (event: ServerEvent) => void,
   onPageGone: (listener: (pageId: string) => void) => () => void,
 ): {
-  handle: (command: unknown, pageId: string | null) => Promise<boolean>;
+  handle: (
+    command: unknown,
+    pageId: string | null,
+    respond?: (event: CanvasResponse) => void,
+  ) => Promise<boolean>;
   capture: CanvasCapture;
 } {
-  const requests = new Map<string, { input: string; reply: Promise<CanvasEvent>; done: boolean }>();
+  const requests = new Map<
+    string,
+    { input: string; reply: Promise<CanvasReplyEvent>; done: boolean }
+  >();
   const dispatch = new CanvasDispatch(ready, scopes, builds, previews, assets, emit, onPageGone);
 
-  const handle = async (value: unknown, pageId: string | null): Promise<boolean> => {
+  const handle = async (
+    value: unknown,
+    pageId: string | null,
+    respond: (event: CanvasResponse) => void = emit,
+  ): Promise<boolean> => {
     if (!isCanvasRequest(value)) return false;
     const parsed = canvasCommandSchema.safeParse(value);
     if (!parsed.success) {
-      emit(rejection(value, parsed.error));
+      respond(rejection(value, parsed.error));
       return true;
     }
     const command = parsed.data;
@@ -376,7 +412,7 @@ export function createCanvasCommandHandler(
     // and its PNG is not retained for request deduplication.
     if (command.type === 'canvas.reportCapture') {
       dispatch.captures.answer(command, pageId);
-      emit({
+      respond({
         type: 'canvas.result',
         requestId: command.requestId,
         ok: true,
@@ -387,7 +423,7 @@ export function createCanvasCommandHandler(
     const serialized = JSON.stringify(command);
     let entry = requests.get(command.requestId);
     if (entry && entry.input !== serialized) {
-      emit(
+      respond(
         failure(command.requestId, {
           code: 'invalid_input',
           message: 'Request identity was reused with different arguments. Use a new request ID.',
@@ -407,7 +443,7 @@ export function createCanvasCommandHandler(
         if (pending.done) requests.delete(key);
       }
       if (requests.size >= MAX_PENDING_REQUESTS) {
-        emit(
+        respond(
           failure(command.requestId, {
             code: 'storage_failed',
             message: 'Too many Canvas requests are in flight. Try again in a moment.',
@@ -424,7 +460,7 @@ export function createCanvasCommandHandler(
         else settled.done = true;
       });
     }
-    emit(await entry.reply);
+    respond(await entry.reply);
     return true;
   };
   return {
@@ -439,7 +475,7 @@ export function createCanvasCommandHandler(
  * source path and everything else is invalid input. Only the first issue's own
  * message travels; the raw validation error and the payload never do.
  */
-function rejection(value: Record<string, unknown>, error: z.ZodError): ServerEvent {
+function rejection(value: Record<string, unknown>, error: z.ZodError): CanvasResponse {
   // A failed parse always carries at least one issue.
   const [issue] = error.issues;
   const underSource = issue.path.some((key) => key === 'files' || key === 'deletedPaths');
@@ -454,7 +490,7 @@ function rejection(value: Record<string, unknown>, error: z.ZodError): ServerEve
   return { type: 'error', code: `canvas.${failed.code}`, message: failed.message };
 }
 
-function failure(requestId: string, error: CanvasError): CanvasEvent {
+function failure(requestId: string, error: CanvasError): CanvasReplyEvent {
   return { type: 'canvas.result', requestId, ok: false, error };
 }
 

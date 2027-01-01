@@ -33,7 +33,7 @@ import type { Bots } from './bot/Bots.js';
 import { readRemovalIntents } from './worktreeRemovalIntents.js';
 import { canvasShutdownReply, shutdownCanvas, shutdownSidecar } from './shutdown.js';
 import { unattendedWorking } from './projects/unattended.js';
-import type { BotCommand, BotReply, ClientCommand } from '@droidex/protocol';
+import type { BotCommand, BotReply, ClientCommand, ServerWireMessage } from '@droidex/protocol';
 import { hotPathMetrics } from './telemetry/hotPathMetrics.js';
 import { turnsLogged } from './usage/turnLog.js';
 import { UsageWorkerClient } from './usage/UsageWorkerClient.js';
@@ -211,7 +211,7 @@ const server = startBridgeServer({
     if (await handleLibraryCommand(command, reply)) return;
     if (await handleProjectCommand(command)) return;
     await manager.refuseBotTarget(command);
-    if (await handleCanvasCommand(command, pageId)) return;
+    if (await handleCanvasCommand(command, pageId, reply)) return;
     if (
       command.type.startsWith('automations.') &&
       (await (await loadAutomationManager()).handleBridgeCommand(command))
@@ -688,15 +688,21 @@ const canvasAdmission = new AbortController();
 async function handleCanvasCommand(
   command: ClientCommand,
   pageId: string | null,
+  reply?: (message: ServerWireMessage) => void,
 ): Promise<boolean> {
   if (!command.type.startsWith('canvas.')) return false;
+  const respond =
+    command.type === 'canvas.subscribe' || command.type.startsWith('canvas.read')
+      ? reply
+      : undefined;
   const rejection = canvasShutdownReply(command, canvasAdmission.signal);
   if (rejection) {
-    server.broadcast(rejection);
+    if (respond) respond(rejection);
+    else server.broadcast(rejection);
     return true;
   }
   const { bridge } = await loadCanvasSubsystem();
-  return bridge.handle(command, pageId);
+  return bridge.handle(command, pageId, respond);
 }
 
 let automationReady: Promise<AutomationManager> | null = null;

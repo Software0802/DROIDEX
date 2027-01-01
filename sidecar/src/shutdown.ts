@@ -72,7 +72,7 @@ export async function shutdownSidecar(stages: SidecarShutdownStages): Promise<vo
 export function canvasShutdownReply(
   command: ClientCommand,
   admission: AbortSignal,
-): CanvasEvent | null {
+): Extract<CanvasEvent, { type: 'canvas.result' }> | null {
   if (
     !admission.aborted ||
     !command.type.startsWith('canvas.') ||

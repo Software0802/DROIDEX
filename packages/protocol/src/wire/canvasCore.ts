@@ -149,18 +149,22 @@ export const canvasDiagnosticSchema = z
   })
   .strict();
 
-export const canvasBuildStateSchema = z.discriminatedUnion('status', [
+export const canvasBuildDetailsSchema = z.object({
+  elements: z.array(sourceElementSchema).max(CANVAS_LIMITS.maxSourceElements),
+  outline: sourceOutlineSchema,
+});
+
+const readyBuild = z.object({
+  status: z.literal('ready'),
+  revisionId: wireId,
+  artifactId: wireId,
+  diagnostics: z.array(canvasDiagnosticSchema).max(MAX_BUILD_DIAGNOSTICS),
+  generation: nonNegInt,
+});
+
+const otherBuilds = [
   z.object({ status: z.literal('pending'), generation: nonNegInt }),
   z.object({ status: z.literal('building'), revisionId: wireId, generation: nonNegInt }),
-  z.object({
-    status: z.literal('ready'),
-    revisionId: wireId,
-    artifactId: wireId,
-    elements: z.array(sourceElementSchema).max(CANVAS_LIMITS.maxSourceElements),
-    outline: sourceOutlineSchema,
-    diagnostics: z.array(canvasDiagnosticSchema).max(MAX_BUILD_DIAGNOSTICS),
-    generation: nonNegInt,
-  }),
   z.object({
     status: z.literal('failed'),
     revisionId: wireId,
@@ -173,6 +177,16 @@ export const canvasBuildStateSchema = z.discriminatedUnion('status', [
     revisionId: wireId.nullable(),
     generation: nonNegInt,
   }),
+] as const;
+
+export const canvasBuildStateSchema = z.discriminatedUnion('status', [
+  readyBuild.extend(canvasBuildDetailsSchema.shape),
+  ...otherBuilds,
+]);
+
+export const canvasBuildSummarySchema = z.discriminatedUnion('status', [
+  readyBuild,
+  ...otherBuilds,
 ]);
 
 export function isBuild(value: unknown): boolean {

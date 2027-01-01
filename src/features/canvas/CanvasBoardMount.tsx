@@ -366,6 +366,7 @@ export function CanvasBoardMount({
           <CanvasColumnTabs appSessionId={appSessionId} tab={columnTab} onTab={setColumnTab}>
             {elements !== null ? (
               <LayersPanel
+                canvasId={canvasId}
                 board={boardArea}
                 frames={frames}
                 selectedFrameIds={selectedFrameIds}

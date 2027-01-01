@@ -3,9 +3,18 @@
 // the element under the pointer. Previews report through `selections`; the
 // board draws the outlines and the panel from what this returns.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { elementStep, historyStep, isDeleteKey } from './boardKeys';
 import { canvasMessage, CanvasRequestError } from './client';
+import { canvasClient } from './canvasClient';
 import type { PreviewSelections } from './DesignPreview';
 import type {
   EditElementInput,
@@ -77,7 +86,7 @@ export function useElementEditor({
    * The pick waiting for its answer. A run reports only its latest command's
    * replies, so a report under another sequence answers a select.
    */
-  const picking = useRef<{ run: PreviewRun; sequence: number } | null>(null);
+  const picking = useRef<{ run: PreviewRun; sequence: number | null } | null>(null);
   /** Enter arrived while a pick was in flight, so it goes into the panel of what that finds. */
   const enterOnAnswer = useRef(false);
   /** A board Delete is waiting for its answer. */
@@ -88,6 +97,13 @@ export function useElementEditor({
     (designId, at) => runs.get(designId)?.run.hover(at) ?? Promise.resolve(null),
   );
   const { rerun } = hover;
+  useLayoutEffect(
+    () => () => {
+      picking.current = null;
+      enterOnAnswer.current = false;
+    },
+    [active, canvasId],
+  );
 
   const path = usePathShape(selection?.draft ?? null, runs);
 
@@ -124,6 +140,20 @@ export function useElementEditor({
   // The guest previews what the draft says. A report changes only `shown`, so
   // the guest's answer to this never sends it again.
   const draft = selection?.draft ?? null;
+  const selectedFrame = draft && frames.find((frame) => frame.designId === draft.element.designId);
+  useEffect(() => {
+    const build = selectedFrame && selectedFrame.build;
+    if (!selectedFrame || build?.status !== 'ready' || 'elements' in build) return;
+    let current = true;
+    void canvasClient
+      .loadBuildDetails(canvasId, selectedFrame.designId, build.revisionId)
+      .catch((failure: unknown) => {
+        if (current) setError(canvasMessage(failure));
+      });
+    return () => {
+      current = false;
+    };
+  }, [canvasId, selectedFrame]);
   useEffect(() => {
     const held = draft ? runs.get(draft.element.designId) : undefined;
     const next = draft && held?.revisionId === draft.element.revisionId ? held.run : null;
@@ -150,7 +180,10 @@ export function useElementEditor({
         choose(null);
         return;
       }
-      const site = siteOf(latest.current.frames, designId, revisionId, element.elementId);
+      const frame = canvasClient
+        .snapshotOf(latest.current.canvasId)
+        ?.frames.find((each) => each.designId === designId);
+      const site = frame && elementSite(frame, revisionId, element.elementId);
       if (!site) {
         run.select(null, STYLE_PROPERTIES);
         choose(null);
@@ -199,7 +232,8 @@ export function useElementEditor({
           }
           return;
         }
-        if (answersPick) answerPick(designId, revisionId, held.run, element);
+        if (answersPick && latest.current.active)
+          answerPick(designId, revisionId, held.run, element);
         // A select names the selected element, so its answer means something
         // only when the guest has lost that element.
         else if (element === null && selected) choose(null);
@@ -218,7 +252,33 @@ export function useElementEditor({
       }
       setError('');
       if (latest.current.selection?.draft.element.designId !== designId) choose(null);
-      picking.current = { run: held.run, sequence: held.run.pick(at, STYLE_PROPERTIES) };
+      const asked: NonNullable<typeof picking.current> = { run: held.run, sequence: null };
+      picking.current = asked;
+      const canvasId = latest.current.canvasId;
+      const stillPicking = () =>
+        picking.current === asked &&
+        latest.current.active &&
+        latest.current.canvasId === canvasId &&
+        runs.get(designId) === held;
+      const failed = (message: string) => {
+        if (!stillPicking()) return;
+        picking.current = null;
+        enterOnAnswer.current = false;
+        setError(message);
+      };
+      void canvasClient.loadBuildDetails(canvasId, designId, held.revisionId).then(
+        (frame) => {
+          if (!stillPicking()) return;
+          if (!frame) {
+            failed('This design is still building. Pick the element again once it has.');
+            return;
+          }
+          asked.sequence = held.run.pick(at, STYLE_PROPERTIES);
+        },
+        (error: unknown) => {
+          failed(canvasMessage(error));
+        },
+      );
       return true;
     };
 
@@ -477,10 +537,6 @@ function selectionIn(selection: ElementSelection | null, designId: string, revis
 }
 
 /** Where an element is written, known only once its revision has built. */
-function siteOf(frames: CanvasFrame[], designId: string, revisionId: string, elementId: string) {
-  const frame = frames.find((each) => each.designId === designId);
-  return frame && elementSite(frame, revisionId, elementId);
-}
 
 function sameElement(a: PreviewTarget | ElementEditDraft['element'], b: PreviewElement): boolean {
   return a.elementId === b.elementId && a.instancePath === b.instancePath;

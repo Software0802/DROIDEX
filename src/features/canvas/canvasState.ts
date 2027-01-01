@@ -38,7 +38,8 @@ export type CanvasPaneEvent =
   | { type: 'selected'; canvasId: string }
   | { type: 'attaching' }
   | { type: 'attach-failed'; message: string }
-  | { type: 'snapshot'; snapshot: CanvasSnapshot }
+  | { type: 'snapshot'; snapshot: CanvasSnapshot; details?: true }
+  | { type: 'load-failed'; canvasId: string; message: string }
   | { type: 'failed'; message: string }
   | { type: 'reopened' }
   // The toolbar's Source action (Task 5d binds it) and the drawer closing.
@@ -127,7 +128,10 @@ export function reduceCanvasPane(state: CanvasPaneState, event: CanvasPaneEvent)
       if (watchedCanvasId(state) !== snapshot.canvasId) return state;
       // A resync answers with a snapshot taken before the changes already
       // applied to this projection; rolling back to it would lose them.
-      if (state.status === 'ready' && snapshot.sequence <= state.snapshot.sequence) return state;
+      if (state.status === 'ready') {
+        if (snapshot.sequence < state.snapshot.sequence) return state;
+        if (snapshot.sequence === state.snapshot.sequence && !event.details) return state;
+      }
       // An emptied board forgets its place, so the frames that come next are fitted.
       const boardViewport =
         state.status === 'ready' && snapshot.frames.length > 0 ? state.boardViewport : undefined;
@@ -141,6 +145,10 @@ export function reduceCanvasPane(state: CanvasPaneState, event: CanvasPaneEvent)
     }
     case 'failed':
       return { status: 'failed', message: event.message };
+    case 'load-failed':
+      return watchedCanvasId(state) === event.canvasId
+        ? { status: 'failed', message: event.message }
+        : state;
     case 'reopened':
       return { status: 'opening' };
     case 'open-source':

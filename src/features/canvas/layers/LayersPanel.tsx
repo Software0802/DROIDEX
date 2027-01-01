@@ -46,6 +46,7 @@ import { useRestack } from './useRestack';
 type FrameEntry = Extract<LayerEntry, { kind: 'frame' }>;
 
 export interface LayersPanelProps {
+  canvasId: string;
   /** The board whose frames the rows light. */
   board: RefObject<HTMLElement | null>;
   /** Back to front, as the board stacks them. */
@@ -70,6 +71,7 @@ export interface LayersPanelProps {
 }
 
 export function LayersPanel({
+  canvasId,
   board,
   frames,
   selectedFrameIds,
@@ -89,7 +91,7 @@ export function LayersPanel({
   const tree = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const treeId = useId();
-  const { rows, fold, rowOf, reveal, readRest } = useLayerRows(frames, elements.runs);
+  const { rows, fold, rowOf, reveal, readRest } = useLayerRows(canvasId, frames, elements.runs);
   const keys = rows.map((row) => row.key);
   // A Row is one control tall.
   const rowPx = useStoreSelector((state) => uiSizePx('control-md', state.theme.spacing));

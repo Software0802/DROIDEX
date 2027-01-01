@@ -16,7 +16,9 @@ import {
   errorOf,
   createCanvas,
   createFrame,
+  answer,
 } from '../testing/canvasBridgeSupport.js';
+import { readyElementMap } from '../testing/canvasBuildFixtures.js';
 import {
   canvasRoot,
   observedFileSystem,
@@ -25,6 +27,41 @@ import {
 } from '../testing/canvasStorageSupport.js';
 import { deferred } from '../testing/deferred.js';
 import { CanvasScopes } from './canvasScopes.js';
+
+test('subscribing a ready frame leaves its exact revision’s source map to a separate read', async (t) => {
+  const { canvas, designId, receipt, elements } = await readyElementMap(t);
+  const { canvasId, workspace, builds } = canvas;
+  const events: ServerEvent[] = [];
+  const bridge = canvasCommandHandler({
+    ready: Promise.resolve(workspace),
+    scopes: new CanvasScopes(),
+    builds,
+    events,
+    root: canvas.store.root,
+  });
+  await bridge.handle({ type: 'canvas.subscribe', requestId: 'sub', canvasId });
+  const result = answer({ events }, 'sub');
+  assert.equal(result.type, 'canvas.snapshot');
+  if (result.type !== 'canvas.snapshot') return;
+  const build = result.snapshot.frames[0]?.build;
+  assert.ok(build?.status === 'ready');
+  assert.ok(!Object.hasOwn(build, 'elements') && !Object.hasOwn(build, 'outline'));
+
+  const command = {
+    type: 'canvas.readBuildDetails',
+    requestId: 'details',
+    canvasId,
+    designId,
+    revisionId: receipt.revisionId,
+    generation: build.generation,
+  };
+  await bridge.handle(command);
+  const details = okReply({ events }, 'details');
+  assert.ok(details.kind === 'buildDetails');
+  assert.deepEqual(details.details.elements, elements);
+  await bridge.handle({ ...command, requestId: 'stale', revisionId: 'old' });
+  assert.equal(errorOf({ events }, 'stale').code, 'stale_revision');
+});
 
 test('a lost Create reply replays its durable canvas while the first commit is in flight', async (t) => {
   const reached = deferred();

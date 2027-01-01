@@ -20,7 +20,8 @@ import {
 import {
   annotationChangeSchema,
   annotationSchema,
-  canvasBuildStateSchema,
+  canvasBuildSummarySchema,
+  canvasBuildDetailsSchema,
   canvasDiagnosticSchema,
   designSystemAdherenceSchema,
   designSystemRefSchema,
@@ -83,8 +84,8 @@ export const changedFrameSchema = z.object({
   hidden: z.boolean(),
 });
 
-export const canvasFrameSchema = changedFrameSchema.extend({ build: canvasBuildStateSchema });
-export const frameBuildSchema = z.object({ designId: wireId, build: canvasBuildStateSchema });
+export const canvasFrameSchema = changedFrameSchema.extend({ build: canvasBuildSummarySchema });
+export const frameBuildSchema = z.object({ designId: wireId, build: canvasBuildSummarySchema });
 
 export const canvasSummarySchema = z.object({
   canvasId: wireId,
@@ -224,6 +225,7 @@ export const createFramesResultSchema = z.object({
 });
 
 export const canvasReplySchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('buildDetails'), details: canvasBuildDetailsSchema }),
   z.object({ kind: z.literal('ok') }),
   z.object({ kind: z.literal('summaries'), summaries: z.array(canvasSummarySchema) }),
   z.object({ kind: z.literal('assets'), assets: z.array(ownedAssetSchema) }),

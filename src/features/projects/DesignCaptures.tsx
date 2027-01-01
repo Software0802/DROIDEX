@@ -12,15 +12,17 @@ export function DesignCaptures() {
   if (!isDesktop() || isRemoteClient()) return null;
   const waiting = projects.flatMap((project) =>
     project.archivedAt === undefined
-      ? project.tasks.flatMap(({ design }) =>
-          design?.canvasId && design.approvedAt === undefined ? [design.canvasId] : [],
+      ? project.tasks.flatMap(({ design, cancelled }) =>
+          !cancelled && design?.canvasId && design.approvedAt === undefined
+            ? [design.canvasId]
+            : [],
         )
       : [],
   );
   if (!waiting.length) return null;
   return (
     <Suspense fallback={null}>
-      {waiting.map((canvasId) => (
+      {[...new Set(waiting)].map((canvasId) => (
         <Host key={canvasId} canvasId={canvasId} />
       ))}
     </Suspense>

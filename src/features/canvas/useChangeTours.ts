@@ -6,6 +6,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changedElements } from './changedElements';
+import { canvasClient } from './canvasClient';
 import type { CanvasPresence, LandedWrites, PresenceAgent } from './canvasPresence';
 import { isDrawn, MAX_PREVIEW_LOCATE_ELEMENTS } from './previewDocument';
 import type { PreviewRuns } from './previewRuns';
@@ -45,6 +46,7 @@ const NO_TOURS: ChangeTours = new Map();
  * write of that same agent committed, other than the one the call began on.
  */
 export function useChangeTours({
+  canvasId,
   frames,
   presence,
   writes,
@@ -53,6 +55,7 @@ export function useChangeTours({
   readSource,
   moves,
 }: {
+  canvasId: string;
   frames: readonly CanvasFrame[];
   presence: CanvasPresence;
   writes: LandedWrites;
@@ -95,7 +98,7 @@ export function useChangeTours({
       const finding: ChangeTour = { agent, revisionId, stops: null };
       owned.current.set(frame.designId, finding);
       publish();
-      const stops = await tourStops(frame, before, latest.current, () =>
+      const stops = await tourStops(canvasId, frame, before, latest.current, () =>
         isCurrent(frame.designId, finding),
       ).catch((error: unknown) => {
         console.error('A Canvas change tour could not read the revisions it compares:', error);
@@ -134,7 +137,7 @@ export function useChangeTours({
       if (landed && write.revisionId !== null && latest.current.visible.includes(designId))
         void begin(frame, landed, write.agent, write.revisionId);
     }
-  }, [frames, presence, writes]);
+  }, [canvasId, frames, presence, writes]);
 
   useEffect(() => {
     const pending = timers.current;
@@ -193,6 +196,7 @@ function landedRevision(
  * sources are read.
  */
 async function tourStops(
+  canvasId: string,
   frame: CanvasFrame,
   before: string,
   { runs, readSource }: { runs: PreviewRuns; readSource: ReadSource },
@@ -201,12 +205,14 @@ async function tourStops(
   const { designId, build, rect } = frame;
   const held = runs.get(designId);
   if (build.status !== 'ready' || held?.revisionId !== build.revisionId) return null;
-  const [earlier, written] = await Promise.all([
+  const [earlier, written, detailed] = await Promise.all([
     readSource(designId, before),
     readSource(designId, build.revisionId),
+    canvasClient.loadBuildDetails(canvasId, designId, build.revisionId),
   ]);
-  if (!isCurrent()) return null;
-  const changed = changedElements(build.elements, earlier, written);
+  if (!isCurrent() || detailed?.build.status !== 'ready' || !('elements' in detailed.build))
+    return null;
+  const changed = changedElements(detailed.build.elements, earlier, written);
   if (changed.length === 0) return null;
   const boxes = await held.run.locate(
     changed.slice(0, MAX_PREVIEW_LOCATE_ELEMENTS).map((element) => element.elementId),

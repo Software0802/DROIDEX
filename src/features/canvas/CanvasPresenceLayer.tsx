@@ -39,6 +39,7 @@ interface Cursor {
 }
 
 export function CanvasPresenceLayer({
+  canvasId,
   presence,
   writes,
   frames,
@@ -48,6 +49,7 @@ export function CanvasPresenceLayer({
   runs,
   readSource,
 }: {
+  canvasId: string;
   presence: CanvasPresence;
   /** The writes that landed this turn, which a change tour is owed to. */
   writes: LandedWrites;
@@ -62,6 +64,7 @@ export function CanvasPresenceLayer({
 }) {
   const moves = motion.presenceMs > 0;
   const tours = useChangeTours({
+    canvasId,
     frames,
     presence,
     writes,

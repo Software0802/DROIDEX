@@ -1368,12 +1368,15 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       } catch (error) {
         if (!isCurrent()) return;
         this.failed(projectId, `Could not start queued worker ${id}: ${String(error)}`);
-        await this.projects.releaseWorker(projectId, workerId, 'paused', task);
+        const reason = errorMessage(error);
+        await this.projects.releaseWorker(projectId, workerId, 'paused', task, {
+          pauseReason: `Could not start after waiting in the queue: ${reason}`,
+        });
         const paused = this.pausedWorker(projectId, id, workerId);
         if (!isCurrent() || paused?.assignmentId !== assignmentId) return;
         await this.projects.queueWake(projectId, {
           kind: 'report',
-          text: `${id} (${workerId}, ${task.label}, ${names[task.harness]}) waited in the queue and could not start: ${errorMessage(error)}\nIt is paused. Start it again with start_agent once that is settled, or tell the user.`,
+          text: `${id} (${workerId}, ${task.label}, ${names[task.harness]}) waited in the queue and could not start: ${reason}\nIt is paused. Start it again with start_agent once that is settled, or tell the user.`,
         });
         return;
       }
@@ -1430,7 +1433,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (this.closed || !task.appSessionId || (task.resumeState ?? task.state) !== 'working') return;
     const summary = this.sessions.get(task.appSessionId);
     if (summary?.provider === 'codex' && summary.projectTools !== projectToolSet('worker'))
-      await this.projects.releaseWorker(projectId, task.id, 'paused', task);
+      await this.projects.releaseWorker(projectId, task.id, 'paused', task, {
+        pauseReason: 'The previous Codex chat could not reopen as a Project worker.',
+      });
   }
 
   async serve(session: ProjectSessionRef) {
@@ -1976,9 +1981,39 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return `${worker.id} has finished. Ask the lead to start a new worker.`;
   }
 
+  async continueWorker(projectId: string, workerId: string): Promise<void> {
+    const record = this.projects.leadRecord(projectId);
+    const task = record.tasks.find(({ workers }) => workers.some(({ id }) => id === workerId));
+    const worker = task?.workers.find(({ id }) => id === workerId);
+    if (!task || worker?.state !== 'paused' || worker.pendingStart || !this.isActive(projectId))
+      throw new Error('This worker is no longer available to continue.');
+    if (task.rescue)
+      throw new Error('A rescue is still writing the handoff. Try again once it reports.');
+    if (worker.queuedLaunch) {
+      await this.projects.requeuePausedWorker(projectId, worker);
+      this.promoteQueuedWorkers(projectId, true);
+      return;
+    }
+    if (!worker.worktree || !worker.modelId)
+      throw new Error('This task needs the lead to start it again.');
+    const launch = this.sameLaunch(worker, worker.appSessionId, worker.modelId);
+    const info = await this.harness(launch.harness, launch.profile);
+    if (!this.isActive(projectId) || this.pausedWorker(projectId, task.id, workerId) !== worker)
+      throw new Error('This worker changed. Try again from its current state.');
+    workerModel(launch.harness, info, launch.model);
+    const started = await this.relaunchWorker(projectId, task.id, worker, launch);
+    if (!started) throw new Error('The worker could not continue. Try again.');
+    if (!this.isActive(projectId)) return;
+    this.retried.delete(workspaceKey(projectId, workerId));
+    const failure = record.waiting.find(
+      (item) => item.kind === 'failure' && item.taskId === task.id && item.workerId === workerId,
+    );
+    if (failure) await this.projects.settleWaiting(projectId, failure.id);
+  }
+
   /** What a stopped worker ran on, to start it again the same way. */
-  private sameLaunch({ harness }: ProjectWorker, appSessionId: string, model: string) {
-    const session = this.sessions.get(appSessionId);
+  private sameLaunch({ harness }: ProjectWorker, appSessionId: string | undefined, model: string) {
+    const session = appSessionId ? this.sessions.get(appSessionId) : undefined;
     return {
       harness,
       model,
@@ -2800,7 +2835,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
     const key = workspaceKey(projectId, worker.id);
     const retry = failure.kind === 'crash' && !this.retried.has(key);
-    await this.endWorker(projectId, worker);
+    await this.endWorker(projectId, worker, failure.summary);
     if (retry && modelId) {
       this.retried.add(key);
       try {
@@ -2839,12 +2874,16 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   }
 
   /** Ends the failed worker's chat and pauses it, keeping its worktree and transcript. */
-  private async endWorker(projectId: string, worker: ProjectWorker): Promise<void> {
+  private async endWorker(
+    projectId: string,
+    worker: ProjectWorker,
+    pauseReason: string,
+  ): Promise<void> {
     if (worker.appSessionId) {
       this.projects.interruptGateRequests(worker.appSessionId);
       await this.closeSession(worker.appSessionId);
     }
-    await this.projects.releaseWorker(projectId, worker.id, 'paused', worker);
+    await this.projects.releaseWorker(projectId, worker.id, 'paused', worker, { pauseReason });
   }
 
   private async closeSession(appSessionId: string): Promise<void> {

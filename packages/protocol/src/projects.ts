@@ -434,6 +434,13 @@ export type ProjectCommand =
       expectedRevision?: number;
       clientProtocolVersion?: number;
     }
+  | {
+      type: 'project.worker.continue';
+      requestId: string;
+      projectId: string;
+      workerId: string;
+      clientProtocolVersion?: number;
+    }
   /** The user accepts a task DROIDEX finished by itself. */
   | {
       type: 'project.task.accept';

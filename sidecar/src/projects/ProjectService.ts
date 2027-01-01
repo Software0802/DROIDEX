@@ -122,6 +122,8 @@ import {
   reconcileRecordsOnOpen,
   reconcileTasks,
   reconcileWaiting,
+  requeuePausedWorker,
+  releasedWorker,
   reviewConflict,
   applyWorkerReport,
   rollbackGateAnswerToRecord,
@@ -2295,7 +2297,7 @@ export class ProjectService {
     workerId: string,
     state: 'paused' | 'done' | 'stopped',
     ended?: ProjectWorker,
-    checkCurrent?: () => void,
+    { checkCurrent, pauseReason }: { checkCurrent?: () => void; pauseReason?: string } = {},
   ): Promise<string[]> {
     return this.change(async () => {
       checkCurrent?.();
@@ -2311,20 +2313,21 @@ export class ProjectService {
         return [];
       if (!record || !worker) throw new Error(`${workerId} is not in this Project's plan.`);
       this.assertWorkerMayEnd(worker);
-      const released = { ...worker, state };
-      delete released.pendingStart;
-      delete released.pendingQuestion;
-      delete released.queuedAt;
-      delete released.queuedLaunch;
-      delete released.ports;
-      delete released.resumeState;
-      const tasks = mapWorkers(record.tasks, (w) => (w === worker ? released : w));
+      const tasks = mapWorkers(record.tasks, (w) =>
+        w === worker ? releasedWorker(w, state, pauseReason) : w,
+      );
       const waiting = record.waiting.filter((item) => item.id !== startItemId(worker));
       const inbox = record.inbox.filter((wake) => wake.id !== worker.pendingQuestion?.requestId);
-      await this.writeLeadAfter(
-        await this.replace({ ...record, tasks, waiting, inbox }, checkCurrent),
-      );
+      const next = { ...record, tasks, waiting, inbox };
+      await this.writeLeadAfter(await this.replace(next, checkCurrent));
       return this.readyQueuedWorkers(projectId);
+    });
+  }
+
+  requeuePausedWorker(projectId: string, worker: ProjectWorker): Promise<void> {
+    return this.change(async () => {
+      const next = requeuePausedWorker(this.leadRecord(projectId), worker, this.now());
+      await this.writeLeadAfter(await this.replace(next));
     });
   }
 

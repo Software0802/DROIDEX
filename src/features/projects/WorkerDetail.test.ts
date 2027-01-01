@@ -28,12 +28,19 @@ function render(
     state,
     pullRequestUrl: linkedOnly ? undefined : URL,
   };
-  const project = {
+  const project: ProjectView = {
     id: 'p',
+    name: 'Parser',
+    goal: 'Parse nested blocks',
+    cwd: '/repo',
+    folder: '/projects/parser',
+    createdAt: 0,
+    updatedAt: 0,
+    waiting: [],
     lead: { provider: 'droid' },
     tasks: [{ id: 'T1', title, state: 'done', workers: [worker] }],
     ...(archived && { archivedAt: 1 }),
-  } as unknown as ProjectView;
+  };
   const link = { url: URL, number: 7, title: 'Parser', state: 'OPEN', isDraft: false };
   return renderToStaticMarkup(
     createElement(StaticStoreProvider, {

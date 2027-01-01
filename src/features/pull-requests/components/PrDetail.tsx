@@ -3,7 +3,7 @@ import { AutoFixPr } from '../../../components/AutoFixPr';
 import { useStoreSelector } from '../../../hooks/useStore';
 import { isChatHidden } from '../../../lib/chatMetadata';
 import { prWatchOn } from '../../../lib/prWatches';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 
 import { DiffListSkeleton } from '../../../components/environment/DiffFileSection';
@@ -18,10 +18,26 @@ import { usePrReviewDraft } from '../hooks/usePrReviewDraft';
 import { usePullRequestDetail } from '../hooks/usePullRequestDetail';
 import { isCubicRemembered, rememberCubic } from '../lib/cubicMemory';
 import { CUBIC_REVIEW_MENTION, hasCubicActivity, repoKeyFromPrUrl } from '../lib/prReview';
+import { prReviewKey } from '../lib/prReviewState';
 import { PR_DETAIL_TABS, prDetailTabId, prDetailTabPanelId, type PrDetailTab } from '../lib/prTabs';
 import { PrDiff } from './PrDiff';
 import { PrSummary } from './PrSummary';
 import { PrToolbar, type PrToolbarQueueNav } from './PrToolbar';
+
+// A post outlives the pane that started it, including when the workspace closes.
+const commentPosts = new Set<string>();
+const commentPostListeners = new Set<() => void>();
+
+function subscribeCommentPosts(listener: () => void) {
+  commentPostListeners.add(listener);
+  return () => {
+    commentPostListeners.delete(listener);
+  };
+}
+
+function publishCommentPosts() {
+  for (const listener of commentPostListeners) listener();
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -188,7 +204,12 @@ export function PrDetail({
   const reduceMotion = useReducedMotion() === true;
   const [tab, setTab] = useState<PrDetailTab>('summary');
   const { draft: review, writeComment, clearPostedComment } = usePrReviewDraft(cwd, number);
-  const [posting, setPosting] = useState(false);
+  const reviewKey = prReviewKey(cwd, number);
+  const posting = useSyncExternalStore(
+    subscribeCommentPosts,
+    () => commentPosts.has(reviewKey),
+    () => false,
+  );
   const [requestingReview, setRequestingReview] = useState(false);
   const identityRef = useRef({ cwd, number });
   identityRef.current = { cwd, number };
@@ -203,7 +224,6 @@ export function PrDetail({
 
   useEffect(() => {
     setTab('summary');
-    setPosting(false);
     setRequestingReview(false);
   }, [cwd, number]);
 
@@ -226,19 +246,18 @@ export function PrDetail({
   const submit = () => {
     const submitted = review.comment;
     const body = submitted.trim();
-    if (!body) return;
-    const submittedCwd = cwd;
-    const submittedNumber = number;
-    setPosting(true);
-    void detail.submitComment(body).then((result) => {
-      if (result.ok) clearPostedComment(submitted);
-      if (
-        identityRef.current.cwd !== submittedCwd ||
-        identityRef.current.number !== submittedNumber
-      )
-        return;
-      setPosting(false);
-    });
+    if (!body || commentPosts.has(reviewKey)) return;
+    commentPosts.add(reviewKey);
+    publishCommentPosts();
+    void detail
+      .submitComment(body)
+      .then((result) => {
+        if (result.ok) clearPostedComment(submitted);
+      })
+      .finally(() => {
+        commentPosts.delete(reviewKey);
+        publishCommentPosts();
+      });
   };
 
   const runCubicReview = () => {

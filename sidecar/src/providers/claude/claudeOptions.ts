@@ -141,6 +141,9 @@ export function sessionOptions(
       CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
       CLAUDE_CODE_ENABLE_TASKS: '0',
       ...input.extraEnv,
+      // A Bot keeps its own notes. Claude's memory of its folder would hand them to
+      // the chat that answers another Bot.
+      ...(botToolRole(input.botTools) && { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
     },
     // `env` below is the one set above; a 200k chat adds its own disable flag.
     spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {

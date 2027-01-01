@@ -219,6 +219,9 @@ test('every bot.* command is answered over the bridge, and the commits behind th
   );
   assert.equal(refused.fields.modelId?.state, 'rejected');
   await ask({ type: 'bot.files.list' }, 'bot.files.rows');
+  await commit({ type: 'bot.asks.set', on: true });
+  const noneOpen = await ask({ type: 'bot.help.cancel', helpId: 'h_none' }, 'bot.result');
+  assert.equal(!noneOpen.ok && noneOpen.code, 'not-found');
   // The skill folders are read under a home of the test's own.
   const userHome = process.env.HOME;
   process.env.HOME = h.dir;

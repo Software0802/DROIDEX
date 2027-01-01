@@ -82,6 +82,9 @@ async function runOnBots(bots: Bots, command: BotCommand): Promise<BotReply> {
     case 'bot.remove':
       await bots.remove(command.botId);
       return done;
+    case 'bot.help.cancel':
+      await bots.cancelHelp(command.botId, command.helpId);
+      return done;
     default:
       return run(await bots.get(command.botId), command);
   }
@@ -89,7 +92,10 @@ async function runOnBots(bots: Bots, command: BotCommand): Promise<BotReply> {
 
 async function run(
   { runtime, service }: OpenBot,
-  command: Exclude<BotCommand, { type: 'bot.list' | 'bot.create' | 'bot.place' | 'bot.remove' }>,
+  command: Exclude<
+    BotCommand,
+    { type: 'bot.list' | 'bot.create' | 'bot.place' | 'bot.remove' | 'bot.help.cancel' }
+  >,
 ): Promise<BotReply> {
   const { requestId } = command;
   const committed = async (seq: Promise<number>): Promise<BotReply> => ({
@@ -143,6 +149,8 @@ async function run(
       return committed(service.updateInstructions(command.expectedRevision, command.text));
     case 'bot.memory.update':
       return committed(service.updateMemory(command.expectedRevision, command.items));
+    case 'bot.asks.set':
+      return committed(runtime.setAsksBots(command.on));
     case 'bot.tidy.set':
       return committed(service.setTidy(command.everyDays, requestId));
     case 'bot.tidy.now':

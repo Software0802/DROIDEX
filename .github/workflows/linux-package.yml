@@ -133,7 +133,7 @@ jobs:
     name: Walkthrough (${{ matrix.ubuntu }})
     needs: build
     runs-on: ubuntu-${{ matrix.ubuntu }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

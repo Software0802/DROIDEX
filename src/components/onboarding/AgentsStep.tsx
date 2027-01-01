@@ -303,8 +303,9 @@ export function AgentsStep({
         sub="DROIDEX runs each agent on its own CLI and keeps their chats side by side. Pick the ones you want, and get them ready here."
       />
       <div className="droid-rise mt-7 flex flex-col gap-1" style={{ animationDelay: '100ms' }}>
-        {detected.map(row)}
-        {undetected.length > 0 && (
+        {/* With nothing installed, the choices are the page, not a fold under it. */}
+        {(detected.length === 0 ? undetected : detected).map(row)}
+        {detected.length > 0 && undetected.length > 0 && (
           <div>
             <Button
               variant="ghost"

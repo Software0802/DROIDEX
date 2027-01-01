@@ -35,13 +35,50 @@ new_profile() {
   XDG_CONFIG_HOME=$(mktemp -d)
 }
 
-# Starts the app, runs one spec against it and quits it. run <name> <spec>
+# The app's question: its one visible window that belongs to another.
+quit_question() {
+  local id
+  for id in $(xdotool search --onlyvisible --class .); do
+    if xprop -id "$id" WM_TRANSIENT_FOR | grep -q 'window id'; then
+      echo "$id"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# With a Bot reminder scheduled, quitting asks first. Quit is the right-hand of
+# the two buttons.
+answer_quit() {
+  local asked WINDOW X Y WIDTH HEIGHT SCREEN
+  (until_ok 20 quit_question) || fail 'quitting with a Bot reminder scheduled did not ask'
+  asked=$(quit_question)
+  sleep 2
+  import -window root "$EVIDENCE_DIR/bg-9-quit-question.png"
+  eval "$(xdotool getwindowgeometry --shell "$asked")"
+  xdotool mousemove --window "$asked" $((WIDTH * 3 / 4)) $((HEIGHT - 17)) click 1
+}
+
+# Starts the app, runs one spec against it and quits it. A spec that fails is
+# reported at the end, so one run shows every result. run <name> <spec>
+failed=
 run() {
   export DROIDEX_WALK_RUN=$1
   start_app "$1"
-  npx playwright test -c "$here/playwright.config.mjs" "$2"
+  local result=0
+  npx playwright test -c "$here/playwright.config.mjs" "$2" || result=$?
+  # What the fake Codex was asked and answered, to tell why a turn never came.
+  cp "$HOME/walk-codex.jsonl" "$EVIDENCE_DIR/$1-codex.jsonl" 2>/dev/null || true
+  if [ "$result" != 0 ]; then
+    failed="$failed $1"
+    # A spec that stopped midway may have left no window to quit from.
+    pkill -f '^/opt/droidex-dev/' || true
+    until_ok 30 no_leftovers
+    return
+  fi
   xdotool windowfocus --sync "$(xdotool search --onlyvisible --name DROIDEX | head -1)"
   xdotool key --clearmodifiers ctrl+q
+  [ "$1" != background ] || answer_quit
   expect_clean_exit
 }
 
@@ -55,7 +92,13 @@ run app walk.spec.mjs
 [ -d "$XDG_CONFIG_HOME/DROIDEX Dev" ] || fail 'the data is not under XDG_CONFIG_HOME'
 [ ! -e "$HOME/Library" ] || fail 'the app created a macOS folder'
 git -C "$DROIDEX_WALK_REPOSITORY" worktree list | tee "$EVIDENCE_DIR/worktrees.txt"
-[ "$(wc -l <"$EVIDENCE_DIR/worktrees.txt")" = 2 ] || fail 'the new chat made no worktree'
+[ "$(wc -l <"$EVIDENCE_DIR/worktrees.txt")" = 2 ] || failed="$failed worktree"
+
+# The Bot and an unattended Project, carried on with the window closed. A HOME
+# of its own: some of what they keep is there, and would stay running into the
+# launches after this one.
+new_profile
+HOME=$(mktemp -d) run background background.spec.mjs
 
 # The Factory API key: saved and read back with the keyring, refused without one.
 export DROID_PATH="$here/fake-droid.sh"
@@ -63,8 +106,8 @@ export DROIDEX_WALK_KEY=fk-walk-not-a-real-key
 new_profile
 key="$XDG_CONFIG_HOME/DROIDEX Dev/factory-api-key.bin"
 DROIDEX_WALK_KEYS=save run keys-save keys.spec.mjs
-[ -f "$key" ] || fail 'the key was not saved'
-if grep -q "$DROIDEX_WALK_KEY" "$key"; then fail 'the key is on disk in plain text'; fi
+[ -f "$key" ] || failed="$failed key-not-saved"
+if grep -qs "$DROIDEX_WALK_KEY" "$key"; then failed="$failed key-in-plain-text"; fi
 DROIDEX_WALK_KEYS=saved run keys-saved keys.spec.mjs
 
 # Chromium does not recognise this desktop, and so has no keyring to use.
@@ -72,5 +115,14 @@ unset XDG_CURRENT_DESKTOP
 new_profile
 key="$XDG_CONFIG_HOME/DROIDEX Dev/factory-api-key.bin"
 DROIDEX_WALK_KEYS=refuse run keys-refuse keys.spec.mjs
-[ ! -e "$key" ] || fail 'a key was written without a keyring'
+[ ! -e "$key" ] || failed="$failed key-without-keyring"
+# Last, on a HOME with no agent: install one from the window, from its real
+# installer. Nothing is signed in.
+export HOME XDG_CURRENT_DESKTOP=ubuntu:GNOME
+HOME=$(mktemp -d)
+unset CODEX_PATH DROID_PATH
+new_profile
+run install install.spec.mjs
+
+[ -z "$failed" ] || fail "failed:$failed"
 echo 'walkthrough passed' | tee "$EVIDENCE_DIR/result.txt"

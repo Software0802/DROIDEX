@@ -20,6 +20,7 @@ robocopy.exe $env:GITHUB_WORKSPACE $source /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS 
 if ($LASTEXITCODE -ge 8) { throw "Could not copy source for the standard account ($LASTEXITCODE)." }
 
 $nodePath = Split-Path (Get-Command node.exe).Source
+$gitPath = Split-Path (Get-Command git.exe).Source
 $hostSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $protectedRoot = Join-Path $env:LOCALAPPDATA 'DROIDEX host credential probe'
 New-Item -ItemType Directory -Force -Path $protectedRoot | Out-Null
@@ -35,7 +36,7 @@ $run = {
   if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'The source check must run without administrator rights.'
   }
-  $env:Path = $config.nodePath + ';' + $env:Path
+  $env:Path = @($config.nodePath, $config.gitPath, "$env:SystemRoot\System32", $env:SystemRoot) -join ';'
   $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
   $env:HOME = $env:USERPROFILE
   $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
@@ -67,6 +68,7 @@ $transcript = Join-Path $homeRoot 'ordinary-user.log'
 $appLog = Join-Path $homeRoot 'electron.log'
 $settings = @{
   nodePath = $nodePath
+  gitPath = $gitPath
   source = $source
   canary = $canary
   transcript = $transcript
@@ -83,11 +85,21 @@ $body = @(
   '} catch { Write-Output $_.Exception.Message; exit 1 } finally { Stop-Transcript | Out-Null }'
 ) -join "`r`n"
 [IO.File]::WriteAllText($script, $body, [Text.UTF8Encoding]::new($true))
+$started = Get-Date
 $child = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
   -ArgumentList '-NoProfile', '-NonInteractive', '-File', ('"' + $script + '"') `
   -Credential $credential -LoadUserProfile -WorkingDirectory $source -Wait -PassThru
 foreach ($log in @($transcript, $appLog)) {
   if (Test-Path $log) { Get-Content $log }
 }
-if ($child.ExitCode -ne 0) { throw "The ordinary-user source check exited with code $($child.ExitCode)." }
+if ($child.ExitCode -ne 0) {
+  Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $started } -ErrorAction SilentlyContinue |
+    ForEach-Object {
+      $eventData = $_.Properties.Value
+      if ($eventData[0] -match '^(node|cmd|esbuild|electron)\.exe$') {
+        Write-Output "Windows application fault for $($eventData[0]) in $($eventData[3]), code $($eventData[6])."
+      }
+    }
+  throw "The ordinary-user source check exited with code $($child.ExitCode)."
+}
 exit 0

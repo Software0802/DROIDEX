@@ -254,6 +254,7 @@ function applyChangedFields(snapshot: BotSnapshot, changes: BotChangedFields): B
   if (changes.tidy !== undefined) next.tidy = changes.tidy;
   if (changes.asksBots !== undefined) next.asksBots = changes.asksBots;
   if (changes.createsBots !== undefined) next.createsBots = changes.createsBots;
+  if (changes.deletesBots !== undefined) next.deletesBots = changes.deletesBots;
   if (changes.home !== undefined) next.home = changes.home;
   if (changes.delegation !== undefined) next.delegation = changes.delegation;
   if (changes.rules !== undefined) next.rules = changes.rules;
@@ -272,11 +273,12 @@ function upsertDecision(
   return [...decisions.slice(0, index), decision, ...decisions.slice(index + 1)];
 }
 
-function applyOpenDecision(
+function applyDecision(
   decisions: readonly BotDecisionView[],
   decision: BotDecisionView,
 ): BotDecisionView[] {
-  if (decision.awaitsUser) return upsertDecision(decisions, decision);
+  if (decision.awaitsUser || decision.subject.kind === 'delete-bot')
+    return upsertDecision(decisions, decision);
   return decisions.filter((entry) => entry.id !== decision.id);
 }
 
@@ -439,13 +441,13 @@ function applyBatch(
         homeMessages = applyHomeMessage(homeMessages, state.homeNextCursor, event.message);
         break;
       case 'decisionChanged': {
-        snapshot.decisions = applyOpenDecision(snapshot.decisions, event.decision);
+        snapshot.decisions = applyDecision(snapshot.decisions, event.decision);
         const { commitmentId } = event.decision;
         const detail = commitmentId && olderDetail(commitmentId);
         if (detail) {
           details.set(detail.commitmentId, {
             ...detail,
-            decisions: applyOpenDecision(detail.decisions, event.decision),
+            decisions: applyDecision(detail.decisions, event.decision),
           });
         }
         break;
@@ -924,6 +926,10 @@ export class BotClient {
 
   setCreatesBots(on: boolean): Promise<BotCommandOutcome<{ seq: number }>> {
     return this.sendResultCommand('bot.creates.set', { on });
+  }
+
+  setDeletesBots(on: boolean): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.deletes.set', { on });
   }
 
   cancelHelp(helpId: string): Promise<BotCommandOutcome<{ seq: number }>> {

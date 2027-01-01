@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
-import { BOT_MESSAGE_LIMIT, type Autonomy, type BotHelpState } from '@droidex/protocol';
+import {
+  BOT_MESSAGE_LIMIT,
+  type Autonomy,
+  type BotDecisionChoice,
+  type BotHelpState,
+} from '@droidex/protocol';
 import type { BotCreation } from './botCreation.js';
-import { COALESCE_MS, type BotHelp, type BotRecord } from './botStore.js';
+import { COALESCE_MS, type BotDecision, type BotHelp, type BotRecord } from './botStore.js';
 import { queueForHome } from './commitments.js';
 import { addHomeMessage } from './homeConversation.js';
 
@@ -37,6 +42,17 @@ export interface HelpOutcome {
 export interface BotDesk {
   others: () => { botId: string; name: string; paused: boolean }[];
   create: (input: BotCreation, turn: string, requireCurrent: () => void) => Promise<object>;
+  requestRemoval: (
+    target: string,
+    turn: string,
+    requireCurrent: () => void,
+  ) => Promise<BotDecision>;
+  settleRemoval: (
+    id: string,
+    revision: number,
+    choice: BotDecisionChoice,
+    eventId: string,
+  ) => Promise<BotDecision>;
   /** Puts the question to another Bot and gives the id its answer comes back under. */
   ask: (
     botId: string,

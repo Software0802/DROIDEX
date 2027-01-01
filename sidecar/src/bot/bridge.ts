@@ -151,6 +151,8 @@ async function run(
       return committed(service.updateMemory(command.expectedRevision, command.items));
     case 'bot.creates.set':
       return committed(service.setCreatesBots(command.on));
+    case 'bot.deletes.set':
+      return committed(service.setDeletesBots(command.on));
     case 'bot.asks.set':
       return committed(runtime.setAsksBots(command.on));
     case 'bot.tidy.set':
@@ -222,7 +224,11 @@ async function settleDecision(
   // The choice can be recorded without settling it, as when the policy it was made under is gone.
   return botDecisionSettledSchema.safeParse(settled).success
     ? settled
-    : refused(requestId, `That decision is ${decision.state}, so this choice did not settle it.`);
+    : refused(
+        requestId,
+        decision.unavailableReason ??
+          `That decision is ${decision.state}, so this choice did not settle it.`,
+      );
 }
 
 function refused(requestId: string, message: string): BotReply {

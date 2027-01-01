@@ -21,6 +21,12 @@ import type { HarnessLimitRow, HarnessLimits } from '../providers/harnessLimits.
 import { objectValue } from '../values.js';
 import { closeAsk, SENDING_DISABLED } from './botHelp.js';
 import {
+  DELETION_DISABLED,
+  hasWorkToKeep,
+  type BotRemoval,
+  type BotRemovalOutcome,
+} from './botRemoval.js';
+import {
   ALLOW_ANY_FOLDER,
   ALLOW_FOLDER,
   cancelCommitment,
@@ -468,6 +474,7 @@ function snapshotFields(bot: BotRecord) {
     memory: bot.memory,
     tidy: tidyView(bot),
     createsBots: bot.createsBots !== false,
+    deletesBots: bot.deletesBots !== false,
     asksBots: bot.asksBots === true,
     home: {
       ...bot.home,
@@ -728,6 +735,11 @@ function settlementState(
   by: DecisionSettlement['by'],
   choice: BotDecisionChoice,
 ): 'deferred' | 'approved' | 'settling' {
+  if (decision.subject.kind === 'delete-bot') {
+    if (by !== 'user' || (choice.kind !== 'approve' && choice.kind !== 'deny'))
+      throw new BotMutationError('invalid', 'Only the user can approve or deny deleting a Bot.');
+    return 'settling';
+  }
   if (decision.subject.kind === 'user-choice') {
     if (
       by !== 'user' ||
@@ -1011,6 +1023,31 @@ export class BotService {
     };
   }
 
+  async setDeletesBots(on: boolean): Promise<number> {
+    const { seq } = await this.mutate((draft) => {
+      if (on) delete draft.deletesBots;
+      else {
+        draft.deletesBots = false;
+        for (const decision of draft.decisions) {
+          if (decision.subject.kind !== 'delete-bot') continue;
+          if (decision.state === 'open') expireDecision(draft, decision, DELETION_DISABLED);
+          if (decision.state === 'settling') decision.unavailableReason = DELETION_DISABLED;
+        }
+      }
+    });
+    return seq;
+  }
+
+  async invalidateBotRemovals(reasonFor: (subject: BotRemoval) => string | undefined) {
+    await this.mutate((draft) => {
+      for (const decision of draft.decisions) {
+        if (decision.subject.kind !== 'delete-bot' || decision.state !== 'open') continue;
+        const reason = reasonFor(decision.subject);
+        if (reason) expireDecision(draft, decision, reason);
+      }
+    });
+  }
+
   async setAsksBots(on: boolean): Promise<{ seq: number; cancelled: string[] }> {
     const { seq, value } = await this.mutate((draft) => {
       if (on) {
@@ -1031,10 +1068,16 @@ export class BotService {
   }
 
   /** Saved before anything of a removed Bot is stopped. */
-  async markRemoving(): Promise<void> {
-    await this.mutate((draft) => {
-      draft.removing = true;
-    });
+  async markRemoving(approved?: { decisionId: string; requireCurrent: () => void }): Promise<void> {
+    await this.mutate(
+      (draft) => {
+        if (draft.removing) throw new BotMutationError('not-found', 'That Bot was removed.');
+        approved?.requireCurrent();
+        draft.removing = approved?.decisionId ?? true;
+      },
+      undefined,
+      approved?.requireCurrent,
+    );
   }
 
   /** Ends the record for good: whatever is still under way can no longer write it back. */
@@ -1058,7 +1101,7 @@ export class BotService {
       seq: bot.seq,
       decisions: bot.decisions
         .map((decision) => decisionView(decision, bot.policyRevision))
-        .filter((decision) => decision.awaitsUser),
+        .filter((decision) => decision.awaitsUser || decision.subject.kind === 'delete-bot'),
       activity: activityRows(bot),
     });
   }
@@ -1086,6 +1129,7 @@ export class BotService {
   private mutate<T>(
     apply: (draft: BotRecord) => T,
     requireSaved?: () => void,
+    beforeSave?: () => void,
   ): Promise<{ value: T; seq: number }> {
     return queueBotChange(this.peers.queue, async () => {
       if (this.closed) throw new BotMutationError('not-found', 'That Bot was removed.');
@@ -1096,7 +1140,14 @@ export class BotService {
       noteStandstills(draft, Date.now());
       // However its turn ended, a tidy-up that did not finish changed nothing.
       if (!draft.home.busy) failTidy(draft, Date.now());
-      if (!isDeepStrictEqual(before, draft)) await this.commit(before, draft, requireSaved);
+      if (
+        before.profile.revision !== draft.profile.revision ||
+        before.instructions.revision !== draft.instructions.revision ||
+        (!hasWorkToKeep(before) && hasWorkToKeep(draft))
+      )
+        draft.removalRevision = (before.removalRevision ?? 0) + 1;
+      if (!isDeepStrictEqual(before, draft))
+        await this.commit(before, draft, requireSaved, beforeSave);
       return { value: structuredClone(value), seq: this.bot.seq };
     });
   }
@@ -1105,10 +1156,10 @@ export class BotService {
     before: BotRecord | undefined,
     draft: BotRecord,
     requireSaved?: () => void,
-    requireCreation?: () => void,
+    beforeSave?: () => void,
   ): Promise<void> {
     draft.seq += 1;
-    const saved = await this.store.save(draft, requireCreation);
+    const saved = await this.store.save(draft, beforeSave);
     let batch: BotBatch;
     try {
       requireSaved?.();
@@ -1897,7 +1948,7 @@ export class BotService {
       folder,
       forHome,
     } = structuredClone(input);
-    const { value } = await this.mutate((draft) => {
+    const open = (draft: BotRecord) => {
       requireCurrent?.();
       const existing = draft.decisions.find(
         (item) =>
@@ -1905,6 +1956,9 @@ export class BotService {
           // One unanswered question about a stopped child or a folder is enough, whichever message led to it.
           (awaitsUser(item, draft.policyRevision) &&
             ((replaces !== undefined && item.replaces === replaces) ||
+              (subject.kind === 'delete-bot' &&
+                item.subject.kind === 'delete-bot' &&
+                isDeepStrictEqual(item.subject, subject)) ||
               (folder !== undefined &&
                 item.folder === folder &&
                 item.commitmentId === commitmentId))),
@@ -1959,7 +2013,9 @@ export class BotService {
       }
       refreshBlockers(draft, decision.createdAt);
       return decision;
-    });
+    };
+    const beforeSave = subject.kind === 'delete-bot' ? requireCurrent : undefined;
+    const { value } = await this.mutate(open, undefined, beforeSave);
     return value;
   }
 
@@ -1973,6 +2029,20 @@ export class BotService {
     const selected = structuredClone(choice);
     const { value } = await this.mutate((draft) => {
       const decision = findDecision(draft, id);
+      if (decision.subject.kind === 'delete-bot') {
+        if (draft.removing) throw new BotMutationError('not-found', 'That Bot was removed.');
+        if (
+          decision.settlement?.by === 'user' &&
+          by === 'user' &&
+          isDeepStrictEqual(selected, decision.settlement.choice)
+        )
+          return { decision, started: false };
+        if (decision.state === 'expired')
+          throw new BotMutationError(
+            'stale',
+            decision.unavailableReason ?? 'That request expired.',
+          );
+      }
       if (decision.settlement?.eventId === eventId) {
         if (
           by === decision.settlement.by &&
@@ -2029,7 +2099,7 @@ export class BotService {
     id: string,
     revision: number,
     eventId: string,
-    callback: CallbackOutcome | MergeOutcome,
+    callback: CallbackOutcome | MergeOutcome | BotRemovalOutcome,
   ): Promise<BotDecision> {
     const { value } = await this.mutate((draft) => {
       const decision = findDecision(draft, id);
@@ -2286,6 +2356,7 @@ export class BotService {
     const { value } = await this.mutate((draft) => {
       const sent = findIntent(draft, key)?.result;
       if (typeof sent === 'string') return { messageId: sent, isNew: false };
+      if (draft.removing) throw new BotMutationError('not-found', 'That Bot was removed.');
       queueUserMessage(draft, key, { messageId, text, at: Date.now(), ...(files && { files }) });
       if (task) {
         const { brief } = task;
@@ -2430,6 +2501,7 @@ export class BotService {
   async claimHomeDelivery(delivery: BotHomeDelivery): Promise<boolean> {
     const claim = structuredClone(delivery);
     const { value } = await this.mutate((draft) => {
+      if (draft.removing) return false;
       if (draft.delivery) throw new BotMutationError('refused', 'A Home delivery is in flight.');
       if (draft.home.activeAppSessionId !== claim.segment) {
         throw new BotMutationError('stale', 'That Home segment is no longer active.');

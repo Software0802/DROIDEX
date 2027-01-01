@@ -503,6 +503,11 @@ const HOME_TOOLS = [
       request: text(BOT_HELP_QUESTION_LIMIT).optional(),
     },
   ),
+  declare(
+    'delete_bot',
+    'Ask the user to confirm deleting another idle Bot during a Home turn with a user message. Without bot, list other Bots. Only the user can approve the card.',
+    { bot: text(200).optional().describe('The name or botId of the Bot to delete.') },
+  ),
   declare('ask_bot_cancel', 'Stop waiting for another Bot’s answer.', { requestId: text(128) }),
   declare('ask_user', 'Ask the user what only they can decide, with your recommendation.', {
     items: z
@@ -780,6 +785,7 @@ export function shouldAutoApproveBotTool(
         'memory_save',
         'memory_forget',
         'create_bot',
+        'delete_bot',
         // What the other Bot then does is held to the lower of the two levels.
         'ask_bot',
         'ask_bot_cancel',

@@ -221,6 +221,7 @@ test('every bot.* command is answered over the bridge, and the commits behind th
   await ask({ type: 'bot.files.list' }, 'bot.files.rows');
   await commit({ type: 'bot.asks.set', on: false });
   await commit({ type: 'bot.creates.set', on: false });
+  await commit({ type: 'bot.deletes.set', on: false });
   const noneOpen = await ask({ type: 'bot.help.cancel', helpId: 'h_none' }, 'bot.result');
   assert.equal(!noneOpen.ok && noneOpen.code, 'not-found');
   // The skill folders are read under a home of the test's own.

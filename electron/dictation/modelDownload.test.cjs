@@ -71,7 +71,7 @@ test('cancelling an in-flight transfer leaves no model and allows retry', async 
   const cancel = model.cancel();
   await assert.rejects(download);
   await cancel;
-  await assert.rejects(readFile(join(directory, `${file.name}.partial`)), { code: 'ENOENT' });
+  assert.ok((await readFile(join(directory, `${file.name}.partial`))).length <= data.length);
   assert.equal(await model.ready(), false);
   blocked = false;
   await model.download();
@@ -219,4 +219,47 @@ test('retry after cancelling a multi-file transfer keeps verified files', async 
   await model.download();
   assert.deepEqual(requests, [other.url]);
   assert.equal(await model.ready(), true);
+});
+
+test('resumes verified ranges and safely restarts on invalid Content-Range', async () => {
+  for (const validRange of [true, false]) {
+    const directory = await mkdtemp(join(tmpdir(), 'droidex-model-download-test-'));
+    await writeFile(join(directory, `${file.name}.partial`), data.subarray(0, 4));
+    const requests = [];
+    const model = createModelDownload({
+      directory,
+      files: [file],
+      fetchImpl: async (_url, options) => {
+        requests.push(options.headers?.Range || null);
+        if (options.headers?.Range)
+          return new Response(data.subarray(4), {
+            status: 206,
+            headers: {
+              'Content-Range': validRange
+                ? `bytes 4-${data.length - 1}/${data.length}`
+                : 'bytes 0-1/2',
+            },
+          });
+        return new Response(data);
+      },
+    });
+    await model.download();
+    assert.equal(await model.ready(), true);
+    assert.deepEqual(requests, validRange ? ['bytes=4-'] : ['bytes=4-', null]);
+  }
+});
+
+test('publishes a fully downloaded partial without another request', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'droidex-model-download-test-'));
+  await writeFile(join(directory, `${file.name}.partial`), data);
+  const model = createModelDownload({
+    directory,
+    files: [file],
+    fetchImpl: async () => {
+      throw new Error('unexpected network');
+    },
+  });
+  await model.download();
+  assert.equal(await model.ready(), true);
+  assert.deepEqual(await readFile(join(directory, file.name)), data);
 });

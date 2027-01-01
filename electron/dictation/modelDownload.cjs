@@ -67,47 +67,84 @@ function createModelDownload({ directory, files, fetchImpl = fetch, onProgress =
       }
       const target = join(directory, file.name);
       const partial = `${target}.partial`;
+      let received = 0;
       try {
-        const response = await fetchImpl(file.url, { signal });
-        if (!response.ok || !response.body)
-          throw new Error(`Model download failed (HTTP ${response.status})`);
-        const handle = await open(partial, 'w');
-        let received = 0;
-        const hash = createHash('sha256');
-        try {
-          for await (const chunk of response.body) {
-            signal.throwIfAborted();
-            received += chunk.length;
-            if (received > file.bytes) throw new Error('Model file exceeds expected size');
-            hash.update(chunk);
-            let offset = 0;
-            while (offset < chunk.length) {
-              const result = await handle.write(chunk, offset, chunk.length - offset);
-              offset += result.bytesWritten;
-            }
-            progress(Math.min(completed + received, total - 1));
-          }
-        } finally {
-          await handle.close();
-        }
-        signal.throwIfAborted();
-        if (received !== file.bytes || hash.digest('hex') !== file.sha256) {
-          throw new Error('Model file failed integrity check');
-        }
-        await rename(partial, target);
-        if (signal.aborted) {
-          await unlink(target).catch((error) => {
-            if (error.code !== 'ENOENT') throw error;
-          });
+        const info = await stat(partial);
+        if (info.isFile() && info.size === file.bytes) {
+          const complete = await valid({ ...file, name: `${file.name}.partial` });
           signal.throwIfAborted();
+          if (complete) {
+            await rename(partial, target);
+            if (signal.aborted) {
+              await rename(target, partial);
+              signal.throwIfAborted();
+            }
+            completed += file.bytes;
+            progress(completed);
+            continue;
+          }
+          await unlink(partial);
         }
-        completed += file.bytes;
-        progress(completed);
+        if (info.isFile() && info.size < file.bytes) received = info.size;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      let response = await fetchImpl(file.url, {
+        signal,
+        headers: received ? { Range: `bytes=${received}-` } : {},
+      });
+      if (received) {
+        const range = response.headers.get('content-range');
+        if (
+          response.status !== 206 ||
+          range !== `bytes ${received}-${file.bytes - 1}/${file.bytes}`
+        ) {
+          await response.body?.cancel();
+          received = 0;
+          response = await fetchImpl(file.url, { signal });
+        }
+      }
+      if (!response.ok || !response.body || (received === 0 && response.status !== 200))
+        throw new Error(`Model download failed (HTTP ${response.status})`);
+      const hash = createHash('sha256');
+      if (received) {
+        for await (const chunk of createReadStream(partial)) {
+          signal.throwIfAborted();
+          hash.update(chunk);
+        }
+      }
+      const handle = await open(partial, received ? 'a' : 'w');
+      try {
+        for await (const chunk of response.body) {
+          signal.throwIfAborted();
+          received += chunk.length;
+          if (received > file.bytes) throw new Error('Model file exceeds expected size');
+          hash.update(chunk);
+          let offset = 0;
+          while (offset < chunk.length) {
+            const result = await handle.write(chunk, offset, chunk.length - offset);
+            offset += result.bytesWritten;
+          }
+          progress(Math.min(completed + received, total - 1));
+        }
       } finally {
+        await handle.close();
+      }
+      signal.throwIfAborted();
+      if (received !== file.bytes) throw new Error('Model download ended early');
+      if (hash.digest('hex') !== file.sha256) {
         await unlink(partial).catch((error) => {
           if (error.code !== 'ENOENT') throw error;
         });
+        throw new Error('Model file failed integrity check');
       }
+      await rename(partial, target);
+      if (signal.aborted) {
+        await rename(target, partial);
+        signal.throwIfAborted();
+      }
+      completed += file.bytes;
+      progress(completed);
     }
   }
 

@@ -196,8 +196,16 @@ export function ArtifactView({
         {artifact.previewText && <MessageBody text={artifact.previewText} live={false} />}
       </>
     );
-  else if (read.content)
-    body = <MessageBody text={read.content.content ?? artifact.previewText} live={false} />;
+  else if (read.content) {
+    const text = read.content.content ?? artifact.previewText;
+    // Markdown would run a file's or a diff's lines together.
+    body =
+      kind === 'file' || kind === 'change' ? (
+        <pre className="whitespace-pre-wrap break-words font-mono text-caption">{text}</pre>
+      ) : (
+        <MessageBody text={text} live={false} />
+      );
+  }
   return (
     <div data-testid="project-artifact" className={BODY}>
       <p className="truncate pb-3 text-label tabular-nums text-muted">

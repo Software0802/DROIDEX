@@ -28,13 +28,15 @@ async function boot(profile, env, protocol) {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         requests.delete(waiter);
-        reject(new Error(`No ${type} from sidecar. ${stderr}`));
+        reject(new Error(`No ${type} from sidecar. Recent events: ${events.slice(-8).map(({ type }) => type).join(', ')}. ${stderr}`));
       }, 15_000);
       function waiter(event) {
-        if (event.type !== type || (event.requestId && event.requestId !== command.requestId)) return;
+        if (event.requestId && event.requestId !== command.requestId) return;
+        if (event.type !== type && !(event.requestId && event.ok === false)) return;
         clearTimeout(timeout);
         requests.delete(waiter);
-        resolve(event);
+        if (event.type === type) resolve(event);
+        else reject(new Error(`${command.type} failed: ${event.message ?? event.error}`));
       }
       requests.add(waiter);
       ws.send(JSON.stringify(command));
@@ -53,7 +55,10 @@ async function boot(profile, env, protocol) {
     const port = await Promise.race([ready, exited.then(([code]) => { throw new Error(`Early sidecar exit ${code}. ${stderr}`); })]);
     ws = new WebSocket(`ws://127.0.0.1:${port}?token=${token}&bridgeProtocol=${protocol}`);
     ws.addEventListener('message', ({ data }) => {
-      for (const { event } of JSON.parse(data).events ?? []) {
+      const message = JSON.parse(data);
+      // Project and automation events are batched. Bot commands reply directly.
+      const payloads = message.type === 'events.batch' ? message.events.map(({ event }) => event) : [message];
+      for (const event of payloads) {
         events.push(event);
         for (const waiter of requests) waiter(event);
       }

@@ -184,10 +184,8 @@ test('applies only the reviewed Git delta and preserves commits, stash, index an
   const workerOnTarget = path.join(win, 'worker');
   const metadata = 'repo/.git/worktrees/worker';
 
-  // The earlier Windows rehearsal has already recovered the Git objects
-  // and indexes. Its worktree moved and needs the final reciprocal pointers.
-  put(win, 'worker/.git', 'gitdir: old-recovery-path\n');
-  put(win, metadata + '/gitdir', 'old-recovery-path/.git\n');
+  // Keep the copied worktree pointers as the baseline, including the hidden
+  // .git file on Windows. The delta replaces both pointers after validation.
   put(local, 'file.txt', 'unpublished commit\n');
   git(local, 'commit', '-am', 'unpushed');
   const head = git(local, 'rev-parse', 'HEAD');

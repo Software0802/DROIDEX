@@ -195,7 +195,7 @@ export async function runPrimaryTurn(
         }
       }
     }
-    if (isCurrent()) await request.onAccepted?.();
+    if (request.onAccepted && isCurrent()) await request.onAccepted();
     delivery?.accepted();
   };
   let turnError: unknown;
@@ -229,10 +229,12 @@ export async function runPrimaryTurn(
         d.updateSummary(appSessionId, { phase: 'running' });
       delegatedTurn = liveSession.turn.delegatedTurn;
       if (!started) {
-        await request.onDispatch?.();
-        if (!canDispatch()) {
-          context.stopPolling();
-          return;
+        if (request.onDispatch) {
+          await request.onDispatch();
+          if (!canDispatch()) {
+            context.stopPolling();
+            return;
+          }
         }
         request.onTurnStart?.(appSessionId);
       }
@@ -351,13 +353,14 @@ export async function runPrimaryTurn(
   )
     d.updateSummary(appSessionId, { usageLimit: undefined });
   if (
+    request.onSucceeded &&
     !turnError &&
     !reportedError &&
     !superseded &&
     !liveSession.turn.interrupting &&
     !liveSession.turn.interruptingToSend
   )
-    await request.onSucceeded?.();
+    await request.onSucceeded();
   // Not awaited: Droid can take long to answer, and the chat would read as
   // busy meanwhile, holding back what is queued for it. A newer turn's
   // refresh supersedes this one (SessionContext).

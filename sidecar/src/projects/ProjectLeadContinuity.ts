@@ -283,6 +283,8 @@ export class ProjectLeadContinuity {
   async leadTurnSucceeded(summary: SessionSummary, current: () => boolean): Promise<void> {
     const projectId = this.port.ledBy(summary.appSessionId);
     if (!projectId) return;
+    const segment = this.projects.find(projectId)?.leadSegment;
+    if (!segment?.retryAfterSuccess && !segment?.emergencyTried) return;
     await this.projects.leadSessions.editLeadSegment(projectId, summary, current, (state) =>
       state.retryAfterSuccess || state.emergencyTried
         ? { ...state, retryAfterSuccess: undefined, emergencyTried: undefined }

@@ -102,7 +102,7 @@ function binned(
 
 const isBusy = (record: ProjectRecord) =>
   record.heldLead !== undefined ||
-  record.inbox.length > 0 ||
+  record.inbox.some(({ dispatch }) => !dispatch) ||
   record.tasks.some((task) => task.workers.some(holdsSlot));
 
 function request(): string {
@@ -151,7 +151,9 @@ export async function askTidy(
     await wait(next);
     return;
   }
-  const asked = record.inbox.some(({ text }) => text.startsWith(TIDY_HEADING));
+  const asked = record.inbox.some(
+    ({ text, dispatch }) => !dispatch && text.startsWith(TIDY_HEADING),
+  );
   await save(
     projects,
     projectId,

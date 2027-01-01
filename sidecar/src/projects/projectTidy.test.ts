@@ -157,7 +157,7 @@ test('the turn that only tidies memory is quiet, and one that brings news too is
   await chat.waitForPrompts(3);
   assert.ok(chat.prompts[2]?.includes(TIDY_HEADING));
   assert.equal(quiet(), true);
-  await h.waitForIdle();
+  await h.manager.registry.getLive(lead)?.turn.turnPromise;
 
   await projects.queueWake(id, { kind: 'message', text: 'How is it going?' });
   await tidyNow();

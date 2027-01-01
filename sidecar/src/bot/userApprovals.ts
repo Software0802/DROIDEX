@@ -73,10 +73,13 @@ export class UserApprovals {
     // Bot never lets a chat of the user's into another Bot's data by itself.
     if (reachesAnotherBot(approval, this.service.ownData(), own.cwd)) return undefined;
     if (botStepRunsUnreviewed(approval.request.kind, approval.request.raw)) return [];
+    const folders = this.service.peek(({ delegation }) =>
+      delegation.anyFolder ? undefined : delegation.workspaces,
+    );
     return isJudged(approval)
       ? allowedMerges(
           approval,
-          { cwd: own.cwd },
+          { cwd: own.cwd, folders, noCwdGrant: true },
           this.service.peek((bot) => bot.delegation.autonomy ?? HOME_AUTONOMY),
         )
       : undefined;

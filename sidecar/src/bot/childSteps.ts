@@ -13,6 +13,7 @@ import {
 import type { GateContext, PassableGate, PullRequestMerge } from '../projects/gateNet.js';
 import { mergesElsewhere } from '../projects/mergeBases.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
+import { isReadOnlyCommand } from '../providers/acp/readOnlyCommand.js';
 import type { GhRunner } from '../pullRequests/prSnapshot.js';
 import { canonicalPath } from '../filesystemPaths.js';
 import { isPathInside } from '../usage/isPathInside.js';
@@ -33,6 +34,10 @@ interface Own {
   isAgreed?: true;
   /** The folder of the Bot the chat belongs to, which holds none of the user's files. */
   botHome?: string;
+  /** The user's folder grants; omitted for older unrestricted callers. */
+  folders?: readonly string[];
+  /** A handed-over user chat's current folder is not a grant. */
+  noCwdGrant?: boolean;
 }
 
 /** A worktree is in a folder made for it alone, any other folder has neighbours, and the tools use the temporary ones. */
@@ -75,6 +80,7 @@ export function allowedMerges(
   autonomy: Autonomy,
 ): PullRequestMerge[] | undefined {
   if (autonomy === 'off' || watchesCi(approval)) return;
+  if (own.folders && !withinFolders(approval, own)) return;
   const merges = botMerges(approval, own);
   if (!merges || autonomy === 'high' || autonomy === 'bypass') return merges;
   const folders = ownFolders(own).map(canonicalPath);
@@ -88,6 +94,24 @@ export function allowedMerges(
     return filePaths.length > 0 && filePaths.every(isOwn);
   });
   return isAllowed ? merges : undefined;
+}
+
+/** Unrecognised commands may write elsewhere, so they need the user's decision. */
+export function withinFolders(approval: ProviderApprovalRequest, own: Own): boolean {
+  if (!own.folders) return true;
+  const roots = [...(own.noCwdGrant ? [] : [own.cwd]), ...(own.folders ?? [])].map(canonicalPath);
+  return gatePrompts(approval).every(({ toolKind, filePaths = [], command, cwd }) => {
+    if (toolKind === 'read') return true;
+    if (toolKind === 'shell') return !!command && isReadOnlyCommand(command);
+    if (toolKind !== 'edit' && toolKind !== 'delete') return false;
+    return (
+      filePaths.length > 0 &&
+      filePaths.every((path) => {
+        const file = canonicalPath(resolve(cwd ?? own.cwd, path));
+        return roots.some((root) => isPathInside(root, file));
+      })
+    );
+  });
 }
 
 /**

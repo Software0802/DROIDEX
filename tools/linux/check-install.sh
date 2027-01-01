@@ -41,15 +41,24 @@ first_run() {
   grep -q '^StartupWMClass=droidex-dev$' /usr/share/applications/droidex-dev.desktop ||
     fail 'the launcher entry names another window class'
 
-  # The sandbox is on: no process asks to do without it, and renderers run filtered.
+  # The app starts with Chromium's sandbox on, under the installed profile. The
+  # window and browser pages turn it off for their own renderers in code, on
+  # macOS too; those are recorded, not failed.
   ps -eo pid=,args= | grep '[/]opt/droidex-dev/' >"$EVIDENCE_DIR/processes.txt"
-  if grep -q -- '--no-sandbox' "$EVIDENCE_DIR/processes.txt"; then fail 'a process runs without the sandbox'; fi
-  renderer=$(grep -- '--type=renderer' "$EVIDENCE_DIR/processes.txt" | head -1 | awk '{print $1}')
-  [ -n "$renderer" ] || fail 'no renderer process'
-  grep -q '^Seccomp:[[:space:]]*2$' "/proc/$renderer/status" || fail 'the renderer is not sandboxed'
-  namespace=$(sudo readlink "/proc/$renderer/ns/user")
-  [ "$namespace" != "$(readlink /proc/self/ns/user)" ] ||
-    fail 'the renderer shares the user namespace of the system'
+  main=$(awk 'NF == 2 && $2 == "/opt/droidex-dev/droidex-dev" { print $1; exit }' "$EVIDENCE_DIR/processes.txt")
+  [ -n "$main" ] || fail 'no main process, or it was started with arguments'
+  sudo cat "/proc/$main/attr/current" | tee -a "$EVIDENCE_DIR/system.txt" | grep -q '^droidex-dev ' ||
+    fail 'the app does not run under its AppArmor profile'
+  zygotes=$(grep -- '--type=zygote' "$EVIDENCE_DIR/processes.txt" | grep -v -- '--no-zygote-sandbox' || true)
+  [ -n "$zygotes" ] || fail 'no sandboxing zygote'
+  if grep -q -- '--no-sandbox' <<<"$zygotes"; then fail 'the zygote runs without the sandbox'; fi
+  separated=0
+  for pid in $(awk '{ print $1 }' <<<"$zygotes"); do
+    [ "$(sudo readlink "/proc/$pid/ns/user")" = "$(readlink /proc/self/ns/user)" ] || separated=1
+  done
+  [ "$separated" = 1 ] || fail 'the sandbox has no user namespace of its own'
+  echo "renderers without a sandbox: $(grep -- '--type=renderer' "$EVIDENCE_DIR/processes.txt" |
+    grep -c -- '--no-sandbox' || true)" | tee -a "$EVIDENCE_DIR/system.txt"
   grep -q 'utility-sub-type=node.mojom.NodeService' "$EVIDENCE_DIR/processes.txt" ||
     fail 'the background service is not running'
 

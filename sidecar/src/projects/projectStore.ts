@@ -523,6 +523,7 @@ const recordShape = {
   hasGit: z.boolean().optional(),
   integrationBranch: text.optional(),
   autoCleanup: z.literal(false).optional(),
+  autoApprove: z.literal(false).optional(),
   unattended: projectUnattendedSchema.optional(),
   access: projectAccessSchema.optional(),
   pinned: z.literal(true).optional(),
@@ -1091,6 +1092,7 @@ function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<strin
 
 const RECORD_FIELDS_LEGACY_DROPS = [
   'autoCleanup',
+  'autoApprove',
   'access',
   'pinned',
   'mark',
@@ -1369,7 +1371,10 @@ export class ProjectStore {
         continue;
       }
 
-      const parsed = parseSingleRecord(rawRecord);
+      // A version that did not know a field yet set it aside. This one may know it.
+      const parsed = parseSingleRecord(
+        isPlainRecord(rawRecord) ? { ...envelopeUnknown, ...rawRecord } : rawRecord,
+      );
       if (!parsed.ok) {
         quarantinedPerProjectIds.add(dirName);
         quarantinedProjects.push({
@@ -1378,7 +1383,7 @@ export class ProjectStore {
           reason: 'invalid-schema',
           detail: parsed.detail,
           rawPayload: parsedRaw,
-          unknownFields: mergeUnknownFields(envelopeUnknown, parsed.unknownFields),
+          unknownFields: parsed.unknownFields,
           detectedAt,
         });
         continue;
@@ -1406,10 +1411,7 @@ export class ProjectStore {
         isEnvelope && typeof parsedRaw.savedAt === 'number' && Number.isInteger(parsedRaw.savedAt)
           ? parsedRaw.savedAt
           : record.updatedAt;
-      const preservedUnknownFields = mergeUnknownFields(
-        envelopeUnknown,
-        parsed.preservedUnknownFields,
-      );
+      const { preservedUnknownFields } = parsed;
       perProject.set(record.id, {
         formatVersion: envelopeVersion ?? 1,
         projectId: record.id,

@@ -114,11 +114,9 @@ test('a worker merges into a non-default branch on its own but a merge into the 
   assert.equal(await integration, 'proceed_once');
 });
 
-test('Bypass checks the merge base before broadcasting and again before running', async (t) => {
-  const { gh, ask, h, record, call, answer, flush } = await gateWorker(t);
-  const lead = record().lead.appSessionId;
-  assert.ok(lead);
-  assert.equal(await h.manager.setAutonomy(lead, 'bypass'), true);
+test('with auto-approve off the merge base is checked before asking the lead and again before running', async (t) => {
+  const { gh, ask, h, id, projects, record, call, answer, flush } = await gateWorker(t);
+  await projects.setPreferences(id, { kind: 'auto-approve', enabled: false });
   let base = 'integration';
   gh.mock.mockImplementation((args) =>
     Promise.resolve(

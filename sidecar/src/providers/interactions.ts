@@ -46,7 +46,8 @@ export type QuestionOutcome = QuestionAnswer[] | 'dismissed' | 'unsent';
 export interface ProviderInteractions {
   /** Filesystem isolation for a Bot, resolved from its current identity. */
   botSandboxPaths?(): { denied: string[]; readable: string[] } | undefined;
-  projectUnattended?: () => boolean;
+  /** Whether DROIDEX must see each step of a Project's agent, also one its sandbox would allow. */
+  projectAsksFirst?: () => boolean;
   /** Turn policy can veto a provider's local autonomy shortcut. */
   requiresApprovalReview?(
     kind: PermissionRequest['kind'],

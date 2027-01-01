@@ -65,6 +65,8 @@ export function changedPreferences(
   now: number,
 ): { record: ProjectRecord; tell?: string } {
   if (change.kind === 'unattended') return changeUnattended(record, change.enabled, now);
+  if (change.kind === 'auto-approve')
+    return { record: { ...record, autoApprove: change.enabled ? undefined : false } };
   if (change.kind === 'notify')
     return { record: { ...record, notify: change.notify ?? undefined } };
   const saved: ProjectRecord['models'] = {

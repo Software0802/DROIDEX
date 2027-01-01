@@ -6,7 +6,6 @@ import type { SessionManager } from '../SessionManager.js';
 import { gatePrompts, type MemberGate } from './gateApproval.js';
 import type { LeadToolPort } from './leadTools.js';
 import type { ProjectService } from './ProjectService.js';
-import { isUnattended } from './unattended.js';
 
 export interface LeadPermission {
   projectId: string;
@@ -126,7 +125,7 @@ export function reviewPermission({
           reviews.has(requestId) &&
           current() &&
           isCurrent() &&
-          manager.chatLaunches.canReviewPermission(leadId, isUnattended(projects.find(projectId)));
+          manager.chatLaunches.canReviewPermission(leadId);
         if (!valid()) {
           cancel();
           throw new Error('That permission is no longer waiting.');

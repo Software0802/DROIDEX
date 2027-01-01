@@ -16,7 +16,8 @@ import { promisify } from 'node:util';
 import { windowsWorktreeOccupant } from '../../electron/windowsWorktreeOccupancy.cjs';
 import { childEnv } from './childEnv.js';
 import { canonicalPath, pathWithin, samePath } from './filesystemPaths.js';
-import { isPathInside } from './usage/isPathInside.js';
+
+export { requireRealDirectoryPath } from '../../electron/filesPathSecurity.cjs';
 
 /* The git plumbing DROIDEX uses whenever it runs work in its own worktree:
    automation runs and project threads. Both keep the same shape,
@@ -90,35 +91,6 @@ export function sanitizeSegment(value: string): string {
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/^[.-]+|[.-]+$/g, '')
     .replace(/-+/g, '-');
-}
-
-/**
- * Rejects a worktree path that leaves the repository through a symbolic link, so
- * a planted `.worktrees` link cannot redirect DROIDEX's writes elsewhere.
- */
-export async function requireRealDirectoryPath(
-  root: string,
-  target: string,
-  outsideMessage: string,
-): Promise<void> {
-  if (!isPathInside(root, target)) {
-    throw new Error(outsideMessage);
-  }
-  const relativePath = relative(root, target);
-  let current = root;
-  for (const segment of relativePath.split(sep)) {
-    current = join(current, segment);
-    const entry = await lstat(current).catch(() => null);
-    if (!entry) return;
-    if (entry.isSymbolicLink() || !entry.isDirectory()) {
-      throw new Error(
-        `Could not create the worktree because ${current} is not a real directory. Remove or rename it and try again.`,
-      );
-    }
-    if (process.platform === 'win32' && !samePath(current, await realpath(current))) {
-      throw new Error(outsideMessage);
-    }
-  }
 }
 
 export async function ensureWorktreeDirectoryIgnored(root: string): Promise<void> {

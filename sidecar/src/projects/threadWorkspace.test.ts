@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { createWorktree } from '../../../electron/gitWorktrees.cjs';
 import { git, resolveCommit } from '../gitWorktrees.js';
 import {
   hasThreadWorkspace,
@@ -44,6 +45,9 @@ test(
       openThreadWorkspace(target, () => undefined),
       /not a real directory/,
     );
+    const desktop = await createWorktree(root, { branch: 'junction-test', newBranch: true });
+    assert.equal(desktop.ok, false);
+    assert.match(desktop.message ?? '', /not a real directory/);
     await rm(junction);
 
     await openThreadWorkspace(target, () => undefined);

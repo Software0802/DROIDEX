@@ -6,6 +6,7 @@ const { expandHome, repoRootOf, cachedRead, invalidateReads } = require('./gitRe
 const { rememberBase, resolvesToCommit, worktreeCleanupSafety } = require('./gitEnvironment.cjs');
 const { validBranchName } = require('./gitBranches.cjs');
 const { instanceIdentity, isInstanceId } = require('./instanceIdentity.cjs');
+const { requireRealDirectoryPath } = require('./filesPathSecurity.cjs');
 const { windowsWorktreeOccupant } = require('./windowsWorktreeOccupancy.cjs');
 
 const WORKTREE_ADD_TIMEOUT = 45000;
@@ -160,7 +161,11 @@ async function ensureDefaultWorktreeIgnored(root) {
 }
 
 async function createWorktree(dir, options = {}) {
-  const root = await repoRootOf(dir);
+  const reported = await repoRootOf(dir);
+  const root =
+    reported && process.platform === 'win32'
+      ? await fsp.realpath(reported).catch(() => null)
+      : reported;
   if (!root) return { ok: false, reason: 'not_a_repo' };
   const detached = options.detached === true;
   const branch = options.branch;
@@ -188,6 +193,8 @@ async function createWorktree(dir, options = {}) {
       : `${defaultWorktreeLocation(root, worktreeName)}-${String(n)}`;
   }
   try {
+    if (process.platform === 'win32')
+      await requireRealDirectoryPath(root, target, 'A worktree must stay inside the repository.');
     await ensureDefaultWorktreeIgnored(root);
     await fsp.mkdir(path.dirname(target), { recursive: true });
     // Only fork a new worktree branch from a base that resolves to a commit

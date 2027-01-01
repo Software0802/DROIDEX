@@ -1,4 +1,5 @@
-const { isAbsolute, join } = require('node:path');
+const { realpathSync } = require('node:fs');
+const { isAbsolute, join, relative, sep } = require('node:path');
 const { powershellCommand } = require('./windowsPowerShell.cjs');
 
 // A native AppContainer owns the agent and every process it starts. The job
@@ -254,15 +255,31 @@ function quoteArgument(value) {
 }
 
 /**
+ * @param {string} root
+ * @param {string} candidate
+ */
+function containsPath(root, candidate) {
+  const inside = relative(root, candidate);
+  return !isAbsolute(inside) && inside !== '..' && !inside.startsWith(`..${sep}`);
+}
+
+/**
  * @param {{ command: string, args: string[] }} invocation
  * @param {string} [cwd]
  */
 function sandboxedCodexCommand(invocation, cwd) {
-  const home = process.env.DROIDEX_WINDOWS_CODEX_HOME;
-  if (!home || !isAbsolute(home))
+  const configuredHome = process.env.DROIDEX_WINDOWS_CODEX_HOME;
+  if (!configuredHome || !isAbsolute(configuredHome))
     throw new Error(
       'Configure a dedicated Windows Codex home and grant the DROIDEX.Codex AppContainer access.',
     );
+  const home = realpathSync.native(configuredHome);
+  if (process.env.DROIDEX_USER_DATA_DIR) {
+    const hostProfile = realpathSync.native(process.env.DROIDEX_USER_DATA_DIR);
+    if (containsPath(home, hostProfile) || containsPath(hostProfile, home)) {
+      throw new Error('The Windows Codex home must be separate from the DROIDEX profile.');
+    }
+  }
   const app = invocation.command;
   if (!isAbsolute(app)) throw new Error('Windows Codex launchers must use an absolute path.');
   const command = [app, ...invocation.args].map(quoteArgument).join(' ');
@@ -287,7 +304,10 @@ function sandboxedCodexCommand(invocation, cwd) {
 try {
   $inspect = $env:DROIDEX_CODEX_LAUNCH_DIAGNOSTICS -eq '1'
   if ($inspect) { [Console]::Error.WriteLine('Compiling the AppContainer launcher.') }
-  Add-Type -TypeDefinition $env:DROIDEX_CODEX_NATIVE_SOURCE
+  Add-Type -TypeDefinition @'
+${LAUNCHER}
+'@
+  if ($inspect) { [Console]::Error.WriteLine('Decoding the launch parameters.') }
   $launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DROIDEX_CODEX_LAUNCH_ARGS)) | ConvertFrom-Json
   exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet}, $inspect))
 }
@@ -303,7 +323,6 @@ catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exi
         }),
       ),
       DROIDEX_CODEX_LAUNCH_ARGS: parameters,
-      DROIDEX_CODEX_NATIVE_SOURCE: LAUNCHER,
     },
   };
 }

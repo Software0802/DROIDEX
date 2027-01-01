@@ -18,10 +18,14 @@ vite.on('error', fail);
 
 waitFor(`${startUrl}/@vite/client`)
   .then(() => {
-    electronProcess = spawn(electron, [path.join(__dirname, 'main.cjs')], {
-      ...devOptions(),
-      env: { ...childEnv, ELECTRON_START_URL: startUrl },
-    });
+    electronProcess = spawn(
+      electron,
+      [...process.argv.slice(2), path.join(__dirname, 'main.cjs')],
+      {
+        ...devOptions(),
+        env: { ...childEnv, ELECTRON_START_URL: startUrl },
+      },
+    );
     electronProcess.on('error', fail);
     electronProcess.on('exit', (code, signal) => {
       stop(vite);

@@ -168,6 +168,34 @@ function escapesRoot(relative) {
 }
 
 /**
+ * Worktree creation only follows real directories beneath the registered repository.
+ * @param {string} root
+ * @param {string} target
+ * @param {string} outsideMessage
+ */
+async function requireRealDirectoryPath(root, target, outsideMessage) {
+  const relative = path.relative(root, target);
+  if (!relative || escapesRoot(relative)) throw new Error(outsideMessage);
+  let current = root;
+  for (const segment of relative.split(path.sep)) {
+    current = path.join(current, segment);
+    const entry = await fsp.lstat(current).catch((error) => {
+      if (process.platform === 'win32' && error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (!entry) return;
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      throw new Error(
+        `Could not create the worktree because ${current} is not a real directory. Remove or rename it and try again.`,
+      );
+    }
+    if (process.platform === 'win32' && path.relative(current, await fsp.realpath(current))) {
+      throw new Error(outsideMessage);
+    }
+  }
+}
+
+/**
  * Resolves `rootDir`/`relativePath` against the real filesystem and guarantees
  * the target's realpath stays inside the realpath of the root. This catches
  * symlink escapes that the lexical check cannot see. The target must already
@@ -246,6 +274,7 @@ async function assertNoSymlinkEscape(rootReal, targetLexical) {
 }
 
 module.exports = {
+  requireRealDirectoryPath,
   validateRelative,
   resolveWithin,
   canonicalDirectory,

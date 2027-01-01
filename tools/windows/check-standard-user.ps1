@@ -59,38 +59,18 @@ $run = {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   $npm = Join-Path $config.nodePath 'node_modules\npm\bin\npm-cli.js'
-  $app = Start-Process -FilePath (Join-Path $config.nodePath 'node.exe') `
-    -ArgumentList ('"' + $npm + '"'), 'run', 'electron' -PassThru -WindowStyle Hidden `
-    -RedirectStandardOutput $config.appOut -RedirectStandardError $config.appErr
-  try {
-    $deadline = (Get-Date).AddMinutes(2)
-    do {
-      $app.Refresh()
-      if ($app.HasExited) { throw "npm run electron exited with code $($app.ExitCode)" }
-      $booted = Get-Process electron -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0
-      if ($booted -and (Test-NetConnection 127.0.0.1 -Port 4163 -InformationLevel Quiet -WarningAction SilentlyContinue)) {
-        Write-Output 'Electron opened from source in the standard Windows account.'
-        exit 0
-      }
-      Start-Sleep -Seconds 1
-    } while ((Get-Date) -lt $deadline)
-    throw 'The standard Windows account did not open an Electron development window.'
-  } finally {
-    $app.Refresh()
-    if (-not $app.HasExited) { taskkill.exe /pid $app.Id /t /f }
-  }
+  node.exe tools/windows/check-source-start.mjs $npm $config.appLog
+  exit $LASTEXITCODE
 }
 
 $transcript = Join-Path $homeRoot 'ordinary-user.log'
-$appOut = Join-Path $homeRoot 'electron.log'
-$appErr = Join-Path $homeRoot 'electron-error.log'
+$appLog = Join-Path $homeRoot 'electron.log'
 $settings = @{
   nodePath = $nodePath
   source = $source
   canary = $canary
   transcript = $transcript
-  appOut = $appOut
-  appErr = $appErr
+  appLog = $appLog
 } | ConvertTo-Json -Compress
 $settingsBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($settings))
 $bootstrap = '$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $settingsBase64 + ''')) | ConvertFrom-Json'
@@ -106,7 +86,7 @@ $body = @(
 $child = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
   -ArgumentList '-NoProfile', '-NonInteractive', '-File', ('"' + $script + '"') `
   -Credential $credential -LoadUserProfile -WorkingDirectory $source -Wait -PassThru
-foreach ($log in @($transcript, $appOut, $appErr)) {
+foreach ($log in @($transcript, $appLog)) {
   if (Test-Path $log) { Get-Content $log }
 }
 if ($child.ExitCode -ne 0) { throw "The ordinary-user source check exited with code $($child.ExitCode)." }

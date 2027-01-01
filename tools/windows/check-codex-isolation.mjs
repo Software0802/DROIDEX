@@ -45,17 +45,21 @@ process.env.DROIDEX_USER_DATA_DIR = host;
 async function run(args) {
   const launch = sandboxedCodexCommand({ command: runtime, args }, home);
   try {
-    const { stdout } = await promisify(execFile)(launch.command, launch.args, {
+    const execution = promisify(execFile)(launch.command, launch.args, {
       cwd: home,
       env: launch.env,
       encoding: 'utf8',
       timeout: 20_000,
       windowsHide: true,
     });
+    execution.child.stdin.end();
+    const { stdout } = await execution;
     return stdout;
   } catch (error) {
     const wrote = existsSync(join(home, 'workspace-write.txt'));
-    throw new Error(`The isolated command failed (workspace write reached: ${wrote}): ${error.stderr?.trim() || error.code || error.status}`);
+    throw new Error(
+      `The isolated command failed (${error.code ?? error.signal}, workspace write reached: ${wrote}): ${error.stderr?.trim()}`,
+    );
   }
 }
 

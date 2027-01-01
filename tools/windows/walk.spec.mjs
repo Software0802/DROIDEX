@@ -25,7 +25,8 @@ function terminal(page) {
   return { input: page.locator('.xterm-helper-textarea'), screen: page.locator('.xterm-rows') };
 }
 
-test('Windows opens, edits, commits and reopens a real Project', async ({}, testInfo) => {
+test('Windows opens, edits, commits and reopens a real Project', async () => {
+  const testInfo = test.info();
   const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX 桌面走查-'));
   const repo = join(scratch, '开发仓库');
   const home = join(scratch, 'Codex 工具');

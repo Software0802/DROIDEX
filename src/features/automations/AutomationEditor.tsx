@@ -143,7 +143,8 @@ export function AutomationEditor({
             label="Automation prompt"
             value={draft.prompt}
             onChange={(next) => {
-              update('prompt', next);
+              // The field also reports the text it is given when another automation opens.
+              if (next !== draft.prompt) update('prompt', next);
             }}
             placeholder={
               isDelivery

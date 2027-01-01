@@ -102,6 +102,7 @@ import type {
   OutsideSecretCard,
 } from '@droidex/protocol';
 import { addWorkspaceCwd, removeWorkspaceCwd, reorderWorkspaceCwds } from '../lib/workspaces';
+import type { AutomationEditorState } from '../features/automations/types';
 import type { QueuedPrompt } from '../lib/promptQueue';
 import { createOrderedActionBatcher } from './orderedActionBatcher';
 import {
@@ -412,6 +413,8 @@ export interface AppState {
   // above (mainView, activeAppSessionId, draftChat); see features/tabs/tabStrip.
   tabStrip: TabStrip;
   automationEditorRequest: AutomationEditorRequest | null;
+  // The automation being written, kept while another page is open.
+  automationEditor: AutomationEditorState | null;
   // Counts each time Library is asked for; the next one starts on its first page.
   libraryVisit: number;
   prWorkspaceCwd: string | null;
@@ -689,6 +692,10 @@ export type Action =
   | { type: 'OPEN_PROJECT'; projectId: string }
   | { type: 'PROJECT_FEED_SHOWN'; appSessionId: string; shown: boolean }
   | { type: 'AUTOMATION_EDITOR_REQUEST_HANDLED'; requestId: number }
+  | {
+      type: 'UPDATE_AUTOMATION_EDITOR';
+      update: (editor: AutomationEditorState | null) => AutomationEditorState | null;
+    }
   | { type: 'OPEN_LIBRARY' }
   | { type: 'OPEN_PROFILE' }
   | { type: 'CLOSE_PROFILE' }
@@ -845,6 +852,7 @@ export const initialState: AppState = {
   projectFeeds: [],
   tabStrip: restoredTabStrip,
   automationEditorRequest: null,
+  automationEditor: null,
   libraryVisit: 0,
   prWorkspaceCwd: persistedUiState.prWorkspaceCwd ?? null,
   prWorkspaceNumber: persistedUiState.prWorkspaceNumber ?? null,
@@ -1022,6 +1030,8 @@ const VOICE_ACTIONS = [
 ] as const satisfies readonly VoiceAction['type'][];
 
 const PR_REVIEW_ACTIONS = [
+  'PR_COMMENT_WRITE',
+  'PR_COMMENT_POSTED',
   'PR_REVIEW_NOTE_ADD',
   'PR_REVIEW_NOTE_UPDATE',
   'PR_REVIEW_NOTE_REMOVE',
@@ -1106,6 +1116,7 @@ type InlineReducerAction = ActionOf<
   | 'CLOSE_PROFILE'
   | 'CLOSE_LIBRARY'
   | 'AUTOMATION_EDITOR_REQUEST_HANDLED'
+  | 'UPDATE_AUTOMATION_EDITOR'
   | 'DROP_CHAT'
   | 'SET_UTILITY_PANE_EXPANDED'
   | 'TOGGLE_COMMAND_PALETTE'
@@ -1795,6 +1806,8 @@ function reduceViewNavigation(state: AppState, action: Action): AppState | undef
       return state.automationEditorRequest?.requestId === action.requestId
         ? { ...state, automationEditorRequest: null }
         : state;
+    case 'UPDATE_AUTOMATION_EDITOR':
+      return { ...state, automationEditor: action.update(state.automationEditor) };
     case 'DROP_CHAT':
       return reduceDropChat(state, action);
     default:

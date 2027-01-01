@@ -21,6 +21,7 @@ function renderDialog({ changedFileCount = 0, isChecking = false } = {}): string
     createElement(WorktreeRemovalDialog, {
       worktree: WORKTREE,
       changedFileCount,
+      losses: [],
       linkedSessionCount: 0,
       isMerged: false,
       isChecking,
@@ -33,7 +34,7 @@ function renderDialog({ changedFileCount = 0, isChecking = false } = {}): string
 
 test('dialog opens in a responsive checking state', () => {
   const html = renderDialog({ isChecking: true });
-  assert.match(html, /Checking for unsaved changes/);
+  assert.match(html, /Checking for work that would be lost/);
   assert.match(html, />Checking…</);
   assert.match(html, /disabled=""/);
 });

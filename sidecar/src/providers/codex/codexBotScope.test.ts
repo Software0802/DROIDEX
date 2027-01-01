@@ -14,7 +14,7 @@ import { turnStartParams } from './codexTurn.js';
 
 const BROWSER = new SdkMcpServer({ name: 'droidex-browser', tools: [] });
 const COMPUTER = new SdkMcpServer({ name: 'droidex-computer', tools: [] });
-const AUTONOMIES: Autonomy[] = ['off', 'low', 'medium', 'high'];
+const AUTONOMIES: Autonomy[] = ['off', 'low', 'medium', 'high', 'bypass'];
 const WORKTREE_ONLY = {
   type: 'workspaceWrite',
   writableRoots: [],
@@ -137,6 +137,34 @@ test('Bot profiles survive thread start, resume, and a change of autonomy', asyn
   assert.equal(turn.permissions, 'droidex-bot-read');
   assert.equal(turn.sandboxPolicy, undefined);
   await session.close();
+});
+
+test('every Bot autonomy keeps other Bot saves denied in its thread and turn profile', async () => {
+  const answer = (params: Record<string, unknown>) => ({
+    ...nativeSettings({
+      ...params,
+      sandbox: params.permissions === 'droidex-bot-read' ? 'read-only' : 'workspace-write',
+    }),
+    activePermissionProfile: { id: params.permissions },
+  });
+  for (const autonomy of AUTONOMIES) {
+    const { session, sent } = botSession('home', autonomy, { answer });
+    await session.open(undefined, true);
+    const params = sent[0].params;
+    const profile = autonomy === 'off' ? 'droidex-bot-read' : 'droidex-bot-write';
+    assert.equal(params.permissions, profile, autonomy);
+    const config = params.config as Record<string, Record<string, string>>;
+    assert.equal(config[`permissions.${profile}.filesystem`]['/saved'], 'deny', autonomy);
+    assert.equal(config[`permissions.${profile}.filesystem`]['/saved/own.json'], 'read', autonomy);
+    const turn = turnStartParams('thread-1', 'go', undefined, {
+      autonomy,
+      role: 'home',
+      botProfiles: true,
+      model: {},
+    });
+    assert.equal(turn.permissions, profile, autonomy);
+    await session.close();
+  }
 });
 
 function expectedOpen(role: BotToolRole, autonomy: Autonomy) {

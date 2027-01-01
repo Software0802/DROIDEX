@@ -38,29 +38,10 @@ export async function readProjectContext(
   const { tasks } = projects.read(projectId);
   const files = await projects.files(projectId);
   const read = async (path: string) => (await projects.readFile(projectId, path)).content;
-  const titles = new Map(tasks.map((task) => [task.id, task.title]));
 
-  const texts = new Map<string, string>();
-  const notes = await Promise.all(
-    files
-      .filter(({ path }) => NOTE_PATH.test(path))
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map(async ({ path, version, updatedAt }) => {
-        const text = await read(path);
-        const { by, title, body } = parseNote(path, text);
-        const yours = by === USER;
-        texts.set(path, text);
-        return {
-          path,
-          title,
-          ...(by && { by: titles.get(by.split(' ')[0]) ?? by }),
-          updatedAt,
-          tokens: approxTokens(text),
-          yours,
-          ...(yours && { body, version }),
-        };
-      }),
-  );
+  const written = await readNotes(projects, projectId, files);
+  const notes = written.map(({ note }) => note);
+  const sent = new Map(written.map(({ note, name, text }) => [note.path, { name, text }]));
   const pinned = new Set(projects.pinnedNotes(projectId));
 
   const planFile = files.find(({ path }) => path === 'PLAN.md');
@@ -109,7 +90,7 @@ export async function readProjectContext(
         title,
         by,
         updatedAt,
-        text: `## Note: ${title} (${path})\n\n${texts.get(path)?.trim() ?? ''}`,
+        text: `## Note: ${sent.get(path)?.name ?? title} (${path})\n\n${sent.get(path)?.text.trim() ?? ''}`,
       }),
     ),
   ];
@@ -123,7 +104,9 @@ export async function readProjectContext(
           '## Open only when your task needs it',
           '',
           'Use read_team with file "plan", or file "note" and the path as name.',
-          ...listed.map(noteLine),
+          ...listed.map((entry) =>
+            noteLine({ ...entry, title: sent.get(entry.path)?.name ?? entry.title }),
+          ),
         ].join('\n'),
       }),
     );
@@ -142,6 +125,52 @@ export async function readProjectContext(
     ],
     tasks: await taskFiles(tasks, files, read),
   };
+}
+
+/** Every note, newest first, titled for the page. `name` is what a task is told it
+    is called: short, so an older note's first sentence does not lengthen every start. */
+export async function readNotes(
+  projects: Sources,
+  projectId: string,
+  files: Awaited<ReturnType<ProjectService['files']>>,
+) {
+  const titles = new Map(projects.read(projectId).tasks.map((task) => [task.id, task.title]));
+  return Promise.all(
+    files
+      .filter(({ path }) => NOTE_PATH.test(path))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(async ({ path, version, updatedAt }) => {
+        const text = (await projects.readFile(projectId, path)).content;
+        const { by, name, title, body } = parseNote(path, text);
+        const yours = by === USER;
+        const note = {
+          path,
+          title,
+          ...(by && { by: titles.get(by.split(' ')[0]) ?? by }),
+          updatedAt,
+          tokens: approxTokens(text),
+          yours,
+          ...(yours && { body, version }),
+        };
+        return { name, text, body, note };
+      }),
+  );
+}
+
+/** The notes whose title, source or words hold `query`. The page's list leaves the
+    words out, so they are searched here. */
+export async function searchNotes(
+  projects: Sources,
+  projectId: string,
+  query: string,
+): Promise<string[]> {
+  const wanted = query.trim().toLowerCase();
+  const notes = await readNotes(projects, projectId, await projects.files(projectId));
+  return notes
+    .filter(({ note, body }) =>
+      [note.title, note.by, body].some((text) => text?.toLowerCase().includes(wanted)),
+    )
+    .map(({ note }) => note.path);
 }
 
 /** Each task's briefs and handoffs: the worker's own copies, else the task's. */
@@ -315,12 +344,35 @@ function parseNote(path: string, content: string) {
   const rest = content.slice(header.length).trimStart();
   const heading = /^# +(.+)\n?/.exec(rest);
   const slug = path.slice('notes/'.length, -'.md'.length).replaceAll('-', ' ');
+  const body = (heading ? rest.slice(heading[0].length) : rest).trim();
   return {
     header,
     by,
-    title: heading?.[1].trim() ?? slug.charAt(0).toUpperCase() + slug.slice(1),
-    body: (heading ? rest.slice(heading[0].length) : rest).trim(),
+    name: heading?.[1].trim() ?? slug.charAt(0).toUpperCase() + slug.slice(1),
+    title: heading?.[1].trim() ?? firstSentence(body),
+    body,
   };
+}
+
+const TITLE_LENGTH = 90;
+
+/** The title of a note that has none: what its first line of words says. */
+function firstSentence(body: string): string {
+  const line = body
+    .split('\n')
+    .filter((entry) => !entry.startsWith('```'))
+    .map((entry) =>
+      entry
+        .replace(/^\s*(?:#+|[-*+>]|\d+\.)\s+/, '')
+        .replace(/\*\*|`/g, '')
+        .trim(),
+    )
+    .find((entry) => /[\p{L}\p{N}]/u.test(entry));
+  // A dot inside a version or a file name does not end a sentence.
+  const sentence = line?.split(/[。！？]|[.!?](?=\s|$)/)[0].trim();
+  if (!sentence) return 'Untitled note';
+  const letters = Array.from(sentence);
+  return letters.length > TITLE_LENGTH ? `${letters.slice(0, TITLE_LENGTH).join('')}…` : sentence;
 }
 
 function section(title: string, entries: readonly string[]): string {

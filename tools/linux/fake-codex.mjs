@@ -6,7 +6,7 @@
 //
 // It writes what it was asked to ~/walk-codex.jsonl. While ~/walk-hold exists, a
 // worker waits before it reports, so a walkthrough can close the window first.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -172,15 +172,18 @@ async function worker(thread) {
   if (process.platform === 'win32') {
     const file = join(thread.cwd, 'walkthrough.mjs');
     writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');
+    const source = openSync(file, 'r');
     try {
-      execFileSync(process.execPath, ['--preserve-symlinks-main', '--check', file], {
+      execFileSync(process.execPath, ['--input-type=module', '--check'], {
         timeout: 10_000,
         windowsHide: true,
-        stdio: 'inherit',
+        stdio: [source, 'inherit', 'inherit'],
       });
     } catch (error) {
       log({ workerCheckError: error.code ?? error.status });
       throw error;
+    } finally {
+      closeSync(source);
     }
     log({ windowsWorktree: thread.cwd, checked: true });
   }

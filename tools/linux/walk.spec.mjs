@@ -1,13 +1,35 @@
-// The shortest walkthrough of an installed app: open it, send a message, use the
-// terminal. tools/linux/walk.sh starts the app with the fake Codex and quits it.
+// The walkthrough of an installed app: open it, send a message, use the
+// terminal, check that it speaks of Ubuntu, and reach it from a phone.
+// tools/linux/walk.sh starts the app with the fake Codex, beside a local relay
+// and web client, and quits it.
+import { Buffer } from 'node:buffer';
+import { execFileSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium, expect, test } from '@playwright/test';
 
 const port = process.env.DROIDEX_WALK_PORT;
 const evidence = process.env.EVIDENCE_DIR;
+const relayUrl = process.env.DROIDEX_WALK_RELAY_URL;
+const clientUrl = process.env.DROIDEX_WALK_CLIENT_URL;
 
-test('the installed app opens, answers a message and runs a terminal', async () => {
+// What only a Mac calls things. None of it may show on Ubuntu.
+const MAC_ONLY = /⌘|⌥|⌃|⇧|\bMacs?\b|\bmacOS\b|Keychain|\bFinder\b/;
+
+// The 6-digit code an authenticator app shows for a setup key, at a 30s step.
+function authenticatorCode(secret, step) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const bits = [...secret].map((c) => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('');
+  const key = Buffer.from(bits.match(/.{8}/g).map((byte) => Number.parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const hash = createHmac('sha1', key).update(counter).digest();
+  const number = hash.readUInt32BE(hash[hash.length - 1] & 15) & 0x7fffffff;
+  return String(number % 1_000_000).padStart(6, '0');
+}
+
+test('the installed app works and speaks like an Ubuntu app', async () => {
   let browser;
   await expect(async () => {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
@@ -56,8 +78,131 @@ test('the installed app opens, answers a message and runs a terminal', async () 
     await page.locator('.xterm-helper-textarea').pressSequentially('echo walk-$((40+2))\n');
     await expect(screen).toContainText('walk-42');
     await shot('walk-4-terminal');
+  });
+
+  await test.step('the terminal copies, pastes and interrupts', async () => {
+    const screen = page.locator('.xterm-rows');
+    const input = page.locator('.xterm-helper-textarea');
+    await input.pressSequentially('clear; echo copy-me-77\n');
+    const row = screen.locator('> div').filter({ hasText: /^copy-me-77\s*$/ });
+    await expect(row).toHaveCount(1);
+    // A double click on the word selects it.
+    await row.dblclick({ position: { x: 20, y: 6 } });
+    await page.keyboard.press('Control+Shift+C');
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe('copy-me-77');
+    await input.pressSequentially('echo pasted=');
+    await page.keyboard.press('Control+Shift+V');
+    await input.press('Enter');
+    await expect(screen).toContainText('pasted=copy-me-77');
+    // Once, not again from a second paste behind it.
+    await expect(screen).not.toContainText('copy-me-77copy-me-77');
+    await input.pressSequentially('sleep 100\n');
+    await page.keyboard.press('Control+C');
+    await input.pressSequentially('echo after-$((1+1))\n');
+    await expect(screen).toContainText('after-2');
+    await shot('walk-5-terminal-copy-paste');
     // A focused terminal keeps Ctrl+Q for the shell; walk.sh quits with it.
     await page.getByRole('textbox', { name: 'Prompt' }).click();
+  });
+
+  await test.step('the menu bar stays out of the way until Alt', async () => {
+    const menuHeight = () => page.evaluate(() => window.outerHeight - window.innerHeight);
+    await expect.poll(menuHeight).toBe(0);
+    const tapAlt = () => execFileSync('xdotool', ['key', 'Alt_L']);
+    tapAlt();
+    await expect.poll(menuHeight).toBeGreaterThan(0);
+    execFileSync('import', ['-window', 'root', path.join(evidence, 'walk-6-menu-on-alt.png')]);
+    tapAlt();
+    await expect.poll(menuHeight).toBe(0);
+  });
+
+  const speaksUbuntu = async (where) => {
+    const words = await page.evaluate(() => {
+      const named = [...document.querySelectorAll('[aria-label], [title], [placeholder]')];
+      const hidden = named.flatMap((node) =>
+        ['aria-label', 'title', 'placeholder'].map((name) => node.getAttribute(name) ?? ''),
+      );
+      return [document.body.innerText, ...hidden].join('\n');
+    });
+    const macLines = words.split('\n').filter((line) => MAC_ONLY.test(line));
+    expect(macLines, where).toEqual([]);
+  };
+
+  for (const scheme of ['Light', 'Dark']) {
+    await test.step(`settings offer only what Ubuntu has, in ${scheme}`, async () => {
+      const name = scheme.toLowerCase();
+      await speaksUbuntu('the chat');
+      await page.keyboard.press('Control+,');
+      await click('button', 'Appearance');
+      await click('button', scheme);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', name);
+      await expect(page.getByText('Translucent sidebar')).toHaveCount(0);
+      await expect(page.getByText('App icon')).toHaveCount(0);
+      for (const gone of ['Computer use', 'DroidProxy'])
+        await expect(page.getByRole('button', { name: gone, exact: true })).toHaveCount(0);
+      await speaksUbuntu('Appearance');
+      await shot(`walk-7-appearance-${name}`);
+      for (const [tab, proof] of [
+        ['Keyboard shortcuts', 'Ctrl+Alt+N'],
+        ['Passwords & keys', 'system keyring'],
+        ['Notifications', 'Notifications'],
+        ['MCP servers', 'MCP servers'],
+        ['General', 'Ctrl+Enter'],
+      ]) {
+        await click('button', tab);
+        await expect(page.getByText(proof).first()).toBeVisible();
+        await speaksUbuntu(tab);
+        await shot(`walk-8-${tab.split(' ')[0].toLowerCase()}-${name}`);
+      }
+      await page.keyboard.press('Escape');
+      await shot(`walk-9-chat-${name}`);
+    });
+  }
+
+  await test.step('a paired phone names this computer, not a Mac', async () => {
+    const setup = await page.evaluate(
+      async ({ relayUrl, clientUrl }) => {
+        const profile = { displayName: 'Walk', username: 'walk' };
+        await window.droidex.configureRemote({ relayUrl, clientUrl, profile });
+        return window.droidex.setupRemoteAuthenticator();
+      },
+      { relayUrl, clientUrl },
+    );
+    const now = Math.floor(Date.now() / 30_000);
+    const { pairingUrl } = await page.evaluate(async (code) => {
+      await window.droidex.confirmRemoteAuthenticator(code);
+      return window.droidex.configureRemote({ enabled: true });
+    }, authenticatorCode(setup.secret, now));
+
+    // The machine's own Chrome, sized and touched like a phone.
+    const chrome = await chromium.launch({ channel: 'chrome' });
+    const device = await chrome.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const phone = await device.newPage();
+    phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
+    await phone.goto(pairingUrl);
+    await expect(phone.getByText('Enter your code')).toBeVisible();
+    // A code cannot be used twice, so the phone takes the next one.
+    await phone.locator('input').first().focus();
+    await phone.keyboard.type(authenticatorCode(setup.secret, now + 1));
+    await click('button', 'Allow');
+    await expect(phone.getByRole('textbox', { name: 'Prompt' })).toBeVisible({ timeout: 60_000 });
+    for (const colorScheme of ['light', 'dark']) {
+      await phone.emulateMedia({ colorScheme });
+      await phone.screenshot({ path: path.join(evidence, `walk-10-phone-${colorScheme}.png`) });
+    }
+    await phone.keyboard.press('Control+,');
+    await phone.getByRole('button', { name: 'Suggestions' }).click();
+    await expect(phone.getByText('stay on this computer')).toBeVisible();
+    await expect(phone.getByText('this Mac')).toHaveCount(0);
+    await phone.screenshot({ path: path.join(evidence, 'walk-11-phone-this-computer.png') });
+    await chrome.close();
+    await page.evaluate(() => window.droidex.configureRemote({ enabled: false }));
   });
 
   expect(errors).toEqual([]);

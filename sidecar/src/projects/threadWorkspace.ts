@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { samePath } from '../filesystemPaths.js';
 import {
   addWorktree,
   ensureWorktreeDirectoryIgnored,
@@ -59,7 +60,7 @@ export function threadWorkspaceTarget(root: string, id: string, baseCommit: stri
 /** Only a checkout registered to this repository on the reserved branch may be adopted. */
 export async function hasThreadWorkspace(target: ReservedThreadWorkspace): Promise<boolean> {
   const { root, cwd, branch } = target;
-  if ((await realpath(root)) !== root || (await repositoryRoot(root)) !== root)
+  if (!samePath(await realpath(root), root) || !samePath(await repositoryRoot(root), root))
     throw new Error('The reserved repository moved. Check the workspace before starting again.');
   await requireRealDirectoryPath(root, cwd, OUTSIDE_REPOSITORY);
   const entry = await lstat(cwd).catch((error: unknown) => {
@@ -73,15 +74,18 @@ export async function hasThreadWorkspace(target: ReservedThreadWorkspace): Promi
     !registered.split('\0\0').some((record) => {
       const [path, , ref, ...flags] = record.split('\0');
       return (
-        path === `worktree ${cwd}` &&
+        path.startsWith('worktree ') &&
+        samePath(path.slice('worktree '.length), cwd) &&
         ref === `branch ${branchRef}` &&
         !flags.some((flag) => flag.startsWith('prunable') || flag.startsWith('locked'))
       );
     }) ||
-    (await repositoryRoot(cwd)) !== cwd ||
+    !samePath(await repositoryRoot(cwd), cwd) ||
     (await git(cwd, ['symbolic-ref', 'HEAD'])) !== branchRef ||
-    (await git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])) !==
-      (await git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']))
+    !samePath(
+      await git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+      await git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+    )
   ) {
     throw new Error(
       `The reserved worktree is occupied, locked, or is no longer on ${branch}. Restore the exact checkout before retrying.`,

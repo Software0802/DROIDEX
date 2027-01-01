@@ -25,6 +25,7 @@ export interface SpawnedDroidDaemon {
 export async function spawnDroidDaemon(
   options: DroidDaemonSpawnOptions,
 ): Promise<SpawnedDroidDaemon> {
+  if (process.platform === 'win32') throw new Error('Windows development supports Codex.');
   const spawnEnv = buildDaemonEnv(options.env);
   const daemonArgs = [
     ...(options.droidExecExtraArgs ?? []),

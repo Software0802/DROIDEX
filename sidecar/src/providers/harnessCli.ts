@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 
+import { sandboxedCodexCommand } from '../../../electron/windowsCodexSandbox.cjs';
 import {
   buildInstallCommand,
   completedProcessExitCode,
@@ -24,7 +25,11 @@ import {
   type ServerEvent,
 } from '@droidex/protocol';
 import { resolveClaudePath } from './claude/claudeExecutable.js';
-import { resolveCodexPath, wrapCodexInvocation } from './codex/codexExecutable.js';
+import {
+  resolveCodexPath,
+  windowsCodexNpmLauncher,
+  wrapCodexInvocation,
+} from './codex/codexExecutable.js';
 import { resolveOpenCodePath } from './opencode/opencodeExecutable.js';
 import { childEnv } from '../childEnv.js';
 
@@ -50,6 +55,13 @@ export function locateInstall(
   path: string,
   resolvedPath: string,
 ): InstalledCli {
+  if (
+    process.platform === 'win32' &&
+    provider === 'codex' &&
+    /\.(cmd|bat)$/i.test(path) &&
+    windowsCodexNpmLauncher(path)
+  )
+    return { path, source: 'npm', update: null };
   if (resolvedPath.includes('/ChatGPT.app/Contents/'))
     return { path, source: 'chatgpt', update: null };
   const brew = /^(.*)\/(Caskroom|Cellar)\/([^/]+)\//.exec(resolvedPath);
@@ -118,15 +130,16 @@ async function installedVersion(
   path: string,
 ): Promise<string | undefined> {
   try {
-    const executableInvocation =
+    const args = ['--version'];
+    const command =
       provider === 'codex'
-        ? wrapCodexInvocation(path, ['--version'])
-        : { execPath: path, execArgs: ['--version'], env: childEnv() };
-    const invocation = streamingInvocation({
-      command: executableInvocation.execPath,
-      args: executableInvocation.execArgs,
-      env: executableInvocation.env,
-    });
+        ? wrapCodexInvocation(path, args)
+        : { command: path, args, env: childEnv() };
+    const invocation = streamingInvocation(
+      provider === 'codex' && process.platform === 'win32'
+        ? sandboxedCodexCommand(command)
+        : command,
+    );
     const { stdout } = await execFileAsync(invocation.command, invocation.args, {
       timeout: VERSION_TIMEOUT_MS,
       env: invocation.env,
@@ -198,6 +211,8 @@ export class HarnessCliInstaller {
   ) {}
 
   async handle(cmd: HarnessCliCommand): Promise<void> {
+    if (process.platform === 'win32' && cmd.type !== 'harness.cli.check')
+      throw new Error('Manage the Windows Codex CLI from your development shell.');
     switch (cmd.type) {
       case 'harness.cli.check':
         await this.report();
@@ -292,6 +307,7 @@ export class HarnessCliInstaller {
   }
 
   private async state(provider: HarnessCliProvider): Promise<HarnessCliState> {
+    if (process.platform === 'win32' && provider !== 'codex') return { provider, installed: false };
     const install = findInstall(provider);
     if (!install) return { provider, installed: false };
     const version = await installedVersion(provider, install.path);

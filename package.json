@@ -23,7 +23,7 @@
     "release:preflight": "node tools/check-release-environment.mjs",
     "release:preflight:unsigned": "node tools/check-unsigned-release.mjs",
     "release:verify:mac": "node tools/verify-macos-release.mjs",
-    "electron": "npm run electron:dev",
+    "electron": "npm run electron:dev --",
     "electron:dev": "npm run sidecar:build && npm run simulator:build && node electron/dev.cjs",
     "simulator:build": "node tools/build-simulator-engine.mjs && node tools/build-simulator-trace.mjs",
     "electron:check": "node tools/check-electron-syntax.mjs",

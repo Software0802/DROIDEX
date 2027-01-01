@@ -22,6 +22,8 @@ export function providerStatuses(
   probed: (provider: ProviderKind) => ProviderStatus | undefined,
 ): ProviderStatus[] {
   return PROVIDER_KINDS.flatMap((provider) => {
+    if (process.platform === 'win32' && provider !== 'codex')
+      return [unavailableStatus(provider, 'error', 'Windows development supports Codex.')];
     if (provider === 'droid') return [droidStatus(droidPath, droidModels, droidDefaultModelId)];
     const status = probed(provider);
     return status ? [status] : [];

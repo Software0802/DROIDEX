@@ -3,6 +3,8 @@ import { basename, join, sep } from 'node:path';
 import { nonEmptyEnv } from '../../droidexPaths.js';
 
 export function codexHome(): string {
+  if (process.platform === 'win32' && process.env.DROIDEX_WINDOWS_CODEX_HOME)
+    return process.env.DROIDEX_WINDOWS_CODEX_HOME;
   return nonEmptyEnv(process.env.CODEX_HOME, join(homedir(), '.codex'));
 }
 

@@ -30,6 +30,9 @@ export interface PullRequestMerge {
 
 export interface GateContext {
   worktree: string;
+  /** A Project member: sign-ins and scripts named for a release wait for the user as well. */
+  member?: boolean;
+  /** The lead of an unattended Project: every delete and sign-in waits for the user. */
   unattended?: boolean;
   onShellWrite?: (path: string) => void;
   cwd?: string;
@@ -78,7 +81,7 @@ export function classifyGatePrompt(request: GatePrompt, context: GateContext): G
     request.toolKind === 'delete' &&
     (context.unattended === true || paths.some((path) => losesFiles(path, context)));
   const kind =
-    (context.unattended &&
+    ((context.member || context.unattended) &&
     request.mcpTool &&
     /(?:^|[_-])(?:login|sign[_-]?in|oauth|authorize)(?:$|[_-])/i.test(request.mcpTool)
       ? 'sign-in'
@@ -172,7 +175,7 @@ function shellSequenceGate(
         const paths = operands(args);
         const writes = ['cp', 'mv', 'ln', 'install'].includes(tool)
           ? paths.slice(tool === 'mv' ? 0 : -1)
-          : ['touch', 'tee', 'mkdir', 'chmod', 'chown'].includes(tool)
+          : ['touch', 'tee', 'mkdir', 'chmod', 'chown', 'truncate'].includes(tool)
             ? paths
             : [];
         for (const path of writes) context.onShellWrite(resolvePath(path, context, where));
@@ -191,6 +194,7 @@ function shellSequenceGate(
     let kind: PromptGate | undefined;
     if (shells.includes(tool)) {
       const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/i.test(arg));
+      if (context.member && runsRelease(tool, args)) return 'deploy';
       if (index < 0) continue;
       // As written, since the script may set the variables it names.
       const [next, afterNext] = written.slice(written.length - args.length + index + 1);
@@ -450,7 +454,9 @@ export function shellCommands(source: string): ShellCommand[] {
           continue;
         }
         while (i < source.length && '<>&|'.includes(source[i])) i++;
-        redirects = source[i] === '(' ? undefined : c === '<' ? 'input' : 'output';
+        // `2>&1` names a stream, not a file.
+        const joins = source[i - 1] === '&' && /^(?:\d+|-)(?![^\s;&|()<>])/.test(source.slice(i));
+        redirects = source[i] === '(' ? undefined : c === '<' || joins ? 'input' : 'output';
       } else if (';&|\n)'.includes(c)) {
         const pair = c + source[i];
         if (['&&', '||', '|&'].includes(pair)) i++;
@@ -1097,7 +1103,7 @@ function classifyCommand(
   context: GateContext,
   cwd: string,
 ): PromptGate | undefined {
-  if (context.unattended) {
+  if (context.member || context.unattended) {
     const [action, option] = operands(args, valueOptions.get(tool));
     if (
       [
@@ -1117,8 +1123,13 @@ function classifyCommand(
         (['auth', 'sso'].includes(action) && ['login', 'refresh', 'authorize'].includes(option)))
     )
       return 'sign-in';
-    if (DELETE_TOOLS.has(tool) || (tool === 'find' && args.includes('-delete'))) return 'delete';
   }
+  if (
+    context.unattended &&
+    (DELETE_TOOLS.has(tool) || (tool === 'find' && args.includes('-delete')))
+  )
+    return 'delete';
+  if (context.member && runsRelease(tool, args)) return 'deploy';
   if (tool === 'git') return git(args, context, cwd);
   if (tool === 'gh') return githubGate(args, context, cwd);
   if (tool === 'vercel') {
@@ -1140,6 +1151,34 @@ function classifyCommand(
     return mergesByHttp(args, context) ? 'merge-to-main' : 'send-outside';
 }
 
+const packageRunners = ['npm', 'pnpm', 'yarn', 'bun'];
+const taskRunners = 'make gmake just task rake gradle gradlew mvn mvnw turbo nx lerna deno'.split(
+  ' ',
+);
+const interpreters = 'node tsx ts-node python python3 ruby perl php'.split(' ');
+const interpreterValues =
+  '-c -e --eval -p --print -r --require --import --loader --env-file -W -X'.split(' ');
+
+/** Whether it runs a script or task by a name that says deploy, publish or release. */
+function runsRelease(tool: string, args: string[]): boolean {
+  const names = [tool];
+  if (packageRunners.includes(tool)) {
+    let words = operands(args, valueOptions.get(tool));
+    if (words[0] === 'workspace') words = words.slice(2);
+    names.push(...(/^run(?:-script)?$/.test(words[0]) ? words.slice(1, 2) : words.slice(0, 1)));
+  } else if (taskRunners.includes(tool)) {
+    names.push(...operands(args, valueOptions.get(tool)).filter((word) => !word.includes('=')));
+  } else if ([...shells, 'source', '.'].includes(tool)) {
+    names.push(...operands(args, ['-c', '-o', '-O', '--rcfile'], true).slice(0, 1));
+  } else if (interpreters.includes(tool)) {
+    names.push(...operands(args, interpreterValues).slice(0, 1));
+  }
+  // `lsb_release` prints the Linux version, and a test of a release runs none.
+  return names.some((name) =>
+    /^(?!lsb_release$)(?!.*[._](?:test|spec)\.).*(?:deploy|publish|release)/i.test(basename(name)),
+  );
+}
+
 const cloudGlobalValues =
   '--region --profile --endpoint-url --output -o --query --ca-bundle --cli-connect-timeout --cli-read-timeout --project --account --configuration --billing-project --impersonate-service-account --flags-file --format --verbosity --zone --subscription'.split(
     ' ',
@@ -1150,6 +1189,7 @@ const valueOptions = new Map([
   ['npm', ['--prefix', '-C', '-w', '--workspace']],
   ['pnpm', ['--dir', '-C', '-F', '--filter']],
   ['yarn', ['--cwd']],
+  ['make', ['-C', '-f', '-j']],
   ['aws', cloudGlobalValues],
 ]);
 const cloudGlobalSwitches = new Set(

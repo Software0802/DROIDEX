@@ -587,6 +587,8 @@ export interface ProjectRecord {
   integrationBranch?: string;
   /** Set only when the user turned off removing merged checkouts. */
   autoCleanup?: false;
+  /** Set only when the user turned it off: the lead then answers what its members ask to do. */
+  autoApprove?: false;
   unattended?: ProjectView['unattended'];
   /** Written with each new Project. Absent, it is closed to everyone but its own chats. */
   access?: ProjectAccess;

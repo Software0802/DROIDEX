@@ -280,25 +280,56 @@ whose model checker refuses every shell command while it is rate-limited, so a
 Claude Code worker runs at full access. Actions that need review still become
 Project gates. Droid at medium, and Devin in its smart mode, run the commands
 their own model calls safe, so a Droid or Devin worker's session is set to ask
-first. A worker's composer shows its autonomy read-only. The sidecar refuses
-to change it because at full access Codex stops asking about gated steps.
+first. Codex workers send every request to DROIDEX, never to Codex's own
+reviewer model. The sidecar refuses to change a worker's autonomy because at
+full access Codex stops asking about gated steps.
 
-When the user sets the Project lead's chat to **Bypass**, worker permission
-requests that pass the gate check go to that lead. The lead inspects the
-untrusted action and its working directory in the wake, checks them against the task and the user's
-instructions, and uses `answer_agent` to allow it once or deny it. Each request
-gets a separate decision. A busy lead takes the request on its next wake.
-The worker's chat shows the wait and outcome. A stopped worker, a replaced
-lead, leaving Bypass or a turn ending without a decision cancels the review.
-At other levels, DROIDEX allows a worker step that passes the gate check once
-without waking the lead.
+**Bypass permissions** in a Project's General settings is on for every Project,
+including one made before the setting existed, and only the user can change it.
+While it is on, DROIDEX allows a worker step that passes the gate check, once
+and without waking the lead, whatever the lead's autonomy and with Unattended
+mode on or off. A worker's composer shows the setting read-only. A change
+reaches a working member with its next step.
 
-Explicit `request_gate` steps, unreadable actions, plan reviews, app access
-and persistent sandbox grants still wait for the user. The lead cannot answer
-its own permission requests. DROIDEX keeps the existing rules for its own
-tools and for a single command the user already approved. This review only
-covers requests a harness sends to DROIDEX. Operating system dialogs and
-external sign-ins stay with the user.
+These steps always wait for the user:
+
+- merging or pushing to the default branch, and force pushes
+- publishing and deploying, including a script, package script or task whose
+  name says deploy, publish or release
+- deleting outside the worker's own worktree
+- changing a file outside the worker's folders, with a file tool or with a
+  command that names the file, such as `cp`, `tee` or `>`
+- payments, messages outside the team and sign-in commands
+- `request_gate` steps, unreadable actions, plan reviews, app access and
+  persistent sandbox grants
+
+What the user has forbidden, such as merging, deleting or using the network, is
+refused on every harness until the user lifts it, including a merge into the
+integration branch and a deletion in the worker's own worktree. While something
+is forbidden a Codex worker asks before each step, from its next turn, because
+its sandbox would let a local deletion through. A step that may or may not break
+the rule, such as `npm test`, runs; with the setting off it waits for the user
+when a harness asks about it.
+
+The check reads what a step says it does. It cannot see what a script does once
+it runs, a command run on another machine, or a click in the browser, and it
+does not hold reads outside the worktree. Those rest on the worker's
+instructions to ask first.
+
+When the user turns the setting off, worker requests that pass the gate check go
+to the Project lead at any autonomy level. The lead inspects the untrusted
+action and its working directory in the wake, checks them against the task and
+the user's instructions, and uses `answer_agent` to allow it once or deny it.
+Each request gets a separate decision. A busy lead takes the request on its next
+wake. The worker's chat shows the wait and outcome. A stopped worker, a replaced
+lead or a turn ending without a decision cancels the review. Turning the setting
+back on leaves a request the lead already has with the lead. A Claude Code
+worker asks only about gated steps, so the setting changes little for it.
+
+The lead cannot answer its own permission requests. DROIDEX keeps the existing
+rules for its own tools and for a single command the user already approved. The
+gate check only covers requests a harness sends to DROIDEX. Operating system
+dialogs and external sign-ins stay with the user.
 
 **Unattended mode** in a Project's General settings starts off. While it is on,
 the Project waits up to 24 hours for a known usage reset and continues on the
@@ -306,18 +337,17 @@ same harness. The app prevents idle sleep while the Project is working or
 scheduled to resume after a reset. Idle projects and projects waiting only for
 the user let the computer sleep.
 
-The Project lead reviews routine worker permission requests at any autonomy
-level. The sidecar declines requests for edits outside allowed folders and
-holds merges into the default branch, publishing, deletions, payments, external
-messages and sign-ins for the user. Those requests do not stop independent
-tasks. The switch and activity carry across restarts. General settings show
-recent reports, what the lead approved and what is waiting.
+Routine worker steps follow **Bypass permissions**. The sidecar declines a change
+outside allowed folders at once and holds the other steps above for the user.
+Those requests do not stop independent tasks. The switch and activity carry
+across restarts. General settings show recent reports, what the lead approved
+and what is waiting.
 
 A pull request merge can pass the gate check
 only when GitHub confirms a base other than `main`, `master` or the repository's
-default branch and no other effect of the command needs a gate. In Bypass
-DROIDEX checks the base before asking the lead and again before allowing the
-merge. A failed lookup leaves the decision with the user.
+default branch and no other effect of the command needs a gate. With **Bypass
+permissions** off DROIDEX checks the base before asking the lead and again before
+allowing the merge. A failed lookup leaves the decision with the user.
 
 At most three workers run at once across the Project. Further workers queue
 in the order requested. Task order applies until a worker has started the task. Use

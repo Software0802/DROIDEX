@@ -11,6 +11,7 @@ import { initWorktreeRepo } from '../testing/projectRuntimeFixture.js';
 import { createProjectCommandHandler } from './bridge.js';
 import { ProjectService } from './ProjectService.js';
 import { ProjectStore } from './projectStore.js';
+import type { ProjectRecord } from './types.js';
 
 /** The bridge over a ProjectService in a temporary profile, as the window reaches it. */
 async function projects(t: TestContext) {
@@ -314,6 +315,33 @@ test('a pin and a mark survive an older writer, and an unpinned one stays unpinn
   await p.ok({ type: 'project.look.set', projectId: id, pinned: false });
   await writtenByOlder();
   assert.deepEqual([(await read()).pinned, (await read()).mark], [undefined, mark]);
+});
+
+test('auto-approve stays off after an older version drops it or sets it aside', async (t) => {
+  const p = await projects(t);
+  const { id } = await p.create();
+  const root = join(p.root, 'projects');
+  const change = { kind: 'auto-approve', enabled: false };
+  await p.ok({ type: 'project.preferences.set', projectId: id, change });
+  const rewrite = async (path: string, edit: (saved: unknown) => unknown) => {
+    await writeFile(path, JSON.stringify(edit(JSON.parse(await readFile(path, 'utf8')))));
+    p.restart();
+  };
+  const isOff = async () => (await (await p.service()).read(id)).autoApprove === false;
+
+  // Versions before per-Project records have no room for it.
+  await rewrite(join(root, 'records.json'), (saved) => {
+    const [record] = saved as ProjectRecord[];
+    return [{ ...record, updatedAt: Date.now() + 1 }];
+  });
+  assert.equal(await isOff(), true);
+  // Later ones keep a field they do not know beside the record.
+  await rewrite(join(root, id, 'record.json'), (saved) => {
+    const { record, ...envelope } = saved as { record: ProjectRecord };
+    const { autoApprove, ...known } = record;
+    return { ...envelope, record: known, preservedUnknownFields: { autoApprove } };
+  });
+  assert.equal(await isOff(), true);
 });
 
 test('the project store loads a worker with the retired checkout-sharing field', async (t) => {

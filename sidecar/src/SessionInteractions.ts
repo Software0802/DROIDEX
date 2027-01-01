@@ -183,13 +183,15 @@ export class SessionInteractions {
   ) => Promise<boolean> | undefined;
   projectGate?: {
     unattended(appSessionId: string): boolean;
+    /** Whether something the user forbade has to be caught in a worker's steps. */
+    restricted(appSessionId: string): boolean;
     delegates(appSessionId: string): boolean;
     route(
       appSessionId: string,
       approval: ProviderApprovalRequest,
     ): MemberGate | ProjectReview | { kind: 'refuse'; detail: string } | undefined;
-    /** Whether a worker's step edits a file outside the folders it may change. */
-    outsideFolders(appSessionId: string, approval: GateApproval): boolean;
+    /** Whether a gate or a restriction of the user's holds a worker's step. Undefined for other chats. */
+    holds(appSessionId: string, approval: GateApproval): boolean | undefined;
   };
   /** The user's answer to a request, from a window, as it settles. */
   onPermissionAnswered?: (request: PermissionRequest, outcome: PermissionOutcome) => void;
@@ -264,7 +266,9 @@ export class SessionInteractions {
         const own = this.botData?.(ref.id);
         return own && botSandboxPaths(own);
       },
-      projectUnattended: () => this.projectGate?.unattended(ref.id) === true,
+      projectAsksFirst: () =>
+        this.projectGate?.unattended(ref.id) === true ||
+        this.projectGate?.restricted(ref.id) === true,
       isBlockedDuringAutoFix,
       runsUnasked: ({ serverName, toolName }) => {
         const role = botToolRole(this.dependencies.getLiveSession(ref.id)?.summary.botTools);
@@ -301,8 +305,9 @@ export class SessionInteractions {
           return true;
         const step = { request: { kind, raw }, confirmationType: kind };
         return (
+          this.projectGate?.holds(live.summary.appSessionId, step) ??
           classifyApproval(step, { ...worktreeGateContext(live.summary.cwd), unattended }) !==
-            'none' || !!this.projectGate?.outsideFolders(live.summary.appSessionId, step)
+            'none'
         );
       },
       sessionFolder: () => {

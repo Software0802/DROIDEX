@@ -65,7 +65,7 @@ export function changeUnattended(record: ProjectRecord, enabled: boolean, now: n
       waiting,
       unattended: { startedAt: now, approved: [], approvalCount: 0 },
     },
-    tell: 'The user turned on Unattended mode. Keep independent work moving. Make routine choices within the goal, favor reversible choices, and record them. Review worker permissions one at a time. Ask once for anything only the user can give, then continue other work.',
+    tell: 'The user turned on Unattended mode. Keep independent work moving. Make routine choices within the goal, favor reversible choices, and record them. Ask once for anything only the user can give, then continue other work.',
   };
 }
 

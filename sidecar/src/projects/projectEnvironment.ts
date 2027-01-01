@@ -1,7 +1,11 @@
 import { statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
-import type { ProjectEnvironment, ProjectEnvironmentChange } from '@droidex/protocol';
+import type {
+  ProjectEnvironment,
+  ProjectEnvironmentChange,
+  ProjectPreferenceChange,
+} from '@droidex/protocol';
 
 import { effectivePermissionToolUses } from '../automations/permissionPolicy.js';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
@@ -45,6 +49,11 @@ async function branchesOf(record: ProjectRecord): Promise<string[]> {
       .filter((ref) => ref !== `refs/heads/${record.integrationBranch ?? ''}`)
   );
 }
+
+export const isEnvironmentChange = (
+  change: ProjectPreferenceChange,
+): change is ProjectEnvironmentChange =>
+  change.kind === 'base' || change.kind === 'add-folder' || change.kind === 'remove-folder';
 
 export async function environmentChanged(
   record: ProjectRecord,
@@ -138,6 +147,8 @@ function requireFolders(folders: readonly string[]): void {
 }
 
 const WRITES = new Set<unknown>(['edit', 'create', 'apply_patch']);
+/** Where a command sends output it does not keep. Nothing is changed there. */
+const DEVICE = /^\/dev\/(?:null|zero|tty|std(?:in|out|err)|fd\/\d+)$/;
 
 /**
  * The part of a step that writes files. A read names its file too, and the gates
@@ -155,19 +166,18 @@ function writing(approval: GateApproval): GateApproval | undefined {
 }
 
 /**
- * The gate on a file edit outside the folders a member may change: its own
- * checkout, the temporary folders, `own` and the Project's added folders. Only
- * file tools name what they write; a command's writes are not seen here.
+ * The gate on a change outside the folders a member may change: its own
+ * checkout, the temporary folders, `own` and the Project's added folders. It
+ * sees what a file tool names and what a command says it writes, not what a
+ * script does once it runs.
  */
 function outsideEdit(
   approval: GateApproval,
   worktree: string,
   folders: readonly string[],
   own: readonly string[],
-  unattended: boolean,
 ): Exclude<MemberGate, 'none' | 'unreadable'> | undefined {
   const step = writing(approval);
-  if (!step && !unattended) return undefined;
   const roots = [worktree, tmpdir(), '/tmp', ...own]
     .map(canonicalPath)
     .concat(folders.filter(isStillThere));
@@ -183,8 +193,15 @@ function outsideEdit(
       check(resolve(cwd ?? worktree, named));
     }
   }
-  if (unattended) classifyApproval(approval, { worktree, onShellWrite: check });
-  return outside.size ? { kind: 'outside-folders', detail: [...outside].join(', ') } : undefined;
+  // Merges are only noted, so that what follows one in the same command is read too.
+  const mergeNotes = { merges: [], mayHaveSwitched: false };
+  const onShellWrite = (path: string) => {
+    if (!DEVICE.test(path)) check(path);
+  };
+  classifyApproval(approval, { worktree, mergeNotes, onShellWrite });
+  if (!outside.size) return undefined;
+  const command = gatePrompts(approval).find((prompt) => prompt.command)?.command;
+  return { kind: 'outside-folders', detail: [...outside].join(', '), command };
 }
 
 interface Member {
@@ -215,19 +232,12 @@ export class MemberFolders {
     this.started.set(`${projectId}/${workerId}`, folders);
   }
 
-  gate(member: Member | undefined, approval: GateApproval, unattended = false) {
-    if (!member) return undefined;
+  gate(member: Member, approval: GateApproval) {
     const { projectId, taskId, worktree, worker } = member;
     const key = `${projectId}/${worker.id}`;
     // After a restart of DROIDEX a member takes the setting as it stands.
     const folders = this.started.get(key) ?? this.projects.find(projectId)?.extraFolders ?? [];
     this.started.set(key, folders);
-    return outsideEdit(
-      approval,
-      worktree,
-      folders,
-      this.projects.memberFiles(projectId, taskId),
-      unattended,
-    );
+    return outsideEdit(approval, worktree, folders, this.projects.memberFiles(projectId, taskId));
   }
 }

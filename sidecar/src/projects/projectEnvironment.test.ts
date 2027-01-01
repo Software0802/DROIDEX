@@ -79,6 +79,48 @@ test('a worker’s edit outside its folders waits for the user, once for each st
   }
 });
 
+test('a command that writes outside the member’s folders waits for the user as an edit does', async (t) => {
+  const { record, flush, runtime, id, worktree, interactions } = await editingWorker(t);
+  const outside = await guardedFolder(t);
+  const review = (command: string) =>
+    interactions.requiresApprovalReview?.('exec', { toolName: 'Bash', input: { command } });
+  for (const command of [
+    'npm test > /dev/null 2>&1',
+    'echo x 2>/dev/stderr | tee /dev/tty',
+    `cd ${outside} && git log 2>&1 | head`,
+    `cp ${outside}/a.txt src/a.txt`,
+    `cp a.txt ${worktree}/b.txt`,
+  ])
+    assert.equal(review(command), false, command);
+  for (const command of [
+    `cp a.txt ${outside}/`,
+    `echo x >> ${outside}/a.txt`,
+    `cd ${outside} && truncate -s 0 a.txt`,
+    `echo x &> ${outside}/a.txt`,
+    'echo x > /dev/disk9',
+  ])
+    assert.equal(review(command), true, command);
+
+  const command = `cp a.txt ${outside}/`;
+  const pending = interactions.requestApproval({
+    request: {
+      appSessionId: record().tasks[0].workers[0].appSessionId ?? '',
+      requestId: 'copy',
+      kind: 'exec',
+      title: 'Bash',
+      detail: command,
+      raw: { toolName: 'Bash', input: { command } },
+      canAlwaysAllow: true,
+    },
+    confirmationType: 'exec',
+  });
+  await flush();
+  const [item] = record().waiting;
+  assert.ok(item.kind === 'gate' && item.text.includes(`Command: ${command}`));
+  await runtime.answerGate(id, item.id, 'Deny');
+  assert.equal(await pending, 'refuse');
+});
+
 test('an added folder reaches members from their next start, and a lost one is said', async (t) => {
   const { h, projects, id, record, call, edit, review, worktree } = await editingWorker(t);
   const added = await guardedFolder(t);

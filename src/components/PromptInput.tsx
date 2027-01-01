@@ -136,6 +136,8 @@ import { Popover } from './ui/Popover';
 import { LazyBoundary } from './ui/LazyBoundary';
 import { AUTONOMY_LABELS } from '../lib/autonomy';
 import { isProjectLead, isProjectWorker } from '../lib/listedChats';
+import { useProjects } from '../features/projects/client';
+import { projectOfChat } from '../features/projects/projectOfChat';
 import InlineInteractions from './InlineInteractions';
 import {
   ModelIcon,
@@ -354,11 +356,20 @@ function resolveSendButtonTitle(appUpdateInstalling: boolean): string {
 }
 
 // An autonomy the user cannot change from this composer, shown in place of the picker.
-function ReadOnlyAutonomy({ label, tooltip }: { label: string; tooltip: string }) {
+// A worker keeps the level its harness needs to ask at all, so what it is shown
+// at is the Project's setting, not that level.
+function WorkerAutonomy({ session }: { session: SessionSummary }) {
+  const project = projectOfChat(useProjects().projects, session.appSessionId, null);
+  const asksLead = project?.autoApprove === false;
   return (
-    <Tooltip label={tooltip}>
-      <span className="flex h-control-sm shrink-0 items-center px-2.5 text-label text-muted">
-        {label}
+    <Tooltip
+      label={`${asksLead ? 'The lead answers what this worker asks to do.' : 'Routine steps run on their own.'} Merging to main, releases, changes outside its folders, payments, messages and sign-ins wait for you.`}
+    >
+      <span
+        tabIndex={0}
+        className="flex h-control-sm shrink-0 items-center rounded-md px-2.5 text-label text-muted"
+      >
+        {AUTONOMY_LABELS[asksLead ? session.autonomy : 'bypass']}
       </span>
     </Tooltip>
   );
@@ -1881,12 +1892,7 @@ export default function PromptInput({
   // session exists.
   const autonomyControl = (() => {
     if (activeSession && isProjectWorker(activeSession)) {
-      return (
-        <ReadOnlyAutonomy
-          label={AUTONOMY_LABELS[activeSession.autonomy]}
-          tooltip="Routine steps run on their own. Merging to main, deploying, deleting outside its worktree, payments and messages outside the team wait for you."
-        />
-      );
+      return <WorkerAutonomy session={activeSession} />;
     }
     if (!showsAutonomy) return null;
     if (activeSession) {

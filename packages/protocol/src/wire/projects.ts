@@ -307,6 +307,8 @@ export const projectPreferenceChangeSchema = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ kind: z.literal('notify'), notify: projectNotifySchema.nullable() }).strict(),
   z.object({ kind: z.literal('unattended'), enabled: z.boolean() }).strict(),
+  /** Whether a member's steps run without the lead, apart from those that wait for the user. */
+  z.object({ kind: z.literal('auto-approve'), enabled: z.boolean() }).strict(),
   /** A full ref new tasks start from. Null goes back to the Project branch. */
   z.object({ kind: z.literal('base'), branch: nonEmptyStr.nullable() }).strict(),
   z.object({ kind: z.literal('add-folder'), path: nonEmptyStr }).strict(),
@@ -336,6 +338,8 @@ export const projectViewSchema = z
     folder: nonEmptyStr,
     integrationBranch: nonEmptyStr.optional(),
     autoCleanup: z.literal(false).optional(),
+    /** Absent, it is on. */
+    autoApprove: z.literal(false).optional(),
     unattended: projectUnattendedSchema.optional(),
     /** Absent, the Project is closed: `SEALED_PROJECT_ACCESS`. */
     access: projectAccessSchema.optional(),

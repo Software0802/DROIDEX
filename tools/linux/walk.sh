@@ -35,6 +35,30 @@ new_profile() {
   XDG_CONFIG_HOME=$(mktemp -d)
 }
 
+# The app's question: its one visible window that belongs to another.
+quit_question() {
+  local id
+  for id in $(xdotool search --onlyvisible --class .); do
+    if xprop -id "$id" WM_TRANSIENT_FOR | grep -q 'window id'; then
+      echo "$id"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# With a Bot reminder scheduled, quitting asks first. Quit is the right-hand of
+# the two buttons.
+answer_quit() {
+  local asked WINDOW X Y WIDTH HEIGHT SCREEN
+  (until_ok 20 quit_question) || fail 'quitting with a Bot reminder scheduled did not ask'
+  asked=$(quit_question)
+  sleep 2
+  import -window root "$EVIDENCE_DIR/bg-9-quit-question.png"
+  eval "$(xdotool getwindowgeometry --shell "$asked")"
+  xdotool mousemove --window "$asked" $((WIDTH * 3 / 4)) $((HEIGHT - 17)) click 1
+}
+
 # Starts the app, runs one spec against it and quits it. A spec that fails is
 # reported at the end, so one run shows every result. run <name> <spec>
 failed=
@@ -54,6 +78,7 @@ run() {
   fi
   xdotool windowfocus --sync "$(xdotool search --onlyvisible --name DROIDEX | head -1)"
   xdotool key --clearmodifiers ctrl+q
+  [ "$1" != background ] || answer_quit
   expect_clean_exit
 }
 

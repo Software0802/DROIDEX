@@ -213,6 +213,10 @@ test('unattended permissions keep user gates and review the full command in the 
   await projects.setPreferences(id, { kind: 'unattended', enabled: false });
   assert.ok(record().unattended?.endedAt);
   assert.equal(await ask('attended', command), 'proceed_once');
+  await projects.setPreferences(id, { kind: 'unattended', enabled: true });
+  const replacement = await projects.setLead(id, { provider: 'codex' });
+  assert.equal(replacement.lead.appSessionId, undefined);
+  assert.equal(await ask('between-leads', command), 'refuse');
 });
 
 test('Bypass cannot delegate gates, persistent access, opaque steps or the lead’s own request', async (t) => {

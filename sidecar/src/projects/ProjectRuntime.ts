@@ -829,13 +829,20 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
     const lead = this.permissionLead(worker.projectId);
     const leadId = lead?.appSessionId;
-    // A step the user's own restriction forbids is never the lead's to allow.
-    if (!leadId || this.evaluateWorkerApprovalRestriction(worker, approval).blocked) return gate;
     const merges =
       typeof gate === 'object' && gate.kind === 'merge-to-main'
         ? approvalMerges(approval, this.gateContext(worker))
         : undefined;
     if (gate !== 'none' && !merges?.length) return gate;
+    if (!leadId && away) {
+      return {
+        kind: 'refuse' as const,
+        detail:
+          'The Project lead is unavailable to review this step. Try again when the lead is back.',
+      };
+    }
+    // A step the user's own restriction forbids is never the lead's to allow.
+    if (!leadId || this.evaluateWorkerApprovalRestriction(worker, approval).blocked) return gate;
     const {
       projectId,
       taskId,

@@ -129,10 +129,13 @@ async function integrationStartingPoint(cwd: string, branch: string, fetch: bool
   } else if (!hasFork && fetch) {
     await updateIntegrationCheckout(cwd, name);
   }
-  const commit = (hasFork && (await resolveCommit(cwd, fork))) || (await resolveCommit(cwd, local));
-  if (!commit) throw new Error(`The Project's integration branch ${name} has no known commit.`);
+  const integration =
+    (hasFork && (await resolveCommit(cwd, fork))) || (await resolveCommit(cwd, local));
+  const commit = integration || (await resolveCommit(cwd));
   if (stale) console.warn(`Could not refresh fork/${name}. Starting from local commit ${commit}.`);
-  return commit;
+  else if (!integration)
+    console.warn(`No local ref for ${name}. Starting from checkout commit ${commit}.`);
+  return commit || undefined;
 }
 
 /**

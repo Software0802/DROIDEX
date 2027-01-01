@@ -2511,7 +2511,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             this.updatingCheckouts.set(record.cwd, update);
           }
           base = await update;
-        } else if (!base) base = await startingPoint(record, !skipRemoteFetch);
+        } else base ??= await startingPoint(record, !skipRemoteFetch);
         created = await createMemberWorkspace(
           {
             cwd: record.cwd,

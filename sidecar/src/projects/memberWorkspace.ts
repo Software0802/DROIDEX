@@ -28,9 +28,9 @@ export async function createMemberWorkspace(
     requireCurrent();
     return { ...workspace, remove };
   } catch (error) {
-    await remove().catch((failure: unknown) =>
-      console.warn('Could not remove unused member worktree:', failure),
-    );
+    await remove().catch((failure: unknown) => {
+      console.warn('Could not remove unused member worktree:', failure);
+    });
     throw error;
   }
 }

@@ -711,8 +711,9 @@ If a Project repository has a remote named `fork`, a new builder defaults to
 the latest commit on the Project's integration branch there. DROIDEX fetches
 that branch without moving the lead's checkout. If the fetch fails, the sidecar
 logs the fallback and uses the last fetched commit or the local integration
-branch. When network access is restricted, DROIDEX uses the same local refs
-without fetching. A starting branch explicitly set in Project settings takes
+branch, then the Project checkout if neither ref exists. When network access is
+restricted, DROIDEX uses the same local refs without fetching. A starting branch
+explicitly set in Project settings takes
 precedence. Projects without a `fork` remote use the existing `origin`
 fast-forward flow.
 

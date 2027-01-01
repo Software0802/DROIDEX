@@ -219,12 +219,12 @@ test('new tasks use the fork tip even when the local integration branch and chec
   const local = await git(cwd, ['rev-parse', 'HEAD']);
   const fork = join(root, 'fork.git');
   await git(root, ['init', '-q', '--bare', fork]);
-  await git(cwd, ['remote', 'add', 'fork', fork]);
   await git(cwd, ['switch', '-qc', 'other']);
   await commit('Merged on fork');
   const remote = await git(cwd, ['rev-parse', 'HEAD']);
-  // Push by URL so this checkout has no previously fetched fork ref.
+  // Push before naming the remote so Git cannot update its tracking ref.
   await git(cwd, ['push', '-q', fork, 'HEAD:refs/heads/integration/project']);
+  await git(cwd, ['remote', 'add', 'fork', fork]);
   await commit('Unrelated local work');
   const head = await git(cwd, ['rev-parse', 'HEAD']);
   const project = { cwd, integrationBranch: 'integration/project' };
@@ -233,5 +233,6 @@ test('new tasks use the fork tip even when the local integration branch and chec
   assert.equal(await git(cwd, ['rev-parse', 'HEAD']), head);
   await rename(fork, `${fork}.offline`);
   assert.equal(await startingPoint(project, true), remote);
+  assert.equal(await startingPoint({ cwd, integrationBranch: 'missing' }, false), head);
   assert.equal(await startingPoint({ cwd }, true), undefined);
 });

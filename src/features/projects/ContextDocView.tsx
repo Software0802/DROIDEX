@@ -119,9 +119,7 @@ function Doc({
   return (
     <>
       <p className="text-caption text-muted">{from}</p>
-      <p className="pb-3 text-caption text-muted">
-        {item ? 'Every task reads this first.' : 'A task opens this when it needs it.'}
-      </p>
+      <p className="pb-3 text-caption text-muted">Every task reads this first.</p>
       {id === 'instructions' && context.teamVersion !== undefined ? (
         <Instructions
           text={context.instructions}

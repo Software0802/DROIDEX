@@ -17,12 +17,11 @@ import { OutputsPage } from './OutputsPage';
 import { useProjectContext } from './projectContext';
 import { ArtifactView, EvidenceArtifactView, HandoffView } from './PanelPreviews';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
-import { ProjectDetailView } from './ProjectDetailView';
-import type { ProjectDetailSection } from './ProjectOverviewStrip';
+import { ProjectDetailView, type ProjectDetailSection } from './ProjectDetailView';
 import { handoffPath } from './handoffFile';
 import { findTask, findWorker, taskName, workerAgent } from './projectNames';
 import { outputSource, outputsBySource } from './projectOutputs';
-import { TasksHome, TASKS_HOME_START } from './TasksHome';
+import { TasksHome, type FoldedGroups } from './TasksHome';
 import { BriefView, TaskView } from './TaskView';
 import type { ProjectRead } from './useProjectRead';
 import { ownCheckout } from './useWorkerCheckout';
@@ -40,7 +39,7 @@ export type PanelView =
   | { kind: 'doc'; id: string }
   | { kind: 'file'; path: string; title: string }
   | { kind: 'artifact'; artifactId: string; version?: number }
-  | { kind: 'detail'; section?: ProjectDetailSection; focusConditionId?: string };
+  | { kind: 'detail'; section: ProjectDetailSection };
 
 export interface PanelReturnFocus {
   element: HTMLElement | null;
@@ -79,7 +78,6 @@ export function ProjectPanel({
   onResize,
   onResizeEnd,
   onRetryOutputs,
-  onShowNeedsYou,
 }: {
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
@@ -101,7 +99,6 @@ export function ProjectPanel({
   onResize: (width: number) => void;
   onResizeEnd: (width: number) => void;
   onRetryOutputs?: () => void;
-  onShowNeedsYou?: () => void;
 }) {
   const { phone } = useViewportLayout();
   const panelRef = useRef<HTMLElement>(null);
@@ -115,7 +112,7 @@ export function ProjectPanel({
     view ? view.kind === 'doc' || view.kind === 'task' : tab === 'context',
   );
   // Kept here, so the home comes back as it was left.
-  const [home, setHome] = useState(TASKS_HOME_START);
+  const [folded, setFolded] = useState<FoldedGroups>({});
   const homeOffset = useRef(0);
 
   useEscapeLayer(depth > 0, onBack);
@@ -201,8 +198,8 @@ export function ProjectPanel({
         plan={plan}
         artifacts={outputs}
         outputsError={outputsError}
-        state={home}
-        onState={setHome}
+        folded={folded}
+        onFolded={setFolded}
         offsetRef={homeOffset}
         needsYouRef={needsYouRef}
         onOpenTask={openTask}
@@ -212,17 +209,8 @@ export function ProjectPanel({
           openWithReturnFocus({ kind: 'outputs' }, 'outputs');
         }}
         onRetryOutputs={onRetryOutputs}
-        onOpenDetail={(section, triggerId) => {
-          openWithReturnFocus({ kind: 'detail', section }, triggerId ?? 'detail');
-        }}
-        onOpenEvidence={(evidence) => {
-          openWithReturnFocus(
-            { kind: 'detail', section: 'conditions', focusConditionId: evidence.conditionId },
-            'evidence',
-          );
-        }}
-        onOpenNeedsYou={() => {
-          onShowNeedsYou?.();
+        onOpenRestrictions={() => {
+          openWithReturnFocus({ kind: 'detail', section: 'restrictions' }, 'restrictions');
         }}
       />
     );
@@ -294,7 +282,6 @@ export function ProjectPanel({
       <ProjectDetailView
         project={project}
         initialSection={view.section}
-        focusConditionId={view.focusConditionId}
         onOpenArtifactVersion={(artifactId, version) => {
           openWithReturnFocus({ kind: 'artifact', artifactId, version });
         }}

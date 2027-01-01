@@ -21,6 +21,11 @@ test('the installed app opens, answers a message and runs a terminal', async () 
   const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
   const shot = (name) => page.screenshot({ path: path.join(evidence, `${name}.png`) });
 
+  // Bot introduces itself over the whole window after a few idle seconds, which
+  // would cover the steps below on a slow machine. It is not what they test.
+  await page.evaluate(() => localStorage.setItem('droid-sidebar-card-seen:bot-welcome', '1'));
+  await page.reload();
+
   await test.step('first run shows the welcome page and the signed-in Codex', async () => {
     await expect(page.getByRole('heading', { name: 'Welcome to' })).toBeVisible();
     await shot('walk-1-welcome');

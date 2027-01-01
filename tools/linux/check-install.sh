@@ -67,19 +67,24 @@ first_run() {
   quit_with_keyboard
 }
 
-# Past the welcome page, so the keyboard reaches the app itself.
+# Past the welcome page, then Settings, by keyboard alone.
 settings() {
   echo '{"version":1,"completed":true}' >"$data/onboarding.json"
   open_app second-run
-  shot install-2-app
+  # After a few idle seconds Bot introduces itself over the whole window: Escape
+  # skips its film, and the first Tab stop after it is "Not now".
+  sleep 5
   xdotool windowfocus --sync "$(window)"
+  xdotool key Escape
+  sleep 3
+  xdotool key Tab Return
+  sleep 3
+  shot install-2-app
   xdotool key --clearmodifiers ctrl+comma
   sleep 3
   shot install-3-settings
-  changed=$(compare -metric AE -fuzz 5% "$EVIDENCE_DIR/install-2-app.png" \
-    "$EVIDENCE_DIR/install-3-settings.png" null: 2>&1 || true)
-  awk -v pixels="$changed" 'BEGIN { exit !(pixels + 0 > 20000) }' ||
-    fail "Ctrl+, did not open Settings ($changed pixels changed)"
+  tesseract "$EVIDENCE_DIR/install-3-settings.png" - 2>/dev/null | grep -q 'Keyboard shortcuts' ||
+    fail 'Ctrl+, did not open Settings'
   quit_with_keyboard
 }
 

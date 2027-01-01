@@ -110,7 +110,8 @@ jobs:
       - name: Install the desktop tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y dbus xvfb xdotool x11-utils imagemagick weston gnome-keyring
+          sudo apt-get install -y dbus xvfb xdotool x11-utils imagemagick weston gnome-keyring \
+            tesseract-ocr fonts-noto-cjk
       - name: Install, start, upgrade and remove
         run: bash tools/linux/check-install.sh package/*.deb
         env:
@@ -147,7 +148,8 @@ jobs:
       - name: Install the desktop tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y dbus xvfb xdotool x11-utils gnome-keyring
+          # Every Ubuntu desktop has the Chinese fonts; these machines do not.
+          sudo apt-get install -y dbus xvfb xdotool x11-utils gnome-keyring fonts-noto-cjk
       - name: Walk through the installed app
         run: bash tools/linux/walk.sh package/*.deb
         env:

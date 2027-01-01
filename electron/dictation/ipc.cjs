@@ -55,4 +55,4 @@ function registerDictationIpc({
   return service;
 }
 
-module.exports = { registerDictationIpc };
+module.exports = registerDictationIpc;

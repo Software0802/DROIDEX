@@ -496,7 +496,7 @@ app.whenReady().then(async () => {
   });
   if (process.platform === 'darwin') {
     registerMacPermissionsIpc({ ipcMain, assertRenderer: assertMainRenderer, macPermissions });
-    dictation = require('./dictation/ipc.cjs').registerDictationIpc({
+    dictation = require('./dictation/ipc.cjs')({
       ipcMain,
       assertRenderer: assertMainRenderer,
       userDataPath,

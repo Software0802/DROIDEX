@@ -1,6 +1,6 @@
 export const VOICE_SAMPLE_RATE = 16000;
 
-export function resampleLinear(
+function resampleLinear(
   input: Float32Array,
   inputRate: number,
   outputRate: number,
@@ -20,7 +20,7 @@ export function resampleLinear(
   return out;
 }
 
-export function mergeFloat32(chunks: Float32Array[]): Float32Array {
+function mergeFloat32(chunks: Float32Array[]): Float32Array {
   let total = 0;
   for (const chunk of chunks) total += chunk.length;
   const out = new Float32Array(total);

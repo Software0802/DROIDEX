@@ -4,14 +4,14 @@
  * a long talk waits after its stop only for its last piece (docs/composer.md,
  * "Talking for a long time").
  */
-export const PIECE_SECONDS = 25;
+const PIECE_SECONDS = 25;
 
 /**
  * From this far into a piece, it ends at the first pause, so a cut falls
  * between words rather than through one; a piece with no pause ends at
  * PIECE_SECONDS.
  */
-export const PAUSE_CUT_FROM_SECONDS = 20;
+const PAUSE_CUT_FROM_SECONDS = 20;
 
 /** Audio retained across a forced cut, so speech straddling it is heard twice. */
 export const OVERLAP_SECONDS = 2;
@@ -21,7 +21,7 @@ export const OVERLAP_SECONDS = 2;
  * conversational limit. Twenty minutes of speech is about the main message's
  * 20,000 characters at 150 words a minute.
  */
-export const RECORDING_LIMIT_SECONDS = 20 * 60;
+const RECORDING_LIMIT_SECONDS = 20 * 60;
 
 /** A pause: this long with every frame below PAUSE_RMS. */
 const PAUSE_MS = 150;

@@ -29,6 +29,10 @@ function allowedAt(own: Own, kind: 'exec' | 'edit', raw: object) {
 test('folder grants allow edits within them and hold outside writes for the user', () => {
   const own = { cwd: '/work/bot', folders: ['/work/granted'] };
   assert.equal(withinFolders(step(own, 'edit', { filePath: '/work/granted/a' }), own), true);
+  assert.deepEqual(
+    allowedMerges(step(own, 'edit', { filePath: '/work/granted/a' }), own, 'low'),
+    [],
+  );
   assert.equal(withinFolders(step(own, 'edit', { filePath: '/work/other/a' }), own), false);
   assert.equal(withinFolders(step(own, 'exec', { command: 'cat /work/other/a' }), own), true);
   assert.equal(withinFolders(step(own, 'exec', { command: 'touch /work/other/a' }), own), false);

@@ -83,7 +83,7 @@ export function allowedMerges(
   if (own.folders && !withinFolders(approval, own)) return;
   const merges = botMerges(approval, own);
   if (!merges || autonomy === 'high' || autonomy === 'bypass') return merges;
-  const folders = ownFolders(own).map(canonicalPath);
+  const folders = [...ownFolders(own), ...(own.folders ?? [])].map(canonicalPath);
   const isAllowed = gatePrompts(approval).every(({ toolKind, filePaths = [], cwd }) => {
     if (toolKind !== 'edit' && toolKind !== 'delete') return autonomy === 'medium';
     const isOwn = (path: string) => {

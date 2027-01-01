@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import {
   harnessDefinition,
   PROVIDER_KINDS,
@@ -70,7 +71,7 @@ import {
   type BotService,
   type NewInboxItem,
 } from './BotService.js';
-import { childRole, isLoginEnabled } from './botRoles.js';
+import { childRole, HOME_AUTONOMY, isLoginEnabled } from './botRoles.js';
 import {
   COALESCE_MS,
   activeChild,
@@ -171,8 +172,6 @@ export interface BotHomeHost {
   canRunHome: (provider: BotHomeSettings['login']['provider']) => Promise<boolean>;
   /** Home's folder under Bot's name, made if missing, with what `current` holds moved into it. */
   homeFolder: (name: string, current: string | undefined) => Promise<string>;
-  /** The folders the user works in here already, which Bot may work in without asking. */
-  knownFolders: () => Promise<string[]>;
   reserve: (appSessionId: string) => () => void;
   exists: (appSessionId: string) => boolean;
   /** Whether it has a conversation to go on with. One cut short while it opened exists without one. */
@@ -315,7 +314,6 @@ export function sessionManagerHomeHost(
       await mkdir(folder, { recursive: true });
       return folder;
     },
-    knownFolders: () => manager.sidebarFolders(),
     reserve: (id) => manager.botChats.reserve(id),
     // Its persisted row counts too, but not a launch's reservation, which is still creating it.
     exists: (id) =>
@@ -639,6 +637,8 @@ export class BotRuntime {
   /** Resolves once the last message given to a running turn is settled in the store. */
   private steered = Promise.resolve();
   private stopped = false;
+  private changingPermissions = false;
+  private changingHomeSettings = 0;
   /** Ends the wait for a hand-over that may never come back. */
   private abandonHandOver?: () => void;
   /** Ends the wait for a turn that may never end. */
@@ -685,7 +685,8 @@ export class BotRuntime {
       service,
       host,
       () => {
-        if (this.stopped) throw new Error('Bot is shutting down.');
+        if (this.stopped || this.changingPermissions)
+          throw new Error('Bot is not accepting work while permissions change.');
       },
       this.watches,
     );
@@ -848,7 +849,13 @@ export class BotRuntime {
   /** `bot.home.updateSettings`: replies once recorded; fields still pending settle in later batches. */
   async updateHomeSettings(command: BotHomeSettingsCommand) {
     await this.start();
-    return this.homeSwitch.update(command);
+    if (this.changingPermissions) throw new Error('Wait for Bot permissions to finish changing.');
+    this.changingHomeSettings += 1;
+    try {
+      return await this.homeSwitch.update(command);
+    } finally {
+      this.changingHomeSettings -= 1;
+    }
   }
 
   /** `bot.decision.settle`: the user's choice, recorded before the request it answers is settled. */
@@ -907,10 +914,40 @@ export class BotRuntime {
   async updateDelegation(expectedRevision: number, input: BotDelegationUpdate): Promise<number> {
     const current = this.service.peek((bot) => bot.delegation);
     const delegation = await checkDelegation(input, current, this.host);
-    const seq = await this.service.updateDelegation(expectedRevision, delegation);
-    await this.interruptHeld();
-    this.wake();
-    return seq;
+    const revision = this.service.peek(({ delegation: saved }) => saved.revision);
+    if (revision !== expectedRevision)
+      throw new BotMutationError('stale', 'The Bot record has changed. Read it and retry.', {
+        revision,
+      });
+    const changesAccess =
+      delegation.autonomy !== current.autonomy ||
+      delegation.anyFolder !== current.anyFolder ||
+      !isDeepStrictEqual(delegation.workspaces, current.workspaces);
+    if (!changesAccess) {
+      const seq = await this.service.updateDelegation(expectedRevision, delegation);
+      await this.interruptHeld();
+      this.wake();
+      return seq;
+    }
+    if (this.changingPermissions) throw new Error('Bot permissions are already changing.');
+    if (this.changingHomeSettings || this.homeSwitch.isChanging())
+      throw new Error('Wait for the Bot to finish changing its model before changing permissions.');
+    this.changingPermissions = true;
+    try {
+      const chats = this.service.peek(({ home, intents }) => [
+        ...(home.activeAppSessionId ? [home.activeAppSessionId] : []),
+        ...intents.flatMap(({ child }) => (child ? [child.appSessionId] : [])),
+      ]);
+      await Promise.all(
+        chats.filter((chat) => this.host.isLive(chat)).map((chat) => this.host.stop(chat)),
+      );
+      const seq = await this.service.updateDelegation(expectedRevision, delegation);
+      await this.interruptHeld();
+      return seq;
+    } finally {
+      this.changingPermissions = false;
+      this.wake();
+    }
   }
 
   /** `bot.pause` and `bot.resume` */
@@ -982,7 +1019,8 @@ export class BotRuntime {
   }: Extract<BotCommand, { type: 'bot.chat.updateSettings' }>) {
     await this.start();
     const requireCurrent = () => {
-      if (this.stopped) throw new Error('Bot is shutting down.');
+      if (this.stopped || this.changingPermissions)
+        throw new Error('Bot is not accepting changes while permissions change.');
       const child = this.service.peek((bot) => startedChild(bot, chat));
       if (!child)
         throw new BotMutationError('not-found', 'That chat has stopped or not started yet.');
@@ -1016,10 +1054,17 @@ export class BotRuntime {
 
   /** Whether a step of Home or a writer child runs without the user, by its autonomy (Section 4.3), or one of a chat they handed to Bot. */
   allowStep(chat: string, approval: ProviderApprovalRequest): boolean {
+    if (this.changingPermissions) return false;
     return (
       this.decisions?.allowStep(chat, approval) === true ||
       this.userApprovals?.allowStep(chat, approval) === true
     );
+  }
+
+  permissionLevel(): Autonomy {
+    return this.changingPermissions
+      ? 'off'
+      : this.service.peek(({ delegation }) => delegation.autonomy ?? 'high');
   }
 
   /** Before a writer child's step waits on the user, a grant the user issued may let it run once. */
@@ -1248,6 +1293,7 @@ export class BotRuntime {
 
   /** What a Bot session opens with. Only Home's active segment or its candidate replacement opens. */
   serve(appSessionId: string, role: BotToolRole): BotSessionServe {
+    if (this.changingPermissions) throw new Error('Bot permissions are changing.');
     if (role !== 'home') return this.serveChild(appSessionId, role);
     const bot = this.service.readRecord();
     if (
@@ -1259,7 +1305,7 @@ export class BotRuntime {
     const skills = skillsGuidance(bot.skills);
     this.told.set(appSessionId, { settings: settingsKey(bot), skills });
     const requireCurrent = () => {
-      if (this.stopped || this.activeSegment() !== appSessionId) {
+      if (this.stopped || this.changingPermissions || this.activeSegment() !== appSessionId) {
         throw new Error('This Home segment is no longer active; nothing was changed.');
       }
     };
@@ -1305,6 +1351,7 @@ export class BotRuntime {
       const current = binding();
       if (
         this.stopped ||
+        this.changingPermissions ||
         current?.child?.epoch !== child.epoch ||
         current.state === 'cancelled' ||
         current.state === 'failed' ||
@@ -1368,6 +1415,7 @@ export class BotRuntime {
   }
 
   private async openHome(catalog: ReturnType<BotHomeHost['catalog']>): Promise<void> {
+    if (this.changingPermissions) return;
     const login = await this.readLogin(this.service.peek(({ home }) => home.settings));
     const ready = login?.readiness === 'ready';
     await this.homeSwitch.prepareSegment();
@@ -1507,6 +1555,7 @@ export class BotRuntime {
   private wake(): void {
     if (this.stopped) return;
     this.pending = true;
+    if (this.changingPermissions) return;
     this.draining ??= this.drain().finally(() => {
       this.draining = undefined;
       if (this.pending) this.wake();
@@ -1514,7 +1563,7 @@ export class BotRuntime {
   }
 
   private async drain(): Promise<void> {
-    while (this.pending && !this.stopped) {
+    while (this.pending && !this.stopped && !this.changingPermissions) {
       this.pending = false;
       try {
         await this.deliverNext();
@@ -1570,6 +1619,7 @@ export class BotRuntime {
     const claim = this.service.readRecord();
     const isCurrent = () =>
       !this.stopped &&
+      !this.changingPermissions &&
       this.service.peek(
         (current) =>
           !(background && current.paused) &&
@@ -1685,16 +1735,28 @@ export class BotRuntime {
         if (login?.readiness !== 'ready')
           return { status: 'unavailable', error: 'Its agent is not ready.' };
       }
-      return this.host.exists(segment)
-        ? await this.host.deliver(
-            segment,
-            prompt.text,
-            isCurrent,
-            deliveryId,
-            undefined,
-            prompt.fileBlocks,
-          )
-        : await this.createSegment(bot, segment, prompt, deliveryId, isCurrent);
+      if (this.host.exists(segment)) {
+        if (!this.host.isLive(segment)) await this.host.resume(segment);
+        if (!isCurrent()) return { status: 'cancelled' };
+        const autonomy = this.service.peek(
+          ({ delegation }) => delegation.autonomy ?? HOME_AUTONOMY,
+        );
+        if (
+          this.host.summary(segment)?.autonomy !== autonomy &&
+          !(await this.host.setAutonomy(segment, autonomy))
+        )
+          return { status: 'unavailable', error: 'Its permissions could not be applied.' };
+        if (!isCurrent()) return { status: 'cancelled' };
+        return await this.host.deliver(
+          segment,
+          prompt.text,
+          isCurrent,
+          deliveryId,
+          undefined,
+          prompt.fileBlocks,
+        );
+      }
+      return await this.createSegment(bot, segment, prompt, deliveryId, isCurrent);
     } catch (error) {
       console.error('Bot could not hand Home its turn', error);
       return { status: 'unknown', error: errMsg(error) };

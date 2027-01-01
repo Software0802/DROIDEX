@@ -730,7 +730,38 @@ export function shouldAutoApproveBotTool(
     return ['memory_search', 'memory_get', 'artifact_search', 'artifact_read'].includes(
       split.toolName,
     );
+  if (server === BROWSER_MCP_SERVER_NAME && autonomy !== 'high' && autonomy !== 'bypass')
+    return [
+      'load_tools',
+      'browser_read_page',
+      'browser_read_text',
+      'browser_find',
+      'browser_screenshot',
+      'browser_inspect',
+      'browser_network',
+      'browser_console',
+    ].includes(split.toolName);
+  if (server === COMPUTER_USE_MCP_SERVER_NAME && autonomy !== 'high' && autonomy !== 'bypass')
+    return false;
   if (botServers(role).includes(server)) return true;
+  if (server === BOT_MCP_SERVER_NAME && autonomy !== 'high' && autonomy !== 'bypass')
+    return (
+      [
+        'artifact_read',
+        'item_list',
+        'chat_list',
+        'chat_read',
+        'route',
+        'models',
+        'pr_status',
+        'project_read',
+        'memory_list',
+        'changes_read',
+        'ask_user',
+        'ask',
+        'report',
+      ].includes(split.toolName) && MANIFESTS[role].some(({ name }) => name === split.toolName)
+    );
   return (
     server === BOT_MCP_SERVER_NAME && MANIFESTS[role].some(({ name }) => name === split.toolName)
   );

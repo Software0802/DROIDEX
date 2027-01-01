@@ -20,10 +20,14 @@ test('a supervised Bot asks before sending a chat or creating an automation', as
   const harness = createInteractionsHarness();
   harness.addLiveSession('home').summary.botTools = botToolSet('home');
   harness.interactions.botAutonomy = () => 'off';
+  harness.interactions.allowBotStep = () => true;
   const interactions = harness.interactions.interactionsFor({ id: 'home' });
   for (const [serverName, toolName] of [
     ['droidex-sessions', 'session_send'],
     ['droidex-automations', 'automation_create'],
+    ['droidex-bot', 'project_send'],
+    ['droidex-bot', 'memory_save'],
+    ['droidex-browser', 'browser_click'],
   ]) {
     const pending = interactions.requestApproval({
       request: {

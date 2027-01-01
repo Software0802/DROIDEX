@@ -528,7 +528,12 @@ export class SessionInteractions {
       if (botStepRunsUnreviewed(approval.request.kind, approval.request.raw)) return 'proceed_once';
       // A Bot reader has nothing else to ask for; a step of Home or a writer can become a decision.
       if (botRole === 'reader') return 'refuse';
-      if (this.allowBotStep?.(appSessionId, approval)) return 'proceed_once';
+      const botLevel = this.botAutonomy ? (this.botAutonomy(appSessionId) ?? 'off') : 'high';
+      if (
+        (tools.length === 0 || botLevel === 'high' || botLevel === 'bypass') &&
+        this.allowBotStep?.(appSessionId, approval)
+      )
+        return 'proceed_once';
     }
     // A chat of the user's own that they handed to Bot. A Stop holds there too.
     const isOwnChat = !botRole && !projectRole;

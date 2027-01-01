@@ -660,7 +660,6 @@ test('a Home moved to another harness opens idle and takes the next message as i
     ...real,
     canRunHome: () => Promise.resolve(true),
     homeFolder: () => Promise.resolve('/tmp'),
-    knownFolders: () => Promise.resolve([]),
     deliver: async (...delivery) => {
       const receipt = await real.deliver(...delivery);
       receipts.push(receipt);

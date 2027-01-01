@@ -7,7 +7,6 @@ import { gatePrompts, type GateApproval } from '../projects/gateApproval.js';
 import { shellCommands, type ShellCommand } from '../projects/gateNet.js';
 import { isPathInside } from '../usage/isPathInside.js';
 import { objectValue, stringValue } from '../values.js';
-import { botStoreDirectory } from './botStore.js';
 import { botFolder } from './childFolder.js';
 
 /** What one Bot saved and works in. */
@@ -28,7 +27,7 @@ const SHARED_FILES = [
 export function botSandboxPaths(own: BotData): { denied: string[]; readable: string[] } {
   return {
     denied: [
-      botStoreDirectory(droidexHistoryDir()),
+      droidexHistoryDir(),
       botFolder(),
       join(droidexUserDataDir(), 'projects'),
       join(droidexUserDataDir(), 'library'),
@@ -45,7 +44,7 @@ export function botSandboxPaths(own: BotData): { denied: string[]; readable: str
  */
 export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: string): boolean {
   const roots = [
-    botStoreDirectory(droidexHistoryDir()),
+    droidexHistoryDir(),
     botFolder(),
     join(droidexUserDataDir(), 'projects'),
     join(droidexUserDataDir(), 'library'),

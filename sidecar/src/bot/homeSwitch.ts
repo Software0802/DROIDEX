@@ -213,6 +213,14 @@ export class BotHomeSwitch {
     return this.candidate === appSessionId;
   }
 
+  isChanging(): boolean {
+    return (
+      this.candidate !== undefined ||
+      this.unconfirmed !== undefined ||
+      this.service.peek(({ home }) => homeChanging(home))
+    );
+  }
+
   /**
    * `bot.home.updateSettings`: replies once the request is recorded. Fields
    * still pending settle in later store commits.

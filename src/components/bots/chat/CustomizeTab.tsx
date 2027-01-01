@@ -1,31 +1,29 @@
 import { useEffect } from 'react';
-import { Bell, Folder, FolderOpen, Notebook, X } from '@droidex/icons';
+import { Bell, Notebook } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
 import { useBotClient, useBotId } from '../../../features/bot/bot';
 import { placeBot, useRoster } from '../../../features/bot/bots';
 import { toast } from '../../../lib/toast';
-import { compactPath, pathFileName } from '../../../lib/pathDisplay';
 import { Switch } from '../../Switch';
-import { Button } from '../../ui/Button';
 import { Row } from '../../ui/Row';
 import { BotGlyph } from '../BotGlyph';
-import { lookOf, nameOf } from '../botView';
+import { lookOf } from '../botView';
 import { OpensMark } from '../kit/BotCard';
 import { AccentPicker } from './AccentPicker';
-import { attempt, saveDelegation, whyNot } from './act';
+import { whyNot } from './act';
 import { openDialog } from './botUi';
 import { DelegationSettings } from './DelegationSettings';
 import { Notes } from './Notes';
 import { Reminders } from './Reminders';
 import { SkillSettings } from './SkillSettings';
-import { FoldedList, SettingsGroup } from './SettingsGroup';
+import { SettingsGroup } from './SettingsGroup';
 import { ThinksWith } from './ThinksWith';
+import { PermissionSettings } from './PermissionSettings';
 
 /** How the bot works for you: who it is, what it thinks with, and what it may use. */
 export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
   const bot = useBotClient();
   const botId = useBotId();
-  const { workspaces: folders, anyFolder } = snapshot.delegation;
   // Signing in somewhere and what your plans have left are only read when asked for.
   useEffect(() => {
     bot.refresh().catch(() => undefined);
@@ -58,28 +56,12 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
         </p>
       )}
       <SkillSettings key={botId} />
+      <PermissionSettings snapshot={snapshot} />
       <DelegationSettings snapshot={snapshot} />
       <Notes snapshot={snapshot} />
       <Reminders snapshot={snapshot} />
       <SettingsGroup>
         <NotifyRow />
-        {folders.length > 0 && <Folders folders={folders} name={nameOf(snapshot)} />}
-        {/* On unless you turn it off here. Then the card in the chat that asks for a folder is the way back. */}
-        {anyFolder && (
-          <Row
-            icon={<FolderOpen />}
-            label="Use new folders without asking"
-            trailing={
-              <Switch
-                label="Use new folders without asking"
-                checked
-                onChange={() => {
-                  void attempt(saveDelegation(bot, { anyFolder: false }));
-                }}
-              />
-            }
-          />
-        )}
       </SettingsGroup>
     </div>
   );
@@ -104,38 +86,5 @@ function NotifyRow() {
         />
       }
     />
-  );
-}
-
-/** Where it has worked. The list grows by itself, so all there is to do here is take one back. */
-function Folders({ folders, name }: { folders: string[]; name: string }) {
-  const bot = useBotClient();
-  return (
-    <FoldedList
-      icon={<Folder />}
-      label="Folders"
-      meta={folders.length}
-      note={`Where ${name} works. Remove one and it stays out until you ask for it there.`}
-    >
-      {folders.map((folder) => (
-        <li key={folder} className="flex items-center gap-1 pl-9 pr-1.5" title={folder}>
-          <span className="min-w-0 flex-1 py-1.5">
-            <span className="block truncate text-body text-primary">{pathFileName(folder)}</span>
-            <span className="block truncate text-caption text-muted">{compactPath(folder)}</span>
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={X}
-            aria-label={`Remove: ${folder}`}
-            onClick={() => {
-              void attempt(
-                saveDelegation(bot, { workspaces: folders.filter((one) => one !== folder) }),
-              );
-            }}
-          />
-        </li>
-      ))}
-    </FoldedList>
   );
 }

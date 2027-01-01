@@ -8,6 +8,9 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import * as lib from './lib.ts';
 const { composePrompt } = await import(`${lib.ROOT}/src/lib/composePrompt.ts`);
+const { queuedSend } = await import(
+  `${lib.ROOT}/src/components/composer/useQueuedPromptDelivery.ts`
+);
 const { BRIDGE_PROTOCOL_VERSION, PROJECT_PROTOCOL_VERSION } = await import(
   `${lib.ROOT}/packages/protocol/src/index.ts`
 );
@@ -213,7 +216,8 @@ try {
   await until('idle', () => !live());
   p = lib.picture();
   from = lib.seen.length;
-  message('排队后发出', [p]);
+  const queued = queuedSend({ id: 'queued', text: '排队后发出', skills: [], files: [p] });
+  send({ type: 'session.send', appSessionId: lead, text: queued.text, ...queued.options });
   await check('queued in the composer, sent when idle', from, p);
 
   // The turn answers in words instead of calling a tool.

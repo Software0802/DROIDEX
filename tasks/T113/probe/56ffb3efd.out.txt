@@ -1,5 +1,5 @@
 # sidecar.probe.ts
-checkout 56ffb3efd, 2.1.358 (Claude Code), scratch /tmp/t113/run-sidecar-NOmF
+checkout 56ffb3efd, 2.1.358 (Claude Code), scratch /tmp/t113/run-sidecar-k7WM
 lead tools: answer_agent, ask_user, check_limits, close_question, interrupt_agent, library_search, list_agents, message_agent, move_task, notify_user, pr_status, pr_watch_set, pr_watch_status, read_handoff, record_condition_evidence, record_task_commit, remember, rescue, resolve_task, set_wake, start_agent, update_plan, DeferredToolPlaceholder, verify_merge_proof
 IMAGE     lead idle, Enter
 PATH ONLY lead idle, Enter, a 300,000-byte picture

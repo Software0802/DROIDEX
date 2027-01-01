@@ -1,13 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { GitBranch, Search } from '@droidex/icons';
-import type {
-  ArtifactRecord,
-  ProjectOverviewView,
-  ProjectPlan,
-  ProjectTaskView,
-  ProjectView,
-} from '@droidex/protocol';
+import type { ArtifactRecord, ProjectPlan, ProjectTaskView, ProjectView } from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
 import { usePlaceInScroller } from '../../hooks/usePlaceInScroller';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
@@ -17,17 +10,15 @@ import { ActivityStatusGlyph } from '../../components/ActivityStatusGlyph';
 import { Caret } from '../../components/transcript/primitives';
 import { Button } from '../../components/ui/Button';
 import { Chip } from '../../components/ui/Chip';
-import { Input } from '../../components/ui/Field';
-import { Row, rowFill } from '../../components/ui/Row';
-import { Tooltip } from '../../components/ui/Tooltip';
+import { rowFill } from '../../components/ui/Row';
 import { ARTIFACT_KIND_META } from '../library/libraryFormat';
 import { OutputStrip } from './OutputStrip';
 import { OutputsError } from './OutputsPage';
 import { ProjectAgentStack } from './ProjectAgentAvatar';
-import { ProjectOverviewStrip, type ProjectDetailSection } from './ProjectOverviewStrip';
 import { leadIsRunning, workerIsRunning } from './projectActivity';
 import { workerAgent } from './projectNames';
 import { outputsBySource } from './projectOutputs';
+import { RestrictionNotice } from './RestrictionNotice';
 import { SENDING, SENT, taskStatus } from './statusWords';
 import { FilesChip, PullRequestChip, StatusLine, useTaskPullRequest } from './TaskBadges';
 import { groupTasks } from './taskGroups';
@@ -41,30 +32,25 @@ const GROUPS = [
   { key: 'upNext', title: 'Up next' },
   { key: 'done', title: 'Done' },
 ] as const;
-export type TaskGroupKey = (typeof GROUPS)[number]['key'];
+type TaskGroupKey = (typeof GROUPS)[number]['key'];
 
-/** What the user set on the Tasks home, kept while a task is open over it. */
-export interface TasksHomeState {
-  search: string;
-  folded: Partial<Record<TaskGroupKey, boolean>>;
-}
-export const TASKS_HOME_START: TasksHomeState = { search: '', folded: {} };
+/** The groups the user folded on the Tasks home, kept while a task is open over it. */
+export type FoldedGroups = Partial<Record<TaskGroupKey, boolean>>;
 
 type ListItem =
   | { key: string; group: TaskGroupKey; title: string; count: number; task?: undefined }
   | { key: string; task: ProjectTaskView };
 
-/* The panel's home: the goal and the branch the work lands on, what was made,
-   then the tasks by what they need: the user, time, or nothing more. What a
-   task made hangs off its row; opening the row shows where it stands. Only the
-   rows near the window are mounted. */
+/* The panel's home: what was made, then the tasks by what they need: the user,
+   time, or nothing more. What a task made hangs off its row; opening the row
+   shows where it stands. Only the rows near the window are mounted. */
 export function TasksHome({
   project,
   plan,
   artifacts,
   outputsError,
-  state,
-  onState,
+  folded,
+  onFolded,
   offsetRef,
   needsYouRef,
   onOpenTask,
@@ -72,17 +58,15 @@ export function TasksHome({
   onOpenArtifact,
   onShowOutputs,
   onRetryOutputs,
-  onOpenDetail,
-  onOpenEvidence,
-  onOpenNeedsYou,
+  onOpenRestrictions,
 }: {
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
   /** What the Project saved to the Library for the user. */
   artifacts: readonly ArtifactRecord[];
   outputsError?: string | null;
-  state: TasksHomeState;
-  onState: (state: TasksHomeState) => void;
+  folded: FoldedGroups;
+  onFolded: (folded: FoldedGroups) => void;
   /** How far the list is scrolled, so coming back lands where it was left. */
   offsetRef: RefObject<number>;
   /** The Needs you heading, which the header's bell scrolls to. */
@@ -92,18 +76,15 @@ export function TasksHome({
   onOpenArtifact: (artifact: ArtifactRecord) => void;
   onShowOutputs: () => void;
   onRetryOutputs?: () => void;
-  onOpenDetail?: (section?: ProjectDetailSection, triggerId?: string) => void;
-  onOpenEvidence?: (evidence: NonNullable<ProjectOverviewView['latestVerifiedEvidence']>) => void;
-  onOpenNeedsYou?: () => void;
+  onOpenRestrictions: () => void;
 }) {
   const needsYou = useTasksNeedingYou(project);
   const leadRunning = useStoreSelector((store) => leadIsRunning(project, store.sessions));
   const order = new Map(plan.value?.tasks.map((task) => [task.id, task.order]) ?? []);
-  const words = state.search.trim().toLowerCase();
-  const found = project.tasks
-    .filter((task) => `${task.title} ${task.resolvedSummary ?? ''}`.toLowerCase().includes(words))
-    .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-  const groups = groupTasks(found, needsYou);
+  const ordered = [...project.tasks].sort(
+    (a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0),
+  );
+  const groups = groupTasks(ordered, needsYou);
   groups.done.sort((a, b) => (b.resolvedAt ?? 0) - (a.resolvedAt ?? 0));
   const made = new Map(
     outputsBySource(project, artifacts).map((group) => [group.key, group.artifacts]),
@@ -113,8 +94,7 @@ export function TasksHome({
     if (!tasks.length) return [];
     return [
       { key, group: key, title, count: tasks.length },
-      // A search shows what it found, folded or not.
-      ...(state.folded[key] && !words ? [] : tasks.map((task) => ({ key: task.id, task }))),
+      ...(folded[key] ? [] : tasks.map((task) => ({ key: task.id, task }))),
     ];
   });
 
@@ -140,10 +120,6 @@ export function TasksHome({
   useLayoutEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = startOffset;
   }, [startOffset]);
-  // A search starts from its first find.
-  useEffect(() => {
-    if (words) scrollRef.current?.scrollTo({ top: 0 });
-  }, [words]);
 
   return (
     <div
@@ -155,49 +131,7 @@ export function TasksHome({
       }}
     >
       <div className="flex flex-col">
-        <Tooltip label={project.goal} className="block min-w-0 px-3 pb-1">
-          <p className="line-clamp-2 text-body text-muted">{project.goal}</p>
-        </Tooltip>
-        {project.integrationBranch && (
-          <Tooltip label={project.integrationBranch} className="block min-w-0">
-            <Row
-              icon={<GitBranch aria-hidden="true" className="size-icon-sm" />}
-              label={<span className="text-secondary">{project.integrationBranch}</span>}
-            />
-          </Tooltip>
-        )}
-        {project.tasks.length > 0 && (
-          <div className="relative px-1 pt-1">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 top-1/2 mt-0.5 size-icon-sm -translate-y-1/2 text-muted"
-            />
-            <Input
-              variant="compact"
-              aria-label="Search tasks"
-              placeholder="Search tasks"
-              className="w-full pl-8"
-              value={state.search}
-              onChange={(event) => {
-                onState({ ...state, search: event.target.value });
-              }}
-            />
-          </div>
-        )}
-        {project.overview && (
-          <ProjectOverviewStrip
-            project={project}
-            onOpenDetail={(section, triggerId) => {
-              onOpenDetail?.(section, triggerId);
-            }}
-            onOpenEvidence={(evidence) => {
-              onOpenEvidence?.(evidence);
-            }}
-            onOpenNeedsYou={() => {
-              onOpenNeedsYou?.();
-            }}
-          />
-        )}
+        <RestrictionNotice project={project} onOpen={onOpenRestrictions} />
         {plan.error && (
           <div
             role="alert"
@@ -212,7 +146,7 @@ export function TasksHome({
           </div>
         )}
         {outputsError && <OutputsError error={outputsError} onRetry={onRetryOutputs} />}
-        {!words && artifacts.length > 0 && (
+        {artifacts.length > 0 && (
           <OutputStrip
             artifacts={artifacts}
             onOpenArtifact={onOpenArtifact}
@@ -254,12 +188,9 @@ export function TasksHome({
                   ref={item.group === 'needsYou' ? needsYouRef : undefined}
                   title={item.title}
                   count={item.count}
-                  open={!state.folded[item.group]}
+                  open={!folded[item.group]}
                   onToggle={() => {
-                    onState({
-                      ...state,
-                      folded: { ...state.folded, [item.group]: !state.folded[item.group] },
-                    });
+                    onFolded({ ...folded, [item.group]: !folded[item.group] });
                   }}
                 />
               )}
@@ -270,11 +201,6 @@ export function TasksHome({
       {project.tasks.length === 0 && plan.value !== undefined && (
         <p className="px-3 pt-4 text-body text-muted">
           No tasks yet. The lead writes the plan once it has read the goal.
-        </p>
-      )}
-      {words && found.length === 0 && (
-        <p className="break-words px-3 pt-4 text-body text-muted">
-          No task matches “{state.search}”.
         </p>
       )}
     </div>

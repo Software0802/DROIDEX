@@ -15,10 +15,12 @@
 - preview.12 中，超预算记忆拒绝新增内容；清理预览保留旧原文，应用后历史可读，撤销恢复旧内容。深浅色均通过。
 - Settings 中语音输入开关可持久化；开启后聊天输入框的 Voice input 按钮在深浅色均可见且处于 idle。未按下录音按钮，未请求麦克风权限。
 - Project 主会话轮换定向用例：10 项通过，覆盖第 15 次已验证完成后的轮换、失败恢复、未完成消息续送及超预算记忆。
-- 大设计稿沿用 PR #98 的隔离 Playwright 验收：50 帧和 44 帧稿在深浅色中打开、滚动并批准；批准保存 94 张 PNG 和源文件文档。该验收构建 `fac9949a618fa7fb33966691ce899b2d5a77430e` 是本候选提交的祖先。
+- 大设计稿沿用 PR #98 的隔离 Playwright 验收：50 帧和 44 帧稿在深浅色中打开、滚动并批准；批准保存 94 张 PNG 和源文件文档。该验收构建 `fac9949a618fa7fb33966691ce899b2d5a77430e` 是本候选提交的祖先。**这不是 preview.12 候选包本身的验收；当前仍缺候选包隐藏隔离实例的批准与重启回读结果。**
 
 ## 边界与待留意项
 
-- 本机缺少完整 Xcode，`npm run simulator:build` 明确跳过 simulator tracer；模拟器引擎、应用 build、Sidecar build 和 arm64 Canvas runtime 均已生成。
-- 独立 `designTasks.test.ts` 的取消用例通过；批准用例在重新打开 `ProjectService` 时由本地测试夹具得到空列表并失败。PR #98 先前的隔离 UI 验收及其 50/44 帧批准记录通过，候选提交保留了该验收提交。此处保留为测试夹具回读差异，未修改产品源码。
+- 本机缺少完整 Xcode，`npm run simulator:build` 明确跳过 simulator tracer；模拟器引擎、应用 build、Sidecar build 和 arm64 Canvas runtime 均已生成。tracer 是读取 iOS 模拟器中 SwiftUI view 对应源码行的工具，并携带给模拟器注入的 listener dylib；它不参与桌面 Canvas 打开/批准、语音输入或主题。preview.11 的源码树含同一 tracer 和 `simulator:build` 入口，但依照隔离要求没有检查用户正在运行的 preview.11 包，因此不能证明其二进制是否实际带有 tracer。
+- 云端检查：固定 preview.12 集成提交 `f682351da47241873a20b6726c430639805589d4` 没有对应 GitHub Actions run。合入它的 PR #102 源提交 `ed3bb10c53c2a6405a25f929d25775a930ca250d` 的 CI run `31364766327` 为 success；PR 描述记录 Sidecar 测试 rerun 534/534。该源提交不是固定集成提交的同一 SHA，故只能作为关联证据，不能写成固定候选提交的 CI 结果。
+- 本次尝试运行 `node tools/run-tests.mjs sidecar/src/projects/designTasks.test.ts` 在测试启动前失败：仓库工作树缺少 `esbuild`（`MODULE_NOT_FOUND`），没有执行测试断言。先前本机记录称批准用例重开 `ProjectService` 后列表为空，但当前环境无法复现或判断这是夹具差异还是产品问题；取消用例也未在本次环境复跑。没有改产品源码或放宽测试。
+- 预览候选包本身的 44/50 帧隔离打开、滚到底、点 Approve design、批准状态/保存图片回读、重启后复核，以及候选包深浅主题检查均未完成。本条因此不能作为完整交付验收。
 - `tools/preview/replace-preview12.sh` 已准备并通过 `bash -n`；未运行。正式安装与 readback 仍待用户同意。

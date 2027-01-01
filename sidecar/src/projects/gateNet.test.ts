@@ -39,6 +39,44 @@ test('empty details stop for approval, but a path or tool name is readable on it
   check('none', { mcpTool: 'change_goal' });
 });
 
+test('a Project member waits for scripts named for a release and for sign-ins, and for nothing else of its own', () => {
+  const member = (kind: GateClassification['kind'], commands: string[]) => {
+    for (const command of commands) {
+      const result = classifyGatePrompt({ command }, { ...context, member: true });
+      assert.equal(result.kind, kind, command);
+    }
+  };
+  member('deploy', [
+    'npm run deploy',
+    'npm run -w site release:notes',
+    'pnpm --filter site docs:deploy',
+    'yarn workspace site publish-site',
+    'bash deploy.sh',
+    'bash -euo pipefail scripts/deploy.sh --prod',
+    `/bin/zsh -lc 'cd site && ./tools/release'`,
+    'node --import tsx tools/publish.mjs',
+    'python3 -u deploy.py',
+    'make -j4 publish',
+    'npm test && npx tsx scripts/release.ts',
+  ]);
+  member('sign-in', ['gh auth login', 'npm login', 'docker login registry.example']);
+  member('none', [
+    'npm test',
+    'npm install release-it',
+    'node --test src/release.test.ts',
+    'git add tools/publish-release.sh',
+    'git switch -c release/1.2',
+    'cat docs/releases/v1.md | grep deploy',
+    'bash -lc "grep deploy notes.md"',
+    `node -e 'console.log("deploy")'`,
+    'lsb_release -a',
+    'rm -rf dist notes.txt',
+    'gh auth status',
+  ]);
+  // Bot, Auto-fix and the user's own chats keep their gates.
+  commands('none', ['npm run deploy', 'bash deploy.sh', 'gh auth login']);
+});
+
 test('each command in a chain can stop an otherwise allowed prompt', () => {
   for (const separator of ['&&', '||', ';', '|', '\n']) {
     check('deploy', { command: `git status ${separator} npm publish ${separator} npm test` });

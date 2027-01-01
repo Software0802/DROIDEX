@@ -48,7 +48,6 @@ import {
   approvalRestrictionCategories,
   checkedOutBranch,
   classifyApproval,
-  incompleteUnattendedApproval,
   recordedPermissionPrompt,
   singleShellCommand,
   withoutOwnFolder,
@@ -785,27 +784,37 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       const owner = this.projects.projectForSession(appSessionId);
       return !!owner && isUnattended(this.projects.find(owner.id));
     },
+    restricted: (appSessionId: string) => {
+      const worker = this.findWorker(appSessionId);
+      return !!worker && this.bypasses(worker.projectId) && this.isRestricted(worker.projectId);
+    },
     delegates: (appSessionId: string) => {
       const worker = this.findWorker(appSessionId);
-      return !!worker && !!this.permissionLead(worker.projectId);
+      return !!worker && !this.bypasses(worker.projectId);
     },
     route: (appSessionId: string, approval: ProviderApprovalRequest) =>
       this.routeWorkerApproval(appSessionId, approval),
-    outsideFolders: (appSessionId: string, approval: GateApproval) =>
-      !!this.memberFolders.gate(
-        this.findWorker(appSessionId),
-        approval,
-        this.projectGate.unattended(appSessionId),
-      ),
+    holds: (appSessionId: string, approval: GateApproval) => {
+      const worker = this.findWorker(appSessionId);
+      // Claude Code is only made to ask about what it is known not to be allowed.
+      return (
+        worker &&
+        (this.standingGate(worker, approval) !== 'none' ||
+          this.evaluateWorkerApprovalRestriction(worker, approval).blocked)
+      );
+    },
   };
 
-  private permissionLead(projectId: string) {
-    const record = this.projects.find(projectId);
-    const lead = record?.lead;
-    return lead?.appSessionId &&
-      (isUnattended(record) || this.sessions.get(lead.appSessionId)?.autonomy === 'bypass')
-      ? lead
-      : undefined;
+  /** Whether workers run their routine steps without the lead's yes. */
+  private bypasses(projectId: string): boolean {
+    return this.projects.find(projectId)?.autoApprove !== false;
+  }
+
+  private isRestricted(projectId: string): boolean {
+    return (
+      this.projects.activeRestrictions(projectId).length > 0 ||
+      !!this.projects.unsavedRestrictionHold(projectId)
+    );
   }
 
   private routeWorkerApproval(appSessionId: string, approval: ProviderApprovalRequest) {
@@ -813,36 +822,27 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!worker) return;
     const gate = this.gateOf(worker, approval);
     const record = this.projects.find(worker.projectId);
-    const away = isUnattended(record) ? record?.unattended : undefined;
-    if (away) {
-      if (typeof gate === 'object' && gate.kind === 'outside-folders')
-        return {
-          kind: 'refuse' as const,
-          detail: `Outside this Project's writable folders: ${gate.detail}. Use your worktree or an allowed folder.`,
-        };
-      if (gate === 'none' && incompleteUnattendedApproval(approval, this.gateContext(worker)))
-        return {
-          kind: 'refuse' as const,
-          detail:
-            'The action cannot be fully inspected. Ask again with one clear command or file change.',
-        };
-    }
-    const lead = this.permissionLead(worker.projectId);
-    const leadId = lead?.appSessionId;
+    if (isUnattended(record) && typeof gate === 'object' && gate.kind === 'outside-folders')
+      return {
+        kind: 'refuse' as const,
+        detail: `Outside this Project's writable folders: ${gate.detail}. Use your worktree or an allowed folder.`,
+      };
+    if (!record || this.bypasses(record.id)) return gate;
     const merges =
       typeof gate === 'object' && gate.kind === 'merge-to-main'
-        ? approvalMerges(approval, this.gateContext(worker))
+        ? this.mergesOf(worker, approval)
         : undefined;
     if (gate !== 'none' && !merges?.length) return gate;
-    if (!leadId && away) {
+    // A step the user's own restriction forbids is never the lead's to allow.
+    if (this.evaluateWorkerApprovalRestriction(worker, approval).blocked) return gate;
+    const { lead } = record;
+    const leadId = lead.appSessionId;
+    if (!leadId)
       return {
         kind: 'refuse' as const,
         detail:
           'The Project lead is unavailable to review this step. Try again when the lead is back.',
       };
-    }
-    // A step the user's own restriction forbids is never the lead's to allow.
-    if (!leadId || this.evaluateWorkerApprovalRestriction(worker, approval).blocked) return gate;
     const {
       projectId,
       taskId,
@@ -866,9 +866,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         record.heldLead !== leadId &&
         chat?.appSessionId === leadId &&
         projectToolRole(chat) === 'lead' &&
-        (away
-          ? record.unattended?.startedAt === away.startedAt && isUnattended(record)
-          : chat.autonomy === 'bypass') &&
         chat.modelId === model &&
         owner === this.manager.chatGeneration(leadId) &&
         leadId !== appSessionId &&
@@ -911,19 +908,23 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         review.cancel();
   }
 
-  private gateOf(worker: FoundWorker, approval: ProviderApprovalRequest): MemberGate {
-    const context = this.gateContext(worker);
-    const base = classifyApproval(approval, context);
-    if (base !== 'none') return base;
-    const outside = this.memberFolders.gate(worker, approval, context.unattended);
-    if (outside) return outside;
+  /** The gates every Project has, whatever the user has restricted. */
+  private standingGate(worker: FoundWorker, approval: GateApproval): MemberGate {
+    const gate = classifyApproval(approval, this.gateContext(worker));
+    return gate === 'none' ? (this.memberFolders.gate(worker, approval) ?? 'none') : gate;
+  }
+
+  /** The one answer to whether a step a worker asks about runs by itself or is held, and by what. */
+  private gateOf(worker: FoundWorker, approval: GateApproval): MemberGate {
+    const gate = this.standingGate(worker, approval);
+    if (gate !== 'none') return gate;
     const restriction = this.evaluateWorkerApprovalRestriction(worker, approval);
     return restriction.blocked ? restriction.gate : (restriction.hold ?? 'none');
   }
 
   private evaluateWorkerApprovalRestriction(
     worker: FoundWorker,
-    approval: ProviderApprovalRequest,
+    approval: GateApproval,
   ):
     | { blocked: false; hold?: { kind: GateKind; detail: string } }
     | {
@@ -932,13 +933,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         action: ControlledActionKind;
         reason: string;
       } {
-    if (
-      this.projects.activeRestrictions(worker.projectId).length === 0 &&
-      !this.projects.unsavedRestrictionHold(worker.projectId)
-    ) {
-      return { blocked: false };
-    }
+    if (!this.isRestricted(worker.projectId)) return { blocked: false };
     const cats = approvalRestrictionCategories(approval, this.gateContext(worker));
+    const { detail: asked, title } = approval.request;
+    const detail = cats.detail ?? [asked, title].find(Boolean) ?? '';
     const action = actionKindFromCategories(cats);
     const unverified = cats.unverified === true;
     const evaluation = this.projects.evaluateAction(worker.projectId, {
@@ -953,13 +951,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       touchesPublish: cats.touchesPublish,
     });
     if (evaluation.allowed) {
-      return unverified
+      // "Don't merge yet" would otherwise stop every test run.
+      return unverified && !this.bypasses(worker.projectId)
         ? {
             blocked: false,
             // The user decides: the command may reach past what was forbidden.
             hold: {
               kind: heldGateKind(this.projects.activeRestrictions(worker.projectId)),
-              detail: cats.detail ?? (approval.request.detail || approval.request.title),
+              detail,
             },
           }
         : { blocked: false };
@@ -971,7 +970,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         : cats.touchesDelete
           ? 'delete'
           : 'send-outside';
-    const detail = cats.detail ?? (approval.request.detail || approval.request.title);
     return {
       blocked: true,
       gate: { kind: gateKind, detail },
@@ -980,10 +978,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     };
   }
 
-  private gateContext({ projectId, worktree, branch, cwd }: FoundWorker) {
+  private gateContext({ worktree, branch, cwd }: FoundWorker) {
     return {
       worktree,
-      unattended: isUnattended(this.projects.find(projectId)),
+      member: true,
       currentBranch: branch,
       branchForDir: checkedOutBranch,
       defaultBranch: this.defaultBranches.get(cwd),
@@ -1099,7 +1097,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const early = forbidden();
     if (early) return refuse(early);
     const merge = gate !== 'unreadable' && gate.kind === 'merge-to-main';
-    // A review that escalated to the user stays there even if the lead changes mode.
+    // A review that escalated to the user stays there even if the setting changes.
     const otherBranch =
       merge && !interactions.wasReviewed(appSessionId, requestId)
         ? this.mergesIntoOtherBranch(approval)
@@ -1141,8 +1139,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
    */
   private mergesIntoOtherBranch(approval: ProviderApprovalRequest): Promise<boolean> | undefined {
     const worker = this.findWorker(approval.request.appSessionId);
-    const merges = worker && approvalMerges(approval, this.gateContext(worker));
+    const merges = worker && this.mergesOf(worker, approval);
     return merges?.length ? mergesElsewhere(this.gh, merges) : undefined;
+  }
+
+  /** The pull requests a step merges, when nothing else it does is held. */
+  private mergesOf(worker: FoundWorker, approval: ProviderApprovalRequest) {
+    if (this.memberFolders.gate(worker, approval)) return undefined;
+    return approvalMerges(approval, this.gateContext(worker));
   }
 
   private wakeForWorkerPrompt(appSessionId: string, requestId: string, text: string): void {

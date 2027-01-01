@@ -94,7 +94,7 @@ import {
   type TrustedUserMessageInput,
   type TrustedUserMessageResult,
 } from './projectRestrictions.js';
-import { environmentChanged, readEnvironment } from './projectEnvironment.js';
+import { environmentChanged, isEnvironmentChange, readEnvironment } from './projectEnvironment.js';
 import { changedPreferences } from './projectPreferences.js';
 import { newTidy } from './projectTidy.js';
 import {
@@ -229,6 +229,7 @@ function heldStepText(who: string, gate: Exclude<MemberGate, 'none'>, detail: st
     return [
       `${who} wants to change a file outside its folders, which only you can allow.`,
       `File: ${gate.detail}`,
+      ...(gate.command ? [`Command: ${gate.command.trim().replaceAll('\n', ' ⏎ ')}`] : []),
       'Why: it is not in the folders this Project may change. Allowing it covers this one step.',
     ].join('\n');
   // The whole request where it holds the command, so the card shows it once.
@@ -1088,7 +1089,7 @@ export class ProjectService {
 
   setPreferences(projectId: string, change: ProjectPreferenceChange): Promise<ProjectView> {
     return this.change(async () => {
-      if (change.kind !== 'model' && change.kind !== 'notify' && change.kind !== 'unattended') {
+      if (isEnvironmentChange(change)) {
         const changed = await environmentChanged(this.record(projectId), change);
         return this.view(await this.replace(changed));
       }

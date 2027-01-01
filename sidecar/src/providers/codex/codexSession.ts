@@ -204,7 +204,7 @@ export class CodexSession implements ProviderSession {
   private readonly prompts: OpenPrompts;
   private readonly tools: CodexToolBridge;
   private readonly role?: LaunchRole;
-  private readonly projectUnattended?: () => boolean;
+  private readonly projectAsksFirst?: () => boolean;
   private readonly botTools?: BotToolSet;
   private readonly botSandboxPaths: ProviderInteractions['botSandboxPaths'];
   private botProfiles = false;
@@ -242,7 +242,7 @@ export class CodexSession implements ProviderSession {
     this.usage = new CodexRateLimits(this.client, input.onUsage);
     this.cwd = input.cwd;
     this.role = botToolRole(input.botTools) ?? input.projectRole;
-    this.projectUnattended = input.interactions.projectUnattended;
+    this.projectAsksFirst = input.interactions.projectAsksFirst;
     this.botTools = input.botTools;
     this.botSandboxPaths = () => input.interactions.botSandboxPaths?.();
     this.mcpServers = input.mcpServers ?? [];
@@ -391,8 +391,8 @@ export class CodexSession implements ProviderSession {
     if (!config && contained)
       throw new Error('Codex could not read its config here, so the session was not started.');
     const developerInstructions = this.developerInstructions(config, resumeId !== undefined);
-    const unattended = this.projectUnattended?.() === true;
-    const { approvalPolicy, sandbox } = codexAutonomy(this.autonomy, this.role, unattended);
+    const asksFirst = this.projectAsksFirst?.() === true;
+    const { approvalPolicy, sandbox } = codexAutonomy(this.autonomy, this.role, asksFirst);
     // Given again on resume too: Codex applies config overrides per load.
     const threadConfig = {
       ...outsideServersOff(config, contained, this.cwd).config,
@@ -404,7 +404,7 @@ export class CodexSession implements ProviderSession {
     const settings = {
       cwd: this.cwd,
       approvalPolicy,
-      ...codexReviewer(this.role, unattended),
+      ...codexReviewer(this.role, asksFirst),
       ...(this.botProfiles ? { permissions: botProfile(sandbox) } : { sandbox }),
       ...(Object.keys(threadConfig).length ? { config: threadConfig } : {}),
       // Given again on resume: Codex keeps the tools with the thread but not
@@ -604,7 +604,7 @@ export class CodexSession implements ProviderSession {
                 autonomy,
                 role: this.role,
                 botProfiles: this.botProfiles,
-                unattended: this.projectUnattended?.(),
+                asksFirst: this.projectAsksFirst?.(),
                 model: this.model,
                 ...(this.threadModel ? { threadModel: this.threadModel } : {}),
               },
@@ -745,8 +745,8 @@ export class CodexSession implements ProviderSession {
     // leaving the field out keeps whatever it had.
     const effort = reasoningEffort ?? (this.effortCleared ? null : undefined);
     this.permissions.requireOpen();
-    const unattended = this.projectUnattended?.() === true;
-    const { approvalPolicy, sandbox } = codexAutonomy(autonomy, this.role, unattended);
+    const asksFirst = this.projectAsksFirst?.() === true;
+    const { approvalPolicy, sandbox } = codexAutonomy(autonomy, this.role, asksFirst);
     // A failed hang-up leaves Codex holding the conversation, so once voice has
     // started, every escalation can still reach a handoff.
     if (this.voice.isLive() || this.delegatedAutonomyCeiling !== undefined) {
@@ -757,7 +757,7 @@ export class CodexSession implements ProviderSession {
     await this.client.request('thread/settings/update', {
       threadId,
       approvalPolicy,
-      ...codexReviewer(this.role, unattended),
+      ...codexReviewer(this.role, asksFirst),
       ...(this.botProfiles
         ? { permissions: botProfile(sandbox) }
         : { sandboxPolicy: codexSandboxPolicy(sandbox, this.role) }),

@@ -56,8 +56,10 @@ export function checkedOutBranch(dir: string) {
 }
 
 export type ApprovalGate = 'none' | 'unreadable' | { kind: GateKind; detail: string };
-/** A Project member is also held at a file edit beyond the folders it may change. */
-export type MemberGate = ApprovalGate | { kind: 'outside-folders'; detail: string };
+/** A Project member is also held at a change beyond the folders it may change, by a file tool or a command. */
+export type MemberGate =
+  | ApprovalGate
+  | { kind: 'outside-folders'; detail: string; command?: string | undefined };
 
 const userOnly = new Set([
   'spec',
@@ -229,7 +231,10 @@ function fileOrOtherPrompts(
 }
 
 export type GateApproval = Pick<ProviderApprovalRequest, 'confirmationType' | 'mcpTools'> & {
-  request: Pick<ProviderApprovalRequest['request'], 'kind' | 'raw'> & { detail?: string };
+  request: Pick<ProviderApprovalRequest['request'], 'kind' | 'raw'> & {
+    title?: string;
+    detail?: string;
+  };
 };
 
 export function gatePrompts(approval: GateApproval): ApprovalPrompt[] {
@@ -346,21 +351,6 @@ export function classifyApproval(approval: GateApproval, context: GateContext): 
     return { kind: kind === 'git-risk' ? 'merge-to-main' : kind, detail };
   }
   return result;
-}
-
-/** A worker's review can only cover a complete, locally intelligible action. */
-export function incompleteUnattendedApproval(
-  approval: GateApproval,
-  context: GateContext,
-): boolean {
-  const prompts = gatePrompts(approval);
-  return (
-    prompts.some(({ toolKind, command, filePaths }) =>
-      toolKind === 'shell'
-        ? !command
-        : toolKind !== 'read' && !(toolKind === 'edit' && filePaths?.length),
-    ) || approvalRestrictionCategories(approval, context).unverified === true
-  );
 }
 
 export function approvalRestrictionCategories(

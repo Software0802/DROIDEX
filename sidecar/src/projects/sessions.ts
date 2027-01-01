@@ -272,15 +272,14 @@ export class ProjectSessions implements ProjectPort {
     };
   }
 
-  canReviewPermission(appSessionId: string, unattended = false): boolean {
+  canReviewPermission(appSessionId: string): boolean {
     const live = this.host.registry.getLive(appSessionId);
     return (
       live?.summary.appSessionId === appSessionId &&
       !live.turn.interrupting &&
       !live.turn.closeMode &&
       !this.host.isAutoFixTurn(appSessionId) &&
-      !live.session.isClosed &&
-      (unattended || (live.session.autonomy === 'bypass' && live.summary.autonomy === 'bypass'))
+      !live.session.isClosed
     );
   }
 

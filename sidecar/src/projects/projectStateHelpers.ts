@@ -837,6 +837,7 @@ export function projectView(
     ...(record.integrationBranch && { integrationBranch: record.integrationBranch }),
     ...(record.paused && { paused: true }),
     ...(record.autoCleanup === false && { autoCleanup: false }),
+    ...(record.autoApprove === false && { autoApprove: false }),
     ...(record.unattended && { unattended: record.unattended }),
     ...(record.models && { models: record.models }),
     ...(record.notify && { notify: record.notify }),

@@ -185,8 +185,24 @@ function GeneralPage({ project }: { project: ProjectView }) {
       />
       <div className="-mx-4">
         <SettingRow
+          label="Bypass permissions"
+          description="Workers do routine steps without asking. Merging to main, releases, changes outside their folders, payments, messages and sign-ins wait for you. DROIDEX can’t stop what a script, a remote command or a browser click does. When off, the lead answers what workers ask."
+          switchControl
+        >
+          <Switch
+            label="Bypass permissions"
+            checked={project.autoApprove !== false}
+            disabled={busy}
+            onChange={(enabled) => {
+              void run(() =>
+                change(() => setProjectPreference(project.id, { kind: 'auto-approve', enabled })),
+              );
+            }}
+          />
+        </SettingRow>
+        <SettingRow
           label="Unattended mode"
-          description="Keep working through usage resets and let the Project lead review routine permissions. Decisions that need you wait here."
+          description="Keep working through usage resets and turn down changes outside the workers’ folders. Decisions that need you wait here."
           switchControl
         >
           <Switch
@@ -265,7 +281,8 @@ function UnattendedActivity({
     <section aria-label="Unattended activity" className="flex flex-col gap-2 text-body">
       <h3 className="text-body-strong">Unattended activity</h3>
       <p className="text-text-muted">
-        {period.approvalCount} approved by the lead · {project.waiting.length} waiting for you
+        {period.approvalCount > 0 && `${String(period.approvalCount)} approved by the lead · `}
+        {project.waiting.length} waiting for you
       </p>
       {reports.map(({ title, text, at }, index) => (
         <p key={`${String(at)}-${String(index)}`} className="line-clamp-2">

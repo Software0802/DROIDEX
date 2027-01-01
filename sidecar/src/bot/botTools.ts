@@ -200,7 +200,7 @@ export function homeToolHandlers(context: HomeToolContext): Record<string, BotTo
       return { id, forgotten: true };
     },
     ask_user: (input) => askUser(context, input as unknown as AskUserInput),
-    ask_bot: (input) => askBot(context, input as { bot?: string; request?: string }),
+    ask_bot: (input) => askBot(context, input),
     ask_bot_cancel: (input) => cancelAsk(context, input as { requestId: string }),
     close_question: async (input) => {
       const { decisionId } = input as { decisionId: string };

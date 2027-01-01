@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Autonomy, ProviderStatus } from '@droidex/protocol';
 import { errMsg } from '../errors.js';
-import { closeHelp, lowerAutonomy, type HelpOutcome } from './botHelp.js';
+import { lowerAutonomy, type HelpOutcome } from './botHelp.js';
 import { botToolSet } from './botMcpServer.js';
 import { HOME_AUTONOMY } from './botRoles.js';
 import { explainAdmissionRefusal, refusalText } from './botRouter.js';
-import { defaultHomeSettings, type BotHomeHost } from './BotRuntime.js';
+import type { BotHomeHost } from './BotRuntime.js';
 import type { BotService } from './BotService.js';
 import { botName, type BotHelp, type BotRecord } from './botStore.js';
-import { homeCommand, homeModelPool } from './homeSwitch.js';
+import { defaultHomeSettings, homeCommand, homeModelPool } from './homeSwitch.js';
 import { skillsGuidance } from './botSkills.js';
 
 /** An answer that takes longer is given up, so a hung chat holds neither Bot. */
@@ -137,9 +137,7 @@ export class HelpRunner {
     const outcome = await this.service.admit(settings.login, pool ? { pool } : undefined);
     if (outcome !== 'admitted')
       throw new Error(
-        refusalText(
-          await explainAdmissionRefusal(this.service, { ...settings, pool }, outcome),
-        ),
+        refusalText(await explainAdmissionRefusal(this.service, { ...settings, pool }, outcome)),
       );
     await this.placeFolder();
     if (!this.isCurrent(run)) return;
@@ -153,7 +151,8 @@ export class HelpRunner {
       settings: home.settings,
       delegation,
     }));
-    const settings = bot.settings ?? (await defaultHomeSettings(this.host, catalog, bot.delegation));
+    const settings =
+      bot.settings ?? (await defaultHomeSettings(this.host, catalog, bot.delegation));
     if (!settings) throw new Error('It has no agent to think with.');
     return settings;
   }

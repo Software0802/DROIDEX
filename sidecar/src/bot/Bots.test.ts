@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { BotCommand, BotReply } from '@droidex/protocol';
 import { createBotCommandHandler } from './bridge.js';
 import { Bots, type OpenBot } from './Bots.js';
@@ -152,9 +151,10 @@ test('a Bot reads only its own chat, memory and tasks, also after a pause and a 
 const QUESTION = 'Which day do releases go out?';
 
 async function until(condition: () => boolean): Promise<void> {
-  for (let tries = 0; !condition(); tries += 1) {
-    assert.ok(tries < 400, 'It never happened.');
-    await delay(5);
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, 'It never happened.');
+    await new Promise(setImmediate);
   }
 }
 
@@ -163,7 +163,11 @@ async function twoBots(t: TestContext) {
   const saved = await oldBot(t);
   const loaded = await saved.load();
   const [{ botId: first }] = loaded.bots.roster();
-  const second = await loaded.bots.create({ name: 'Two', role: 'Knows releases.', appearance: '{}' });
+  const second = await loaded.bots.create({
+    name: 'Two',
+    role: 'Knows releases.',
+    appearance: '{}',
+  });
   for (const [botId, note] of [
     [first, 'FIRST-SECRET'],
     [second, 'SECOND-SECRET'],
@@ -244,6 +248,9 @@ test('a restart neither sends a begun question again nor leaves the asker waitin
   const helper = again.opened.get(h.second);
   assert.ok(asker && helper);
   assert.match(JSON.stringify(helpShown(asker)), /"state":"failed"/);
-  assert.equal(helper.service.peek(({ helps }) => helps?.length ?? 0), 0);
+  assert.equal(
+    helper.service.peek(({ helps }) => helps?.length ?? 0),
+    0,
+  );
   assert.equal(sent(), 1);
 });

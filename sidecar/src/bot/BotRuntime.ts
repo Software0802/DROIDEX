@@ -7,11 +7,9 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   harnessDefinition,
   PROVIDER_KINDS,
-  BOT_HOME_HARNESSES,
   type Autonomy,
   type BotCommand,
   type BotCommitmentStatus,
-  type BotDelegation,
   type BotDecisionChoice,
   type BotFileRef,
   type BotHomeSettings,
@@ -73,7 +71,7 @@ import {
   type BotService,
   type NewInboxItem,
 } from './BotService.js';
-import { childRole, HOME_AUTONOMY, isLoginEnabled } from './botRoles.js';
+import { childRole, HOME_AUTONOMY } from './botRoles.js';
 import {
   COALESCE_MS,
   activeChild,
@@ -121,6 +119,7 @@ import {
   homeModelPool,
   newHomeSegment,
   type HomeLoginStatus,
+  defaultHomeSettings,
 } from './homeSwitch.js';
 import type { OpenProjects } from './projectTools.js';
 import { localTime, remindersAhead, type RemindersAhead } from './reminders.js';
@@ -535,24 +534,6 @@ async function reconcileSegment(
   const found = await Promise.all(paths.map((path) => reconcileDelivery(path, deliveryId)));
   if (found.includes('delivered')) return 'delivered';
   return found.includes('unknown') ? 'unknown' : 'not-delivered';
-}
-
-/** Home's first settings: the first harness Bot is signed in to and may use, on its default model and effort. */
-export async function defaultHomeSettings(
-  host: BotHomeHost,
-  catalog: readonly ProviderStatus[],
-  delegation: Pick<BotDelegation, 'logins'>,
-): Promise<BotHomeSettings | undefined> {
-  for (const provider of BOT_HOME_HARNESSES) {
-    const status = catalog.find((item) => item.provider === provider);
-    if (status?.readiness !== 'ready' || !isLoginEnabled({ provider }, delegation)) continue;
-    const model =
-      status.models.find((item) => item.id === status.defaultModelId) ?? status.models.at(0);
-    if (!model || !(await host.canRunHome(provider))) continue;
-    const effort = model.defaultReasoningEffort;
-    return { login: { provider }, modelId: model.id, ...(effort && { reasoningEffort: effort }) };
-  }
-  return undefined;
 }
 
 /**
@@ -1301,13 +1282,13 @@ export class BotRuntime {
     this.awake.note(
       this.help.working ||
         this.service.peek(
-        ({ home, intents }) =>
-          (home.activeAppSessionId !== undefined && isWorking(home.activeAppSessionId)) ||
-          intents.some(
-            (intent) =>
-              intent.child && isActiveChildIntent(intent) && isWorking(intent.child.appSessionId),
-          ),
-      ),
+          ({ home, intents }) =>
+            (home.activeAppSessionId !== undefined && isWorking(home.activeAppSessionId)) ||
+            intents.some(
+              (intent) =>
+                intent.child && isActiveChildIntent(intent) && isWorking(intent.child.appSessionId),
+            ),
+        ),
     );
   }
 

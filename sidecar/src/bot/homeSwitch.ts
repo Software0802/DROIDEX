@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BOT_HOME_HARNESSES,
+  type BotDelegation,
+  type ProviderStatus,
   type BotHomeSettings,
   type BotHomeSettingsRequest,
   type BotLogin,
@@ -70,6 +73,24 @@ interface HomeSettingsResult {
   requestId: string;
   fields: HomeFields;
   confirmed?: BotHomeSettings;
+}
+
+/** Home's first settings: the first harness Bot is signed in to and may use, on its default model and effort. */
+export async function defaultHomeSettings(
+  host: BotHomeHost,
+  catalog: readonly ProviderStatus[],
+  delegation: Pick<BotDelegation, 'logins'>,
+): Promise<BotHomeSettings | undefined> {
+  for (const provider of BOT_HOME_HARNESSES) {
+    const status = catalog.find((item) => item.provider === provider);
+    if (status?.readiness !== 'ready' || !isLoginEnabled({ provider }, delegation)) continue;
+    const model =
+      status.models.find((item) => item.id === status.defaultModelId) ?? status.models.at(0);
+    if (!model || !(await host.canRunHome(provider))) continue;
+    const effort = model.defaultReasoningEffort;
+    return { login: { provider }, modelId: model.id, ...(effort && { reasoningEffort: effort }) };
+  }
+  return undefined;
 }
 
 export function homeCommand(

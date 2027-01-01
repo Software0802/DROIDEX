@@ -109,7 +109,7 @@ function showHelp(
 function endShown(draft: BotRecord, id: string, state: HelpOutcome['state'], answer?: string) {
   const index = draft.conversation.findIndex((entry) => entry.kind === 'help' && entry.id === id);
   const shown = draft.conversation[index];
-  if (shown?.kind !== 'help') return undefined;
+  if (shown.kind !== 'help') return undefined;
   draft.conversation[index] = { ...shown, state, ...(answer !== undefined && { answer }) };
   return shown;
 }

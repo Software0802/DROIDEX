@@ -37,13 +37,13 @@ $run = {
     throw 'The source check must run without administrator rights.'
   }
   $env:Path = @($config.nodePath, $config.gitPath, "$env:SystemRoot\System32", $env:SystemRoot) -join ';'
-  $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
+  $env:USERPROFILE = Join-Path $config.root 'home'
   $env:HOME = $env:USERPROFILE
-  $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
-  $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
+  $env:APPDATA = Join-Path $env:USERPROFILE 'roaming'
+  $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'local'
   $env:TEMP = Join-Path $env:LOCALAPPDATA 'droidex-test-temp'
   $env:TMP = $env:TEMP
-  New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+  New-Item -ItemType Directory -Force -Path $env:APPDATA, $env:TEMP | Out-Null
   $env:npm_config_cache = Join-Path $env:LOCALAPPDATA 'droidex-test-npm'
   $env:DROIDEX_USER_DATA_DIR = Join-Path $env:LOCALAPPDATA 'droidex-test-profile'
   $env:DROIDEX_DISABLE_USAGE_ANALYTICS = '1'
@@ -70,6 +70,7 @@ $run = {
 $transcript = Join-Path $homeRoot 'ordinary-user.log'
 $appLog = Join-Path $homeRoot 'electron.log'
 $settings = @{
+  root = $homeRoot
   nodePath = $nodePath
   gitPath = $gitPath
   source = $source

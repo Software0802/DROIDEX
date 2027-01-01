@@ -26,11 +26,13 @@ switch (process.argv[2]) {
       outExtension: { '.js': '.mjs' },
       logLevel: 'info',
     });
+    console.log('Staging sidecar cursor assets.');
     await cp(
       new URL('../src/components/computer-use/cursors', import.meta.url),
       new URL('cursors', dist),
       { recursive: true },
     );
+    console.log('Staged sidecar cursor assets.');
     break;
   }
   case 'presets':

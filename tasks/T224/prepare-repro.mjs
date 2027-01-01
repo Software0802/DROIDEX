@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import process from 'node:process';
+import { fileURLToPath, URL } from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'droidex-project-gates-'));
@@ -31,8 +32,11 @@ const insert = (original, replacement) => {
   assert.equal(source.split(original).length, 2, original);
   source = source.replace(original, () => replacement);
 };
-const originalSetup = '  const { h, requestGate, ask, flush, record, answer, interactions } = await gateWorker(t);';
-insert(originalSetup, String.raw`  const order = process.env.PROJECT_FLAKE_ORDER;
+const originalSetup =
+  '  const { h, requestGate, ask, flush, record, answer, interactions } = await gateWorker(t);';
+insert(
+  originalSetup,
+  String.raw`  const order = process.env.PROJECT_FLAKE_ORDER;
   assert.ok(order === 'race' || order === 'without-command' || order === 'settled');
   const saves: {
     current: () => boolean;
@@ -95,9 +99,12 @@ insert(originalSetup, String.raw`  const order = process.env.PROJECT_FLAKE_ORDER
         method === 'stream' && args[0] === 'lead' && String(args[1]).includes('Report still needed')
       ).length, 1);
     });
-  }`);
+  }`,
+);
 const originalFirstCommand = "  assert.equal(await ask('first', 'vercel --prod'), 'proceed_once');";
-insert(originalFirstCommand, String.raw`  console.log('Before command', JSON.stringify(state()));
+insert(
+  originalFirstCommand,
+  String.raw`  console.log('Before command', JSON.stringify(state()));
   if (order === 'without-command') {
     assert.deepEqual(beforeCommand, []);
     await publishNotice();
@@ -127,6 +134,7 @@ insert(originalFirstCommand, String.raw`  console.log('Before command', JSON.str
     });
   }
 ${originalFirstCommand}
-  console.log('After command', JSON.stringify(state()));`);
+  console.log('After command', JSON.stringify(state()));`,
+);
 writeFileSync(gateTest, source);
-console.log(scratch);
+process.stdout.write(`${scratch}\n`);

@@ -12,8 +12,11 @@
 
 - 修复前：按 T221 的 `race` 时序运行一次，失败在原 `assert.deepEqual(record().inbox, beforeCommand)`；实际 inbox 中正好有一条合法的 `kind: 'report'` 漏报通知。
 - 修复后：按同一补报状态先落盘、通知送达并从收件箱取走，再记录基准的顺序连续运行 5 次，5/5 通过。原命令、卡片、等待、二次审批、组合命令和取消后的授权断言均未放宽。
+- 将存储状态检查收窄为 `state === 'failed'` 后，最终代码又按修复时序连续 5/5 通过。
 - 完整 `sidecar/src/projects/ProjectRuntime.gates.test.ts`：30/30 通过。
-- `npm run quality:boundaries`：通过（2988 modules、14512 dependencies）。`git diff --check`：通过。
+- `npm run sidecar:typecheck`、`npm run lint` 和 `npm run format:check`：通过；lint 仅保留仓库已有 warning。
+- `npm run quality:boundaries`：通过（2989 modules、14519 dependencies）。`git diff --check`：通过。
+- PR 首轮 CI 指出类型缩窄、Node 全局导入和格式问题，均已修正。Linux `Sidecar tests`、Integration tests、Electron checks、Production build、Frontend tests、Perf regression gates 和 Quality checks 均通过。
 
 ## 复验位置
 
@@ -22,7 +25,8 @@
 临时副本位于 `/var/folders/gp/l8_b42b91kd_bpn9rzmvl1480000gp/T/`，每份约 30 MiB：
 
 - `droidex-project-gates-IFK4ZW`：修复前命中原收件箱断言的失败证据。
-- `droidex-project-gates-PCQJ65`：修复后 race 时序 5/5 通过的副本与可复验源码。
+- `droidex-project-gates-PCQJ65`：第一次修复后 race 时序 5/5 通过的副本。
+- `droidex-project-gates-w46LxA`：最终代码 race 时序 5/5 通过的复验副本与源码。
 - `droidex-project-gates-N6ZMky`、`droidex-project-gates-ODRQz0`、`droidex-project-gates-5jftV5`、`droidex-project-gates-HQzCqr`、`droidex-project-gates-7B4Syx`：早期校正插入位置或复现钩子的失败尝试。
 
-七份临时副本共约 210 MiB，包含可重建的最小源码、编译测试产物和依赖链接；目前保留失败与通过的复验证据。按任务清理规则，待复核与下游使用结束后再逐项申请清理。工作树依赖在 `node_modules/` 和 `sidecar/node_modules/`，使用 `cp -cR` 从 t149 克隆，lockfile 均逐字匹配；它们仍供本任务检查使用。
+八份临时副本共约 240 MiB，包含可重建的最小源码、编译测试产物和依赖链接；目前保留失败与通过的复验证据。按任务清理规则，待复核与下游使用结束后再逐项申请清理。工作树依赖在 `node_modules/` 和 `sidecar/node_modules/`，使用 `cp -cR` 从 t149 克隆，lockfile 均逐字匹配；它们仍供本任务检查使用。

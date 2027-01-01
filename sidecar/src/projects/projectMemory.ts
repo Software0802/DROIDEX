@@ -11,7 +11,7 @@ import {
 } from '@droidex/protocol';
 import { z } from 'zod';
 import { approxTokens } from '../library/approxTokens.js';
-import { parseTeam, renderTeam, setTeamSection } from './formats.js';
+import { editTeamLine, parseTeam, renderTeam, setTeamSection } from './formats.js';
 
 type Details = NonNullable<ProjectContext['memoryDetails']>[string];
 const detailsSchema = z.object({
@@ -87,9 +87,11 @@ export function memoryFits(text: string, previous: string): boolean {
 
 export function writeMemoryEntry(
   content: string,
-  entry: ReturnType<typeof makeMemory>,
+  section: 'rules' | 'decisions',
+  entry: string | ReturnType<typeof makeMemory>,
   replaces?: string,
 ): string {
+  if (typeof entry === 'string') return editTeamLine(content, section, entry, replaces);
   const lines = memoryLines(content);
   if (replaces !== undefined && !lines.has(replaces))
     throw new Error('This memory changed. Reopen it and try again.');

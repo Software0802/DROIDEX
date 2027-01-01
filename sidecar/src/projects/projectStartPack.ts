@@ -251,7 +251,7 @@ export async function changeProjectContext(
         throw new Error(
           'Shorten the title or summary so the formatted memory takes no more space.',
         );
-      const next = writeMemoryEntry(content, entry, change.replaces);
+      const next = writeMemoryEntry(content, 'decisions', entry, change.replaces);
       if (next !== content) await projects.writeFile(projectId, 'TEAM.md', next, version);
       await userChanged(projects, projectId, change.replaces ?? entry.text);
     }

@@ -21,7 +21,6 @@ import {
 import { DispatchSettingsFile } from './dispatchSettings.js';
 import { lastUsed, settledStops, withRoute } from './dispatchStops.js';
 import {
-  editTeamLine,
   parsePlan,
   renderBrief,
   renderLead,
@@ -1618,10 +1617,7 @@ export class ProjectService {
       this.leadRecord(projectId);
       this.assertLeadStateConfirmed(projectId, 'remember');
       const file = await this.folder.read(projectId, 'TEAM.md');
-      const content =
-        typeof text === 'string'
-          ? editTeamLine(file.content, section, text, replaces)
-          : writeMemoryEntry(file.content, text, replaces);
+      const content = writeMemoryEntry(file.content, section, text, replaces);
       if (content === file.content) return { section, changed: false, version: file.version };
       const version = await this.folder.write(
         projectId,

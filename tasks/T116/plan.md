@@ -4,7 +4,7 @@
 
 ## 一、结论
 
-- **能做，不用花钱。** 主程序、终端、agent 连接、Remote 的大部分代码在 Linux 上本来就能走通。缺的是打包配置、几处写死的 Mac 路径，以及界面上只对 Mac 成立的功能和说法。
+- **能做，不用花钱。** 读代码看，主程序、终端、agent 连接和 Remote 的大部分本来就支持 Linux，这次没有实际运行过。缺的是打包配置、几处写死的 Mac 路径，以及界面上只对 Mac 成立的功能和说法。
 - **安装包用 deb**，支持 Ubuntu 24.04 和 26.04 两个长期支持版，首版只做 x64。
 - **分三块做**，三块都合入后就是第一个能装能用的版本：
   1. Ubuntu 安装包：能装、能开、能自动走查
@@ -37,7 +37,7 @@
 | **A. 不发正式版就行（推荐）** | 没有 Release 页面、没有下载链接，附件 7 天后自动删除 | 下载后直接安装 | 这 7 天里，别人翻到那次运行也能下载 |
 | B. 别人不能拿到能用的包 | 附件先加密再上传，密码只存在仓库的保密设置和你手里 | 别人下载了也打不开 | 你要先设一个密码；每次安装前多一步解密；密码丢了要换新的重新打包 |
 
-推荐 A：包里没有密钥和你的数据，源代码本来就公开，任何人都能自己打出同样的包。
+推荐 A：包里没有密钥和你的数据，源代码本来就公开，任何人都能自己打出同样的包。包名和说明会写明这是 fork 的测试版。
 
 ## 三、已经定下的事
 
@@ -50,8 +50,8 @@
 | 支持版本 | 24.04 LTS、26.04 LTS | 标准支持分别到 2029 年 5 月和 2031 年 5 月（[官方周期表](https://ubuntu.com/about/release-cycle)） |
 | 不支持 22.04 | 排除 | 标准支持 2027 年 5 月结束，GitHub 的 22.04 机器 [2027 年 4 月 17 日停用](https://github.com/actions/runner-images/issues/14254)，以后没有免费机器可测 |
 | 架构 | 首版 x64 | arm64 以后加要多少工作见第八节 |
-| 打包机器 | 固定写 `ubuntu-24.04`，不写 `ubuntu-latest` | `ubuntu-latest` [正在换成 26.04](https://github.com/actions/runner-images/issues/14748)。终端组件 `node-pty` 没有现成的 Linux 版，要在打包时编译；在新系统上编译的可能在旧系统上打不开 |
-| 名字和数据 | 应用名 `DROIDEX`，命令 `droidex`，装在 `/opt/DROIDEX`，数据在 `~/.config/DROIDEX`，聊天记录仍在 `~/.factory/droidex` | 上游没有 Linux 正式版，不会撞名。安装目录不能带空格，否则沙箱程序的路径会被拆断（Infin 踩过并写进了配置注释） |
+| 打包机器 | 固定写 `ubuntu-24.04`，不写 `ubuntu-latest` | `ubuntu-latest` [按官方计划 2026 年 11 月已换成 26.04](https://github.com/actions/runner-images/issues/14748)。终端组件 `node-pty` 没有现成的 Linux 版，要在打包时编译；在新系统上编译的可能在旧系统上打不开 |
+| 名字和数据 | 显示名 `DROIDEX Dev`，命令和包名 `droidex-dev`，装在 `/opt/droidex-dev`，数据在 `~/.config/DROIDEX Dev`，聊天记录在 `~/.factory/droidex`；包说明写明是 DROIDEX 的个人 fork 测试版并附上游链接 | 与你 Mac 上的测试版同名。上游 `TRADEMARKS.md` 要求 fork 不能直接叫 DROIDEX；以后若要公开发布，还得先换成自己的名字和图标。安装目录不能带空格，否则沙箱程序的路径会被拆断（Infin 的配置注释写明了这一点） |
 | 错误上报和使用统计 | 关 | 现有配置在没有上游密钥时两项都是空的（`electron-builder.config.cjs:18-30`），Linux 包不提供密钥 |
 | 首版更新办法 | 下载新 deb 再装一次，数据保留 | 自动更新需要公开的下载源，与“不公开发布”冲突 |
 | 窗口外框 | 用系统自带标题栏，菜单条平时隐藏，按 Alt 出现 | 改动最小，快捷键仍有效；上游关掉的移植 PR #781 也这样做 |
@@ -79,8 +79,8 @@
 | --- | --- | --- |
 | 终端 | 能用 | 取用户自己的 shell，缺省 bash（`electron/terminal.cjs:57-59`）；查子进程用 `pgrep`，Ubuntu 自带（`electron/terminal.cjs:76`） |
 | 终端里复制粘贴 | 要改 · 块 2 | 只处理了 Ctrl+`（`src/lib/terminalInstances.ts:241-246`）。Linux 终端里 Ctrl+C 是中断，复制粘贴按惯例加 Ctrl+Shift+C 和 Ctrl+Shift+V |
-| 应用数据目录 | 能用 | 主进程问系统要目录，Linux 上是 `~/.config/DROIDEX`（`electron/main.cjs:346`），并传给 sidecar（`electron/sidecar.cjs:206`） |
-| 实例标识目录 | **要改 · 块 1，首版必修** | `electron/instanceIdentity.cjs:17-24` 写死 Mac 路径。Ubuntu 上主进程会去 `~/Library/Application Support` 建标识，sidecar 却读 `~/.config/DROIDEX` 的，两边对不上，刚建好的临时 worktree 会被当成别人的：在里面开聊天被拒绝，用完也不清理（`electron/gitWorktrees.cjs:33,89,432`、`sidecar/src/SessionLifecycle.ts:1004`）。`sidecar/src/droidexPaths.ts:11-16` 的缺省路径同样要改 |
+| 应用数据目录 | 能用 | 主进程问系统要目录，Linux 上在 `~/.config` 下（`electron/main.cjs:346`），并传给 sidecar（`electron/sidecar.cjs:206`） |
+| 实例标识目录 | **要改 · 块 1，首版必修** | `electron/instanceIdentity.cjs:17-24` 写死 Mac 路径。Ubuntu 上主进程会去 `~/Library/Application Support` 建标识，sidecar 却读 `~/.config` 下的，两边对不上，刚建好的临时 worktree 会被当成别人的：在里面开聊天被拒绝，用完也不清理（`electron/gitWorktrees.cjs:33,89,432`、`sidecar/src/SessionLifecycle.ts:1004`）。修法是让主进程把已经算好的目录直接交给它，不再另算一遍 |
 | 用编辑器打开 | 能用 | VS Code 和 Cursor 走 `code`、`cursor` 命令（`electron/projectLauncher.cjs:59-65`），没装就不列出（`electron/editorApps.cjs:50-65`） |
 | 打开系统终端 | 要改 · 块 2 | 现在给 `x-terminal-emulator` 传 `--working-directory`（`electron/projectLauncher.cjs:70`）。24.04 默认是 GNOME Terminal，26.04 换成了 Ptyxis，参数不保证通用。改成在项目目录里启动，与 Windows 那行写法相同 |
 | 打开文件夹 | 能用，文字要改 · 块 2 | 走系统默认文件管理器，但按钮写着 Finder（`src/lib/editorOpen.ts:6`、`src/components/files/FilesWorkspace.tsx:441`） |
@@ -117,7 +117,7 @@
 | 自动更新 | 不支持 | 更新器只对 Mac 开（`electron/appUpdater.cjs:12`），菜单里也没有“检查更新”。无需改 |
 | Canvas 设计 | 要改 · 块 1 | 运行时准备脚本写死 `darwin`（`tools/stage-canvas-runtime.mjs:38,297,309`、`tools/verifyCanvasRuntime.mjs:144,148,175`），改成按目标平台取 |
 | “this Mac”等文字 | 要改 · 块 2 | 界面里约 34 个文件、58 处提到 Mac、Finder、Keychain、Dock 或 macOS，扣掉 Mac 专属页面后逐处换 |
-| 中文输入法 | 待实机 | 两版 Ubuntu 默认都用 Wayland 桌面。Electron 45.8.2 所带的 Chromium 156 [默认开启新输入法接口](https://github.com/chromium/chromium/blob/156.0.8078.159/ui/base/ui_base_features.cc#L122)，不用加启动参数，但候选框位置必须看真机 |
+| 中文输入法 | 待实机 | 两版 Ubuntu 默认都用 Wayland 桌面。Electron 45.8.2 所带的 Chromium 156 [源码里新输入法接口默认是开的](https://github.com/chromium/chromium/blob/156.0.8078.159/ui/base/ui_base_features.cc#L122)，推断不用加启动参数，以真机为准 |
 
 ### 正在做、还没合入的工作
 
@@ -125,7 +125,7 @@
 | --- | --- | --- |
 | 语音输入（X-ASR） | `sherpa-onnx-node` 2.0.4 有 Linux x64 和 arm64 版，要求的系统库很旧，两版 Ubuntu 都满足。它的 `.so` 文件必须放在 asar 包外面 | Linux 配置继承基础配置的“放到包外”清单。验收单列为第 5 块，不挡首版 |
 | Bot 权限 | Codex 权限配置只在 Mac 上验过，Linux 由 `bubblewrap` 执行，结果可能不同 | 哪边后合入，哪边在 Ubuntu 上重跑“该拒的拒、该放的放” |
-| Project 走查 | 会带来驱动打包应用的办法和假 agent | 第 1 块优先复用，不另写一套 |
+| Project 走查 | 可能带来可复用的假 agent 和驱动办法 | 第 1 块不等它；先合入就复用，不留两套 |
 | 图片附件修复 | 用到 `@napi-rs/canvas`，有 Linux 版且已在“放到包外”清单（`electron-builder.config.cjs:125`） | 走查加一步“贴图并发送” |
 
 ## 五、平台差异放在哪里
@@ -133,8 +133,8 @@
 只放三处，其他代码去问它们，不自己判断系统。以后做 Windows 时也改这三处，现在不写 Windows 的代码。
 
 1. **打包**：新建 `electron-builder.linux.config.cjs`，引入现有配置，只替换 Linux 不同的部分。现有 `electron-builder.config.cjs` 一行不动，所以 Mac 打包结果不变。
-2. **主进程和 sidecar**：新建 `electron/userDataDir.cjs`，只回答“这个系统的应用数据目录在哪”。`electron/instanceIdentity.cjs` 和 `sidecar/src/droidexPaths.ts` 都用它。
-3. **界面**：新建 `src/lib/hostComputer.ts`，回答“这台电脑怎么称呼、文件管理器和密钥库叫什么、有哪些系统专属功能”。Mac 上返回现在的原文。
+2. **应用身份和数据目录**：只由 `electron/main.cjs` 决定。应用名从打包时写入的信息里取，没写就仍是 `DROIDEX`，所以 Mac 不变；数据目录由主进程算一次，交给实例标识和 sidecar 用。不新建按系统猜路径的函数，否则用户改过 `XDG_CONFIG_HOME` 时两边又会对不上。
+3. **界面**：新建 `src/lib/hostComputer.ts`，回答“这台电脑怎么称呼、文件管理器和密钥库叫什么、有哪些系统专属功能”。Mac 上返回现在的原文。电脑自己的窗口直接看本机系统；手机页面看电脑上报的系统名（`sidecar/src/SessionManager.ts:2610`），报告到达前沿用现在的说法。
 
 ## 六、怎样打包和走查
 
@@ -150,7 +150,7 @@
 | 差别 | 无 | 多一个入口文件，在保护检查之后开本机调试端口；系统弹窗的回答从文件读 |
 | 怎么测 | 真装、真开、用虚拟键盘按几下、截整屏 | 真装、真开、Playwright 完整走查 |
 
-打完后把两个包拆开比对，除了入口文件和指向它的 `package.json`，其余必须完全相同，不同就判失败。Mac 测试包已经用这套办法（`release/droidex-dev-preview-6` 分支的 `tools/preview/`）。
+打完后把两个包拆开比对，除了入口文件和指向它的 `package.json`，其余必须完全相同，不同就判失败。Mac 测试包已经用这套办法（`release/droidex-dev-preview-6` 分支的 `tools/preview/`）；入口文件照它的写法新写一份 Linux 的，不依赖那个分支。
 
 ### 流程
 
@@ -158,13 +158,14 @@
 
 1. **打包**（`ubuntu-24.04`）：安装依赖、构建、准备 Linux 版 Canvas 运行时、打出两个 deb。
 2. **交付包检查**（`ubuntu-24.04` 和 `ubuntu-26.04` 各一遍）：
-   - `sudo apt install ./droidex_*.deb`，确认依赖自动装齐。
+   - 先在**空白的** `ubuntu:24.04` 和 `ubuntu:26.04` 容器里用 `apt install ./droidex-dev_*.deb` 安装，再查程序和原生组件有没有缺库。GitHub 机器本身预装了 `curl`、`git`、`npm` 和一大批图形库，在它上面装成功证明不了依赖写全了。容器里不启动应用。
+   - 再装到机器本身，做下面的启动检查。
    - 确认系统的隔离区限制是开着的，再以普通用户启动；启动参数没有 `--no-sandbox`。
    - 虚拟显示（Xvfb）里出现主窗口，后台服务进程在跑；用虚拟键盘打开设置，截整屏。
    - 带调试端口启动必须退出；正常退出后没有残留进程。
    - 在无界面的 Wayland 显示里再开一次，因为真实桌面用的是 Wayland，而 Xvfb 是旧的 X11。
    - 用更高版本号的包覆盖安装，数据还在；卸载后程序和系统许可都清掉，数据保留。
-3. **走查包检查**（同两台机器）：开一个临时会话，启动真的 `gnome-keyring`，用假的 agent 程序跑 Playwright，不登录、不花额度。
+3. **走查包检查**（同两台机器）：用假的 Codex 程序跑 Playwright，不登录、不花额度。会话要设 `XDG_CURRENT_DESKTOP=ubuntu:GNOME`，并启动和预先解锁真的 `gnome-keyring`。不设这个变量，Chromium 认不出桌面，密钥环在跑也会退回明文方式；“没有密钥环”的用例正好用不设的那一遍。
 4. **留证据**：每步截图、Playwright 报告、应用日志、安装日志作为附件；失败也上传。
 
 **什么时候跑**：往 `integration/**` 提 PR 且改到打包相关文件时，跑第 1、2 步。每一块合入前，第 3 步只跑它自己改到的那几步；完整走查在三块都合入后手动跑一次。[工作流在 PR 上跑过一次后，就能从命令行对任意分支手动启动](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)，不需要合入 `main`。
@@ -178,7 +179,7 @@
 5. 看改动，打开文件，预览 Markdown。
 6. 内置浏览器打开本机页面并截图。
 7. Canvas 编译并显示一个设计。
-8. 存一个密钥，退出重开后仍在；没有密钥环时明确拒绝保存，磁盘上找不到原文。
+8. 存一个密钥，退出重开后仍在；换成没有密钥环的会话时明确拒绝保存，磁盘上找不到原文。
 9. 新建 worktree 聊天，退出重开，清理成功，且没有出现 `~/Library`。
 10. 开 Remote，连机器上临时启动的中继（仓库自带 `relay/`），用手机尺寸的页面连上，电脑叫法正确。
 11. 浅色和深色各截一遍主要页面；设置里没有 Mac 专属项，界面没有 ⌘ 和“this Mac”。
@@ -191,9 +192,9 @@ GitHub 机器没有真实桌面、声卡、显卡和休眠，这 12 项只能在
 | # | 做什么 | 应该看到 |
 | --- | --- | --- |
 | 1 | 终端输入 `lsb_release -d; uname -m` | 24.04 或 26.04，以及 `x86_64`。不是就先别装 |
-| 2 | 双击 deb 安装，双击不行就用 `sudo apt install ./文件名.deb`；再从应用列表打开 | 能装上；图标清楚，Dock 里只有一个 DROIDEX 图标 |
+| 2 | 双击 deb 安装，双击不行就用 `sudo apt install ./文件名.deb`；再从应用列表打开 | 能装上；图标清楚，Dock 里只有一个 DROIDEX Dev 图标 |
 | 3 | 拖动、缩放、最大化窗口，改系统显示比例 | 文字清楚，没有错位、闪烁或黑块（显卡） |
-| 4 | 用中文输入法在聊天框和终端打字 | 候选框贴着光标，不丢字、不重复 |
+| 4 | 用中文输入法在聊天框和终端打字 | 候选框贴着光标，不丢字、不重复。候选框不出来，就从终端用 `droidex-dev --enable-wayland-ime` 再开一次，并把两次的结果发回来 |
 | 5 | 切到别的窗口，等 agent 回复 | 弹出通知；点它，DROIDEX 到前面并打开那个聊天 |
 | 6 | 存一个密钥，注销再登录 | 密钥还在，最多要求解锁一次密钥环 |
 | 7 | 设成自动登录后重启，再打开 DROIDEX | 要求解锁密钥环，或明确说明存不了；不能悄悄丢失 |
@@ -233,20 +234,20 @@ GitHub 机器没有真实桌面、声卡、显卡和休眠，这 12 项只能在
 
 ### 第 1 块：Ubuntu 安装包：能装、能开、能自动走查
 
-**做完的样子**：GitHub 上能下载一个 deb，在干净的 24.04 和 26.04 上装好就能打开，数据放在正确位置，并留有截图和日志。
+**做完的样子**：GitHub 上能下载一个 deb，在空白的 24.04 和 26.04 上能装齐依赖，装好就能打开并收发消息，数据放在正确位置，留有截图和日志。
 
 **文件**
-- 新建 `electron-builder.linux.config.cjs`：deb、图标、分类、桌面名、维护者（用 GitHub 的匿名邮箱）、依赖声明；去掉 Sparkle、电脑操控和模拟器附件。依赖在 electron-builder 默认清单上加 `libgbm1`、`libasound2t64 | libasound2`、`curl`、`git`、`lsof`、`procps`，推荐 `gnome-keyring | kwallet6 | libkf5wallet-bin`、`bubblewrap`。
+- 新建 `electron-builder.linux.config.cjs`：deb、名字、图标、分类、项目主页和维护者（electron-builder 打 deb 时两样都必填，邮箱用 GitHub 的匿名邮箱）、依赖声明；去掉 Sparkle、电脑操控和模拟器附件。依赖在 electron-builder 默认清单上加 `libgbm1`、`libasound2t64 | libasound2`、`curl`、`git`、`lsof`、`procps`，推荐 `gnome-keyring | kwallet6 | libkf5wallet-bin`、`bubblewrap`。
 - `package.json`：加 `dist:linux`。
 - `tools/stage-canvas-runtime.mjs`、`tools/verifyCanvasRuntime.mjs`：平台从写死改为参数，缺省仍是 `darwin`。
-- 新建 `electron/userDataDir.cjs`；改 `electron/instanceIdentity.cjs`、`sidecar/src/droidexPaths.ts`。
-- 新建 `.github/workflows/linux-package.yml`、`tools/linux/` 下的安装检查、走查入口和 Playwright 脚本。
+- `electron/main.cjs:124,346`：应用名取自打包信息，算好的数据目录交给实例标识。`electron/instanceIdentity.cjs:17-24`：用交来的目录。
+- 新建 `.github/workflows/linux-package.yml`、`tools/linux/` 下的安装检查、走查入口、Playwright 脚本和假 Codex。基线里没有假 Codex，要在这一块新写；同项目另一条任务分支上已有一个 39 行的可用版本（`tasks/T111/scripts/fake-codex.mjs`），照它写即可。“Project 走查”若先合入了同类工具，就用它的。
 
 **验收**
 - 第六节“流程”的第 1、2 步在两个版本上全过。
 - 走查包完成“打开、发一条消息、开终端、退出”的最短流程。
-- 一条自动测试：在 Linux 上，主进程和 sidecar 读到同一个实例标识。它防的是误删或误认别人的 worktree。
-- Mac：`electron-builder.config.cjs` 无改动；Mac 上的数据目录和实例标识与改前相同。
+- 一条自动测试：主进程和 sidecar 读到同一个实例标识，包括设了 `XDG_CONFIG_HOME` 的情况。它防的是误删或误认别人的 worktree。
+- Mac：`electron-builder.config.cjs` 无改动；Mac 上的应用名、数据目录和实例标识与改前相同。
 
 **首屏体积**：不增加，没有改 `src/`。
 
@@ -265,13 +266,13 @@ GitHub 机器没有真实桌面、声卡、显卡和休眠，这 12 项只能在
 **验收**
 - 走查包在两个版本上完成第六节走查第 4、10、11 步，浅色深色都截图。
 - Mac 开发版同样页面的截图和文字与改前一致。
-- 手机页面连 Ubuntu 电脑时显示“this computer”，连 Mac 时仍显示“this Mac”。
+- 手机页面连 Ubuntu 电脑时显示“this computer”，连 Mac 时仍显示“this Mac”。开工先确认手机页面收得到系统名那份报告，收不到就先补上这一步。
 
 **首屏体积**：脚本估计增加 1 KB 以内，样式不增加（余 3,358 和 1,274 字节）。由现有的 `tools/check-bundle-budgets.mjs` 把关，超了就把文字移到按需加载的页面。
 
 ### 第 3 块：在 Ubuntu 上装好并安全使用各家 agent
 
-**做完的样子**：全新的 Ubuntu 上，不用先装 npm 就能从欢迎页装好 Codex 和 Claude Code；agent 的沙箱真的拦得住；密钥存不安全时明确拒绝。
+**做完的样子**：新装的 Ubuntu 上，不用先装 npm 就能从欢迎页装好 Codex 和 Claude Code；agent 的沙箱真的拦得住；密钥存不安全时明确拒绝。
 
 **文件**
 - `packages/protocol/src/harnesses.ts`、`src/components/onboarding/agents.ts:127-142`：安装方式可以注明只用于哪个系统；给 Codex 加 Linux 的官方脚本。
@@ -280,7 +281,7 @@ GitHub 机器没有真实桌面、声卡、显卡和休眠，这 12 项只能在
 - 沙箱起不来时的说明文字。
 
 **验收**
-- 在没有 npm 的干净机器上，用临时账户目录把每个显示出来的安装方式真跑一遍，版本号能读出来。不支持 Linux 的不显示。
+- 在装了 deb 的空白容器里（只有安装包带来的 `curl` 和 `git`，没有 npm），用新建的普通用户把每个显示出来的安装方式真跑一遍，版本号能读出来。不支持 Linux 的不显示。
 - 从装好的 DROIDEX 里启动真的 Codex 沙箱命令（不用登录）：项目内能写，项目外写不了，只读档什么都写不了。24.04 和 26.04 都要过。
 - 有密钥环：存、重开、读回。没有密钥环：拒绝，磁盘上找不到原文。
 - Mac 的安装选项和顺序不变。
@@ -307,7 +308,7 @@ GitHub 机器没有真实桌面、声卡、显卡和休眠，这 12 项只能在
 
 **不动**：Mac 的打包配置、行为、文字和快捷键；正式包的调试端口保护；聊天记录格式；Remote 的中继和协议；上游的发布流程；DROIDEX Dev 和它的数据。
 
-**不做**：Windows 代码；公开发布、软件源和商店；rpm、Snap、Flatpak 和 AppImage；22.04 和其他发行版；Linux 上的电脑操控；Mac 与 Ubuntu 之间搬数据；自绘标题栏；登录时自动启动。
+**不做**：Windows 代码；公开发布、软件源和商店（要先换名字和图标）；rpm、Snap、Flatpak 和 AppImage；22.04 和其他发行版；Linux 上的电脑操控；非 GNOME 桌面的密钥保存（会明确拒绝，不会明文存）；Mac 与 Ubuntu 之间搬数据；自绘标题栏；登录时自动启动。
 
 ## 十一、我做的假设
 

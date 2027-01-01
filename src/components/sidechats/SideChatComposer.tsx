@@ -37,6 +37,7 @@ export function SideChatComposer({
   return (
     <div className="shrink-0 px-3 pb-3 pt-1">
       <CompactComposer
+        dictation
         value={text}
         onChange={(value) => {
           edit(null, () => ({ text: value }));

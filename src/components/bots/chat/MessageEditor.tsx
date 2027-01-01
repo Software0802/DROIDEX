@@ -32,6 +32,7 @@ export default function MessageEditor({
   | 'onPasteFiles'
   | 'onPasteLongText'
   | 'onReady'
+  | 'onDictationField'
 > & { ref: Ref<ComposerHandle> }) {
   return (
     <ComposerEditor

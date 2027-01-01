@@ -1,6 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { ArrowUp } from '@droidex/icons';
+import { dictationApi } from '../../features/dictation/api';
+import type { DictationField } from '../../features/dictation/fields';
 import { Button } from '../ui/Button';
+import { DictationButton, DictationNotice } from './ComposerDictation';
+
+const TextareaDictation = lazy(() => import('./TextareaDictation'));
 
 function fitToContent(el: HTMLTextAreaElement, maxHeight: number) {
   el.style.height = 'auto';
@@ -27,6 +41,7 @@ export function CompactComposer({
   leading,
   status,
   action,
+  dictation,
   autoFocus,
   textareaRef,
   onEscape,
@@ -48,6 +63,7 @@ export function CompactComposer({
   status?: ReactNode;
   // Takes the send button's place, such as a stop button while a reply runs.
   action?: ReactNode;
+  dictation?: boolean;
   autoFocus?: boolean;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   onEscape?: () => void;
@@ -60,6 +76,10 @@ export function CompactComposer({
 }) {
   const ownRef = useRef<HTMLTextAreaElement>(null);
   const ref = textareaRef ?? ownRef;
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
+  const [dictationField, setDictationField] = useState<DictationField | null>(null);
+  const showDictation = dictation && Boolean(dictationApi());
 
   // Measured before paint, so a new line never shows a frame at the old height.
   useLayoutEffect(() => {
@@ -123,6 +143,11 @@ export function CompactComposer({
   const trailing = (
     <>
       {status}
+      {showDictation && dictationField && (
+        <Suspense fallback={null}>
+          <DictationButton field={dictationField} size="sm" />
+        </Suspense>
+      )}
       {action ?? (
         <Button
           variant="primary"
@@ -138,22 +163,26 @@ export function CompactComposer({
     </>
   );
 
-  return leading ? (
+  return (
     <div className={`min-w-0 max-w-full rounded-lg ${className}`}>
       {above}
-      {textarea}
-      <div className="flex items-center gap-2 px-2 pb-2">
-        <div className="min-w-0 flex-1">{leading}</div>
+      {showDictation && dictationField && (
+        <Suspense fallback={null}>
+          <DictationNotice field={dictationField} />
+        </Suspense>
+      )}
+      {leading && textarea}
+      <div
+        className={`flex gap-2 ${leading ? 'items-center px-2 pb-2' : 'items-end py-1.5 pl-3.5 pr-1.5'}`}
+      >
+        {leading ? <div className="min-w-0 flex-1">{leading}</div> : textarea}
         {trailing}
       </div>
-    </div>
-  ) : (
-    <div className={`min-w-0 max-w-full rounded-lg ${className}`}>
-      {above}
-      <div className="flex items-end gap-2 py-1.5 pl-3.5 pr-1.5">
-        {textarea}
-        {trailing}
-      </div>
+      {showDictation && (
+        <Suspense fallback={null}>
+          <TextareaDictation textareaRef={ref} changeRef={changeRef} onField={setDictationField} />
+        </Suspense>
+      )}
     </div>
   );
 }

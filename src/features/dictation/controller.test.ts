@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { followDictationKey } from './controller';
-import { offerDictationField } from './fields';
+import { createDictationController } from './controller';
+import { offerDictationField, type DictationField } from './fields';
 import type { PcmClip } from './pcm.worker';
 import { waitForDictationRelease } from './microphone';
 
@@ -16,14 +16,15 @@ function fixture() {
     value: { activeElement: element },
   });
   const inserted: string[] = [];
-  const withdraw = offerDictationField({
+  const field: DictationField = {
     element: () => element as unknown as HTMLElement,
     begin() {},
     cancel() {},
     insert: (text) => {
       inserted.push(text);
     },
-  });
+  };
+  const withdraw = offerDictationField(field);
   const recorder = {
     onPiece: null as ((clip: Promise<PcmClip>) => void) | null,
     onLimitReached: null as (() => void) | null,
@@ -51,7 +52,7 @@ function fixture() {
     if (documentBefore) Object.defineProperty(globalThis, 'document', documentBefore);
     else Reflect.deleteProperty(globalThis, 'document');
   };
-  return { win, inserted, recorder, key, restore };
+  return { win, field, inserted, recorder, key, restore };
 }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const clip = (value: number): Promise<PcmClip> =>
@@ -63,7 +64,7 @@ test('keeps order and marks a segment only after its own retry fails', async () 
   const states: string[] = [];
   let errors = 0;
   let first: (text: { text: string; tokens: string[]; timestamps: number[] }) => void = () => {};
-  const stop = followDictationKey(
+  const { stop } = createDictationController(
     {
       key: () => 'AltRight',
       isAvailable: () => true,
@@ -115,7 +116,7 @@ test('cancellation aborts the active request without retrying or inserting it', 
   const f = fixture();
   let calls = 0;
   let aborted = false;
-  const stop = followDictationKey(
+  const { stop } = createDictationController(
     {
       key: () => 'AltRight',
       isAvailable: () => true,
@@ -152,6 +153,51 @@ test('cancellation aborts the active request without retrying or inserting it', 
   }
 });
 
+test('a button recording leaves the draft intact if cancelled after a piece was recognized', async () => {
+  const f = fixture();
+  const states: string[] = [];
+  const controller = createDictationController(
+    {
+      key: () => 'AltRight',
+      isAvailable: () => true,
+      onState: (state) => states.push(state),
+      onError: (error) => {
+        throw error;
+      },
+      transcribe: async () => ({ text: 'dictated', tokens: [], timestamps: [] }),
+    },
+    () => f.recorder,
+  );
+  try {
+    controller.toggle(f.field);
+    await tick();
+    f.recorder.onPiece?.(clip(1));
+    await tick();
+    assert.deepEqual(f.inserted, []);
+    assert.equal(f.key('keydown', 'Escape').defaultPrevented, true);
+    assert.deepEqual(f.inserted, []);
+
+    controller.toggle(f.field);
+    await tick();
+    f.recorder.endCapture = () => clip(1);
+    controller.toggle(f.field);
+    await tick();
+    assert.deepEqual(states, [
+      'starting',
+      'recording',
+      'idle',
+      'starting',
+      'recording',
+      'processing',
+      'idle',
+    ]);
+    assert.deepEqual(f.inserted, ['dictated']);
+  } finally {
+    controller.stop();
+    f.restore();
+  }
+});
+
 test('a call waits until a cancelled pending microphone request releases', async () => {
   const f = fixture();
   let finishRelease = () => {};
@@ -164,7 +210,7 @@ test('a call waits until a cancelled pending microphone request releases', async
     stopped = true;
   };
   f.recorder.whenReleased = () => released;
-  const stop = followDictationKey(
+  const { stop } = createDictationController(
     {
       key: () => 'AltRight',
       isAvailable: () => true,

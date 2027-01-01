@@ -765,7 +765,7 @@ const restoresNewChat =
 
 /** A Settings destination outside the normal navigation flow. */
 export type SettingsRequest =
-  | { tab: 'General'; setting: 'Voice model' }
+  | { tab: 'General'; setting: 'Voice input' | 'Voice model' }
   | { tab: 'Remote'; start?: boolean }
   | { tab: 'Worktrees' }
   | { tab: 'MCP servers' }

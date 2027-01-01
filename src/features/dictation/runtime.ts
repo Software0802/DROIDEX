@@ -1,20 +1,23 @@
 import { dictationApi, transcribe, type DictationSettings } from './api';
-import { followDictationKey, type DictationState } from './controller';
-import { focusedDictationField, onFieldRemoved, type DictationField } from './fields';
+import { createDictationController, type DictationState } from './controller';
+import { onFieldRemoved, type DictationField } from './fields';
 import { MicRecorder } from './micRecorder';
 import { keysLabel } from '../../lib/shortcuts';
 import { microphoneProblem } from './microphone';
 
-export interface DictationNotice {
-  kind: 'state' | 'denied' | 'restricted' | 'unavailable' | 'error' | 'model';
-  text: string;
-}
+type DictationNotice =
+  | { kind: 'state'; state: Exclude<DictationState, 'idle'>; text: string }
+  | {
+      kind: 'denied' | 'restricted' | 'unavailable' | 'error' | 'disabled' | 'model';
+      text: string;
+    };
 const notices = new WeakMap<DictationField, DictationNotice>();
 const listeners = new Set<() => void>();
 const hosts = new Set<{ isCallActive: () => boolean; toggleMuted?: () => void }>();
 let settings: DictationSettings | undefined;
 let installed: boolean | undefined;
 let target: DictationField | undefined;
+let controller: ReturnType<typeof createDictationController> | undefined;
 let stop: (() => void) | undefined;
 let generation = 0;
 let noticeGeneration = 0;
@@ -40,6 +43,11 @@ export function subscribeNotice(listener: () => void): () => void {
 }
 export function getNotice(field: DictationField): DictationNotice | undefined {
   return notices.get(field);
+}
+export function toggleDictation(field: DictationField): void {
+  if (controller?.toggle(field) === false) {
+    notice(field, { kind: 'error', text: 'Finish voice input in the other composer first.' });
+  }
 }
 export function getDictationHint(): string | undefined {
   if (!settings?.enabled) return undefined;
@@ -100,14 +108,14 @@ export function attachDictation(isCallActive: () => boolean, toggleMuted?: () =>
   if (!stop) {
     generation++;
     let issue: 'missing' | 'boundary' | undefined;
-    const stateChange = (state: DictationState) => {
+    const stateChange = (state: DictationState, field: DictationField, cancelled: boolean) => {
       if (state === 'starting') {
         noticeGeneration++;
-        target = focusedDictationField();
+        target = field;
         issue = undefined;
       }
       if (state === 'idle') {
-        if (issue) {
+        if (issue && !cancelled) {
           notice(target, {
             kind: 'error',
             text:
@@ -125,10 +133,11 @@ export function attachDictation(isCallActive: () => boolean, toggleMuted?: () =>
           ? 'Opening microphone…'
           : state === 'recording'
             ? 'Listening… Press Esc to cancel.'
-            : 'Transcribing…';
-      notice(target, { kind: 'state', text });
+            : 'Transcribing… Press Esc to cancel.';
+      notice(field, { kind: 'state', state, text });
     };
-    stop = followDictationKey(
+    const callActive = () => [...hosts].some((item) => item.isCallActive());
+    controller = createDictationController(
       {
         transcribe: (samples, rate, signal) => transcribe(api, samples, rate, signal),
         onState: stateChange,
@@ -147,37 +156,38 @@ export function attachDictation(isCallActive: () => boolean, toggleMuted?: () =>
         },
         onPieceError: () => {
           issue = 'missing';
-          notice(target, {
-            kind: 'error',
-            text: 'Some audio could not be transcribed. The missing part is marked in your draft.',
-          });
         },
         onBoundaryUncertain: () => {
           issue ??= 'boundary';
-          notice(target, {
-            kind: 'error',
-            text: 'A voice segment boundary needs review. It is marked in your draft.',
-          });
         },
-        isAvailable: () =>
-          settings?.enabled === true &&
-          installed === true &&
-          ![...hosts].some((item) => item.isCallActive()),
+        isAvailable: () => settings?.enabled === true && installed === true && !callActive(),
         callMuteAction: () =>
           settings?.enabled
             ? [...hosts].find((item) => item.toggleMuted && item.isCallActive())?.toggleMuted
             : undefined,
-        onUnavailable: () => {
-          target = focusedDictationField();
+        onUnavailable: (field, trigger) => {
+          target = field;
+          noticeGeneration++;
           if (!settings) {
-            notice(target, {
+            notice(field, {
               kind: 'error',
               text: 'Voice input settings could not load. Try again.',
             });
             return;
           }
-          if (!settings.enabled) return;
-          if ([...hosts].some((item) => item.isCallActive())) return;
+          if (!settings.enabled) {
+            if (trigger === 'button')
+              notice(field, {
+                kind: 'disabled',
+                text: 'Turn on Voice input in Settings to dictate.',
+              });
+            return;
+          }
+          if (callActive()) {
+            if (trigger === 'button')
+              notice(field, { kind: 'error', text: 'End the voice call to use voice input.' });
+            return;
+          }
           if (!installed) {
             notice(target, {
               kind: 'model',
@@ -215,10 +225,10 @@ export function attachDictation(isCallActive: () => boolean, toggleMuted?: () =>
         });
     };
     window.addEventListener('focus', onFocus);
-    const stopController = stop;
     stop = () => {
       window.removeEventListener('focus', onFocus);
-      stopController();
+      controller?.stop();
+      controller = undefined;
     };
     void refreshDictation();
   }

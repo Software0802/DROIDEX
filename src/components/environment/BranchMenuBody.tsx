@@ -201,7 +201,9 @@ export default function BranchMenuBody({
               onChange={(e) => {
                 setNewName(e.target.value);
               }}
-              onKeyDown={(e) => e.key === 'Enter' && void doCreate()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doCreate();
+              }}
               placeholder="new-branch-name"
               aria-label="New branch name"
               spellCheck={false}

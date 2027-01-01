@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { CircleCheckFilled, KeyRound } from '@droidex/icons';
 import { PROVIDER_LABELS } from '../../features/providers/providerIdentity';
+import { ipcErrorMessage } from '../../lib/ipcError';
 import { HARNESSES, type ProviderKind } from '@droidex/protocol';
 import { Expand } from '../transcript/primitives';
 import { Button } from '../ui/Button';
@@ -41,8 +42,14 @@ function ApiKeyForm({
       await saveApiKey(key);
       setKey('');
       onClose();
-    } catch {
-      setError("Couldn't save the API key. Check that secure storage is available and try again.");
+    } catch (error) {
+      // Linux has something to install or unlock, which only the refusal names.
+      const reason = ipcErrorMessage(error);
+      setError(
+        reason.includes('keyring')
+          ? reason
+          : "Couldn't save the API key. Check that secure storage is available and try again.",
+      );
     } finally {
       setSaving(false);
     }

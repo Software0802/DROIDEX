@@ -36,7 +36,15 @@ test('each harness installs through its documented installers', () => {
     'claude-code',
   ]);
   assert.deepEqual(buildInstallCommand('codex', 'npm').args, ['install', '-g', '@openai/codex']);
-  assert.throws(() => buildInstallCommand('codex', 'script'), /no script installer/);
+  // Codex's script is offered on Linux alone, and must not stop to ask anything.
+  if (process.platform === 'linux') {
+    assert.match(
+      buildInstallCommand('codex', 'script').args[1] ?? '',
+      /chatgpt\.com\/codex\/install\.sh -o "\$f" && CODEX_NON_INTERACTIVE=1 sh "\$f"/,
+    );
+  } else {
+    assert.throws(() => buildInstallCommand('codex', 'script'), /no script installer/);
+  }
   const devin = buildInstallCommand('devin', 'script');
   assert.equal(devin.command, 'sh');
   assert.match(

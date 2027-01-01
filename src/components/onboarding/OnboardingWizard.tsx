@@ -269,6 +269,7 @@ export default function OnboardingWizard({
           skipped={skipped}
           open={open}
           availableChannels={controller.env?.availableChannels ?? []}
+          platform={controller.env?.platform}
           onToggle={(agent) => {
             setPicks((current) => ({ ...current, [agent]: !chosen.includes(agent) }));
             setSpotlight(agent);

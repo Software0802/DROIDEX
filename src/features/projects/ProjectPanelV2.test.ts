@@ -19,8 +19,6 @@ const { initialState, StaticStoreProvider } = await import('../../hooks/useStore
 const { pushEscapeLayer } = await import('../../components/ui/escapeStack');
 const { OutputsPage } = await import('./OutputsPage');
 const { EvidenceArtifactView } = await import('./PanelPreviews');
-const { formatNextWait, formatRestrictionNotice, ProjectOverviewStrip } =
-  await import('./ProjectOverviewStrip');
 const {
   buildConditionUpdatePayload,
   buildEvidenceRecordInput,
@@ -39,7 +37,8 @@ const { ProjectLoadErrorState } = await import('./ProjectRoute');
 const { RoutingRationaleSection } = await import('./ProjectSettingsDialog');
 const { loadProjectOutputs, outputsBySource, outputSource, UNKNOWN_OUTPUT_SOURCE } =
   await import('./projectOutputs');
-const { TasksHome, TASKS_HOME_START } = await import('./TasksHome');
+const { restrictionNotice } = await import('./RestrictionNotice');
+const { TasksHome } = await import('./TasksHome');
 const { WaitingAnswersContext } = await import('./waitingAnswers');
 
 const NOOP = () => {};
@@ -128,7 +127,7 @@ test('OutputsPage and EvidenceArtifactView expose English error/loading states a
   );
 });
 
-test('TasksHome overview strip renders unified English copy, unknown time, new commits note, restriction hint, and focus triggers', () => {
+test('TasksHome starts from the outputs and says what holds actions back only while something does', () => {
   const overview: ProjectOverviewView = {
     protocolVersion: 2,
     conditionsSatisfied: 2,
@@ -147,102 +146,69 @@ test('TasksHome overview strip renders unified English copy, unknown time, new c
       etaUnknown: true,
     },
     needsUserDecision: false,
-    activeRestrictionCount: 2,
+    activeRestrictionCount: 0,
     ruleRevision: 4,
     hasNewCommitsAfterVerification: true,
+    // Other Projects that cannot be read, which hold nothing back in this one.
     quarantinedCount: 1,
     downgradeProtected: true,
   };
-  assert.equal(
-    formatNextWait(overview.nextWaitTarget),
-    'Waiting on review: Cross-family reviewer · Unknown time',
-  );
-  assert.doesNotMatch(formatNextWait(overview.nextWaitTarget), /recovered|resumed/i);
-  assert.deepEqual(formatRestrictionNotice(overview), {
-    text: '2 active restrictions · 1 quarantined',
-    tone: 'warning',
-  });
-
-  const plan: ProjectRead<ProjectPlan | null> = {
-    value: null,
-    error: null,
-    loading: false,
-    retry: NOOP,
-  };
-  const html = wrapStore(
-    createElement(TasksHome, {
-      project: sampleProject(overview),
-      plan,
-      artifacts: [],
-      state: TASKS_HOME_START,
-      onState: NOOP,
-      offsetRef: { current: 0 },
-      needsYouRef: createRef<HTMLElement>(),
-      onOpenTask: NOOP,
-      onOpenWorker: NOOP,
-      onOpenArtifact: NOOP,
-      onShowOutputs: NOOP,
-    }),
-  );
-  assertMatchesAll(html, [
-    /project-overview-strip/,
-    /Verified 2 \/ 4/,
-    /New commits after verification/,
-    /data-panel-trigger="detail"/,
-    /Details/,
-    /data-panel-trigger="evidence"/,
-    /Latest proof/,
-    /Offline PDF report v2 verified/,
-    /Next/,
-    /Unknown time/,
-    /Needs you/,
-    /None/,
-    /data-panel-trigger="restrictions"/,
-    /2 active restrictions · 1 quarantined/,
-    /The lead is checking the result|Waiting for the lead/,
-  ]);
-  assertMatchesAll(
+  const home = (shown: ProjectOverviewView | undefined, outputsError?: string) =>
     wrapStore(
       createElement(TasksHome, {
-        project: sampleProject(),
-        plan,
-        artifacts: [],
-        outputsError: 'Library offline',
-        state: TASKS_HOME_START,
-        onState: NOOP,
+        project: sampleProject(shown),
+        plan: { value: null, error: null, loading: false, retry: NOOP },
+        artifacts: [sampleArtifact()],
+        outputsError,
+        folded: {},
+        onFolded: NOOP,
         offsetRef: { current: 0 },
         needsYouRef: createRef<HTMLElement>(),
         onOpenTask: NOOP,
         onOpenWorker: NOOP,
         onOpenArtifact: NOOP,
         onShowOutputs: NOOP,
+        onOpenRestrictions: NOOP,
       }),
-    ),
-    [/project-outputs-error/, /Couldn&#x27;t load outputs: Library offline/],
-  );
+    );
+
+  const html = home(overview);
+  assertMatchesAll(html, [
+    /data-testid="project-tasks"[^>]*><div[^>]*><section aria-label="Outputs"/,
+    /The lead is checking the result|Waiting for the lead/,
+  ]);
+  for (const gone of [
+    /Support offline PDF export without font cache/,
+    /feat\/offline-export/,
+    /Search tasks/,
+    /Verified 2/,
+    /Latest proof/,
+    /Cross-family reviewer/,
+    /New commits after verification/,
+    /Restrictions/,
+  ])
+    assert.doesNotMatch(html, gone);
   assert.ok(html.indexOf('Verify zero-network fallback') < html.indexOf('Done <span'));
-  assert.equal(
-    renderToStaticMarkup(
-      createElement(ProjectOverviewStrip, {
-        project: sampleProject(),
-        onOpenDetail: NOOP,
-        onOpenEvidence: NOOP,
-        onOpenNeedsYou: NOOP,
-      }),
-    ),
-    '',
-  );
-  assertMatchesAll(
-    renderToStaticMarkup(
-      createElement(ProjectOverviewStrip, {
-        project: sampleProject({ ...overview, needsUserDecision: true }),
-        onOpenDetail: NOOP,
-        onOpenEvidence: NOOP,
-        onOpenNeedsYou: NOOP,
-      }),
-    ),
-    [/text-warning/, /Restriction needs confirmation/, /data-panel-trigger="needs-you"/],
-  );
+  assertMatchesAll(home(undefined, 'Library offline'), [
+    /project-outputs-error/,
+    /Couldn&#x27;t load outputs: Library offline/,
+  ]);
+
+  assertMatchesAll(home({ ...overview, activeRestrictionCount: 2 }), [
+    /data-panel-trigger="restrictions"/,
+    /2 active restrictions</,
+  ]);
+  const notice = (extra: Partial<ProjectOverviewView>) =>
+    restrictionNotice(sampleProject({ ...overview, activeRestrictionCount: 1, ...extra }));
+  assert.deepEqual(notice({}), { text: '1 active restriction', tone: 'secondary' });
+  assert.deepEqual(notice({ needsUserDecision: true }), {
+    text: 'Needs confirmation · 1 active restriction',
+    tone: 'warning',
+  });
+  assert.deepEqual(notice({ unsavedRestrictionHold: 'Disk full' }), {
+    text: 'Save failed (actions paused) · 1 active restriction',
+    tone: 'danger',
+  });
 });
 
 test('Conditions editor binds tasks or explicitly unbinds with boundTaskId: null and displays project scopeNote', () => {
@@ -290,7 +256,6 @@ test('Conditions editor binds tasks or explicitly unbinds with boundTaskId: null
       createElement(ProjectDetailView, {
         project,
         initialSection: 'conditions',
-        focusConditionId: 'C1',
         detailOverride: { value: detail, error: null, loading: false, retry: NOOP },
         onOpenArtifactVersion: NOOP,
       }),
@@ -477,7 +442,6 @@ test('ProjectDetailView renders loading, error retry, four-stage delivery, activ
       createElement(ProjectDetailView, {
         project,
         initialSection: 'conditions',
-        focusConditionId: 'C1',
         detailOverride: okRead,
         onOpenArtifactVersion: NOOP,
       }),

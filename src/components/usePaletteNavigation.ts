@@ -80,6 +80,8 @@ export function usePaletteNavigation<Entry>({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // The input method takes these keys while it composes.
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       moveSelection(1);

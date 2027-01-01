@@ -164,7 +164,7 @@ test('nothing is stored when the keychain falls back to basic_text', async (t) =
   });
   const answer = await env.renderer('secrets-submit', { requestId: 'r', value: CANARY });
   assert.equal(answer.ok, false);
-  assert.match(answer.error, /keychain/);
+  assert.match(answer.error, process.platform === 'linux' ? /system keyring/ : /system keychain/);
   assert.equal(fs.existsSync(path.join(env.userData, 'agent-secrets.bin')), false);
 });
 

@@ -2,6 +2,7 @@ import type { BotSnapshot } from '@droidex/protocol';
 import { accountUsage } from '../components/bots/accounts';
 import { AccentPicker } from '../components/bots/chat/AccentPicker';
 import { Notes } from '../components/bots/chat/Notes';
+import { PermissionSettings } from '../components/bots/chat/PermissionSettings';
 import { Reminders } from '../components/bots/chat/Reminders';
 import { SkillSettings } from '../components/bots/chat/SkillSettings';
 import { ThinksWith } from '../components/bots/chat/ThinksWith';
@@ -29,6 +30,9 @@ export function SettingsPage({ snapshot }: { snapshot: BotSnapshot }) {
         </Specimen>
         <Specimen name="SkillSettings" from="bots/chat/SkillSettings.tsx">
           <SkillSettings />
+        </Specimen>
+        <Specimen name="PermissionSettings" from="bots/chat/PermissionSettings.tsx">
+          <PermissionSettings snapshot={snapshot} />
         </Specimen>
       </Section>
       <Section title="What it uses">

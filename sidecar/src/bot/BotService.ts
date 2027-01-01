@@ -1255,9 +1255,10 @@ export class BotService {
       draft.removedWorkspaces = [
         ...new Set([...draft.removedWorkspaces, ...draft.delegation.workspaces]),
       ].filter((folder) => !input.workspaces.includes(folder));
-      const { anyFolder } = draft.delegation;
+      const { anyFolder, autonomy } = draft.delegation;
       draft.delegation = {
         ...(anyFolder !== undefined && { anyFolder }),
+        ...(autonomy !== undefined && { autonomy }),
         ...input,
         revision: expectedRevision + 1,
       };

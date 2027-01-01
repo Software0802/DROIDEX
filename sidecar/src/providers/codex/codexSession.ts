@@ -42,6 +42,8 @@ import {
   answerWhileWorking,
   askedWhileWorking,
   BOT_THREAD_CONFIG,
+  botProfile,
+  botProfileConfig,
   codexAutonomy,
   codexReviewer,
   codexSandboxPolicy,
@@ -113,6 +115,7 @@ interface ThreadResponse {
   approvalsReviewer?: unknown;
   sandbox?: unknown;
   cwd?: unknown;
+  activePermissionProfile?: { id?: string } | null;
 }
 
 function isSameFolder(reported: unknown, admitted: string): boolean {
@@ -201,7 +204,10 @@ export class CodexSession implements ProviderSession {
   private readonly prompts: OpenPrompts;
   private readonly tools: CodexToolBridge;
   private readonly role?: LaunchRole;
+  private readonly projectUnattended?: () => boolean;
   private readonly botTools?: BotToolSet;
+  private readonly botSandboxPaths: ProviderInteractions['botSandboxPaths'];
+  private botProfiles = false;
   private readonly mcpServers: readonly McpServerConfig[];
   private readonly backgroundListeners = new Set<(event: NormalizedEvent) => void>();
   private readonly heldBackgroundEvents: NormalizedEvent[] = [];
@@ -236,7 +242,9 @@ export class CodexSession implements ProviderSession {
     this.usage = new CodexRateLimits(this.client, input.onUsage);
     this.cwd = input.cwd;
     this.role = botToolRole(input.botTools) ?? input.projectRole;
+    this.projectUnattended = input.interactions.projectUnattended;
     this.botTools = input.botTools;
+    this.botSandboxPaths = () => input.interactions.botSandboxPaths?.();
     this.mcpServers = input.mcpServers ?? [];
     const trimmedTitle = input.title?.trim();
     this.initialTitle = trimmedTitle && trimmedTitle.length > 0 ? trimmedTitle : undefined;
@@ -365,8 +373,14 @@ export class CodexSession implements ProviderSession {
   // under the same identity would silently lose the conversation.
   // Typed turns carry settings on turn/start; voice applies them before
   // connecting, so opening needs no extra settings acknowledgement.
-  async open(resumeId?: string): Promise<void> {
+  async open(resumeId?: string, supportsBotProfiles = false): Promise<void> {
     const botRole = isBotRole(this.role) ? this.role : undefined;
+    this.botProfiles = !!botRole && supportsBotProfiles;
+    const paths = this.botProfiles ? this.botSandboxPaths?.() : undefined;
+    if (this.botProfiles && (!paths?.readable.length || !paths.denied.length))
+      throw new Error(
+        'Codex could not establish this Bot’s file isolation, so the chat was not started.',
+      );
     if (botRole) {
       this.requireBotTools(botRole);
       await this.requireNoExecutionRules();
@@ -377,19 +391,21 @@ export class CodexSession implements ProviderSession {
     if (!config && contained)
       throw new Error('Codex could not read its config here, so the session was not started.');
     const developerInstructions = this.developerInstructions(config, resumeId !== undefined);
-    const { approvalPolicy, sandbox } = codexAutonomy(this.autonomy, this.role);
+    const unattended = this.projectUnattended?.() === true;
+    const { approvalPolicy, sandbox } = codexAutonomy(this.autonomy, this.role, unattended);
     // Given again on resume too: Codex applies config overrides per load.
     const threadConfig = {
       ...outsideServersOff(config, contained, this.cwd).config,
       ...givenServers(config, this.mcpServers),
       ...skillsOff(this.cwd),
       ...(botRole ? BOT_THREAD_CONFIG : {}),
+      ...(paths ? botProfileConfig(paths) : {}),
     };
     const settings = {
       cwd: this.cwd,
       approvalPolicy,
-      ...codexReviewer(this.role),
-      sandbox,
+      ...codexReviewer(this.role, unattended),
+      ...(this.botProfiles ? { permissions: botProfile(sandbox) } : { sandbox }),
       ...(Object.keys(threadConfig).length ? { config: threadConfig } : {}),
       // Given again on resume: Codex keeps the tools with the thread but not
       // this override, so a resumed chat would lose it at compaction.
@@ -411,6 +427,10 @@ export class CodexSession implements ProviderSession {
         }));
     this.threadId = response.thread.id;
     this.threadModel = response.model;
+    if (this.botProfiles && response.activePermissionProfile?.id !== botProfile(sandbox))
+      throw new Error(
+        'Codex did not apply this Bot’s file isolation, so the chat was not started.',
+      );
     if (botRole)
       requireBotContainment(
         response,
@@ -583,6 +603,8 @@ export class CodexSession implements ProviderSession {
               {
                 autonomy,
                 role: this.role,
+                botProfiles: this.botProfiles,
+                unattended: this.projectUnattended?.(),
                 model: this.model,
                 ...(this.threadModel ? { threadModel: this.threadModel } : {}),
               },
@@ -722,7 +744,8 @@ export class CodexSession implements ProviderSession {
     // leaving the field out keeps whatever it had.
     const effort = reasoningEffort ?? (this.effortCleared ? null : undefined);
     this.permissions.requireOpen();
-    const { approvalPolicy, sandbox } = codexAutonomy(autonomy, this.role);
+    const unattended = this.projectUnattended?.() === true;
+    const { approvalPolicy, sandbox } = codexAutonomy(autonomy, this.role, unattended);
     // A failed hang-up leaves Codex holding the conversation, so once voice has
     // started, every escalation can still reach a handoff.
     if (this.voice.isLive() || this.delegatedAutonomyCeiling !== undefined) {
@@ -733,8 +756,10 @@ export class CodexSession implements ProviderSession {
     await this.client.request('thread/settings/update', {
       threadId,
       approvalPolicy,
-      ...codexReviewer(this.role),
-      sandboxPolicy: codexSandboxPolicy(sandbox, this.role),
+      ...codexReviewer(this.role, unattended),
+      ...(this.botProfiles
+        ? { permissions: botProfile(sandbox) }
+        : { sandboxPolicy: codexSandboxPolicy(sandbox, this.role) }),
       ...(model ? { model } : {}),
       ...(effort !== undefined ? { effort } : {}),
     });

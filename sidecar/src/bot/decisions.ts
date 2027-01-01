@@ -42,6 +42,7 @@ import {
   botGate,
   botMerges,
   mayRun,
+  withinFolders,
 } from './childSteps.js';
 import { holdHome } from './homeHolds.js';
 import type { MergeOutcome, MergeSubject } from './prMerge.js';
@@ -125,6 +126,12 @@ function bindingOf(bot: Readonly<BotRecord>, chat: string): Pick<BotGrant, 'epoc
 
 /** Whether the user set how far this child, or the agent it helps, may go, so that they answer for what is beyond it. */
 export function isHeldByUser(bot: Readonly<BotRecord>, child: BotChildLaunch): boolean {
+  if (
+    bot.delegation.autonomy &&
+    bot.delegation.autonomy !== 'high' &&
+    bot.delegation.autonomy !== 'bypass'
+  )
+    return true;
   return [child, ownerOf(bot, child.appSessionId)].some(
     (held) =>
       held?.autonomyLimit !== undefined &&
@@ -802,10 +809,24 @@ export class BotDecisions {
     }
     // What Home may do itself it may also allow. All else is the user's.
     const merges = botMerges(approval, { ...own, passes: HOME_PASSES });
-    const isHomesToAllow = merges !== undefined && (await mergesElsewhere(this.gh, merges));
+    const folders = this.service.peek(({ delegation }) =>
+      delegation.anyFolder ? undefined : delegation.workspaces,
+    );
+    const isHomesToAllow =
+      withinFolders(approval, { ...own, folders }) &&
+      merges !== undefined &&
+      (await mergesElsewhere(this.gh, merges));
     // It can end while GitHub is asked, and then nothing would close a card for it.
     if (!pending()) return;
-    if (isHomesToAllow && this.allowedMerges(chat, approval)) {
+    const stillAllowed = () =>
+      this.service.peek(({ delegation }) =>
+        withinFolders(approval, {
+          ...own,
+          folders: delegation.anyFolder ? undefined : delegation.workspaces,
+        }),
+      );
+    const homesToAllow = isHomesToAllow && stillAllowed();
+    if (homesToAllow && this.allowedMerges(chat, approval)) {
       await this.interactions.respondToApproval(chat, requestId, 'proceed_once');
       return;
     }
@@ -836,10 +857,13 @@ export class BotDecisions {
           ...(reason && { reason }),
         },
         ...(command && { command }),
-        ...(isHomesToAllow && { forHome: true }),
+        ...(homesToAllow && { forHome: true }),
       },
       () => {
-        if (!isDeepStrictEqual(this.actorIn(chat)?.binding, binding))
+        if (
+          !isDeepStrictEqual(this.actorIn(chat)?.binding, binding) ||
+          (homesToAllow && !stillAllowed())
+        )
           throw new Error(
             'This Bot chat was stopped or lost its delegation before its request was recorded.',
           );
@@ -1128,10 +1152,20 @@ export class BotDecisions {
     // Autonomy says nothing about the user's apps.
     if (approval.request.app) return undefined;
     const home = this.homeOwn(chat);
-    if (home) return allowedMerges(approval, home, HOME_AUTONOMY);
+    const folders = this.service.peek(({ delegation }) =>
+      delegation.anyFolder ? undefined : delegation.workspaces,
+    );
+    if (home)
+      return allowedMerges(
+        approval,
+        { ...home, folders },
+        this.service.peek((bot) => bot.delegation.autonomy ?? HOME_AUTONOMY),
+      );
     const child = this.activeWriterChild(chat);
     const autonomy = child && this.service.peek((bot) => autonomyNow(bot, child));
-    return child && autonomy && allowedMerges(approval, this.ownOf(child), autonomy);
+    return (
+      child && autonomy && allowedMerges(approval, { ...this.ownOf(child), folders }, autonomy)
+    );
   }
 
   private ownOf({ workspace }: BotChildLaunch) {

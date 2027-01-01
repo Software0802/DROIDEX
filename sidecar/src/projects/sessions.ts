@@ -272,7 +272,7 @@ export class ProjectSessions implements ProjectPort {
     };
   }
 
-  canReviewPermission(appSessionId: string): boolean {
+  canReviewPermission(appSessionId: string, unattended = false): boolean {
     const live = this.host.registry.getLive(appSessionId);
     return (
       live?.summary.appSessionId === appSessionId &&
@@ -280,8 +280,7 @@ export class ProjectSessions implements ProjectPort {
       !live.turn.closeMode &&
       !this.host.isAutoFixTurn(appSessionId) &&
       !live.session.isClosed &&
-      live.session.autonomy === 'bypass' &&
-      live.summary.autonomy === 'bypass'
+      (unattended || (live.session.autonomy === 'bypass' && live.summary.autonomy === 'bypass'))
     );
   }
 

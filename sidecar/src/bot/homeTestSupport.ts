@@ -119,7 +119,6 @@ export async function home(
           : undefined,
       ),
     homeFolder: () => Promise.resolve('/bot-home'),
-    knownFolders: () => Promise.resolve([]),
     readAltLogin: () => Promise.resolve({ readiness: 'unauthenticated', models: [] }),
     reserve: () => () => undefined,
     exists: (id) => sessions.has(id),

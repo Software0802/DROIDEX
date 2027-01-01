@@ -75,6 +75,7 @@ export const PROJECT_TOOL_SETS = [
   'lead-8',
   'lead-9',
   'lead-10',
+  'lead-11',
   'worker-1',
   'worker-2',
   'worker-3',

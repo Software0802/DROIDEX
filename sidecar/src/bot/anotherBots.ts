@@ -7,7 +7,6 @@ import { gatePrompts, type GateApproval } from '../projects/gateApproval.js';
 import { shellCommands, type ShellCommand } from '../projects/gateNet.js';
 import { isPathInside } from '../usage/isPathInside.js';
 import { objectValue, stringValue } from '../values.js';
-import { botStoreDirectory } from './botStore.js';
 import { botFolder } from './childFolder.js';
 
 /** What one Bot saved and works in. */
@@ -24,6 +23,21 @@ const SHARED_FILES = [
   'suggested-tasks.sqlite-shm',
 ];
 
+/** Paths a Bot's native sandbox must deny, except for its own record and folder. */
+export function botSandboxPaths(own: BotData): { denied: string[]; readable: string[] } {
+  return {
+    denied: [
+      droidexHistoryDir(),
+      botFolder(),
+      join(droidexUserDataDir(), 'bot', 'codex-home'),
+      join(droidexUserDataDir(), 'projects'),
+      join(droidexUserDataDir(), 'library'),
+      ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
+    ].map(canonicalPath),
+    readable: [own.record, own.folder].filter((path): path is string => !!path).map(canonicalPath),
+  };
+}
+
 /**
  * Whether a step names what another Bot saved or its folder, to read, change or
  * delete it. A command is read, never confined: a path it only puts together
@@ -31,8 +45,11 @@ const SHARED_FILES = [
  */
 export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: string): boolean {
   const roots = [
-    botStoreDirectory(droidexHistoryDir()),
+    droidexHistoryDir(),
     botFolder(),
+    join(droidexUserDataDir(), 'bot', 'codex-home'),
+    join(droidexUserDataDir(), 'projects'),
+    join(droidexUserDataDir(), 'library'),
     ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
   ].map(canonicalPath);
   const record = own.record && canonicalPath(own.record);

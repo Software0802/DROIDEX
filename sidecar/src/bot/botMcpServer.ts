@@ -16,6 +16,7 @@ import {
   BOT_TOOL_ROLES,
   type BotToolRole,
   type BotToolSet,
+  type Autonomy,
   type PermissionKind,
   type ProviderKind,
 } from '@droidex/protocol';
@@ -32,7 +33,7 @@ import { COMPUTER_USE_MCP_SERVER_NAME } from '../computerUse/computerUsePolicy.j
 import { LIBRARY_MCP_SERVER_NAME } from '../library/libraryMcpPolicy.js';
 import { RawArgsMcpServer, toolInputFailure } from '../mcpToolUtils.js';
 import type { StartedLocalMcpResources } from '../SessionLifecycle.js';
-import { SESSIONS_MCP_SERVER_NAME } from '../sessionsMcpPolicy.js';
+import { SESSIONS_MCP_SERVER_NAME, shouldAutoApproveSessionsTool } from '../sessionsMcpPolicy.js';
 import { userSaidInput, type BotSends } from '../sidebar/sidebarMcpTools.js';
 import { objectValue } from '../values.js';
 import { NO_HOME_HERE, runsHome } from './botRoles.js';
@@ -711,13 +712,56 @@ export function shouldAutoApproveBotTool(
   serverName: string,
   toolName: string,
   role: BotToolRole,
+  autonomy: Autonomy = 'high',
 ): boolean {
   const split = splitNamespacedTool(toolName.trim(), serverName);
   const server = normalizeMcpServerName(serverName || split.serverName);
   if (split.serverName && normalizeMcpServerName(split.serverName) !== server) return false;
   if (server === AUTOMATION_MCP_SERVER_NAME)
-    return role === 'home' && shouldAutoApproveAutomationTool(server, split.toolName, 'high');
+    return role === 'home' && shouldAutoApproveAutomationTool(server, split.toolName, autonomy);
+  if (role === 'home' && server === SESSIONS_MCP_SERVER_NAME)
+    return shouldAutoApproveSessionsTool(server, split.toolName, autonomy);
+  if (
+    role === 'home' &&
+    server === LIBRARY_MCP_SERVER_NAME &&
+    autonomy !== 'high' &&
+    autonomy !== 'bypass'
+  )
+    return ['memory_search', 'memory_get', 'artifact_search', 'artifact_read'].includes(
+      split.toolName,
+    );
+  if (server === BROWSER_MCP_SERVER_NAME && autonomy !== 'high' && autonomy !== 'bypass')
+    return [
+      'load_tools',
+      'browser_read_page',
+      'browser_read_text',
+      'browser_find',
+      'browser_screenshot',
+      'browser_inspect',
+      'browser_network',
+      'browser_console',
+    ].includes(split.toolName);
+  if (server === COMPUTER_USE_MCP_SERVER_NAME && autonomy !== 'high' && autonomy !== 'bypass')
+    return false;
   if (botServers(role).includes(server)) return true;
+  if (server === BOT_MCP_SERVER_NAME && autonomy !== 'high' && autonomy !== 'bypass')
+    return (
+      [
+        'artifact_read',
+        'item_list',
+        'chat_list',
+        'chat_read',
+        'route',
+        'models',
+        'pr_status',
+        'project_read',
+        'memory_list',
+        'changes_read',
+        'ask_user',
+        'ask',
+        'report',
+      ].includes(split.toolName) && MANIFESTS[role].some(({ name }) => name === split.toolName)
+    );
   return (
     server === BOT_MCP_SERVER_NAME && MANIFESTS[role].some(({ name }) => name === split.toolName)
   );

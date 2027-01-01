@@ -149,18 +149,24 @@ dialog() {
 }
 no_dialog() { ! dialog; }
 
-# Closes the window and clicks an answer with the mouse. GTK lays the three
+# What the app logged about closing its window.
+requests() { grep -c '^\[window\] close requested' "$app_log" || true; }
+note_focus() {
+  echo "$1: window=$(window) focus=$(xdotool getwindowfocus) active=$(xdotool getactivewindow)" |
+    tee -a "$EVIDENCE_DIR/no-tray-close.txt"
+}
+# The close button openbox draws at the right of the window's title bar.
+click_title_close() { xdotool mousemove 1428 9 click 1; }
+
+# Clicks an answer with the mouse once the app has asked. GTK lays the three
 # buttons in equal thirds along the bottom: 0 Cancel, 1 Minimize, 2 Quit.
-answer_close() {
+answer() {
   local asked WINDOW X Y WIDTH HEIGHT SCREEN
-  # As a person would: bring the window forward, then close it.
-  xdotool windowactivate --sync "$(window)"
-  sleep 3
-  close_window
   (until_ok 20 dialog) || {
     shot "no-tray-$2-missing"
-    echo "window=$(window) focus=$(xdotool getwindowfocus) active=$(xdotool getactivewindow)"
-    fail "closing did not ask ($2)"
+    note_focus "$2, no question"
+    grep '^\[window\]' "$app_log" || true
+    fail "the app did not ask ($2), after $(requests) close requests"
   }
   asked=$(dialog)
   sleep 2
@@ -179,19 +185,41 @@ no_tray() {
   main_window=$(window)
   before=$(service)
 
-  answer_close 0 1-cancel
+  note_focus 'first close'
+  close_window
+  answer 0 1-cancel
   sleep 3
   window >/dev/null || fail 'Cancel closed the window'
   kill -0 "$app_pid" || fail 'Cancel quit the app'
 
-  answer_close 1 2-minimize
+  close_window
+  answer 1 2-minimize
   until_ok 20 no_window
   xprop -id "$main_window" WM_STATE | grep -q 'Iconic' || fail 'Minimize did not minimize the window'
   kill -0 "$app_pid" || fail 'Minimize quit the app'
   [ "$(service)" = "$before" ] || fail 'minimizing stopped the background service'
   launch_again no-tray-second
+  sleep 5
 
-  answer_close 2 3-quit
+  # Closing again after being restored, first by key without touching the window.
+  # A key the app never received is the desktop's focus; one it received must ask.
+  sent=$(requests)
+  note_focus 'key after restore'
+  xdotool key --clearmodifiers ctrl+shift+w
+  sleep 3
+  if [ "$(requests)" -gt "$sent" ]; then
+    echo 'key after restore: the app received the close' | tee -a "$EVIDENCE_DIR/no-tray-close.txt"
+    answer 0 3-restored-key
+  else
+    echo 'key after restore: no close reached the app' | tee -a "$EVIDENCE_DIR/no-tray-close.txt"
+  fi
+
+  # Then by the title bar, as a person would.
+  sent=$(requests)
+  click_title_close
+  sleep 3
+  [ "$(requests)" -gt "$sent" ] || fail 'the title bar button sent no close request'
+  answer 2 4-quit
   expect_clean_exit
 }
 

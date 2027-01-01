@@ -61,6 +61,8 @@ function createBackgroundTray({
     // A quit closes the window too, and must not be held up.
     if (closable.delete(window) || isExiting()) return;
     event.preventDefault();
+    // These two lines tell a close that never arrived from one that went unanswered.
+    console.log('[window] close requested');
     closing ??= closeOrAsk(window)
       .catch((error) => logError('Could not close the window', error))
       .finally(() => {
@@ -76,6 +78,7 @@ function createBackgroundTray({
       window.close();
       return;
     }
+    console.log('[window] asking to minimize or quit');
     const { response } = await dialog.showMessageBox(window, {
       type: 'question',
       message: `Minimize or quit ${appName}?`,

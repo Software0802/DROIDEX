@@ -88,6 +88,8 @@ const PRUNED = {
   // The Node API only. The native binary belongs to the architecture package,
   // and `install.js` exists to download one.
   esbuild: (path) => !['package.json', 'lib/main.js', 'LICENSE.md'].includes(path),
+  // The published package includes development settings and documentation.
+  resolve: (path) => path.startsWith('.claude/') || path === 'readme.markdown',
   // Tailwind's PostCSS plugin, not its CLI: `peers` is the CLI's prebundled
   // dependency bundle and `src` is the ESM mirror of `lib`.
   tailwindcss: (path) =>

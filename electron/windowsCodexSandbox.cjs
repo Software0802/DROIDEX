@@ -271,25 +271,30 @@ function prepareLauncher(hostProfile) {
   const directory = mkdtempSync(join(hostProfile, 'codex-launcher-'));
   const command = join(directory, 'launcher.exe');
   const compile = powershellCommand(`
-$folder = Split-Path -Parent $env:DROIDEX_CODEX_NATIVE_OUTPUT
-$acl = Get-Acl -LiteralPath $folder
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
+$folder = [IO.Path]::GetDirectoryName($env:DROIDEX_CODEX_NATIVE_OUTPUT)
+$acl = [IO.Directory]::GetAccessControl($folder)
 $acl.SetAccessRuleProtection($true, $false)
 $caller = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $grant = [Security.AccessControl.FileSystemAccessRule]::new($caller, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
 $acl.SetAccessRule($grant)
-Set-Acl -LiteralPath $folder -AclObject $acl
+[IO.Directory]::SetAccessControl($folder, $acl)
 Add-Type -OutputAssembly $env:DROIDEX_CODEX_NATIVE_OUTPUT -OutputType ConsoleApplication -TypeDefinition @'
 ${LAUNCHER}
 '@`);
   try {
     execFileSync(compile.file, compile.args, {
       env: { ...process.env, DROIDEX_CODEX_NATIVE_OUTPUT: command },
+      encoding: 'utf8',
       windowsHide: true,
       timeout: 15_000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
     rmSync(directory, { force: true, recursive: true });
+    if (error instanceof Error && 'stderr' in error && typeof error.stderr === 'string') {
+      throw new Error(`Could not compile the Windows Codex launcher. ${error.stderr.trim()}`);
+    }
     throw error;
   }
   compiledLauncher = command;

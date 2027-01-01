@@ -625,3 +625,8 @@ export interface ProjectRecord {
   /** Archived by an import, with its wakes and inbox kept, until the user continues it. */
   paused?: true;
 }
+
+/** A change to a Project's stops or tidy-up; `tell` wakes the lead, as the user where `as` says so. */
+export type StopsChange = (
+  record: ProjectRecord,
+) => { record: ProjectRecord; tell?: string; as?: 'message' } | undefined;

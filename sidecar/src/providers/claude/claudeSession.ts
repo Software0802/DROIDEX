@@ -41,7 +41,7 @@ import type {
 import { ClaudeCatalog } from './claudeCatalog.js';
 import { claudeLaunchModel, planningModelNotice, type ClaudeDefaultModel } from './claudeModels.js';
 import { ClaudeEventMapper } from './claudeEvents.js';
-import { claudeUserContent } from './claudeFileMentions.js';
+import { claudeUserContent, hasOversizedPicture } from './claudeFileMentions.js';
 import { isSlashCommand } from '../catalog.js';
 import { MessageQueue } from '../messageQueue.js';
 import {
@@ -298,7 +298,13 @@ export class ClaudeSession implements ProviderSession {
     let attachmentNotices: string[] = [];
     try {
       await this.waitUntilInitialized();
-      const built = claudeUserContent(prompt, this.input.cwd, attachments, fileBlocks);
+      const built = claudeUserContent(
+        prompt,
+        this.input.cwd,
+        attachments,
+        fileBlocks,
+        this.input.projectRole === 'lead' ? 'start' : undefined,
+      );
       attachmentNotices = built.notices;
       const sent = await this.permissions.startTurn(() => {
         if (canSend && !canSend()) return false;
@@ -459,7 +465,15 @@ export class ClaudeSession implements ProviderSession {
     fileBlocks?: readonly PromptFileBlock[],
   ): Promise<SteerOutcome> {
     if (!this.steerable || this.isClosed || isSlashCommand(text)) return Promise.resolve(false);
-    const { content, notices } = claudeUserContent(text, this.input.cwd, attachments, fileBlocks);
+    const { content, notices } = claudeUserContent(
+      text,
+      this.input.cwd,
+      attachments,
+      fileBlocks,
+      this.input.projectRole === 'lead' ? 'steer' : undefined,
+    );
+    // A picture the API may refuse unshrunk waits for the next turn, where it is shrunk.
+    if (hasOversizedPicture(content)) return Promise.resolve(false);
     const delivery = new Promise<SteerOutcome>((resolve) => {
       this.steerDeliveries.set(uuid, { resolve, notices });
     });

@@ -12,7 +12,7 @@ import { tokenCount, type ContextRead } from './projectContext';
 import { useProjectRead } from './useProjectRead';
 
 const BODY = 'min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-1 text-body';
-const TEXTAREA =
+export const TEXTAREA =
   'w-full resize-y rounded-md bg-field px-3 py-2 text-body text-primary placeholder:text-muted';
 
 /** The name of a document view: `instructions`, `memory`, `index`, `new` or a file's path. */

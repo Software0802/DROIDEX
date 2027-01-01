@@ -73,6 +73,7 @@ const accessChange = z.discriminatedUnion('kind', [
 
 const notePath = z.string().regex(/^notes\/[a-z0-9-]{1,64}\.md$/);
 const contextChange = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('goal'), text: z.string().trim().min(1).max(20_000) }).strict(),
   z.object({ kind: z.literal('pin'), path: notePath, pinned: z.boolean() }).strict(),
   z
     .object({

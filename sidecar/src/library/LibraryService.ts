@@ -2688,7 +2688,9 @@ export class LibraryService {
       baseParams.push(input.excludeKind);
     }
     if (input.uploads === 'exclude') baseClauses.push(`NOT ${UPLOAD_SQL}`);
-    if (input.teamFiles === false) baseClauses.push(`NOT ${TEAM_FILE_SQL}`);
+    // By id: its bare column names are ambiguous once the text index is joined.
+    if (input.teamFiles === false)
+      baseClauses.push(`a.id NOT IN (SELECT id FROM artifacts WHERE ${TEAM_FILE_SQL})`);
     if (input.projectId === UNASSIGNED_PROJECT_FILTER) {
       baseClauses.push('a.project_id IS NULL');
     } else if (input.projectId) {

@@ -33,6 +33,7 @@ import {
   accessOf,
   changedAccess,
   libraryReachOf,
+  OPEN_TO_BOTS,
   ProjectAccessFile,
   reachOf,
   type Visitor,
@@ -191,6 +192,7 @@ import type {
   WorktreeBorrowingRelation,
   WorktreeRegistration,
   WorkerCleanup,
+  StopsChange,
 } from './types.js';
 import { harnessNames } from '../providers/harnessNames.js';
 
@@ -264,6 +266,7 @@ export interface NewProject {
   cwd: string;
   lead: { provider: ProviderKind; modelId?: string };
   mark?: ProjectMark;
+  openToBots?: true;
 }
 
 type ProjectsPublished = (projects: ProjectView[], unreadable: UnreadableProject[]) => void;
@@ -360,11 +363,11 @@ export class ProjectService {
     );
     await service.recoverHandoff();
     // Never silently overwrite a truncated/corrupt records.json during snapshot-recovered open.
-    if (
-      (await reconcileRecordsOnOpen(inspection.records, folder, now)) &&
-      !inspection.recoveredFromSnapshots
-    )
+    const reconciled = await reconcileRecordsOnOpen(inspection.records, folder, now);
+    const opened = service.accessFile.openLooseFiles(inspection.records);
+    if ((reconciled || opened) && !inspection.recoveredFromSnapshots)
       await store.save(inspection.records);
+    await service.accessFile.looseFilesDone();
     return service;
   }
 
@@ -1212,7 +1215,7 @@ export class ProjectService {
         goal: input.goal,
         cwd: integration?.folder ?? input.cwd,
         ...(integration ? { integrationBranch: integration.branch } : { hasGit: false }),
-        access: SEALED_PROJECT_ACCESS,
+        access: input.openToBots ? OPEN_TO_BOTS : SEALED_PROJECT_ACCESS,
         tidy: newTidy(time),
         lead: input.lead,
         ...(input.mark && { mark: input.mark }),
@@ -1252,11 +1255,7 @@ export class ProjectService {
   }
 
   /** Saves a change to a Project not archived, to its stops or tidy-up; `tell` wakes the lead. */
-  changeStops(
-    projectId: string,
-    change: (record: ProjectRecord) => { record: ProjectRecord; tell?: string } | undefined,
-    checkCurrent?: () => void,
-  ): Promise<boolean> {
+  changeStops(projectId: string, change: StopsChange, checkCurrent?: () => void): Promise<boolean> {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.find(projectId);
@@ -1264,7 +1263,7 @@ export class ProjectService {
       if (!next) return false;
       const { tell } = next;
       const inbox = tell
-        ? this.appendWake(next.record, this.leadWake('report', tell))
+        ? this.appendWake(next.record, this.leadWake(next.as ?? 'report', tell))
         : next.record.inbox;
       await this.writeLeadAfter(await this.replace({ ...next.record, inbox }, checkCurrent));
       return true;

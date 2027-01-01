@@ -15,10 +15,27 @@ backup="$data.before-$version-$stamp"
 say() { echo "$(date '+%F %T') $*" >>"$log"; }
 stop() { say "STOPPED: $*"; exit 1; }
 
-# Processes are matched by where they run from: test copies share the app's name.
-running() {
-  ps -axo pid=,command= | awk -v prefix="$app/Contents/" \
-    '{ pid = $1; sub(/^ *[0-9]+ +/, ""); if (index($0, prefix) == 1) print pid }'
+# "app <pid> <started>" for each process running from the bundle (test copies share
+# its name), "left <pid> <started>" for its descendants. An agent's CLI runs from
+# outside the bundle and can outlive the app, so descendants in $seen still count.
+seen=""
+processes() {
+  LC_ALL=C ps -axo pid=,ppid=,lstart=,command= | APP="$app/Contents/" SEEN="$seen" awk '
+    BEGIN { n = split(ENVIRON["SEEN"], list, "\n"); for (i = 1; i <= n; i++) old[list[i]] = 1 }
+    {
+      parent[$1] = $2
+      key[$1] = $1 " " $3 " " $4 " " $5 " " $6 " " $7
+      if (key[$1] in old) mine[$1] = 1
+      pid = $1
+      for (i = 1; i <= 7; i++) sub(/^ *[^ ]+/, "")
+      sub(/^ +/, "")
+      if (index($0, ENVIRON["APP"]) == 1) app[pid] = 1
+    }
+    END {
+      for (p in parent)
+        for (q = p; q > 1; q = parent[q])
+          if (q in app || q in mine) { print (p in app ? "app " : "left ") key[p]; break }
+    }'
 }
 
 verified() {
@@ -49,17 +66,30 @@ say "waiting to replace $app with $version ($commit)"
 verified "$new" || stop "the new build does not check out; nothing was changed"
 
 # The user quits when it suits them. A day without that ends the wait.
-waited=0
+waited=0 lingering=0
 while :; do
-  while [ -n "$(running)" ]; do
-    [ "$waited" -lt 86400 ] || stop "the app was still running after a day; nothing was changed"
-    sleep 2
-    waited=$((waited + 2))
-  done
-  sleep 5 # a restart from inside the app comes back within this
-  [ -n "$(running)" ] || break
+  found="$(processes)"
+  seen="$(printf '%s\n' "$found" | cut -d' ' -f2-)"
+  if [ -z "$found" ]; then
+    sleep 5 # a restart from inside the app comes back within this
+    [ -n "$(processes)" ] || break
+    continue
+  fi
+  case "$found" in
+    app\ * | *$'\n'app\ *) lingering=0 ;;
+    *)
+      names="$(ps -o comm= -p "$(printf '%s\n' "$found" | awk '{ print $2 }' | paste -sd, -)" | sed 's|.*/||' | sort | uniq -c | tr -s ' \n' ' ')"
+      [ "$lingering" -ne 60 ] || say "the app has quit; still waiting for:$names"
+      [ "$lingering" -lt 600 ] || stop "still running ten minutes after the app quit:$names; nothing was changed"
+      lingering=$((lingering + 2))
+      ;;
+  esac
+  [ "$waited" -lt 86400 ] || stop "the app was still running after a day; nothing was changed"
+  sleep 2
+  waited=$((waited + 2))
 done
-say "the app has quit"
+seen=""
+say "the app and its background processes have quit"
 
 ditto "$new" "$incoming" >>"$log" 2>&1 || stop "could not copy the new build; nothing was changed"
 verified "$incoming" || stop "the copy does not check out; the old app is untouched"
@@ -68,7 +98,7 @@ if [ -d "$data" ]; then
   cp -c -R "$data" "$backup" >>"$log" 2>&1 || stop "could not back up the data; the old app is untouched"
   say "data copied to $backup"
 fi
-[ -z "$(running)" ] || stop "the app was opened again; the old app is untouched"
+[ -z "$(processes)" ] || stop "the app was opened again; the old app is untouched"
 mv "$app" "$previous" >>"$log" 2>&1 || stop "could not move the old app; it is untouched"
 if mv "$incoming" "$app" >>"$log" 2>&1 && verified "$app"; then
   say "DONE: $version is in place. Old app kept at $previous"

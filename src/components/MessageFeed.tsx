@@ -262,7 +262,11 @@ export function MessageFeed({
     const feed =
       providedItems ??
       groupTurns(
-        buildFeed(events, { childSessionCards: rich, groupChildSessions: dockEnabled }),
+        buildFeed(events, {
+          childSessionCards: rich,
+          groupChildSessions: dockEnabled,
+          showStopNotice: project?.workerNotice !== undefined,
+        }),
         pending,
         specContent,
         changes,
@@ -465,7 +469,9 @@ export function MessageFeed({
                   onOpenChildSession={rich ? callbacks.onOpenChildSession : undefined}
                   liveTiming={rich}
                   specContent={specContent}
-                  density={density}
+                  density={
+                    item.type === 'tools' && project?.workerNotice?.(item) ? 'balanced' : density
+                  }
                   inlineDiffs={inlineDiffs}
                   inProject={inProject}
                   isFinalResponse={isCopyableFinalResponse(item.key, finalResponseState, pending)}

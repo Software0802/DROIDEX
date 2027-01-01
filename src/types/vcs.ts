@@ -249,6 +249,7 @@ export interface PullRequestDiffResult {
   reason?: string;
   message?: string;
   diff: string;
+  headSha?: string;
 }
 
 // `ok: false` means the lookup itself failed (gh missing, network, auth), not

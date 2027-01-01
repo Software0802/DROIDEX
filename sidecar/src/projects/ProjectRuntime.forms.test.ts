@@ -40,7 +40,7 @@ test('a lead answers a v2 choice and custom companion with one reply', async (t)
       },
       required: ['color'],
     });
-    assert.match(await call('list_agents', {}), /Which color/);
+    assert.match(await call('list_agents', { task: 'T1' }), /Which color/);
     await call('answer_agent', { task: 'T1', request_id: formId, ...reply });
     assert.deepEqual(await form, { action: 'accept', content });
     await flush();

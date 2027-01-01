@@ -129,7 +129,7 @@ test('with auto-approve off the merge base is checked before asking the lead and
   await t.waitFor(() => assert.ok(record().inbox.some((wake) => wake.nativeRequest)));
   const request = record().inbox.find((wake) => wake.nativeRequest)?.nativeRequest;
   assert.ok(request);
-  await call('list_agents', {});
+  await call('list_agents', { request_id: request.requestId });
   assert.ok(!h.events.some((event) => event.type === 'approval.requested'));
   base = 'trunk';
   await call(

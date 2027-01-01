@@ -351,7 +351,7 @@ test('only sent reports update state, with one wake each and no slot for done or
   );
   const list = await call('list_agents', {});
   assert.match(list, /"running":0/);
-  assert.match(list, /"last_report":"T1 done"/);
+  assert.match(await call('list_agents', { task: 'T1' }), /"last_report":"T1 done"/);
   await first('report', done, /no longer the worker/);
 });
 
@@ -597,7 +597,7 @@ test('read_handoff reports newer commits and dirty work, and treats missing as s
   const { first, call, workers: active, service, id } = await workers(t);
   const worker = active.get('W1');
   assert.ok(worker);
-  assert.match(await call('list_agents', {}), /"handoff_stale":true/);
+  assert.match(await call('list_agents', { task: 'T1' }), /"handoff_stale":true/);
   await first('report', { status: 'working', summary: 'Current' });
   const inspect = () => call('read_handoff', { task: 'T1' });
   const current = await inspect();
@@ -614,7 +614,7 @@ test('read_handoff reports newer commits and dirty work, and treats missing as s
   const unchecked: { stale: boolean; stale_reason: string } = JSON.parse(await inspect());
   assert.equal(unchecked.stale, true);
   assert.equal(unchecked.stale_reason, 'Worktree could not be checked against HANDOFF.md.');
-  const agents = await call('list_agents', {});
+  const agents = await call('list_agents', { task: 'T1' });
   const list: { tasks: { workers: { handoff_stale: boolean }[] }[] } = JSON.parse(agents);
   assert.equal(list.tasks[0].workers[0].handoff_stale, true);
 });

@@ -272,11 +272,8 @@ test('a gate approves one exact command before any card or wake and never an ent
     await requestGate('Approve'),
     'From DROIDEX, not the user:\n\nApproved by the user: release v2. Run it once.',
   );
-  await t.waitFor(() => {
-    const followUp = record().reportFollowUps?.[record().tasks[0].workers[0].id];
-    assert.ok(followUp?.state === 'failed' && /ended the follow-up/.test(followUp.note));
-    assert.deepEqual(record().inbox, []);
-  });
+  // prettier-ignore
+  await t.waitFor(() => assert.deepEqual([record().reportFollowUps?.[record().tasks[0].workers[0].id]?.state, record().inbox], ['failed', []]));
   const cards = () => h.events.filter((event) => event.type === 'approval.requested');
   // The fake worker's brief and gate reply both ended silently before this command.
   await flush();

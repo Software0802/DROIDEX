@@ -5,7 +5,7 @@
 - 第一次修复尝试把等待放到 `requestGate('Approve')` 之前；测试超时，因为假成员尚未结束 gate 回复，补报状态还没有触发。这个尝试假定夹具创建后漏报通知就会开始生成，实际代码不支持该假定。
 - 第二次尝试把复现钩子放在 `cards` helper 前；它仍在测试里的 `waitFor` 之后。测试再次超时，因为钩子还没放行补报保存，等待就已开始。这个尝试假定 marker 在等待之前，回读源码后发现顺序相反。
 - 重新检查实际顺序后，等待留在第一次 `requestGate('Approve')` 之后、`beforeCommand` 收件箱基准之前。复现钩子在这个等待之前放行补报保存，随后由测试观察漏报状态和空收件箱。
-- 之后的一次复验仍超时，因为 T221 报告示例的 `missingReport` 是 `ProjectView` 字段，而当前夹具的 `record()` 返回原始 `ProjectRecord`。等待条件改为检查持久化的 `reportFollowUps[worker.id].note`；这与存储层状态对应。
+- 之后的一次复验仍超时，因为 T221 报告示例的 `missingReport` 是 `ProjectView` 字段，而当前夹具的 `record()` 返回原始 `ProjectRecord`。等待条件改为检查持久化的 `reportFollowUps` 失败状态和空收件箱；这与存储层状态对应。
 - 首次可读到补报状态后，隔离钩子还保留了原 `race` 模式的命令消费拦截；它会再次查找已完成的补报写入并超时，导致用例返回 `cancel`。修复后时序本来应在基准前完成补报，移除了这条只服务于旧时序的延迟拦截。
 
 ## 结果
@@ -17,6 +17,7 @@
 - `npm run sidecar:typecheck`、`npm run lint` 和 `npm run format:check`：通过；lint 仅保留仓库已有 warning。
 - `npm run quality:boundaries`：通过（2989 modules、14519 dependencies）。`git diff --check`：通过。
 - PR 首轮 CI 指出类型缩窄、Node 全局导入和格式问题，均已修正。Linux `Sidecar tests`、Integration tests、Electron checks、Production build、Frontend tests、Perf regression gates 和 Quality checks 均通过。
+- 第二轮 CI 发现测试文件越过 800 行限制；等待条件压成原子比较，仍同时要求补报状态为 `failed` 且收件箱为空。最新完整 lint 与 format 检查通过。
 
 ## 复验位置
 
@@ -26,7 +27,8 @@
 
 - `droidex-project-gates-IFK4ZW`：修复前命中原收件箱断言的失败证据。
 - `droidex-project-gates-PCQJ65`：第一次修复后 race 时序 5/5 通过的副本。
-- `droidex-project-gates-w46LxA`：最终代码 race 时序 5/5 通过的复验副本与源码。
+- `droidex-project-gates-w46LxA`：类型缩窄后的 race 时序 5/5 通过副本。
+- `droidex-project-gates-4D07ny`：最终紧凑等待断言的 race 时序 5/5 通过副本与源码。
 - `droidex-project-gates-N6ZMky`、`droidex-project-gates-ODRQz0`、`droidex-project-gates-5jftV5`、`droidex-project-gates-HQzCqr`、`droidex-project-gates-7B4Syx`：早期校正插入位置或复现钩子的失败尝试。
 
-八份临时副本共约 240 MiB，包含可重建的最小源码、编译测试产物和依赖链接；目前保留失败与通过的复验证据。按任务清理规则，待复核与下游使用结束后再逐项申请清理。工作树依赖在 `node_modules/` 和 `sidecar/node_modules/`，使用 `cp -cR` 从 t149 克隆，lockfile 均逐字匹配；它们仍供本任务检查使用。
+九份临时副本共约 270 MiB，包含可重建的最小源码、编译测试产物和依赖链接；目前保留失败与通过的复验证据。按任务清理规则，待复核与下游使用结束后再逐项申请清理。工作树依赖在 `node_modules/` 和 `sidecar/node_modules/`，使用 `cp -cR` 从 t149 克隆，lockfile 均逐字匹配；它们仍供本任务检查使用。

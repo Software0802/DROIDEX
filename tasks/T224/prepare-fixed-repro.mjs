@@ -8,7 +8,7 @@ assert.ok(scratch, 'pass the directory printed by prepare-repro.mjs');
 const testPath = join(scratch, 'sidecar/src/projects/ProjectRuntime.gates.test.ts');
 let source = readFileSync(testPath, 'utf8');
 const marker =
-  "  await t.waitFor(() => {\n    const followUp = record().reportFollowUps?.[record().tasks[0].workers[0].id];\n    assert.ok(followUp?.state === 'failed' && /ended the follow-up/.test(followUp.note));\n";
+  "  // prettier-ignore\n  await t.waitFor(() => assert.deepEqual([record().reportFollowUps?.[record().tasks[0].workers[0].id]?.state, record().inbox], ['failed', []]));\n";
 assert.equal(source.split(marker).length, 2, 'reproduction state marker');
 source = source.replace(marker, "  if (order === 'race') await publishNotice();\n" + marker);
 const lateRace = `  if (order === 'race') {

@@ -100,13 +100,8 @@ import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
 import { switchedEffort, type ProjectSessions } from './sessions.js';
 import { configureMemberGit } from './memberGitIdentity.js';
-import {
-  createThreadWorkspace,
-  readWorktreeChanges,
-  removeThreadWorkspace,
-  updateIntegrationCheckout,
-  type ThreadWorkspace,
-} from './threadWorkspace.js';
+import { createMemberWorkspace } from './memberWorkspace.js';
+import { readWorktreeChanges } from './threadWorkspace.js';
 import type {
   FailureChoice,
   LeadWake,
@@ -185,7 +180,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   /** The workers' chats the last run left working, each until it takes a turn. */
   private readonly leftWorking = new Set<string>();
   private readonly startingWorkers = new Set<string>();
-  private readonly updatingCheckouts = new Map<string, Promise<void>>();
+  private readonly updatingCheckouts = new Map<string, Promise<string | undefined>>();
   private readonly memberFolders: MemberFolders;
   private readonly mergedWorktrees: MergedWorktreeCleanup;
   private readonly desk: DispatchDesk;
@@ -2433,8 +2428,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         { skipLeadConfirmation: input.moved === true },
       );
     };
-    if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-    checkAllowed();
+    const requireCurrent = () => {
+      if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+      checkAllowed();
+    };
+    requireCurrent();
     const record = this.projects.leadRecord(projectId);
     const key = workspaceKey(projectId, input.workerId);
     if (this.startingWorkers.has(key) || this.doneAutoFixes.has(key))
@@ -2443,7 +2441,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       throw new Error(`Close ${input.taskId}'s previous worker chat before restarting.`);
     const task = record.tasks.find((t) => t.id === input.taskId);
     const existing = task?.workers.find((w) => w.id === input.workerId);
-    let created: ThreadWorkspace | undefined;
+    let created: Awaited<ReturnType<typeof createMemberWorkspace>> | undefined;
     let worktreeRegistration: Awaited<ReturnType<typeof registerProjectCheckout>> | undefined;
     let started = false;
     const removeUnstartedWorktree = async () => {
@@ -2457,7 +2455,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       )
         return;
       created = undefined;
-      await removeThreadWorkspace(record.cwd, workspace).catch((error: unknown) => {
+      await workspace.remove().catch((error: unknown) => {
         console.error(`Could not remove ${input.taskId}'s unused worktree:`, error);
       });
     };
@@ -2490,24 +2488,26 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         workspace = { worktree: existing.worktree, branch: existing.branch };
       } else {
         const skipRemoteFetch = restrictsNetwork(this.projects, projectId);
-        if (record.integrationBranch && !input.reviewBase && !skipRemoteFetch) {
+        let base = input.reviewBase;
+        if (!base && record.integrationBranch && !record.baseBranch && !skipRemoteFetch) {
           let update = this.updatingCheckouts.get(record.cwd);
           if (!update) {
-            update = updateIntegrationCheckout(record.cwd, record.integrationBranch).finally(() =>
+            update = startingPoint(record, true).finally(() =>
               this.updatingCheckouts.delete(record.cwd),
             );
             this.updatingCheckouts.set(record.cwd, update);
           }
-          await update;
-          if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-          checkAllowed();
-        }
-        created = await createThreadWorkspace({
-          cwd: record.cwd,
-          title: input.taskId,
-          base: input.reviewBase ?? (await startingPoint(record, !skipRemoteFetch)),
-          branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
-        });
+          base = await update;
+        } else base ??= await startingPoint(record, !skipRemoteFetch);
+        created = await createMemberWorkspace(
+          {
+            cwd: record.cwd,
+            title: input.taskId,
+            base,
+            branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
+          },
+          requireCurrent,
+        );
         await configureMemberGit(created.cwd, isCurrent, checkAllowed);
         workspace = { worktree: created.cwd, branch: created.branch };
         worktreeRegistration = await registerProjectCheckout({
@@ -2526,8 +2526,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           return undefined;
         });
       }
-      if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-      checkAllowed();
+      requireCurrent();
       if (input.queue) {
         const queued = { ...workspace, ports: null };
         await bindWorkspace(queued);
@@ -2538,8 +2537,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         this.portRanges.allocate(key),
         this.loadDefaultBranch(record.cwd),
       ]);
-      if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-      checkAllowed();
+      requireCurrent();
       const assignment = {
         worktree: workspace.worktree,
         branch: workspace.branch,

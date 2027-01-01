@@ -9,7 +9,7 @@ import type {
 
 import { effectivePermissionToolUses } from '../automations/permissionPolicy.js';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
-import { git } from '../gitWorktrees.js';
+import { git, HOOKS_OFF, resolveCommit } from '../gitWorktrees.js';
 import { objectValue } from '../values.js';
 import {
   classifyApproval,
@@ -17,6 +17,7 @@ import {
   type GateApproval,
   type MemberGate,
 } from './gateApproval.js';
+import { updateIntegrationCheckout } from './threadWorkspace.js';
 import type { ProjectRecord } from './types.js';
 
 /* Which branch a Project's new tasks start from, and which folders besides their
@@ -109,16 +110,48 @@ export async function readEnvironment(record: ProjectRecord): Promise<ProjectEnv
 
 const shortName = (ref: string) => ref.replace(/^refs\/(?:heads|remotes)\//, '');
 
+async function integrationStartingPoint(cwd: string, branch: string, fetch: boolean) {
+  const name = branch.replace(/^refs\/heads\//, '');
+  const local = `refs/heads/${name}`;
+  const fork = `refs/remotes/fork/${name}`;
+  const hasFork = (await git(cwd, ['remote'])).split('\n').includes('fork');
+  let stale = false;
+  if (hasFork && fetch) {
+    try {
+      await git(
+        cwd,
+        [...HOOKS_OFF, 'fetch', '--quiet', '--no-write-fetch-head', 'fork', `+${local}:${fork}`],
+        10_000,
+      );
+    } catch {
+      stale = true;
+    }
+  } else if (!hasFork && fetch) {
+    await updateIntegrationCheckout(cwd, name);
+  }
+  const integration =
+    (hasFork && (await resolveCommit(cwd, fork))) || (await resolveCommit(cwd, local));
+  const commit = integration || (await resolveCommit(cwd));
+  if (stale) console.warn(`Could not refresh fork/${name}. Starting from local commit ${commit}.`);
+  else if (!integration)
+    console.warn(`No local ref for ${name}. Starting from checkout commit ${commit}.`);
+  return commit || undefined;
+}
+
 /**
- * The commit-ish a new task's checkout starts from: undefined for the Project
- * branch. `fetch` is off where the user forbade the network.
+ * The commit-ish a new task's checkout starts from. `fetch` is off where the
+ * user forbade the network.
  */
 export async function startingPoint(
-  record: ProjectRecord,
+  record: Pick<ProjectRecord, 'cwd' | 'baseBranch' | 'integrationBranch'>,
   fetch: boolean,
 ): Promise<string | undefined> {
   const ref = record.baseBranch;
-  if (!ref) return undefined;
+  if (!ref) {
+    return record.integrationBranch
+      ? integrationStartingPoint(record.cwd, record.integrationBranch, fetch)
+      : undefined;
+  }
   const gone = () =>
     new Error(
       `This Project starts new tasks from ${shortName(ref)}, which no longer exists. Nothing was started. Tell the user, who can choose another branch in the Project's settings.`,

@@ -7,6 +7,7 @@ import { harnessNames as names } from '../providers/harnessNames.js';
 import type { Named, WorkShape } from './dispatchRouting.js';
 import { dropProjectStops } from './dispatchStops.js';
 import type { ProjectRecord } from './types.js';
+import { changeUnattended } from './unattended.js';
 
 const roleOf = (shape: Pick<WorkShape, 'kind'>): ProjectRole =>
   shape.kind === 'review' ? 'reviewers' : 'workers';
@@ -55,7 +56,9 @@ export function fromProject(
 export function changedPreferences(
   record: ProjectRecord,
   change: Exclude<ProjectPreferenceChange, ProjectEnvironmentChange>,
+  now: number,
 ): { record: ProjectRecord; tell?: string } {
+  if (change.kind === 'unattended') return changeUnattended(record, change.enabled, now);
   if (change.kind === 'notify')
     return { record: { ...record, notify: change.notify ?? undefined } };
   const saved: ProjectRecord['models'] = {

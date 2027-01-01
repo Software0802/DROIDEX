@@ -153,6 +153,68 @@ test('only Bypass on the lead vetoes a provider shortcut for an ordinary worker 
   assert.deepEqual(record().waiting, []);
 });
 
+test('unattended permissions keep user gates and review the full command in the lead wake', async (t) => {
+  const { h, lead, ask, record, projects, id, decide, ticket, answer, call, flush } =
+    await reviewingLead(t);
+  assert.equal(await h.manager.setAutonomy(lead, 'high'), true);
+  const chat = h.provider.session('lead');
+  await chat.waitForPrompts(2);
+  await projects.setPreferences(id, { kind: 'unattended', enabled: true });
+  await chat.waitForPrompts(3);
+  await h.waitForIdle();
+  const outside = ask('outside', undefined, { type: 'edit', path: '/Users/outside/change.ts' });
+  assert.equal(await outside, 'refuse');
+  assert.equal(await ask('outside-shell', 'echo test > /Users/outside/change.ts'), 'refuse');
+  assert.equal(await ask('opaque', 'node ./unknown-script.js'), 'refuse');
+  assert.deepEqual(record().waiting, []);
+  for (const command of [
+    'git push origin main',
+    'npm publish',
+    'rm ./build-output',
+    'stripe charges create',
+    'mail someone@example.invalid',
+    'gh auth login',
+  ]) {
+    const pending = ask(command, command);
+    await t.waitFor(() => assert.equal(record().waiting[0]?.kind, 'gate'));
+    assert.ok(!record().inbox.some((wake) => wake.nativeRequest));
+    await answer('Deny');
+    assert.equal(await pending, 'refuse');
+  }
+  const command = 'git status --short';
+  const cwd = record().tasks[0].workers[0].worktree;
+  assert.ok(cwd);
+  const before = chat.prompts.length;
+  const review = chat.deferNextStream();
+  try {
+    const approved = ask('local', command, { command, cwd });
+    await chat.waitForPrompts(before + 1);
+    const prompt = chat.prompts.at(-1);
+    assert.ok(prompt?.includes(JSON.stringify(command)));
+    assert.ok(prompt?.includes(JSON.stringify(cwd)));
+    await decide(ticket(), 'allow');
+    assert.equal(await approved, 'proceed_once');
+    await call(
+      'ask_user',
+      { only_user_for: 'choice', question: 'Which label?', options: ['A', 'B'] },
+      /reversible/,
+    );
+    await call('ask_user', {
+      only_user_for: 'sign-in',
+      question: 'Can you sign in?',
+      options: ['Done', 'Later'],
+    });
+    await flush();
+    assert.equal(record().unattended?.approvalCount, 1);
+    assert.equal(record().waiting[0]?.kind, 'question');
+  } finally {
+    review.resolve();
+  }
+  await projects.setPreferences(id, { kind: 'unattended', enabled: false });
+  assert.ok(record().unattended?.endedAt);
+  assert.equal(await ask('attended', command), 'proceed_once');
+});
+
 test('Bypass cannot delegate gates, persistent access, opaque steps or the lead’s own request', async (t) => {
   const { h, lead, ask, call, record, openGate, answer, flush } = await reviewingLead(t);
   for (const [name, command, raw] of [
@@ -268,10 +330,12 @@ test('a busy lead gets one wake and an unanswered turn leaves no reusable approv
     await turn;
     await chat.waitForPrompts(3);
     assert.equal(h.manager.sessionSummary(lead)?.permissionReview, true);
-    assert.equal(chat.prompts[2].split(id).length, 2);
-    assert.equal(chat.prompts[2].split(ignored.requestId).length, 2);
-    assert.ok(!chat.prompts[2].includes('git status'));
-    await call('list_agents', {});
+    assert.equal(chat.prompts[2].split(`is asking for permission (${id})`).length, 2);
+    assert.equal(
+      chat.prompts[2].split(`is asking for permission (${ignored.requestId})`).length,
+      2,
+    );
+    assert.match(chat.prompts[2], /"command":"git status","cwd":/);
     await decide(id, 'allow');
     assert.equal(await first, 'proceed_once');
     delivery.resolve();
@@ -355,7 +419,7 @@ test('Auto-fix cannot answer or consume a permission queued for the next lead tu
     assert.equal(receipt.status, 'accepted');
     await receipt.settled;
     await chat.waitForPrompts(4);
-    assert.equal(chat.prompts[3].split(id).length, 2);
+    assert.equal(chat.prompts[3].split(`is asking for permission (${id})`).length, 2);
     reading.resolve();
     await listing;
     await late;
@@ -396,34 +460,41 @@ test('the same provider id in two workers cannot transfer a decision', async (t)
   await call('start_agent', { ...start, task: 'T2' });
   await another.waitForPrompts(1);
   await h.waitForIdle();
-  const appSessionId = record().tasks[1].workers[0].appSessionId;
-  assert.ok(appSessionId);
-  const first = ask('one', 'git status');
-  const second = h.manager.interactions.interactionsFor({ id: appSessionId }).requestApproval({
-    request: {
-      appSessionId,
-      requestId: 'one',
-      kind: 'edit',
-      title: 'Edit',
-      detail: 'file.ts',
-      raw: { path: 'file.ts' },
-      canAlwaysAllow: false,
-    },
-    confirmationType: 'edit',
-  });
-  await flush();
-  const id = ticket();
-  const other = record().inbox.find(
-    (w) => w.nativeRequest?.appSessionId === appSessionId,
-  )?.nativeRequest;
-  assert.ok(other);
-  assert.notEqual(other.requestId, id);
-  assert.match(await call('list_agents', {}), /file\.ts/);
-  await decide(other.requestId, 'allow', /no request/);
-  await decide(id, 'deny');
-  assert.equal(await first, 'refuse');
-  await call('answer_agent', { task: 'T2', request_id: other.requestId, option: 'allow' });
-  assert.equal(await second, 'proceed_once');
+  await t.waitFor(() => assert.deepEqual(record().inbox, []));
+  await h.waitForIdle();
+  const review = h.provider.session('lead').deferNextStream();
+  try {
+    const appSessionId = record().tasks[1].workers[0].appSessionId;
+    assert.ok(appSessionId);
+    const first = ask('one', 'git status');
+    const second = h.manager.interactions.interactionsFor({ id: appSessionId }).requestApproval({
+      request: {
+        appSessionId,
+        requestId: 'one',
+        kind: 'edit',
+        title: 'Edit',
+        detail: 'file.ts',
+        raw: { path: 'file.ts' },
+        canAlwaysAllow: false,
+      },
+      confirmationType: 'edit',
+    });
+    await flush();
+    const id = ticket();
+    const other = record().inbox.find(
+      (w) => w.nativeRequest?.appSessionId === appSessionId,
+    )?.nativeRequest;
+    assert.ok(other);
+    assert.notEqual(other.requestId, id);
+    assert.match(await call('list_agents', { request_id: other.requestId }), /file\.ts/);
+    await decide(other.requestId, 'allow', /no request/);
+    await decide(id, 'deny');
+    assert.equal(await first, 'refuse');
+    await call('answer_agent', { task: 'T2', request_id: other.requestId, option: 'allow' });
+    assert.equal(await second, 'proceed_once');
+  } finally {
+    review.resolve();
+  }
 });
 
 test('a failed delivery withdraws that request and does not stall a later one', async (t) => {

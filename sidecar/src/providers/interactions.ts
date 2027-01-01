@@ -44,6 +44,7 @@ export type QuestionOutcome = QuestionAnswer[] | 'dismissed' | 'unsent';
 // A session's side of the user interactions a provider runtime needs. Provider
 // adapters translate their own callbacks into these calls and nothing else.
 export interface ProviderInteractions {
+  projectUnattended?(): boolean;
   /** Turn policy can veto a provider's local autonomy shortcut. */
   requiresApprovalReview?(
     kind: PermissionRequest['kind'],

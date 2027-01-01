@@ -1085,14 +1085,16 @@ export class ProjectService {
 
   setPreferences(projectId: string, change: ProjectPreferenceChange): Promise<ProjectView> {
     return this.change(async () => {
-      if (change.kind !== 'model' && change.kind !== 'notify') {
+      if (change.kind !== 'model' && change.kind !== 'notify' && change.kind !== 'unattended') {
         const changed = await environmentChanged(this.record(projectId), change);
         return this.view(await this.replace(changed));
       }
-      const { record, tell } = changedPreferences(this.record(projectId), change);
+      const { record, tell } = changedPreferences(this.record(projectId), change, this.now());
       // An archived Project takes no wake.
       const wake = tell && record.archivedAt === undefined && this.leadWake('report', tell);
-      const inbox = wake ? this.appendWake(record, wake) : record.inbox;
+      const inbox = wake
+        ? this.appendWake(record, wake, change.kind === 'unattended')
+        : record.inbox;
       const saved = await this.replace({ ...record, inbox });
       await this.writeLeadAfter(saved);
       return this.view(saved);
@@ -3059,10 +3061,14 @@ export class ProjectService {
     );
   }
 
-  private appendWake(record: ProjectRecord, wake: LeadWake) {
+  private appendWake(record: ProjectRecord, wake: LeadWake, fromSettings = false) {
     if (!wake.text.trim()) throw new Error('A wake needs text.');
     // The user's own messages are never refused, even when reports fill the inbox.
-    if ((wake.kind === 'report' || wake.kind === 'bot') && record.inbox.length >= INBOX_LIMIT)
+    if (
+      !fromSettings &&
+      (wake.kind === 'report' || wake.kind === 'bot') &&
+      record.inbox.length >= INBOX_LIMIT
+    )
       throw new Error(
         `The lead already has ${String(INBOX_LIMIT)} wakes waiting. Try again once it has read them.`,
       );

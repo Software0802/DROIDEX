@@ -1,9 +1,13 @@
+const process = require('node:process');
 const base = require('./electron-builder.config.cjs');
 const { version } = require('./package.json');
 
 const appId = 'app.software0802.droidex.dev';
 const productName = 'DROIDEX Dev';
-const isWalkBuild = process.env.DROIDEX_WINDOWS_WALK === '1';
+const variant = process.env.DROIDEX_WINDOWS_PACKAGE;
+const isWalkBuild = variant === 'walk';
+const isPreviousBuild = variant === 'previous';
+const runNumber = process.env.GITHUB_RUN_NUMBER;
 
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
@@ -15,12 +19,15 @@ module.exports = {
   extraMetadata: {
     appUserModelId: appId,
     homepage: 'https://github.com/Software0802/DROIDEX',
-    ...(process.env.GITHUB_RUN_NUMBER && {
-      version: `${version}-preview.${process.env.GITHUB_RUN_NUMBER}`,
+    ...(runNumber && {
+      version: `${version}-preview.${isPreviousBuild ? Number(runNumber) - 1 : runNumber}`,
     }),
     ...(isWalkBuild && { main: 'walk.cjs' }),
   },
-  directories: { ...base.directories, output: isWalkBuild ? 'release/walk' : 'release' },
+  directories: {
+    ...base.directories,
+    output: isWalkBuild || isPreviousBuild ? `release/${variant}` : 'release',
+  },
   files: [
     ...base.files,
     '!electron/dist/simulator-trace/**',

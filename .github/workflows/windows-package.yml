@@ -59,11 +59,10 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Package the preceding preview version for the upgrade check
-        run: |
-          $env:GITHUB_RUN_NUMBER = [string]([int]$env:GITHUB_RUN_NUMBER - 1)
-          npx --no-install electron-builder --win --x64 --publish never -c electron-builder.win.config.cjs -c.directories.output=release/previous
+        run: npx electron-builder --win --x64 --publish never --config electron-builder.win.config.cjs
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          DROIDEX_WINDOWS_PACKAGE: previous
       - name: Install, open, upgrade and uninstall the delivery package
         timeout-minutes: 12
         run: |
@@ -76,12 +75,12 @@ jobs:
           EVIDENCE_DIR: ${{ github.workspace }}/evidence/windows
       - name: Package the walkthrough build
         run: |
-          npx --no-install electron-builder --win --x64 --publish never -c electron-builder.win.config.cjs
+          npx electron-builder --win --x64 --publish never --config electron-builder.win.config.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/windows/compare-packages.mjs release/win-unpacked release/walk/win-unpacked
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          DROIDEX_WINDOWS_WALK: '1'
+          DROIDEX_WINDOWS_PACKAGE: walk
       - name: Walk through the installed app
         run: |
           $installers = @(Get-ChildItem release/walk -Filter 'DROIDEX-Dev-TEST-ONLY-*-Setup.exe' -File)

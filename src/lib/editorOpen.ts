@@ -18,9 +18,7 @@ export type EditorId = (typeof EDITOR_OPTIONS)[number]['id'];
 export type EditorTarget = 'codebase' | 'diff';
 
 export function editorOptions() {
-  return supportsMacFeatures()
-    ? EDITOR_OPTIONS
-    : EDITOR_OPTIONS.filter(({ id }) => id !== 'xcode');
+  return supportsMacFeatures() ? EDITOR_OPTIONS : EDITOR_OPTIONS.filter(({ id }) => id !== 'xcode');
 }
 
 const DEFAULT_EDITOR_STORAGE_KEY = 'droid-default-editor';

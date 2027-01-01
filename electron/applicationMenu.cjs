@@ -7,7 +7,10 @@ function createApplicationMenuTemplate(options) {
   const isWindows = options.platform === 'win32';
   // Cmd/Ctrl+W closes the renderer's active tab, so the window takes the
   // browser's close-window chord instead.
-  const closeWindowItem = { role: 'close', accelerator: isWindows ? 'Alt+F4' : 'CmdOrCtrl+Shift+W' };
+  const closeWindowItem = {
+    role: 'close',
+    accelerator: isWindows ? 'Alt+F4' : 'CmdOrCtrl+Shift+W',
+  };
   const reloadItem = () => ({
     label: `Reload ${options.appName}`,
     accelerator: 'CmdOrCtrl+R',
@@ -90,7 +93,12 @@ function createApplicationMenuTemplate(options) {
         },
         ...(isWindows
           ? []
-          : [{ label: 'View Latest Release', click: () => options.openExternal(LATEST_RELEASE_URL) }]),
+          : [
+              {
+                label: 'View Latest Release',
+                click: () => options.openExternal(LATEST_RELEASE_URL),
+              },
+            ]),
       ],
     },
   ];

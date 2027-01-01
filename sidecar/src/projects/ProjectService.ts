@@ -123,6 +123,7 @@ import {
   reconcileTasks,
   reconcileWaiting,
   reviewConflict,
+  applyWorkerReport,
   rollbackGateAnswerToRecord,
   sessionOwners,
   startItemId,
@@ -155,11 +156,8 @@ export type {
   TrustedUserMessageInput,
   TrustedUserMessageResult,
 };
-import {
-  countChangedFiles,
-  createIntegrationWorkspace,
-  removeThreadWorkspace,
-} from './threadWorkspace.js';
+import { createIntegrationWorkspace, removeThreadWorkspace } from './threadWorkspace.js';
+import { measureWorkerChanges, workerDiff } from './workerDiff.js';
 import type {
   AcceptanceCondition,
   ContributorIdentity,
@@ -2790,42 +2788,47 @@ export class ProjectService {
     const terminal = edit.status === 'done' || edit.status === 'stopped';
     const report = message ?? (terminal ? `${edit.taskId} ${edit.status}` : undefined);
     // Counted before the save takes its turn, so a slow Git holds up no other write.
-    const { worktree, baseCommit } = edit.worker;
-    const changedFiles =
-      report && worktree && baseCommit ? await countChangedFiles(worktree, baseCommit) : undefined;
+    const changes = report
+      ? await measureWorkerChanges(this.leadRecord(projectId), edit.worker)
+      : undefined;
     return this.change(async () => {
       const record = this.leadRecord(projectId);
       edit.checkCurrent();
       await this.checkWorkerEdit(projectId, edit);
-      const worker = { ...edit.worker };
-      const next = {
-        ...record,
-        tasks: mapWorkers(record.tasks, (w) => (w === edit.worker ? worker : w)).map((t) =>
-          t.id === edit.taskId ? { ...t, handoffFrom: worker.id } : t,
-        ),
-      };
+      edit.checkCurrent();
+      const { worker, next } = applyWorkerReport(record, edit, report, terminal, changes);
       if (report) {
-        const questionId = worker.pendingQuestion?.requestId;
-        if (terminal && questionId) next.inbox = record.inbox.filter(({ id }) => id !== questionId);
         const wake = `${edit.taskId} (${worker.id}, ${worker.label}, ${harnessNames[worker.harness]}) reported ${edit.status}: ${report}`;
         next.inbox = this.appendWake(next, this.leadWake('report', wake));
-        worker.lastReport = report
-          .trim()
-          .split(/\r\n?|\n/, 1)[0]
-          .trim();
-        worker.reportedAt = Date.now();
-        if (changedFiles === undefined) delete worker.changedFiles;
-        else worker.changedFiles = changedFiles;
-      }
-      if (terminal) {
-        worker.state = edit.status === 'done' ? 'done' : 'stopped';
-        delete worker.resumeState;
-        delete worker.pendingQuestion;
-        delete worker.ports;
       }
       const saved = await this.saveHandoff(next, worker, edit);
       if (report) await this.writeLeadAfter(saved);
       return { sent: report !== undefined, terminal };
+    });
+  }
+
+  async readWorkerDiff(projectId: string, workerId: string) {
+    const record = this.record(projectId);
+    const worker = workersOf(record.tasks).find((w) => w.id === workerId);
+    if (!worker) throw new Error('That Project worker no longer exists.');
+    const { diff, commits } = await workerDiff(record, worker);
+    return this.change(async () => {
+      const latest = this.record(projectId);
+      if (!workersOf(latest.tasks).includes(worker)) return null;
+      if (
+        commits &&
+        !isDeepStrictEqual(commits, worker.changeCommits) &&
+        latest.archivedAt === undefined &&
+        !worker.pendingStart
+      ) {
+        await this.replace({
+          ...latest,
+          tasks: mapWorkers(latest.tasks, (w) =>
+            w === worker ? { ...w, changeCommits: commits } : w,
+          ),
+        });
+      }
+      return diff;
     });
   }
 

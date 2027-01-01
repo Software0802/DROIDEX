@@ -246,6 +246,7 @@ const commandSchema = z.discriminatedUnion('type', [
     .strict(),
   z.object({ type: z.literal('project.plan.read'), ...project }).strict(),
   z.object({ type: z.literal('project.worker.plan.read'), ...project, appSessionId: id }).strict(),
+  z.object({ type: z.literal('project.worker.diff.read'), ...project, workerId: id }).strict(),
   z.object({ type: z.literal('project.context.read'), ...project }).strict(),
   z
     .object({ type: z.literal('project.notes.search'), ...project, query: z.string().max(200) })
@@ -292,6 +293,7 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.plan.read',
   'project.file.read',
   'project.worker.plan.read',
+  'project.worker.diff.read',
   'project.context.read',
   'project.notes.search',
   'project.environment.read',
@@ -781,6 +783,10 @@ async function runCommand(
         const todos = await readPlan(appSessionId);
         return { type: 'project.worker.plan.result', requestId, ok: true, todos };
       }
+      case 'project.worker.diff.read': {
+        const diff = await projects.readWorkerDiff(command.projectId, command.workerId);
+        return { type: 'project.worker.diff.result', requestId, ok: true, diff };
+      }
       case 'project.environment.read': {
         const environment = await projects.environment(command.projectId);
         return { type: 'project.environment.result', requestId, ok: true, environment };
@@ -842,6 +848,8 @@ function resultType(commandType: string): Reply['type'] {
       return 'project.file.result';
     case 'project.worker.plan.read':
       return 'project.worker.plan.result';
+    case 'project.worker.diff.read':
+      return 'project.worker.diff.result';
     case 'project.plan.read':
       return 'project.plan.result';
     case 'project.detail.read':

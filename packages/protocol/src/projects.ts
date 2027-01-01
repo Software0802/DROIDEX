@@ -1,6 +1,7 @@
 import type { z } from 'zod/v3';
 import type {
   projectWorkerViewSchema,
+  projectWorkerDiffSchema,
   projectTaskViewSchema,
   projectToldSchema,
   projectWaitingSchema,
@@ -34,6 +35,7 @@ import type {
 import type { ProviderKind } from './harnesses.js';
 
 export const PROJECT_PROTOCOL_VERSION = 2;
+export type ProjectWorkerDiff = z.infer<typeof projectWorkerDiffSchema>;
 
 /** Where a task stands, as the Project's Plan shows it. */
 export const PROJECT_TASK_STATES = [
@@ -512,6 +514,12 @@ export type ProjectCommand =
       projectId: string;
       appSessionId: string;
       clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.worker.diff.read';
+      requestId: string;
+      projectId: string;
+      workerId: string;
     }
   | {
       type: 'project.environment.read';

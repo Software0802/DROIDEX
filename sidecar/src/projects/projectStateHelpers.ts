@@ -48,6 +48,7 @@ import type {
   WorktreeRegistration,
 } from './types.js';
 import { isUnattended, waitForReset } from './unattended.js';
+import type { measureWorkerChanges } from './workerDiff.js';
 
 const COMMAND_GRANT_LIMIT = 8;
 
@@ -116,6 +117,56 @@ export function sessionOwners(records: readonly ProjectRecord[]): Map<string, Pr
 
 export function workersOf(tasks: readonly ProjectTask[]) {
   return tasks.flatMap((task) => task.workers);
+}
+
+export function applyWorkerReport(
+  record: ProjectRecord,
+  edit: { taskId: string; worker: ProjectWorker; status: string },
+  report: string | undefined,
+  terminal: boolean,
+  changes: Awaited<ReturnType<typeof measureWorkerChanges>> | undefined,
+) {
+  const task = record.tasks.find((t) => t.id === edit.taskId);
+  const current = task?.workers.find((w) => w.id === edit.worker.id);
+  if (
+    !current ||
+    current.assignmentId !== edit.worker.assignmentId ||
+    current.worktree !== edit.worker.worktree
+  )
+    throw new Error('This task’s worker changed. Try reporting again.');
+  const worker = { ...current };
+  const next = {
+    ...record,
+    tasks: record.tasks.map((t) =>
+      t === task
+        ? {
+            ...t,
+            handoffFrom: worker.id,
+            workers: t.workers.map((w) => (w === current ? worker : w)),
+          }
+        : t,
+    ),
+  };
+  if (report) {
+    const questionId = worker.pendingQuestion?.requestId;
+    if (terminal && questionId) next.inbox = record.inbox.filter(({ id }) => id !== questionId);
+    worker.lastReport = report
+      .trim()
+      .split(/\r\n?|\n/, 1)[0]
+      .trim();
+    worker.reportedAt = Date.now();
+    if (changes?.count !== undefined) worker.changedFiles = changes.count;
+    else if (changes?.legacy) delete worker.changedFiles;
+    if (changes?.commits && current.changeCommits === edit.worker.changeCommits)
+      worker.changeCommits = changes.commits;
+  }
+  if (terminal) {
+    worker.state = edit.status === 'done' ? 'done' : 'stopped';
+    delete worker.resumeState;
+    delete worker.pendingQuestion;
+    delete worker.ports;
+  }
+  return { worker, next };
 }
 
 export function mapWorkers(tasks: ProjectTask[], edit: (worker: ProjectWorker) => ProjectWorker) {
@@ -906,6 +957,7 @@ export function projectView(
               changedFiles,
               worktree,
               baseCommit,
+              changeCommits,
               cleanup,
             }) => ({
               id,
@@ -919,8 +971,9 @@ export function projectView(
               ...(lastReport && { lastReport }),
               ...(reportedAt !== undefined && { reportedAt }),
               ...(changedFiles !== undefined && { changedFiles }),
-              // Its chat has moved, where a diff from this base would show others' work.
-              ...(worktree && baseCommit && cleanup?.state !== 'removed' && { baseCommit }),
+              ...(worktree &&
+                baseCommit &&
+                (cleanup?.state !== 'removed' || changeCommits) && { baseCommit }),
               // Turned off, nothing rechecks it, so the reason would go stale.
               ...(cleanup?.state === 'kept' && record.autoCleanup !== false && { cleanup }),
               ...(record.dispatch?.routes[id] && { route: record.dispatch.routes[id] }),
@@ -1386,6 +1439,7 @@ export function buildFinishedWorkerStartTasks(params: {
       delete settled.worktree;
       delete settled.branch;
       delete settled.baseCommit;
+      delete settled.changeCommits;
     }
     delete settled.resumeState;
     delete settled.appSessionId;

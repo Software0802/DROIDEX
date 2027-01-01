@@ -1,5 +1,5 @@
 import { lazy, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Maximize, PanelRight } from '@droidex/icons';
+import { Maximize, PanelRight, Pin, PinOff } from '@droidex/icons';
 import type { ArtifactRecord, ProjectPlan, ProjectView } from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
@@ -14,8 +14,9 @@ import { composerDraftKey } from '../composer-drafts/composerDrafts';
 import { openArtifact } from '../library/openedArtifact';
 import { ContextDocView, contextDocTitle } from './ContextDocView';
 import { ContextTab } from './ContextTab';
+import type { NoteListView } from './NoteList';
 import { OutputsPage } from './OutputsPage';
-import { useProjectContext } from './projectContext';
+import { pinNote, useProjectContext } from './projectContext';
 import { ArtifactView, EvidenceArtifactView, HandoffView } from './PanelPreviews';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { ProjectDetailView, type ProjectDetailSection } from './ProjectDetailView';
@@ -116,6 +117,8 @@ export function ProjectPanel({
     project,
     view ? view.kind === 'doc' || view.kind === 'task' : tab === 'context',
   );
+  const [notesView, setNotesView] = useState<NoteListView>({ query: '', open: {} });
+  const contextOffset = useRef(0);
   // Kept here, so the home comes back as it was left.
   const [folded, setFolded] = useState<FoldedGroups>({});
   const homeOffset = useRef(0);
@@ -194,6 +197,8 @@ export function ProjectPanel({
   let body: ReactNode;
   let action: ReactNode = null;
   let face: ReactNode = null;
+  /** A note's view gives the header to its own action. */
+  let hides = true;
   if (!view && tab === 'context') {
     title = 'Context';
     body = (
@@ -202,6 +207,9 @@ export function ProjectPanel({
         context={context}
         unfolded={unfolded}
         onUnfold={setUnfolded}
+        notesView={notesView}
+        onNotesView={setNotesView}
+        offsetRef={contextOffset}
         onOpenDoc={(id) => {
           openWithReturnFocus({ kind: 'doc', id }, `doc:${id}`);
         }}
@@ -259,6 +267,22 @@ export function ProjectPanel({
     );
   } else if (view.kind === 'doc') {
     title = contextDocTitle(view.id);
+    const note = context.value?.notes.find(({ path }) => path === view.id);
+    if (note) hides = false;
+    if (note && note.path !== 'PLAN.md')
+      action = (
+        <Tooltip label={note.pinned ? 'Stop giving it to every task' : 'Give it to every task'}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={note.pinned ? PinOff : Pin}
+            aria-label={note.pinned ? 'Stop giving it to every task' : 'Give it to every task'}
+            onClick={() => {
+              pinNote(project.id, context, note.path, !note.pinned);
+            }}
+          />
+        </Tooltip>
+      );
     body = (
       <ContextDocView
         key={view.id}
@@ -487,7 +511,7 @@ export function ProjectPanel({
             </div>
           )}
           {action}
-          {hidePanel}
+          {hides && hidePanel}
         </header>
       )}
       {view ? (

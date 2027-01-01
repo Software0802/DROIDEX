@@ -16,7 +16,7 @@ import {
 } from '@droidex/protocol/wire';
 
 import { effectiveDowngradeProtection } from './projectIsolation.js';
-import { changeProjectContext, readProjectContext } from './projectStartPack.js';
+import { changeProjectContext, readProjectContext, searchNotes } from './projectStartPack.js';
 import { type ProjectUsagePort, readProjectUsage } from './projectUsage.js';
 import type { ProjectRuntime } from './ProjectRuntime.js';
 import type { ProjectService } from './ProjectService.js';
@@ -271,6 +271,9 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.worker.plan.read'), ...project, appSessionId: id }).strict(),
   z.object({ type: z.literal('project.worker.diff.read'), ...project, workerId: id }).strict(),
   z.object({ type: z.literal('project.context.read'), ...project }).strict(),
+  z
+    .object({ type: z.literal('project.notes.search'), ...project, query: z.string().max(200) })
+    .strict(),
   z.object({ type: z.literal('project.environment.read'), ...project }).strict(),
   z.object({ type: z.literal('project.usage.read'), ...project }).strict(),
   z
@@ -316,6 +319,7 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.worker.plan.read',
   'project.worker.diff.read',
   'project.context.read',
+  'project.notes.search',
   'project.environment.read',
   'project.usage.read',
 ]);
@@ -824,6 +828,10 @@ async function runCommand(
         const context = await readProjectContext(projects, command.projectId);
         return { type: 'project.context.result', requestId, ok: true, context };
       }
+      case 'project.notes.search': {
+        const paths = await searchNotes(projects, command.projectId, command.query);
+        return { type: 'project.notes.result', requestId, ok: true, paths };
+      }
       case 'project.usage.read': {
         if (!options?.usage) throw new Error('Usage cannot be read here.');
         const usage = await readProjectUsage(projects, command.projectId, options.usage);
@@ -864,6 +872,8 @@ function resultType(commandType: string): Reply['type'] {
       return 'project.environment.result';
     case 'project.context.read':
       return 'project.context.result';
+    case 'project.notes.search':
+      return 'project.notes.result';
     case 'project.usage.read':
       return 'project.usage.result';
     case 'project.file.read':

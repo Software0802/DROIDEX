@@ -534,6 +534,11 @@ export const projectContextResultSchema = z.discriminatedUnion('ok', [
   failure.extend({ type: z.literal('project.context.result') }),
 ]);
 
+export const projectNotesResultSchema = z.discriminatedUnion('ok', [
+  success.extend({ type: z.literal('project.notes.result'), paths: z.array(nonEmptyStr) }),
+  failure.extend({ type: z.literal('project.notes.result') }),
+]);
+
 export const projectEnvironmentResultSchema = z.discriminatedUnion('ok', [
   success.extend({
     type: z.literal('project.environment.result'),
@@ -895,6 +900,7 @@ export const projectEventSchema = z.union([
   projectWorkerDiffResultSchema,
   projectFileResultSchema,
   projectContextResultSchema,
+  projectNotesResultSchema,
   projectEnvironmentResultSchema,
   projectUsageResultSchema,
   projectDetailResultSchema,

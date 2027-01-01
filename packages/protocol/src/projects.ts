@@ -549,6 +549,13 @@ export type ProjectCommand =
       clientProtocolVersion?: number;
     }
   | {
+      type: 'project.notes.search';
+      requestId: string;
+      projectId: string;
+      query: string;
+      clientProtocolVersion?: number;
+    }
+  | {
       type: 'project.usage.read';
       requestId: string;
       projectId: string;

@@ -734,13 +734,19 @@ export class LibraryMemory {
     return rows.map(rowToMemory);
   }
 
-  standingGlobalRules(): MemoryEntry[] {
-    const rows = this.store
+  standingGlobalRules() {
+    return this.store
       .stmt(
-        "SELECT * FROM memories WHERE status = 'active' AND scope = 'preference' AND kind = 'rule' AND personal = 0 ORDER BY updated_at DESC",
+        "SELECT text, when_condition FROM memories WHERE status = 'active' AND scope = 'preference' AND kind = 'rule' AND personal = 0 ORDER BY updated_at DESC",
       )
-      .all() as MemoryRow[];
-    return rows.map(rowToMemory);
+      .all()
+      .map(({ text, when_condition }) => {
+        if (typeof text !== 'string') throw new Error('Invalid standing rule in Library memory.');
+        return {
+          text,
+          whenCondition: typeof when_condition === 'string' ? when_condition : undefined,
+        };
+      });
   }
 
   /**

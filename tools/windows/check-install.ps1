@@ -14,6 +14,7 @@ function Write-Evidence($Message) {
 
 function Invoke-Installer($Path) {
     $process = Start-Process -FilePath $Path -ArgumentList '/S' -Wait -PassThru
+    Write-Evidence "NSIS $([IO.Path]::GetFileName($Path)) exited with code $($process.ExitCode)."
     if ($process.ExitCode -ne 0) { throw "NSIS exited with $($process.ExitCode): $Path" }
 }
 
@@ -27,9 +28,47 @@ function Find-Shortcut($Folder) {
     }
 }
 
-function Get-UninstallEntry {
-    Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-        Where-Object DisplayName -eq $product
+function Get-UninstallEntries {
+    $uninstall = 'Microsoft\Windows\CurrentVersion\Uninstall'
+    foreach ($root in @('HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node')) {
+        $entries = @(Get-ItemProperty -Path "$root\$uninstall\*" -ErrorAction SilentlyContinue |
+            Where-Object { ($_.DisplayName, $_.InstallLocation, $_.UninstallString -join ' ') -match 'DROIDEX' })
+        foreach ($entry in $entries) {
+            $location = $entry.InstallLocation
+            if (-not $location) {
+                $location = (Get-ItemProperty -LiteralPath "$root\$($entry.PSChildName)" `
+                    -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation
+            }
+            [pscustomobject]@{
+                Root = $root
+                Key = "$root\$uninstall\$($entry.PSChildName)"
+                DisplayName = $entry.DisplayName
+                DisplayVersion = $entry.DisplayVersion
+                InstallLocation = $location
+                UninstallString = $entry.UninstallString
+            }
+        }
+    }
+}
+
+function Write-RegistrationEvidence($Entries) {
+    foreach ($hive in @('HKCU', 'HKLM')) {
+        $found = @($Entries | Where-Object Root -Like "${hive}:*")
+        Write-Evidence "$hive DROIDEX entries: $($found.Count)"
+        foreach ($entry in $found) {
+            Write-Evidence "  $($entry.Key) | DisplayName=$($entry.DisplayName) | DisplayVersion=$($entry.DisplayVersion) | InstallLocation=$($entry.InstallLocation) | UninstallString=$($entry.UninstallString)"
+        }
+    }
+}
+
+function Read-Registration {
+    $entries = @(Get-UninstallEntries)
+    Write-RegistrationEvidence $entries | Out-Host
+    $currentUser = @($entries | Where-Object Root -Like 'HKCU:*')
+    if ($entries.Count -ne 1 -or $currentUser.Count -ne 1 -or $currentUser[0].DisplayName -ne $product) {
+        throw "Expected one current-user uninstall entry named $product and no machine-wide entry."
+    }
+    $currentUser[0]
 }
 
 function Assert-InstalledFile($Path) {
@@ -81,8 +120,7 @@ try {
     'kept' | Set-Content -LiteralPath $sentinel
 
     Invoke-Installer $Previous
-    $previousInstall = @(Get-UninstallEntry)
-    if ($previousInstall.Count -ne 1) { throw 'Expected one previous-version uninstall entry.' }
+    $previousInstall = Read-Registration
     $exe = (Find-Shortcut $programs).Target
     if (-not $exe.StartsWith($env:LOCALAPPDATA + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw 'The app is not installed in the current user folder.'
@@ -100,23 +138,23 @@ try {
     Close-App $app
     $isolatedSentinel = Join-Path $env:DROIDEX_USER_DATA_DIR 'synthetic-profile-marker.txt'
     'kept' | Set-Content -LiteralPath $isolatedSentinel
-    Write-Evidence "Opened the preceding preview $($previousInstall[0].DisplayVersion)."
+    Write-Evidence "Opened the preceding preview $($previousInstall.DisplayVersion)."
 
     Invoke-Installer $Installer
+    $registered = Read-Registration
     $startLink = Find-Shortcut $programs
     $desktopLink = Find-Shortcut $desktop
     if ($startLink.Target -ne $exe -or $desktopLink.Target -ne $exe) {
         throw 'The upgrade moved the program or changed the shortcut targets.'
     }
-    $registered = @(Get-UninstallEntry)
-    if ($registered.Count -ne 1 -or $registered[0].DisplayVersion -eq $previousInstall[0].DisplayVersion -or
+    if ($registered.DisplayVersion -eq $previousInstall.DisplayVersion -or
         (Get-FileHash -LiteralPath $asar).Hash -eq $previousHash) {
         throw 'Expected a single uninstall entry and application payload for the new version.'
     }
     foreach ($marker in @($sentinel, $isolatedSentinel)) {
         if ((Get-Content -LiteralPath $marker) -ne 'kept') { throw "Upgrade lost $marker." }
     }
-    Write-Evidence "Upgraded in place to $($registered[0].DisplayVersion) and kept the profile."
+    Write-Evidence "Upgraded in place to $($registered.DisplayVersion) and kept the profile."
 
     $modules = Join-Path $resources 'app.asar.unpacked/node_modules'
     Assert-InstalledFile (Join-Path $modules 'node-pty/prebuilds/win32-x64/conpty.node')
@@ -163,13 +201,14 @@ try {
     foreach ($path in @($exe, $startLink.Link, $desktopLink.Link)) {
         if (Test-Path -LiteralPath $path) { throw "Uninstall left $path behind." }
     }
-    if (@(Get-UninstallEntry).Count -ne 0) { throw 'Uninstall left its registry entry behind.' }
+    if (@(Get-UninstallEntries).Count -ne 0) { throw 'Uninstall left its registry entry behind.' }
     foreach ($marker in @($sentinel, $isolatedSentinel)) {
         if ((Get-Content -LiteralPath $marker) -ne 'kept') { throw "Uninstall lost $marker." }
     }
     Write-Evidence 'Uninstalled the app and shortcuts and kept the profile.'
 } catch {
     Write-Evidence "FAILED: $($_.Exception.Message)"
+    Write-RegistrationEvidence @(Get-UninstallEntries)
     throw
 } finally {
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }

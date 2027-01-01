@@ -2,13 +2,14 @@ const base = require('./electron-builder.config.cjs');
 const { version } = require('./package.json');
 
 const appId = 'app.software0802.droidex.dev';
+const productName = 'DROIDEX Dev';
 const isWalkBuild = process.env.DROIDEX_WINDOWS_WALK === '1';
 
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   ...base,
   appId,
-  productName: 'DROIDEX Dev',
+  productName,
   forceCodeSigning: false,
   publish: null,
   extraMetadata: {
@@ -39,6 +40,7 @@ module.exports = {
   },
   nsis: {
     artifactName: `${isWalkBuild ? 'DROIDEX-Dev-TEST-ONLY' : 'DROIDEX-Dev'}-\${version}-\${arch}-Setup.\${ext}`,
+    uninstallDisplayName: productName,
     oneClick: true,
     perMachine: false,
     packElevateHelper: false,

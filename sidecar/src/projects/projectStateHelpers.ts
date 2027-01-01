@@ -739,6 +739,7 @@ export function toProtocolCleanupPreviewEntry(
   entry: WorktreeCleanupPreviewResult,
 ): ProjectCleanupPreviewEntry {
   return {
+    ...(entry.resourceKind && { resourceKind: entry.resourceKind }),
     canonicalPath: entry.canonicalPath,
     branch: entry.branch,
     verdict: entry.verdict,
@@ -930,6 +931,7 @@ export function projectView(
     ...(record.integrationBranch && { integrationBranch: record.integrationBranch }),
     ...(record.paused && { paused: true }),
     ...(record.autoCleanup === false && { autoCleanup: false }),
+    ...(record.cleanupAuthorization && { cleanupAuthorized: true }),
     ...(record.autoApprove === false && { autoApprove: false }),
     ...(record.unattended && { unattended: record.unattended }),
     ...(record.models && { models: record.models }),

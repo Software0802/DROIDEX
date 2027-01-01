@@ -52,10 +52,11 @@ export async function workerDiff(
     : '';
   if (!fork && !changeCommits) return { diff: { cwd: worktree, since: baseCommit } };
 
-  const removed = cleanup?.state === 'removed';
-  const head = removed ? '' : await commitAt(worktree, 'HEAD');
+  const saved = cleanup?.state === 'removed' || cleanup?.state === 'removing';
+  const head =
+    saved && changeCommits?.head === cleanup.head ? '' : await commitAt(worktree, 'HEAD');
   if (!head) {
-    if (!changeCommits || (removed && cleanup.head !== changeCommits.head)) return { diff: null };
+    if (!changeCommits || (saved && cleanup.head !== changeCommits.head)) return { diff: null };
     const available = await Promise.all([
       commitAt(cwd, changeCommits.base),
       commitAt(cwd, changeCommits.head),

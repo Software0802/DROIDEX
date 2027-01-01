@@ -1,3 +1,4 @@
+import type { CleanupResourceRoot } from './projectCleanupResources.js';
 import type {
   DroidProfile,
   PermissionRequest,
@@ -507,23 +508,26 @@ export interface WorktreeBorrowingRelation {
   targetSubpath: string;
 }
 
-/** Persistent ownership & identity metadata for read-only worktree cleanup preview (5.7). */
+/** Persistent ownership and identity of a managed checkout. */
 export interface WorktreeRegistration {
   id: string;
   projectId: string;
   taskId?: string;
   workerId?: string;
+  assignmentId?: string;
   originDeviceId: string;
   repoRoot: string;
   gitCommonDir: string;
   canonicalPath: string;
   directoryIdentity: string;
+  directoryBirthtimeMs?: number;
   creationEpoch: number;
   branch: string;
   sourceHead: string;
   mergeProofRef?: string;
   lockfileEnvDigest?: string;
   managedManifest?: string[];
+  resourceRoot?: CleanupResourceRoot;
   borrowingRelations?: WorktreeBorrowingRelation[];
   registeredAt: number;
 }
@@ -589,8 +593,8 @@ export interface ProjectRecord {
   hasGit?: boolean;
   /** The branch `cwd` has checked out, which the Project's pull requests merge into. */
   integrationBranch?: string;
-  /** Set only when the user turned off removing merged checkouts. */
   autoCleanup?: false;
+  cleanupAuthorization?: { id: string; repository: string; branch: string };
   /** Set only when the user turned it off: the lead then answers what its members ask to do. */
   autoApprove?: false;
   unattended?: ProjectView['unattended'];

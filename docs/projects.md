@@ -372,8 +372,9 @@ times out, the new report clears the count. Silent handoff updates leave it
 alone. The count stays with the latest report through pause, queue, restart and
 move.
 
-The worker panel's **Changes** list and file diffs are available for a worker's
-own worktree. If that checkout is removed, the list is empty. A handoff's
+The worker panel's **Changes** list and file diffs read from the worker's
+worktree while it exists. Automatic cleanup first preserves the exact Git range
+in the repository, so the changes and handoff remain available afterward. A handoff's
 `changed` items link to matching diffs, including paths with spaces and paths
 wrapped in backticks.
 
@@ -720,6 +721,28 @@ the new lead, and words typed while that chat opens move into its composer.
 Deleting one removes its record and folder. Its branches, worktrees and pull
 requests stay; its chats stay in the history for the user, and no agent lists or
 reads them.
+
+## Preview and clean up merged tasks
+
+Open **Project details → Cleanup → Run preview** to see task branches, worktrees,
+and known task resources. The preview shows why an item is eligible or retained.
+In **Project settings → General**, **Automatically clean up merged tasks** is
+off by default. Confirm once to authorize eligible resources in that Project.
+Turn it off to revoke permission for future actions.
+
+DROIDEX uses the integration branch's configured remote, a remote named `fork`,
+or the sole configured remote. It checks the merged PR's repository, source
+commit, and current integration or main tip. An open PR, unpublished work,
+borrowed dependencies, and unverifiable ownership keep the resource in place.
+A fresh target commit must be available locally to verify the changes in a
+read-only preview. Authorized sweeps fetch missing target commits.
+
+Automatic cleanup covers worktrees made for a recorded assignment and temporary
+resources created in its dedicated cleanup directory. Existing dependencies and
+output outside that directory appear as retained where recognized. Test launchers
+can stop instances they still own through their launch handle. GitHub remote
+branches remain available for manual review because the forge's branch deletion
+and open-PR check cannot be committed together.
 
 ## The Projects beta
 

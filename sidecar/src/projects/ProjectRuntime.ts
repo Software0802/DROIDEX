@@ -72,7 +72,7 @@ import {
 import { leadWords } from './leadWords.js';
 import { mergesElsewhere } from './mergeBases.js';
 import { parsePortRange, portRangeEnv, PortRanges, type PortRange } from './portRanges.js';
-import { captureWorktreeRegistration } from './projectCleanupPreview.js';
+import { cleanupResourceEnv, registerProjectCheckout } from './projectCleanupResources.js';
 import type { ProjectRole } from './projectMcpPolicy.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
 import {
@@ -248,7 +248,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     this.designs = new ProjectDesigns(projects, studio, library);
     this.mergedWorktrees = new MergedWorktreeCleanup({
       projects,
-      removeProjectWorktree: (cwd, root) => manager.removeProjectWorktree(cwd, root),
+      removeProjectWorktree: (cwd, root, check) => manager.removeProjectWorktree(cwd, root, check),
       checkoutSettled: (cwd) =>
         this.updatingCheckouts.get(cwd)?.catch(() => undefined) ?? Promise.resolve(),
       claimWorker: (projectId, workerId) => this.claimWorker(projectId, workerId),
@@ -322,7 +322,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     };
   }
 
-  /** Removes the checkouts of finished tasks whose work has merged. */
   reclaimWorktrees(projectId: string, again = false): void {
     this.mergedWorktrees.reclaim(projectId, again);
   }
@@ -1245,8 +1244,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!range) throw new Error(`${taskId} has no reserved port range.`);
     this.portUsers.set(key, (this.portUsers.get(key) ?? 0) + 1);
     let released = false;
+    const launchRoot = this.sessions.launchCleanupRoot(session.clientRef);
     return {
-      extraEnv: portRangeEnv(range),
+      extraEnv: { ...portRangeEnv(range), ...cleanupResourceEnv(record, workerId, launchRoot) },
       release: () => {
         if (released) return;
         released = true;
@@ -2457,7 +2457,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const task = record.tasks.find((t) => t.id === input.taskId);
     const existing = task?.workers.find((w) => w.id === input.workerId);
     let created: ThreadWorkspace | undefined;
-    let worktreeRegistration: Awaited<ReturnType<typeof captureWorktreeRegistration>> | undefined;
+    let worktreeRegistration: Awaited<ReturnType<typeof registerProjectCheckout>> | undefined;
     let started = false;
     const removeUnstartedWorktree = async () => {
       const workspace = created;
@@ -2523,7 +2523,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         });
         await configureMemberGit(created.cwd, isCurrent, checkAllowed);
         workspace = { worktree: created.cwd, branch: created.branch };
-        worktreeRegistration = await captureWorktreeRegistration({
+        worktreeRegistration = await registerProjectCheckout({
           projectId,
           taskId: input.taskId,
           workerId: input.workerId,
@@ -2557,6 +2557,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         worktree: workspace.worktree,
         branch: workspace.branch,
         ports,
+        cleanupRoot: worktreeRegistration?.resourceRoot.path,
       };
       const opened = await this.openWorker(projectId, input, assignment, bindWorkspace, isCurrent);
       started = Boolean(opened);
@@ -2571,15 +2572,16 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
   }
 
-  /**
-   * Opens the worker's chat with its brief as the first prompt. Null once a
-   * refused start cannot run; 'unknown' when the worker may have taken the
-   * brief, or could not be stopped.
-   */
+  // An uncertain start keeps its workspace so no live work can be reclaimed.
   private async openWorker(
     projectId: string,
     input: StartInput,
-    { worktree, branch, ports }: { worktree: string; branch: string; ports: PortRange },
+    {
+      worktree,
+      branch,
+      ports,
+      cleanupRoot,
+    }: { worktree: string; branch: string; ports: PortRange; cleanupRoot?: string },
     bind: Bind,
     isCurrent: () => boolean,
   ) {
@@ -2612,6 +2614,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         // review hook still turns gated actions into Project approvals.
         autonomy: input.harness === 'claude' ? 'high' : 'medium',
         cwd: assignment.worktree,
+        ...(cleanupRoot && { cleanupRoot }),
         project: { projectId, role: 'worker', taskId: input.taskId, workerId: input.workerId },
       },
       async ({ appSessionId }) => {

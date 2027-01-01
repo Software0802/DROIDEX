@@ -232,8 +232,7 @@ export class ProjectDesigns {
       throw new Error(`${unready.name} is still building or failed to build. Open the design.`);
 
     const files = await saveScreens(studio, library, canvasId, frames, {
-      taskId,
-      heading: names(task),
+      heading: task.title ?? 'Design',
       author: {
         authorKind: 'agent',
         appSessionId: drawer.appSessionId,
@@ -266,7 +265,7 @@ async function saveScreens(
   library: Library,
   canvasId: string,
   frames: readonly DesignFrame[],
-  { taskId, heading, author }: { taskId: string; heading: string; author: Author },
+  { heading, author }: { heading: string; author: Author },
 ) {
   const saved = (input: Pick<SaveInput, 'title' | 'kind' | 'content' | 'mimeType' | 'ext'>) => {
     const artifact = library.saveArtifact({ ...input, ...author });
@@ -281,7 +280,7 @@ async function saveScreens(
     const png = await studio.picture(canvasId, frame.designId, frame.revisionId);
     files.push(
       saved({
-        title: `${taskId} ${frame.name}`,
+        title: frame.name,
         kind: 'image',
         content: png,
         mimeType: 'image/png',
@@ -298,7 +297,7 @@ async function saveScreens(
   }
   files.unshift(
     saved({
-      title: `${taskId} approved design`,
+      title: `${heading} — approved design`,
       kind: 'doc',
       content: `# ${heading}\n\nThe screens the user approved: their sizes and their source.\n\n${screens.join('\n\n')}\n`,
       ext: '.md',

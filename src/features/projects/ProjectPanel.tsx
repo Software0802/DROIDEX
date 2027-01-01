@@ -21,7 +21,7 @@ import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { ProjectDetailView, type ProjectDetailSection } from './ProjectDetailView';
 import { handoffPath } from './handoffFile';
 import { findTask, findWorker, taskName, workerAgent } from './projectNames';
-import { outputSource, outputsBySource } from './projectOutputs';
+import { outputSource, outputsBySource, withTaskOutputTitles } from './projectOutputs';
 import { TasksHome, type FoldedGroups } from './TasksHome';
 import { BriefView, TaskView } from './TaskView';
 import type { ProjectRead } from './useProjectRead';
@@ -111,6 +111,7 @@ export function ProjectPanel({
   const memory = view?.kind === 'doc' && view.id === 'memory';
   const depth = views.length;
   const [unfolded, setUnfolded] = useState<string>();
+  const [openScreens, setOpenScreens] = useState<Record<string, boolean>>({});
   const context = useProjectContext(
     project,
     view ? view.kind === 'doc' || view.kind === 'task' : tab === 'context',
@@ -144,7 +145,10 @@ export function ProjectPanel({
     openWithReturnFocus({ kind: 'artifact', artifactId: id }, `artifact:${id}`);
   };
   // Pull requests are on their tasks. A change a worker saved itself is an output.
-  const outputs = artifacts.filter(({ changeLink }) => !changeLink);
+  const outputs = withTaskOutputTitles(
+    project,
+    artifacts.filter(({ changeLink }) => !changeLink),
+  );
   const shown = shownWorker(project, view);
   // Its chat as it runs now: the harness the worker view's header names, and its checkout.
   const shownSession = useStoreSelector((state) => {
@@ -289,6 +293,10 @@ export function ProjectPanel({
         artifacts={
           outputsBySource(project, outputs).find(({ key }) => key === task.id)?.artifacts ?? []
         }
+        screensOpen={openScreens[task.id] ?? false}
+        onToggleScreens={() => {
+          setOpenScreens((open) => ({ ...open, [task.id]: !open[task.id] }));
+        }}
         onOpenWorker={openWorker}
         onOpenTask={openTask}
         onOpenBrief={() => {
@@ -386,15 +394,16 @@ export function ProjectPanel({
     );
   } else {
     const artifact = artifacts.find(({ id }) => id === view.artifactId);
+    const output = outputs.find(({ id }) => id === view.artifactId) ?? artifact;
     title =
-      artifact?.title ??
+      output?.title ??
       (view.version !== undefined ? `Evidence v${String(view.version)}` : 'Output');
-    if (artifact) {
+    if (output) {
       body = (
         <ArtifactView
-          key={`${artifact.id}:${String(view.version ?? 'latest')}`}
-          artifact={artifact}
-          source={outputSource(project, artifact)}
+          key={`${output.id}:${String(view.version ?? 'latest')}`}
+          artifact={output}
+          source={outputSource(project, output)}
           version={view.version}
         />
       );

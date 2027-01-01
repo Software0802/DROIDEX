@@ -29,7 +29,7 @@ execFileSync(windowsSystemFile('icacls.exe'), [home, '/grant', `*${sid}:(OI)(CI)
 const secret = randomBytes(24).toString('hex');
 const canary = join(host, 'host-api-key.txt');
 writeFileSync(canary, secret);
-assert.equal(readFileSync(canary, 'utf8'), secret);
+assert.ok(readFileSync(canary, 'utf8') === secret, 'The host can read the canary.');
 
 process.env.DROIDEX_WINDOWS_CODEX_HOME = home;
 process.env.DROIDEX_WINDOWS_CODEX_OFFLINE = '1';
@@ -71,13 +71,18 @@ console.log(JSON.stringify({
 }));`);
 
 const launch = sandboxedCodexCommand({ command: runtime, args: [fixture, canary] }, home);
-const stdout = execFileSync(launch.command, launch.args, {
-  cwd: home,
-  env: launch.env,
-  encoding: 'utf8',
-  timeout: 20_000,
-  windowsHide: true,
-});
+let stdout;
+try {
+  stdout = execFileSync(launch.command, launch.args, {
+    cwd: home,
+    env: launch.env,
+    encoding: 'utf8',
+    timeout: 20_000,
+    windowsHide: true,
+  });
+} catch (error) {
+  throw new Error(`The isolated agent could not run: ${error.stderr?.trim() || error.code || error.status}`);
+}
 const result = JSON.parse(stdout);
 assert.match(result.launch.read, /^(EACCES|EPERM)$/);
 assert.match(result.launch.write, /^(EACCES|EPERM)$/);
@@ -87,5 +92,5 @@ assert.equal(result.launch.inherited, false);
 assert.equal(result.child.inherited, false);
 assert.equal(result.shellInherited, false);
 assert.equal(readFileSync(join(home, 'workspace-write.txt'), 'utf8'), 'allowed');
-assert.equal(readFileSync(canary, 'utf8'), secret);
+assert.ok(readFileSync(canary, 'utf8') === secret, 'The canary is intact.');
 console.log('The AppContainer agent and child could write to their workspace. Host canary access was denied and no tested credentials were inherited.');

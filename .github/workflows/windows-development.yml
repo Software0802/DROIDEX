@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -104,3 +105,25 @@ jobs:
             $app.Refresh()
             if (-not $app.HasExited) { taskkill.exe /pid $app.Id /t /f }
           }
+      - name: Walk through the Windows Project
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        run: |
+          npm run build:renderer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm exec -- playwright test --config tools/windows/playwright.config.mjs
+      - name: Record formatting differences
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        run: |
+          $files = git -c core.quotePath=false diff --name-only --diff-filter=ACMR HEAD^1 HEAD -- . ':(exclude)sidecar/regression'
+          if ($files) {
+            npm exec -- prettier --write --ignore-unknown @files
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          New-Item -ItemType Directory -Force windows-evidence | Out-Null
+          git diff --binary -- . ':(exclude)sidecar/regression' > windows-evidence/format.patch
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: windows-development-evidence
+          path: windows-evidence/
+          retention-days: 7

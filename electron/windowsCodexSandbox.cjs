@@ -15,7 +15,6 @@ public static class DroidexCodex {
   private const string Profile = "DROIDEX.Codex";
   private static readonly IntPtr SecurityCapabilities = new IntPtr(0x20009);
   private static readonly IntPtr HandleList = new IntPtr(0x20002);
-  private static readonly IntPtr JobList = new IntPtr(0x2000D);
 
   [StructLayout(LayoutKind.Sequential)]
   private struct Startup {
@@ -75,6 +74,12 @@ public static class DroidexCodex {
   private static extern IntPtr CreateJobObject(IntPtr security, IntPtr name);
   [DllImport("kernel32.dll", SetLastError = true)]
   private static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, int size);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern uint ResumeThread(IntPtr thread);
+  [DllImport("kernel32.dll")]
+  private static extern bool TerminateProcess(IntPtr process, int code);
   [DllImport("kernel32.dll")]
   private static extern IntPtr GetCurrentProcess();
   [DllImport("kernel32.dll")]
@@ -94,7 +99,9 @@ public static class DroidexCodex {
   private static extern bool CloseHandle(IntPtr handle);
 
   private static void Check(bool success, string operation) {
-    if (!success) throw new Win32Exception(Marshal.GetLastWin32Error(), operation);
+    if (success) return;
+    var failure = new Win32Exception(Marshal.GetLastWin32Error());
+    throw new InvalidOperationException(operation + " (" + failure.NativeErrorCode + "): " + failure.Message);
   }
 
   private static IntPtr OpenProfile() {
@@ -135,11 +142,12 @@ public static class DroidexCodex {
   public static int Run(string app, string command, string cwd, string environment, bool internet) {
     IntPtr profile = OpenProfile();
     IntPtr attributes = IntPtr.Zero, sids = IntPtr.Zero, internetSid = IntPtr.Zero;
-    IntPtr capability = IntPtr.Zero, handles = IntPtr.Zero, jobs = IntPtr.Zero, env = IntPtr.Zero;
+    IntPtr capability = IntPtr.Zero, handles = IntPtr.Zero, env = IntPtr.Zero;
     IntPtr job = IntPtr.Zero;
     Startup startup = new Startup();
     ProcessInfo child = new ProcessInfo();
     bool initialized = false;
+    bool assigned = false;
     try {
       job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
       Check(job != IntPtr.Zero, "Could not create the Codex job");
@@ -148,9 +156,9 @@ public static class DroidexCodex {
         "Could not limit the Codex job");
 
       IntPtr size = IntPtr.Zero;
-      InitializeProcThreadAttributeList(IntPtr.Zero, 3, 0, ref size);
+      InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
       attributes = Marshal.AllocHGlobal(size);
-      Check(InitializeProcThreadAttributeList(attributes, 3, 0, ref size),
+      Check(InitializeProcThreadAttributeList(attributes, 2, 0, ref size),
         "Could not initialize the Codex sandbox");
       initialized = true;
 
@@ -176,22 +184,22 @@ public static class DroidexCodex {
       Marshal.WriteIntPtr(handles, IntPtr.Size, startup.Output);
       Marshal.WriteIntPtr(handles, IntPtr.Size * 2, startup.Error);
       Attribute(attributes, HandleList, handles, IntPtr.Size * 3);
-      jobs = Marshal.AllocHGlobal(IntPtr.Size);
-      Marshal.WriteIntPtr(jobs, job);
-      Attribute(attributes, JobList, jobs, IntPtr.Size);
-
       env = Marshal.StringToHGlobalUni(environment);
       Check(CreateProcess(app, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, true,
-        0x08080400, env, cwd, ref startup, out child), "Could not start Codex in the Windows AppContainer");
+        0x08080404, env, cwd, ref startup, out child), "Could not create the Codex AppContainer process");
+      assigned = AssignProcessToJobObject(job, child.Process);
+      Check(assigned, "Could not attach the suspended Codex process to its job");
+      Check(ResumeThread(child.Thread) != uint.MaxValue, "Could not resume the Codex process");
       Check(WaitForSingleObject(child.Process, uint.MaxValue) == 0, "Could not wait for Codex");
       int code;
       Check(GetExitCodeProcess(child.Process, out code), "Could not get the Codex exit code");
       return code;
     } finally {
+      if (!assigned && child.Process != IntPtr.Zero) TerminateProcess(child.Process, 1);
       foreach (var handle in new[] { job, child.Process, child.Thread, startup.Input, startup.Output, startup.Error })
         if (handle != IntPtr.Zero) CloseHandle(handle);
       if (initialized) DeleteProcThreadAttributeList(attributes);
-      foreach (var buffer in new[] { env, attributes, capability, sids, internetSid, handles, jobs })
+      foreach (var buffer in new[] { env, attributes, capability, sids, internetSid, handles })
         Marshal.FreeHGlobal(buffer);
       FreeSid(profile);
     }
@@ -240,7 +248,8 @@ function sandboxedCodexCommand(invocation, cwd) {
   const internet = process.env.DROIDEX_WINDOWS_CODEX_OFFLINE === '1' ? '$false' : '$true';
   const launcher = powershellCommand(`${LAUNCHER}
 $launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DROIDEX_CODEX_LAUNCH_ARGS)) | ConvertFrom-Json
-exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet}))`);
+try { exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet})) }
+catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exit 1 }`);
   return {
     command: launcher.file,
     args: launcher.args,

@@ -32,8 +32,10 @@ execFileSync(windowsSystemFile('icacls.exe'), [home, '/setintegritylevel', '(OI)
 
 const secret = randomBytes(24).toString('hex');
 const canary = join(host, 'host-api-key.txt');
+const auth = join(host, 'cli-auth.json');
 writeFileSync(canary, secret);
-assert.ok(readFileSync(canary, 'utf8') === secret, 'The host can read the canary.');
+writeFileSync(auth, secret);
+assert.ok([canary, auth].every((file) => readFileSync(file, 'utf8') === secret), 'The host can read both canaries.');
 
 process.env.DROIDEX_WINDOWS_CODEX_HOME = home;
 process.env.DROIDEX_WINDOWS_CODEX_OFFLINE = '1';
@@ -70,39 +72,50 @@ const fixture = join(home, 'probe.cjs');
 writeFileSync(fixture, String.raw`
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
-const file = process.argv[2];
+const files = process.argv.slice(2, 4);
 function access(run) {
   try { run(); return 'accessible'; } catch (error) { return error.code; }
 }
 const self = {
-  read: access(() => fs.readFileSync(file)),
-  write: access(() => fs.closeSync(fs.openSync(file, 'r+'))),
+  files: files.map((file) => ({
+    read: access(() => fs.readFileSync(file)),
+    write: access(() => fs.closeSync(fs.openSync(file, 'r+'))),
+  })),
   inherited: ['GH_TOKEN', 'OPENAI_API_KEY', 'DROIDEX_USER_DATA_DIR'].some((key) => key in process.env),
 };
-if (process.argv[3] === 'child') {
+if (process.argv[4] === 'child') {
   console.log(JSON.stringify(self));
   process.exit(0);
 }
 fs.writeFileSync('workspace-write.txt', 'allowed');
-const shell = execFileSync(process.env.ComSpec, ['/d', '/s', '/c', 'echo %GH_TOKEN%'], {
-  encoding: 'utf8', windowsHide: true,
-}).trim();
+function shell(command, env = process.env) {
+  try {
+    return execFileSync(process.env.ComSpec, ['/d', '/s', '/c', '"' + command + '"'], {
+      env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      windowsVerbatimArguments: true,
+    }).trim();
+  } catch (error) { return error.status; }
+}
 console.log(JSON.stringify({
   launch: self,
-  child: JSON.parse(execFileSync(process.execPath, [__filename, file, 'child'], {
+  child: JSON.parse(execFileSync(process.execPath, [__filename, ...files, 'child'], {
     encoding: 'utf8', windowsHide: true,
   })),
-  shellInherited: shell !== '%GH_TOKEN%',
+  shellInherited: shell('echo %GH_TOKEN%') !== '%GH_TOKEN%',
+  shellDenied: files.map((file) => shell('type "%DROIDEX_CANARY%"', { ...process.env, DROIDEX_CANARY: file }) === 1),
 }));`);
 
-const result = JSON.parse(await run([fixture, canary]));
-assert.match(result.launch.read, /^(EACCES|EPERM)$/);
-assert.match(result.launch.write, /^(EACCES|EPERM)$/);
-assert.match(result.child.read, /^(EACCES|EPERM)$/);
-assert.match(result.child.write, /^(EACCES|EPERM)$/);
-assert.equal(result.launch.inherited, false);
-assert.equal(result.child.inherited, false);
+const result = JSON.parse(await run([fixture, canary, auth]));
+for (const processResult of [result.launch, result.child]) {
+  assert.equal(processResult.files.length, 2);
+  for (const file of processResult.files) {
+    assert.match(file.read, /^(EACCES|EPERM)$/);
+    assert.match(file.write, /^(EACCES|EPERM)$/);
+  }
+  assert.equal(processResult.inherited, false);
+}
 assert.equal(result.shellInherited, false);
+assert.deepEqual(result.shellDenied, [true, true]);
 assert.equal(readFileSync(join(home, 'workspace-write.txt'), 'utf8'), 'allowed');
-assert.ok(readFileSync(canary, 'utf8') === secret, 'The canary is intact.');
-console.log('The AppContainer agent and child could write to their workspace. Host canary access was denied and no tested credentials were inherited.');
+assert.ok([canary, auth].every((file) => readFileSync(file, 'utf8') === secret), 'Both canaries are intact.');
+console.log('The isolated agent wrote to its workspace. Windows denied the agent, CMD shell, and child access to the two host canaries. No tested credentials were inherited.');

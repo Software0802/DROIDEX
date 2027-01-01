@@ -1,4 +1,5 @@
-const { realpathSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const { mkdtempSync, realpathSync, rmSync } = require('node:fs');
 const { isAbsolute, join, relative, sep } = require('node:path');
 const { powershellCommand } = require('./windowsPowerShell.cjs');
 
@@ -122,6 +123,18 @@ public static class DroidexCodex {
     finally { FreeSid(sid); }
   }
 
+  public static int Main(string[] args) {
+    try {
+      var encoded = Environment.GetEnvironmentVariable("DROIDEX_CODEX_CHILD_ENV");
+      var env = Encoding.Unicode.GetString(Convert.FromBase64String(encoded));
+      return Run(args[0], args[1], args[2], env, args[3] == "online",
+        Environment.GetEnvironmentVariable("DROIDEX_CODEX_LAUNCH_DIAGNOSTICS") == "1");
+    } catch (Exception error) {
+      Console.Error.WriteLine(error.GetBaseException().Message);
+      return 1;
+    }
+  }
+
   private static IntPtr Argument<T>(T value) where T : struct {
     IntPtr buffer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(T)));
     Marshal.StructureToPtr(value, buffer, false);
@@ -243,10 +256,51 @@ const HOST_PROFILE_ENV = new Set([
   'DROIDEX_CODEX_LAUNCH_DIAGNOSTICS',
 ]);
 
+/** @type {string | undefined} */
+let compiledLauncher;
+
 function appContainerProfileCommand() {
   return powershellCommand(
     `Add-Type -TypeDefinition @'\n${LAUNCHER}\n'@\n[DroidexCodex]::ProfileSid()`,
   );
+}
+
+/** @param {string} hostProfile */
+function prepareLauncher(hostProfile) {
+  if (compiledLauncher) return compiledLauncher;
+  const directory = mkdtempSync(join(hostProfile, 'codex-launcher-'));
+  const command = join(directory, 'launcher.exe');
+  const compile = powershellCommand(`
+$folder = Split-Path -Parent $env:DROIDEX_CODEX_NATIVE_OUTPUT
+$acl = Get-Acl -LiteralPath $folder
+$acl.SetAccessRuleProtection($true, $false)
+$caller = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$grant = [Security.AccessControl.FileSystemAccessRule]::new($caller, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+$acl.SetAccessRule($grant)
+Set-Acl -LiteralPath $folder -AclObject $acl
+Add-Type -OutputAssembly $env:DROIDEX_CODEX_NATIVE_OUTPUT -OutputType ConsoleApplication -TypeDefinition @'
+${LAUNCHER}
+'@`);
+  try {
+    execFileSync(compile.file, compile.args, {
+      env: { ...process.env, DROIDEX_CODEX_NATIVE_OUTPUT: command },
+      windowsHide: true,
+      timeout: 15_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    rmSync(directory, { force: true, recursive: true });
+    throw error;
+  }
+  compiledLauncher = command;
+  process.once('exit', () => {
+    try {
+      rmSync(directory, { force: true, recursive: true });
+    } catch {
+      // Windows may still hold the executable open while a child exits.
+    }
+  });
+  return command;
 }
 
 /** @param {string} value */
@@ -274,11 +328,17 @@ function sandboxedCodexCommand(invocation, cwd) {
       'Configure a dedicated Windows Codex home and grant the DROIDEX.Codex AppContainer access.',
     );
   const home = realpathSync.native(configuredHome);
-  if (process.env.DROIDEX_USER_DATA_DIR) {
-    const hostProfile = realpathSync.native(process.env.DROIDEX_USER_DATA_DIR);
-    if (containsPath(home, hostProfile) || containsPath(hostProfile, home)) {
-      throw new Error('The Windows Codex home must be separate from the DROIDEX profile.');
-    }
+  const configuredProfile = process.env.DROIDEX_USER_DATA_DIR;
+  if (!configuredProfile || !isAbsolute(configuredProfile)) {
+    throw new Error('Windows Codex requires a separate DROIDEX profile.');
+  }
+  const hostProfile = realpathSync.native(configuredProfile);
+  if (containsPath(home, hostProfile) || containsPath(hostProfile, home)) {
+    throw new Error('The Windows Codex home must be separate from the DROIDEX profile.');
+  }
+  const directory = cwd === undefined ? home : realpathSync.native(cwd);
+  if (containsPath(directory, hostProfile) || containsPath(hostProfile, directory)) {
+    throw new Error('The Windows Codex workspace must be separate from the DROIDEX profile.');
   }
   const app = invocation.command;
   if (!isAbsolute(app)) throw new Error('Windows Codex launchers must use an absolute path.');
@@ -295,26 +355,14 @@ function sandboxedCodexCommand(invocation, cwd) {
       .sort(([left], [right]) => left.toUpperCase().localeCompare(right.toUpperCase()))
       .map(([key, value]) => `${key}=${value}`)
       .join('\0') + '\0';
-  const parameters = Buffer.from(
-    JSON.stringify({ app, command, cwd: cwd ?? home, environment }),
-    'utf8',
-  ).toString('base64');
-  const internet = process.env.DROIDEX_WINDOWS_CODEX_OFFLINE === '1' ? '$false' : '$true';
-  const launcher = powershellCommand(`
-try {
-  $inspect = $env:DROIDEX_CODEX_LAUNCH_DIAGNOSTICS -eq '1'
-  if ($inspect) { [Console]::Error.WriteLine('Compiling the AppContainer launcher.') }
-  Add-Type -TypeDefinition @'
-${LAUNCHER}
-'@
-  if ($inspect) { [Console]::Error.WriteLine('Decoding the launch parameters.') }
-  $launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DROIDEX_CODEX_LAUNCH_ARGS)) | ConvertFrom-Json
-  exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet}, $inspect))
-}
-catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exit 1 }`);
   return {
-    command: launcher.file,
-    args: launcher.args,
+    command: prepareLauncher(hostProfile),
+    args: [
+      app,
+      command,
+      directory,
+      process.env.DROIDEX_WINDOWS_CODEX_OFFLINE === '1' ? 'offline' : 'online',
+    ],
     env: {
       ...Object.fromEntries(
         Object.entries(process.env).filter(([key, value]) => {
@@ -322,7 +370,7 @@ catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exi
           return value !== undefined && (SYSTEM_ENV.has(name) || HOST_PROFILE_ENV.has(name));
         }),
       ),
-      DROIDEX_CODEX_LAUNCH_ARGS: parameters,
+      DROIDEX_CODEX_CHILD_ENV: Buffer.from(environment, 'utf16le').toString('base64'),
     },
   };
 }

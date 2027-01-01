@@ -11,12 +11,14 @@ import { objectValue, stringValue, trimmedString, uniqueStrings } from '../value
 import {
   classifyGatePrompt,
   classifyRestrictionCategories,
+  usesHostedMerge,
   type GateContext,
   type GateKind,
   type GatePrompt,
   type PullRequestMerge,
   type RestrictionCommandCategories,
 } from './gateNet.js';
+import { hostedMergeRefusal, memberGitIdentityConfigured } from './memberGitIdentity.js';
 import type { ControlledActionKind } from './projectRestrictions.js';
 
 function gitBranch(dir: string, ref: 'HEAD' | 'refs/remotes/origin/HEAD'): string | undefined {
@@ -311,6 +313,14 @@ export function worktreeGateContext(worktree: string): GateContext {
   };
 }
 
+export function memberGateContext(
+  worktree: string,
+  currentBranch: string | undefined,
+  defaultBranch: string | undefined,
+): GateContext {
+  return { worktree, member: true, currentBranch, defaultBranch, branchForDir: checkedOutBranch };
+}
+
 // DROIDEX already watches the PR, and a second watch would hold the turn open for nothing.
 const WATCHES_CI = /\bgh\s+(?:run\s+watch\b|pr\s+checks\b[^|;&\n]*--watch\b)/;
 
@@ -393,6 +403,16 @@ export function approvalMerges(
   if (classifyApproval(approval, context) === 'none') return [];
   const mergeNotes = { merges: [], mayHaveSwitched: false };
   if (classifyApproval(approval, { ...context, mergeNotes }) === 'none') return mergeNotes.merges;
+}
+
+export function hostedMergeGate(approval: GateApproval, context: GateContext) {
+  if (
+    memberGitIdentityConfigured(context.worktree) &&
+    gatePrompts(approval).some((prompt) =>
+      usesHostedMerge(prompt, { ...context, cwd: prompt.cwd ?? context.cwd }),
+    )
+  )
+    return { kind: 'refuse' as const, detail: hostedMergeRefusal };
 }
 
 export function actionKindFromCategories(cats: RestrictionCommandCategories): ControlledActionKind {

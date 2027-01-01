@@ -7,6 +7,8 @@ import test from 'node:test';
 
 import { end, plan, project, start, tasks, toolCaller } from '../testing/leadToolFixture.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
+import { ProjectStore } from './projectStore.js';
+import { ProjectWakeQueue } from './ProjectWakeQueue.js';
 import type { PullRequestPort, PullRequestReading } from './pullRequests.js';
 import { landedPullRequest } from './taskLanding.js';
 import type { ProjectRecord, ProjectTask, ProjectWorker } from './types.js';
@@ -65,7 +67,7 @@ test('completing a merged task unblocks the next one and awaits the user', async
   assert.equal(record().tasks[0].unaccepted, undefined);
 });
 
-test('a pull request counts only merged, checked, and holding everything committed', async (t) => {
+test('a locally merged pull request completes its task if it is checked and holds all the work', async (t) => {
   const repo = await mkdtemp(join(tmpdir(), 'task-landing-'));
   t.after(() => rm(repo, { recursive: true, force: true }));
   const git = (...args: string[]) =>
@@ -84,13 +86,15 @@ test('a pull request counts only merged, checked, and holding everything committ
   git('checkout', '-qb', 'thread/work');
   const head = await commit('work');
 
-  const worker = {
+  const worker: ProjectWorker = {
     id: 'W1',
+    label: 'builder',
+    harness: 'droid',
     state: 'done',
     started: true,
     branch: 'thread/work',
     baseCommit: base,
-  } as ProjectWorker;
+  };
   const task: ProjectTask = { id: 'T1', state: 'working', workers: [worker] };
   const record = { cwd: repo, integrationBranch: 'integration/app' } as ProjectRecord;
   const merged = {
@@ -132,6 +136,42 @@ test('a pull request counts only merged, checked, and holding everything committ
   ])
     assert.equal(await landed(change), undefined, JSON.stringify(change));
 
+  // A member can push a locally created merge and leave its checkout at that
+  // merge. GitHub reports the reachable PR head as merged, and the queue closes the task.
+  git('switch', '-q', '--detach', base);
+  git('merge', '--no-ff', '--signoff', '-m', 'Land checked PR', head);
+  const landing = git('rev-parse', 'HEAD');
+  assert.equal(git('rev-parse', 'HEAD^2'), head);
+  git('update-ref', 'refs/remotes/fork/integration/app', landing);
+  const p = await project(t);
+  await p.call('update_plan', { ...plan, tasks: chain });
+  const projectRecord = p.service.leadRecord(p.id);
+  await new ProjectStore(join(p.root, 'records.json')).save([
+    {
+      ...projectRecord,
+      cwd: repo,
+      integrationBranch: 'integration/app',
+      tasks: [
+        { ...task, workers: [{ ...worker, worktree: repo }] },
+        ...projectRecord.tasks.slice(1),
+      ],
+    },
+  ]);
+  const service = await p.open();
+  const queue = new ProjectWakeQueue(
+    service,
+    { deliver: () => Promise.resolve({ status: 'cancelled' }), resume: () => undefined },
+    { view: () => Promise.resolve(merged) },
+    (_, problem) => assert.fail(problem),
+    () => false,
+  );
+  t.after(() => queue.close());
+  queue.start();
+  await t.waitFor(() => assert.equal(service.leadRecord(p.id).tasks[0].state, 'done'));
+  assert.equal(service.leadRecord(p.id).tasks[0].workers[0].pullRequestUrl, url);
+  queue.close();
+
+  git('switch', '-q', 'thread/work');
   await commit('after-the-merge');
   assert.equal(await landed({}), undefined);
 });

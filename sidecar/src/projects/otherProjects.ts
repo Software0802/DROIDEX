@@ -55,10 +55,10 @@ export function otherProjectTools(
       name,
       goal: cut(goal, MOST_TEXT),
       ...(archivedAt !== undefined && { archived: true }),
-      tasks: tasks.map(({ id: task, title, state, resolvedSummary }) => ({
+      tasks: tasks.map(({ id: task, title, state, resolvedSummary, cancelled }) => ({
         task,
         title,
-        state,
+        state: cancelled ? 'cancelled' : state,
         summary: resolvedSummary,
       })),
       plan: typeof plan === 'string' ? plan : planLines(plan),

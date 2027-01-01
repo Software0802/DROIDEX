@@ -14,8 +14,16 @@ function isInstanceId(value) {
   return UUID_SHAPE.test(value);
 }
 
+let profile;
+
+// The Electron host resolves its profile once and hands it over, since where that
+// is differs by system. The sidecar receives the same folder in its environment.
+function useProfileDirectory(directory) {
+  profile = directory;
+}
+
 function identityFile() {
-  const override = process.env.DROIDEX_USER_DATA_DIR;
+  const override = profile ?? process.env.DROIDEX_USER_DATA_DIR;
   const base =
     override && override.trim()
       ? override
@@ -64,4 +72,4 @@ function instanceIdentity() {
   return (cached = crypto.randomUUID());
 }
 
-module.exports = { instanceIdentity, isInstanceId };
+module.exports = { instanceIdentity, isInstanceId, useProfileDirectory };

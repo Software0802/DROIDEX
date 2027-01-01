@@ -13,6 +13,7 @@ import {
 } from '@droidex/protocol';
 
 import { choiceViews, stopViews } from './dispatchStops.js';
+import { designsUnder } from './designTasks.js';
 import { parsePlan, renderLead, type Brief } from './formats.js';
 import type { WorktreeCleanupPreviewResult } from './projectCleanupPreview.js';
 import type { ProjectFolder } from './projectFolder.js';
@@ -254,25 +255,34 @@ export function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false
     .map((worker) => worker.id);
 }
 
-/** The tasks this one still waits for. */
+/**
+ * The tasks this one still waits for. A design counts by the user's approval
+ * alone, and holds back everything built on it, however far down the chain.
+ */
 function unfinishedDependencies(
   tasks: readonly ProjectTask[],
   spec: { dependsOn?: string[] },
   conditions?: readonly AcceptanceCondition[],
 ) {
-  return (
+  const unfinished =
     spec.dependsOn?.filter(
       (id) =>
         !tasks.some(
           (task) =>
             task.id === id &&
-            task.state === 'done' &&
-            task.verificationStatus !== 'stale-revision' &&
-            task.verificationStatus !== 'new-commits-after-verification' &&
+            !task.cancelled &&
+            (task.design
+              ? task.design.approval !== undefined
+              : task.state === 'done' &&
+                task.verificationStatus !== 'stale-revision' &&
+                task.verificationStatus !== 'new-commits-after-verification') &&
             areTaskBoundConditionsSatisfied(conditions, id),
         ),
-    ) ?? []
-  );
+    ) ?? [];
+  const unapproved = designsUnder(tasks, spec.dependsOn)
+    .filter((task) => !task.design.approval && !unfinished.includes(task.id))
+    .map((task) => task.id);
+  return [...unfinished, ...unapproved];
 }
 
 export const isBlocked = (...args: Parameters<typeof unfinishedDependencies>) =>
@@ -445,7 +455,7 @@ export function checkPlanEdits(
     if (old && state === 'done' && next.doneWhen !== old.doneWhen)
       throw new Error(`${task.id} is done; its done-when stays as it was.`);
     if (
-      (state === 'done' || task.workers.some(holdsSlot)) &&
+      ((state === 'done' && !task.cancelled) || task.workers.some(holdsSlot)) &&
       isBlocked(record.tasks, next, record.conditions)
     )
       throw new Error(`${task.id} has already started and cannot wait for unfinished work.`);
@@ -847,7 +857,18 @@ export function projectView(
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
     tasks: record.tasks.map(
-      ({ id, title: planTitle, state, workers, resolvedSummary, resolvedAt, dependsOn }) => {
+      ({
+        id,
+        title: planTitle,
+        state,
+        workers,
+        resolvedSummary,
+        resolvedAt,
+        dependsOn,
+        design,
+        cancelled,
+        unaccepted,
+      }) => {
         const title = planTitle ?? id;
         const waitsFor =
           state === 'done'
@@ -859,7 +880,16 @@ export function projectView(
           state,
           ...(resolvedSummary && { resolvedSummary }),
           ...(resolvedAt && { resolvedAt }),
+          ...(cancelled && { cancelled }),
+          ...(unaccepted && { unaccepted }),
           ...(dependsOn?.length && { dependsOn }),
+          ...(design && {
+            design: {
+              workerId: design.workerId,
+              ...(design.canvasId && { canvasId: design.canvasId }),
+              ...(design.approval && { approvedAt: design.approval.at }),
+            },
+          }),
           ...(waitsFor.length > 0 && { waitsFor }),
           workers: workers.map(
             ({
@@ -1299,6 +1329,8 @@ export function validateTaskResolution(params: {
   conditions?: readonly AcceptanceCondition[];
   leadSelfDeliverable?: boolean;
   hasVerifiedEvidence?: boolean;
+  /** Closing a task that will not be done asks only that nothing still runs on it. */
+  cancelled?: boolean;
 }): ProjectTask {
   const { record, tasks, taskId, leadSelfDeliverable, hasVerifiedEvidence } = params;
   const effectiveConditions = params.conditions ?? record.conditions;
@@ -1315,8 +1347,13 @@ export function validateTaskResolution(params: {
     throw new Error(
       `${taskId} still has active worker ${active.id} (${active.state}). Wait for it to report or end it with interrupt_agent first.`,
     );
+  if (params.cancelled) return task;
   if (isBlocked(tasks, task, effectiveConditions))
     throw new Error(`${taskId} still has unresolved dependencies.`);
+  if (task.design && !task.design.approval)
+    throw new Error(
+      `${taskId} is a design the user has not approved. Only they can, from the task; ask them to look.`,
+    );
   if (!areTaskBoundConditionsSatisfied(effectiveConditions, taskId)) {
     const unsatisfied = (effectiveConditions ?? [])
       .filter((c) => c.boundTaskId === taskId && !isConditionEffectivelySatisfied(c))

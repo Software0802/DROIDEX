@@ -194,7 +194,10 @@ async function processWorksIn(folder: string): Promise<boolean> {
 }
 
 /** Whether the user's standing words forbid reaching a remote for this Project. */
-export function restrictsNetwork(projects: ProjectService, projectId: string): boolean {
+export function restrictsNetwork(
+  projects: Pick<ProjectService, 'activeRestrictions'>,
+  projectId: string,
+): boolean {
   return projects
     .activeRestrictions(projectId)
     .some(

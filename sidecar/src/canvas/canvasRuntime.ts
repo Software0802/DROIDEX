@@ -306,7 +306,7 @@ function missingNotice(manifest: RuntimeManifest): string | null {
   const licenses = expected.filter((path) => isLicense(path) || README_LICENSES.has(path));
   for (const packagePath of packages) {
     let directory = packagePath.slice(0, -'/package.json'.length);
-    if (directory.startsWith('node_modules/@esbuild/darwin-')) {
+    if (/^node_modules\/@esbuild\/(?:darwin|linux)-/.test(directory)) {
       if (!files.has('node_modules/esbuild/LICENSE.md'))
         return `${directory} has no esbuild license`;
       continue;

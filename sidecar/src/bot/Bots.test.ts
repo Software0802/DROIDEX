@@ -70,7 +70,8 @@ async function oldBot(t: TestContext) {
     };
     return { bots, opened, send, snapshot };
   };
-  return { load, file, folder: botStoreDirectory(h.dir) };
+  const delivered = () => h.host.delivered;
+  return { load, file, folder: botStoreDirectory(h.dir), delivered };
 }
 
 test('the saved Bot becomes the first one with everything it had', async (t) => {
@@ -145,4 +146,111 @@ test('a Bot reads only its own chat, memory and tasks, also after a pause and a 
   );
   assert.equal(await readFile(file, 'utf8'), saved);
   await assert.rejects(bots.remove(first), /cannot be removed/);
+});
+
+const QUESTION = 'Which day do releases go out?';
+
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, 'It never happened.');
+    await new Promise(setImmediate);
+  }
+}
+
+/** The first Bot may ask a second one, which holds a note and a role of its own. */
+async function twoBots(t: TestContext) {
+  const saved = await oldBot(t);
+  const loaded = await saved.load();
+  const [{ botId: first }] = loaded.bots.roster();
+  const second = await loaded.bots.create({
+    name: 'Two',
+    role: 'Knows releases.',
+    appearance: '{}',
+  });
+  for (const [botId, note] of [
+    [first, 'FIRST-SECRET'],
+    [second, 'SECOND-SECRET'],
+  ]) {
+    const { memory } = await loaded.snapshot(botId);
+    await loaded.send({
+      type: 'bot.memory.update',
+      botId,
+      expectedRevision: memory.revision,
+      items: [{ text: note }],
+    });
+  }
+  const asker = loaded.opened.get(first);
+  const helper = loaded.opened.get(second);
+  assert.ok(asker?.runtime.desk && helper);
+  const desk = asker.runtime.desk;
+  const answering = async () => {
+    await until(() => saved.delivered().some(({ prompt }) => prompt.includes(QUESTION)));
+    const sent = saved.delivered().find(({ prompt }) => prompt.includes(QUESTION));
+    assert.ok(sent);
+    return sent;
+  };
+  return { ...saved, ...loaded, first, second, asker, helper, desk, answering };
+}
+
+const helpShown = ({ service }: OpenBot) =>
+  service.peek(({ conversation }) => conversation.filter(({ kind }) => kind === 'help'));
+
+test('only the question goes to the asked Bot and only its answer comes back, on the lower permission', async (t) => {
+  const h = await twoBots(t);
+  await assert.rejects(h.desk.ask(h.second, QUESTION, 'low'), /has not let you/);
+  await h.send({ type: 'bot.asks.set', botId: h.first, on: true });
+  const { revision, ...delegation } = (await h.snapshot(h.second)).delegation;
+  await h.send({
+    type: 'bot.delegation.update',
+    botId: h.second,
+    expectedRevision: revision,
+    delegation: { ...delegation, autonomy: 'high' },
+  });
+
+  await h.desk.ask(h.second, QUESTION, 'low');
+  const chat = await h.answering();
+  assert.equal(chat.prompt.includes('SECRET'), false);
+  const { guidance, handlers } = h.bots.serve(chat.id, 'home');
+  assert.match(guidance, /Knows releases/);
+  assert.equal(guidance.includes('SECRET'), false);
+  assert.deepEqual(handlers, {});
+  assert.equal(h.bots.autonomyOf(chat.id), 'low');
+  // It reads neither Bot's save, its own included.
+  assert.equal(h.bots.dataOf(chat.id)?.record, undefined);
+
+  h.bots.chatTurnEnded(chat.id, 'On Thursdays.');
+  await until(() => JSON.stringify(helpShown(h.asker)).includes('answered'));
+  await until(() => !h.helper.service.peek(({ helps }) => helps?.length));
+  const asked = await readFile(h.file, 'utf8');
+  assert.match(asked, /On Thursdays\./);
+  assert.equal(asked.includes('SECOND-SECRET'), false);
+  assert.equal(
+    (await readFile(join(h.folder, `${h.second}.json`), 'utf8')).includes('FIRST-SECRET'),
+    false,
+  );
+});
+
+test('a restart neither sends a begun question again nor leaves the asker waiting', async (t) => {
+  const h = await twoBots(t);
+  await h.send({ type: 'bot.asks.set', botId: h.first, on: true });
+  await h.desk.ask(h.second, QUESTION, 'high');
+  await h.answering();
+  h.bots.stop();
+  await h.bots.settled();
+  await h.bots.idle();
+  const sent = () => h.delivered().filter(({ prompt }) => prompt.endsWith(QUESTION)).length;
+  assert.equal(sent(), 1);
+
+  const again = await h.load();
+  await again.bots.start();
+  const asker = again.opened.get(h.first);
+  const helper = again.opened.get(h.second);
+  assert.ok(asker && helper);
+  assert.match(JSON.stringify(helpShown(asker)), /"state":"failed"/);
+  assert.equal(
+    helper.service.peek(({ helps }) => helps?.length ?? 0),
+    0,
+  );
+  assert.equal(sent(), 1);
 });

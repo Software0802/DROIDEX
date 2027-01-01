@@ -383,6 +383,15 @@ export type ProjectCommand =
       projectId: string;
       clientProtocolVersion?: number;
     }
+  /** The user approves the screens a task drew; the tasks built on them may then start. */
+  | {
+      type: 'project.design.approve';
+      requestId: string;
+      projectId: string;
+      taskId: string;
+      expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
   /** The user's message to the lead, delivered on its next wake. */
   | {
       type: 'project.message';
@@ -414,6 +423,14 @@ export type ProjectCommand =
       waitingId: string;
       answer: string;
       expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  /** The user accepts a task DROIDEX finished by itself. */
+  | {
+      type: 'project.task.accept';
+      requestId: string;
+      projectId: string;
+      taskId: string;
       clientProtocolVersion?: number;
     }
   | {

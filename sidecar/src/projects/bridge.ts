@@ -164,6 +164,8 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.delete'), ...projectWrite }).strict(),
   z.object({ type: z.literal('project.files.list'), ...project }).strict(),
   z.object({ type: z.literal('project.message'), ...projectWrite, text: message }).strict(),
+  /** The user's yes to a task's drawn screens. No agent can send it. */
+  z.object({ type: z.literal('project.design.approve'), ...projectWrite, taskId: id }).strict(),
   z
     .object({
       type: z.literal('project.tell'),
@@ -207,6 +209,13 @@ const commandSchema = z.discriminatedUnion('type', [
       forTaskRevision: z.number().int().min(1),
       forConditionRevision: z.number().int().min(1),
       note: z.string().max(1_000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('project.task.accept'),
+      ...project,
+      taskId: id,
     })
     .strict(),
   z
@@ -259,8 +268,7 @@ type Command = Exclude<z.infer<typeof commandSchema>, { type: 'projects.list' }>
 type Reply = Exclude<ProjectEvent, { type: 'projects.snapshot' }>;
 interface Projects {
   projects: ProjectService;
-  runtime: TellRuntime &
-    Pick<
+  runtime: TellRuntime & { designs: Pick<ProjectRuntime['designs'], 'approve'> } & Pick<
       ProjectRuntime,
       | 'answerGate'
       | 'answerFailure'
@@ -607,6 +615,11 @@ async function runCommand(
         const files = await projects.files(command.projectId);
         return { type: 'project.files.result', requestId, ok: true, files };
       }
+      case 'project.design.approve':
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        await runtime.designs.approve(command.projectId, command.taskId);
+        return { type: 'project.result', requestId, ok: true };
       case 'project.message':
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
@@ -716,6 +729,11 @@ async function runCommand(
           ok: true,
           project: projects.read(command.projectId),
         };
+      }
+      case 'project.task.accept': {
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        await projects.acceptTask(command.projectId, command.taskId);
+        return { type: 'project.result', requestId, ok: true };
       }
       case 'project.restriction.decide': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);

@@ -65,6 +65,7 @@ export function readPullRequest(json: string) {
     url,
     isDraft,
     mergeable,
+    baseRefName,
   } = reading.parse(JSON.parse(json));
   const { counts, checks } = rollup(statusCheckRollup);
   const summary = { status: 'ok' as const, state, checks, review: reviewDecision ?? '' };
@@ -78,6 +79,7 @@ export function readPullRequest(json: string) {
     mergeable,
     counts,
     ...(headRefOid ? { headRefOid, author: author?.login } : {}),
+    ...(baseRefName ? { baseRefName } : {}),
   };
 }
 function rollup(statusCheckRollup: z.infer<typeof reading>['statusCheckRollup']) {
@@ -171,13 +173,21 @@ export function ghRunner(binary = 'gh'): GhRunner {
       })
     ).stdout;
 }
-export function viewPr(run: GhRunner, target?: string, cwd?: string, signal?: AbortSignal) {
+export function viewPr(
+  run: GhRunner,
+  target?: string,
+  cwd?: string,
+  signal?: AbortSignal,
+  repo?: string,
+) {
   signal?.throwIfAborted();
   return run(
     [
       'pr',
       'view',
       ...(target ? [target] : []),
+      // Without it gh picks the repository itself, which for a fork is the upstream one.
+      ...(repo ? ['--repo', repo] : []),
       '--json',
       'number,url,title,state,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,author,headRefOid,baseRefName,headRefName,headRepository,headRepositoryOwner,isCrossRepository',
     ],

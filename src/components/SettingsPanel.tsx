@@ -41,7 +41,7 @@ import { EASE_SMOOTH_OUT } from '../lib/motion';
 import { WindowBar } from './ui/WindowBar';
 import { useScrolling } from './ui/useScrolling';
 import AutonomySelector from './AutonomySelector';
-import { isRemoteClient } from '../lib/desktop';
+import { desktopApi, isRemoteClient } from '../lib/desktop';
 import { GeneralSettingsSection } from './GeneralSettingsSection';
 import { SetupSettingsSection } from './SetupSettingsSection';
 import { AppearanceSection } from './AppearanceSettings';
@@ -217,7 +217,9 @@ export default function SettingsPanel() {
   const selectedTab = phone ? active : shownTab;
   const [query, setQuery] = useState('');
   /** The setting a search led to on the open page. */
-  const [found, setFound] = useState<{ label: string }>();
+  const [found, setFound] = useState<{ label: string } | undefined>(() =>
+    request?.tab === 'General' ? { label: request.setting } : undefined,
+  );
   const navRef = useRef<HTMLElement>(null);
   useScrolling(navRef);
   const phoneDetailOpen = phone && active !== null;
@@ -242,9 +244,10 @@ export default function SettingsPanel() {
   };
   const q = query.trim();
   const remote = isRemoteClient();
+  const desktopDictation = !remote && Boolean(desktopApi()?.dictation);
   const hiddenTabs = hiddenSettingsTabs(remote, touch);
   const showsTab = (label: SettingsTab) => !hiddenTabs.has(label);
-  const groups = searchSettings(q, hiddenTabs);
+  const groups = searchSettings(q, hiddenTabs, desktopDictation);
 
   const open = (target: SettingsTarget) => {
     setActive(target.tab);
@@ -255,7 +258,7 @@ export default function SettingsPanel() {
     setQuery(next);
     // A phone shows the list or a page, so there the match has to be tapped.
     if (phone) return;
-    const first = searchSettings(next, hiddenTabs).at(0);
+    const first = searchSettings(next, hiddenTabs, desktopDictation).at(0);
     if (first) open(first.best);
     else setFound(undefined);
   };

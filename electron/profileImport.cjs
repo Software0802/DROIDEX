@@ -353,8 +353,12 @@ function prepare(staged, from, profile) {
   return { automationsOff, botPaused, autoFixesOff: autoFixesOff ?? 0 };
 }
 
+// Only the Mac had an earlier install to import. Elsewhere that history folder
+// is the one this app writes itself.
 const available = (from, profile) =>
-  profile !== from.data && exists(path.join(from.history, 'session-index.sqlite'));
+  process.platform === 'darwin' &&
+  profile !== from.data &&
+  exists(path.join(from.history, 'session-index.sqlite'));
 
 /** Whether anything was done in this app already, which an import sets aside. */
 function hasOwnWork(profile) {

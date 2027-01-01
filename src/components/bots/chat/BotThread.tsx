@@ -19,6 +19,7 @@ import type { BubbleTools } from './BubbleActions';
 import { closeReading, read, setBotUi, useBotUi, type Reading } from './botUi';
 import { dayName, formatTime } from './chatTime';
 import { DecisionItem } from './DecisionItem';
+import { HelpCard } from './HelpCard';
 import { JobCard } from './JobCard';
 import { SentFiles } from './MessageFiles';
 import { LiveApp } from './LiveApp';
@@ -60,6 +61,7 @@ const SIDE: Record<ThreadEntry['kind'], Side> = {
   app: 'bot',
   doing: 'bot',
   aside: 'aside',
+  help: 'bot',
 };
 
 function toRuns(entries: readonly ThreadEntry[]): Run[] {
@@ -360,7 +362,7 @@ function RunView({
   );
 }
 
-const CARDS = new Set<ThreadEntry['kind']>(['job', 'decision', 'page', 'app']);
+const CARDS = new Set<ThreadEntry['kind']>(['job', 'decision', 'page', 'app', 'help']);
 const isCard = ({ kind }: ThreadEntry) => CARDS.has(kind);
 
 function spaceBetween(above: ThreadEntry, entry: ThreadEntry): string {
@@ -402,6 +404,14 @@ function EntryView({
       );
     case 'aside':
       return <Aside message={entry.message} snapshot={snapshot} />;
+    case 'help':
+      return (
+        <BubbleRow id={entry.id} at={entry.at} from="bot" wide>
+          <Card arriving={placement.arriving}>
+            <HelpCard message={entry.message} />
+          </Card>
+        </BubbleRow>
+      );
     case 'job':
       return (
         <BubbleRow id={entry.id} at={entry.at} from="bot" wide>

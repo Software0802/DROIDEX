@@ -410,7 +410,8 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
             const spec = planSpecs.get(task.id);
             const doneWhen = spec?.doneWhen ? ` | doneWhen: ${spec.doneWhen}` : '';
             const deps = task.dependsOn?.length ? ` | dependsOn: ${task.dependsOn.join(',')}` : '';
-            const resolved = task.resolvedSummary ? ` | resolved: ${task.resolvedSummary}` : '';
+            const closed = task.cancelled ? 'cancelled' : 'resolved';
+            const resolved = task.resolvedSummary ? ` | ${closed}: ${task.resolvedSummary}` : '';
             return `- ${task.id} (${task.title ?? spec?.title ?? task.id}): state=${task.state}${deps}${doneWhen}${resolved}`;
           })
         : ['- no tasks yet']),

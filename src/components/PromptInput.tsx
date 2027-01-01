@@ -2292,6 +2292,7 @@ export default function PromptInput({
               }
             >
               <ComposerEditor
+                key={draftKey}
                 ref={editorRef}
                 value={input}
                 ariaLabel="Prompt"

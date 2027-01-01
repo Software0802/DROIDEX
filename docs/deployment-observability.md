@@ -158,7 +158,7 @@ to Desktop, Documents, or Downloads only when the user selects a protected
 project location. Every build runs with the hardened runtime, so it declares
 Apple Events: a script an agent runs with `osascript` can ask to control
 another app, and macOS asks the user once for each app it names. The
-microphone is requested only when the user starts a voice conversation.
+microphone is requested only when the user starts a voice conversation or voice input.
 Accessibility, Screen Recording and Full Disk Access are requested only from
 Settings > Computer use, which shows whether macOS really allows each one.
 Camera access is never requested.

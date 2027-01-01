@@ -6,7 +6,7 @@ import {
   type ProviderKind,
 } from '@droidex/protocol';
 
-import type { ProjectRecord, ProjectWake } from './types.js';
+import type { ProjectRecord, ProjectTask, ProjectWake } from './types.js';
 
 export const PROJECT_PROSE_GUIDE =
   'In anything a person reads, call a task by its title and a worker by its own title or its task’s title. Ids like T1 and W2 and role names belong only in tool arguments and file paths.';
@@ -602,7 +602,7 @@ export function renderLead(record: ProjectRecord, plan: ProjectPlan | undefined)
   const tasks =
     plan?.tasks.map((task) => ({
       ...task,
-      resolved: states.get(task.id)?.resolvedSummary,
+      record: states.get(task.id),
       state: states.get(task.id)?.state ?? 'planned',
     })) ?? [];
   return [
@@ -622,7 +622,7 @@ export function renderLead(record: ProjectRecord, plan: ProjectPlan | undefined)
     ...(tasks.length
       ? tasks.map(
           (task) =>
-            `  ${task.id} ${task.title}, ${task.state}, tasks/${task.id}/HANDOFF.md${task.resolved ? `, verified: ${task.resolved}` : ''}`,
+            `  ${task.id} ${task.title}, ${task.state}, tasks/${task.id}/HANDOFF.md${closingNote(task.record)}`,
         )
       : ['  none']),
     `waiting on you: ${record.waiting.length ? '' : 'none'}`.trimEnd(),
@@ -637,6 +637,14 @@ export function renderLead(record: ProjectRecord, plan: ProjectPlan | undefined)
     PROJECT_PROSE_GUIDE,
     '',
   ].join('\n');
+}
+
+function closingNote(task: ProjectTask | undefined): string {
+  if (!task?.resolvedSummary) return '';
+  let how = 'verified';
+  if (task.cancelled) how = 'cancelled';
+  else if (task.unaccepted) how = 'done, not accepted';
+  return `, ${how}: ${task.resolvedSummary}`;
 }
 
 /** The earliest timed wake, else the first pull request watched. */

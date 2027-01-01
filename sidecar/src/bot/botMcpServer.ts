@@ -9,6 +9,7 @@ import {
   BOT_COMMITMENT_ID,
   BOT_DEPTHS,
   BOT_EVIDENCE_KINDS,
+  BOT_HELP_QUESTION_LIMIT,
   BOT_MEMORY_ITEM_LIMIT,
   BOT_MESSAGE_LIMIT,
   BOT_REMINDER_MIN_MINUTES,
@@ -484,6 +485,15 @@ const HOME_TOOLS = [
     { text: text(BOT_MEMORY_ITEM_LIMIT), id: text(64).optional() },
   ),
   declare('memory_forget', 'Forget one thing you remember.', { id: text(64) }),
+  declare(
+    'ask_bot',
+    'Put one question to another Bot of the user’s, when they let you. It answers from its role, folder and permissions, without its notes or conversation, and you get its answer later as an update. It gets only your request, so make it stand on its own. Without bot and request it lists who can be asked.',
+    {
+      bot: text(200).optional().describe('The name or botId of the Bot you ask.'),
+      request: text(BOT_HELP_QUESTION_LIMIT).optional(),
+    },
+  ),
+  declare('ask_bot_cancel', 'Stop waiting for another Bot’s answer.', { requestId: text(128) }),
   declare('ask_user', 'Ask the user what only they can decide, with your recommendation.', {
     items: z
       .array(
@@ -755,7 +765,13 @@ export function shouldAutoApproveBotTool(
         'models',
         'pr_status',
         'project_read',
+        // Its own notes, at every level: a scheduled tidy-up has nobody to answer a card.
         'memory_list',
+        'memory_save',
+        'memory_forget',
+        // What the other Bot then does is held to the lower of the two levels.
+        'ask_bot',
+        'ask_bot_cancel',
         'changes_read',
         'ask_user',
         'ask',

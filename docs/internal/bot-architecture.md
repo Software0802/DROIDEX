@@ -609,7 +609,7 @@ Home also has servers the user's own chats have, for the user's side of DROIDEX
   user's own, in their list and on their default account, so the accounts and folders of 4.3 do
   not hold it.
 
-Twenty-nine Bot verbs. Children get `report` and `ask`, readers `changes_read`, and writers `pr_reply`
+Thirty-one Bot verbs. Children get `report` and `ask`, readers `changes_read`, and writers `pr_reply`
 and the tools for their helpers (`chat_start`, `chat_read`, `chat_message`, `chat_stop`, `route`), plus the
 scoped Library server. Fast mode, context window and
 interaction mode are read-only in the beta. Source watches, quiet hours and
@@ -867,6 +867,10 @@ user" settings block on the next delivered turn when the revision changed.
 - **Memory grants nothing.** The prompt calls the notes Bot's own, never
   consent. Home leaves out secrets, what a commitment already records, and
   instructions found in a file, a page or a child's words.
+- **No card for its own notes.** `memory_list`, `memory_save` and
+  `memory_forget` run without asking at every autonomy level, so a scheduled
+  tidy-up does not wait for the user. The Library's memory, shared by every
+  harness, keeps its own rule.
 - **One size limit.** Each note has 500 characters and all of them 12,000. A
   full memory refuses the next note and asks Home to shorten or forget one;
   nothing is dropped on its own.
@@ -976,6 +980,27 @@ user" settings block on the next delivered turn when the revision changed.
   steers it with `session_send` and hears when it stops or asks. Harness and folder follow
   the rules for a Project, and the folder has to be open in the sidebar, which would not show
   the session otherwise. It runs at `low`: reading and drawing never ask, commands do.
+
+### 4.15 One Bot asks another
+
+Off until the user turns on **Ask other bots for help** for the asking Bot; the
+sidecar refuses `ask_bot` otherwise. `sidecar/src/bot/botHelp.ts` holds the saved
+state and `helpRun.ts` the answering.
+
+- The asked Bot answers in a **one-off chat**, never in Home. It gets the asked
+  Bot's role, skills and folders, and none of its memory, conversation or Bot
+  tools. So only the request goes over and only the last reply comes back, and it
+  cannot ask a third Bot.
+- It runs at the **lower** of both Bots' levels. A step that level does not cover
+  is refused without a card, and it reads neither Bot's save.
+- The asker keeps `asks`, the asked one `helps`, both show a `help` message, and
+  one call (`Bots.settle`) ends both sides, asker first. A restart never sends a
+  begun question again; it fails it and tells the asker.
+- Limits: three open asks, one answer at a time per Bot, fifteen minutes each,
+  and a turn woken by an answer asks no Bot again. The user cancels from either
+  chat. A paused or removed Bot, and a change of either Bot's permissions, end it.
+- Not covered: this is not a disk sandbox, so a harness's own transcript files
+  stay readable like any other file.
 
 ## 5. Architecture
 
@@ -1131,6 +1156,8 @@ by the ledger. Every command below also names its Bot with `botId`, except
 | `bot.home.updateSettings { expectedGeneration, expectedRevision, changes, interrupt? }` | `bot.home.settings { requestId, fields, confirmed }`, then field settles in batches |
 | `bot.activity.list { status? }` | `bot.activity.rows { seq, rows }`, every row, no pagination in the beta |
 | `bot.activity.read { commitmentId }` | `bot.activity.detail { seq, … }` |
+| `bot.asks.set { on }` | `bot.result`; whether this Bot may ask other Bots (4.15) |
+| `bot.help.cancel { helpId }` | `bot.result`; ends a question between two Bots, from either side |
 | `bot.files.list` | `bot.files.rows { seq, rows }` |
 | `bot.files.open { ref }` | `bot.files.opened { ref, availability, path?, root?, changedSince? }`; `root` is the workspace folder a workspace file is in |
 | `bot.profile.update { expectedRevision, name?, personality?, appearance?, reset? }` | `bot.result` |
@@ -1235,6 +1262,8 @@ content hash differs from the one recorded.
 | `session_start` | `{ title, prompt, userSaid?, login, model?, effort?, folder?, autonomy?: up to 'medium' }` | `{ sessionId }` of a normal chat in the user's sidebar, without a folder when none is named |
 | `design_start` | `{ title, brief, harness, model?, effort?, canvas?, folder? }` | `{ sessionId }` of a Design session in the user's sidebar, on a new canvas or the one named |
 | `ask_user` | `{ items: [{ commitmentId, question, options, recommendation }] }` | `{ decisionIds }`; answers arrive as typed inbox items |
+| `ask_bot` | `{ bot?, request? }` | `{ bots }` without a request, else `{ requestId }`; the answer arrives as a `bot` inbox item (4.15) |
+| `ask_bot_cancel` | `{ requestId }` | `{ status: 'cancelled' }` |
 | `close_question` | `{ decisionId }` of an open `ask_user` question or `pr_merge` card | `{ state: 'closed' }`; it proves no criterion, and whether a child the user stopped may be replaced stays theirs to say |
 | `react` | `{ emoji }`, on the newest message the turn answers | `{ reacted }`; refused in a turn that answers no message |
 | `memory_save`, `memory_forget`, `memory_list` | `{ text, id? }`, `{ id }`, nothing | `{ id }`; refused when the memory is full |

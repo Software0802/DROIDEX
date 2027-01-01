@@ -70,6 +70,21 @@ export async function setProjectLook(
   }));
 }
 
+/** Saves the screens to the Library first, so it waits as long as that takes. */
+export async function approveDesign(projectId: string, taskId: string): Promise<void> {
+  await requestProject(
+    'project.result',
+    (requestId) => ({
+      type: 'project.design.approve',
+      requestId,
+      projectId,
+      taskId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }),
+    null,
+  );
+}
+
 export async function setProjectPreference(
   projectId: string,
   change: ProjectPreferenceChange,
@@ -137,6 +152,17 @@ export async function deleteProject(projectId: string): Promise<void> {
     type: 'project.delete',
     requestId,
     projectId,
+    clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+  }));
+}
+
+/** The user accepts a task DROIDEX finished on its merged pull request. */
+export async function acceptProjectTask(projectId: string, taskId: string): Promise<void> {
+  await requestProject('project.result', (requestId) => ({
+    type: 'project.task.accept',
+    requestId,
+    projectId,
+    taskId,
     clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }

@@ -103,7 +103,7 @@ function labelTool(
       return phrase(failed, READ, '', owned('handoff'));
     case 'resolve_task': {
       const resolved = phrase(failed, ['Marked', 'Marking', 'mark'], '', task);
-      return { ...resolved, object: `${task} done` };
+      return { ...resolved, object: `${task} ${args.cancelled === true ? 'cancelled' : 'done'}` };
     }
     case 'update_plan':
       return phrase(failed, UPDATED, 'the plan');

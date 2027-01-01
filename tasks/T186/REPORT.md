@@ -1,8 +1,28 @@
 # 验证两台电脑能连通
 
-本机两个隔离的 DROIDEX 实例已跑通续聊，Windows 主机 A 与 Mac 客户端 B 之间的 Tailscale Serve 连通性还未实测。尚未确认的项目包括 Mac→Windows 的 HTTPS/WSS、实时连接保持、Windows 重启和睡醒后的恢复、Serve 端口冲突与关闭、局域网和公网的隔离。没有登录 Windows。Mac 安装的 Tailscale 版本为 1.106.4，只读命令 `status`、`serve status` 和 `funnel status` 均返回 `Failed to load preferences`。这个报错无法说明两台设备是否在线。
+**Mac 能通过 SSH 到达 Windows，DROIDEX 需要的 Tailscale Serve HTTPS/WSS 入口还未建立。** 两机 Tailscale 都在线，Windows 的 MagicDNS 已开启，但 Tailscale 状态返回空的 HTTPS 证书域名列表。Serve 启动等待超时，状态检查没有发现测试监听。Windows 的探针已停止，专用临时目录已删除，Serve 和 Funnel 的文本及 JSON 回读与测试前一致。
 
 **使用方式**：Windows A 安装 DROIDEX，持有项目文件、会话、agent 和审批。Mac B 继续用桌面 DROIDEX，已分享的会话出现在 Workspaces，可读历史和发文字。Windows 安装包与项目迁移由另一项任务处理。
+
+## Windows 与 Mac 真机验证
+
+| 项目 | 本次结果 |
+| --- | --- |
+| Mac 到 Windows 基础连通 | 已通过。按授权用 SSH 连接 Windows 的 WSL 入口，再调用 Windows 原生 PowerShell、Tailscale 1.106.6 和 Node 24.18.0。Mac 的 Tailscale 1.106.4 在沙箱外只读确认运行且在线。 |
+| Windows 原生回环后端 | 已通过。用既有 Node 运行本地打包的合成探针，Windows 侧确认只有探针进程持有 IPv4 回环监听，本机 HTTP 返回 200。并发绑定同一后端端口返回 `EADDRINUSE`。Windows 无新增软件安装。 |
+| Tailnet HTTPS 前提 | 未满足。Windows 的 `tailscale status --json` 显示 MagicDNS 已启用，`CertDomains` 为空。Serve 启动等待超时，期间只读检查未发现测试 Serve 监听。Funnel 一直未启用。 |
+| Windows 后端关停与回读 | 已通过。探针和本次 Serve 启动超时后留下的专用启动进程均已停止，临时目录和本地监听均已消失。测试前后的 Serve 和 Funnel 文本及 JSON 状态一致。 |
+| Windows Serve 正向验收 | 未测。HTTPS/WSS 入口未出现，无法复验实际链路的一次配对、中文流式输出、三分钟长连、断线补播和发送去重、会话与设备撤销、后端停机时 Mac 的表现。 |
+| LAN 与公网反向验收 | 未测。只确认 Windows 探针的监听只在回环，未从 Mac 对 Windows 的 LAN 地址发起反向验证。实际入口未建立，非 Tailnet 公网访问也留待验收。 |
+| Windows 重启、睡眠与锁屏 | 未测。此次授权未包括这些系统操作。外层 Serve 测试端口占用也未测，已验证的是 Windows 里同一回环后端端口的占用行为。 |
+
+**继续验收的前提**是 Tailnet 管理员打开 [Tailscale 管理后台的 DNS 页面](https://console.tailscale.com/admin/dns)，在 **HTTPS Certificates** 选择 **Enable HTTPS**，确认页面提示。这个选项由管理员操作。后续首次签发证书时，设备的完整域名会进入公开的 Certificate Transparency 日志。这个记录无法从公共日志删除。 [Tailscale HTTPS 证书说明](https://tailscale.com/docs/how-to/set-up-https-certificates)
+
+### 「跨电脑配对和会话授权」可以开工的范围
+
+- Windows 原生 Node 的回环入口已经实测，产品可以先实现 A 的配对、信任记录、会话 ACL 与设备撤销。把 HTTPS 入口准备状态和未满足的证书前提显示出来。
+- 两个本机隔离实例已经验证 A 批准配对、B 列表裁剪、未分享会话拒写、在线撤销和旧凭据拒绝。Mac 可据此接 Workspaces 和文字入口。B 仅持有看/发能力，运行和审批仍在 A。
+- 可并行实现按消息 ID 的回执登记与授权流的游标恢复。本机实测分别覆盖丢回执去重和丢事件补读。产品需要补齐 sidecar 收件与队列的事务边界，真实 WSS 稳定性与网络隔离仍是双机验收项。
 
 ## 本机探针结果
 
@@ -60,11 +80,11 @@
 
 人日是基于已有会话和 Remote 代码的工程估算，排除 Windows 版本开发、安装包发布和操作系统后台服务改造。建议先沿用 A 本机审批并在 B 展示等待原因；若日常审批频繁，再决定是否开放按设备与会话限定的一次性 Mac 审批。普通发送权限应独立于这个选择。
 
-## 真机验收
+## 启用 HTTPS 后的双机复测
 
-执行这段需要用户安排 Windows 与 Mac 的操作时段。本文只记下步骤。两机要在线并加入同一 Tailnet，A 的 Windows Tailscale 管理控制台可用，管理员已允许 MagicDNS 和 HTTPS，访问策略放行 Mac 到 Windows 的测试 TCP 端口。A 上要有 Node.js 22，测试入口只监听 `127.0.0.1:4150`。首轮验证传输可只跑合成 `wire-only.mjs` 和 Mac 上的浏览器探针。等 Windows DROIDEX 可用后，必须用 Windows A 与 Mac DROIDEX B 再走一遍产品链路。 [Windows 安装](https://tailscale.com/docs/install/windows) · [Serve 命令](https://tailscale.com/docs/reference/tailscale-cli/serve) · [MagicDNS](https://tailscale.com/docs/features/magicdns) · [HTTPS 证书](https://tailscale.com/docs/how-to/set-up-https-certificates)
+等 Tailnet 管理员启用 HTTPS 后，再安排 Windows 和 Mac 复测。两机要在线并加入同一 Tailnet，A 的 Windows Tailscale 管理控制台可用，管理员已允许 MagicDNS 和 HTTPS，访问策略放行 Mac 到 Windows 的测试 TCP 端口。A 上可复用已验证的 Node.js 24，测试入口只监听 `127.0.0.1:4150`。首轮验证传输可只跑合成 `wire-only.mjs` 和 Mac 上的浏览器探针。等 Windows DROIDEX 可用后，必须用 Windows A 与 Mac DROIDEX B 再走一遍产品链路。 [Windows 安装](https://tailscale.com/docs/install/windows) · [Serve 命令](https://tailscale.com/docs/reference/tailscale-cli/serve) · [MagicDNS](https://tailscale.com/docs/features/magicdns) · [HTTPS 证书](https://tailscale.com/docs/how-to/set-up-https-certificates)
 
-1. **Windows A 启动本地测试入口。** 解压探针到独立目录，用 Node.js 22 执行以下命令。将状态父目录设为当前测试目录，将 FQDN 换成 A 的实际 Tailnet 域名。探针只使用合成会话与指定的测试目录。另开管理员 PowerShell。先查看 Serve 与 Funnel 状态，确认测试端口、路径和 Funnel 都没有冲突。保留既有配置。路径形式的挂载与后端请求路径应一起核对；本次使用独立端口的根挂载。
+1. **Windows A 启动本地测试入口。** 解压探针到独立目录，用 Node.js 22 或更新版本执行以下命令。仅允许复用现有依赖时，在开发机把 `ws` 随探针打包，再上传打包后的探针和浏览器资产到 Windows。下方的 npm 命令供允许安装测试依赖的独立环境使用。将状态父目录设为当前测试目录，将 FQDN 换成 A 的实际 Tailnet 域名。探针只使用合成会话与指定的测试目录。另开管理员 PowerShell。先查看 Serve 与 Funnel 状态，确认测试端口、路径和 Funnel 都没有冲突。保留既有配置。路径形式的挂载与后端请求路径应一起核对；本次使用独立端口的根挂载。
 
    在探针目录的普通 PowerShell 中运行：
 

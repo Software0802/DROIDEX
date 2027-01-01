@@ -16,6 +16,7 @@ export const TEXTAREA =
 export function contextDocTitle(id: string): string {
   if (id === 'instructions') return 'Instructions';
   if (id === 'memory') return 'Memory';
+  if (id === 'global') return 'Global memory';
   if (id === 'index') return 'What it can open';
   if (id === 'new') return 'New note';
   return id === 'PLAN.md' ? 'Plan' : 'Note';
@@ -139,11 +140,13 @@ export function Instructions({
   version,
   busy,
   save,
+  layer = 'instructions',
 }: {
   text: string;
   version: string;
   busy: boolean;
   save: (change: ProjectContextChange, saved?: () => void) => Promise<void>;
+  layer?: 'instructions' | 'lead-instructions';
 }) {
   // The version the words were read at, so a newer TEAM.md refuses the save.
   const [draft, setDraft] = useState<{ text: string; version: string }>();
@@ -170,17 +173,19 @@ export function Instructions({
       className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        void save({ kind: 'instructions', text: draft.text, baseVersion: draft.version }, () => {
+        void save({ kind: layer, text: draft.text, baseVersion: draft.version }, () => {
           setDraft(undefined);
         });
       }}
     >
       <textarea
-        aria-label="Instructions, one a line"
+        aria-label={
+          layer === 'instructions' ? 'Project rules, one per line' : 'Lead rules, one per line'
+        }
         autoFocus
         rows={10}
         className={TEXTAREA}
-        placeholder="What should every task know? One a line."
+        placeholder="Short title：One or two sentences."
         value={draft.text}
         onChange={(event) => {
           setDraft({ ...draft, text: event.target.value });

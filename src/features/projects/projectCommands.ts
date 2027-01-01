@@ -11,6 +11,7 @@ import {
   type ProjectDetailView,
   type ProjectMergeProofInput,
   type ProjectMark,
+  type ProjectMemoryDraft,
   type ProjectPreferenceChange,
   type ProjectPlan,
   type ProjectTaskCommitContributorInput,
@@ -277,12 +278,16 @@ export async function readProjectWorkerDiff(projectId: string, workerId: string)
   return diff;
 }
 
-export async function readProjectContext(projectId: string): Promise<ProjectContext> {
+export async function readProjectContext(
+  projectId: string,
+  memoryDraft?: ProjectMemoryDraft,
+): Promise<ProjectContext> {
   return (
     await requestProject('project.context.result', (requestId) => ({
       type: 'project.context.read',
       requestId,
       projectId,
+      ...(memoryDraft && { memoryDraft }),
       clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
     }))
   ).context;

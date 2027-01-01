@@ -18,6 +18,7 @@ import {
   projectRemoteCleanupSchema,
   projectUnattendedSchema,
   projectMarkSchema,
+  projectMemoryProposalSchema,
   reasoningEffortSchema,
   workerRouteSchema,
 } from '@droidex/protocol/wire';
@@ -546,6 +547,7 @@ const recordShape = {
   pinned: z.literal(true).optional(),
   mark: projectMarkSchema.optional(),
   pinnedNotes: z.array(text).optional(),
+  memoryProposal: projectMemoryProposalSchema.optional(),
   models: projectModelsSchema.optional(),
   notify: projectNotifySchema.optional(),
   tidy: z

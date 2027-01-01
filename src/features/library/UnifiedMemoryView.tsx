@@ -7,6 +7,7 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { ArrowUp, Memory, Download, Lock, Pencil, Plus, Search, Trash, X } from '@droidex/icons';
+import { MEMORY_BUDGET } from '@droidex/protocol';
 import type {
   LibrarySnapshot,
   LibraryUserProfile,
@@ -68,6 +69,7 @@ interface UnifiedMemoryViewProps {
   suggestions: readonly MemorySuggestion[];
   totalActiveCount?: number;
   totalRetiredCount?: number;
+  globalMemoryBytes?: number;
   profile: LibraryUserProfile;
   busyId: string | null;
   backLabel?: string;
@@ -96,6 +98,7 @@ export function UnifiedMemoryView({
   suggestions,
   totalActiveCount,
   totalRetiredCount,
+  globalMemoryBytes,
   profile,
   busyId,
   backLabel = 'Memory',
@@ -377,6 +380,14 @@ export function UnifiedMemoryView({
         />
       ) : (
         <>
+          <p
+            className={`text-caption ${globalMemoryBytes !== undefined && globalMemoryBytes > MEMORY_BUDGET.global ? 'text-warning' : 'text-muted'}`}
+          >
+            Global memory{' '}
+            {globalMemoryBytes === undefined
+              ? 'usage unknown'
+              : `${globalMemoryBytes.toLocaleString()} / ${MEMORY_BUDGET.global.toLocaleString()} B`}
+          </p>
           {/* Filter row when memories exist */}
           {(activeCount > 0 || retiredCount > 0 || query.length > 0) && (
             <div className="flex flex-wrap items-center gap-2">

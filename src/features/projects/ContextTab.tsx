@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Lock, Plus } from '@droidex/icons';
-import type { ProjectContext, ProjectView } from '@droidex/protocol';
+import type { ProjectView } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
 import { FoldChevron } from '../../components/ui/Collapse';
 import { Row } from '../../components/ui/Row';
@@ -8,20 +8,10 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { CONTEXT_ICONS, ContextRow } from './ContextRow';
 import { PanelSection, PanelText } from './PanelSection';
 import { NoteList, type NoteListView } from './NoteList';
-import {
-  CONTEXT_BUDGET,
-  ESTIMATE_NOTE,
-  pinNote,
-  tokenCount,
-  type ContextRead,
-} from './projectContext';
+import { ESTIMATE_NOTE, pinNote, tokenCount, type ContextRead } from './projectContext';
 import { useProjects } from './client';
 import { ProjectSettingsDialog } from './ProjectSettingsDialog';
 import { taskName } from './projectNames';
-
-/** Each part of the meter is a step fainter than the one before. */
-const shade = (index: number) =>
-  `color-mix(in srgb, var(--text) ${String(Math.max(25, 85 - index * 20))}%, var(--elevated))`;
 
 export function ContextTab({
   project,
@@ -67,11 +57,7 @@ export function ContextTab({
     ) : (
       <p className="px-5 text-body text-muted">Reading…</p>
     );
-  // Pinned notes are listed with the notes; the card names the rest of what every task reads.
-  const parts = [
-    ...value.every.filter(({ kind }) => kind !== 'note'),
-    ...value.every.filter(({ kind }) => kind === 'note'),
-  ];
+  const parts = value.every.filter(({ kind }) => kind !== 'note');
 
   return (
     <>
@@ -87,7 +73,37 @@ export function ContextTab({
           <PanelText muted>Couldn&apos;t refresh, so this may be out of date.</PanelText>
         )}
         <section aria-label="Every task starts with" className="rounded-lg bg-raised p-1">
-          <Meter tokens={value.tokens} parts={parts} />
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 px-2 pt-1">
+            <h3 className="text-body-strong text-primary">Every task starts with</h3>
+            <Tooltip label={ESTIMATE_NOTE}>
+              <span tabIndex={0} className="text-caption tabular-nums text-muted">
+                About {tokenCount(value.tokens)} tokens
+              </span>
+            </Tooltip>
+          </div>
+          {value.memoryProblems?.length ? (
+            <div className="px-3 py-2 text-caption text-warning">
+              <p>{value.memoryProblems.join(' ')}</p>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setSettings(true);
+                }}
+              >
+                Open Memory settings
+              </Button>
+            </div>
+          ) : (
+            <details className="px-3 py-2 text-caption text-muted">
+              <summary className="cursor-pointer">Preview task start memory</summary>
+              <p className="whitespace-pre-wrap break-words pt-2 text-secondary">
+                {parts
+                  .map(({ text }) => text)
+                  .filter(Boolean)
+                  .join('\n\n')}
+              </p>
+            </details>
+          )}
           <div className="mt-2">
             {parts
               .filter(({ kind }) => kind !== 'note')
@@ -159,7 +175,14 @@ export function ContextTab({
                       const worker = project.tasks
                         .find((task) => task.id === taskId)
                         ?.workers.find((entry) => entry.id === file.workerId);
-                      const name = file.kind === 'brief' ? 'Brief' : 'Handoff';
+                      const name =
+                        file.temporary === 'ended'
+                          ? 'Brief · expired requirement'
+                          : file.temporary === 'active'
+                            ? 'Brief · temporary requirement'
+                            : file.kind === 'brief'
+                              ? 'Brief'
+                              : 'Handoff';
                       const label = worker ? `${name}, ${worker.title}` : name;
                       return (
                         <div key={file.path} className="pl-4">
@@ -191,48 +214,13 @@ export function ContextTab({
       {settings && (
         <ProjectSettingsDialog
           project={project}
-          page="access"
+          page={value.memoryProblems?.length ? 'memory' : 'access'}
           onClose={() => {
             setSettings(false);
           }}
         />
       )}
     </>
-  );
-}
-
-/** How much every task has read before its first step, and what makes it up. */
-function Meter({ tokens, parts }: { tokens: number; parts: ProjectContext['every'] }) {
-  const over = tokens > CONTEXT_BUDGET;
-  const scale = Math.max(CONTEXT_BUDGET, tokens);
-  return (
-    <div className="px-2 pt-1">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-        <h3 className="text-body-strong text-primary">Every task starts with</h3>
-        <Tooltip label={ESTIMATE_NOTE}>
-          <span
-            tabIndex={0}
-            className={`text-caption tabular-nums ${over ? 'text-warning' : 'text-muted'}`}
-          >
-            About {tokenCount(tokens)} of {tokenCount(CONTEXT_BUDGET)} tokens
-          </span>
-        </Tooltip>
-      </div>
-      <div aria-hidden="true" className="mt-2 flex h-2 overflow-hidden rounded-full bg-active">
-        {parts.map((item, index) => (
-          <span
-            key={item.path ?? item.kind}
-            className="h-full"
-            style={{ width: `${String((item.tokens / scale) * 100)}%`, background: shade(index) }}
-          />
-        ))}
-      </div>
-      {over && (
-        <p className="pt-2 text-caption text-warning">
-          That leaves tasks less room to work. Unpin what only some of them need.
-        </p>
-      )}
-    </div>
   );
 }
 

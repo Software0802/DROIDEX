@@ -49,10 +49,14 @@ function inferCategory(text: string): ProjectMemoryCategory {
 function draftTitle(first: string, line: string): string {
   const topic = /^keep (.+?) (?:to|under|within) /i.exec(first)?.[1] ?? first;
   const title = topic.replace(/[:：]/g, ' ').trim() || line.replace(/[:：]/g, '').trim();
-  return shortened(
-    title.charAt(0).toUpperCase() + title.slice(1),
-    /\p{Script=Han}/u.test(title) ? 18 : 45,
-  );
+  const cased = title.charAt(0).toUpperCase() + title.slice(1);
+  if (memoryBytes(cased) <= PROJECT_MEMORY_TITLE_BYTES) return cased;
+  let short = '';
+  for (const char of cased) {
+    if (memoryBytes(short + char + '…') > PROJECT_MEMORY_TITLE_BYTES) break;
+    short += char;
+  }
+  return short.trimEnd() + '…';
 }
 
 /** An extractive draft. The original remains available when the draft is shortened or edited. */
@@ -88,3 +92,4 @@ export function readProjectMemoryText(
 export function projectMemoryText({ title, body }: ProjectMemoryFields): string {
   return `${title.trim()}：${body.trim().replace(/\s+/g, ' ')}`;
 }
+import { memoryBytes, PROJECT_MEMORY_TITLE_BYTES } from './memoryBudget.js';

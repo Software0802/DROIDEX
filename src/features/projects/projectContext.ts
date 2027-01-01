@@ -6,9 +6,6 @@ import { useProjectRead, type ProjectRead } from './useProjectRead';
 
 export type ContextRead = ProjectRead<ProjectContext>;
 
-/** Where a task's start is heavy enough to say so. Nothing is cut. */
-export const CONTEXT_BUDGET = 20_000;
-
 export const ESTIMATE_NOTE =
   "An estimate of what this project adds. The agent's own instructions and the repository's AGENTS.md are not counted.";
 

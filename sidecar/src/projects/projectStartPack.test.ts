@@ -6,10 +6,12 @@ import test, { type TestContext } from 'node:test';
 import { approxTokens } from '../library/approxTokens.js';
 import { project, start, tasks, toolCaller } from '../testing/leadToolFixture.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
+import { briefForStart, parseBrief } from './formats.js';
 import {
   changeProjectContext,
   packText,
   readProjectContext,
+  readProjectStart,
   searchNotes,
 } from './projectStartPack.js';
 
@@ -43,84 +45,122 @@ async function launches(t: TestContext) {
   return { ...p, sent, context, change, brief, worker };
 }
 
-test('a worker is sent the text the Context page shows and counts, and a pin reaches the next one', async (t) => {
+test('worker startup matches Context, shares rules, and keeps pinned notes on demand', async (t) => {
   const { call, change, context, brief, sent } = await launches(t);
-  await call('remember', { section: 'rules', text: '升级时不丢任何消息' });
-  await change({ kind: 'remember', text: 'Tests need the database up' });
+  const team = (await context()).teamVersion ?? '';
+  await change({ kind: 'instructions', text: '升级：保留任何消息。', baseVersion: team });
+  await change({
+    kind: 'remember',
+    text: 'Database：Start the test database before running tests.',
+  });
   await change({ kind: 'note', title: 'Words we use', body: 'A lead plans.' });
+  await change({ kind: 'pin', path: 'notes/words-we-use.md', pinned: true });
   await call('start_agent', start);
-
   const before = await context();
   assert.equal(sent.get('T1'), `${await brief('T1')}\n\n${packText(before.every)}`);
   assert.equal(before.tokens, approxTokens(packText(before.every)));
-  assert.match(sent.get('T1') ?? '', /- 升级时不丢任何消息[\s\S]*- Tests need the database up/);
-  assert.match(sent.get('T1') ?? '', /notes\/words-we-use\.md: Words we use, by You/);
-  assert.doesNotMatch(sent.get('T1') ?? '', /A lead plans/);
+  assert.match(sent.get('T1') ?? '', /升级：保留任何消息。[^]*## Feature decisions\n\n- Database/);
+  assert.doesNotMatch(sent.get('T1') ?? '', /Start the test database|words-we-use|A lead plans/);
+  assert.equal(before.notes.find(({ path }) => path === 'notes/words-we-use.md')?.pinned, true);
 
-  await change({ kind: 'pin', path: 'notes/words-we-use.md', pinned: true });
-  const after = await context();
-  await call('start_agent', { ...start, task: 'T2' });
-  assert.equal(sent.get('T2'), `${await brief('T2')}\n\n${packText(after.every)}`);
-  assert.match(sent.get('T2') ?? '', /## Note: Words we use[\s\S]*A lead plans\./);
-  assert.doesNotMatch(sent.get('T1') ?? '', /A lead plans/);
-
-  // Restarting a worker sends what every task starts with now.
-  await change({ kind: 'forget', text: 'Tests need the database up：Tests need the database up' });
+  await change({ kind: 'forget', text: 'Database：Start the test database before running tests.' });
   await call('interrupt_agent', { task: 'T1', mode: 'end', reason: 'Restart' });
   await call('start_agent', { ...start, worker: 'W1' });
   const restarted = sent.get('T1') ?? '';
   assert.ok(restarted.startsWith('You are continuing T1/W1.'));
   assert.ok(restarted.endsWith(packText((await context()).every)));
-  assert.doesNotMatch(restarted, /database up/);
+  assert.doesNotMatch(restarted, /Database|A lead plans/);
 });
 
-test('the first message is exactly the brief and this Project’s first layer', async (t) => {
-  const { call, change, brief, sent, service, root, id, read } = await launches(t);
+test('the first message includes only the assigned brief and authorized start projection', async (t) => {
+  const { call, change, context, brief, sent, service, root, id, worker } = await launches(t);
   const other = await service.create({
     name: 'Other',
     goal: 'Elsewhere',
     cwd: root,
     lead: { provider: 'claude' },
   });
-  const theirs = (value: Parameters<typeof changeProjectContext>[2]) =>
-    changeProjectContext(service, other.id, value);
-  await theirs({ kind: 'remember', text: 'Only the other Project knows this' });
-  await theirs({ kind: 'note', title: 'Their note', body: 'Private.' });
-  await theirs({ kind: 'pin', path: 'notes/their-note.md', pinned: true });
-
-  await call('remember', { section: 'rules', text: 'Keep it small' });
-  await change({ kind: 'remember', text: 'Tests need the database up' });
-  await change({ kind: 'note', title: 'Given', body: 'Everyone reads this.' });
-  await change({ kind: 'note', title: 'Asked', body: 'Opened on demand.' });
-  await change({ kind: 'pin', path: 'notes/given.md', pinned: true });
-  // Another task's own file stays inside that task.
+  await changeProjectContext(service, other.id, {
+    kind: 'remember',
+    text: 'Other project：Only the other Project knows this.',
+  });
+  await change({
+    kind: 'instructions',
+    text: 'Review：Keep it small.',
+    baseVersion: (await context()).teamVersion ?? '',
+  });
+  await change({
+    kind: 'lead-instructions',
+    text: 'Dispatch：Use the private lead roster.',
+    baseVersion: (await context()).teamVersion ?? '',
+  });
+  await change({
+    kind: 'remember',
+    text: 'Database：Start the test database before running tests.',
+  });
   await service.writeFile(
     id,
     'tasks/T2/HANDOFF.md',
     '# T2 handoff\nstatus: done\nupdated: today\nsummary: Only T2 reads this.\n',
   );
   await call('start_agent', start);
-
-  const tokens = async (path: string) => String(approxTokens((await read(path)).content));
-  assert.equal(
-    sent.get('T1'),
-    [
-      await brief('T1'),
-      '## Instructions\n\n- Keep it small',
-      '## Memory\n\n- Tests need the database up：Tests need the database up',
-      `## Note: Given (notes/given.md)\n\n${(await read('notes/given.md')).content.trim()}`,
-      [
-        '## Open only when your task needs it',
-        '',
-        'Use read_team with file "plan", or file "note" and the path as name.',
-        `- PLAN.md, about ${await tokens('PLAN.md')} tokens`,
-        `- notes/asked.md: Asked, by You, about ${await tokens('notes/asked.md')} tokens`,
-      ].join('\n'),
-    ].join('\n\n'),
+  const sentText = sent.get('T1') ?? '';
+  assert.equal(sentText, `${await brief('T1')}\n\n${packText((await context()).every)}`);
+  assert.doesNotMatch(
+    sentText,
+    /private lead roster|Dispatch|other Project knows|Only T2|Start the test database/,
   );
+  assert.match(
+    await readProjectStart(service, id, 'lead'),
+    /Dispatch：Use the private lead roster/,
+  );
+  const member = worker('T1');
+  assert.doesNotMatch(
+    await member('read_team', { file: 'all' }),
+    /Dispatch|private lead roster|Start the test database/,
+  );
+  assert.match(
+    await member('read_team', { file: 'decision', name: 'Database' }),
+    /Start the test database/,
+  );
+  assert.doesNotMatch(
+    (await service.memory.readForAgent(id, 'visitor', 'team')).content,
+    /Dispatch|private lead roster/,
+  );
+  const copy = await service.copyReadOnlyFromProject(id, 'TEAM.md', other.id, 'shared-memory', {
+    explicitlySelectedByUser: true,
+  });
+  const copied = (await service.readFile(other.id, copy.targetPath)).content;
+  assert.match(copied, /Review：Keep it small/);
+  assert.doesNotMatch(copied, /Dispatch|private lead roster/);
 });
 
-test('a Project with nothing written yet has nothing to add to a brief', async (t) => {
+test('temporary brief rules end only on accepted delivery and stay in the saved brief', async (t) => {
+  const { call, brief, sent } = await launches(t);
+  const temporary = 'Keep the demo read-only until the migration check is accepted.';
+  await call('start_agent', {
+    ...start,
+    task: 'T2',
+    temporary_rule: { until_task: 'T1', text: temporary },
+  });
+  const stored = await brief('T2');
+  assert.ok(stored.includes(temporary));
+  assert.ok(sent.get('T2')?.includes(temporary));
+  const parsed = parseBrief(stored, 'T2');
+  assert.ok(parsed.ok);
+  assert.ok(
+    briefForStart(parsed.value, [{ id: 'T1', state: 'done', unaccepted: true }]).includes(
+      temporary,
+    ),
+  );
+  assert.ok(
+    briefForStart(parsed.value, [{ id: 'T1', state: 'done', cancelled: true }]).includes(temporary),
+  );
+  assert.ok(!briefForStart(parsed.value, [{ id: 'T1', state: 'done' }]).includes(temporary));
+  assert.equal(await brief('T2'), stored);
+});
+
+test('an empty Project adds only the on-demand lookup hint', async (t) => {
   const { service, root } = await launches(t);
   const empty = await service.create({
     name: 'Empty',
@@ -129,41 +169,36 @@ test('a Project with nothing written yet has nothing to add to a brief', async (
     lead: { provider: 'claude' },
   });
   const { every, tokens } = await readProjectContext(service, empty.id);
-  assert.equal(packText(every), '');
-  assert.equal(tokens, 0);
+  assert.match(packText(every), /^Use read_team/);
+  assert.equal(tokens, approxTokens(packText(every)));
 });
 
-test('a worker saves the same memory format and reads the task text without the original', async (t) => {
-  const { call, context, worker } = await launches(t);
-  await call('start_agent', start);
-  const member = worker('T1');
+test('a worker can write task notes and cannot publish lasting memory', async (t) => {
+  const { call, change, context, worker } = await launches(t);
   const original = 'Default port: Use port 4100 for the test server.';
   const text = 'Default port：Use port 4100 for the test server.';
-  await member('remember', { text: original, category: 'environment' });
+  await change({ kind: 'remember', text: original });
+  await call('start_agent', start);
+  const member = worker('T1');
+  await assert.rejects(member('remember', { text: original }), /remember/);
+  await member('write_note', { title: 'Port test', text: 'Verified the test server.' });
   const stored = await context();
   assert.deepEqual(stored.memory, [text]);
   assert.equal(stored.memoryDetails?.[text]?.original, original);
   assert.equal(stored.memoryDetails?.[text]?.category, 'environment');
-  const team = await member('read_team', { file: 'team' });
-  assert.ok(team.includes(text));
-  assert.doesNotMatch(team, /droidex-memory|Default port: /);
+  assert.doesNotMatch(await member('read_team', { file: 'team' }), /4100|droidex-memory/);
+  assert.match(
+    await member('read_team', { file: 'decision', name: 'Default port' }),
+    /Use port 4100/,
+  );
 });
 
-test('a task lists the notes, opens one, and keeps its brief whole when the rest is long', async (t) => {
-  const { call, change, brief, worker, service, id, read: file } = await launches(t);
-  // TEAM.md past what one read returns, as a long-running Project's can grow.
-  const team = await file('TEAM.md');
-  const lines = Array.from({ length: 20 }, (_, i) => `- ${String(i)} ${'x'.repeat(2_000)}`);
-  await service.writeFile(
-    id,
-    'TEAM.md',
-    team.content.replace('## Decisions', ['## Decisions', ...lines].join('\n')),
-    team.version,
-  );
+test('a task lists and opens notes without loading them in its start prompt', async (t) => {
+  const { call, change, brief, worker, sent } = await launches(t);
   await change({ kind: 'note', title: 'Long note', body: 'word '.repeat(2_000) });
   await call('start_agent', start);
+  assert.doesNotMatch(sent.get('T1') ?? '', /Long note|word word/);
   const read = worker('T1');
-
   const all = JSON.parse(await read('read_team', { file: 'all' })) as {
     files: { path: string; content: string }[];
   };
@@ -178,13 +213,14 @@ test('a task lists the notes, opens one, and keeps its brief whole when the rest
 
 test('instructions that cannot be read stop the count instead of reading as none', async (t) => {
   const { id, root, context, change, call, service } = await launches(t);
-  await call('remember', { section: 'rules', text: 'Keep it small' });
   const folder = join(root, id);
 
-  // Edited by hand into a shape DROIDEX cannot parse, it still reaches the task whole.
+  // Malformed installed prose stays visible in the cleanup preview.
   await writeFile(join(folder, 'TEAM.md'), '# TEAM\n\nKeep it small, please.\n');
   const raw = await context();
-  assert.match(packText(raw.every), /Keep it small, please\./);
+  assert.equal(packText(raw.every), '');
+  assert.match(raw.memoryCleanup?.entries[0].text ?? '', /Keep it small, please\./);
+  await call('start_agent', start, /Review TEAM.md/);
   assert.equal(raw.teamVersion, undefined);
 
   await writeFile(join(root, 'elsewhere.md'), 'private');
@@ -212,14 +248,22 @@ test('the user edits their own words only, and from the version they read', asyn
 
   const { teamVersion } = await context();
   assert.ok(teamVersion);
-  await call('remember', { section: 'rules', text: 'Written by the lead meanwhile' });
+  await change({
+    kind: 'instructions',
+    text: 'Owner：Inspect this meanwhile.',
+    baseVersion: teamVersion,
+  });
   await assert.rejects(
-    change({ kind: 'instructions', text: 'Mine', baseVersion: teamVersion }),
+    change({ kind: 'instructions', text: 'Mine：Check it.', baseVersion: teamVersion }),
     /changed since you read it/,
   );
   const next = (await context()).teamVersion ?? '';
-  await change({ kind: 'instructions', text: '- First\n  carried on\nSecond', baseVersion: next });
-  assert.equal((await context()).instructions, 'First\n  carried on\nSecond');
+  await change({
+    kind: 'instructions',
+    text: 'First：Carry on.\nSecond：Other direction.',
+    baseVersion: next,
+  });
+  assert.equal((await context()).instructions, 'First：Carry on.\nSecond：Other direction.');
 });
 
 test('an older note reads by its first sentence on the page, and a task is told no more than before', async (t) => {
@@ -233,7 +277,7 @@ test('an older note reads by its first sentence on the page, and a task is told 
   const titles = () => before.notes.map(({ title }) => title);
   assert.ok(titles().includes('升级到 1.8.4 后先看替换日志'));
   assert.ok(titles().includes('Untitled note'));
-  assert.match(packText(before.every), /notes\/note-82\.md: Note 82, by/);
+  assert.doesNotMatch(packText(before.every), /notes\/note-82\.md/);
   assert.doesNotMatch(packText(before.every), /替换日志/);
 
   // The list carries no one else's words, so they are searched where they are.
@@ -241,7 +285,96 @@ test('an older note reads by its first sentence on the page, and a task is told 
   assert.deepEqual(await searchNotes(service, id, '打开项目'), ['notes/note-82.md']);
 
   await change({ kind: 'pin', path: 'notes/note-82.md', pinned: true });
-  const pinned = (await context()).every.find(({ path }) => path === 'notes/note-82.md');
+  const pinned = (await context()).notes.find(({ path }) => path === 'notes/note-82.md');
   assert.equal(pinned?.title, '升级到 1.8.4 后先看替换日志');
-  assert.ok(pinned.text.startsWith('## Note: Note 82 (notes/note-82.md)\n'));
+  assert.ok(pinned.pinned);
+});
+
+test('one-time memory cleanup checks the preview version and keeps only permitted history visible', async (t) => {
+  const { context, change, service, id } = await launches(t);
+  const file = join(service.read(id).folder, 'TEAM.md');
+  const before = [
+    '# TEAM',
+    '',
+    '## Rules',
+    '- Old rule：Original shared restriction.',
+    '',
+    '## Lead instructions',
+    '- Private：Lead only.',
+    '',
+    '## Decisions',
+    ...Array.from({ length: 17 }, (_, index) => `- Past ${index}：${'歷'.repeat(150)}`),
+    '',
+    '## Routing',
+    '',
+  ].join('\n');
+  await writeFile(file, before);
+  const recorded = await context();
+  assert.ok(recorded.memoryCleanup);
+  assert.equal(recorded.every.length, 0);
+  await assert.rejects(readProjectStart(service, id, 'worker'), /over|16 or fewer/);
+  const draft = {
+    rules: 'Safety：Always use a demo workspace.',
+    leadRules: 'Lead only：Use the private roster.',
+    decisions: 'Feature：Review the input before rendering.',
+    privateEntries: recorded.memoryCleanup.entries
+      .filter(({ layer }) => layer !== 'rules')
+      .map(({ id }) => id),
+    discardEntries: [],
+  };
+  const preview = await readProjectContext(service, id, draft);
+  assert.deepEqual(preview.memoryCleanupPreview?.problems, []);
+  const { version: baseVersion, libraryVersion } = recorded.memoryCleanup;
+  await assert.rejects(
+    change({ kind: 'memory-cleanup', baseVersion: 'stale', libraryVersion, draft }),
+    /changed/,
+  );
+  assert.equal((await service.readFile(id, 'TEAM.md')).content, before);
+  await change({ kind: 'memory-cleanup', baseVersion, libraryVersion, draft });
+  const current = await context();
+  assert.ok(current.memoryCleanup?.appliedAt);
+  assert.equal(current.memoryBudget?.project, preview.memoryCleanupPreview?.usage.project);
+  const shared = await service.memory.readForAgent(id, 'worker', 'history');
+  assert.match(shared.content, /Historical memory[^]*Old rule/);
+  assert.doesNotMatch(shared.content, /Private|Past 0/);
+  assert.match(
+    (await service.memory.readForAgent(id, 'worker', 'history', 'rules-0')).content,
+    /Original shared restriction/,
+  );
+  assert.doesNotMatch(
+    (await service.memory.readForAgent(id, 'visitor', 'history')).content,
+    /Old rule/,
+  );
+  await change({ kind: 'memory-cleanup-undo', baseVersion: current.memoryCleanup?.version ?? '' });
+  assert.equal((await service.readFile(id, 'TEAM.md')).content, before);
+  await assert.rejects(readProjectStart(service, id, 'worker'), /Review Project Memory/);
+  assert.doesNotMatch(
+    (await service.memory.readForAgent(id, 'worker', 'history')).content,
+    /Old rule/,
+  );
+});
+
+test('a raw TEAM edit cannot exceed a layer or the combined Project budget', async (t) => {
+  const { service, id } = await launches(t);
+  const team = await service.readFile(id, 'TEAM.md');
+  const long = '漢'.repeat(230);
+  const next = team.content.replace(
+    '## Rules\n',
+    `## Rules\n- A：${long}\n- B：${long}\n- C：${long}\n`,
+  );
+  await assert.rejects(service.writeFile(id, 'TEAM.md', next, team.version), /Instructions uses/);
+  const combined = team.content
+    .replace(
+      '## Rules\n',
+      `## Rules\n- A：${long}\n- B：${long}\n\n## Lead instructions\n- C：${long}\n- D：${'語'.repeat(220)}\n`,
+    )
+    .replace(
+      '## Decisions\n',
+      `## Decisions\n- E：${long}\n- F：${long}\n- G：${'字'.repeat(200)}\n`,
+    );
+  await assert.rejects(
+    service.writeFile(id, 'TEAM.md', combined, team.version),
+    /Project memory uses/,
+  );
+  assert.deepEqual(await service.readFile(id, 'TEAM.md'), team);
 });

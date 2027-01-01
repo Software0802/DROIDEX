@@ -1,7 +1,7 @@
 // Check the unpacked NSIS data and the app ASAR before they leave the runner.
 // Report the kind and location of a finding, never any matched values.
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import asar from '@electron/asar';
@@ -33,7 +33,10 @@ let checked = 0;
 
 function checkName(name, parent) {
   assert(
-    name !== '..' && !/[/\\:]/.test(name) && !credentialPatterns.some((rule) => rule.test(name)),
+    name !== '.' &&
+      name !== '..' &&
+      !/[/\\:]/.test(name) &&
+      !credentialPatterns.some((rule) => rule.test(name)),
     `Unexpected archive name under ${parent}`,
   );
   assert(
@@ -58,12 +61,18 @@ function checkContent(bytes, label) {
 
 function checkAsar(archive, label, { files }, parent = '') {
   for (const [name, entry] of Object.entries(files)) {
-    checkName(name, `${label}/${parent}`);
-    const member = parent ? `${parent}/${name}` : name;
-    assert(!entry.link, `Unexpected ASAR link in ${label}`);
-    if (entry.files) checkAsar(archive, label, entry, member);
-    // Unpacked entries are scanned on disk in app.asar.unpacked.
-    else if (!entry.unpacked) checkContent(asar.extractFile(archive, member), `${label}/${member}`);
+    checkName(name, label);
+    const member = join(parent, name);
+    const child = `${label}/${name}`;
+    assert(!('link' in entry), `Unexpected ASAR link in ${child}`);
+    if (entry.files) checkAsar(archive, child, entry, member);
+    else if (entry.unpacked) {
+      // The disk walk checks the companion's content and rejects links along its path.
+      assert(
+        lstatSync(join(`${archive}.unpacked`, member), { throwIfNoEntry: false })?.isFile(),
+        `Missing or non-file unpacked ASAR member in ${child}`,
+      );
+    } else checkContent(asar.extractFile(archive, member, false), child);
   }
 }
 
@@ -74,15 +83,18 @@ function checkTree(root, label) {
     checkName(entry.name, label);
     assert(!entry.isSymbolicLink(), `Unexpected link under ${label}`);
     if (entry.isDirectory()) checkTree(file, child);
-    else if (resolve(file) === resolve(appArchive)) continue;
-    else if (entry.name.endsWith('.asar')) checkAsar(file, child, asar.getRawHeader(file).header);
-    else checkContent(readFileSync(file), child);
+    else {
+      assert(entry.isFile(), `Unexpected non-file in ${child}`);
+      if (resolve(file) === resolve(appArchive)) continue;
+      if (entry.name.endsWith('.asar')) checkAsar(file, child, asar.getRawHeader(file).header);
+      else checkContent(readFileSync(file), child);
+    }
   }
 }
 
-const appAsar = join(application, 'resources', 'app.asar');
-const metadata = JSON.parse(asar.extractFile(appAsar, 'package.json').toString());
-assert(metadata.main === 'electron/main.cjs', 'Unexpected entry point in the delivery package.');
 checkTree(container, 'installer');
 checkTree(application, 'application');
+const appAsar = join(application, 'resources', 'app.asar');
+const metadata = JSON.parse(asar.extractFile(appAsar, 'package.json', false).toString());
+assert(metadata.main === 'electron/main.cjs', 'Unexpected entry point in the delivery package.');
 console.log(`Audited ${checked} files in the installer and its application payload.`);

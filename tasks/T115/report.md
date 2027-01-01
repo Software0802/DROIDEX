@@ -4,9 +4,9 @@
 
 ## 结论
 
-**不花钱也能做：自己用和公开给别人下载，两个平台都没有必须付的费用。** 花钱只为两件事：让 Windows 用户少看到警告（代码签名：个人买证书约 $129–310/年，其中用硬件密钥的首年约 $508；上架 Microsoft Store 的 MSIX 包则免费），以及在 Mac 上开 Windows 虚拟机测试（可选，第一年约 $265–420）。Ubuntu 一分钱不用花。
+**不花钱也能做：自己用和公开给别人下载，两个平台都没有必须付的费用。** 花钱只为两件事：让 Windows 用户少看到警告（代码签名：微软给的传统证书区间是 $150–300/年；SSL.com 个人证书加云签名约 $309/年，改用硬件密钥首年约 $508；Certum 开源证书 $58，有效期和本项目能否申请未查清；上架 Microsoft Store 的 MSIX 包则免费），以及在 Mac 上开 Windows 虚拟机测试（可选，第一年约 $265–420）。Ubuntu 一分钱不用花。
 
-真正的成本是开发：现在的代码只打得出 macOS 包，两个平台都还不能用。
+真正的成本是开发：现在只有 macOS 的打包目标，没有 Windows 和 Linux 的；在这两个平台上从源码运行行不行，没有试过。
 
 ## 费用总表
 
@@ -27,8 +27,8 @@
 | Microsoft Store，MSIX 包 | $0，微软代签 | 能，个人注册免费，要证件加自拍 [3] | 注册覆盖近 200 个市场 [3] | 无警告 [1][2] |
 | Microsoft Store，MSI/EXE 安装包 | 注册免费，但要自己买受信任的证书 [2] | 能 | 同上 | 从商店装无 SmartScreen 提示 [2] |
 | 微软 Azure Artifact Signing | Basic $9.99/月（约 $120/年），Premium $99.99/月，超量 $0.005/次 [4]。需要付费 Azure 订阅，试用订阅不行 [5] | **个人仅限美国、加拿大** [6] | 见左。组织可办地区两个官方页面说法不一：快速入门列了美、加、欧盟、英、澳、新西兰、日、韩、新加坡、瑞士、挪威、以色列 [6]，签名方案页只写美、加、欧盟、英 [2] | 起初仍有警告，显示发布者名，随下载量消失 [1] |
-| 传统 OV / 个人（IV）证书 | 微软给的区间 $150–300/年 [2]。SSL.com IV 一年 $129，另需密钥载体：YubiKey 一次性 $379 [7]，或 eSigner 云签名（最低档 $20/月，年付 $180，合计约 $309/年）[8]。Certum 云版标准证书 $249、卡版 $169 [9] | SSL.com IV 面向个人 [7] | 微软称全球可用 [2]；各家是否拒绝某些国家：没查到 | 同上 |
-| EV 证书 | $400+/年 [2] | SSL.com 有个人版 [7] | 同上 | 已不能直接免警告，不值得 [1] |
+| 传统 OV / 个人（IV）证书 | 微软给的区间 $150–300/年 [2]。SSL.com IV 一年 $129，另需密钥载体：YubiKey 一次性 $379 [7]，或 eSigner 云签名（最低档 $20/月，年付 $180，合计约 $309/年；含每月 20 次签名，超出 $1/次，一次 Windows 构建可能要签多个文件）[8]。Certum 云版标准证书 $249、卡版 $169（需自备读卡器和卡），两者有效期页面没查到 [9] | SSL.com IV 面向个人 [7] | 微软称全球可用 [2]；各家是否拒绝某些国家：没查到 | 同上 |
+| EV 证书 | $400+/年 [2] | SSL.com 有面向个人经营者的版本 [30] | 同上 | 已不能直接免警告，不值得 [1] |
 | Certum 开源代码签名（云） | $58 [10]。有效期：页面没查到 | 能，证书写个人姓名加 “Open Source Developer” 前缀，要实名验证 [10][11] | 没查到 | 同 OV |
 | SignPath Foundation 开源免费签名 | $0 | 按项目申请 | 没查到 | 发布者显示为 SignPath Foundation [12] |
 
@@ -45,7 +45,7 @@
 
 | 格式 | 费用 | 条件 |
 | --- | --- | --- |
-| deb 直接下载 | $0 | 不经任何审核。做 apt 仓库需用自己生成的 OpenPGP 密钥签名，同样免费（推断：无付费环节） |
+| deb 直接下载 | $0（推断：没有付费环节，官方页面未提任何费用） | Ubuntu 允许安装第三方开发者的 deb，但提示有完全访问权限、不鼓励 [31]。做 apt 仓库要用自己生成的密钥签名 |
 | AppImage | $0 | 格式对打包者不设限制，要遵守所含依赖的许可证 [14] |
 | Snap Store | 官方页面没写任何费用 | 要注册账号、登记名称 [15] |
 | Flathub (Flatpak) | 官方页面没写任何费用 | 难点不在钱：范围很广的开发工具、终端、IDE 一般不收，除非上游自己提交；AI 生成内容必须披露，打包清单不得由 AI 生成，提交 PR 不得由 AI 代做 [16] |
@@ -54,7 +54,7 @@ DROIDEX 是开发工具、是 fork、又大量由 AI 编写，Flathub 大概率�
 
 ## GitHub Actions
 
-公开仓库用标准 GitHub 托管机器**免费且不限量**，包括 Windows x64、Windows arm64、Linux x64、Linux arm64 [17]。“更大规格”的机器公开仓库也收费 [18]。仓库现有 CI 全部跑在 `ubuntu-latest`，从没跑过 Windows；Linux 上跑的是单元测试和浏览器测试，没有启动过打包后的 Electron 应用。
+公开仓库用标准 GitHub 托管机器**免费且不限量**，包括 Windows x64、Windows arm64、Linux x64、Linux arm64 [17]。“更大规格”的机器公开仓库也收费 [18]。仓库现有 CI 全部跑在 `ubuntu-latest`，没有 Windows 任务；`.github` 里没有启动 Electron 应用的步骤（没有 xvfb 或 smoke 测试），Linux 上跑的是单元测试和浏览器测试。
 
 ## 没有 Windows 电脑怎么测
 
@@ -77,6 +77,7 @@ Mac 虚拟机里是 Arm 版 Windows，多数用户是 x64 电脑，发布前最�
 | 方面 | 现状 | 还缺什么 | 工作量 |
 | --- | --- | --- | --- |
 | 打包配置 | `electron-builder.config.cjs` 只有 `mac`；Sparkle framework 和 `agent-desktop-darwin-*` 写在顶层 | 加 `win`/`linux` 目标和图标，把 mac 专属项挪进 mac 段；`tools/stage-canvas-runtime.mjs` 写死 `darwin`，Canvas 在打包版里要改 | 中 |
+| 构建脚本 | `sidecar/package.json` 用 `rm -rf`、`cp -R`、`mkdir -p`；`dist:mac` 在命令前写环境变量 | Windows 上很可能第一步就失败（推断），要换成跨平台脚本，PR #781 做过这一项 | 小 |
 | 原生模块 | `node-pty` 自带 mac 和 Windows 预编译包，Linux 要现场编译；`@napi-rs/canvas` 两平台有包；Sparkle 插件仅 mac | 在各自系统上打包（CI 即可），验证能加载 | 小 |
 | 终端 | 已有 Windows 分支（cmd/pwsh、ConPTY），Linux 默认 bash | 实机测试；Windows 上关闭终端总按“还有子进程”处理 | 小 |
 | 进程管理 | Linux 走 `ps`；Windows 上进程列表、监听端口直接返回空，清理工作树不查占用 | Windows 实现进程清单和端口，否则代理残留进程看不到、清不掉 | 中 |
@@ -134,3 +135,5 @@ Mac 虚拟机里是 Arm 版 Windows，多数用户是 x64 电脑，发布前最�
 27. <https://www.electronjs.org/docs/latest/api/safe-storage>
 28. <https://www.electron.build/docs/features/auto-update>（文档描述的版本可能比仓库用的 26.x 新）
 29. npm 包信息 `sherpa-onnx-node` 的 `optionalDependencies`
+30. <https://www.ssl.com/certificates/code-signing/>
+31. <https://ubuntu.com/desktop/docs/en/latest/explanation/snap-and-deb-packages/>

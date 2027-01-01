@@ -41,7 +41,11 @@ failed=
 run() {
   export DROIDEX_WALK_RUN=$1
   start_app "$1"
-  if ! npx playwright test -c "$here/playwright.config.mjs" "$2"; then
+  local result=0
+  npx playwright test -c "$here/playwright.config.mjs" "$2" || result=$?
+  # What the fake Codex was asked and answered, to tell why a turn never came.
+  cp "$HOME/walk-codex.jsonl" "$EVIDENCE_DIR/$1-codex.jsonl" 2>/dev/null || true
+  if [ "$result" != 0 ]; then
     failed="$failed $1"
     # A spec that stopped midway may have left no window to quit from.
     pkill -f '^/opt/droidex-dev/' || true
@@ -65,9 +69,11 @@ run app walk.spec.mjs
 git -C "$DROIDEX_WALK_REPOSITORY" worktree list | tee "$EVIDENCE_DIR/worktrees.txt"
 [ "$(wc -l <"$EVIDENCE_DIR/worktrees.txt")" = 2 ] || failed="$failed worktree"
 
-# The Bot and an unattended Project, carried on with the window closed.
+# The Bot and an unattended Project, carried on with the window closed. A HOME
+# of its own: some of what they keep is there, and would stay running into the
+# launches after this one.
 new_profile
-run background background.spec.mjs
+HOME=$(mktemp -d) run background background.spec.mjs
 
 # The Factory API key: saved and read back with the keyring, refused without one.
 export DROID_PATH="$here/fake-droid.sh"

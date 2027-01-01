@@ -1,6 +1,7 @@
-import type { ProjectTaskView, ProjectWorkerView } from '@droidex/protocol';
+import type { ProjectTaskView, ProjectView, ProjectWorkerView } from '@droidex/protocol';
 import type { GlyphStatus } from '../../components/ActivityStatusGlyph';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
+import { withoutSubject } from './projectNames';
 import { shownTaskState } from './taskGroups';
 
 /** What the user is waited on for, as the Needs you items ask it. */
@@ -58,8 +59,8 @@ export const SENT = quiet('Sent to the lead', 'interrupted');
 interface TaskActivity {
   /** Its worker with a turn in flight. */
   runner: ProjectWorkerView | undefined;
-  /** What that worker does now, in the sidebar's words ("Running npm test"). */
-  activity?: string;
+  /** The step of its to-do list that worker is on. */
+  step?: string;
   /** The lead has a turn in flight. */
   leadRunning: boolean;
   pullRequestOpen?: boolean;
@@ -72,7 +73,7 @@ interface TaskActivity {
 export function taskStatus(
   task: ProjectTaskView,
   waited: Waited | undefined,
-  { runner, activity, leadRunning, pullRequestOpen }: TaskActivity,
+  { runner, step, leadRunning, pullRequestOpen }: TaskActivity,
 ): StatusWords {
   if (waited) return waiting(WAITED[waited], WAITED_GLYPH[waited]);
   const state = shownTaskState(task);
@@ -82,9 +83,7 @@ export function taskStatus(
     case 'working': {
       const worker = runner ?? task.workers.findLast(({ state }) => state === 'working');
       const harness = worker ? ` on ${PROVIDER_LABELS[worker.harness]}` : '';
-      return runner
-        ? working(`${activity ?? 'Working'}${harness}`)
-        : quiet(`Idle${harness}`, 'interrupted');
+      return runner ? working(step ?? `Working${harness}`) : quiet(`Idle${harness}`, 'interrupted');
     }
     case 'queued':
       return quiet(QUEUED, 'queued');
@@ -127,6 +126,14 @@ export function workerStatus(worker: ProjectWorkerView, running: boolean): Statu
     case 'stopped':
       return quiet('Stopped', 'interrupted');
   }
+}
+
+/** Why a paused task stopped: the failure the user is asked about, else the report that it was blocked. */
+export function pausedReason(project: ProjectView, task: ProjectTaskView): string | undefined {
+  const failure = project.waiting.find(
+    (item) => item.kind === 'failure' && item.taskId === task.id,
+  );
+  return failure ? withoutSubject(failure.text) : stuckReport(task);
 }
 
 /** What held a paused task, when its latest report says it was blocked. */

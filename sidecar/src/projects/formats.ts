@@ -246,12 +246,17 @@ const TEAM_SECTIONS = ['Rules', 'Decisions', 'Routing'] as const;
 
 function teamBullets(lines: Line[], problems?: string[]) {
   const entries: Line[] = [];
+  let blank = '';
   for (const { number, text: line } of lines) {
-    if (!line.trim()) continue;
+    if (!line.trim()) {
+      blank += '\n';
+      continue;
+    }
     if (line.startsWith('- ')) entries.push({ number, text: line.slice(2).trim() });
     else if (line.startsWith('  ') && entries.length)
-      entries[entries.length - 1].text += `\n${line.slice(2)}`;
+      entries[entries.length - 1].text += `${blank}\n${line.slice(2)}`;
     else problems?.push(`TEAM.md, line ${String(number)}: each entry is a "- " line.`);
+    blank = '';
   }
   return entries;
 }

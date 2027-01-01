@@ -21,7 +21,6 @@ import {
 import { DispatchSettingsFile } from './dispatchSettings.js';
 import { lastUsed, settledStops, withRoute } from './dispatchStops.js';
 import {
-  editTeamLine,
   parsePlan,
   renderBrief,
   renderLead,
@@ -95,6 +94,7 @@ import {
 import { environmentChanged, isEnvironmentChange, readEnvironment } from './projectEnvironment.js';
 import { changedPreferences } from './projectPreferences.js';
 import { newTidy } from './projectTidy.js';
+import { writeMemoryEntry, type makeMemory } from './projectMemory.js';
 import {
   applyGateAnswerToRecord,
   areTaskBoundConditionsSatisfied,
@@ -1606,7 +1606,7 @@ export class ProjectService {
   remember(
     projectId: string,
     section: 'rules' | 'decisions',
-    text: string,
+    text: string | ReturnType<typeof makeMemory>,
     replaces: string | undefined,
     checkCurrent: () => void,
   ) {
@@ -1615,7 +1615,7 @@ export class ProjectService {
       this.leadRecord(projectId);
       this.assertLeadStateConfirmed(projectId, 'remember');
       const file = await this.folder.read(projectId, 'TEAM.md');
-      const content = editTeamLine(file.content, section, text, replaces);
+      const content = writeMemoryEntry(file.content, section, text, replaces);
       if (content === file.content) return { section, changed: false, version: file.version };
       const version = await this.folder.write(
         projectId,

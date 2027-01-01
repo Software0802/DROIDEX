@@ -196,25 +196,39 @@ export function workerConversationSteps<T extends ProjectSteps>(project: T): T {
   };
 }
 
+export function isFailureRun(events: readonly TranscriptEvent[]): boolean {
+  const { resultByCall } = correlateResults(events);
+  const calls = events.filter((event) => event.kind === 'tool_call');
+  return calls.length > 0 && calls.every((call) => projectFailure(call, resultByCall.get(call)));
+}
+
+function projectFailure(call: TranscriptEvent, result?: TranscriptEvent): boolean {
+  return result?.isError === true && !result.interrupted && isAgentStep(call);
+}
+
 // A lead's steps with its workers are its conversation with them, so they
 // leave the run of look-ups they were made in, in order, each call with its
 // own result. Consecutive steps stay one run.
 function splitToolRun(
   item: FeedItem & { type: 'tools' },
   events: TranscriptEvent[],
-  standsApart = isAgentStep,
+  standsApart?: (event: TranscriptEvent) => boolean,
 ): FeedItem[] {
   const { resultByCall } = correlateResults(events);
   const placed = new Set(resultByCall.values());
-  const runs: { step: boolean; events: TranscriptEvent[] }[] = [];
+  const runs: { kind: 'failure' | 'step' | 'other'; events: TranscriptEvent[] }[] = [];
   for (const event of events) {
     if (placed.has(event)) continue;
     const result = resultByCall.get(event);
-    const step = standsApart(event) || (result !== undefined && standsApart(result));
+    let kind: 'failure' | 'step' | 'other' = 'other';
+    if (standsApart) {
+      if (standsApart(event) || (result && standsApart(result))) kind = 'step';
+    } else if (projectFailure(event, result)) kind = 'failure';
+    else if (isAgentStep(event)) kind = 'step';
     const pair = result ? [event, result] : [event];
     const last = runs.at(-1);
-    if (last?.step === step) last.events.push(...pair);
-    else runs.push({ step, events: pair });
+    if (last?.kind === kind) last.events.push(...pair);
+    else runs.push({ kind, events: pair });
   }
   return runs.map((run, index) => ({
     type: 'tools',

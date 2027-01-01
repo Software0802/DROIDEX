@@ -1,4 +1,5 @@
 import { z } from 'zod/v3';
+import { PROJECT_MEMORY_CATEGORIES } from '../projectMemory.js';
 import {
   PROJECT_HUES,
   PROJECT_ICONS,
@@ -471,6 +472,16 @@ export const projectContextSchema = z.object({
   teamVersion: nonEmptyStr.optional(),
   instructions: z.string(),
   memory: z.array(z.string()),
+  memoryDetails: z
+    .record(
+      z.object({
+        category: z.enum(PROJECT_MEMORY_CATEGORIES),
+        source: z.string(),
+        at: finiteNum,
+        original: z.string().optional(),
+      }),
+    )
+    .optional(),
   /** What every task's worker is sent, in order. An empty `text` sends nothing. */
   every: z.array(
     z.object({

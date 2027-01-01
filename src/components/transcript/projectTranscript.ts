@@ -1,7 +1,7 @@
 import { createContext, type ComponentType, type ReactNode } from 'react';
 import type { TranscriptEvent } from '@droidex/protocol';
 import type { ProjectToolLabel } from '../../lib/tools';
-import type { FeedItem } from '../chatFeed';
+import type { FeedItem, ProjectActivityEntry } from '../chatFeed';
 import type { ProjectNotices } from './chatNoticeText';
 
 /** What a Project step says on its row ("Couldn't start Schema"), and why it failed. */
@@ -30,6 +30,8 @@ export const ProjectTranscript = createContext<
   | (ProjectSteps & {
       labelTool: ProjectToolLabel;
       notices: ProjectNotices;
+      foldActivity: (items: FeedItem[]) => FeedItem[];
+      Activity: ComponentType<{ entries: ProjectActivityEntry[] }>;
       DocumentLink: ComponentType<{ path: string; cwd?: string; children: ReactNode }>;
       Update: ComponentType<{ call: TranscriptEvent; result: TranscriptEvent | undefined }>;
       /** A lead's steps with its workers, said as one agent speaking to another. */

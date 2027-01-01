@@ -7,8 +7,16 @@ import { TIDY_HEADING } from './projectMessages.js';
 import { changeProjectContext, readProjectContext } from './projectStartPack.js';
 import { askTidy } from './projectTidy.js';
 
-const OWN = ['Upgrades keep messages', 'Upgrades keep every message', 'The old port was 3000'];
-const MERGED = 'Upgrades keep every message and note';
+const OWN = [
+  'Upgrade safety：Upgrades keep messages.',
+  'Upgrade history：Upgrades keep every message.',
+  'Old preview port：The old port was 3000.',
+];
+const MERGED = 'Upgrade safety：Upgrades keep every message and note.';
+const USER = 'Release weekday：Ship on Fridays.';
+const ASKED = 'Reply language：Answer me in Chinese.';
+const ONLY = 'Only line：Only line';
+const MINE = 'Mine：Mine';
 
 /** A Project whose memory holds the user's line and three the lead wrote on its own. */
 async function remembered(t: TestContext) {
@@ -17,10 +25,10 @@ async function remembered(t: TestContext) {
   p.port.userTurn = () => asked;
   const change = (value: Parameters<typeof changeProjectContext>[2]) =>
     changeProjectContext(p.service, p.id, value);
-  await change({ kind: 'remember', text: 'Ship on Fridays' });
+  await change({ kind: 'remember', text: USER });
   for (const text of OWN) await p.call('remember', { section: 'decisions', text });
   asked = true;
-  await p.call('remember', { section: 'decisions', text: 'Answer me in Chinese' });
+  await p.call('remember', { section: 'decisions', text: ASKED });
   asked = false;
   const context = () => readProjectContext(p.service, p.id);
   const memory = async () => (await context()).memory;
@@ -35,13 +43,13 @@ test('a tidy-up changes only the team’s own lines, all or nothing, and can be 
   await change({ kind: 'tidy-now' });
   assert.match(await call('tidy_memory', {}), /"mayRemove":2/);
 
-  for (const line of ['Ship on Fridays', 'Answer me in Chinese'])
+  for (const line of [USER, ASKED])
     await assert.rejects(tidy([{ lines: [OWN[2]] }, { lines: [line] }]), /stays as it is/);
   await assert.rejects(tidy([{ lines: OWN }]), /at most/);
   assert.deepEqual(await memory(), before);
 
   await tidy([{ lines: OWN.slice(0, 2), replacement: MERGED }]);
-  assert.deepEqual(await memory(), ['Ship on Fridays', MERGED, OWN[2], 'Answer me in Chinese']);
+  assert.deepEqual(await memory(), [USER, MERGED, OWN[2], ASKED]);
   assert.deepEqual(
     (await context()).tidy.removed.map(({ text }) => text),
     [OWN[1], OWN[0]],
@@ -53,7 +61,7 @@ test('a tidy-up changes only the team’s own lines, all or nothing, and can be 
   assert.deepEqual((await context()).tidy.removed, []);
 
   // The lead's own remember can write over the user's line, never silently.
-  const replaces = 'Ship on Fridays';
+  const replaces = USER;
   await call('remember', { section: 'decisions', text: 'Ship on Mondays', replaces });
   assert.deepEqual(
     (await context()).tidy.removed.map(({ text }) => text),
@@ -81,14 +89,11 @@ test('a change by the user calls off the tidy-up under way, and no tidy-up empti
   p.port.userTurn = () => false;
   await p.call('remember', { section: 'decisions', text: 'Only line' });
   await changeProjectContext(p.service, p.id, { kind: 'tidy-now' });
-  await assert.rejects(p.call('tidy_memory', { changes: [{ lines: ['Only line'] }] }), /empty/);
+  await assert.rejects(p.call('tidy_memory', { changes: [{ lines: [ONLY] }] }), /empty/);
 
   await changeProjectContext(p.service, p.id, { kind: 'remember', text: 'Mine' });
-  await assert.rejects(
-    p.call('tidy_memory', { changes: [{ lines: ['Only line'] }] }),
-    /has not asked/,
-  );
-  assert.deepEqual((await readProjectContext(p.service, p.id)).memory, ['Only line', 'Mine']);
+  await assert.rejects(p.call('tidy_memory', { changes: [{ lines: [ONLY] }] }), /has not asked/);
+  assert.deepEqual((await readProjectContext(p.service, p.id)).memory, [ONLY, MINE]);
 });
 
 test('a scheduled tidy-up waits for twenty new lines, asks once, and skips an archived Project', async (t) => {
@@ -145,4 +150,52 @@ test('the turn that only tidies memory is quiet, and one that brings news too is
   assert.ok(chat.prompts[3]?.includes(TIDY_HEADING));
   assert.ok(chat.prompts[3].includes('How is it going?'));
   assert.equal(quiet(), undefined);
+});
+
+test('formatting an installed Project memory preserves the original outside the task prompt', async (t) => {
+  const { service, id } = await project(t);
+  const file = await service.readFile(id, 'TEAM.md');
+  const original =
+    'Open the link in a signed-out browser. Use the seeded invoice for guest checks.\n\nThe old fixtures folder was named March files.';
+  await service.writeFile(
+    id,
+    'TEAM.md',
+    file.content.replace(
+      '## Decisions\n',
+      `## Decisions\n- ${original.replaceAll('\n', '\n  ')}\n`,
+    ),
+    file.version,
+  );
+
+  const before = await readProjectContext(service, id);
+  assert.deepEqual(before.memory, [original]);
+  assert.ok(before.teamVersion);
+  const format = {
+    title: 'Guest link checks',
+    body: 'Open the link signed out and use the seeded invoice.',
+    category: 'rule' as const,
+  };
+  await changeProjectContext(service, id, {
+    kind: 'remember',
+    text: original,
+    replaces: original,
+    baseVersion: before.teamVersion,
+    format,
+  });
+
+  const after = await readProjectContext(service, id);
+  const text = 'Guest link checks：Open the link signed out and use the seeded invoice.';
+  assert.deepEqual(after.memory, [text]);
+  assert.equal(after.memoryDetails?.[text]?.original, original);
+  assert.equal(after.memoryDetails?.[text]?.category, 'rule');
+  assert.ok(after.tokens <= before.tokens);
+  assert.doesNotMatch(
+    after.every.find(({ kind }) => kind === 'memory')?.text ?? '',
+    /March files|droidex-memory/,
+  );
+  await assert.rejects(
+    changeProjectContext(service, id, { kind: 'forget', text, baseVersion: before.teamVersion }),
+    /Memory changed/,
+  );
+  assert.deepEqual((await readProjectContext(service, id)).memory, [text]);
 });

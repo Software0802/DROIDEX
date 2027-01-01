@@ -2,6 +2,7 @@ const base = require('./electron-builder.config.cjs');
 const { version } = require('./package.json');
 
 const appId = 'app.software0802.droidex.dev';
+const isWalkBuild = process.env.DROIDEX_WINDOWS_WALK === '1';
 
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
@@ -16,13 +17,16 @@ module.exports = {
     ...(process.env.GITHUB_RUN_NUMBER && {
       version: `${version}-preview.${process.env.GITHUB_RUN_NUMBER}`,
     }),
+    ...(isWalkBuild && { main: 'walk.cjs' }),
   },
+  directories: { ...base.directories, output: isWalkBuild ? 'release/walk' : 'release' },
   files: [
     ...base.files,
     '!electron/dist/simulator-trace/**',
     '!node_modules/node-pty/prebuilds/darwin-*/**',
     '!node_modules/node-pty/prebuilds/linux-*/**',
     '!node_modules/node-pty/prebuilds/win32-arm64/**',
+    ...(isWalkBuild ? [{ from: 'tools/linux', to: '.', filter: ['walk.cjs'] }] : []),
   ],
   extraFiles: [],
   extraResources: base.extraResources.filter(({ to }) => to.startsWith('sidecar/')),
@@ -34,7 +38,7 @@ module.exports = {
     signExecutable: false,
   },
   nsis: {
-    artifactName: 'DROIDEX-Dev-${version}-${arch}-Setup.${ext}',
+    artifactName: `${isWalkBuild ? 'DROIDEX-Dev-TEST-ONLY' : 'DROIDEX-Dev'}-\${version}-\${arch}-Setup.\${ext}`,
     oneClick: true,
     perMachine: false,
     packElevateHelper: false,

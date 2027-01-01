@@ -1,0 +1,50 @@
+param([Parameter(Mandatory)][string] $Installer)
+
+$ErrorActionPreference = 'Stop'
+$env:EVIDENCE_DIR = Join-Path $env:EVIDENCE_DIR 'walk'
+New-Item -ItemType Directory -Path $env:EVIDENCE_DIR -Force | Out-Null
+
+$install = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru
+if (-not $install.WaitForExit(120000) -or $install.ExitCode -ne 0) {
+    throw 'The walkthrough installer failed.'
+}
+$programs = [Environment]::GetFolderPath('Programs')
+$link = @(Get-ChildItem -LiteralPath $programs -Recurse -Filter 'DROIDEX Dev.lnk' -File)
+if ($link.Count -ne 1) { throw 'Expected one Start menu shortcut.' }
+$shell = New-Object -ComObject WScript.Shell
+$exe = $shell.CreateShortcut($link[0].FullName).TargetPath
+
+# Playwright uses the Chromium that ships in the test package, via loopback CDP.
+$env:DROIDEX_WALK_PORT = '4141'
+$env:CODEX_PATH = (Resolve-Path 'tools/linux/fake-codex.mjs').Path
+$env:SHELL = ''
+$failed = @()
+foreach ($percent in @(125, 150)) {
+    $env:DROIDEX_WALK_PERCENT = "$percent"
+    $env:HOME = Join-Path $env:RUNNER_TEMP "droidex-walk-$percent"
+    $env:USERPROFILE = $env:HOME
+    $env:DROIDEX_USER_DATA_DIR = Join-Path $env:HOME '中文'
+    New-Item -ItemType Directory -Path $env:HOME | Out-Null
+    $scale = if ($percent -eq 125) { '1.25' } else { '1.50' }
+    $stdout = Join-Path $env:EVIDENCE_DIR "$percent-app.stdout.log"
+    $stderr = Join-Path $env:EVIDENCE_DIR "$percent-app.stderr.log"
+    $app = Start-Process -FilePath $exe -ArgumentList "--force-device-scale-factor=$scale", '--lang=zh-CN' `
+        -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    try {
+        npx --no-install playwright test -c tools/windows/playwright.config.mjs
+        if ($LASTEXITCODE -ne 0) { $failed += "$percent% walkthrough" }
+    } finally {
+        $codexLog = Join-Path $env:HOME 'walk-codex.jsonl'
+        if (Test-Path -LiteralPath $codexLog) {
+            Copy-Item -LiteralPath $codexLog -Destination (Join-Path $env:EVIDENCE_DIR "$percent-codex.log")
+        }
+        if (-not $app.HasExited) {
+            $app.Refresh()
+            if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(60000)) {
+                Stop-Process -Id $app.Id -Force
+                $failed += "$percent% close"
+            }
+        }
+    }
+}
+if ($failed.Count -ne 0) { throw ($failed -join ', ') }

@@ -112,6 +112,9 @@ test('the time boundary survives disk readback and a failed open returns to the 
   const segment = currentLeadSegment(saved.leadSegment, summary, now);
   assert.equal(leadSegmentDue(segment, now - 1000), false);
   assert.equal(leadSegmentDue(segment, now), true);
+  const tidy = t.mock.method(projects.memory, 'expireLeadMemory', () =>
+    Promise.reject(new Error('Injected memory save failure')),
+  );
   const create = h.runtime.createSession.bind(h.runtime);
   const attempts = t.mock.method(h.runtime, 'createSession', () =>
     Promise.reject(new Error('Injected launch failure')),
@@ -128,6 +131,16 @@ test('the time boundary survives disk readback and a failed open returns to the 
   await next.waitForPrompts(1);
   assert.match(next.prompts[0], /Second attempt/);
   assert.equal(attempts.mock.callCount(), 2);
+  assert.equal(tidy.mock.callCount(), 1);
+  assert.equal(
+    h.events.filter(
+      (event) =>
+        event.type === 'event.appended' &&
+        event.event.kind === 'status' &&
+        event.event.text?.includes('Injected memory save failure'),
+    ).length,
+    1,
+  );
 });
 
 test('a context failure uses the replacement once and keeps an unfinished wake across restart', async (t) => {

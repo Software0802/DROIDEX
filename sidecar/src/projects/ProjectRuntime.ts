@@ -272,7 +272,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         this.observedLeadProviderSessions.set(projectId, { appSessionId, providerSessionId }),
       ask: manager.askForLeadMaintenance?.bind(manager),
       transcript: (id) => this.transcript(id),
-      failed,
+      status: (id, text) => manager.appendStoredStatus(id, text),
     });
     this.queue = new ProjectWakeQueue(
       projects,
@@ -2162,6 +2162,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       wakes,
     );
     const boundId = this.noteLeadBinding(projectId);
+    if (receipt.status === 'unknown' && boundId && record.lead.appSessionId === boundId)
+      await this.manager.appendStoredStatus(boundId, receipt.error).catch((error: unknown) => {
+        this.failed(projectId, errorMessage(error));
+      });
     if (packet && receipt.status === 'accepted' && boundId) {
       const key = { ...packet.confirmationKey, recipientAppSessionId: boundId };
       if (wakes) this.projects.stageLeadDeliveryConfirmation(projectId, key);

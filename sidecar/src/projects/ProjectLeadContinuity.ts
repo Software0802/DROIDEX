@@ -19,7 +19,7 @@ interface LeadContinuityPort {
   bound(projectId: string, appSessionId: string, providerSessionId?: string): void;
   ask?: SessionManager['askForLeadMaintenance'];
   transcript(appSessionId: string): Promise<TranscriptEvent[]>;
-  failed(projectId: string, message: string): void;
+  status(appSessionId: string, message: string): Promise<void>;
 }
 
 export class ProjectLeadContinuity {
@@ -165,11 +165,11 @@ export class ProjectLeadContinuity {
       if (rotation.attempted && canRotate()) {
         if (!segment.tidyFinished) {
           let handoffNote: string | undefined;
+          let tidyFailure: string | undefined;
           try {
             handoffNote = await this.stowLeadWork(projectId, summary, segment.startedAt, canRotate);
           } catch (error) {
-            if (canRotate())
-              this.port.failed(projectId, `Project memory could not be tidied: ${errMsg(error)}`);
+            tidyFailure = errMsg(error);
           }
           if (!canRotate()) return;
           await this.projects.leadSessions.editLeadSegment(
@@ -182,6 +182,9 @@ export class ProjectLeadContinuity {
               handoffNote,
             }),
           );
+          if (tidyFailure && canRotate())
+            await this.noteFailure(id, `Project memory could not be tidied: ${tidyFailure}`);
+          if (!canRotate()) return;
         }
         try {
           const rotated = await boundary.rotate(async (providerSessionId) => {
@@ -197,6 +200,7 @@ export class ProjectLeadContinuity {
               }),
             );
           }, ownsLead);
+          if (!rotated && canRotate()) throw new Error('The replacement did not become ready.');
           if (!rotated || !current()) return receipt;
           const active = boundary.summary();
           this.port.bound(projectId, id, active.providerSessionId);
@@ -208,8 +212,8 @@ export class ProjectLeadContinuity {
           );
         } catch (error) {
           if (current() && (emergency || (segment?.attempts ?? 0) >= 2))
-            this.port.failed(
-              projectId,
+            await this.noteFailure(
+              id,
               `The Project lead could not start a fresh session: ${errMsg(error)}`,
             );
           return receipt;
@@ -283,6 +287,12 @@ export class ProjectLeadContinuity {
         ? { ...state, retryAfterSuccess: undefined, emergencyTried: undefined }
         : state,
     );
+  }
+
+  private async noteFailure(appSessionId: string, message: string) {
+    await this.port.status(appSessionId, message).catch((error: unknown) => {
+      console.warn(message, errMsg(error));
+    });
   }
 
   private async recentLeadWords(appSessionId: string) {

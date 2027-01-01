@@ -50,6 +50,9 @@ export const WORKER_TOOL_NAMES = [
 
 export const RESCUE_TOOL_NAMES = ['read_transcript', 'report'] as const;
 
+/** The Library tools a lead and a worker also get: reading only, within the Project's reach. */
+export const PROJECT_LIBRARY_TOOL_NAMES = ['artifact_search', 'artifact_read'] as const;
+
 /** What a role other than the lead reads about its own Project tools. */
 export const PROJECT_ROLE_DESCRIPTIONS: Partial<Record<ProjectRole['role'], string>> = {
   worker:

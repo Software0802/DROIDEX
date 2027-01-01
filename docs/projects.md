@@ -283,7 +283,7 @@ to change it because at full access Codex stops asking about gated steps.
 
 When the user sets the Project lead's chat to **Bypass**, worker permission
 requests that pass the gate check go to that lead. The lead inspects the
-untrusted action in `list_agents`, checks it against the task and the user's
+untrusted action and its working directory in the wake, checks them against the task and the user's
 instructions, and uses `answer_agent` to allow it once or deny it. Each request
 gets a separate decision. A busy lead takes the request on its next wake.
 The worker's chat shows the wait and outcome. A stopped worker, a replaced
@@ -297,6 +297,19 @@ its own permission requests. DROIDEX keeps the existing rules for its own
 tools and for a single command the user already approved. This review only
 covers requests a harness sends to DROIDEX. Operating system dialogs and
 external sign-ins stay with the user.
+
+**Unattended mode** in a Project's General settings starts off. While it is on,
+the Project waits up to 24 hours for a known usage reset and continues on the
+same harness. The app prevents idle sleep while the Project is working or
+scheduled to resume after a reset. Idle projects and projects waiting only for
+the user let the computer sleep.
+
+The Project lead reviews routine worker permission requests at any autonomy
+level. The sidecar declines requests for edits outside allowed folders and
+holds merges into the default branch, publishing, deletions, payments, external
+messages and sign-ins for the user. Those requests do not stop independent
+tasks. The switch and activity carry across restarts. General settings show
+recent reports, what the lead approved and what is waiting.
 
 A pull request merge can pass the gate check
 only when GitHub confirms a base other than `main`, `master` or the repository's
@@ -407,7 +420,9 @@ Context tab.
 | Kept inside one task        | Each task's briefs and handoffs                               | That task's workers and the lead                   |
 
 Instructions are `TEAM.md`'s Rules and memory is its Decisions; the goal is
-already a field of every brief. The user edits instructions, adds and forgets
+already a field of every brief. The user changes the goal on the Memory page of
+the Project's settings, which tells the lead and records any restriction the new
+words carry. The user edits instructions, adds and forgets
 memory, adds notes, edits their own, and pins a note to move it into the first
 layer or unpins it to move it back. `pinnedNotes` in the record names the pinned
 ones. A change reaches the workers that start or restart after it, never a
@@ -455,11 +470,17 @@ record holds all of it.
 
 ## Who can reach a Project
 
-A new Project is closed. Its chats, `TEAM.md` and other files, its Library
+A new Project the user makes is closed. Its chats, `TEAM.md` and other files, its Library
 outputs and its team memory are read by its own agents and by the user, and by
 nobody else: not another Project, not a Bot, not an ordinary chat. An id of a
 closed Project gets the same answer as an id that does not exist. The user opens
 it under Access in its settings, to one other Project or one Bot at a time.
+
+A Project a Bot starts for the user with `project_start` is open to every Bot,
+to read and message, also to Bots added later; other Projects and ordinary chats
+are kept out as usual. Turning one Bot off under Access lasts: the record keeps
+it in `closedBots`, beside `otherBots`, which is what an unnamed Bot reaches.
+Projects that already exist are not changed.
 
 | Grant                | Another Project's lead                         | A Bot                                                              |
 | -------------------- | ---------------------------------------------- | ------------------------------------------------------------------ |
@@ -475,7 +496,21 @@ one place that decides.
 An ordinary chat reads a Project's file when the user attaches it with `@`.
 Switches on the same page say what the Project itself reads: the user's own
 preferences, the memory chats in the same folder share, and Library files that
-belong to no Project. It adds to none of the three.
+belong to no Project and no Bot. All three are on to begin with, and it adds to
+none of them. Projects saved while the last one started off were switched on
+once; what the user turns off afterwards stays off.
+
+## The Project's files in the Library
+
+A file a worker saves with `library_add` is a Library file of the Project, under
+its name and its task's title. The task page and the Library page open that one
+file, so a new version shows in both, and the Library filters by Project. The
+lead and each worker list what their Project may read with `artifact_search`
+without a query and open one with `artifact_read`: the Project's own files,
+those of no Project while the switch is on, and those of Projects the user
+opened to it. The rest is left out, titles and counts included. Archiving keeps
+the files as they are. Deleting keeps them for the user and closes them to every
+agent.
 
 Archiving changes no grant, though an archived Project takes no messages. After
 a Project is deleted nobody but the user reaches what it left, whoever could

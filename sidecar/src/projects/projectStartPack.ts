@@ -170,12 +170,17 @@ export function packText(every: readonly ProjectContextItem[]): string {
     .join('\n\n');
 }
 
+type Writes = 'writeFile' | 'pinNote' | 'changeStops' | 'ingestTrustedUserMessage';
+
 export async function changeProjectContext(
-  projects: Sources & Pick<ProjectService, 'writeFile' | 'pinNote' | 'changeStops'>,
+  projects: Sources & Pick<ProjectService, Writes>,
   projectId: string,
   change: ProjectContextChange,
 ): Promise<void> {
   switch (change.kind) {
+    case 'goal':
+      await changeGoal(projects, projectId, change.text.trim());
+      return;
     case 'pin':
       await projects.pinNote(projectId, change.path, change.pinned);
       return;
@@ -207,6 +212,23 @@ export async function changeProjectContext(
         await userChanged(projects, projectId, change.text.trim());
     }
   }
+}
+
+async function changeGoal(
+  projects: Sources & Pick<ProjectService, Writes>,
+  projectId: string,
+  goal: string,
+) {
+  if (projects.read(projectId).goal === goal) return;
+  // What the new goal forbids holds at once, as the words of a chat message would.
+  await projects.ingestTrustedUserMessage(projectId, { text: goal, source: 'project.message' });
+  const saved = await projects.changeStops(projectId, (record) => ({
+    record: { ...record, goal },
+    tell: `I changed the goal of this Project. It is now: ${goal}`,
+    // The user's own words, which a lead acts on; a report is only information to it.
+    as: 'message',
+  }));
+  if (!saved) throw new Error('Restore the Project to change its goal.');
 }
 
 function editedTeam(

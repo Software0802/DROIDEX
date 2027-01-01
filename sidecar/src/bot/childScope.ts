@@ -23,7 +23,9 @@ export function autonomyNow(bot: Readonly<BotRecord>, child: BotChildLaunch) {
   const { autonomy } = child.pending ?? child;
   const owner = ownerOf(bot, child.appSessionId);
   const limit = owner && (owner.pending ?? owner).autonomy;
-  return limit && isAutonomyHigher(autonomy, limit) ? limit : autonomy;
+  const own = limit && isAutonomyHigher(autonomy, limit) ? limit : autonomy;
+  const botLimit = bot.delegation.autonomy;
+  return botLimit && isAutonomyHigher(own, botLimit) ? botLimit : own;
 }
 
 /** Has the helpers of `owner` run no higher than it does, each from its next message on. */

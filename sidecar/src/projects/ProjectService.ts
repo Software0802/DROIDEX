@@ -33,6 +33,7 @@ import {
   accessOf,
   changedAccess,
   libraryReachOf,
+  OPEN_TO_BOTS,
   ProjectAccessFile,
   reachOf,
   type Visitor,
@@ -101,7 +102,7 @@ import {
   areTaskBoundConditionsSatisfied,
   buildFinishedWorkerStartTasks,
   buildNextWakesList,
-  buildOfferFailureWaiting,
+  buildFailureOffer,
   buildPendingWorkerStart,
   buildProjectDetail,
   buildProjectOverview,
@@ -191,6 +192,7 @@ import type {
   WorktreeBorrowingRelation,
   WorktreeRegistration,
   WorkerCleanup,
+  StopsChange,
 } from './types.js';
 import { harnessNames } from '../providers/harnessNames.js';
 
@@ -264,6 +266,7 @@ export interface NewProject {
   cwd: string;
   lead: { provider: ProviderKind; modelId?: string };
   mark?: ProjectMark;
+  openToBots?: true;
 }
 
 type ProjectsPublished = (projects: ProjectView[], unreadable: UnreadableProject[]) => void;
@@ -360,11 +363,11 @@ export class ProjectService {
     );
     await service.recoverHandoff();
     // Never silently overwrite a truncated/corrupt records.json during snapshot-recovered open.
-    if (
-      (await reconcileRecordsOnOpen(inspection.records, folder, now)) &&
-      !inspection.recoveredFromSnapshots
-    )
+    const reconciled = await reconcileRecordsOnOpen(inspection.records, folder, now);
+    const opened = service.accessFile.openLooseFiles(inspection.records);
+    if ((reconciled || opened) && !inspection.recoveredFromSnapshots)
       await store.save(inspection.records);
+    await service.accessFile.looseFilesDone();
     return service;
   }
 
@@ -1085,14 +1088,16 @@ export class ProjectService {
 
   setPreferences(projectId: string, change: ProjectPreferenceChange): Promise<ProjectView> {
     return this.change(async () => {
-      if (change.kind !== 'model' && change.kind !== 'notify') {
+      if (change.kind !== 'model' && change.kind !== 'notify' && change.kind !== 'unattended') {
         const changed = await environmentChanged(this.record(projectId), change);
         return this.view(await this.replace(changed));
       }
-      const { record, tell } = changedPreferences(this.record(projectId), change);
+      const { record, tell } = changedPreferences(this.record(projectId), change, this.now());
       // An archived Project takes no wake.
       const wake = tell && record.archivedAt === undefined && this.leadWake('report', tell);
-      const inbox = wake ? this.appendWake(record, wake) : record.inbox;
+      const inbox = wake
+        ? this.appendWake(record, wake, change.kind === 'unattended')
+        : record.inbox;
       const saved = await this.replace({ ...record, inbox });
       await this.writeLeadAfter(saved);
       return this.view(saved);
@@ -1210,7 +1215,7 @@ export class ProjectService {
         goal: input.goal,
         cwd: integration?.folder ?? input.cwd,
         ...(integration ? { integrationBranch: integration.branch } : { hasGit: false }),
-        access: SEALED_PROJECT_ACCESS,
+        access: input.openToBots ? OPEN_TO_BOTS : SEALED_PROJECT_ACCESS,
         tidy: newTidy(time),
         lead: input.lead,
         ...(input.mark && { mark: input.mark }),
@@ -1250,11 +1255,7 @@ export class ProjectService {
   }
 
   /** Saves a change to a Project not archived, to its stops or tidy-up; `tell` wakes the lead. */
-  changeStops(
-    projectId: string,
-    change: (record: ProjectRecord) => { record: ProjectRecord; tell?: string } | undefined,
-    checkCurrent?: () => void,
-  ): Promise<boolean> {
+  changeStops(projectId: string, change: StopsChange, checkCurrent?: () => void): Promise<boolean> {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.find(projectId);
@@ -1262,7 +1263,7 @@ export class ProjectService {
       if (!next) return false;
       const { tell } = next;
       const inbox = tell
-        ? this.appendWake(next.record, this.leadWake('report', tell))
+        ? this.appendWake(next.record, this.leadWake(next.as ?? 'report', tell))
         : next.record.inbox;
       await this.writeLeadAfter(await this.replace({ ...next.record, inbox }, checkCurrent));
       return true;
@@ -3059,10 +3060,14 @@ export class ProjectService {
     );
   }
 
-  private appendWake(record: ProjectRecord, wake: LeadWake) {
+  private appendWake(record: ProjectRecord, wake: LeadWake, fromSettings = false) {
     if (!wake.text.trim()) throw new Error('A wake needs text.');
     // The user's own messages are never refused, even when reports fill the inbox.
-    if ((wake.kind === 'report' || wake.kind === 'bot') && record.inbox.length >= INBOX_LIMIT)
+    if (
+      !fromSettings &&
+      (wake.kind === 'report' || wake.kind === 'bot') &&
+      record.inbox.length >= INBOX_LIMIT
+    )
       throw new Error(
         `The lead already has ${String(INBOX_LIMIT)} wakes waiting. Try again once it has read them.`,
       );
@@ -3302,8 +3307,8 @@ export class ProjectService {
       checkCurrent?.();
       const record = this.leadRecord(projectId);
       const id = randomUUID();
-      const waiting = buildOfferFailureWaiting(record, offer, id, this.now());
-      await this.writeLeadAfter(await this.replace({ ...record, waiting }, checkCurrent));
+      const next = buildFailureOffer(record, offer, id, this.now());
+      await this.writeLeadAfter(await this.replace(next, checkCurrent));
       return id;
     });
   }

@@ -23,7 +23,15 @@ npm run perf:report
 npm run perf:gates
 npm run quality:bundle-budgets
 npm run perf:canvas -- --runs 3
+npm run build:renderer && npm run perf:project
 ```
+
+`perf:project` measures the Project surfaces: startup bytes, the task rows
+mounted with 200 tasks open, which rows one worker's report redraws, the size of
+a snapshot of 20 such Projects and what a permission check reads are gates;
+switching and first opening a Project, Library search, a task's start context
+and a Project's usage over 500,000 records are reported against their budgets.
+It writes `reports/perf/project.{json,md}` and is not part of CI.
 
 `perf:compare` uses a git worktree of the baseline ref and this branch’s
 probes against that tree’s own production modules. Baseline probe output is

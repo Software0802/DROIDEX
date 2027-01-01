@@ -6,6 +6,7 @@ import type {
   ProjectMark,
   ProjectNotify,
   ProjectTidyDays,
+  ProjectView,
   ProjectRole,
   ProjectRoleModel,
   StartedLead,
@@ -566,6 +567,7 @@ export interface ProjectRecord {
   integrationBranch?: string;
   /** Set only when the user turned off removing merged checkouts. */
   autoCleanup?: false;
+  unattended?: ProjectView['unattended'];
   /** Written with each new Project. Absent, it is closed to everyone but its own chats. */
   access?: ProjectAccess;
   /** Listed above the other Projects in the sidebar. */
@@ -623,3 +625,8 @@ export interface ProjectRecord {
   /** Archived by an import, with its wakes and inbox kept, until the user continues it. */
   paused?: true;
 }
+
+/** A change to a Project's stops or tidy-up; `tell` wakes the lead, as the user where `as` says so. */
+export type StopsChange = (
+  record: ProjectRecord,
+) => { record: ProjectRecord; tell?: string; as?: 'message' } | undefined;

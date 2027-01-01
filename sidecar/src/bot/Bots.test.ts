@@ -110,6 +110,8 @@ test('a Bot reads only its own chat, memory and tasks, also after a pause and a 
   const second = await bots.create({ name: 'Two', role: 'Answers questions.', appearance: '{}' });
 
   const own = await snapshot(second);
+  assert.equal((await snapshot(first)).delegation.autonomy, undefined);
+  assert.equal(own.delegation.autonomy, 'off');
   assert.equal(own.instructions.text, 'Answers questions.');
   assert.deepEqual(own.memory.items, []);
   assert.deepEqual(own.activity, []);

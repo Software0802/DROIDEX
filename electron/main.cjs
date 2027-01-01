@@ -218,6 +218,7 @@ async function closeSimulators() {
   }
 }
 const keepAwakeForBot = createKeepAwake(powerSaveBlocker);
+const keepAwakeForProject = createKeepAwake(powerSaveBlocker);
 const sidecarSupervisor = createSidecarSupervisor({
   initialEnvReady: loadLoginPath(),
   entryPath: sidecarEntry,
@@ -233,6 +234,10 @@ const sidecarSupervisor = createSidecarSupervisor({
       keepAwakeForBot(message.isOn === true && !runEnded());
       return;
     }
+    if (message?.type === 'project.keepAwake') {
+      keepAwakeForProject(message.isOn === true && !runEnded());
+      return;
+    }
     if (agentSecrets.handleSidecarMessage(message, reply, runEnded)) return;
     if (simulatorRequests.handle(message, reply, runEnded)) return;
     if (!projectImageRequests(message, reply, runEnded))
@@ -243,7 +248,10 @@ const importCanvasImage = createCanvasImageImporter(nativeImage, sidecarSupervis
 const projectImageRequests = createProjectImageRequests(importCanvasImage, sidecarSupervisor);
 sidecarSupervisor.subscribe((status) => {
   // Bot's work ends with its process, and the next one says when it starts again.
-  if (!status.processAlive) keepAwakeForBot(false);
+  if (!status.processAlive) {
+    keepAwakeForBot(false);
+    keepAwakeForProject(false);
+  }
   const mainWindow = getMainWindow();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('sidecar-status', status);

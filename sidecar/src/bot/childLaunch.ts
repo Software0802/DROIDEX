@@ -16,7 +16,7 @@ import {
 } from '@droidex/protocol';
 import type { AutomationDeliveryReceipt } from '../automations/types.js';
 import { errMsg } from '../errors.js';
-import { canonicalPath } from '../filesystemPaths.js';
+import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import {
   hasThreadWorkspace,
   openThreadWorkspace,
@@ -51,14 +51,8 @@ import {
 } from './botStore.js';
 import { childBrief } from './botGuidance.js';
 import { branchBase, branchOf, continuedBranch, namesPr, prBase, pushBranch } from './childBase.js';
-import {
-  folderKind,
-  FolderGrantError,
-  isNamedByUser,
-  isScratchFolder,
-  requireNotAnotherBots,
-} from './childFolder.js';
-import { requireChildDispatch, requireChildScope } from './childScope.js';
+import { folderKind, FolderGrantError, requireNotAnotherBots } from './childFolder.js';
+import { autonomyNow, requireChildDispatch, requireChildScope } from './childScope.js';
 import { unreleasedUserStop } from './commitments.js';
 import type { BotWatches } from './watches.js';
 
@@ -466,9 +460,9 @@ export class BotChildLauncher {
   async enterFolder(folder: string, requireCurrent: () => void) {
     const own = this.service.peek(({ homeFolder }) => homeFolder);
     requireNotAnotherBots(folder, own);
-    const isScratch = isScratchFolder(folder, own);
+    const isOwn = own !== undefined && pathWithin(canonicalPath(own), folder);
     // Home may name a new one, since none of the user's files are there.
-    if (isScratch) await mkdir(folder, { recursive: true });
+    if (isOwn) await mkdir(folder, { recursive: true });
     const kind = await folderKind(folder);
     const bot = this.service.peek((record) => record);
     const { delegation, removedWorkspaces } = bot;
@@ -477,12 +471,7 @@ export class BotChildLauncher {
     const isRemoved = [folder, canonicalPath(repositoryHome(folder))].some((path) =>
       removedWorkspaces.includes(path),
     );
-    const mayEnter =
-      !isRemoved &&
-      (isScratch ||
-        delegation.anyFolder === true ||
-        isNamedByUser(bot, folder) ||
-        (await this.host.knownFolders()).some((path) => canonicalPath(path) === folder));
+    const mayEnter = !isRemoved && (isOwn || delegation.anyFolder === true);
     if (!mayEnter) throw new FolderGrantError(folder);
     await this.service.allowFolder(folder, requireCurrent);
     return kind;
@@ -757,9 +746,17 @@ export class BotChildLauncher {
       }
       await checkChildWorkspace(child);
       requireCurrent();
-      return resumable
-        ? await this.host.deliver(id, child.prompt, isCurrent, id)
-        : await this.create(child, id, isCurrent);
+      if (!resumable) return await this.create(child, id, isCurrent);
+      if (!this.host.isLive(id)) await this.host.resume(id);
+      requireCurrent();
+      const autonomy = this.service.peek((bot) => autonomyNow(bot, activeChild(bot, id) ?? child));
+      if (
+        this.host.summary(id)?.autonomy !== autonomy &&
+        !(await this.host.setAutonomy(id, autonomy))
+      )
+        throw new Error('The child could not apply its Bot’s permissions.');
+      requireCurrent();
+      return await this.host.deliver(id, child.prompt, isCurrent, id);
     } finally {
       release();
     }
@@ -768,8 +765,11 @@ export class BotChildLauncher {
   private async create(child: BotChildLaunch, deliveryId: string, isCurrent: () => boolean) {
     const { settings, workspace, appSessionId, commitmentId } = child;
     // Set lower since it was reserved, it starts there.
-    const { autonomy } =
-      this.service.peek((bot) => activeChild(bot, appSessionId))?.pending ?? child;
+    const autonomy = this.service.peek((bot) =>
+      autonomyNow(bot, activeChild(bot, appSessionId) ?? child),
+    );
+    const refusal = autonomyRefusal(child.kind, settings.login.provider, autonomy);
+    if (refusal) throw new Error(refusal);
     const first: { receipt?: Promise<AutomationDeliveryReceipt> } = {};
     const failed = (reason: string, cause?: unknown) =>
       new Error(

@@ -240,6 +240,10 @@ export const projectAccessSchema = z.object({
   /** By Project id. One that is not named reaches nothing. */
   projects: z.record(nonEmptyStr, grantSchema),
   bots: z.record(nonEmptyStr, grantSchema),
+  /** What a Bot not named here reaches, also one added later: set on a Project a Bot started. */
+  otherBots: grantSchema.optional(),
+  /** The Bots the user shut out of a Project whose `otherBots` would let them in. */
+  closedBots: z.array(nonEmptyStr).optional(),
   personalMemory: z.boolean(),
   /** What other chats in the same folder noted. */
   workspaceMemory: z.boolean(),
@@ -272,6 +276,13 @@ export const projectModelsSchema = z
 /** When a Project notifies the user. Absent, on every update. */
 export const projectNotifySchema = z.enum(['needs', 'done', 'off']);
 
+export const projectUnattendedSchema = z.object({
+  startedAt: finiteNum,
+  endedAt: finiteNum.optional(),
+  approved: z.array(z.string()).max(5),
+  approvalCount: nonNegInt,
+});
+
 /** One setting changed; null goes back to the default. */
 export const projectPreferenceChangeSchema = z.discriminatedUnion('kind', [
   z
@@ -282,6 +293,7 @@ export const projectPreferenceChangeSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('notify'), notify: projectNotifySchema.nullable() }).strict(),
+  z.object({ kind: z.literal('unattended'), enabled: z.boolean() }).strict(),
   /** A full ref new tasks start from. Null goes back to the Project branch. */
   z.object({ kind: z.literal('base'), branch: nonEmptyStr.nullable() }).strict(),
   z.object({ kind: z.literal('add-folder'), path: nonEmptyStr }).strict(),
@@ -311,6 +323,7 @@ export const projectViewSchema = z
     folder: nonEmptyStr,
     integrationBranch: nonEmptyStr.optional(),
     autoCleanup: z.literal(false).optional(),
+    unattended: projectUnattendedSchema.optional(),
     /** Absent, the Project is closed: `SEALED_PROJECT_ACCESS`. */
     access: projectAccessSchema.optional(),
     pinned: z.literal(true).optional(),

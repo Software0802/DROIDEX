@@ -226,7 +226,7 @@ running commands, and DROIDEX decides each step before it runs.
 
 | Role | Claude Code | Codex | Effects it can cause |
 | --- | --- | --- | --- |
-| Home | Read, edit, shell and web tools (`BOT_HOME_TOOLS`), `strictMcpConfig`, no settings files; every step asks DROIDEX | `workspace-write` in its own folder, no network, `on-request`, live web search; `outsideServersOff(config, true)`; Home declarations | Bot tools, each checked by the sidecar before its effect, at `high` below in its own folder, the browser, and apps the user allows |
+| Home | Read, edit, shell and web tools (`BOT_HOME_TOOLS`), `strictMcpConfig`, no settings files; every step asks DROIDEX | A read-only or workspace-write sandbox by its limit, no network, live web search; `outsideServersOff(config, true)`; Home declarations | Bot tools, checked by the sidecar at its own limit, the browser, and apps the user allows |
 | Read-only child (`review`, `investigate`, `write`) | `tools: ['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'ToolSearch']`, `strictMcpConfig`, no settings files | `rescue` scope: `read-only`, `never`, live web search; `outsideServersOff(config, true)` | Child tools and scoped Library save, the browser, and apps the user allows |
 | Writer child (`implement`) | Read, edit, shell and web tools, `strictMcpConfig`, no settings files; every step asks DROIDEX | `workspace-write` where it works, no network, `on-request`; `outsideServersOff(config, true)` | By its autonomy, below, plus the browser and apps the user allows |
 
@@ -241,20 +241,20 @@ it is while a child works in it, or when the name is taken.
 - In a Git checkout the child gets a worktree of its own, on a branch of its own.
 - Anywhere else it works in the folder itself, with no branch, commit or pull request.
   Two writers cannot hold overlapping folders outside Git at once.
-- Under the temporary folders and Bot's own, a missing folder is made.
+- Under Bot's own folder, a missing folder is made.
 - No folder needs an answer (`delegation.anyFolder`, on unless the user turned it off). Each
   one Bot works in is added to `delegation.workspaces`. One the user takes out goes to
-  `removedWorkspaces`, so Bot has to ask before it comes back (`folder`, 4.4), unless they name
-  it in a message that asks for the work (`isNamedByUser`).
-- With `anyFolder` off, a folder the user already works in here
-  (`SessionManager.sidebarFolders`), a temporary one and Bot's own still need no answer. Any
-  other puts that question to the user, whose card can turn `anyFolder` on again.
+  `removedWorkspaces`, so Bot has to ask before it comes back (`folder`, 4.4).
+- With `anyFolder` off, every other folder needs a grant, including sidebar and
+  temporary folders. Naming a path in a message is not a grant. The user's card
+  can grant that folder or turn `anyFolder` on again.
 - A folder that holds DROIDEX's own data is refused, and with it `/` and the home folder.
 
 **Every role gets the browser and computer use**, the servers `droidex-browser` and
 `droidex-computer` every other chat has (docs/architecture.md, "The agent's browser"
 and "Computer use"), beside its own `droidex-bot` server. Their calls run without a
-card at every autonomy (`shouldAutoApproveBotTool`). `computer_use` asks for each app
+card at Full access. At lower levels, read-only browser tools run without a card;
+other actions ask (`shouldAutoApproveBotTool`). `computer_use` asks for each app
 the user has not allowed, and that card always waits for the user: no autonomy, rule
 or grant of Bot's answers it, from any role (`decideApproval`). Two cases differ:
 
@@ -300,14 +300,20 @@ child's level themselves: then they are asked.
 | --- | --- |
 | `off` | Nothing that writes or runs. Not on Devin, which edits without asking |
 | `low` | Edits in its worktree and the folder made for that, or in the plain folder it works in, and in the temporary folders |
-| `medium` | Also every command, Git and pull requests included, and what leaves Codex's sandbox |
-| `high` | Also edits elsewhere. The default |
+| `medium` | Also commands, subject to the folder and action gates |
+| `high` | Also edits elsewhere when the user allowed any folder |
 
-Home is always at `high`.
+Each Bot has its own limit. The existing Bot keeps Full access; a new Bot starts
+Supervised. A child cannot exceed its Bot's limit. With a folder list, commands
+whose writes cannot be established as staying in it ask the user. Changing the
+limit or folders stops the Bot's open sessions; before the next turn they resume
+at the new limit. Codex 0.180 and later uses per-turn permission profiles to deny
+native access to other Bots' saved files and DROIDEX's internal Project, Library
+and history stores. Older versions keep their existing sandbox and show a warning.
 
 **The user's own chats.** Bot answers one waiting approval with `session_approval` in a turn
 that answers a message of the user's, and `session_handover` marks the watch on a chat
-`handled` once they handed it over: its ordinary steps then run by the rules of `high`
+`handled` once they handed it over: its ordinary steps then run by the Bot's limit
 (`userApprovals.ts`). A handover for a commitment is held while that is paused and ends with it. In both the gates below, a plan, a change to an automation and the use
 of an app stay the user's tap in that chat. A handed chat also still asks for each call to
 an MCP server, whose arguments the gates do not read, and a Project's approvals are never Bot's. Each answer and each handover

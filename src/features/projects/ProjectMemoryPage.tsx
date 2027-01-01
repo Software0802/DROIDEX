@@ -9,7 +9,7 @@ import { Button } from '../../components/ui/Button';
 import { Radios } from '../../components/ui/Radios';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
-import { Memory } from './ContextDocView';
+import { Memory, TEXTAREA } from './ContextDocView';
 import { changeProjectContext } from './projectCommands';
 import { useProjectContext } from './projectContext';
 
@@ -49,6 +49,8 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
           )}
         </div>
       )}
+      {/* Keyed, so a goal changed elsewhere replaces an untouched field. */}
+      <Goal key={project.goal} goal={project.goal} busy={busy} save={save} />
       {!value ? (
         !context.error && <p className="text-caption text-muted">Reading…</p>
       ) : (
@@ -71,6 +73,42 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
         </>
       )}
     </>
+  );
+}
+
+function Goal({ goal, busy, save }: { goal: string; busy: boolean; save: Save }) {
+  const [draft, setDraft] = useState(goal);
+  const text = draft.trim();
+  return (
+    <section aria-label="Goal">
+      <h3 className="text-body font-medium text-primary">Goal</h3>
+      <p className="pb-2 text-caption text-muted">What should be true when this project is done.</p>
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save({ kind: 'goal', text });
+        }}
+      >
+        <textarea
+          aria-label="Goal"
+          rows={3}
+          maxLength={20_000}
+          className={TEXTAREA}
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value);
+          }}
+        />
+        {text !== goal.trim() && (
+          <div className="flex justify-end">
+            <Button type="submit" size="sm" disabled={busy || !text}>
+              Save goal
+            </Button>
+          </div>
+        )}
+      </form>
+    </section>
   );
 }
 

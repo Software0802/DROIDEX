@@ -552,6 +552,38 @@ test("the user's own words on a failed lead's item reach that lead in its chat",
   assert.deepEqual(record().waiting, []);
 });
 
+test('unattended saves reset wakes for the same lead and worker without a choice card', async (t) => {
+  const { id, runtime, projects, call, lead, first, record, worker } = await twoHarnessProject(t);
+  await projects.setPreferences(id, { kind: 'unattended', enabled: true });
+  const time = new Date(Date.now() + 3 * 60 * 60_000).toISOString();
+  const failure = () => new Error(`429 Too Many Requests: usage limit reached, resets at ${time}`);
+  const appSessionId = worker('T1').appSessionId;
+  assert.ok(appSessionId);
+  first.nextStreamError = failure();
+  await call('message_agent', { task: 'T1', sender: 'lead', text: 'Continue work.' });
+  await t.waitFor(() =>
+    assert.ok(record().wakes.some((wake) => wake.kind === 'time' && wake.resumes === appSessionId)),
+  );
+
+  const leadId = record().lead.appSessionId;
+  assert.ok(leadId);
+  lead.nextStreamError = failure();
+  await runtime.deliver(id, 'Check the task.', () => true);
+  await t.waitFor(() =>
+    assert.ok(record().wakes.some((wake) => wake.kind === 'time' && wake.resumes === leadId)),
+  );
+  const at = Date.parse(time) + 120_000;
+  await projects.offerFailure(id, {
+    text: 'Reset time from the model catalog.',
+    options: ['Wait'],
+    choices: [{ kind: 'wait', at }],
+  });
+  const waits = record().wakes.filter((wake) => wake.kind === 'time' && wake.resumes === leadId);
+  assert.equal(waits.length, 1);
+  assert.ok(waits[0].kind === 'time' && waits[0].at === at);
+  assert.equal(record().waiting.length, 0);
+});
+
 test('a failed lead leaves its workers running, queues their reports, and one tap restarts it from the files', async (t) => {
   const { h, id, projects, runtime, lead, record, worker, workerTools, tap, failureItem } =
     await twoHarnessProject(t);
@@ -603,7 +635,7 @@ test('a failed lead leaves its workers running, queues their reports, and one ta
   assert.match(prompt, /T2 done\nThe test for the entry passes\./);
   const restarted = record().lead.appSessionId;
   assert.ok(restarted && restarted !== 'lead');
-  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-10');
+  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-11');
   assert.deepEqual(record().waiting, []);
   assert.deepEqual(record().inbox, []);
   assert.equal(worker('T1').state, 'working');

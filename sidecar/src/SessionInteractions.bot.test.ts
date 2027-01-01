@@ -16,6 +16,38 @@ import {
 import { botStoreDirectory } from './bot/botStore.js';
 import { droidexHistoryDir, droidexUserDataDir } from './droidexPaths.js';
 
+test('a supervised Bot asks before sending a chat or creating an automation', async () => {
+  const harness = createInteractionsHarness();
+  harness.addLiveSession('home').summary.botTools = botToolSet('home');
+  harness.interactions.botAutonomy = () => 'off';
+  harness.interactions.allowBotStep = () => true;
+  const interactions = harness.interactions.interactionsFor({ id: 'home' });
+  for (const [serverName, toolName] of [
+    ['droidex-sessions', 'session_send'],
+    ['droidex-automations', 'automation_create'],
+    ['droidex-bot', 'project_send'],
+    ['droidex-bot', 'memory_save'],
+    ['droidex-browser', 'browser_click'],
+  ]) {
+    const pending = interactions.requestApproval({
+      request: {
+        appSessionId: 'home',
+        requestId: toolName,
+        kind: 'mcp',
+        canAlwaysAllow: true,
+        title: toolName,
+        detail: '',
+        raw: {},
+      },
+      confirmationType: 'mcp_tool',
+      mcpTools: [{ serverName, toolName }],
+    });
+    assert.equal(latestApprovalRequest(harness.emitted).requestId, toolName);
+    await harness.interactions.respondToApproval('home', toolName, 'refuse');
+    assert.equal(await pending, 'refuse');
+  }
+});
+
 test('a Bot reader runs only its own role tools, the browser and computer use at every autonomy, and is refused any other step without a card', async () => {
   for (const autonomy of ['off', 'low', 'medium', 'high'] as const) {
     const harness = createInteractionsHarness();
@@ -202,6 +234,25 @@ test('no Bot reaches what another Bot saved or its folder, however the step name
     });
 
   const refused: [string, () => unknown][] = [
+    [
+      'read shared Codex home',
+      () =>
+        run('other', 'Read', {
+          file_path: join(droidexUserDataDir(), 'bot', 'codex-home', 'sessions', 'other.jsonl'),
+        }),
+    ],
+    [
+      'read Project storage',
+      () =>
+        run('other', 'Read', {
+          file_path: join(droidexUserDataDir(), 'projects', 'sealed', 'record.json'),
+        }),
+    ],
+    [
+      'read Library storage',
+      () =>
+        run('other', 'Read', { file_path: join(droidexUserDataDir(), 'library', 'library.db') }),
+    ],
     ['read', () => run('other', 'Read', { file_path: theirs })],
     ['read by a relative path', () => run('other', 'Read', { file_path: relative(own, theirs) })],
     ['read through a link', () => run('other', 'Read', { file_path: join(own, 'link.json') })],

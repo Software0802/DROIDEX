@@ -28,7 +28,10 @@ const NATIVE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set<NativeImageMediaTyp
   'image/webp',
 ]);
 
-export const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
+// Claude Code shrinks a picture to what the API takes, whether it starts a turn or
+// is steered into one (seen up to 50 MB), so it only needs a bound on memory.
+export const MAX_CLAUDE_IMAGE_BYTES = 50 * 1024 * 1024;
 const MAX_NATIVE_PDF_BYTES = 10 * 1024 * 1024;
 
 function escapeAttr(value: string): string {
@@ -108,7 +111,10 @@ type Base64ImageReadResult =
   | { ok: true; data: string; mediaType: NativeImageMediaType }
   | { ok: false; notice: string };
 
-function readNativeBase64Image(att: TurnAttachment): Base64ImageReadResult {
+function readNativeBase64Image(
+  att: TurnAttachment,
+  maxBytes = MAX_NATIVE_IMAGE_BYTES,
+): Base64ImageReadResult {
   if (isTurnPicture(att)) return { ok: true, data: att.data, mediaType: att.mimeType };
   const mediaType = normalizeNativeImageMime(att.mimeType);
   if (!mediaType) {
@@ -117,20 +123,14 @@ function readNativeBase64Image(att: TurnAttachment): Base64ImageReadResult {
       notice: `Native image viewing does not support ${att.mimeType} for "${att.title}"; attached its exact file path instead.`,
     };
   }
-  if (att.sizeBytes > MAX_NATIVE_IMAGE_BYTES) {
-    return {
-      ok: false,
-      notice: `"${att.title}" exceeds the 10 MB inline image limit; attached its exact file path instead.`,
-    };
-  }
+  const tooLarge: Base64ImageReadResult = {
+    ok: false,
+    notice: `"${att.title}" exceeds the ${String(maxBytes / 1024 / 1024)} MB inline image limit; attached its exact file path instead.`,
+  };
+  if (att.sizeBytes > maxBytes) return tooLarge;
   try {
     const bytes = readFileSync(att.path);
-    if (bytes.byteLength > MAX_NATIVE_IMAGE_BYTES) {
-      return {
-        ok: false,
-        notice: `"${att.title}" exceeds the 10 MB inline image limit; attached its exact file path instead.`,
-      };
-    }
+    if (bytes.byteLength > maxBytes) return tooLarge;
     return { ok: true, data: bytes.toString('base64'), mediaType };
   } catch {
     return {
@@ -153,7 +153,7 @@ export function buildClaudeUserMessageContent(
 
   for (const att of attachments) {
     if (!isTurnPicture(att) && !att.isImage) continue;
-    const encoded = readNativeBase64Image(att);
+    const encoded = readNativeBase64Image(att, MAX_CLAUDE_IMAGE_BYTES);
     if (encoded.ok) {
       imageBlocks.push({
         type: 'image',

@@ -56,11 +56,14 @@ const READ_ONLY = { approvalPolicy: 'never', sandbox: 'read-only' } as const;
 export function codexAutonomy(
   autonomy: Autonomy,
   role?: LaunchRole,
+  unattended = false,
 ): {
   approvalPolicy: AskForApproval;
   sandbox: SandboxMode;
 } {
   if (role === 'rescue' || role === 'reader') return READ_ONLY;
+  if (unattended && (role === 'lead' || role === 'worker'))
+    return autonomy === 'off' ? AUTONOMY.off : AUTONOMY.low;
   // Home and a Bot writer never lose their sandbox. From medium DROIDEX lets them out for any step it does not gate.
   if (isBotRole(role) && (autonomy === 'high' || autonomy === 'bypass')) return AUTONOMY.medium;
   return AUTONOMY[autonomy];
@@ -82,13 +85,32 @@ export function codexSandboxPolicy(sandbox: SandboxMode, role?: LaunchRole): San
   };
 }
 
+/** The two Bot profiles have the same write scope as the existing Bot sandboxes. */
+export function botProfile(sandbox: SandboxMode): string {
+  return sandbox === 'read-only' ? 'droidex-bot-read' : 'droidex-bot-write';
+}
+
+export function botProfileConfig(paths: { denied: string[]; readable: string[] }) {
+  const files: Record<string, 'read' | 'deny'> = { '/': 'read' };
+  for (const path of paths.denied) files[path] = 'deny';
+  for (const path of paths.readable) files[path] = 'read';
+  return {
+    default_permissions: 'droidex-bot-read',
+    'permissions.droidex-bot-read.filesystem': files,
+    'permissions.droidex-bot-write.filesystem': { ...files, ':workspace_roots': 'write' },
+  };
+}
+
 /**
  * Who answers a Bot session's approvals: the user, through Bot's decisions.
  * Codex would otherwise let its own reviewer model approve eligible
  * escalations. Other chats keep the reviewer the user configured.
  */
-export function codexReviewer(role: LaunchRole | undefined): { approvalsReviewer?: 'user' } {
-  return isBotRole(role) ? { approvalsReviewer: 'user' } : {};
+export function codexReviewer(
+  role: LaunchRole | undefined,
+  unattended = false,
+): { approvalsReviewer?: 'user' } {
+  return isBotRole(role) || unattended ? { approvalsReviewer: 'user' } : {};
 }
 
 /**

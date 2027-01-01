@@ -9,10 +9,11 @@ import { sameProcessList, visibleProcesses } from './processPresentation.js';
 export interface AgentProcessMonitorDependencies {
   listProcesses: (signal?: AbortSignal) => Promise<ProcessRecord[]>;
   listWorkingDirectories: (pids: number[]) => Promise<Map<number, string>>;
+  probeWorktreeUse?: (cwd: string) => Promise<boolean>;
   // Resolves null when the port scan produced nothing usable; the previous
   // snapshot is then kept rather than blanking every port chip.
   listListeningPorts: () => Promise<Map<number, number[]> | null>;
-  kill: (pid: number, signal: 'SIGTERM' | 'SIGKILL') => void;
+  kill: (pid: number, signal: 'SIGTERM' | 'SIGKILL', startedAt: number) => void | Promise<void>;
   emit: (appSessionId: string, processes: AgentProcess[]) => void;
   onSnapshotChanged?: () => void;
   // True while any primary or child turn is actively running; prevents backing
@@ -255,6 +256,7 @@ export class AgentProcessMonitor {
   }
 
   async usesWorktree(cwd: string): Promise<boolean> {
+    if (this.d.probeWorktreeUse) return this.d.probeWorktreeUse(canonicalPath(cwd));
     const before = await this.inspectWorkSnapshot(true);
     // Deletion must yield to any process using the checkout, not only process
     // trees the agent monitor happens to own: utility terminals are hosted by

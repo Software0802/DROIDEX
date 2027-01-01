@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { asError } from '../errors.js';
+import { listWindowsProcesses } from './windowsProcessQueries.js';
 
 export interface ProcessRecord {
   pid: number;
@@ -10,12 +11,17 @@ export interface ProcessRecord {
 
 export type CommandRunner = (file: string, args: string[], signal?: AbortSignal) => Promise<string>;
 
+export const WINDOWS_PROCESS_QUERY_TIMEOUT_MS = 4_000;
+
 // `ps etime` is second-granular; tolerate its rounding, not a new process.
 export function sameProcess(
   expected: Pick<ProcessRecord, 'startedAt'>,
   observed: Pick<ProcessRecord, 'startedAt'> | undefined,
 ): boolean {
-  return observed !== undefined && Math.abs(expected.startedAt - observed.startedAt) < 2000;
+  if (!observed) return false;
+  return process.platform === 'win32'
+    ? expected.startedAt === observed.startedAt
+    : Math.abs(expected.startedAt - observed.startedAt) < 2000;
 }
 
 export function defaultCommandRunner(
@@ -27,7 +33,13 @@ export function defaultCommandRunner(
     execFile(
       file,
       args,
-      { maxBuffer: 8 * 1024 * 1024, timeout: 1000, killSignal: 'SIGKILL', signal },
+      {
+        maxBuffer: 8 * 1024 * 1024,
+        timeout: process.platform === 'win32' ? WINDOWS_PROCESS_QUERY_TIMEOUT_MS : 1000,
+        killSignal: 'SIGKILL',
+        windowsHide: true,
+        signal,
+      },
       (error, stdout) => {
         if (error) reject(asError(error));
         else resolve(stdout);
@@ -96,17 +108,26 @@ export function descendantsOf(
   roots: Iterable<number>,
 ): ProcessRecord[] {
   const byParent = new Map<number, ProcessRecord[]>();
+  const windows = process.platform === 'win32';
+  const byPid = windows ? new Map(table.map((row) => [row.pid, row])) : undefined;
   for (const row of table) {
+    // Windows keeps an exited parent's PID in the child's record. Its original
+    // parent had to exist when the child started.
+    const parent = byPid?.get(row.ppid);
+    if (windows && (!parent || parent.startedAt > row.startedAt)) continue;
     const siblings = byParent.get(row.ppid);
     if (siblings) siblings.push(row);
     else byParent.set(row.ppid, [row]);
   }
   const out: ProcessRecord[] = [];
   const queue = Array.from(roots);
+  const visited = windows ? new Set<number>() : undefined;
   while (queue.length > 0) {
     const parent = queue[queue.length - 1];
     queue.pop();
     for (const child of byParent.get(parent) ?? []) {
+      if (visited?.has(child.pid)) continue;
+      visited?.add(child.pid);
       out.push(child);
       queue.push(child.pid);
     }
@@ -119,7 +140,7 @@ export async function listProcesses(
   now: () => number,
   signal?: AbortSignal,
 ): Promise<ProcessRecord[]> {
-  if (process.platform === 'win32') return [];
+  if (process.platform === 'win32') return listWindowsProcesses(run, signal);
   const stdout = await run('ps', ['-axo', 'pid=,ppid=,etime=,command='], signal);
   return parsePsTable(stdout, now());
 }

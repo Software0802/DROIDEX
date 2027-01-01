@@ -5,6 +5,7 @@ import { hostname } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
+import { windowsWorktreeOccupant } from '../../../electron/windowsWorktreeOccupancy.cjs';
 import { CLEANUP_PATHSPEC } from './cleanupLanding.js';
 import type { ProjectRecord, WorktreeBorrowingRelation, WorktreeRegistration } from './types.js';
 
@@ -589,6 +590,18 @@ export async function probeOsWorktreeOccupancyReadOnly(canonicalPath: string): P
   runningProcesses: WorktreeRunningProcess[];
   openFileHandlesDetected: boolean;
 }> {
+  if (process.platform === 'win32') {
+    try {
+      const pid = await windowsWorktreeOccupant(canonicalPath);
+      return {
+        complete: true,
+        runningProcesses: pid === null ? [] : [{ kind: 'other', pid, command: 'Windows process' }],
+        openFileHandlesDetected: pid !== null,
+      };
+    } catch {
+      return { complete: false, runningProcesses: [], openFileHandlesDetected: false };
+    }
+  }
   try {
     const { stdout, stderr } = await execFileAsync('lsof', ['-Fpcfn', '+D', canonicalPath], {
       timeout: 2_000,

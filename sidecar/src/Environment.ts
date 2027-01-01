@@ -110,7 +110,8 @@ export function resolveOnPathSync(
   const dirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
   if (process.platform === 'win32') {
     for (const dir of dirs) {
-      const candidate = windowsCandidates(join(dir.replace(/^"(.*)"$/, '$1'), command)).find(canRun);
+      const folder = dir.replace(/^"(.*)"$/, '$1');
+      const candidate = windowsCandidates(join(folder, command)).find(canRun);
       if (candidate) return candidate;
     }
     return undefined;

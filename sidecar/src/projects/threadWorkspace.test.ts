@@ -31,23 +31,25 @@ async function gitRepo(t: TestContext, prefix = 'droidex-thread-ws-') {
   return { root, baseCommit, commit };
 }
 
-test('reserved worktrees accept Windows path spelling and reject a junction in their location', {
-  skip: process.platform !== 'win32',
-}, async (t) => {
-  const { root, baseCommit } = await gitRepo(t, 'DROIDEX 工作树-');
-  const { root: elsewhere } = await gitRepo(t);
-  const target = threadWorkspaceTarget(root, '33333333-3333-4333-8333-333333333333', baseCommit);
-  const junction = join(root, '.worktrees');
-  await symlink(elsewhere, junction, 'junction');
-  await assert.rejects(openThreadWorkspace(target, () => undefined), /not a real directory/);
-  await rm(junction);
+test(
+  'reserved worktrees accept Windows path spelling and reject a junction in their location',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const { root, baseCommit } = await gitRepo(t, 'DROIDEX 工作树-');
+    const { root: elsewhere } = await gitRepo(t);
+    const target = threadWorkspaceTarget(root, '33333333-3333-4333-8333-333333333333', baseCommit);
+    const junction = join(root, '.worktrees');
+    await symlink(elsewhere, junction, 'junction');
+    await assert.rejects(openThreadWorkspace(target, () => undefined), /not a real directory/);
+    await rm(junction);
 
-  await openThreadWorkspace(target, () => undefined);
-  assert.equal(
-    await hasThreadWorkspace({ ...target, cwd: target.cwd.toLowerCase().replaceAll('\\', '/') }),
-    true,
-  );
-});
+    await openThreadWorkspace(target, () => undefined);
+    assert.equal(
+      await hasThreadWorkspace({ ...target, cwd: target.cwd.toLowerCase().replaceAll('\\', '/') }),
+      true,
+    );
+  },
+);
 
 test('openThreadWorkspace reuses an unattached reserved branch left at baseCommit after an interrupted add', async (t) => {
   const { root, baseCommit } = await gitRepo(t);

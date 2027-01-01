@@ -13,6 +13,7 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
+import { windowsWorktreeOccupant } from '../../electron/windowsWorktreeOccupancy.cjs';
 import { childEnv } from './childEnv.js';
 import { canonicalPath, pathWithin, samePath } from './filesystemPaths.js';
 import { isPathInside } from './usage/isPathInside.js';
@@ -240,6 +241,8 @@ export async function removeManagedWorktree(target: string): Promise<void> {
     return;
   }
   if (await git(target, ['status', '--porcelain'])) return;
+  if (process.platform === 'win32' && (await windowsWorktreeOccupant(canonicalTarget)) !== null)
+    return;
   await git(main, ['worktree', 'remove', canonicalTarget]);
   await git(main, ['worktree', 'prune']);
   await rmdir(dirname(canonicalTarget)).catch(() => undefined);

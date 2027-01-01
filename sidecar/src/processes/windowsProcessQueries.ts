@@ -1,0 +1,72 @@
+import { powershellCommand } from '../../../electron/windowsPowerShell.cjs';
+import type { CommandRunner, ProcessRecord } from './processTree.js';
+
+function runWindowsPowerShell(
+  run: CommandRunner,
+  script: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const { file, args } = powershellCommand(script);
+  return run(file, args, signal);
+}
+
+const PROCESS_TABLE = `
+$rows = @(Get-CimInstance -ClassName Win32_Process | ForEach-Object {
+  if ($_.CreationDate) {
+    @{
+      pid = $_.ProcessId
+      ppid = $_.ParentProcessId
+      startedAt = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()
+      command = $(if ($_.CommandLine) { $_.CommandLine } else { $_.Name })
+    }
+  }
+})
+ConvertTo-Json -InputObject $rows -Compress`;
+
+function isProcessRecord(row: unknown): row is ProcessRecord {
+  return (
+    typeof row === 'object' &&
+    row !== null &&
+    'pid' in row &&
+    typeof row.pid === 'number' &&
+    row.pid > 0 &&
+    Number.isSafeInteger(row.pid) &&
+    'ppid' in row &&
+    typeof row.ppid === 'number' &&
+    row.ppid >= 0 &&
+    Number.isSafeInteger(row.ppid) &&
+    'startedAt' in row &&
+    typeof row.startedAt === 'number' &&
+    Number.isSafeInteger(row.startedAt) &&
+    'command' in row &&
+    typeof row.command === 'string'
+  );
+}
+
+export async function listWindowsProcesses(
+  run: CommandRunner,
+  signal?: AbortSignal,
+): Promise<ProcessRecord[]> {
+  const rows: unknown = JSON.parse(await runWindowsPowerShell(run, PROCESS_TABLE, signal));
+  if (!Array.isArray(rows)) throw new Error('Windows returned an invalid process table.');
+  return rows.filter(isProcessRecord);
+}
+
+export async function stopWindowsProcess(
+  run: CommandRunner,
+  pid: number,
+  startedAt: number,
+): Promise<void> {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(startedAt))
+    throw new Error('Invalid Windows process identity.');
+  // The handle pins this process across the identity check and Kill. Never
+  // terminate a process by a PID that could have been reused since discovery.
+  await runWindowsPowerShell(run, `
+try { $child = [Diagnostics.Process]::GetProcessById(${pid}) } catch [ArgumentException] { return }
+try {
+  $null = $child.Handle
+  if (!$child.HasExited -and ([DateTimeOffset]$child.StartTime).ToUnixTimeMilliseconds() -eq ${startedAt}) {
+    $child.Kill()
+  }
+} finally { $child.Dispose() }`);
+}

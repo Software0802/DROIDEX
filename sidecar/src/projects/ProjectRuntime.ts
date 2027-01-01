@@ -99,6 +99,7 @@ import { ProjectWakeQueue, type LeadPort } from './ProjectWakeQueue.js';
 import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
 import { switchedEffort, type ProjectSessions } from './sessions.js';
+import { configureMemberGit } from './memberGitIdentity.js';
 import {
   createThreadWorkspace,
   readWorktreeChanges,
@@ -2520,6 +2521,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           base: input.reviewBase ?? (await startingPoint(record, !skipRemoteFetch)),
           branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
         });
+        await configureMemberGit(created.cwd, isCurrent, checkAllowed);
         workspace = { worktree: created.cwd, branch: created.branch };
         worktreeRegistration = await captureWorktreeRegistration({
           projectId,

@@ -1211,7 +1211,8 @@ function keepWhatLegacyCannotHold(legacy: ProjectRecord, saved: ProjectRecord): 
       ...legacy.inbox,
       ...saved.inbox.filter(
         (wake) =>
-          (wake.chatInput || wake.dispatch) && !legacy.inbox.some(({ id }) => id === wake.id),
+          (wake.chatInput !== undefined || wake.dispatch !== undefined) &&
+          !legacy.inbox.some(({ id }) => id === wake.id),
       ),
     ],
     tasks: legacy.tasks.map((task) => {

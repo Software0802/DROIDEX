@@ -1,7 +1,7 @@
 import { errMsg } from '../errors.js';
 import type { LiveSession } from '../liveSession.js';
 import type { PrimaryTurnRequest } from '../providers/primaryTurn.js';
-import { privateState, withoutLeadRecovery, withoutProjectState } from './projectMessages.js';
+import { privateState, withoutLeadRecovery } from './projectMessages.js';
 import type { LeadTurnBoundary, ProjectSessionTools } from './projectSessionTools.js';
 
 export async function runProjectLeadTurn(
@@ -29,7 +29,7 @@ export async function runProjectLeadTurn(
   const onCompaction = (id: string) => project.onSessionCompacted?.(live.summary.appSessionId, id);
   const onSucceeded = async () => {
     await (continuity?.onSucceeded ?? request.onSucceeded)?.();
-    await project.leadTurnSucceeded?.(live.summary, boundary.current);
+    await project.leadTurnSucceeded?.(live.summary, () => boundary.current());
   };
   let checkpoint: Awaited<ReturnType<typeof recover>>;
   await run({
@@ -51,7 +51,8 @@ export async function runProjectLeadTurn(
       return Boolean(checkpoint?.packetText);
     },
   });
-  if (checkpoint?.packetText && boundary.current()) {
+  const continuation = checkpoint;
+  if (continuation?.packetText && boundary.current()) {
     await run({
       ...request,
       appStarted: {},
@@ -59,17 +60,19 @@ export async function runProjectLeadTurn(
       deliveryId: undefined,
       onTurnStart: undefined,
       onDispatch: undefined,
-      onAccepted: checkpoint.confirmDelivery,
+      onAccepted: continuation.confirmDelivery,
       onCompaction,
-      onSucceeded,
-      prompt: privateState(
+      onSucceeded: async () => {
+        await continuation.onSucceeded?.();
+        await onSucceeded();
+      },
+      prompt: `${privateState(
         [
-          checkpoint.packetText,
+          continuation.packetText,
           '## Continue the interrupted turn',
           'Read the original input below as the interrupted turn. Check saved results and approvals. Do not repeat actions that may already have run.',
-          withoutProjectState(request.prompt),
         ].join('\n\n'),
-      ),
+      )}\n\n${withoutLeadRecovery(request.prompt)}`,
     });
   }
 }

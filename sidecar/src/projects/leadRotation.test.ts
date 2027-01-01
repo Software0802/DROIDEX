@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { promptFileRange } from '@droidex/protocol';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { deferred } from '../testing/deferred.js';
@@ -42,10 +43,12 @@ test('the fifteenth proven completion waits until the current turn settles and k
 
   const open = deferred();
   const opening = deferred();
+  const tidy = t.mock.method(projects.memory, 'expireLeadMemory');
   const next = new FakeFactorySession('new-lead', {}, h.calls);
   h.runtime.createQueue.push(next);
   const create = h.runtime.createSession.bind(h.runtime);
   t.mock.method(h.runtime, 'createSession', async (...args: Parameters<typeof create>) => {
+    assert.equal(tidy.mock.callCount(), 1);
     opening.resolve();
     await open.promise;
     return create(...args);
@@ -62,7 +65,13 @@ test('the fifteenth proven completion waits until the current turn settles and k
     text: 'Continue on the same page',
   });
   await opening.promise;
-  await h.handle({ type: 'session.send', appSessionId, text: 'First queued message' });
+  const fileBlock = { paths: ['synthetic file.png'], after: 0 };
+  await h.handle({
+    type: 'session.send',
+    appSessionId,
+    text: 'First queued message @synthetic file.png',
+    fileBlock,
+  });
   await projects.queueWake(id, { kind: 'report', text: 'A member finished a check' });
   await h.handle({ type: 'session.send', appSessionId, text: 'Second queued message' });
   open.resolve();
@@ -76,6 +85,7 @@ test('the fifteenth proven completion waits until the current turn settles and k
   assert.deepEqual(changed?.compactedFromProviderSessionIds, ['old-lead']);
   assert.match(next.prompts[0], /Continue on the same page/);
   assert.match(next.prompts[1], /First queued message/);
+  assert.ok(promptFileRange(next.prompts[1], fileBlock));
   assert.match(next.prompts[2], /A member finished a check/);
   assert.match(next.prompts[3], /Second queued message/);
   assert.equal(old.prompts.length, 2);
@@ -145,7 +155,7 @@ test('a context failure uses the replacement once and keeps an unfinished wake a
 });
 
 test('a wake with no provider receipt stays on disk and does not run again', async (t) => {
-  const { h, projects, id, old } = await startLead(t);
+  const { h, projects, id, old, runtime, summary } = await startLead(t);
   old.queueStreamEvents([]);
   old.nextStreamError = new Error('The transport disconnected before acknowledging receipt.');
   await projects.queueWake(id, { kind: 'report', text: 'An ambiguous report' });
@@ -154,7 +164,64 @@ test('a wake with no provider receipt stays on disk and does not run again', asy
   const reopened = await ProjectService.open(join(h.home, 'projects'), () => undefined);
   assert.equal(reopened.find(id)?.inbox[0]?.dispatch?.state, 'started');
   assert.deepEqual(await reopened.claimLeadWake(id), []);
+  assert.equal(await runtime.mayContinue(summary.appSessionId), false);
   assert.equal(old.prompts.length, 2);
+});
+
+test('a received composer input remains recoverable if opening an emergency candidate fails', async (t) => {
+  const { ContextWindowExceededError } = await import('../providers/contextWindowExceeded.js');
+  const { h, id, old, summary } = await startLead(t);
+  old.nextStreamError = new ContextWindowExceededError('The test context filled.');
+  const open = t.mock.method(h.runtime, 'createSession', () =>
+    Promise.reject(new Error('Injected emergency launch failure')),
+  );
+  const message = 'Inspect the synthetic results';
+  await h.handle({ type: 'session.send', appSessionId: summary.appSessionId, text: message });
+  assert.equal(open.mock.callCount(), 1);
+  assert.equal(old.prompts.filter((text) => text.includes(message)).length, 1);
+  assert.equal(
+    h.manager.registry.getCanonicalSummary(summary.appSessionId)?.providerSessionId,
+    'old-lead',
+  );
+
+  const { ProjectService } = await import('./ProjectService.js');
+  const reopened = await ProjectService.open(join(h.home, 'projects'), () => undefined);
+  const interrupted = reopened.find(id)?.inbox.at(0);
+  assert.equal(interrupted?.text, message);
+  assert.equal(interrupted?.dispatch?.state, 'accepted');
+  assert.equal(reopened.find(id)?.leadSegment?.emergencyTried, true);
+  assert.deepEqual(await reopened.claimLeadWake(id), []);
+});
+
+test('a failed history write rolls back the candidate and sends the input to the old lead once', async (t) => {
+  const { h, projects, id, old, summary } = await startLead(t);
+  const { appSessionId } = summary;
+  await projects.leadSessions.editLeadSegment(
+    id,
+    summary,
+    () => true,
+    (segment, now) => ({
+      ...segment,
+      startedAt: now - LEAD_SEGMENT_AGE,
+    }),
+  );
+  const candidate = new FakeFactorySession('uncommitted-lead', {}, h.calls);
+  h.runtime.createQueue.push(candidate);
+  const save = h.history.syncSummaries.bind(h.history);
+  t.mock.method(h.history, 'syncSummaries', (summaries: Parameters<typeof save>[0]) => {
+    if (summaries.some(({ providerSessionId }) => providerSessionId === 'uncommitted-lead'))
+      throw new Error('Injected history write failure');
+    return save(summaries);
+  });
+  await h.handle({ type: 'session.send', appSessionId, text: 'Keep this message' });
+  assert.equal(h.manager.registry.getCanonicalSummary(appSessionId)?.providerSessionId, 'old-lead');
+  assert.equal(
+    h.history.summaryPatchesAndHidden().patches.get(appSessionId)?.providerSessionId,
+    'old-lead',
+  );
+  assert.equal(old.prompts.filter((prompt) => prompt.includes('Keep this message')).length, 1);
+  assert.equal(candidate.prompts.length, 0);
+  assert.deepEqual(projects.find(id)?.inbox, []);
 });
 
 test('automatic stow archives dated team facts and leaves protected entries available', async (t) => {
@@ -222,19 +289,26 @@ test('automatic stow archives dated team facts and leaves protected entries avai
 test('a prepared candidate is adopted on reload only when the binding committed', async (t) => {
   const { h, projects, summary, id } = await startLead(t);
   const time = Date.now();
-  await projects.leadSessions.editLeadSegment(id, summary, () => true, (segment) => ({
-    ...segment,
-    attempts: 1,
-    emergencyTried: true,
-    completions: ['old-completion'],
-    candidate: { providerSessionId: 'prepared-lead', startedAt: time },
-  }));
+  await projects.leadSessions.editLeadSegment(
+    id,
+    summary,
+    () => true,
+    (segment) => ({
+      ...segment,
+      attempts: 1,
+      emergencyTried: true,
+      completions: ['old-completion'],
+      candidate: { providerSessionId: 'prepared-lead', startedAt: time },
+    }),
+  );
   const [saved] = await new ProjectStore(join(h.home, 'projects', 'records.json')).load();
   const retry = currentLeadSegment(saved.leadSegment, summary, time + 1);
   assert.equal(retry.attempts, 1);
   assert.deepEqual(retry.completions, ['old-completion']);
   const committed = currentLeadSegment(
-    saved.leadSegment, { ...summary, providerSessionId: 'prepared-lead' }, time + 2,
+    saved.leadSegment,
+    { ...summary, providerSessionId: 'prepared-lead' },
+    time + 2,
   );
   assert.equal(committed.attempts, 0);
   assert.deepEqual(committed.completions, []);

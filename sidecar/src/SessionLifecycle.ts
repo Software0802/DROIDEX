@@ -1404,23 +1404,23 @@ export class SessionLifecycle {
         }),
       });
       candidate = next;
-      if (!current() || next.isClosed || next.providerSessionId === old.providerSessionId)
-        return false;
+      const candidateCurrent = () => current() && !next.isClosed;
+      if (!candidateCurrent() || next.providerSessionId === old.providerSessionId) return false;
       const droid = droidSessionOf(next);
       if (droid && historical.compactionTokenLimit)
         await d.compaction.arm(
-          { session: droid, isCurrent: () => current() && !next.isClosed },
+          { session: droid, isCurrent: candidateCurrent },
           historical.compactionTokenLimit,
         );
-      if (!current() || next.isClosed) return false;
+      if (!candidateCurrent()) return false;
       await prepareCommit(next.providerSessionId);
-      if (!current() || next.isClosed) return false;
+      if (!candidateCurrent()) return false;
       const wasDroid = this.primaryAutomaticCompactionTarget(live);
       const committed = await d.registry.commitProviderReplacement(
         live,
         next.providerSessionId,
         { resumeId: next.resumeId, contextTokens: 0, contextAccuracy: undefined },
-        () => current() && !next.isClosed,
+        candidateCurrent,
         () => {
           live.unsubscribe?.();
           live.catalogUnsubscribe?.();

@@ -56,6 +56,7 @@ export function leadSegmentDue(segment: LeadSegment, now: number): boolean {
   return (
     segment.attempts < 2 &&
     !segment.retryAfterSuccess &&
+    !segment.emergencyTried &&
     (segment.completions.length >= LEAD_SEGMENT_COMPACTIONS ||
       now - segment.startedAt >= LEAD_SEGMENT_AGE)
   );

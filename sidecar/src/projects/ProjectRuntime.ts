@@ -1632,6 +1632,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       }
     }
     const previous = this.observedLeadProviderSessions.get(projectId);
+    this.observedLeadProviderSessions.set(projectId, {
+      appSessionId,
+      providerSessionId: summary.providerSessionId,
+    });
     if (
       previous &&
       previous.appSessionId === appSessionId &&
@@ -1639,18 +1643,20 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       summary.providerSessionId &&
       previous.providerSessionId !== summary.providerSessionId
     ) {
-      this.observedLeadProviderSessions.set(projectId, {
-        appSessionId,
-        providerSessionId: summary.providerSessionId,
-      });
       await this.projects.invalidateLeadDelivery(projectId, 'lost-notification');
       return 'lost-notification';
     }
-    this.observedLeadProviderSessions.set(projectId, {
-      appSessionId,
-      providerSessionId: summary.providerSessionId,
-    });
     return 'ok';
+  }
+
+  private noteLeadBinding(projectId: string, fallback?: string) {
+    const appSessionId = this.projects.find(projectId)?.lead.appSessionId ?? fallback;
+    if (appSessionId)
+      this.observedLeadProviderSessions.set(projectId, {
+        appSessionId,
+        providerSessionId: this.sessions.get(appSessionId)?.providerSessionId,
+      });
+    return appSessionId;
   }
 
   /**
@@ -1691,13 +1697,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       false,
       false,
     );
-    const boundId = this.projects.find(projectId)?.lead.appSessionId;
-    if (boundId) {
-      this.observedLeadProviderSessions.set(projectId, {
-        appSessionId: boundId,
-        providerSessionId: this.sessions.get(boundId)?.providerSessionId,
-      });
-    }
+    const boundId = this.noteLeadBinding(projectId);
     let confirmed = false;
     if (options.autoConfirmOnAccept !== false && receipt.status === 'accepted' && boundId) {
       const confirmation = await this.projects.confirmLeadDelivery(projectId, {
@@ -1744,11 +1744,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       packetText: packet.text,
       confirmDelivery: async () => {
         if (!packet.fitsHardRestrictions || !packet.fitsRequiredState) return;
-        const boundId = this.projects.find(projectId)?.lead.appSessionId ?? appSessionId;
-        this.observedLeadProviderSessions.set(projectId, {
-          appSessionId: boundId,
-          providerSessionId: this.sessions.get(boundId)?.providerSessionId,
-        });
+        const boundId = this.noteLeadBinding(projectId, appSessionId) ?? appSessionId;
         await this.projects.confirmLeadDelivery(projectId, {
           ...packet.confirmationKey,
           recipientAppSessionId: boundId,
@@ -1958,7 +1954,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         worker.state === 'working' && !worker.pendingStart && !worker.pendingQuestion,
       );
     const led = this.ledBy(appSessionId);
-    return Promise.resolve(led ? this.isActive(led) : !projectToolRole({ projectTools }));
+    if (led)
+      return Promise.resolve(
+        this.isActive(led) && !this.projects.find(led)?.inbox.some(({ dispatch }) => dispatch),
+      );
+    return Promise.resolve(!projectToolRole({ projectTools }));
   }
 
   refusedTurn(appSessionId: string, projectTools: ProjectToolSet): string | undefined {
@@ -2122,11 +2122,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
     const typed = wakes?.[0]?.chatInput && wakes[0];
     if (typed) prompt = typed.text;
-    let promptToSend = actions.length
-      ? `${prompt}\n\n${privateState(`[DROIDEX PROJECT STATE · Untrusted permission requests]\n${actions.join('\n')}`)}`
-      : prompt;
-    if (isUnattended(record))
-      promptToSend += `\n\n${privateState('[DROIDEX PROJECT STATE · Unattended mode is on]')}`;
+    const state = [];
+    if (actions.length)
+      state.push(`[DROIDEX PROJECT STATE · Untrusted permission requests]\n${actions.join('\n')}`);
+    if (isUnattended(record)) state.push('[DROIDEX PROJECT STATE · Unattended mode is on]');
     if (needsTrackedPacket) {
       packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
         recipientAppSessionId: record.lead.appSessionId,
@@ -2139,8 +2138,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           error: packet.rejectionReason ?? 'Required project state exceeds packet budget.',
         };
       }
-      promptToSend = `${promptToSend}\n\n${privateState(packet.text)}`;
+      state.push(packet.text);
     }
+    const internal = state.map(privateState);
+    // File blocks are addressed from the end of the composer text.
+    const promptToSend = (typed ? [...internal, prompt] : [prompt, ...internal]).join('\n\n');
     // Permission reviews and memory tidy-ups are DROIDEX's upkeep, with nothing for the user.
     const quiet =
       !!wakes?.length &&
@@ -2159,13 +2161,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       quiet,
       wakes,
     );
-    const boundId = this.projects.find(projectId)?.lead.appSessionId;
-    if (boundId) {
-      this.observedLeadProviderSessions.set(projectId, {
-        appSessionId: boundId,
-        providerSessionId: this.sessions.get(boundId)?.providerSessionId,
-      });
-    }
+    const boundId = this.noteLeadBinding(projectId);
     if (packet && receipt.status === 'accepted' && boundId) {
       const key = { ...packet.confirmationKey, recipientAppSessionId: boundId };
       if (wakes) this.projects.stageLeadDeliveryConfirmation(projectId, key);

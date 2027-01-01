@@ -505,12 +505,10 @@ const PRIVATE_STATE =
 
 /** A new binding supersedes a previously prepared recovery packet. */
 export function withoutLeadRecovery(prompt: string): string {
-  return prompt
-    .replace(
-      /\n*<droidex-project-state ([0-9a-f]{8})>\n\[DROIDEX PROJECT STATE \((?:FULL|INCREMENTAL)\)\][\s\S]*?\n<\/droidex-project-state \1>\n*/g,
-      '\n\n',
-    )
-    .trim();
+  return prompt.replace(
+    /(^|\n\n)<droidex-project-state ([0-9a-f]{8})>\n\[DROIDEX PROJECT STATE \((?:FULL|INCREMENTAL)\)\][\s\S]*?\n<\/droidex-project-state \2>(\n\n|$)/g,
+    (_, before: string, after: string) => before && after,
+  );
 }
 
 export function withoutProjectState(prompt: string): string {

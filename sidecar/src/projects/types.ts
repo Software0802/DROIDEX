@@ -85,10 +85,7 @@ export interface ProjectTask {
   verifiedAtSourceCommit?: string;
   newCommitsAfterVerification?: boolean;
   verificationStatus?:
-    | 'unverified'
-    | 'verified'
-    | 'stale-revision'
-    | 'new-commits-after-verification';
+    'unverified' | 'verified' | 'stale-revision' | 'new-commits-after-verification';
   authorChain?: ContributorIdentity[];
 }
 
@@ -171,8 +168,7 @@ export interface ProjectWorker extends Omit<
 }
 
 export type WorkerReportFollowUp = { assignmentId?: string } & (
-  | { state: 'requested' | 'reported' }
-  | { state: 'failed'; note: string }
+  { state: 'requested' | 'reported' } | { state: 'failed'; note: string }
 );
 
 /** What a polled pull request showed last, so a change while the app was closed still wakes the lead. */
@@ -243,11 +239,7 @@ export type ProjectWaiting = {
 
 /** Trusted user input channels that may add restrictions or record user decisions. */
 export type TrustedUserSource =
-  | 'project.create'
-  | 'project.message'
-  | 'project.answer'
-  | 'session.send'
-  | 'structured';
+  'project.create' | 'project.message' | 'project.answer' | 'session.send' | 'structured';
 
 /** Untrusted channels that may NEVER expand permissions or revoke/weaken restrictions. */
 export type UntrustedSource = 'tool-output' | 'repo-file' | 'worker-report' | 'bot' | 'model-text';
@@ -413,12 +405,7 @@ export interface ContributorIdentity {
 }
 
 export type MergeMethod =
-  | 'merge-commit'
-  | 'squash'
-  | 'rebase'
-  | 'cherry-pick'
-  | 'content-match-only'
-  | 'none';
+  'merge-commit' | 'squash' | 'rebase' | 'cherry-pick' | 'content-match-only' | 'none';
 
 type AcceptanceConditionKind =
   | 'reproduction'

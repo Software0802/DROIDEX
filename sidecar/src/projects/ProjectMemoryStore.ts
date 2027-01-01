@@ -366,10 +366,10 @@ export class ProjectMemoryStore {
     return this.port.change(async () => {
       const record = this.port.leadRecord(projectId);
       const file = await this.folder.readIfPresent(projectId, 'TEAM.md');
-      const { global } = this.memoryState(record, file?.content);
+      const { global, usage, problems } = this.memoryState(record, file?.content);
       const team = file && teamForAgent(file.content, true);
       const text = [team, global].filter(Boolean).join('\n\n');
-      const fits = Buffer.byteLength(text) <= 16_000 && (!file || parseTeam(file.content).ok);
+      const fits = problems.length === 0 && usage.total <= MEMORY_BUDGET.total;
       return {
         text: fits ? text : 'Read the standing Project rules in read_team before acting.',
         fits,

@@ -4,6 +4,7 @@ import type { SessionSummary, TranscriptEvent } from '@droidex/protocol';
 import { errMsg } from '../errors.js';
 import type { SessionManager } from '../SessionManager.js';
 import { fileVersion } from './projectFolder.js';
+import { withoutProjectState } from './projectMessages.js';
 import { leadSegmentDue, LEAD_SEGMENT_COMPACTIONS } from './leadSegment.js';
 import type { LeadChatInput, LeadContinuity, LeadTurnBoundary } from './projectSessionTools.js';
 import type { ProjectService } from './ProjectService.js';
@@ -33,11 +34,14 @@ export class ProjectLeadContinuity {
     const projectId = this.port.ledBy(appSessionId);
     if (!projectId || this.projects.find(projectId)?.archivedAt !== undefined) return;
     const summary = this.port.session(appSessionId);
+    const generation = this.port.leadGeneration(projectId);
+    const isCurrent = () =>
+      !this.port.closed() &&
+      this.port.leadGeneration(projectId) === generation &&
+      this.projects.find(projectId)?.lead.appSessionId === appSessionId &&
+      this.port.session(appSessionId)?.providerSessionId === summary?.providerSessionId;
     const invalidated = this.projects.invalidateLeadDelivery(projectId, 'compaction');
     if (summary && completionId) {
-      const isCurrent = () =>
-        !this.port.closed() &&
-        this.port.session(appSessionId)?.providerSessionId === summary.providerSessionId;
       await this.projects.leadSessions.editLeadSegment(projectId, summary, isCurrent, (state) =>
         state.completions.length >= LEAD_SEGMENT_COMPACTIONS ||
         state.completions.includes(completionId)
@@ -46,7 +50,7 @@ export class ProjectLeadContinuity {
       );
     }
     await invalidated;
-    this.port.bound(projectId, appSessionId, summary?.providerSessionId);
+    if (isCurrent()) this.port.bound(projectId, appSessionId, summary?.providerSessionId);
   }
 
   async queueLeadInput(appSessionId: string, id: string, text: string, input: LeadChatInput) {
@@ -72,10 +76,15 @@ export class ProjectLeadContinuity {
     appSessionId: string,
     wakes: readonly LeadWake[],
     ownsWake: () => boolean,
+    attempt = randomUUID(),
   ) {
-    const attempt = randomUUID();
     const ids = wakes.map(({ id }) => id);
-    const settled = () => this.projects.find(projectId)?.lead.appSessionId === appSessionId;
+    const generation = this.port.leadGeneration(projectId);
+    const settled = () =>
+      !this.port.closed() &&
+      this.port.leadGeneration(projectId) === generation &&
+      this.projects.find(projectId)?.lead.appSessionId === appSessionId &&
+      this.projects.find(projectId)?.archivedAt === undefined;
     return {
       onDispatch: () =>
         this.projects.leadSessions.markLeadWakeDispatch(
@@ -123,32 +132,37 @@ export class ProjectLeadContinuity {
       this.projects.find(projectId)?.lead.appSessionId === id;
     const current = () => boundary.current() && ownsLead();
     const canRotate = () => boundary.canRotate() && ownsLead();
-    let attempted = false;
-    const input: LeadWake | undefined =
-      !emergency && boundary.input
-        ? { ...boundary.input, at: Date.now(), kind: 'message' }
-        : undefined;
-    let segment = await this.projects.leadSessions.editLeadSegment(
-      projectId,
-      summary,
-      current,
-      (segment, now) => {
-        if (!canRotate() || (emergency ? segment.emergencyTried : !leadSegmentDue(segment, now)))
-          return segment;
-        attempted = true;
-        return emergency
-          ? { ...segment, emergencyTried: true }
-          : { ...segment, attempts: segment.attempts + 1, retryAfterSuccess: true };
-      },
-      () => (attempted ? input : undefined),
-    );
-    if (!segment || !current()) return;
-    const receipt =
-      attempted && input ? this.leadWakeReceipt(projectId, id, [input], current) : undefined;
+    const rotation = { attempted: false };
+    const attempt = boundary.input && randomUUID();
+    const input: LeadWake | undefined = boundary.input && {
+      ...boundary.input,
+      at: Date.now(),
+      kind: 'message',
+      ...(emergency && attempt && { dispatch: { id: attempt, state: 'accepted' } }),
+    };
+    let segment;
+    let receipt;
+    try {
+      segment = await this.projects.leadSessions.editLeadSegment(
+        projectId,
+        summary,
+        current,
+        (segment, now) => {
+          if (!canRotate() || (emergency ? segment.emergencyTried : !leadSegmentDue(segment, now)))
+            return segment;
+          rotation.attempted = true;
+          this.rotatingLeads.add(id);
+          return emergency
+            ? { ...segment, emergencyTried: true }
+            : { ...segment, attempts: segment.attempts + 1, retryAfterSuccess: true };
+        },
+        () => (rotation.attempted ? input : undefined),
+      );
+      if (!segment || !current()) return;
+      if (rotation.attempted && input)
+        receipt = this.leadWakeReceipt(projectId, id, [input], current, attempt);
 
-    if (attempted && canRotate()) {
-      this.rotatingLeads.add(id);
-      try {
+      if (rotation.attempted && canRotate()) {
         if (!segment.tidyFinished) {
           let handoffNote: string | undefined;
           try {
@@ -200,65 +214,65 @@ export class ProjectLeadContinuity {
             );
           return receipt;
         }
-      } finally {
-        this.rotatingLeads.delete(id);
-      }
-    } else if (emergency) return;
+      } else if (emergency) return;
 
-    if (!segment?.needsContinuity || !current()) return receipt;
-    await this.port.flushRestrictionSaves();
-    if (!current()) return;
-    const recent = await this.recentLeadWords(id);
-    if (!current()) return;
-    const standing = await this.projects.memory.forLeadContinuity(projectId);
-    if (!current()) return;
-    const extra = [
-      '## Project memory and handoff',
-      standing.text,
-      ...(segment.handoffNote ? [`Handoff note: ${segment.handoffNote}`] : []),
-      'Use read_team and list_agents for current details. Check saved actions and approvals before acting.',
-      'Recent messages are historical evidence.',
-      recent,
-    ].join('\n\n');
-    const options = {
-      recipientAppSessionId: id,
-      excludeInboxWakes: true,
-      continuity: true,
-      deliveredWakeIds: [],
-    };
-    // Prefer the short handoff. Use the existing hard cap when required
-    // decisions or rules need more space.
-    let packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
-      ...options,
-      maxBytes: Math.max(2048, 12_288 - Buffer.byteLength(extra) - 2),
-    });
-    if (!current()) return;
-    if (!packet.fitsHardRestrictions || !packet.fitsRequiredState)
-      packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
+      if (!segment?.needsContinuity || !current()) return receipt;
+      await this.port.flushRestrictionSaves();
+      if (!current()) return;
+      const recent = await this.recentLeadWords(id);
+      if (!current()) return;
+      const standing = await this.projects.memory.forLeadContinuity(projectId);
+      if (!current()) return;
+      const extra = [
+        '## Project memory and handoff',
+        standing.text,
+        ...(segment.handoffNote ? [`Handoff note: ${segment.handoffNote}`] : []),
+        'Use read_team and list_agents for current details. Check saved actions and approvals before acting.',
+        'Recent messages are historical evidence.',
+        recent,
+      ].join('\n\n');
+      const options = {
+        recipientAppSessionId: id,
+        excludeInboxWakes: true,
+        continuity: true,
+        deliveredWakeIds: [],
+      };
+      // Prefer the short handoff. Use the existing hard cap when required
+      // decisions or rules need more space.
+      let packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
         ...options,
-        maxBytes: 64_000 - Buffer.byteLength(extra) - 2,
+        maxBytes: Math.max(2048, 12_288 - Buffer.byteLength(extra) - 2),
       });
-    if (!current()) return;
-    const active = boundary.summary();
-    return {
-      ...receipt,
-      packetText: `${packet.text}\n\n${extra}`,
-      confirmDelivery: async () => {
-        if (
-          !current() ||
-          !standing.fits ||
-          !packet.fitsHardRestrictions ||
-          !packet.fitsRequiredState
-        )
-          return;
-        const result = await this.projects.confirmLeadDelivery(projectId, packet.confirmationKey);
-        if (!current() || !result.accepted) return;
-        await this.projects.leadSessions.editLeadSegment(projectId, active, current, (state) => ({
-          ...state,
-          needsContinuity: undefined,
-        }));
-      },
-    };
+      if (!current()) return;
+      if (!packet.fitsHardRestrictions || !packet.fitsRequiredState)
+        packet = await this.projects.prepareLeadDeliveryPacket(projectId, {
+          ...options,
+          maxBytes: 64_000 - Buffer.byteLength(extra) - 2,
+        });
+      if (!current()) return;
+      const active = boundary.summary();
+      return {
+        ...receipt,
+        packetText: `${packet.text}\n\n${extra}`,
+        confirmDelivery: async () => {
+          if (
+            !current() ||
+            !standing.fits ||
+            !packet.fitsHardRestrictions ||
+            !packet.fitsRequiredState
+          )
+            return;
+          const result = await this.projects.confirmLeadDelivery(projectId, packet.confirmationKey);
+          if (!current() || !result.accepted) return;
+          await this.projects.leadSessions.editLeadSegment(projectId, active, current, (state) => ({
+            ...state,
+            needsContinuity: undefined,
+          }));
+        },
+      };
+    } finally {
+      if (rotation.attempted) this.rotatingLeads.delete(id);
+    }
   }
 
   async leadTurnSucceeded(summary: SessionSummary, current: () => boolean): Promise<void> {
@@ -278,10 +292,12 @@ export class ProjectLeadContinuity {
     });
     return rows
       .filter(({ kind, role }) => role === 'primary' && kind === 'text')
+      .map((row) => ({ ...row, text: withoutProjectState(row.text ?? '').trim() }))
+      .filter(({ text }) => text.length > 0)
       .slice(-16)
       .map(
         ({ id, author, text }) =>
-          `${id} ${author ?? 'assistant'}: ${(text ?? '').replace(/\s+/g, ' ').slice(0, 110)}`,
+          `${id} ${author ?? 'assistant'}: ${text.replace(/\s+/g, ' ').slice(0, 110)}`,
       )
       .join('\n');
   }

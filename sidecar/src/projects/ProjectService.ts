@@ -3170,7 +3170,7 @@ export class ProjectService {
         );
         const inbox = record.inbox.filter(
           ({ id, dispatch }) =>
-            (dispatch || !wasSent(id)) && !(wakeIds.includes(id) && retired(id)),
+            (dispatch !== undefined || !wasSent(id)) && !(wakeIds.includes(id) && retired(id)),
         );
         if (taken.length)
           this.leadBatches.set(projectId, { lead: record.lead.appSessionId, wakes: taken });

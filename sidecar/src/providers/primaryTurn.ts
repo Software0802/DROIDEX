@@ -352,6 +352,7 @@ export async function runPrimaryTurn(
     d.updateSummary(appSessionId, { usageLimit: undefined });
   if (
     !turnError &&
+    !reportedError &&
     !superseded &&
     !liveSession.turn.interrupting &&
     !liveSession.turn.interruptingToSend

@@ -1057,27 +1057,27 @@ export class CodexSession implements ProviderSession {
     this.onThreadNotification('error', (params) => {
       const failure = errorOf(params, this.usage);
       if (!failure) return;
+      const activeTurnId = this.turn ? this.turnId : this.delegatedTurnId;
+      const contextExceeded = failure.error instanceof ContextWindowExceededError;
+      if (
+        contextExceeded &&
+        (!isRecord(params) ||
+          params.willRetry !== false ||
+          !activeTurnId ||
+          params.turnId !== activeTurnId)
+      )
+        return;
       // Through deliver(), so a turn Codex started for a spoken request
       // reports its failures in the chat too rather than stopping silently.
-      this.deliver([this.mapper.errorEvent(failure.error)]);
+      if (!contextExceeded || !this.turn) this.deliver([this.mapper.errorEvent(failure.error)]);
       // A retrying error is a hiccup the turn recovers from on its own.
       if (failure.willRetry) return;
-      const activeTurnId = this.turn ? this.turnId : this.delegatedTurnId;
       if (isRecord(params) && typeof params.turnId === 'string' && params.turnId !== activeTurnId)
         return;
       // Resetting the queue must not let another steer reuse the failed turn.
       this.failedTurnId = activeTurnId;
       this.dropSteers();
-      // For exhaustion, require an explicit terminal notice for the current turn.
-      // Newer servers also send turn/completed, which can no longer settle the stream twice.
-      if (
-        !(failure.error instanceof ContextWindowExceededError) ||
-        (isRecord(params) &&
-          params.willRetry === false &&
-          activeTurnId &&
-          params.turnId === activeTurnId)
-      )
-        this.turn?.fail(failure.error);
+      this.turn?.fail(failure.error);
     });
     this.client.onClose((error, cleanExit) => {
       this.childThreads.close();

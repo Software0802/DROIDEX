@@ -200,7 +200,8 @@ export function noteTimelineCompaction(
   const summary = summaryOf(event.event.appSessionId);
   const row = event.event;
   if (!summary || row.role !== 'primary' || row.sourceSessionId !== row.appSessionId) return;
-  if (summary.provider !== DEFAULT_PROVIDER || row.id.startsWith(`compaction-${row.appSessionId}-`))
+  if (summary.provider !== DEFAULT_PROVIDER) tools?.onSessionCompacted?.(row.appSessionId);
+  else if (row.id.startsWith(`compaction-${row.appSessionId}-`))
     tools?.onSessionCompacted?.(row.appSessionId, row.id);
 }
 

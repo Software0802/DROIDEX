@@ -396,6 +396,9 @@ test('a Project reads the memory and files outside it that its switches allow, a
     projects.setAccess(other, { kind: 'use', use, enabled });
   assert.match(await found(), /likes marigold/);
   assert.match(await found(), /need a database/);
+  // The files of no Project are read from the start, and shut out by the switch.
+  assert.match(await found(), /marigold plan/);
+  await use('library', false);
   assert.doesNotMatch(await found(), /marigold plan/);
   await use('library', true);
   assert.match(await found(), /marigold plan/);
@@ -411,6 +414,18 @@ test('a Project reads the memory and files outside it that its switches allow, a
       /does not change it/,
     );
   assert.ok(library.memory.list('active').every(({ text }) => !text.startsWith('Leaves')));
+});
+
+test('a Project lists the files of no Project, never another Project’s or a Bot’s, until the user switches them off', async (t) => {
+  const { library, projects, other, first, libraryOf } = await world(t);
+  library.saveArtifact({ title: 'A loose plan', content: 'Plant it' });
+  await first.library('artifact_save', { title: 'Bot diary', content: 'Private to it' });
+  const listed = async () => (await libraryOf('other-lead'))('artifact_search', {});
+  const titles = await listed();
+  assert.match(titles, /A loose plan/);
+  assert.doesNotMatch(titles, new RegExp(`Bot diary|${SECRET}`));
+  await projects.setAccess(other, { kind: 'use', use: 'library', enabled: false });
+  assert.doesNotMatch(await listed(), /A loose plan/);
 });
 
 test('what one Bot saved is read by that Bot alone, and by the user', async (t) => {
@@ -460,6 +475,26 @@ test('a tidy-up and an automation tool stay out of a Project', async (t) => {
   };
   assert.match(await ask('automation_create', automation), /No chat you may write in/);
   assert.equal((await automations.snapshot()).automations.length, 0);
+});
+
+test('Projects saved while loose files started off are switched on once, and stay off when the user says so', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'droidex-access-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const open = () => ProjectService.open(root, () => undefined);
+  const before = await open();
+  const start = {
+    name: 'Before',
+    goal: 'Ship it',
+    cwd: root,
+    lead: { provider: 'claude' },
+  } as const;
+  const { id } = await before.create(start);
+  await before.setAccess(id, { kind: 'use', use: 'library', enabled: false });
+  await rm(join(root, 'access.json'));
+  const unowned = async () => (await open()).libraryReach({ by: 'project', projectId: id }).unowned;
+  assert.equal(await unowned(), true);
+  await (await open()).setAccess(id, { kind: 'use', use: 'library', enabled: false });
+  assert.equal(await unowned(), false);
 });
 
 test('Projects from before grants stay open to the first Bot alone, once', async (t) => {

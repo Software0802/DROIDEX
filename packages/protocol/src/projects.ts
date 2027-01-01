@@ -168,7 +168,7 @@ export const SEALED_PROJECT_ACCESS: ProjectAccess = {
   bots: {},
   personalMemory: true,
   workspaceMemory: true,
-  library: false,
+  library: true,
 };
 
 /** What one Bot reaches; `reachOf` in the sidecar is what enforces it. */

@@ -75,6 +75,8 @@ export function changedAccess(access: ProjectAccess, change: ProjectAccessChange
 const savedSchema = z.object({
   /** Whether the Projects from before grants were kept have theirs. */
   upgraded: z.boolean(),
+  /** Whether Projects saved while "the rest of your Library" started off were switched on, once. */
+  looseFilesOpened: z.boolean().optional(),
   /** The Project of each chat that no record names any more, as after its deletion. */
   formerChats: z.record(z.string(), z.string()),
 });
@@ -100,12 +102,36 @@ export class ProjectAccessFile {
     } catch (error) {
       // Projects still open, and none is opened to anyone because this file was lost.
       console.error('Project access.json could not be read:', error);
-      return new ProjectAccessFile(path, { upgraded: true, formerChats: {} });
+      return new ProjectAccessFile(path, {
+        upgraded: true,
+        looseFilesOpened: true,
+        formerChats: {},
+      });
     }
   }
 
   get upgraded(): boolean {
     return this.saved.upgraded;
+  }
+
+  /**
+   * The first time, lets every saved Project read the files of no Project: off
+   * was how it started, never a choice. True when a record changed; `done`
+   * keeps it from running again, so a switch the user turns off stays off.
+   */
+  openLooseFiles(records: ProjectRecord[]): boolean {
+    if (this.saved.looseFilesOpened) return false;
+    let changed = false;
+    for (const record of records)
+      if (record.access && !record.access.library) {
+        record.access = { ...record.access, library: true };
+        changed = true;
+      }
+    return changed;
+  }
+
+  async looseFilesDone(): Promise<void> {
+    if (!this.saved.looseFilesOpened) await this.save({ ...this.saved, looseFilesOpened: true });
   }
 
   /** The Project a chat was part of, which may be deleted by now. */

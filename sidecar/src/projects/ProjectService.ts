@@ -362,11 +362,11 @@ export class ProjectService {
     );
     await service.recoverHandoff();
     // Never silently overwrite a truncated/corrupt records.json during snapshot-recovered open.
-    if (
-      (await reconcileRecordsOnOpen(inspection.records, folder, now)) &&
-      !inspection.recoveredFromSnapshots
-    )
+    const reconciled = await reconcileRecordsOnOpen(inspection.records, folder, now);
+    const opened = service.accessFile.openLooseFiles(inspection.records);
+    if ((reconciled || opened) && !inspection.recoveredFromSnapshots)
       await store.save(inspection.records);
+    await service.accessFile.looseFilesDone();
     return service;
   }
 

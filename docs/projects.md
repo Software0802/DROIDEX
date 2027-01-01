@@ -483,7 +483,21 @@ one place that decides.
 An ordinary chat reads a Project's file when the user attaches it with `@`.
 Switches on the same page say what the Project itself reads: the user's own
 preferences, the memory chats in the same folder share, and Library files that
-belong to no Project. It adds to none of the three.
+belong to no Project and no Bot. All three are on to begin with, and it adds to
+none of them. Projects saved while the last one started off were switched on
+once; what the user turns off afterwards stays off.
+
+## The Project's files in the Library
+
+A file a worker saves with `library_add` is a Library file of the Project, under
+its name and its task's title. The task page and the Library page open that one
+file, so a new version shows in both, and the Library filters by Project. The
+lead and each worker list what their Project may read with `artifact_search`
+without a query and open one with `artifact_read`: the Project's own files,
+those of no Project while the switch is on, and those of Projects the user
+opened to it. The rest is left out, titles and counts included. Archiving keeps
+the files as they are. Deleting keeps them for the user and closes them to every
+agent.
 
 Archiving changes no grant, though an archived Project takes no messages. After
 a Project is deleted nobody but the user reaches what it left, whoever could

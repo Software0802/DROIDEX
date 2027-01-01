@@ -142,7 +142,7 @@ const artifactSaveSchema = z.object(artifactSaveShape);
 const artifactSearchShape = {
   query: z.string().optional(),
   kind: z.enum(['doc', 'table', 'image', 'design', 'file', 'change']).optional(),
-  limit: z.number().int().min(1).max(20).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
 };
 const artifactSearchSchema = z.object(artifactSearchShape);
 
@@ -164,6 +164,8 @@ export function createLibraryMcpServer(
   /** What this chat may see, asked at every call. */
   reachNow: () => LibraryReach,
   clientRef?: string,
+  /** The tools served, by name; all of them when omitted. */
+  only?: readonly string[],
 ) {
   const tidying = isTidySession(clientRef);
   const refuseWhileTidying = () => {
@@ -333,7 +335,7 @@ export function createLibraryMcpServer(
     },
   };
 
-  return createSdkMcpServer({
+  const server = createSdkMcpServer({
     name: LIBRARY_MCP_SERVER_NAME,
     version: '1.0.0',
     tools: [
@@ -520,19 +522,22 @@ export function createLibraryMcpServer(
       {
         name: 'artifact_search',
         description:
-          'Search deliverables saved in the DROIDEX Library. Returns titles, kinds, versions, tags, and short snippets.',
+          'Search deliverables saved in the DROIDEX Library, or leave out query to list the newest ones. Returns titles, kinds, versions, tags, who saved them and short snippets; more says that the limit left some out.',
         inputSchema: artifactSearchShape,
         handler: (raw) => {
           const args = artifactSearchSchema.parse(raw);
-          const artifacts = library.searchArtifacts({
+          const limit = args.limit ?? (args.query?.trim() ? 12 : 50);
+          const found = library.searchArtifacts({
             query: args.query,
             kind: args.kind,
-            limit: args.limit ?? 12,
+            limit: limit + 1,
             reach: ctx().reach,
           });
+          const artifacts = found.slice(0, limit);
           return Promise.resolve(
             jsonReply({
               count: artifacts.length,
+              more: found.length > limit,
               artifacts: artifacts.map((a) => ({
                 id: a.id,
                 kind: a.kind,
@@ -541,6 +546,7 @@ export function createLibraryMcpServer(
                 sizeBytes: a.sizeBytes,
                 tags: a.tags,
                 projectTitle: a.projectTitle,
+                from: a.threadTitle,
                 updatedAt: a.updatedAt,
                 snippet: a.previewText.slice(0, 200),
               })),
@@ -550,5 +556,11 @@ export function createLibraryMcpServer(
       },
       artifactReadTool,
     ],
+  });
+  if (!only) return server;
+  return createSdkMcpServer({
+    name: server.name,
+    version: server.version,
+    tools: server.tools.filter((tool) => only.includes(tool.name)),
   });
 }

@@ -125,9 +125,15 @@ export class SessionToolServers {
     }
     const project = await this.d.projectTools?.serve(ref);
     if (project) {
+      const { role } = project.caller;
+      // A member reads the Library files its Project may; a contained rescue does not.
+      const files =
+        role === 'rescue'
+          ? undefined
+          : await this.libraryMcpServer(ref, undefined, ['artifact_search', 'artifact_read']);
       const mcp = await this.startProjectMcpServers(
-        project.server,
-        project.caller.role,
+        [project.server, ...(files ? [files] : [])],
+        role,
         kind,
         ref,
         cwd,
@@ -208,7 +214,7 @@ export class SessionToolServers {
    * user's own servers. None of them gets the session or automation tools.
    */
   private async startProjectMcpServers(
-    project: ProjectMcpServerResource,
+    own: ProjectMcpServerResource[],
     role: ProjectRole['role'],
     kind: ProviderKind,
     ref: { id: string; purpose?: SessionPurpose },
@@ -216,8 +222,8 @@ export class SessionToolServers {
   ): Promise<StartedLocalMcpResources> {
     if (role !== 'worker') {
       if (kind === 'codex')
-        return { servers: [], configs: [], inAppServers: [project], projectRole: role };
-      return { ...(await this.startListeners([project], [])), projectRole: role };
+        return { servers: [], configs: [], inAppServers: own, projectRole: role };
+      return { ...(await this.startListeners(own, [])), projectRole: role };
     }
     const appSessionId = () => ref.id;
     const canvas = await this.canvasMcpServer(kind, ref);
@@ -226,11 +232,11 @@ export class SessionToolServers {
       return {
         servers: [],
         configs: this.configuredMcpServers(cwd),
-        inAppServers: [project, canvas, ...(await this.agentToolServers(appSessionId, false))],
+        inAppServers: [...own, canvas, ...(await this.agentToolServers(appSessionId, false))],
         projectRole: role,
       };
     const servers = [
-      project,
+      ...own,
       canvas,
       ...(await this.localAgentToolServers(kind, appSessionId, false)),
     ];
@@ -311,7 +317,7 @@ export class SessionToolServers {
     );
   }
 
-  private async libraryMcpServer(ref: ProjectSessionRef, botId?: string) {
+  private async libraryMcpServer(ref: ProjectSessionRef, botId?: string, only?: string[]) {
     if (!this.d.library) return undefined;
     const { createLibraryMcpServer } = await import('./library/libraryMcpServer.js');
     return createLibraryMcpServer(
@@ -333,6 +339,7 @@ export class SessionToolServers {
       },
       () => this.libraryReach(ref.id, botId),
       ref.clientRef,
+      only,
     );
   }
 

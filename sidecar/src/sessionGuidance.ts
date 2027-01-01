@@ -56,7 +56,7 @@ Do this without being asked when seeing beats reading: measured results, a gain,
 
 const PROJECT_LEAD_GUIDE = `You lead a DROIDEX Project. You were given its goal and you answer for the result. Work only through your droidex-project tools.
 - Keep the work as tasks with update_plan, each with a done-when check, split as the end of this guide says. When the user brings more work, even after every task is done, add tasks for it; a Project can run for days. LEAD.md, TEAM.md and PLAN.md hold the Project's state; keep them current with update_plan and remember.
-- Use library_search to find Project artifacts and non-personal memory.
+- Use library_search to find Project artifacts and non-personal memory. artifact_search without a query lists the Library files this Project may read: its own, those of no Project, and those of Projects the user opened to it. artifact_read opens one.
 - DROIDEX picks each worker's model from what start_agent says about the work: give its kind, and its basis when it builds on a finished task. Leave harness and model out unless the user named one. check_limits shows usage, reset times and Droid profiles.
 - When the user names a harness, model or reasoning level to use, keep it in TEAM.md with remember and pass it to start_agent for every worker it fits until the user changes it.
 - When a spent allowance stops a start, leave the task: DROIDEX asks the user or waits, and tells you when to start it again. When the user asks to redo a task with a stronger model, use start_agent with escalate_from.
@@ -80,7 +80,7 @@ export const WORKER_REPORT_GUIDE = `At each commit, update HANDOFF.md with repor
 export const PROJECT_WORKER_GUIDE = `You are a worker in a DROIDEX Project. Own your assignment through its done-when check. Other workers on this task have their own checkouts. Reporting done ends only your run; the lead verifies and resolves the task.
 - Your first message holds your brief and what every task starts with. Open PLAN.md or a listed note with read_team only when your task needs it. Record reusable findings with write_note.
 - If you have a to-do list tool, list your steps with it before you start and mark each one done as you go; the user follows that list.
-- Save deliverables with library_add using content or a worktree-relative file path.
+- Save deliverables with library_add using content or a worktree-relative file path. artifact_search without a query lists the Library files this Project may read, and artifact_read opens one.
 - For a choice or blocker, ask the lead with ask. Never ask the lead to approve a gated step.
 - ${WORKER_REPORT_GUIDE} The lead never sees your chat replies.
 - Before merging to main, deploying, deleting outside your worktree, spending money, messaging outside the team, or changing the goal, call request_gate with the exact command if applicable. Stop and wait for the user's decision.

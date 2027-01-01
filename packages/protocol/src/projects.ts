@@ -1,4 +1,5 @@
 import type { z } from 'zod/v3';
+import type { ProjectMemoryDraft } from './memoryBudget.js';
 import type { ProjectMemoryFields } from './projectMemory.js';
 import type {
   projectWorkerViewSchema,
@@ -18,6 +19,7 @@ import type {
   projectViewSchema,
   projectDetailViewSchema,
   projectContextSchema,
+  projectMemoryProposalSchema,
   projectEnvironmentSchema,
   projectUsageSchema,
   projectCleanupPreviewEntrySchema,
@@ -206,9 +208,7 @@ export type ProjectEnvironmentChange = Extract<
 >;
 export type ProjectContextItem = ProjectContext['every'][number];
 export type ProjectContextNote = ProjectContext['notes'][number];
-export type ProjectMemoryProposal = z.infer<
-  typeof import('./wire/projects.js').projectMemoryProposalSchema
->;
+export type ProjectMemoryProposal = z.infer<typeof projectMemoryProposalSchema>;
 
 export type ProjectContextChange =
   /** What should be true when the Project is done. The lead is told. */
@@ -234,7 +234,7 @@ export type ProjectContextChange =
       kind: 'memory-cleanup';
       baseVersion: string;
       libraryVersion: string;
-      draft: import('./memoryBudget.js').ProjectMemoryDraft;
+      draft: ProjectMemoryDraft;
     }
   | { kind: 'memory-cleanup-undo'; baseVersion: string }
   /** Brings back a line a tidy-up or the lead took out. */
@@ -559,7 +559,7 @@ export type ProjectCommand =
       requestId: string;
       projectId: string;
       clientProtocolVersion?: number;
-      memoryDraft?: import('./memoryBudget.js').ProjectMemoryDraft;
+      memoryDraft?: ProjectMemoryDraft;
     }
   | {
       type: 'project.notes.search';

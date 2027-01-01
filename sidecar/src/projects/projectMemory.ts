@@ -282,11 +282,13 @@ export function memoryCleanupEntries(content: string) {
     (grouped[layer] ?? []).map((stored, index) => {
       const { text, details } = readMemoryEntry(stored);
       return {
-        id: `${layer}-${index}`,
-        layer,
-        text,
-        source: memorySource(details),
-        original: details?.original,
+        entry: {
+          id: `${layer}-${index}`,
+          layer,
+          text,
+          source: memorySource(details),
+          original: details?.original,
+        },
         stored,
       };
     }),
@@ -315,7 +317,7 @@ export function planMemoryCleanup(
       .filter(Boolean)
       .map(
         (line) =>
-          original.find((entry) => entry.layer === layer && entry.text === line)?.stored ??
+          original.find(({ entry }) => entry.layer === layer && entry.text === line)?.stored ??
           storedEntry(line, {
             source: 'You',
             authorship: 'user',
@@ -344,7 +346,7 @@ export function planMemoryCleanup(
   );
   const privateEntries = new Set(draft.privateEntries);
   const discard = new Set(draft.discardEntries);
-  const changes = original.map(({ stored: _stored, ...entry }) => {
+  const changes = original.map(({ entry }) => {
     const match = kept.find(({ layer, text }) => layer === entry.layer && text === entry.text);
     const replacement = kept.find(
       ({ text }) => titleKey(memoryTitle(text)) === titleKey(memoryTitle(entry.text)),

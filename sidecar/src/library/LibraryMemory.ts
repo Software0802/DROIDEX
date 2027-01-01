@@ -737,14 +737,14 @@ export class LibraryMemory {
   standingGlobalRules() {
     return this.store
       .stmt(
-        "SELECT text, when_condition FROM memories WHERE status = 'active' AND scope = 'preference' AND kind = 'rule' AND personal = 0 ORDER BY updated_at DESC",
+        "SELECT text, when_condition AS whenCondition FROM memories WHERE status = 'active' AND scope = 'preference' AND kind = 'rule' AND personal = 0 ORDER BY updated_at DESC",
       )
       .all()
-      .map(({ text, when_condition }) => {
+      .map(({ text, whenCondition }) => {
         if (typeof text !== 'string') throw new Error('Invalid standing rule in Library memory.');
         return {
           text,
-          whenCondition: typeof when_condition === 'string' ? when_condition : undefined,
+          whenCondition: typeof whenCondition === 'string' ? whenCondition : undefined,
         };
       });
   }

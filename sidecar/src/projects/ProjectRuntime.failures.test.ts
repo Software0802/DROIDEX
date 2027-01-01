@@ -640,7 +640,7 @@ test('unattended saves reset wakes for the same lead and worker without a choice
 });
 
 test('a failed lead leaves its workers running, queues their reports, and one tap restarts it from the files', async (t) => {
-  const { h, id, projects, runtime, lead, record, worker, workerTools, tap, failureItem, served } =
+  const { h, id, runtime, lead, record, worker, workerTools, tap, failureItem, served } =
     await twoHarnessProject(t);
   lead.nextStreamError = new Error('401 Unauthorized: sign in again');
   await runtime.deliver(id, 'How is it going?', () => true);

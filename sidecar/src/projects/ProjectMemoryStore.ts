@@ -270,7 +270,7 @@ export class ProjectMemoryStore {
           entries: (journal
             ? memoryCleanupEntries(journal.before)
             : memoryCleanupEntries(file.content)
-          ).map(({ stored: _stored, ...entry }) => entry),
+          ).map(({ entry }) => entry),
           appliedAt: journal?.at,
         },
       };

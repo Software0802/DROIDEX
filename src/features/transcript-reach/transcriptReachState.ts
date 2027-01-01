@@ -2,7 +2,6 @@ import type { TranscriptFindMatch } from './transcriptFind';
 import { cycleMatchIndex } from './transcriptFind';
 
 export interface TranscriptReachState {
-  open: boolean;
   query: string;
   committedQuery: string;
   matches: readonly TranscriptFindMatch[];
@@ -16,8 +15,6 @@ export interface TranscriptReachState {
 }
 
 export type TranscriptReachAction =
-  | { type: 'open' }
-  | { type: 'close' }
   | { type: 'setQuery'; query: string }
   | { type: 'setMatches'; query: string; matches: readonly TranscriptFindMatch[] }
   | { type: 'next' }
@@ -28,7 +25,6 @@ export type TranscriptReachAction =
   | { type: 'setRangeBound'; bound: 'start' | 'end'; itemKey: string };
 
 export const INITIAL_TRANSCRIPT_REACH_STATE: TranscriptReachState = {
-  open: false,
   query: '',
   committedQuery: '',
   matches: [],
@@ -44,10 +40,6 @@ export function transcriptReachReducer(
   action: TranscriptReachAction,
 ): TranscriptReachState {
   switch (action.type) {
-    case 'open':
-      return { ...state, open: true };
-    case 'close':
-      return { ...INITIAL_TRANSCRIPT_REACH_STATE };
     case 'setQuery':
       return { ...state, query: action.query };
     case 'setMatches':
@@ -67,7 +59,7 @@ export function transcriptReachReducer(
         jumps: state.jumps + 1,
       };
     case 'beginRange':
-      return { ...state, open: true, rangeSelecting: true };
+      return { ...state, rangeSelecting: true };
     case 'cancelRange':
       return { ...state, rangeSelecting: false, rangeStartKey: null, rangeEndKey: null };
     case 'selectRangeRow':

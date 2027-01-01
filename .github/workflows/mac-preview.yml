@@ -67,3 +67,15 @@ jobs:
           node tools/preview/build.cjs "$SOURCE_SHA" 0 --probe
       - name: Verify and rehearse without a checkout
         run: bash tools/preview/cloud-rehearsal.sh "$SOURCE_SHA" 0
+      - name: Upload verified preview
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: droidex-dev-macos-arm64-preview
+          path: |
+            release/cloud-delivery/candidate.zip
+            release/cloud-delivery/SHA256SUMS
+            release/cloud-delivery/BUILD-INFO.txt
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error

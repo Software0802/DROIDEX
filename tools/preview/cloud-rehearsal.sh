@@ -47,4 +47,8 @@ mv "${backup[0]}" "$work/data"
 codesign --verify --deep --strict "$installed"
 test "$(cat "$work/data/sentinel")" = 'synthetic data'
 test "$(cat "$work/data.changed/sentinel")" = 'changed after upgrade'
+node "$root/tools/preview/check-delivery.cjs" "$app"
+mkdir -p "$root/release/cloud-delivery"
+cp candidate.zip SHA256SUMS "$root/release/cloud-delivery/"
+printf 'source_commit=%s\nversion=%s\nrun_id=%s\n' "$sha" "$version" "$GITHUB_RUN_ID" > "$root/release/cloud-delivery/BUILD-INFO.txt"
 echo "Rehearsed $version at $sha; ZIP checksum above."

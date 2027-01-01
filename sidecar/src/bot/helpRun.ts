@@ -36,7 +36,6 @@ export class HelpRunner {
     private readonly d: {
       settle: (id: string, outcome: HelpOutcome) => Promise<void>;
       isStopped: () => boolean;
-      changed: () => void;
     },
   ) {}
 

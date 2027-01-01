@@ -10,7 +10,7 @@ import { addHomeMessage } from './homeConversation.js';
 // finish what one side still holds.
 
 /** A Bot waits on this many questions at once, so asking cannot run away. */
-export const BOT_OPEN_ASKS = 3;
+const BOT_OPEN_ASKS = 3;
 
 /** How a question ended. `quiet` when the asker ended it itself, so nothing wakes it. */
 export interface HelpOutcome {
@@ -108,6 +108,8 @@ function showHelp(
 
 function endShown(draft: BotRecord, id: string, state: HelpOutcome['state'], answer?: string) {
   const index = draft.conversation.findIndex((entry) => entry.kind === 'help' && entry.id === id);
+  // A long conversation may have dropped its card.
+  if (index < 0) return undefined;
   const shown = draft.conversation[index];
   if (shown.kind !== 'help') return undefined;
   draft.conversation[index] = { ...shown, state, ...(answer !== undefined && { answer }) };

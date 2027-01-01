@@ -674,9 +674,6 @@ export class BotRuntime {
     this.help = new HelpRunner(service, host, {
       settle: async (id, outcome) => this.desk?.settle(id, outcome),
       isStopped: () => this.stopped || this.changingPermissions,
-      changed: () => {
-        this.wake();
-      },
     });
     this.children = new BotChildLauncher(
       service,

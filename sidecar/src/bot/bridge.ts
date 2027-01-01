@@ -92,7 +92,10 @@ async function runOnBots(bots: Bots, command: BotCommand): Promise<BotReply> {
 
 async function run(
   { runtime, service }: OpenBot,
-  command: Exclude<BotCommand, { type: 'bot.list' | 'bot.create' | 'bot.place' | 'bot.remove' | 'bot.help.cancel' }>,
+  command: Exclude<
+    BotCommand,
+    { type: 'bot.list' | 'bot.create' | 'bot.place' | 'bot.remove' | 'bot.help.cancel' }
+  >,
 ): Promise<BotReply> {
   const { requestId } = command;
   const committed = async (seq: Promise<number>): Promise<BotReply> => ({

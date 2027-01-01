@@ -191,18 +191,25 @@ export class Bots {
   async settle(id: string, outcome: HelpOutcome): Promise<void> {
     const now = Date.now();
     // The asker first: if DROIDEX quits in between, the other side only has to drop it.
-    for (const { service, runtime } of this.open()) {
-      if (!service.peek(({ asks }) => asks?.some((ask) => ask.id === id))) continue;
-      await service.saveHelp((draft) => closeAsk(draft, id, outcome, now));
-      runtime.helpChanged();
-    }
-    for (const { service, runtime } of this.open()) {
-      if (!service.peek(({ helps }) => helps?.some((help) => help.id === id))) continue;
-      await service.saveHelp((draft) => {
-        closeHelp(draft, id, outcome);
-      });
-      runtime.help.drop(id);
-      runtime.helpChanged();
+    try {
+      for (const { service, runtime } of this.open()) {
+        if (!service.peek(({ asks }) => asks?.some((ask) => ask.id === id))) continue;
+        await service.saveHelp((draft) => closeAsk(draft, id, outcome, now));
+        runtime.helpChanged();
+      }
+    } finally {
+      // Whatever failed above, the asked Bot is free to answer the next one.
+      for (const { service, runtime } of this.open()) {
+        if (!service.peek(({ helps }) => helps?.some((help) => help.id === id))) continue;
+        try {
+          await service.saveHelp((draft) => {
+            closeHelp(draft, id, outcome);
+          });
+        } finally {
+          runtime.help.drop(id);
+          runtime.helpChanged();
+        }
+      }
     }
   }
 
@@ -227,8 +234,7 @@ export class Bots {
       for (const { id } of asks)
         await this.settle(id, { state: 'cancelled', answer: asked, quiet: true });
     if (received !== undefined)
-      for (const { id } of helps)
-        await this.settle(id, { state: 'failed', answer: received });
+      for (const { id } of helps) await this.settle(id, { state: 'failed', answer: received });
   }
 
   /** What one Bot sees of the others, and does with them. */

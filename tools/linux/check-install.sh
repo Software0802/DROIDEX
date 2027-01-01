@@ -153,8 +153,15 @@ no_dialog() { ! dialog; }
 # buttons in equal thirds along the bottom: 0 Cancel, 1 Minimize, 2 Quit.
 answer_close() {
   local asked WINDOW X Y WIDTH HEIGHT SCREEN
+  # As a person would: bring the window forward, then close it.
+  xdotool windowactivate --sync "$(window)"
+  sleep 3
   close_window
-  until_ok 20 dialog
+  (until_ok 20 dialog) || {
+    shot "no-tray-$2-missing"
+    echo "window=$(window) focus=$(xdotool getwindowfocus) active=$(xdotool getactivewindow)"
+    fail "closing did not ask ($2)"
+  }
   asked=$(dialog)
   sleep 2
   shot "no-tray-$2"

@@ -209,22 +209,24 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await expect(phone.getByText('this Mac')).toHaveCount(0);
     await phoneShot('walk-11-phone-this-computer');
 
-    // Back from Settings to the chat, then the computer's window goes, as a
-    // person closes it, and the phone carries on.
+    // Back from Settings to the chat made on the computer, then the computer's
+    // window goes, as a person closes it, and the phone carries on. A new chat
+    // on this phone would start with Droid, which is not set up here.
     await phone.getByRole('button', { name: 'Back to settings' }).click();
     await phone.getByRole('button', { name: 'Back to app' }).click();
-    await expect(phone.getByRole('textbox', { name: 'Prompt' })).toBeVisible();
+    await phone.getByRole('button', { name: 'Toggle sidebar' }).click();
+    await phone.getByText('你好，Ubuntu').first().click();
+    const replies = phone.getByText('Fake Codex received your message.');
+    await expect(replies).toHaveCount(1);
     const closed = page.waitForEvent('close');
     execFileSync('bash', [
       '-c',
       'xdotool windowfocus --sync "$(xdotool search --onlyvisible --name DROIDEX | head -1)" && xdotool key --clearmodifiers ctrl+shift+w',
     ]);
     await closed;
-    const replies = phone.getByText('Fake Codex received your message.');
-    const earlier = await replies.count();
     await phone.getByRole('textbox', { name: 'Prompt' }).fill('Still there?');
     await phone.getByRole('button', { name: 'Send prompt' }).click();
-    await expect(replies).toHaveCount(earlier + 1);
+    await expect(replies).toHaveCount(2);
     await phoneShot('walk-12-phone-window-closed');
 
     execFileSync('python3', [

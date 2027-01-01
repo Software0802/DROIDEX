@@ -170,6 +170,7 @@ export class SessionInteractions {
   ) => Promise<boolean> | undefined;
   /** What the Bot a session belongs to saved and works in. */
   botData?: (appSessionId: string) => BotData | undefined;
+  botAutonomy?: (appSessionId: string) => Autonomy | undefined;
   /** Whether a step of Bot Home, a writer child or a chat the user handed to Bot runs without them. */
   allowBotStep?: (appSessionId: string, approval: ProviderApprovalRequest) => boolean;
   /** A one-shot grant of Home or a Bot child for this exact step, which the user approved. */
@@ -258,7 +259,15 @@ export class SessionInteractions {
       isBlockedDuringAutoFix,
       runsUnasked: ({ serverName, toolName }) => {
         const role = botToolRole(this.dependencies.getLiveSession(ref.id)?.summary.botTools);
-        return role !== undefined && shouldAutoApproveBotTool(serverName, toolName, role);
+        return (
+          role !== undefined &&
+          shouldAutoApproveBotTool(
+            serverName,
+            toolName,
+            role,
+            this.botAutonomy ? (this.botAutonomy(ref.id) ?? 'off') : 'high',
+          )
+        );
       },
       requiresApprovalReview: (kind, raw, source) => {
         const live = this.dependencies.getLiveSession(ref.id);
@@ -464,7 +473,12 @@ export class SessionInteractions {
       // A Bot session runs its own role's tools, the browser and computer use without a card, nothing else.
       const allowed = (tool: (typeof tools)[number]) =>
         botRole
-          ? shouldAutoApproveBotTool(tool.serverName, tool.toolName, botRole)
+          ? shouldAutoApproveBotTool(
+              tool.serverName,
+              tool.toolName,
+              botRole,
+              this.botAutonomy ? (this.botAutonomy(sessionId) ?? 'off') : 'high',
+            )
           : shouldAutoApproveAutomationTool(
               tool.serverName,
               tool.toolName,
@@ -1046,6 +1060,7 @@ export type OwnerInteractions = Pick<
   | 'consumeProjectGrant'
   | 'consumeBotGrant'
   | 'botData'
+  | 'botAutonomy'
   | 'projectGate'
   | 'onPermissionAnswered'
 >;

@@ -16,6 +16,34 @@ import {
 import { botStoreDirectory } from './bot/botStore.js';
 import { droidexHistoryDir, droidexUserDataDir } from './droidexPaths.js';
 
+test('a supervised Bot asks before sending a chat or creating an automation', async () => {
+  const harness = createInteractionsHarness();
+  harness.addLiveSession('home').summary.botTools = botToolSet('home');
+  harness.interactions.botAutonomy = () => 'off';
+  const interactions = harness.interactions.interactionsFor({ id: 'home' });
+  for (const [serverName, toolName] of [
+    ['droidex-sessions', 'session_send'],
+    ['droidex-automations', 'automation_create'],
+  ]) {
+    const pending = interactions.requestApproval({
+      request: {
+        appSessionId: 'home',
+        requestId: toolName,
+        kind: 'mcp',
+        canAlwaysAllow: true,
+        title: toolName,
+        detail: '',
+        raw: {},
+      },
+      confirmationType: 'mcp_tool',
+      mcpTools: [{ serverName, toolName }],
+    });
+    assert.equal(latestApprovalRequest(harness.emitted).requestId, toolName);
+    await harness.interactions.respondToApproval('home', toolName, 'refuse');
+    assert.equal(await pending, 'refuse');
+  }
+});
+
 test('a Bot reader runs only its own role tools, the browser and computer use at every autonomy, and is refused any other step without a card', async () => {
   for (const autonomy of ['off', 'low', 'medium', 'high'] as const) {
     const harness = createInteractionsHarness();

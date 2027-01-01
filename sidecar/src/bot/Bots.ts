@@ -182,6 +182,12 @@ export class Bots {
       ?.service.ownData();
   }
 
+  autonomyOf(chat: string) {
+    return this.live()
+      .find(({ runtime }) => runtime.owns(chat))
+      ?.service.peek(({ delegation }) => delegation.autonomy ?? 'high');
+  }
+
   consumeGrant(chat: string, approval: ProviderApprovalRequest): Promise<boolean> | undefined {
     return this.live()
       .find(({ runtime }) => runtime.owns(chat))

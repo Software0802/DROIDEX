@@ -1,0 +1,74 @@
+#!/bin/bash
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/../.." && pwd -P)"
+installed="/Applications/DROIDEX Dev.app"
+data="$HOME/Library/Application Support/DROIDEX Dev"
+archive="$HOME/Library/Application Support/.droidex-dev-replaced"
+version="1.8.4-preview.11"
+commit="a8a6fa7e4343b68a14df30a72d4ce356c2f8b053"
+log="$repo/release/replace-preview11.log"
+
+bundle_field() {
+  plutil -extract "$2" raw -o - "$1/Contents/Info.plist"
+}
+
+verify_preview11() {
+  test "$(bundle_field "$1" CFBundleIdentifier)" = app.software0802.droidex.dev &&
+    test "$(bundle_field "$1" CFBundleShortVersionString)" = "$version" &&
+    grep -a -q "\"previewSource\": *\"$commit\"" "$1/Contents/Resources/app.asar" &&
+    codesign --verify --deep --strict "$1"
+}
+
+case "${1:-}" in
+  start)
+    test "$#" -eq 2
+    candidate="$2"
+    case "$candidate" in
+      /*/release/stage-a8a6fa7e4-*/mac-arm64/DROIDEX\ Dev.app) ;;
+      *) printf 'Pass the absolute path of the packaged preview.11 candidate.\n' >&2; exit 2 ;;
+    esac
+    source="$(cd "$(dirname "$candidate")/../../.." && pwd -P)"
+    for script in start-replace.sh replace.sh; do
+      cmp "$source/tools/preview/$script" <(git -C "$repo" show "$commit:tools/preview/$script")
+    done
+    test "$(bundle_field "$installed" CFBundleShortVersionString)" = '1.8.4-preview.9'
+    test "$(bundle_field "$installed" CFBundleIdentifier)" = app.software0802.droidex.dev
+    verify_preview11 "$candidate"
+    mkdir -p "$repo/release"
+    if [ -e "$log" ]; then
+      grep -q ' STOPPED:' "$log" || {
+        printf 'A replacement log already exists at %s\n' "$log" >&2
+        exit 1
+      }
+      saved="$log.stopped-$(date +%Y%m%d-%H%M%S)"
+      test ! -e "$saved"
+      mv "$log" "$saved"
+    fi
+    exec "$source/tools/preview/start-replace.sh" "$installed" "$candidate" "$version" "$commit" "$data" "$log"
+    ;;
+  readback)
+    test "$#" -eq 1
+    done_line="$(grep -F "DONE: $version is in place. Old app kept at " "$log" | tail -1)"
+    previous="${done_line##*Old app kept at }"
+    case "$previous" in
+      "$installed.previous-"????????-??????) ;;
+      *) printf 'Unexpected previous app path: %s\n' "$previous" >&2; exit 2 ;;
+    esac
+    grep -F 'data copied to ' "$log"
+    verify_preview11 "$installed"
+    mkdir -p "$archive"
+    destination="$archive/${previous##*/}"
+    if [ -d "$previous" ]; then
+      test -d "$previous/Contents.off"
+      test ! -e "$destination"
+      mv "$previous" "$destination"
+    fi
+    test -d "$destination/Contents.off"
+    printf 'Installed %s (%s) at %s\n' "$version" "$commit" "$installed"
+    printf 'Previous version kept at %s\n' "$destination"
+    ;;
+  *)
+    printf 'Usage: %s start ABSOLUTE_CANDIDATE | readback\n' "$0" >&2
+    exit 2
+    ;;
+esac

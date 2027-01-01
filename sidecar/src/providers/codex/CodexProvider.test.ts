@@ -27,6 +27,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } };
   if (message.method === 'thread/start' || message.method === 'thread/resume')
     result = { thread: { id: 'thread-one' }, model: 'test-model' };
+  if (message.method === 'model/list') result = { data: [{ id: 'default-model', displayName: 'Default model', isDefault: true, hidden: false, supportedReasoningEfforts: [], defaultReasoningEffort: 'medium' }], nextCursor: null };
   if (message.method === 'skills/list') result = { data: [] };
   if (message.method === 'plugin/installed') result = { marketplaces: [] };
   if (message.method === 'app/list') result = { data: [], nextCursor: null };
@@ -122,6 +123,59 @@ test('Codex preserves configured instructions beside Design or worker guidance, 
       [{ cwd: directory }, { cwd: directory }, { cwd: directory }, { cwd: directory }],
     );
     assert.equal(opened[1].params.threadId, created.resumeId);
+  } finally {
+    await Promise.all(sessions.map((session) => session.close()));
+    if (previousPath === undefined) delete process.env.CODEX_PATH;
+    else process.env.CODEX_PATH = previousPath;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a Codex chat picked without a model starts on the provider default, new and resumed', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'codex-default-model-'));
+  const executable = join(directory, 'configured-codex.cjs');
+  writeFileSync(executable, CONFIGURED_CODEX);
+  chmodSync(executable, 0o755);
+  const previousPath = process.env.CODEX_PATH;
+  process.env.CODEX_PATH = executable;
+  const sessions: ProviderSession[] = [];
+  try {
+    const provider = new CodexProvider();
+    const input = {
+      cwd: directory,
+      autonomy: 'low' as const,
+      interactionMode: 'auto' as const,
+      sessionPurpose: 'chat' as const,
+      mcpServers: [],
+      interactions: {
+        requestApproval: () => Promise.reject(new Error('unused')),
+        requestQuestion: async () => ({ cancelled: true, answers: [] }),
+        isActive: () => true,
+        cancelPending: () => undefined,
+      },
+    };
+    const created = await provider.create(input);
+    sessions.push(created);
+    await created.close();
+    const resumed = await provider.resume(created.providerSessionId, {
+      ...input,
+      appSessionId: created.providerSessionId,
+      resumeId: created.resumeId,
+    });
+    sessions.push(resumed);
+    await resumed.close();
+    const requests: { method: string; params: Record<string, unknown> }[] = readFileSync(
+      join(directory, 'requests.jsonl'),
+      'utf8',
+    )
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    const opened = requests.filter(
+      (request) => request.method === 'thread/start' || request.method === 'thread/resume',
+    );
+    assert.equal(opened.length, 2);
+    for (const request of opened) assert.equal(request.params.model, 'default-model');
   } finally {
     await Promise.all(sessions.map((session) => session.close()));
     if (previousPath === undefined) delete process.env.CODEX_PATH;

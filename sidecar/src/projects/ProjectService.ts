@@ -1493,7 +1493,6 @@ export class ProjectService {
       return (await this.writePlan(record, content, previous?.content, baseVersion)).version;
     });
   }
-
   private async taskFileMirror(record: ProjectRecord, path: string) {
     const match = /^tasks\/(T[1-9]\d*)\/(?:workers\/(W[1-9]\d*)\/)?((?:BRIEF|HANDOFF)\.md)$/.exec(
       path,

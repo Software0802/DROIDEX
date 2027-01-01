@@ -73,7 +73,7 @@ import { useMcpServersOffToast } from './composer/useMcpServersOffToast';
 import { useViewportLayout } from '../hooks/useViewportLayout';
 import { composerTextAfterSeed, resetComposerAfterSubmit } from '../lib/composerReset';
 import { chipRemovedByBackspace } from '../lib/composerChips';
-import { APP_TOOLS, isAppTool, promptTools } from '../lib/appTools';
+import { APP_TOOLS, isAppTool, LINUX_APP_TOOLS, promptTools } from '../lib/appTools';
 import {
   canNameSkillAfter,
   inlineSkillToken,
@@ -156,6 +156,7 @@ import {
 import { useSessionWorkingDirectory } from '../hooks/useSessionWorkingDirectory';
 import { useRuntimeHealth } from '../hooks/useRuntimeHealth';
 import { toast } from '../lib/toast';
+import { useLinuxHost } from '../lib/hostComputer';
 
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
@@ -657,7 +658,8 @@ export default function PromptInput({
   const activeSession = state.activeSession;
   const sharesSimulator = useSimulatorShared(activeSession?.appSessionId);
   // A Project hands its chats tools of its own.
-  const appTools = activeSession?.projectTools ? NO_APP_TOOLS : APP_TOOLS;
+  const hostTools = useLinuxHost() ? LINUX_APP_TOOLS : APP_TOOLS;
+  const appTools = activeSession?.projectTools ? NO_APP_TOOLS : hostTools;
   const isLive = useSessionLive(appSessionId);
   const usageLimit = useActiveUsageLimit(activeSession?.usageLimit, isLive);
   useMcpServersOffToast(activeSession?.failedMcpServers);

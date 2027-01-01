@@ -26,6 +26,7 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { useAttachableArtifacts, type LibraryScope } from './useAttachableArtifacts';
 import { useAttachableCanvases, type AttachableCanvas } from './useAttachableCanvases';
 import { BackButton } from '../ui/BackButton';
+import { keysLabel } from '../../lib/shortcuts';
 
 interface LibraryAttachPickerProps {
   /** The draft the files join. The picker is remounted when another chat takes the composer. */
@@ -508,7 +509,7 @@ export default function LibraryAttachPicker({
             <>
               <Kbd>↩</Kbd>
               <span className="mr-2">Attach</span>
-              <Kbd>⇧↩</Kbd>
+              <Kbd>{keysLabel('⇧↩', 'Shift+↩')}</Kbd>
               <span className="mr-2">Select several</span>
               {scope === 'canvases' && !query && (
                 <>

@@ -9,6 +9,7 @@ import { Menu } from '../../components/ui/Menu';
 import { useStage, type BoardStage } from './boardStage';
 import { Tool, ToolDivider } from './BoardTool';
 import { MAX_SCALE, MIN_SCALE } from './canvasGeometry';
+import { formatChord } from '../../lib/shortcuts';
 
 /** What the zoom menu and its shortcuts can ask the board to do. */
 export type ZoomCommand = 'in' | 'out' | 'fit' | 'selection' | 'actual';
@@ -16,9 +17,9 @@ export type ZoomCommand = 'in' | 'out' | 'fit' | 'selection' | 'actual';
 const ZOOM_ACTIONS: { command: ZoomCommand; label: string; hint: string }[] = [
   { command: 'in', label: 'Zoom in', hint: '+' },
   { command: 'out', label: 'Zoom out', hint: '−' },
-  { command: 'fit', label: 'Zoom to fit', hint: '⇧1' },
-  { command: 'selection', label: 'Zoom to selection', hint: '⇧2' },
-  { command: 'actual', label: 'Zoom to 100%', hint: '⇧0' },
+  { command: 'fit', label: 'Zoom to fit', hint: formatChord('Shift+1') },
+  { command: 'selection', label: 'Zoom to selection', hint: formatChord('Shift+2') },
+  { command: 'actual', label: 'Zoom to 100%', hint: formatChord('Shift+0') },
 ];
 
 function formatZoom(scale: number): string {
@@ -93,7 +94,7 @@ export function ZoomControl({
       <ToolDivider />
       <Tool
         label="Fit"
-        tip="Zoom to fit  ⇧1"
+        tip={`Zoom to fit  ${formatChord('Shift+1')}`}
         disabled={!enabled.fit}
         onClick={() => {
           onZoom('fit');

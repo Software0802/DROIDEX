@@ -45,6 +45,7 @@ import { applyDraftFormat, type DraftFormatAction } from '../../lib/composerForm
 import { Tooltip } from '../ui/Tooltip';
 import { cn } from '../ui/cn';
 import { newerCopy, unwrapSelection, wrappedLines } from './wrappedLines';
+import { formatChord } from '../../lib/shortcuts';
 
 export type MarkdownEditorVariant = 'editorial' | 'field' | 'bare';
 export type MarkdownEditorToolbar = 'none' | 'compact';
@@ -318,10 +319,10 @@ interface ToolbarItem {
 
 const COMPACT_GROUPS: ToolbarItem[][] = [
   [
-    { action: 'bold', icon: Bold, label: 'Bold', shortcut: '⌘B' },
-    { action: 'italic', icon: Italic, label: 'Italic', shortcut: '⌘I' },
-    { action: 'inlineCode', icon: Code, label: 'Inline code', shortcut: '⌘E' },
-    { action: 'link', icon: Link, label: 'Link', shortcut: '⌘K' },
+    { action: 'bold', icon: Bold, label: 'Bold', shortcut: formatChord('Meta+B') },
+    { action: 'italic', icon: Italic, label: 'Italic', shortcut: formatChord('Meta+I') },
+    { action: 'inlineCode', icon: Code, label: 'Inline code', shortcut: formatChord('Meta+E') },
+    { action: 'link', icon: Link, label: 'Link', shortcut: formatChord('Meta+K') },
   ],
   [
     { action: 'bulletList', icon: List, label: 'Bulleted list', markKey: 'bulletList' },

@@ -8,6 +8,7 @@ import { droidexTool, loadedTool, selectedToolsOf } from '../../lib/tools';
 import { argsOf } from './leadConversation';
 import { sidecarName, splitSubject } from './projectNames';
 import { projectToolLabel } from './projectToolLabel';
+import { hostNoun } from '../../lib/hostComputer';
 
 // The sidecar's Project tool errors (leadTools.ts, ProjectService.ts,
 // ProjectRuntime.ts) the user can act on or should know, as they would say
@@ -236,7 +237,7 @@ function failure(
 function failureReason(project: ProjectView, call: TranscriptEvent, output: string): string {
   const message = (output.trim().split('\n')[0] ?? '').replace(PREFIX, '');
   const known = KNOWN.find(([pattern]) => pattern.test(message));
-  if (known) return known[1];
+  if (known) return known[1].replace('this Mac', `this ${hostNoun()}`);
   const words = withoutToolHints(message).replace(/\.$/, '');
   // Only the agent that opens the error is named; the rest is as the sidecar wrote it.
   const opening = splitSubject(words);

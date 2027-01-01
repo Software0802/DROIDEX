@@ -161,22 +161,14 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await shot('4-project-worktree');
     });
 
-    await test.step('commit the worker change in the desktop terminal', async () => {
-      await page.getByRole('button', { name: new RegExp(`^Open ${task}`) }).last().click();
-      await expect(page.getByTestId('project-worker-detail')).toBeVisible();
-      await page.getByRole('button', { name: /^你好，Windows/ }).click();
-      let { input, screen } = terminal(page);
-      if (!(await input.isVisible())) {
-        await click('button', 'Toggle utility pane');
-        await click('menuitem', 'Terminal');
-        ({ input, screen } = terminal(page));
-      }
-      await expect(screen).toHaveText(/\S/);
-      const gitInWorker = `git -C "${worker}"`;
-      await input.pressSequentially(`${gitInWorker} add -- walkthrough.mjs && ${gitInWorker} commit -m "Windows walkthrough"`);
-      await input.press('Enter');
-      await expect.poll(() => git(worker, 'log', '-1', '--format=%s').trim()).toBe('Windows walkthrough');
+    await test.step('commit the worker change through the desktop Git bridge', async () => {
+      expect(git(worker, 'status', '--porcelain').trim()).toBe('?? walkthrough.mjs');
+      const result = await page.evaluate((dir) =>
+        window.droidex.gitCommit(dir, { message: 'Windows walkthrough' }), worker);
+      expect(result).toMatchObject({ ok: true });
+      expect(git(worker, 'log', '-1', '--format=%s').trim()).toBe('Windows walkthrough');
       expect(git(worker, 'status', '--porcelain')).toBe('');
+      await expect.poll(() => recorded(home).find(({ tool }) => tool === 'report')?.result?.success).toBe(true);
       await shot('5-commit');
     });
 

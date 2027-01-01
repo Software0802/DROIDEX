@@ -570,7 +570,7 @@ export interface ProjectTidy {
   /** Memory as the last tidy-up left it, to count what is new since. */
   seen?: string[];
   /** Lines taken out of memory, newest last. */
-  removed?: { text: string; at: number }[];
+  removed?: { text: string; at: number; stored?: string }[];
   /** The last tidy-up: what it took out, and the lines it wrote instead. */
   undo?: { removed: string[]; added: string[] };
 }

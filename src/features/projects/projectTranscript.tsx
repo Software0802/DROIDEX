@@ -21,6 +21,8 @@ import { ProjectUpdate, ReplyOutputs } from './ProjectUpdate';
 import { ProjectDocumentLink } from './ProjectDocumentLink';
 import { projectToolLabel } from './projectToolLabel';
 import { projectSteps } from './projectSteps';
+import { foldProjectActivity } from './projectActivityFeed';
+import { ProjectActivity } from './ProjectActivityFold';
 
 // Written by the sidecar's lead tools (leadTools.ts) into a worker's chat.
 const FORWARDED = /^Forwarded from project chat \(user message [^)\r\n]+\):\n\n/;
@@ -83,6 +85,7 @@ export function projectTranscriptKey(project: ProjectView): string {
 /** The Projects side of a transcript, naming the agents of this Project. */
 export function projectTranscriptFor(project: ProjectView) {
   const lead = <ProjectAgentAvatar agent={leadAgent(project)} />;
+  const steps = projectSteps(project);
 
   // A worker's report as a card and its question as a row the lead's answer
   // joins; a worker the Project no longer has is one line by its task's name.
@@ -206,7 +209,10 @@ export function projectTranscriptFor(project: ProjectView) {
 
   return {
     labelTool: projectToolLabel(project),
-    ...projectSteps(project),
+    ...steps,
+    foldActivity: (items: Parameters<typeof foldProjectActivity>[2]) =>
+      foldProjectActivity(project, steps, items),
+    Activity: ProjectActivity,
     notices,
     DocumentLink: ProjectDocumentLink,
     Update: ProjectUpdate,

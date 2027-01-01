@@ -9,7 +9,8 @@ import { Button } from '../../components/ui/Button';
 import { Radios } from '../../components/ui/Radios';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
-import { Memory, TEXTAREA } from './ContextDocView';
+import { TEXTAREA } from './ContextDocView';
+import ProjectMemory from './ProjectMemory';
 import { changeProjectContext } from './projectCommands';
 import { useProjectContext } from './projectContext';
 
@@ -55,18 +56,8 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
         !context.error && <p className="text-caption text-muted">Reading…</p>
       ) : (
         <>
-          <section aria-label="What it remembers">
-            <h3 className="text-body font-medium text-primary">What it remembers</h3>
-            <p className="pb-2 text-caption text-muted">Only this project’s tasks read these.</p>
-            {value.teamVersion === undefined ? (
-              <p className="text-caption text-muted">
-                DROIDEX cannot read TEAM.md, so it cannot change memory here.
-              </p>
-            ) : (
-              <div className="text-body">
-                <Memory notes={value.memory} busy={busy} save={save} />
-              </div>
-            )}
+          <section aria-label="What it remembers" className="-mx-5">
+            <ProjectMemory project={project} context={context} />
           </section>
           <Tidying tidy={value.tidy} busy={busy} save={save} />
           <Removed removed={value.tidy.removed} busy={busy} save={save} />

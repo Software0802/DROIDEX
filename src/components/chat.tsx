@@ -526,6 +526,7 @@ export const FeedItemView = memo(function FeedItemView({
     case 'turn_skeleton':
       return <TurnSkeleton outline={item.outline} />;
     case 'worked':
+      if (project && item.activity) return <project.Activity entries={item.activity} />;
       // Completed turns fold identically at every density; the density reaches
       // the folded children so a compact feed keeps aggregate lines inside an
       // expanded Worked group (two-level disclosure). Nested rows stay

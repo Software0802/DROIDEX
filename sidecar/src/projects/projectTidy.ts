@@ -2,10 +2,17 @@
    one tidy_memory call, which is applied whole or not at all. Only lines the
    team wrote on its own change, and every line taken out is kept for the user to
    bring back. A lead that fails, stops or never answers leaves memory alone. */
-import type { ProjectContext, ProjectContextChange, ProjectTidyDays } from '@droidex/protocol';
+import {
+  prepareProjectMemory,
+  type ProjectContext,
+  type ProjectContextChange,
+  type ProjectMemoryCategory,
+  type ProjectTidyDays,
+} from '@droidex/protocol';
 
-import { editTeamLine, parseTeam, setTeamSection } from './formats.js';
+import { setTeamSection } from './formats.js';
 import { localTime } from './localTime.js';
+import { makeMemory, memoryFits, memoryLines, readMemoryEntry } from './projectMemory.js';
 import { TIDY_HEADING } from './projectMessages.js';
 import { holdsSlot } from './projectStateHelpers.js';
 import type { ProjectService } from './ProjectService.js';
@@ -28,6 +35,7 @@ export interface TidyChange {
   lines: string[];
   /** One line that takes their place. */
   replacement?: string;
+  category?: ProjectMemoryCategory;
   /** Keep them in a note, read only when a task needs it. */
   toNote?: boolean;
 }
@@ -48,15 +56,17 @@ export function tidyView(
     ...(waiting && { askedAt }),
     ...(askedAt !== undefined && !waiting && { unanswered: true }),
     ...(undo && { canUndo: true }),
-    removed: removed.filter(({ text }) => !memory.includes(text)).reverse(),
+    removed: removed
+      .filter(({ text }) => !memory.includes(text))
+      .map(({ text, at }) => ({ text, at }))
+      .reverse(),
   };
 }
 
 async function readMemory(projects: Projects, projectId: string) {
   const { content, version } = await projects.readFile(projectId, 'TEAM.md');
-  const team = parseTeam(content);
-  if (!team.ok) throw new Error(team.problems.join('\n'));
-  return { content, version, lines: team.value.decisions };
+  const entries = memoryLines(content);
+  return { content, version, lines: [...entries.keys()], entries };
 }
 
 /** Saves a change to a Project's tidy-up; `tell` wakes the lead with it. */
@@ -76,9 +86,16 @@ const without = (lines: readonly string[] | undefined, gone: readonly string[]) 
   (lines ?? []).filter((line) => !gone.includes(line));
 
 /** Adds lines to what can be brought back. */
-function binned(tidy: ProjectTidy, lines: readonly string[], at: number): ProjectTidy['removed'] {
+function binned(
+  tidy: ProjectTidy,
+  lines: readonly string[],
+  at: number,
+  entries: ReadonlyMap<string, string>,
+): ProjectTidy['removed'] {
   const kept = (tidy.removed ?? []).filter(({ text }) => !lines.includes(text));
-  return [...kept, ...lines.map((text) => ({ text, at }))].slice(-KEPT_REMOVED);
+  return [...kept, ...lines.map((text) => ({ text, at, stored: entries.get(text) }))].slice(
+    -KEPT_REMOVED,
+  );
 }
 
 const isBusy = (record: ProjectRecord) =>
@@ -87,7 +104,7 @@ const isBusy = (record: ProjectRecord) =>
   record.tasks.some((task) => task.workers.some(holdsSlot));
 
 function request(): string {
-  return `${TIDY_HEADING}:\nCall tidy_memory without changes to see the lines you may tidy, then call it once with your changes: merge lines that say the same, shorten wordy ones, drop what is plainly out of date, and move to a note what only some tasks need. Leave a line when unsure, and pass an empty list when nothing needs changing. Do not use remember for this, and do not tell the user about it.`;
+  return `${TIDY_HEADING}:\nCall tidy_memory to see what you may change, then once with your changes. Merge repeats, shorten wordy lines, drop stale ones, and move optional detail to a note. Use a short title and one or two sentences for replacements. Leave uncertain lines. Pass [] if nothing changes. Keep this internal.`;
 }
 
 /** Asks the lead when a tidy-up is due, or says why the user's own request cannot run. */
@@ -211,21 +228,52 @@ export async function tidyMemory(
   changes: readonly TidyChange[],
   checkCurrent: () => void,
 ): Promise<{ removed: number; moved: number }> {
-  const { content, version, lines } = await readMemory(projects, projectId);
+  const { content, version, lines, entries } = await readMemory(projects, projectId);
   checkCurrent();
   const asked = openRequest(projects, projectId);
-  const result = tidied(lines, asked.team ?? [], changes);
+  const replacements = new Map<string, string>();
+  const prepared = changes.map((change) => {
+    if (!change.replacement) return change;
+    const originals = change.lines.map(
+      (line) => readMemoryEntry(entries.get(line) ?? line).details?.original ?? line,
+    );
+    const first = readMemoryEntry(entries.get(change.lines[0]) ?? '').details;
+    const format = prepareProjectMemory(change.replacement, change.category ?? first?.category);
+    const entry = makeMemory(
+      originals.join('\n\n'),
+      first?.source ?? 'Project memory',
+      first?.at ?? Date.now(),
+      { format },
+    );
+    if (!memoryFits(entry.text, change.lines.join('\n- ')))
+      throw new Error('A memory replacement must fit in the space of the lines it replaces.');
+    replacements.set(entry.text, entry.stored);
+    return { ...change, replacement: entry.text };
+  });
+  const result = tidied(lines, asked.team ?? [], prepared);
   const { next, removed, added, moved } = result;
   const now = Date.now();
   if (removed.length) {
-    await save(projects, projectId, (tidy) => ({ ...tidy, removed: binned(tidy, removed, now) }));
-    if (moved.length) await appendNote(projects, projectId, moved);
+    await save(projects, projectId, (tidy) => ({
+      ...tidy,
+      removed: binned(tidy, removed, now, entries),
+    }));
+    if (moved.length)
+      await appendNote(
+        projects,
+        projectId,
+        moved.map((line) => readMemoryEntry(entries.get(line) ?? line).details?.original ?? line),
+      );
     checkCurrent();
     openRequest(projects, projectId);
     await projects.writeFile(
       projectId,
       'TEAM.md',
-      setTeamSection(content, 'decisions', next),
+      setTeamSection(
+        content,
+        'decisions',
+        next.map((line) => entries.get(line) ?? replacements.get(line) ?? line),
+      ),
       version,
     );
   }
@@ -262,12 +310,12 @@ export async function leadRemembered(
   write: () => Promise<{ changed: boolean }>,
 ) {
   const { text, replaces, asked } = change;
-  const { lines } = await readMemory(projects, projectId);
+  const { lines, entries } = await readMemory(projects, projectId);
   const replaced = replaces !== undefined && replaces !== text && lines.includes(replaces);
   if (replaced)
     await save(projects, projectId, (tidy) => ({
       ...tidy,
-      removed: binned(tidy, [replaces], Date.now()),
+      removed: binned(tidy, [replaces], Date.now(), entries),
     }));
   const result = await write();
   if (result.changed && !lines.includes(text)) {
@@ -308,21 +356,18 @@ export async function changeTidy(
     await setSchedule(projects, projectId, change.days);
     return;
   }
-  const { content, version } = await readMemory(projects, projectId);
-  const undo = projects.find(projectId)?.tidy?.undo;
+  const { content, version, entries } = await readMemory(projects, projectId);
+  const tidy = projects.find(projectId)?.tidy;
+  const undo = tidy?.undo;
   if (change.kind === 'tidy-undo' && !undo) throw new Error('There is no tidy-up to undo.');
   const back = change.kind === 'restore' ? [change.text] : (undo?.removed ?? []);
   const drop = change.kind === 'restore' ? [] : (undo?.added ?? []);
-  const team = projects.find(projectId)?.tidy?.team ?? [];
-  let next = content;
-  const kept = parseTeam(content);
-  if (kept.ok && drop.length)
-    next = setTeamSection(
-      next,
-      'decisions',
-      kept.value.decisions.filter((line) => !drop.includes(line) || !team.includes(line)),
-    );
-  for (const line of back) next = editTeamLine(next, 'decisions', line);
+  for (const line of drop) if (tidy?.team?.includes(line)) entries.delete(line);
+  for (const line of back) {
+    const stored = tidy?.removed?.find(({ text }) => text === line);
+    if (!entries.has(line) && stored) entries.set(line, stored.stored ?? line);
+  }
+  const next = setTeamSection(content, 'decisions', [...entries.values()]);
   if (next !== content) await projects.writeFile(projectId, 'TEAM.md', next, version);
   // What was brought back is the user's now, so the next tidy-up leaves it.
   await save(projects, projectId, (tidy) => {

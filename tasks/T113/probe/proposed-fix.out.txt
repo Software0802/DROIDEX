@@ -1,0 +1,72 @@
+# 748d7e2dd with proposed-fix.patch
+# sidecar.probe.ts
+checkout 748d7e2dd, 2.1.358 (Claude Code), scratch /tmp/t113/run-sidecar-ctXH
+lead tools: answer_agent, ask_user, check_limits, close_question, interrupt_agent, library_search, list_agents, message_agent, message_project, move_task, notify_user, pr_status, pr_watch_set, pr_watch_status, read_handoff, read_project, record_condition_evidence, record_task_commit, remember, rescue, resolve_task, set_wake, start_agent, tidy_memory, update_plan, DeferredToolPlaceholder, verify_merge_proof
+IMAGE     lead idle, Enter
+IMAGE     lead idle, Enter, a 300,000-byte picture
+IMAGE     lead busy, Enter (Steer, the default), turn goes on to a tool
+IMAGE     lead busy, two messages in a row, first
+IMAGE     lead busy, two messages in a row, second
+IMAGE     lead busy, sent without Steer: waits in the sidecar and runs next
+IMAGE     queued in the composer, sent when idle
+IMAGE     lead busy, Enter (Steer), turn ends without another tool
+IMAGE     chat closed and reopened, idle
+PASS: every picture reached the lead
+
+# matrix.probe.ts
+checkout 748d7e2dd, 2.1.358 (Claude Code), scratch /tmp/t113/run-matrix-y6CD
+IMAGE     idle, words then picture, path with a space
+IMAGE     idle, words then picture, path without a space
+IMAGE     idle, picture then words (canvas pins and the like follow the list)
+IMAGE     idle, picture alone
+IMAGE     idle, a state packet ahead of the words
+IMAGE     idle, two pictures in one message [picture 1]
+IMAGE     idle, two pictures in one message [picture 2]
+IMAGE     idle, two messages in a row, first
+IMAGE     idle, two messages in a row, second
+IMAGE     idle, the same picture sent again (copies in the request 1 -> 2)
+IMAGE     STEER that lands after the last tool call (outcome true)
+IMAGE     reopened (resume), idle
+IMAGE     reopened (resume), STEER
+   after /compact the next request starts with 21
+IMAGE     after /compact, idle
+   compacted: true
+IMAGE     after /compact, STEER
+checkout 748d7e2dd, 2.1.358 (Claude Code), scratch /tmp/t113/run-matrix-HISa
+IMAGE     STEER into a running tool call, words then picture, path with a space (outcome true)
+IMAGE     STEER into a running tool call, words then picture, path without a space (outcome true)
+IMAGE     STEER into a running tool call, picture then words (outcome true)
+IMAGE     STEER, two messages in a row [picture 1]
+IMAGE     STEER, two messages in a row [picture 2]
+IMAGE     idle again after those steers
+IMAGE     STEER in an ordinary chat with every built-in tool
+IMAGE     idle, autonomy off
+IMAGE     idle, autonomy low
+IMAGE     idle, autonomy medium
+IMAGE     idle, sent together with a picture whose name has "#"
+IMAGE     idle, sent together with a simulator screenshot
+CONTENTS  text file, idle
+CONTENTS  text file and picture in one message, idle: the text file
+IMAGE     text file and picture in one message, idle: the picture
+PATH ONLY text file, STEER
+PATH ONLY text file of 400 KB, idle
+copies 1 idle, path with a space
+copies 2 idle, path without a space
+IMAGE     idle, lead, 200000 bytes
+IMAGE     idle, lead, 262143 bytes
+IMAGE     idle, lead, 262144 bytes
+IMAGE     idle, lead, 262145 bytes
+IMAGE     idle, lead, 300000 bytes
+IMAGE     idle, lead, 1000000 bytes
+IMAGE     idle, ordinary chat, 200000 bytes
+IMAGE     idle, ordinary chat, 262143 bytes
+IMAGE     idle, ordinary chat, 262144 bytes
+IMAGE     idle, ordinary chat, 262145 bytes
+IMAGE     idle, ordinary chat, 300000 bytes
+IMAGE     idle, ordinary chat, 1000000 bytes
+IMAGE     idle, 290x290, 252733 bytes -> image/png 290x290 247KB
+IMAGE     idle, 600x600, 1080993 bytes -> image/jpeg 318KB
+IMAGE     idle, 1000x1000, 3001978 bytes -> image/jpeg 492KB
+IMAGE     idle, 1150x1150, 3969923 bytes -> image/jpeg 492KB
+IMAGE     idle, 1300x1300, 5072908 bytes -> image/jpeg 466KB
+IMAGE     idle, 1330x1330, 5309708 bytes -> image/jpeg 489KB

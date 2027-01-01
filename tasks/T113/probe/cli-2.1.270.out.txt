@@ -1,0 +1,23 @@
+# the CLI version bundled with the agent SDK
+checkout 56ffb3efd, 2.1.270 (Claude Code), scratch /tmp/t113/run-matrix-EyFX
+PATH ONLY STEER into a running tool call, words then picture, path with a space (outcome true)
+PATH ONLY STEER into a running tool call, words then picture, path without a space (outcome true)
+PATH ONLY STEER into a running tool call, picture then words (outcome true)
+PATH ONLY STEER, two messages in a row [picture 1]
+PATH ONLY STEER, two messages in a row [picture 2]
+IMAGE     idle again after those steers
+IMAGE     STEER that lands after the last tool call (outcome true)
+PATH ONLY idle, sent together with a picture whose name has "#"
+PATH ONLY idle, sent together with a simulator screenshot
+IMAGE     idle, lead, 200000 bytes
+IMAGE     idle, lead, 262143 bytes
+IMAGE     idle, lead, 262144 bytes
+PATH ONLY idle, lead, 262145 bytes
+PATH ONLY idle, lead, 300000 bytes
+PATH ONLY idle, lead, 1000000 bytes
+IMAGE     idle, ordinary chat, 200000 bytes
+IMAGE     idle, ordinary chat, 262143 bytes
+IMAGE     idle, ordinary chat, 262144 bytes
+PATH ONLY idle, ordinary chat, 262145 bytes
+PATH ONLY idle, ordinary chat, 300000 bytes
+PATH ONLY idle, ordinary chat, 1000000 bytes

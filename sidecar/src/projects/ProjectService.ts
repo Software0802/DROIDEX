@@ -1545,11 +1545,8 @@ export class ProjectService {
         .join('\n');
       this.assertActionAllowed(projectId, { kind: 'update_plan', text: activePlanText });
       if (current && current.version !== baseVersion) {
-        const reason = baseVersion
-          ? `PLAN.md changed since version ${baseVersion.slice(0, 4)}… (the user edited it).`
-          : 'PLAN.md already exists.';
         throw new Error(
-          `${reason} Current plan below; apply your change to it.\n${current.content}\nVersion: ${current.version}`,
+          `PLAN.md ${baseVersion ? 'changed' : 'already exists'}. Read PLAN.md and retry with version ${current.version}.`,
         );
       }
       const checkWithRules = () => {
@@ -1557,7 +1554,32 @@ export class ProjectService {
         this.assertActionAllowed(projectId, { kind: 'update_plan', text: activePlanText });
       };
       checkWithRules();
-      return this.writePlan(record, rendered, current?.content, baseVersion, checkWithRules);
+      const nextPlan = parsePlan(rendered);
+      if (!nextPlan.ok) throw new Error(nextPlan.problems.join('\n'));
+      const changed = new Set(
+        nextPlan.value.tasks
+          .filter((spec) => {
+            const before = planned.find((entry) => entry.id === spec.id);
+            return !before || JSON.stringify(before) !== JSON.stringify(spec);
+          })
+          .map(({ id }) => id),
+      );
+      const result = await this.writePlan(
+        record,
+        rendered,
+        current?.content,
+        baseVersion,
+        checkWithRules,
+      );
+      return {
+        version: result.version,
+        tasks: result.tasks.filter(
+          (task) =>
+            changed.has(task.id) ||
+            record.tasks.find((old) => old.id === task.id)?.state !== task.state,
+        ),
+        removed: remove.filter((id) => record.tasks.some((task) => task.id === id)),
+      };
     });
   }
 

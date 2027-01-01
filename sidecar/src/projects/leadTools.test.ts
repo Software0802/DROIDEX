@@ -96,7 +96,7 @@ test('check_limits preserves all usage fields and filters by harness, not Droid 
   await call('check_limits', { harness: 'other' }, /^harness:/);
 });
 
-test('a stale replacement returns the user edit and its version, without losing runtime state', async (t) => {
+test('a stale replacement gives a compact conflict and version without losing runtime state', async (t) => {
   const { service, id, read, call } = await project(t);
   await call('start_agent', start, /There is no PLAN.md yet/);
   await call('update_plan', { ...plan, goal: 'changed' }, /^goal:/);
@@ -111,9 +111,9 @@ test('a stale replacement returns the user edit and its version, without losing 
   const stale = await call(
     'update_plan',
     { ...plan, base_version: original.version },
-    /changed since version/,
+    /PLAN.md changed/,
   );
-  assert.ok(stale.includes(edit) && stale.includes(version));
+  assert.ok(!stale.includes(edit) && stale.includes(version));
   await call('update_plan', plan, /already exists/);
   assert.equal((await read('PLAN.md')).content, edit);
   await call('start_agent', { ...start, kind: undefined }, /Nothing was started. Name its kind/);
@@ -145,6 +145,34 @@ test('a stale replacement returns the user edit and its version, without losing 
     },
     { id: 'T2', title: 'Build T2', state: 'planned', workers: [] },
   ]);
+});
+
+test('plan receipts contain only changes and overview cursors reject old pages', async (t) => {
+  const { call } = await project(t);
+  const created = JSON.parse(await call('update_plan', plan));
+  const changed = JSON.parse(
+    await call('update_plan', {
+      reason: 'Change one task',
+      base_version: created.version,
+      tasks: [{ ...tasks[1], done_when: 'Check the result' }],
+    }),
+  );
+  assert.deepEqual(
+    changed.tasks.map(({ id }: { id: string }) => id),
+    ['T2'],
+  );
+  assert.deepEqual(changed.removed, []);
+  const removed = JSON.parse(
+    await call('update_plan', {
+      reason: 'Remove one task',
+      base_version: changed.version,
+      tasks: [tasks[0]],
+      remove: ['T4'],
+    }),
+  );
+  assert.deepEqual(removed.tasks, []);
+  assert.deepEqual(removed.removed, ['T4']);
+  await call('list_agents', { after_task: 'T1' }, /Start again without after_task/);
 });
 
 test('TEAM edits are atomic, exact and idempotent, with grammar failures leaving the file alone', async (t) => {

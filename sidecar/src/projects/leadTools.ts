@@ -1563,11 +1563,11 @@ export function leadTools(
     ),
     define(
       'list_agents',
-      'Read worker states, pending requests and latest report lines. Use task for one task or request_id for the exact action of a permission request. Use after_task to page through the overview.',
+      'List unfinished tasks and pending request indexes, 12 per page. Use after_task for the next page, task for full details including completed tasks, or request_id for the exact action of a permission request.',
       z.object({
         task: task.optional(),
         request_id: bounded(100).optional(),
-        after_task: task.optional(),
+        after_task: bounded(100).optional(),
       }),
       async ({ task: onlyTask, request_id: onlyRequest, after_task: afterTask }, record) => {
         if (onlyRequest) {
@@ -1594,8 +1594,16 @@ export function leadTools(
         }
         const plan = await planFor(record);
         const { running, queued } = projects.workerCounts(projectId, record.tasks);
-        const listed = plan?.parsed.ok ? plan.parsed.value.tasks : [];
-        const start = afterTask ? listed.findIndex(({ id }) => id === afterTask) + 1 : 0;
+        const all = plan?.parsed.ok ? plan.parsed.value.tasks : [];
+        const listed = onlyTask
+          ? all
+          : all.filter(({ id }) => record.tasks.find((task) => task.id === id)?.state !== 'done');
+        const cursor = afterTask?.startsWith('open:')
+          ? listed.findIndex(({ id }) => id === afterTask.slice(5))
+          : -1;
+        if (afterTask && !onlyTask && cursor < 0)
+          throw new Error('Page cursor is no longer valid. Start again without after_task.');
+        const start = cursor + 1;
         const page = onlyTask
           ? listed.filter(({ id }) => id === onlyTask)
           : listed.slice(start, start + 12);
@@ -1612,6 +1620,25 @@ export function leadTools(
                   return live?.activity === 'busy' || !!live?.pending.length;
                 })
                 .map(async (worker) => {
+                  const live = port.worker(worker.id, worker.appSessionId);
+                  const pending = pendingRequests(worker, live);
+                  if (!onlyTask)
+                    return {
+                      worker: worker.id,
+                      state: worker.state,
+                      ...(worker.state === 'queued'
+                        ? { queue_position: queued.indexOf(worker.id) + 1 || null }
+                        : {}),
+                      ...(pending.length
+                        ? {
+                            pending: pending.map((request) => ({
+                              request_id: request.requestId,
+                              kind: request.kind,
+                              gated: request.kind === 'permission' && request.gate !== 'none',
+                            })),
+                          }
+                        : {}),
+                    };
                   const updatedAt = await projects.handoffTime(projectId, id, worker.id);
                   current(record);
                   // A done task's checkouts no longer matter: no git reads, and no staleness to report.
@@ -1620,7 +1647,7 @@ export function leadTools(
                       ? undefined
                       : (await handoffStaleness(record, worker, updatedAt)) !== null;
                   current(record);
-                  const live = port.worker(worker.id, worker.appSessionId);
+                  const currentLive = port.worker(worker.id, worker.appSessionId);
                   return {
                     worker: worker.id,
                     title: worker.title ?? title,
@@ -1628,11 +1655,11 @@ export function leadTools(
                     harness: worker.harness,
                     model: worker.modelId ?? null,
                     state: worker.state,
-                    activity: live?.activity ?? null,
+                    activity: currentLive?.activity ?? null,
                     app_session_id: worker.appSessionId ?? null,
                     queue_position: queued.indexOf(worker.id) + 1 || null,
                     worktree: worker.worktree ?? null,
-                    pending: pendingRequests(worker, live)
+                    pending: pendingRequests(worker, currentLive)
                       .slice(0, 5)
                       .map((request) => {
                         const action =
@@ -1650,7 +1677,7 @@ export function leadTools(
                     handoff_updated_at: isoTime(updatedAt),
                     handoff_stale: stale,
                     pull_request: worker.pullRequestUrl ?? null,
-                    ports: live?.ports ?? worker.ports ?? null,
+                    ports: currentLive?.ports ?? worker.ports ?? null,
                   };
                 }),
             );
@@ -1692,10 +1719,19 @@ export function leadTools(
             rule_revision: rule.ruleRevision,
             verbatim: rule.verbatim,
           })),
-          tasks,
+          tasks: onlyTask
+            ? tasks
+            : tasks.map((task) => ({
+                ...task,
+                workers: task.workers.filter(
+                  (worker) =>
+                    ['working', 'queued', 'paused'].includes(worker.state) ||
+                    ('pending' in worker && worker.pending?.length),
+                ),
+              })),
           ...(onlyTask || start + page.length >= listed.length
             ? {}
-            : { next_after_task: page.at(-1)?.id }),
+            : { next_after_task: `open:${page.at(-1)?.id}` }),
         };
       },
     ),
@@ -1733,7 +1769,7 @@ export function leadTools(
     ),
     define(
       'update_plan',
-      'Add tasks to PLAN.md or change them, at any time. Tasks you leave out stay as they are; remove drops one. After the first plan, use base_version from list_agents. If the saved plan cannot be read, the change is checked against the Project record only.',
+      'Add or change tasks in PLAN.md; omitted tasks stay, remove drops one. Returns the version, changed tasks and removed IDs. After the first plan, use base_version from list_agents. If the saved plan cannot be read, changes are checked against the Project record only.',
       planInput,
       async (input, record) => {
         const planSummary = [
@@ -1765,6 +1801,7 @@ export function leadTools(
         return {
           version: result.version,
           tasks: result.tasks.map(({ id, state }) => ({ id, state })),
+          removed: result.removed,
         };
       },
     ),

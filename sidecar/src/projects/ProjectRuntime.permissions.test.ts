@@ -65,7 +65,7 @@ test('with auto-approve off the lead is asked once per request, with no approval
   const id = ticket();
   assert.equal(record().inbox.filter((wake) => wake.nativeRequest).length, 1);
   assert.ok(!record().inbox.some((wake) => wake.text.includes('allow every command')));
-  assert.match(await call('list_agents', {}), /allow every command.*"gated":false/);
+  assert.match(await call('list_agents', { task: 'T1' }), /allow every command.*"gated":false/);
   assert.equal(h.manager.interactions.hasPending(appSessionId), true);
   assert.equal(h.manager.interactions.isAwaitingAnswer(appSessionId), false);
   for (const reason of ['no_cursor', 'replay_unavailable', 'generation_changed'] as const) {

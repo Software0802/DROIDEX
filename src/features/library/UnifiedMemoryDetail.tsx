@@ -260,12 +260,20 @@ export function UnifiedMemoryDetail({
         <Dialog
           role="alertdialog"
           initialFocusRef={cancelDeleteRef}
-          onClose={() => setDeleteEntry(null)}
+          onClose={() => {
+            setDeleteEntry(null);
+          }}
         >
           <DialogTitle>Delete this memory?</DialogTitle>
           <p className="mt-3 break-words text-body text-secondary">{deleteEntry.text}</p>
           <DialogActions>
-            <Button ref={cancelDeleteRef} variant="ghost" onClick={() => setDeleteEntry(null)}>
+            <Button
+              ref={cancelDeleteRef}
+              variant="ghost"
+              onClick={() => {
+                setDeleteEntry(null);
+              }}
+            >
               Cancel
             </Button>
             <Button

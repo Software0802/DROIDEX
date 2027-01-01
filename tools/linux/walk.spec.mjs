@@ -97,13 +97,16 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe('copy-me-77');
-    await input.pressSequentially('echo pasted=');
+    await input.pressSequentially("printf 'pasted=%s\\n' ");
     await page.keyboard.press('Control+Shift+V');
+    // The clipboard is read asynchronously: Enter waits to see what was pasted.
+    await expect(screen).toContainText("' copy-me-77");
     await input.press('Enter');
     await expect(screen).toContainText('pasted=copy-me-77');
     // Once, not again from a second paste behind it.
     await expect(screen).not.toContainText('copy-me-77copy-me-77');
-    await input.pressSequentially('sleep 100\n');
+    await input.pressSequentially('echo asleep-$((1+0)); sleep 100\n');
+    await expect(screen).toContainText('asleep-1');
     await page.keyboard.press('Control+C');
     await input.pressSequentially('echo after-$((1+1))\n');
     await expect(screen).toContainText('after-2');

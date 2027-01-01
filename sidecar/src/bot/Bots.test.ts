@@ -206,6 +206,178 @@ async function twoBots(t: TestContext) {
 const helpShown = ({ service }: OpenBot) =>
   service.peek(({ conversation }) => conversation.filter(({ kind }) => kind === 'help'));
 
+test('Home can request an idle Bot deletion and only the user can settle it', async (t) => {
+  const h = await twoBots(t);
+  const { service } = h.helper;
+  const opened = await h.send({ type: 'bot.open', botId: h.second });
+  assert.equal(opened.type, 'bot.snapshot');
+  const chat = opened.snapshot.home.activeAppSessionId;
+  assert.ok(chat);
+  const { delete_bot: request } = h.bots.serve(chat, 'home').handlers;
+  assert.ok(request);
+  const target = await h.bots.create({ name: 'Specialist', role: '', appearance: '{}' });
+  await assert.rejects(request({ bot: target }), /active Home turn/);
+
+  const hold = deferred();
+  h.holdDelivery(() => hold.promise);
+  const original = h.host.create;
+  h.host.create = (command, id, launch) => {
+    const firstTurn = launch.firstTurn;
+    if (id !== chat || !firstTurn) return original(command, id, launch);
+    return original(command, id, {
+      ...launch,
+      firstTurn: {
+        ...firstTurn,
+        dispatched: (receipt) =>
+          firstTurn.dispatched(
+            Promise.resolve(receipt).then((value) =>
+              value.status === 'accepted' ? { ...value, settled: hold.promise } : value,
+            ),
+          ),
+      },
+    });
+  };
+  try {
+    await h.send({ type: 'bot.home.send', botId: h.second, text: 'Delete the Specialist.' });
+    await until(() =>
+      h
+        .delivered()
+        .some(({ id, prompt }) => id === chat && prompt.includes('Delete the Specialist.')),
+    );
+    await assert.rejects(request({ bot: h.second }), /cannot delete itself/);
+    await assert.rejects(request({ bot: h.first }), /own Bot cannot be removed/);
+    const first = await request({ bot: 'Specialist' });
+    assert.deepEqual(await request({ bot: target }), first);
+    const [card] = (await h.snapshot(h.second)).decisions;
+    assert.equal(card.subject.kind, 'delete-bot');
+    assert.ok(card.awaitsUser);
+    assert.ok(h.bots.roster().some(({ botId }) => botId === target));
+    await assert.rejects(
+      service.beginDecisionSettlement(
+        card.id,
+        card.revision,
+        { by: 'rule', eventId: 'rule' },
+        { kind: 'approve' },
+      ),
+      /Only the user/,
+    );
+    const approve = () =>
+      h.send({
+        type: 'bot.decision.settle',
+        botId: h.second,
+        decisionId: card.id,
+        revision: card.revision,
+        choice: { kind: 'approve' },
+      });
+    const [answer, repeat] = await Promise.all([approve(), approve()]);
+    assert.equal(answer.type, 'bot.decision.settled');
+    assert.equal(repeat.type, 'bot.decision.settled');
+    assert.deepEqual(repeat.decision, answer.decision);
+    assert.equal(answer.decision.state, 'approved');
+    assert.ok(!h.bots.roster().some(({ botId }) => botId === target));
+    assert.ok(!(await readdir(h.folder)).includes(`${target}.json`));
+  } finally {
+    hold.resolve();
+    h.host.create = original;
+  }
+});
+
+test('a deletion card stays expired after the switch is turned back on or its target finishes work', async (t) => {
+  const h = await twoBots(t);
+  const request = (turn: string) => h.desk.requestRemoval(h.second, turn, () => undefined);
+  const approve = ({ id, revision }: Awaited<ReturnType<typeof request>>) =>
+    h.send({
+      type: 'bot.decision.settle',
+      botId: h.first,
+      decisionId: id,
+      revision,
+      choice: { kind: 'approve' },
+    });
+  const setting = (on: boolean) => h.send({ type: 'bot.deletes.set', botId: h.first, on });
+  assert.equal((await h.snapshot(h.first)).deletesBots, true);
+  const disabled = await request('first');
+  await setting(false);
+  await assert.rejects(request('blocked'), /turned off/);
+  assert.equal((await h.snapshot(h.second)).deletesBots, true);
+  const child = await h.desk.create({ name: 'Inherited', role: '' }, 'inherited', () => undefined);
+  assert.ok('botId' in child && typeof child.botId === 'string');
+  assert.equal((await h.snapshot(child.botId)).deletesBots, false);
+  await setting(true);
+  assert.match(JSON.stringify(await approve(disabled)), /turned off/);
+
+  const busy = await request('idle');
+  const { messageId } = await h.helper.service.queueHomeMessage('Hold for later');
+  await assert.rejects(request('busy'), /work in progress or waiting/);
+  await h.helper.service.withdrawHomeMessage(messageId);
+  await h.bots.idle();
+  assert.match(JSON.stringify(await approve(busy)), /work/);
+  const changed = await request('before rename');
+  await h.helper.service.updateProfile(0, { name: 'Renamed' });
+  await h.bots.idle();
+  assert.match(JSON.stringify(await approve(changed)), /changed/);
+
+  const source = h.opened.get(child.botId)?.runtime.desk;
+  assert.ok(source);
+  await h.send({ type: 'bot.deletes.set', botId: child.botId, on: true });
+  const outgoing = await source.requestRemoval(h.second, 'before removal', () => undefined);
+  await h.bots.remove(child.botId);
+  const orphaned = await h.send({
+    type: 'bot.decision.settle',
+    botId: child.botId,
+    decisionId: outgoing.id,
+    revision: outgoing.revision,
+    choice: { kind: 'approve' },
+  });
+  assert.match(JSON.stringify(orphaned), /removed/);
+  await h.helper.service.queueHomeMessage('Still queued when manually removed');
+  await h.bots.remove(h.second);
+  assert.ok(!h.bots.roster().some(({ botId }) => botId === h.second));
+});
+
+test('restart preserves open cards and only completes deletions whose approved marker was saved', async (t) => {
+  const h = await twoBots(t);
+  const begun = await h.desk.requestRemoval(h.second, 'before quit', () => undefined);
+  const next = await h.bots.create({ name: 'After approval', role: '', appearance: '{}' });
+  const marked = await h.desk.requestRemoval(next, 'before quit', () => undefined);
+  const idle = await h.bots.create({ name: 'Still waiting', role: '', appearance: '{}' });
+  const open = await h.desk.requestRemoval(idle, 'before quit', () => undefined);
+  for (const { id, revision } of [begun, marked])
+    await h.asker.service.beginDecisionSettlement(
+      id,
+      revision,
+      { by: 'user', eventId: id },
+      { kind: 'approve' },
+    );
+  await h.opened
+    .get(next)
+    ?.service.markRemoving({ decisionId: marked.id, requireCurrent: () => undefined });
+  h.bots.stop();
+  await h.bots.settled();
+  await h.bots.idle();
+
+  const restored = await h.load();
+  await restored.bots.start();
+  assert.deepEqual(
+    restored.bots.roster().map(({ botId }) => botId),
+    [h.first, h.second, idle],
+  );
+  assert.ok(!(await readdir(h.folder)).includes(`${next}.json`));
+  const { decisions } = await restored.snapshot(h.first);
+  const byId = new Map(decisions.map((decision) => [decision.id, decision]));
+  assert.equal(byId.get(open.id)?.awaitsUser, true);
+  assert.equal(byId.get(marked.id)?.state, 'approved');
+  assert.match(byId.get(begun.id)?.unavailableReason ?? '', /closed before deletion began/);
+  const retry = await restored.send({
+    type: 'bot.decision.settle',
+    botId: h.first,
+    decisionId: marked.id,
+    revision: marked.revision,
+    choice: { kind: 'approve' },
+  });
+  assert.equal(retry.type, 'bot.decision.settled');
+  assert.equal(retry.decision.state, 'approved');
+});
+
 test('only the question goes to the asked Bot and only its answer comes back, on the lower permission', async (t) => {
   const h = await twoBots(t);
   const ask = () => h.desk.ask(h.second, QUESTION, 'low', 'turn', () => undefined);

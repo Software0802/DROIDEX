@@ -95,6 +95,11 @@ export function PermissionSettings({ snapshot }: { snapshot: BotSnapshot }) {
             save={(on) => bot.setCreatesBots(on)}
           />
           <PermissionSwitch
+            label="Delete Bots"
+            checked={snapshot.deletesBots}
+            save={(on) => bot.setDeletesBots(on)}
+          />
+          <PermissionSwitch
             label="Message other Bots"
             checked={snapshot.asksBots}
             save={(on) => bot.setAsksBots(on)}

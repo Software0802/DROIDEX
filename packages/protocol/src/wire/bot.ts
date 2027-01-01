@@ -304,6 +304,12 @@ export const botHarnessOptionSchema = z.object({
 
 const decisionSubjectSchema = z.discriminatedUnion('kind', [
   z.object({
+    kind: z.literal('delete-bot'),
+    botId: botIdSchema,
+    name: z.string(),
+    revision,
+  }),
+  z.object({
     kind: z.literal('native-permission'),
     chat,
     requestId: wireId,
@@ -384,6 +390,7 @@ export const botDecisionViewSchema = z
       .strict()
       .optional(),
     result: z.enum(BOT_DECISION_RESULTS).optional(),
+    unavailableReason: z.string().optional(),
     createdAt: at,
   })
   .strict();
@@ -611,6 +618,7 @@ export const botSnapshotSchema = z.object({
   tidy: botTidySchema,
   /** Whether it may create a Bot from its Home. Earlier hosts cannot create from Home. */
   createsBots: z.boolean().default(false),
+  deletesBots: z.boolean().default(false),
   /** Whether it may put a question to another Bot. */
   asksBots: z.boolean(),
   home: botHomeSchema,
@@ -620,7 +628,7 @@ export const botSnapshotSchema = z.object({
   reminders: z.array(botReminderSchema),
   quota: z.array(botQuotaLineSchema),
   customize: z.array(botHarnessOptionSchema),
-  /** Open and deferred decisions. */
+  /** Open and deferred decisions, and the recorded outcomes of Bot deletion requests. */
   decisions: z.array(botDecisionViewSchema),
   activity: z.array(botActivityRowSchema),
 });
@@ -636,6 +644,7 @@ export const botEventSchema = z.discriminatedUnion('kind', [
         memory: true,
         tidy: true,
         createsBots: true,
+        deletesBots: true,
         asksBots: true,
         home: true,
         delegation: true,
@@ -780,6 +789,7 @@ export const botCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('bot.tidy.now'), ...request }).strict(),
   z.object({ type: z.literal('bot.tidy.undo'), ...request }).strict(),
   z.object({ type: z.literal('bot.creates.set'), ...request, on: z.boolean() }).strict(),
+  z.object({ type: z.literal('bot.deletes.set'), ...request, on: z.boolean() }).strict(),
   /** Whether this Bot may put a question to another one. */
   z.object({ type: z.literal('bot.asks.set'), ...request, on: z.boolean() }).strict(),
   /** Ends a question between two Bots that is not answered yet, from either side. */

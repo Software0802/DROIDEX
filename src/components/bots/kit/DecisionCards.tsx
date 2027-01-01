@@ -147,6 +147,7 @@ export function ApprovalCard({
   request,
   from,
   answers,
+  closedNote,
   icon: Icon = ShieldCheck,
 }: {
   request: ApprovalRequest;
@@ -154,6 +155,7 @@ export function ApprovalCard({
   from?: ReactNode;
   /** The one to take first, then the ways out. None once it is settled. */
   answers: ApprovalAnswer[];
+  closedNote?: string;
   icon?: IconComponent;
 }) {
   const { state, title, action, command, reason } = request;
@@ -184,6 +186,11 @@ export function ApprovalCard({
               }
         }
       />
+      {closedNote && (
+        <BotCardBody>
+          <p className="text-pretty text-body text-muted">{closedNote}</p>
+        </BotCardBody>
+      )}
       <AnimatePresence initial={false}>
         {(open || unfolded) && (
           // Its buttons go with it as it folds.

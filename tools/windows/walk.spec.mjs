@@ -163,6 +163,8 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
 
     await test.step('commit the worker change in the desktop terminal', async () => {
       await page.getByRole('button', { name: new RegExp(`^Open ${task}`) }).last().click();
+      await expect(page.getByTestId('project-worker-detail')).toBeVisible();
+      await page.getByRole('button', { name: /^你好，Windows/ }).click();
       let { input, screen } = terminal(page);
       if (!(await input.isVisible())) {
         await click('button', 'Toggle utility pane');
@@ -170,7 +172,8 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
         ({ input, screen } = terminal(page));
       }
       await expect(screen).toHaveText(/\S/);
-      await input.pressSequentially('git add walkthrough.mjs && git commit -m "Windows walkthrough"');
+      const gitInWorker = `git -C "${worker}"`;
+      await input.pressSequentially(`${gitInWorker} add -- walkthrough.mjs && ${gitInWorker} commit -m "Windows walkthrough"`);
       await input.press('Enter');
       await expect.poll(() => git(worker, 'log', '-1', '--format=%s').trim()).toBe('Windows walkthrough');
       expect(git(worker, 'status', '--porcelain')).toBe('');

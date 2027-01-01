@@ -189,7 +189,9 @@ export class MergedWorktreeCleanup {
           remoteEligible(worker) &&
           plan.entries.some(
             (entry) =>
-              entry.resourceKind === 'remote-branch' && entry.verdict === 'eligible-candidate',
+              entry.resourceKind === 'remote-branch' &&
+              entry.verdict === 'eligible-candidate' &&
+              entry.missingPermission === null,
           );
         const cleanLocal =
           worker.cleanup?.state !== 'removed' &&

@@ -74,7 +74,7 @@ interface HomeSettingsResult {
 
 export function homeCommand(
   settings: BotHomeSettings,
-  { profile, homeFolder }: Pick<BotRecord, 'profile' | 'homeFolder'>,
+  { profile, homeFolder, delegation }: Pick<BotRecord, 'profile' | 'homeFolder' | 'delegation'>,
 ): SessionCreateCommand {
   if (homeFolder === undefined) throw new Error('Bot could not make its own folder.');
   const { login, modelId, reasoningEffort } = settings;
@@ -90,7 +90,7 @@ export function homeCommand(
     modelId,
     ...(reasoningEffort && { reasoningEffort }),
     interactionMode: 'auto',
-    autonomy: HOME_AUTONOMY,
+    autonomy: delegation.autonomy ?? HOME_AUTONOMY,
   };
 }
 

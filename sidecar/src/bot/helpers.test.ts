@@ -110,6 +110,19 @@ test("an agent runs its own helpers and nobody else's", async (t) => {
   // It goes no further by itself than the agent it helps.
   assert.equal(helper.autonomy, 'medium');
 
+  // A Bot's own limit applies even when its agent asked for a higher level.
+  const delegation = h.service.readRecord().delegation;
+  await h.service.updateDelegation(delegation.revision, { ...delegation, autonomy: 'off' });
+  assert.deepEqual(
+    h.service.peek((bot) => {
+      const child = activeChild(bot, chat);
+      return child && [autonomyNow(bot, child), isHeldByUser(bot, child)];
+    }),
+    ['off', true],
+  );
+  const restricted = h.service.readRecord().delegation;
+  await h.service.updateDelegation(restricted.revision, { ...restricted, autonomy: 'high' });
+
   assert.equal((await tools('chat_read', { chat })).helps, owner);
   await tools('chat_message', { chat, text: 'Use the other file.' });
   assert.match(h.heard(chat)[0], /Use the other file\./);

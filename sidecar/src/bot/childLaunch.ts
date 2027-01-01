@@ -58,7 +58,7 @@ import {
   isScratchFolder,
   requireNotAnotherBots,
 } from './childFolder.js';
-import { requireChildDispatch, requireChildScope } from './childScope.js';
+import { autonomyNow, requireChildDispatch, requireChildScope } from './childScope.js';
 import { unreleasedUserStop } from './commitments.js';
 import type { BotWatches } from './watches.js';
 
@@ -768,8 +768,11 @@ export class BotChildLauncher {
   private async create(child: BotChildLaunch, deliveryId: string, isCurrent: () => boolean) {
     const { settings, workspace, appSessionId, commitmentId } = child;
     // Set lower since it was reserved, it starts there.
-    const { autonomy } =
-      this.service.peek((bot) => activeChild(bot, appSessionId))?.pending ?? child;
+    const autonomy = this.service.peek((bot) =>
+      autonomyNow(bot, activeChild(bot, appSessionId) ?? child),
+    );
+    const refusal = autonomyRefusal(child.kind, settings.login.provider, autonomy);
+    if (refusal) throw new Error(refusal);
     const first: { receipt?: Promise<AutomationDeliveryReceipt> } = {};
     const failed = (reason: string, cause?: unknown) =>
       new Error(

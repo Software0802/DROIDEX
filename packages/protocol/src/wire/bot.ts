@@ -225,6 +225,8 @@ const botDelegationInputSchema = z
     workspaces: z.array(absolutePath),
     /** Bot need not ask before it works in another folder. An update without it leaves it as it is. */
     anyFolder: z.boolean().optional(),
+    /** The most this Bot may do without the user. Missing in older records means Full access. */
+    autonomy: autonomySchema.optional(),
     /** Harnesses with no usage meters may run unattended work. */
     unmetered: z.boolean(),
     /** Paid extra usage past a plan's limit may be spent. */

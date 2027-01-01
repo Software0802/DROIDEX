@@ -74,7 +74,11 @@ export class UserApprovals {
     if (reachesAnotherBot(approval, this.service.ownData(), own.cwd)) return undefined;
     if (botStepRunsUnreviewed(approval.request.kind, approval.request.raw)) return [];
     return isJudged(approval)
-      ? allowedMerges(approval, { cwd: own.cwd }, HOME_AUTONOMY)
+      ? allowedMerges(
+          approval,
+          { cwd: own.cwd },
+          this.service.peek((bot) => bot.delegation.autonomy ?? HOME_AUTONOMY),
+        )
       : undefined;
   }
 

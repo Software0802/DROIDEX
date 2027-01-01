@@ -290,6 +290,7 @@ export class Bots {
   /** A new Bot starts with the accounts the first one may use, and none of what it saved. */
   private newRecord(name: string, role: string, appearance: string): BotRecord {
     const record = newBotRecord();
+    record.delegation.autonomy = 'off';
     // A new Bot tidies its memory on its own; one that was there before does not until asked.
     setTidySchedule(record, 3, Date.now());
     const first = this.entries.get(this.firstId);
@@ -300,6 +301,7 @@ export class Bots {
         revision: 0,
         workspaces: [],
         anyFolder: false,
+        autonomy: 'off',
         extraUsage: false,
       };
     }

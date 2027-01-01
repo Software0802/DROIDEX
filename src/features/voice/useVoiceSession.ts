@@ -7,6 +7,7 @@ import {
   type AppState,
 } from '../../hooks/useStore';
 import type { VoiceNarration } from '@droidex/protocol';
+import type { MicrophoneProblem } from '../dictation/microphone';
 import { useMicStream } from './useMicStream';
 import { isAssistantSpeaking, voiceSessionOf, type VoiceStatus } from './voiceSessions';
 
@@ -53,7 +54,8 @@ export interface VoiceSession {
   voices: string[];
   defaultVoice?: string;
   muted: boolean;
-  micDenied: boolean;
+  microphoneIssue?: MicrophoneProblem;
+  waitingForPermission: boolean;
   /** The live microphone, so a surface can show what it hears. */
   micStream: MediaStream | null;
   /** What the provider is saying, so a surface can show that too. */
@@ -93,18 +95,20 @@ export function useVoiceSession(
     ),
     shallowEqual,
   );
-  const [wanted, setWantedState] = useState(false);
+  const [wanted, setWantedState] = useState<symbol | null>(null);
   // Handing the conversation to another chat ends the old attempt and starts
   // the new one in the same commit, so `start` cannot read `wanted` from a
   // render that has not seen the end yet.
-  const wantedRef = useRef(false);
+  const wantedRef = useRef<symbol | null>(null);
   const setWanted = useCallback((next: boolean) => {
-    wantedRef.current = next;
-    setWantedState(next);
+    wantedRef.current = next ? Symbol() : null;
+    setWantedState(wantedRef.current);
   }, []);
   const [replyStream, setReplyStream] = useState<MediaStream | null>(null);
   const [muted, setMuted] = useState(false);
+  const [microphoneIssue, setMicrophoneIssue] = useState<MicrophoneProblem>();
   const mic = useMicStream(wanted);
+  const micStream = mic?.stream ?? null;
   const negotiationRef = useRef<Negotiation | null>(null);
   const answerRef = useRef<AnswerWaiter | null>(null);
 
@@ -138,12 +142,13 @@ export function useVoiceSession(
   const start = useCallback(() => {
     if (!appSessionId || wantedRef.current) return;
     setMuted(false);
+    setMicrophoneIssue(undefined);
     setWanted(true);
     dispatch({ type: 'VOICE_CONNECTING', appSessionId });
   }, [appSessionId, dispatch, setWanted]);
 
   const toggleMuted = useCallback(() => {
-    setMuted((current) => !current);
+    if (wantedRef.current) setMuted((current) => !current);
   }, []);
 
   const refreshVoices = useCallback(() => {
@@ -172,31 +177,26 @@ export function useVoiceSession(
   // Muting keeps the track on the peer connection; dropping it would end the
   // conversation instead of pausing it.
   useEffect(() => {
-    const stream = mic.stream;
-    if (!stream) return;
-    for (const track of stream.getAudioTracks()) track.enabled = !muted;
-  }, [mic.stream, muted]);
+    for (const track of micStream?.getAudioTracks() ?? []) track.enabled = !muted;
+  }, [micStream, muted]);
 
   useEffect(() => {
-    if (!wanted || !mic.denied || !appSessionId) return;
-    dispatch({
-      type: 'VOICE_ERROR',
-      appSessionId,
-      message: 'DROIDEX could not use the microphone.',
-    });
+    if (!wanted || !mic?.problem) return;
+    setMicrophoneIssue(mic.problem);
     stopRef.current();
-  }, [appSessionId, dispatch, mic.denied, wanted]);
+  }, [mic?.problem, wanted]);
 
   // The provider hung up: let go of the microphone and the peer connection.
   useEffect(() => {
-    if (session.status === 'closed' && wanted) stopRef.current();
-  }, [session.status, wanted]);
+    if (session.status !== 'closed' || !wanted || !appSessionId) return;
+    if (!error)
+      dispatch({ type: 'VOICE_ERROR', appSessionId, message: 'The voice connection ended.' });
+    stopRef.current();
+  }, [appSessionId, dispatch, error, session.status, wanted]);
 
   useEffect(() => {
     if (!wanted || !appSessionId || negotiationRef.current) return;
-    const stream = mic.stream;
-    // After a restart the mic hook reports the previous stream for a render;
-    // its tracks are already stopped, so wait for the live one.
+    const stream = micStream;
     if (!stream?.getAudioTracks().some((track) => track.readyState === 'live')) return;
 
     const negotiation: Negotiation = {
@@ -220,7 +220,8 @@ export function useVoiceSession(
       });
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState !== 'failed') return;
+      if (pc.connectionState !== 'failed' && pc.connectionState !== 'disconnected') return;
+      if (!current()) return;
       dispatch({ type: 'VOICE_ERROR', appSessionId, message: 'The voice connection dropped.' });
       stopRef.current();
     };
@@ -232,7 +233,10 @@ export function useVoiceSession(
     const negotiate = async () => {
       pc.createDataChannel('oai-events');
       for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
-      await pc.setLocalDescription(await pc.createOffer());
+      const localOffer = await pc.createOffer();
+      if (!current()) return;
+      await pc.setLocalDescription(localOffer);
+      if (!current()) return;
       await gatherIceCandidates(pc);
       if (!current()) {
         closeNegotiation(negotiation);
@@ -257,7 +261,7 @@ export function useVoiceSession(
       dispatch({ type: 'VOICE_ERROR', appSessionId, message: messageOf(cause) });
       stopRef.current();
     });
-  }, [appSessionId, dispatch, mic.stream, narration, voice, wanted]);
+  }, [appSessionId, dispatch, micStream, narration, voice, wanted]);
 
   // Handing the conversation to another chat, or an unmount, ends it; nothing
   // else runs this, so a live attempt survives unrelated re-renders.
@@ -271,15 +275,27 @@ export function useVoiceSession(
       voices: session.voices,
       defaultVoice: session.defaultVoice,
       muted,
-      micDenied: mic.denied,
-      micStream: mic.stream,
+      microphoneIssue,
+      waitingForPermission: mic?.waiting === true,
+      micStream,
       replyStream,
       start,
       stop,
       toggleMuted,
       refreshVoices,
     }),
-    [mic.denied, mic.stream, muted, refreshVoices, replyStream, session, start, stop, toggleMuted],
+    [
+      mic?.waiting,
+      microphoneIssue,
+      micStream,
+      muted,
+      refreshVoices,
+      replyStream,
+      session,
+      start,
+      stop,
+      toggleMuted,
+    ],
   );
 }
 

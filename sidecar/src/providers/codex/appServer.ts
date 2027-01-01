@@ -46,6 +46,7 @@ interface PendingRequest {
 }
 
 export class AppServerClient {
+  version?: string;
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<number, PendingRequest>();
   private readonly notificationHandlers = new Map<string, (params: unknown) => void>();

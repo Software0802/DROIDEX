@@ -3,6 +3,7 @@ import { followDictationKey, type DictationState } from './controller';
 import { focusedDictationField, onFieldRemoved, type DictationField } from './fields';
 import { MicRecorder } from './micRecorder';
 import { keysLabel } from '../../lib/shortcuts';
+import { microphoneProblem } from './microphone';
 
 export interface DictationNotice {
   kind: 'state' | 'denied' | 'restricted' | 'unavailable' | 'error' | 'model';
@@ -10,7 +11,7 @@ export interface DictationNotice {
 }
 const notices = new WeakMap<DictationField, DictationNotice>();
 const listeners = new Set<() => void>();
-const hosts = new Set<{ isCallActive: () => boolean }>();
+const hosts = new Set<{ isCallActive: () => boolean; toggleMuted?: () => void }>();
 let settings: DictationSettings | undefined;
 let installed: boolean | undefined;
 let target: DictationField | undefined;
@@ -88,13 +89,13 @@ export async function saveDictationSettings(next: DictationSettings): Promise<vo
 }
 
 /** First mounted composer starts the window listener; the last one removes it. */
-export function attachDictation(isCallActive: () => boolean): () => void {
+export function attachDictation(isCallActive: () => boolean, toggleMuted?: () => void): () => void {
   const api = dictationApi();
   if (!api)
     return () => {
       /* Nothing was attached. */
     };
-  const host = { isCallActive };
+  const host = { isCallActive, toggleMuted };
   hosts.add(host);
   if (!stop) {
     generation++;
@@ -132,28 +133,17 @@ export function attachDictation(isCallActive: () => boolean): () => void {
         transcribe: (samples, rate, signal) => transcribe(api, samples, rate, signal),
         onState: stateChange,
         onError: (error) => {
-          const name = error instanceof Error ? error.name : '';
-          if (name === 'NotAllowedError' || name === 'SecurityError') {
-            const field = target;
-            const attempt = noticeGeneration;
-            void api
-              .microphoneStatus()
-              .catch(() => 'unknown' as const)
-              .then((status) => {
-                if (target !== field || attempt !== noticeGeneration) return;
-                notice(field, {
-                  kind: status === 'restricted' ? 'restricted' : 'denied',
-                  text: '',
-                });
-              });
-          } else if (name === 'NotFoundError') {
-            notice(target, {
-              kind: 'unavailable',
-              text: '',
-            });
-          } else {
-            notice(target, { kind: 'error', text: 'Voice input could not finish. Try again.' });
-          }
+          const field = target;
+          const attempt = noticeGeneration;
+          void microphoneProblem(error).then((kind) => {
+            if (target !== field || attempt !== noticeGeneration) return;
+            notice(
+              field,
+              kind === 'failed'
+                ? { kind: 'error', text: 'Voice input could not finish. Try again.' }
+                : { kind, text: '' },
+            );
+          });
         },
         onPieceError: () => {
           issue = 'missing';
@@ -173,6 +163,10 @@ export function attachDictation(isCallActive: () => boolean): () => void {
           settings?.enabled === true &&
           installed === true &&
           ![...hosts].some((item) => item.isCallActive()),
+        callMuteAction: () =>
+          settings?.enabled
+            ? [...hosts].find((item) => item.toggleMuted && item.isCallActive())?.toggleMuted
+            : undefined,
         onUnavailable: () => {
           target = focusedDictationField();
           if (!settings) {
@@ -183,13 +177,7 @@ export function attachDictation(isCallActive: () => boolean): () => void {
             return;
           }
           if (!settings.enabled) return;
-          if ([...hosts].some((item) => item.isCallActive())) {
-            notice(target, {
-              kind: 'error',
-              text: 'Voice input is unavailable during a call.',
-            });
-            return;
-          }
+          if ([...hosts].some((item) => item.isCallActive())) return;
           if (!installed) {
             notice(target, {
               kind: 'model',

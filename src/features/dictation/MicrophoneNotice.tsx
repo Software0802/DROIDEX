@@ -1,32 +1,23 @@
 import { Notice } from '../../components/ui/Notice';
-import { hostNoun } from '../../lib/hostComputer';
+import { microphoneMessage, microphoneSettingsAction, type MicrophoneProblem } from './microphone';
 
 export function MicrophoneNotice({
   reason,
   onOpenSettings,
   onDismiss,
 }: {
-  reason: 'denied' | 'restricted' | 'unavailable';
+  reason: MicrophoneProblem;
   onOpenSettings: () => void;
   onDismiss: () => void;
 }) {
-  if (reason === 'denied') {
-    return (
-      <Notice
-        problem
-        onDismiss={onDismiss}
-        action={{ label: 'Open System Settings', onClick: onOpenSettings }}
-      >
-        Microphone access is off. In System Settings, open Privacy &amp; Security → Microphone and
-        allow DROIDEX.
-      </Notice>
-    );
-  }
+  const settings = reason === 'denied' ? microphoneSettingsAction() : undefined;
   return (
-    <Notice problem onDismiss={onDismiss}>
-      {reason === 'restricted'
-        ? `Microphone access is restricted by this ${hostNoun()}’s settings.`
-        : 'No microphone is available. Connect one and try again.'}
+    <Notice
+      problem
+      onDismiss={onDismiss}
+      action={settings && { label: settings.label, onClick: onOpenSettings }}
+    >
+      {microphoneMessage(reason)}
     </Notice>
   );
 }

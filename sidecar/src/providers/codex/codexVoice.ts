@@ -11,9 +11,14 @@ import type { ProviderVoice, ProviderVoiceEvent, ProviderVoiceStart } from '../s
 import { errMsg } from '../../errors.js';
 import type { AppServerClient } from './appServer.js';
 
-// Realtime v3 is the version that supports voices, spoken handoffs and the
-// narration modes; v1 and v2 ignore the handoff setting.
+// Realtime v3 supports spoken handoffs and narration modes.
 const VERSION = 'v3';
+
+// Codex 0.174.0 removed voice from thread/realtime/start.
+function supportsVoiceSelection(version: string | undefined): boolean {
+  const minor = version?.match(/^0\.(\d+)\.\d+/)?.[1];
+  return minor !== undefined && Number(minor) < 174;
+}
 
 // What the voice is told when a conversation opens. It knows the thread it
 // sits on, but nothing about the app it is speaking inside, so this says where
@@ -41,6 +46,11 @@ interface VoicesResponse {
   defaultV1?: string;
 }
 
+interface VoiceAttempt {
+  name: string;
+  opened: boolean;
+}
+
 function textOf(params: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
     const value = params[key];
@@ -55,9 +65,6 @@ function roleOf(params: Record<string, unknown>): 'user' | 'assistant' {
 
 export class CodexVoice implements ProviderVoice {
   private readonly listeners = new Set<(event: ProviderVoiceEvent) => void>();
-  // True from the moment a conversation is asked for, not from the moment it
-  // connects: a hang-up during the handshake still has to reach Codex.
-  private live = false;
   // Each stop produces a `closed` of its own. The app already knows, so those
   // are counted off instead of published: the next conversation on this thread
   // must not be closed by the last one's acknowledgement, however late it
@@ -67,7 +74,9 @@ export class CodexVoice implements ProviderVoice {
   // an attempt still on its way up finds itself replaced and stands down
   // wherever it had got to. `opened` says whether Codex has been asked for the
   // conversation yet, which is when there starts to be something to close.
-  private attempt?: { name: string; opened: boolean };
+  private attempt?: VoiceAttempt;
+  private wireAttempt?: VoiceAttempt;
+  private wire: Promise<void> = Promise.resolve();
 
   // `threadId` is read at call time: the thread opens after the session is
   // constructed, and a resume replaces it.
@@ -79,17 +88,14 @@ export class CodexVoice implements ProviderVoice {
     private readonly applyThreadSettings: () => Promise<void>,
   ) {
     this.client.onNotification('thread/realtime/sdp', (params) => {
-      // Codex's answer names no attempt, so the one still being opened is
-      // whose it is. A late answer for an attempt already replaced is
-      // published under that attempt's name and ignored by the renderer.
-      const attempt = this.attempt?.name;
-      if (attempt && isRecord(params) && typeof params.sdp === 'string')
-        this.publish({ kind: 'answer', sdp: params.sdp, attempt });
+      const attempt = this.wireAttempt;
+      if (attempt && attempt === this.attempt && isRecord(params) && typeof params.sdp === 'string')
+        this.publish({ kind: 'answer', sdp: params.sdp, attempt: attempt.name });
     });
     this.client.onNotification('thread/realtime/started', () => {
       // A `started` that lands after the hang-up belongs to a conversation
       // nobody is holding any more.
-      if (this.live) this.publish({ kind: 'started' });
+      if (this.attempt && this.attempt === this.wireAttempt) this.publish({ kind: 'started' });
     });
     this.client.onNotification('thread/realtime/transcript/delta', (params) => {
       if (!isRecord(params)) return;
@@ -114,12 +120,16 @@ export class CodexVoice implements ProviderVoice {
         this.expectedCloses -= 1;
         return;
       }
-      this.live = false;
+      const attempt = this.wireAttempt;
+      this.wireAttempt = undefined;
+      if (!attempt || this.attempt !== attempt) return;
+      this.attempt = undefined;
       this.publish({ kind: 'closed' });
     });
   }
 
   async listVoices(): Promise<{ voices: string[]; defaultVoice?: string }> {
+    if (!supportsVoiceSelection(this.client.version)) return { voices: [] };
     const response = await this.client.request<VoicesResponse>('thread/realtime/listVoices', {});
     return {
       voices: response.voices[VERSION] ?? response.voices.v1 ?? [],
@@ -128,12 +138,7 @@ export class CodexVoice implements ProviderVoice {
   }
 
   isLive(): boolean {
-    return this.live;
-  }
-
-  private forget(): void {
-    this.live = false;
-    this.attempt = undefined;
+    return this.attempt !== undefined;
   }
 
   async start({
@@ -149,33 +154,39 @@ export class CodexVoice implements ProviderVoice {
     // has already let go of.
     const attempt = { name, opened: false };
     this.attempt = attempt;
-    this.live = true;
     // The turns this conversation hands over run on the thread's own settings,
     // so a conversation that could not write them would work on the wrong
     // model, or outside the autonomy the chat is set to. It does not open.
-    await this.applyThreadSettings().catch((error: unknown) => {
-      if (this.attempt === attempt) this.forget();
+    try {
+      await this.applyThreadSettings();
+    } catch (error) {
+      if (this.attempt !== attempt) return;
+      this.attempt = undefined;
       throw new Error(`The chat's settings could not be applied for voice: ${errMsg(error)}`);
-    });
-    if (this.attempt !== attempt) return;
-    await this.client
-      .request('thread/realtime/start', {
-        threadId,
-        outputModality: 'audio',
-        version: VERSION,
-        transport: { type: 'webrtc', sdp },
-        codexResponseHandoffMode: HANDOFF_MODE[narration],
-        realtimeStartInstructions: START_INSTRUCTIONS,
-        ...(voice ? { voice } : {}),
-      })
-      .catch((error: unknown) => {
-        if (this.attempt === attempt) this.forget();
+    }
+    await this.onWire(async () => {
+      if (this.attempt !== attempt) return;
+      this.wireAttempt = attempt;
+      try {
+        await this.client.request('thread/realtime/start', {
+          threadId,
+          outputModality: 'audio',
+          version: VERSION,
+          transport: { type: 'webrtc', sdp },
+          codexResponseHandoffMode: HANDOFF_MODE[narration],
+          realtimeStartInstructions: START_INSTRUCTIONS,
+          ...(voice && supportsVoiceSelection(this.client.version) ? { voice } : {}),
+        });
+      } catch (error) {
+        this.wireAttempt = undefined;
+        if (this.attempt !== attempt) return;
+        this.attempt = undefined;
         throw error;
-      });
-    attempt.opened = true;
-    // Hung up while Codex was answering: the conversation exists now, so it is
-    // closed rather than left running with nobody listening.
-    if (this.attempt !== attempt) await this.closeConversation();
+      }
+      if (this.wireAttempt !== attempt) return;
+      attempt.opened = true;
+      if (this.attempt !== attempt) await this.closeConversation();
+    });
   }
 
   // Hanging up ends the conversation here whether or not Codex answers: the
@@ -183,19 +194,25 @@ export class CodexVoice implements ProviderVoice {
   // nothing on this side is holding one once this is called. The error still
   // reaches the caller, which reports it.
   async stop(): Promise<void> {
-    const opened = this.attempt?.opened ?? true;
-    if (!this.live) {
-      this.attempt = undefined;
-      return;
-    }
-    this.forget();
+    const attempt = this.attempt;
+    if (!attempt) return;
+    this.attempt = undefined;
     this.publish({ kind: 'closed' });
     // An attempt that has not asked Codex for the conversation yet has nothing
     // to close; cancelling it is the whole of stopping it.
-    if (opened) await this.closeConversation();
+    if (attempt.opened) await this.onWire(() => this.closeConversation());
+  }
+
+  // A stop on this thread must reach Codex before a replacement offer.
+  private onWire(operation: () => Promise<void>): Promise<void> {
+    const next = this.wire.then(operation);
+    this.wire = next.catch(() => undefined);
+    return next;
   }
 
   private async closeConversation(): Promise<void> {
+    if (!this.wireAttempt) return;
+    this.wireAttempt = undefined;
     this.expectedCloses += 1;
     try {
       await this.client.request('thread/realtime/stop', { threadId: this.requireThread() });

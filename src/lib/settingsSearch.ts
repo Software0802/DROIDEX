@@ -195,7 +195,7 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: ['download', 'speech model', 'offline'],
     desktopDictation: true,
   },
-  e('General', 'Voice', ['voice mode', 'voice picker', 'speak', 'spoken', 'talk']),
+  e('General', 'Voice mode', ['voice picker', 'speak', 'spoken', 'talk']),
   e('General', 'While it works', [
     'narration',
     'commentary',

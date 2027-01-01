@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { X } from '@droidex/icons';
 
 import { parseMcpVariables } from '../lib/mcpConfig';
@@ -16,6 +16,26 @@ const SERVER_TYPES: { value: ServerType; label: string }[] = [
   { value: 'stdio', label: 'Local command' },
 ];
 
+interface McpServerDraft {
+  serverType: ServerType;
+  name: string;
+  location: string;
+  argumentsText: string;
+  variablesText: string;
+}
+
+let savedMcpServerDraft: McpServerDraft | null = null;
+
+function isMcpServerDraftDirty(draft: McpServerDraft): boolean {
+  return (
+    draft.serverType !== 'http' ||
+    draft.name !== '' ||
+    draft.location !== '' ||
+    draft.argumentsText !== '' ||
+    draft.variablesText !== ''
+  );
+}
+
 export function AddMcpServerDialog({
   disabled,
   serverError,
@@ -27,20 +47,73 @@ export function AddMcpServerDialog({
   onCancel: () => void;
   onAdd: (server: McpServerInput) => void;
 }) {
-  const [serverType, setServerType] = useState<ServerType>('http');
-  const [name, setName] = useState('');
-  const [location, setLocation] = useState('');
-  const [argumentsText, setArgumentsText] = useState('');
-  const [variablesText, setVariablesText] = useState('');
+  const [serverType, setServerType] = useState<ServerType>(
+    () => savedMcpServerDraft?.serverType ?? 'http',
+  );
+  const [name, setName] = useState(() => savedMcpServerDraft?.name ?? '');
+  const [location, setLocation] = useState(() => savedMcpServerDraft?.location ?? '');
+  const [argumentsText, setArgumentsText] = useState(
+    () => savedMcpServerDraft?.argumentsText ?? '',
+  );
+  const [variablesText, setVariablesText] = useState(
+    () => savedMcpServerDraft?.variablesText ?? '',
+  );
   const [error, setError] = useState<string>();
   const nameRef = useRef<HTMLInputElement>(null);
   const descriptionId = useId();
+  const pendingSubmitRef = useRef(false);
+  const discardedRef = useRef(false);
+  const latestDisabledRef = useRef(disabled);
+  latestDisabledRef.current = disabled;
+  const latestServerErrorRef = useRef(serverError);
+  latestServerErrorRef.current = serverError;
+  const dirty = isMcpServerDraftDirty({
+    serverType,
+    name,
+    location,
+    argumentsText,
+    variablesText,
+  });
+
+  useLayoutEffect(() => {
+    savedMcpServerDraft = dirty
+      ? { serverType, name, location, argumentsText, variablesText }
+      : null;
+  }, [dirty, serverType, name, location, argumentsText, variablesText]);
+
+  // Keep the draft when the server rejects the add request.
+  useEffect(() => {
+    if (pendingSubmitRef.current && !disabled && serverError) {
+      pendingSubmitRef.current = false;
+    }
+  }, [disabled, serverError]);
+
+  // McpServersSettings unmounts this dialog once the add mutation settles
+  // with no error, so clear the draft on that unmount (or explicit Cancel).
+  useEffect(() => {
+    return () => {
+      if (
+        discardedRef.current ||
+        (pendingSubmitRef.current && !latestDisabledRef.current && !latestServerErrorRef.current)
+      ) {
+        savedMcpServerDraft = null;
+      }
+    };
+  }, []);
+
+  const discardAndClose = () => {
+    if (disabled) return;
+    discardedRef.current = true;
+    savedMcpServerDraft = null;
+    onCancel();
+  };
 
   const submit = () => {
     setError(undefined);
     try {
       const pairs = parseMcpVariables(variablesText);
       if (!name.trim() || !location.trim()) throw new Error('Name and connection are required.');
+      pendingSubmitRef.current = true;
       if (serverType === 'stdio') {
         onAdd({
           name: name.trim(),
@@ -56,6 +129,7 @@ export function AddMcpServerDialog({
         onAdd({ name: name.trim(), serverType, url: location.trim(), headers: pairs });
       }
     } catch (submitError) {
+      pendingSubmitRef.current = false;
       setError(submitError instanceof Error ? submitError.message : String(submitError));
     }
   };
@@ -67,6 +141,7 @@ export function AddMcpServerDialog({
       size="form"
       onClose={onCancel}
       dismissible={!disabled}
+      dismissOnBackdrop={!dirty}
       initialFocusRef={nameRef}
       aria-describedby={descriptionId}
       aria-busy={disabled}
@@ -161,7 +236,7 @@ export function AddMcpServerDialog({
         </DialogBody>
 
         <DialogActions>
-          <Button variant="ghost" onClick={onCancel} disabled={disabled}>
+          <Button variant="ghost" onClick={discardAndClose} disabled={disabled}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" loading={disabled} disabled={disabled}>

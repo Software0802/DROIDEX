@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 
 import { useStoreDispatch, useStoreSelector } from '../../../hooks/useStore';
 import type { DiffLineTarget } from '../../../components/environment/DiffBody';
-import { emptyPrReviewDraft } from '../lib/prAnnotations';
+import { emptyPrReviewDraft, type PrLineAnnotation } from '../lib/prAnnotations';
 import { prReviewKey } from '../lib/prReviewState';
 
 // The review draft (comment, line annotations and viewed-file marks) for one pull
@@ -48,6 +48,15 @@ export function usePrReviewDraft(cwd: string, number: number) {
     dispatch({ type: 'PR_REVIEW_NOTES_CLEAR', key });
   }, [dispatch, key]);
 
+  const restoreNotes = useCallback(
+    (annotations: readonly PrLineAnnotation[]) => {
+      for (const annotation of annotations) {
+        dispatch({ type: 'PR_REVIEW_NOTE_ADD', key, annotation, preserveExisting: true });
+      }
+    },
+    [dispatch, key],
+  );
+
   const toggleViewed = useCallback(
     (path: string) => {
       dispatch({ type: 'PR_FILE_VIEWED_TOGGLE', key, path });
@@ -77,6 +86,7 @@ export function usePrReviewDraft(cwd: string, number: number) {
     updateNote,
     removeNote,
     clearNotes,
+    restoreNotes,
     toggleViewed,
   };
 }

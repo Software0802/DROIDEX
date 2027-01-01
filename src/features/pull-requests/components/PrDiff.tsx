@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { PanelRight, WrapText } from '@droidex/icons';
 
@@ -8,16 +16,37 @@ import { Badge, CountBadge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { useStoreSelector } from '../../../hooks/useStore';
 import type { FileDiffEntry } from '../../../hooks/useReviewFileDiffs';
+import { dismissToast, pushToast, subscribeToasts } from '../../../lib/toast';
 import { diffLineAnchorKey, type DiffLineSide } from '../../../lib/unifiedDiff';
 import type { PrComment } from '../../../types/vcs';
 import { usePrReviewDraft } from '../hooks/usePrReviewDraft';
-import type { PrLineAnnotation } from '../lib/prAnnotations';
+import {
+  addAnnotation,
+  findAnnotationAtLine,
+  removeAnnotation,
+  updateAnnotationBody,
+  type PrLineAnnotation,
+  type PrReviewDraft,
+} from '../lib/prAnnotations';
+import { formatAnnotationValidationError, validateAnnotation } from '../lib/prAnnotationValidation';
 import { splitPrPatch, type PrPatchFile } from '../lib/prPatch';
-import { PrAnchoredContent, type PrAnnotationEditingState } from './PrAnnotation';
+import { prReviewKey } from '../lib/prReviewState';
+import {
+  PrAnchoredContent,
+  type PrAnnotationEditingState,
+  type PrAnnotationEditorActions,
+} from './PrAnnotation';
 import { PR_FILE_TREE_ID, PrFileTree } from './PrFileTree';
 import { PrReviewBar } from './PrReviewBar';
 
 const AUTO_EXPAND_MAX = 25;
+const clearUndoToasts = new Map<string, { id: number; message: string }>();
+subscribeToasts((toasts) => {
+  const live = new Set(toasts.map((toast) => toast.id));
+  for (const [key, entry] of clearUndoToasts) {
+    if (!live.has(entry.id)) clearUndoToasts.delete(key);
+  }
+});
 
 type PrDiffFileEntry = PrPatchFile & { entry: FileDiffEntry };
 
@@ -55,12 +84,24 @@ function editingForPath(
   return editing?.path === path ? editing : null;
 }
 
+function validateEditing(draft: PrReviewDraft, state: PrAnnotationEditingState) {
+  return validateAnnotation(draft, {
+    path: state.path,
+    side: state.target.side,
+    line: state.target.line,
+    body: state.body,
+    annotationId: state.annotationId,
+  });
+}
+
 const PrDiffFile = memo(
   function PrDiffFile({
     item,
     comments,
     annotations,
     editing,
+    editingError,
+    editorActions,
     open,
     active,
     view,
@@ -69,13 +110,13 @@ const PrDiffFile = memo(
     onSectionRef,
     onOpenEditor,
     onRemoveNote,
-    onSaveEditor,
-    onCancelEditor,
   }: {
     item: PrDiffFileEntry;
     comments: PrComment[];
     annotations: PrLineAnnotation[];
     editing: PrAnnotationEditingState | null;
+    editingError: string | null;
+    editorActions: PrAnnotationEditorActions;
     open: boolean;
     active: boolean;
     view: 'unified' | 'split';
@@ -84,8 +125,6 @@ const PrDiffFile = memo(
     onSectionRef: (path: string, el: HTMLDivElement | null) => void;
     onOpenEditor: (path: string, target: DiffLineTarget, annotationId: string | null) => void;
     onRemoveNote: (id: string) => void;
-    onSaveEditor: (state: PrAnnotationEditingState, body: string) => void;
-    onCancelEditor: (state: PrAnnotationEditingState) => void;
   }) {
     const path = item.file.path;
     // The API numbers inline comments on the new side of the diff; outdated
@@ -93,18 +132,15 @@ const PrDiffFile = memo(
     const fileComments = useMemo(() => inlineCommentsForPath(comments, path), [comments, path]);
     const fileNotes = useMemo(() => annotationsForPath(annotations, path), [annotations, path]);
     const editingHere = editing?.path === path ? editing : null;
+    const editingAnchorKey = editingHere
+      ? diffLineAnchorKey(editingHere.target.side, editingHere.target.line)
+      : null;
 
     const onAnnotate = useCallback(
       (target: DiffLineTarget) => {
-        // A line that already carries a note opens that note for editing
-        // instead of a blank editor that would silently replace it.
-        const existing = fileNotes.find(
-          (note) =>
-            diffLineAnchorKey(note.side, note.line) === diffLineAnchorKey(target.side, target.line),
-        );
-        onOpenEditor(path, target, existing?.id ?? null);
+        onOpenEditor(path, target, null);
       },
-      [fileNotes, onOpenEditor, path],
+      [onOpenEditor, path],
     );
 
     const anchors = useMemo(() => {
@@ -113,11 +149,9 @@ const PrDiffFile = memo(
         if (comment.line != null) keys.add(diffLineAnchorKey(commentSide(comment), comment.line));
       }
       for (const note of fileNotes) keys.add(diffLineAnchorKey(note.side, note.line));
-      if (editingHere) {
-        keys.add(diffLineAnchorKey(editingHere.target.side, editingHere.target.line));
-      }
+      if (editingAnchorKey) keys.add(editingAnchorKey);
       return keys;
-    }, [fileComments, fileNotes, editingHere]);
+    }, [fileComments, fileNotes, editingAnchorKey]);
 
     const onEditNote = useCallback(
       (note: PrLineAnnotation) => {
@@ -135,10 +169,10 @@ const PrDiffFile = memo(
           annotations={fileNotes}
           comments={fileComments}
           editing={editingHere}
+          editingError={editingError}
+          editorActions={editorActions}
           onEditNote={onEditNote}
           onRemoveNote={onRemoveNote}
-          onSaveEditor={onSaveEditor}
-          onCancelEditor={onCancelEditor}
         />
       ),
       [
@@ -146,10 +180,10 @@ const PrDiffFile = memo(
         fileNotes,
         fileComments,
         editingHere,
+        editingError,
+        editorActions,
         onEditNote,
         onRemoveNote,
-        onSaveEditor,
-        onCancelEditor,
       ],
     );
 
@@ -181,12 +215,12 @@ const PrDiffFile = memo(
       prev.active === next.active &&
       prev.view === next.view &&
       prev.wrap === next.wrap &&
+      prev.editingError === next.editingError &&
+      prev.editorActions === next.editorActions &&
       prev.onToggle === next.onToggle &&
       prev.onSectionRef === next.onSectionRef &&
       prev.onOpenEditor === next.onOpenEditor &&
       prev.onRemoveNote === next.onRemoveNote &&
-      prev.onSaveEditor === next.onSaveEditor &&
-      prev.onCancelEditor === next.onCancelEditor &&
       editingForPath(prev.editing, path) === editingForPath(next.editing, path) &&
       sameArrayItems(
         inlineCommentsForPath(prev.comments, path),
@@ -301,12 +335,14 @@ export function PrDiff({
     [diff],
   );
   const diffFiles = useMemo(() => files.map((item) => item.file), [files]);
-  const { draft, addNote, updateNote, removeNote, clearNotes, toggleViewed } = usePrReviewDraft(
-    cwd,
-    number,
+  const { draft, addNote, updateNote, removeNote, clearNotes, restoreNotes, toggleViewed } =
+    usePrReviewDraft(cwd, number);
+  const [expanded, setExpanded] = useState<Set<string>>(() =>
+    files.length > 0 && files.length <= AUTO_EXPAND_MAX
+      ? new Set(files.map((item) => item.file.path))
+      : new Set(),
   );
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [activePath, setActivePath] = useState<string | null>(null);
+  const [activePath, setActivePath] = useState<string | null>(() => files[0]?.file.path ?? null);
   const [editing, setEditing] = useState<PrAnnotationEditingState | null>(null);
   const [wrap, setWrap] = useState(false);
   const [treeVisible, setTreeVisible] = useState(!compact);
@@ -317,31 +353,187 @@ export function PrDiff({
   const [treeFilter, setTreeFilter] = useState('');
   const [treeCollapsed, setTreeCollapsed] = useState<Set<string>>(() => new Set());
   const sectionRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const editingRef = useRef<PrAnnotationEditingState | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const editorTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const focusRafRef = useRef<number | null>(null);
+  const pointerInDiffRef = useRef(false);
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
+  const knownPathsRef = useRef<Set<string>>(new Set(files.map((item) => item.file.path)));
+
+  const setEditingState = useCallback((next: PrAnnotationEditingState | null) => {
+    editingRef.current = next;
+    setEditing(next);
+  }, []);
+
+  const cancelPendingFocus = useCallback(() => {
+    if (focusRafRef.current !== null) {
+      cancelAnimationFrame(focusRafRef.current);
+      focusRafRef.current = null;
+    }
+  }, []);
+
+  const clearPointerTracking = useCallback(() => {
+    pointerCleanupRef.current?.();
+    pointerCleanupRef.current = null;
+    pointerInDiffRef.current = false;
+  }, []);
+
+  const focusEditorTextarea = useCallback(
+    (scrollIntoView: boolean) => {
+      cancelPendingFocus();
+      focusRafRef.current = requestAnimationFrame(() => {
+        focusRafRef.current = null;
+        const node = editorTextareaRef.current;
+        if (!node) return;
+        if (scrollIntoView) node.scrollIntoView({ block: 'nearest' });
+        node.focus();
+      });
+    },
+    [cancelPendingFocus],
+  );
+
+  // Closing the editor returns focus to the annotate button of its line, the
+  // control that opened it — Escape and Save back out to where the keyboard user was.
+  const focusAnnotateButton = useCallback(
+    (state: Pick<PrAnnotationEditingState, 'path' | 'target'>) => {
+      cancelPendingFocus();
+      focusRafRef.current = requestAnimationFrame(() => {
+        focusRafRef.current = null;
+        if (editingRef.current !== null) return;
+        const key = diffLineAnchorKey(state.target.side, state.target.line);
+        const section = sectionRefs.current.get(state.path);
+        const button = section?.querySelector(`[data-diff-line="${key}"]`);
+        if (button instanceof HTMLElement) button.focus();
+      });
+    },
+    [cancelPendingFocus],
+  );
+
+  const persistEditing = useCallback(
+    (state: PrAnnotationEditingState): PrReviewDraft => {
+      const currentDraft = draftRef.current;
+      const existsById =
+        state.annotationId != null &&
+        currentDraft.annotations.some((item) => item.id === state.annotationId);
+      let nextDraft: PrReviewDraft;
+      if (existsById && state.annotationId) {
+        updateNote(state.annotationId, state.body);
+        nextDraft = updateAnnotationBody(currentDraft, state.annotationId, state.body);
+      } else {
+        addNote({ ...state.target, path: state.path }, state.body);
+        nextDraft = addAnnotation(currentDraft, {
+          path: state.path,
+          side: state.target.side,
+          line: state.target.line,
+          code: state.target.text,
+          body: state.body,
+        });
+      }
+      draftRef.current = nextDraft;
+      return nextDraft;
+    },
+    [addNote, updateNote],
+  );
+
+  const commitEditing = useCallback(
+    (options: { restoreFocus: boolean }): boolean => {
+      const current = editingRef.current;
+      if (!current) return true;
+      if (!current.body.trim()) {
+        setEditingState(null);
+        if (options.restoreFocus) focusAnnotateButton(current);
+        return true;
+      }
+      const problem = validateEditing(draftRef.current, current);
+      if (problem !== null) {
+        setEditingState({ ...current, showValidation: true });
+        focusEditorTextarea(true);
+        return false;
+      }
+      persistEditing(current);
+      setEditingState(null);
+      if (options.restoreFocus) focusAnnotateButton(current);
+      return true;
+    },
+    [focusAnnotateButton, focusEditorTextarea, persistEditing, setEditingState],
+  );
 
   useEffect(() => {
-    setExpanded(
-      files.length > 0 && files.length <= AUTO_EXPAND_MAX
-        ? new Set(files.map((item) => item.file.path))
-        : new Set(),
-    );
-    setActivePath(files[0]?.file.path ?? null);
-    setEditing(null);
-  }, [files]);
+    const nextPaths = new Set(files.map((item) => item.file.path));
+    const prevKnown = knownPathsRef.current;
+    knownPathsRef.current = nextPaths;
+
+    const current = editingRef.current;
+    let keepEditingPath: string | null = null;
+    if (current) {
+      const file = files.find((item) => item.file.path === current.path);
+      const canStillRender =
+        file !== undefined && !file.file.binary && file.parsed.hunks.length > 0;
+      if (canStillRender) {
+        keepEditingPath = current.path;
+      } else {
+        // The edited file left the diff; preserve a valid draft before closing.
+        if (current.body.trim() && validateEditing(draftRef.current, current) === null) {
+          persistEditing(current);
+        }
+        setEditingState(null);
+      }
+    }
+
+    setExpanded((prev) => {
+      const next = new Set<string>();
+      for (const path of prev) {
+        if (nextPaths.has(path)) next.add(path);
+      }
+      if (files.length > 0 && files.length <= AUTO_EXPAND_MAX) {
+        for (const path of nextPaths) {
+          if (!prevKnown.has(path)) next.add(path);
+        }
+      }
+      if (keepEditingPath) next.add(keepEditingPath);
+      if (next.size === prev.size && [...next].every((path) => prev.has(path))) return prev;
+      return next;
+    });
+
+    setActivePath((prev) => (prev && nextPaths.has(prev) ? prev : (files[0]?.file.path ?? null)));
+  }, [files, persistEditing, setEditingState]);
+
+  useEffect(() => {
+    return () => {
+      cancelPendingFocus();
+      clearPointerTracking();
+      const current = editingRef.current;
+      if (!current || !current.body.trim()) return;
+      if (validateEditing(draftRef.current, current) !== null) return;
+      editingRef.current = null;
+      persistEditing(current);
+    };
+  }, [cancelPendingFocus, clearPointerTracking, persistEditing]);
 
   const registerSection = useCallback((path: string, el: HTMLDivElement | null) => {
     if (el) sectionRefs.current.set(path, el);
     else sectionRefs.current.delete(path);
   }, []);
 
-  const toggle = useCallback((path: string) => {
-    setActivePath(path);
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  }, []);
+  const toggle = useCallback(
+    (path: string) => {
+      setActivePath(path);
+      if (expandedRef.current.has(path) && editingRef.current?.path === path) {
+        if (!commitEditing({ restoreFocus: false })) return;
+      }
+      setExpanded((current) => {
+        const next = new Set(current);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        return next;
+      });
+    },
+    [commitEditing],
+  );
 
   const jumpTo = useCallback((path: string) => {
     setActivePath(path);
@@ -355,32 +547,161 @@ export function PrDiff({
 
   const openEditor = useCallback(
     (path: string, target: DiffLineTarget, annotationId: string | null) => {
-      setEditing({ path, target, annotationId });
+      clearPointerTracking();
+      cancelPendingFocus();
+      const current = editingRef.current;
+      if (
+        current &&
+        current.path === path &&
+        diffLineAnchorKey(current.target.side, current.target.line) ===
+          diffLineAnchorKey(target.side, target.line)
+      ) {
+        focusEditorTextarea(false);
+        return;
+      }
+      if (current && !commitEditing({ restoreFocus: false })) return;
+      const existing =
+        (annotationId
+          ? draftRef.current.annotations.find((item) => item.id === annotationId)
+          : undefined) ??
+        findAnnotationAtLine(draftRef.current.annotations, path, target.side, target.line);
+      setEditingState({
+        path,
+        target,
+        annotationId: existing?.id ?? null,
+        body: existing?.body ?? '',
+        showValidation: false,
+      });
     },
-    [],
+    [cancelPendingFocus, clearPointerTracking, commitEditing, focusEditorTextarea, setEditingState],
   );
 
-  // Closing the editor returns focus to the annotate button of its line, the
-  // control that opened it — Escape backs out to where the keyboard user was.
-  const closeEditor = useCallback((state: PrAnnotationEditingState | null) => {
-    setEditing(null);
-    if (!state) return;
-    requestAnimationFrame(() => {
-      const key = diffLineAnchorKey(state.target.side, state.target.line);
-      const section = sectionRefs.current.get(state.path);
-      const button = section?.querySelector(`[data-diff-line="${key}"]`);
-      if (button instanceof HTMLElement) button.focus();
+  const changeEditorBody = useCallback(
+    (body: string) => {
+      const current = editingRef.current;
+      if (!current) return;
+      setEditingState({ ...current, body });
+    },
+    [setEditingState],
+  );
+
+  const discardEditor = useCallback(() => {
+    clearPointerTracking();
+    const current = editingRef.current;
+    if (!current) return;
+    setEditingState(null);
+    focusAnnotateButton(current);
+  }, [clearPointerTracking, focusAnnotateButton, setEditingState]);
+
+  const dismissEmptyEditor = useCallback(() => {
+    if (pointerInDiffRef.current) return;
+    const current = editingRef.current;
+    if (!current || current.body.trim()) return;
+    setEditingState(null);
+  }, [setEditingState]);
+
+  const handleRemoveNote = useCallback(
+    (id: string) => {
+      removeNote(id);
+      draftRef.current = removeAnnotation(draftRef.current, id);
+    },
+    [removeNote],
+  );
+
+  const handleDiffPointerDownCapture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const current = editingRef.current;
+      if (!current || current.body.trim()) return;
+      if (event.target instanceof Element && event.target.closest('[data-pr-note-editor]')) return;
+      clearPointerTracking();
+      pointerInDiffRef.current = true;
+      let timer: number | null = null;
+      const finish = () => {
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        timer = window.setTimeout(() => {
+          pointerCleanupRef.current = null;
+          pointerInDiffRef.current = false;
+          const active = editingRef.current;
+          if (!active || active.body.trim()) return;
+          const editorEl = editorTextareaRef.current?.closest('[data-pr-note-editor]');
+          if (editorEl && document.activeElement && editorEl.contains(document.activeElement)) {
+            return;
+          }
+          setEditingState(null);
+        }, 0);
+      };
+      window.addEventListener('pointerup', finish, { once: true });
+      window.addEventListener('pointercancel', finish, { once: true });
+      pointerCleanupRef.current = () => {
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        if (timer !== null) window.clearTimeout(timer);
+      };
+    },
+    [clearPointerTracking, setEditingState],
+  );
+
+  const saveEditor = useCallback(() => {
+    commitEditing({ restoreFocus: true });
+  }, [commitEditing]);
+
+  const editorActions = useMemo<PrAnnotationEditorActions>(
+    () => ({
+      textareaRef: editorTextareaRef,
+      onChangeBody: changeEditorBody,
+      onSave: saveEditor,
+      onCancel: discardEditor,
+      onBlurEmpty: dismissEmptyEditor,
+    }),
+    [changeEditorBody, discardEditor, dismissEmptyEditor, saveEditor],
+  );
+
+  const editingError = useMemo(() => {
+    if (!editing?.showValidation) return null;
+    const problem = validateEditing(draft, editing);
+    return problem ? formatAnnotationValidationError(problem) : null;
+  }, [draft, editing]);
+
+  const sendReview = useCallback(() => {
+    if (!onSendReview) return;
+    const current = editingRef.current;
+    if (current && current.body.trim()) {
+      if (!commitEditing({ restoreFocus: false })) return;
+    } else if (current) {
+      setEditingState(null);
+    }
+    onSendReview(draftRef.current.annotations);
+  }, [commitEditing, onSendReview, setEditingState]);
+
+  const handleClearNotes = useCallback(() => {
+    const snapshot = draft.annotations;
+    if (!snapshot.length) return;
+    const key = prReviewKey(cwd, number);
+    const message = `Cleared ${String(snapshot.length)} ${snapshot.length === 1 ? 'note' : 'notes'} on #${String(number)}`;
+    for (const [entryKey, entry] of clearUndoToasts) {
+      if (entryKey === key || entry.message === message) {
+        dismissToast(entry.id);
+        clearUndoToasts.delete(entryKey);
+      }
+    }
+    const keyboard =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.matches(':focus-visible');
+    clearNotes();
+    const id = pushToast(message, 'info', 8000, {
+      label: 'Undo',
+      run: () => {
+        if (clearUndoToasts.get(key)?.id === id) clearUndoToasts.delete(key);
+        restoreNotes(snapshot);
+      },
     });
-  }, []);
-
-  const saveEditor = useCallback(
-    (state: PrAnnotationEditingState, body: string) => {
-      if (state.annotationId) updateNote(state.annotationId, body);
-      else addNote({ ...state.target, path: state.path }, body);
-      closeEditor(state);
-    },
-    [addNote, updateNote, closeEditor],
-  );
+    clearUndoToasts.set(key, { id, message });
+    if (keyboard)
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>(`[data-toast='${String(id)}']`)?.focus(),
+      );
+  }, [clearNotes, cwd, draft.annotations, number, restoreNotes]);
 
   const noteCount = draft.annotations.length;
   const viewedFileSet = useMemo(() => new Set(draft.viewedFiles), [draft.viewedFiles]);
@@ -401,10 +722,13 @@ export function PrDiff({
 
   const allExpanded = files.length > 0 && expanded.size === files.length;
   const toggleAll = useCallback(() => {
+    if (expandedRef.current.size === files.length && editingRef.current !== null) {
+      if (!commitEditing({ restoreFocus: false })) return;
+    }
     setExpanded((current) =>
       current.size === files.length ? new Set() : new Set(files.map((item) => item.file.path)),
     );
-  }, [files]);
+  }, [commitEditing, files]);
 
   if (files.length === 0) {
     return (
@@ -438,6 +762,7 @@ export function PrDiff({
               so the gutter and its note buttons start past it. */}
           <div
             className={`pr-workspace-scroll h-full overflow-y-auto pb-24 ${compact ? 'pl-3' : ''}`}
+            onPointerDownCapture={handleDiffPointerDownCapture}
           >
             {files.map((item) => (
               <PrDiffFile
@@ -446,6 +771,8 @@ export function PrDiff({
                 comments={comments}
                 annotations={draft.annotations}
                 editing={editing}
+                editingError={editing?.path === item.file.path ? editingError : null}
+                editorActions={editorActions}
                 open={expanded.has(item.file.path)}
                 active={activePath === item.file.path}
                 view={diffView}
@@ -453,9 +780,7 @@ export function PrDiff({
                 onToggle={toggle}
                 onSectionRef={registerSection}
                 onOpenEditor={openEditor}
-                onRemoveNote={removeNote}
-                onSaveEditor={saveEditor}
-                onCancelEditor={closeEditor}
+                onRemoveNote={handleRemoveNote}
               />
             ))}
           </div>
@@ -465,11 +790,11 @@ export function PrDiff({
               onSend={
                 onSendReview
                   ? () => {
-                      onSendReview(draft.annotations);
+                      sendReview();
                     }
                   : null
               }
-              onClear={clearNotes}
+              onClear={handleClearNotes}
             />
           ) : null}
         </div>

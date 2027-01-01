@@ -34,6 +34,8 @@ module.exports = {
     '!node_modules/node-pty/prebuilds/darwin-*/**',
     '!node_modules/node-pty/prebuilds/linux-*/**',
     '!node_modules/node-pty/prebuilds/win32-arm64/**',
+    // Debug symbols contain the dependency's build-machine paths.
+    '!node_modules/node-pty/prebuilds/win32-x64/*.pdb',
     ...(isWalkBuild ? [{ from: 'tools/linux', to: '.', filter: ['walk.cjs'] }] : []),
   ],
   extraFiles: [],

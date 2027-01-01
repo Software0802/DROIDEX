@@ -1,6 +1,6 @@
 import { isRemoteClient } from './desktop';
 import { deriveThemeTokens, isDarkCanvas } from './themeTokens';
-import { isLinuxHost } from '../lib/hostComputer';
+import { supportsMacFeatures } from './hostComputer';
 
 // The five colors every theme is built from; deriveThemeTokens builds the
 // token layer from them. `border` no longer feeds the app's dividers, which are
@@ -614,8 +614,8 @@ function deriveTypeTokens(
 /* ── apply CSS variables to document ── */
 export function applyTheme(settings: ThemeSettings) {
   // Only a macOS window has vibrancy to frost the sidebar over; a paired browser
-  // and Linux paint the theme's solid surfaces instead.
-  const opaque = isRemoteClient() || isLinuxHost();
+  // and the other desktop platforms paint the theme's solid surfaces instead.
+  const opaque = isRemoteClient() || !supportsMacFeatures();
   const theme = opaque ? { ...settings, translucentSidebar: false } : settings;
   const root = document.documentElement;
   for (const [name, value] of Object.entries(deriveThemeTokens(theme))) {

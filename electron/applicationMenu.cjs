@@ -4,9 +4,10 @@ const PRIVACY_SECURITY_PANE = '/System/Library/PreferencePanes/Security.prefPane
 
 function createApplicationMenuTemplate(options) {
   const isMac = options.platform === 'darwin';
+  const isWindows = options.platform === 'win32';
   // Cmd/Ctrl+W closes the renderer's active tab, so the window takes the
   // browser's close-window chord instead.
-  const closeWindowItem = { role: 'close', accelerator: 'CmdOrCtrl+Shift+W' };
+  const closeWindowItem = { role: 'close', accelerator: isWindows ? 'Alt+F4' : 'CmdOrCtrl+Shift+W' };
   const reloadItem = () => ({
     label: `Reload ${options.appName}`,
     accelerator: 'CmdOrCtrl+R',
@@ -57,7 +58,7 @@ function createApplicationMenuTemplate(options) {
       : []),
     {
       label: 'File',
-      submenu: [isMac ? closeWindowItem : { role: 'quit' }],
+      submenu: [isMac ? closeWindowItem : { role: 'quit', ...(isWindows && { label: 'Exit' }) }],
     },
     {
       label: 'Edit',
@@ -87,10 +88,9 @@ function createApplicationMenuTemplate(options) {
           label: `${options.appName} Help`,
           click: () => options.openExternal(HELP_URL),
         },
-        {
-          label: 'View Latest Release',
-          click: () => options.openExternal(LATEST_RELEASE_URL),
-        },
+        ...(isWindows
+          ? []
+          : [{ label: 'View Latest Release', click: () => options.openExternal(LATEST_RELEASE_URL) }]),
       ],
     },
   ];

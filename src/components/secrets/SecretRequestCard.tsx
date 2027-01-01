@@ -8,7 +8,7 @@ import { Button } from '../ui/Button';
 import { ChoiceRow } from '../ui/Choice';
 import { SecretInput } from './SecretInput';
 import { useVaultAction } from './useVaultAction';
-import { hostNoun, keyStoreName, useLinuxHost } from '../../lib/hostComputer';
+import { hostNoun, keyStoreName, useHostPlatform } from '../../lib/hostComputer';
 
 /**
  * The paste card for a secret an agent asked for. The value goes straight from
@@ -25,7 +25,7 @@ export function SecretRequestCard({
   onSettled?: (action: string) => void;
 }) {
   const vault = secretVault();
-  useLinuxHost(); // A paired browser may learn the laptop's system after this draws.
+  useHostPlatform(); // A paired browser may learn the laptop's system after this draws.
   const inputRef = useRef<HTMLInputElement>(null);
   const [length, setLength] = useState(0);
   const action = useVaultAction<string>();

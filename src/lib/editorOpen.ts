@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from 'react';
-import { isLinuxHost } from '../lib/hostComputer';
+import { fileManagerName, supportsMacFeatures } from './hostComputer';
 
-export const EDITOR_OPTIONS = [
+const EDITOR_OPTIONS = [
   { id: 'vscode', label: 'VS Code' },
   { id: 'cursor', label: 'Cursor' },
   {
     id: 'finder',
     get label() {
-      return isLinuxHost() ? 'Files' : 'Finder';
+      return fileManagerName();
     },
   },
   { id: 'terminal', label: 'Terminal' },
@@ -17,11 +17,17 @@ export const EDITOR_OPTIONS = [
 export type EditorId = (typeof EDITOR_OPTIONS)[number]['id'];
 export type EditorTarget = 'codebase' | 'diff';
 
+export function editorOptions() {
+  return supportsMacFeatures()
+    ? EDITOR_OPTIONS
+    : EDITOR_OPTIONS.filter(({ id }) => id !== 'xcode');
+}
+
 const DEFAULT_EDITOR_STORAGE_KEY = 'droid-default-editor';
 const DEFAULT_EDITOR: EditorId = 'vscode';
 
 export function normalizeEditorId(value: unknown): EditorId {
-  return EDITOR_OPTIONS.some((option) => option.id === value)
+  return editorOptions().some((option) => option.id === value)
     ? (value as EditorId)
     : DEFAULT_EDITOR;
 }

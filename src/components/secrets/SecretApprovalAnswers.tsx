@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { secretVault } from '../../lib/secrets';
 import { ApprovalAnswers } from '../Approval';
 import { useVaultAction } from './useVaultAction';
-import { hostNoun, useLinuxHost } from '../../lib/hostComputer';
+import { hostNoun, useHostPlatform } from '../../lib/hostComputer';
 
 const ALLOW_ONCE = { label: 'Allow once', means: 'Only this request.', lasting: false };
 
@@ -20,7 +20,7 @@ export function SecretApprovalAnswers({
   const { busy, error, run } = useVaultAction();
   // Answered: the card waits for the sidecar to retire it, with nothing left to press.
   const [answered, setAnswered] = useState(false);
-  if (!vault) return <AnswerOnMac />;
+  if (!vault) return <AnswerOnHost />;
 
   const settle = async (answer: 'approve' | 'decline') => {
     if (await run('save', () => vault[answer]({ requestId }))) setAnswered(true);
@@ -51,8 +51,8 @@ export function SecretApprovalAnswers({
   );
 }
 
-export function AnswerOnMac() {
-  useLinuxHost(); // A paired browser may learn the laptop's system after this draws.
+export function AnswerOnHost() {
+  useHostPlatform(); // A paired browser may learn the laptop's system after this draws.
   return (
     <p className="pb-1.5 text-body text-secondary">Answer this in DROIDEX on your {hostNoun()}.</p>
   );

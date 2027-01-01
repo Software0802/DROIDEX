@@ -8,7 +8,7 @@ import {
   FINISH_NOTIFICATION_TOGGLES,
 } from './finishNotificationControls';
 import { SHORTCUT_DEFINITIONS } from './shortcuts';
-import { isLinuxHost } from '../lib/hostComputer';
+import { supportsMacFeatures } from './hostComputer';
 
 export type SettingsTab =
   | 'General'
@@ -462,7 +462,7 @@ export function searchSettings(
   const pages = new Map<SettingsTab, { group: SettingsSearchGroup; score: number }>();
   for (const entry of SETTINGS_SEARCH_ENTRIES) {
     if (entry.desktopDictation && !desktopDictation) continue;
-    if (entry.macWindow && isLinuxHost()) continue;
+    if (entry.macWindow && !supportsMacFeatures()) continue;
     const { tab, label } = entry;
     const match = hiddenTabs.has(tab) ? null : matchEntry(entry, words);
     if (!match) continue;

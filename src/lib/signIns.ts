@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { desktopApi, isRemoteClient } from './desktop';
 import type { SignInBrowser } from './desktopContract';
+import { supportsMacFeatures } from './hostComputer';
 
-/** What DROIDEX's browser is signed in with. Like the vault, only its own window on the Mac has it. */
+/** What DROIDEX's browser is signed in with, available in its own window. */
 export function browserSignIns() {
   if (isRemoteClient()) return undefined;
   return desktopApi()?.signIns;
@@ -16,7 +17,7 @@ export function useSignInBrowsers(): SignInBrowser[] | null {
     const show = (found: SignInBrowser[]) => {
       if (isCurrent) setBrowsers(found);
     };
-    const looking = browserSignIns()?.browsers();
+    const looking = supportsMacFeatures() ? browserSignIns()?.browsers() : undefined;
     if (looking)
       looking.then(
         (result) => {

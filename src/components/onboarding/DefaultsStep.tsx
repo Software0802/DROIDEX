@@ -3,7 +3,7 @@ import { ChevronDown } from '@droidex/icons';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../../features/providers/providerIdentity';
 import { isRemoteClient } from '../../lib/desktop';
 import { usePrivacyMode } from '../../lib/privacyMode';
-import { EDITOR_OPTIONS, type EditorId } from '../../lib/editorOpen';
+import { editorOptions, type EditorId } from '../../lib/editorOpen';
 import type { ProviderKind } from '@droidex/protocol';
 import { EditorIcon } from '../EditorIcon';
 import { ModelIcon } from '../ModelIcon';
@@ -164,7 +164,7 @@ export function DefaultsStep({
           <DefaultPicker
             label={OPEN_FILES_IN}
             value={values.editor}
-            options={EDITOR_OPTIONS.map(({ id, label }) => ({
+            options={editorOptions().map(({ id, label }) => ({
               value: id,
               label,
               icon: (size) => <EditorIcon editor={id} size={size} />,

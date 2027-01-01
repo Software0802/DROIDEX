@@ -29,7 +29,7 @@ import { SchemePreview } from './ThemePreview';
 import { Switch } from './Switch';
 import { Card } from './ui/Card';
 import { SectionHeader } from './ui/SectionHeader';
-import { isLinuxHost } from '../lib/hostComputer';
+import { supportsMacFeatures, useHostPlatform } from '../lib/hostComputer';
 
 const SPACINGS = [
   { value: 'compact', label: 'Compact' },
@@ -87,6 +87,7 @@ function SliderRow({
 
 /* ── appearance content ── */
 export function AppearanceSection() {
+  const macFeatures = supportsMacFeatures(useHostPlatform());
   const dispatch = useStoreDispatch();
   const { theme, customThemes } = useStoreSelector(
     (state) => ({ theme: state.theme, customThemes: state.customThemes }),
@@ -212,7 +213,7 @@ export function AppearanceSection() {
             updateTheme({ contrast: v });
           }}
         />
-        {!isLinuxHost() && (
+        {macFeatures && (
           <>
             <SettingRow
               label="Translucent sidebar"

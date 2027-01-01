@@ -2,29 +2,15 @@
 // terminal. tools/linux/walk.sh starts the app with the fake Codex and quits it.
 import path from 'node:path';
 import process from 'node:process';
-import { chromium, expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { openApp } from './app.mjs';
 
-const port = process.env.DROIDEX_WALK_PORT;
-const evidence = process.env.EVIDENCE_DIR;
+const repository = process.env.DROIDEX_WALK_REPOSITORY;
 
 test('the installed app opens, answers a message and runs a terminal', async () => {
-  let browser;
-  await expect(async () => {
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-  }).toPass({ timeout: 60_000 });
-  const context = browser.contexts()[0];
-  const appPage = () => context.pages().find((page) => page.url().includes('index.html'));
-  await expect.poll(appPage, { timeout: 30_000 }).toBeTruthy();
-  const page = appPage();
+  const { browser, page, click, shot } = await openApp();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
-  const shot = (name) => page.screenshot({ path: path.join(evidence, `${name}.png`) });
-
-  // Bot introduces itself over the whole window after a few idle seconds, which
-  // would cover the steps below on a slow machine. It is not what they test.
-  await page.evaluate(() => localStorage.setItem('droid-sidebar-card-seen:bot-welcome', '1'));
-  await page.reload();
 
   await test.step('first run shows the welcome page and the signed-in Codex', async () => {
     await expect(page.getByRole('heading', { name: 'Welcome to' })).toBeVisible();
@@ -58,6 +44,21 @@ test('the installed app opens, answers a message and runs a terminal', async () 
     await shot('walk-4-terminal');
     // A focused terminal keeps Ctrl+Q for the shell; walk.sh quits with it.
     await page.getByRole('textbox', { name: 'Prompt' }).click();
+  });
+
+  await test.step('a chat in a new worktree opens and gets a reply', async () => {
+    await page.evaluate((folder) => {
+      localStorage.setItem('droid-workspaces', JSON.stringify([folder]));
+    }, repository);
+    await page.reload();
+    await click('button', `New chat in ${path.basename(repository)}`);
+    await expect(page.getByText('Temporary worktree')).toBeVisible();
+    await page.getByRole('textbox', { name: 'Prompt' }).click();
+    await page.keyboard.type('在新的 worktree 里');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Fake Codex received your message.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start voice mode' })).toBeVisible();
+    await shot('walk-5-worktree-chat');
   });
 
   expect(errors).toEqual([]);

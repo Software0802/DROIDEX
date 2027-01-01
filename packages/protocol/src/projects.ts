@@ -17,6 +17,7 @@ import type {
   projectDetailViewSchema,
   projectContextSchema,
   projectEnvironmentSchema,
+  projectUsageSchema,
   projectCleanupPreviewEntrySchema,
   projectFileEntrySchema,
   unreadableProjectSchema,
@@ -184,6 +185,7 @@ export type ProjectNotify = z.infer<typeof projectNotifySchema>;
 export type ProjectPreferenceChange = z.infer<typeof projectPreferenceChangeSchema>;
 export type ProjectRole = Extract<ProjectPreferenceChange, { kind: 'model' }>['role'];
 
+export type ProjectUsage = z.infer<typeof projectUsageSchema>;
 export type ProjectContext = z.infer<typeof projectContextSchema>;
 export type ProjectEnvironment = z.infer<typeof projectEnvironmentSchema>;
 export type ProjectEnvironmentChange = Extract<
@@ -493,6 +495,12 @@ export type ProjectCommand =
     }
   | {
       type: 'project.context.read';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.usage.read';
       requestId: string;
       projectId: string;
       clientProtocolVersion?: number;

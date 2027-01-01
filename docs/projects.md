@@ -555,7 +555,10 @@ the first plan; `project.worker.plan.read` with `project.worker.plan.result`, a
 worker's newest to-do list read from its stored chat, for one older than the
 history the window holds; and `project.file.read` and `project.file.write` with
 `project.file.result`; `project.context.read` with `project.context.result`, the
-three layers, their exact text, estimates and the memory tidy-up; and
+three layers, their exact text, estimates and the memory tidy-up;
+`project.usage.read` with `project.usage.result`, the tokens the Project's own
+chats used by harness, model and task, as
+[the usage ledger](usage.md#project-usage) counted them; and
 `project.context.change` (pin a note, add or edit one, set the instructions,
 remember, forget or restore a line, set or undo a tidy-up) with
 `project.result`. `project.message` queues the user's message for the

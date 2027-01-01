@@ -1030,6 +1030,11 @@ export class ProjectService {
     );
   }
 
+  /** Chats the Project had that its record no longer names, as a restarted worker's. */
+  formerChatsOf(projectId: string): string[] {
+    return this.accessFile.formerChatsOf(projectId);
+  }
+
   /** Who a chat outside the Bots is to the Projects: its own Project while that exists, else an ordinary chat. */
   visitorOf(appSessionId: string): Visitor {
     const projectId = this.projectIdOfChat(appSessionId);

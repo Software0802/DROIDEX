@@ -486,6 +486,30 @@ export const projectEnvironmentResultSchema = z.discriminatedUnion('ok', [
   failure.extend({ type: z.literal('project.environment.result') }),
 ]);
 
+/** Tokens the ledger counted; null where nothing was, which is not zero. */
+const spent = nonNegInt.nullable();
+
+export const projectUsageSchema = z.object({
+  /** Whether the harness logs are all read yet. */
+  sync: z.enum(['ready', 'indexing', 'error']),
+  total: spent,
+  /** Some records lack a count, so the numbers are a minimum. */
+  partial: z.boolean(),
+  /** Chats with no record at all, which the numbers leave out. */
+  unrecorded: nonNegInt,
+  agents: z.array(z.object({ harness: providerKindSchema, tokens: spent })),
+  models: z.array(
+    z.object({ harness: providerKindSchema, model: nonEmptyStr.nullable(), tokens: spent }),
+  ),
+  /** `lead`, a task id, or `earlier` for chats no task can be named for. They add up to `total`. */
+  parts: z.array(z.object({ part: nonEmptyStr, tokens: spent })),
+});
+
+export const projectUsageResultSchema = z.discriminatedUnion('ok', [
+  success.extend({ type: z.literal('project.usage.result'), usage: projectUsageSchema }),
+  failure.extend({ type: z.literal('project.usage.result') }),
+]);
+
 export const projectCleanupPreviewEntrySchema = z.object({
   canonicalPath: nonEmptyStr,
   branch: nonEmptyStr,
@@ -804,6 +828,7 @@ export const projectEventSchema = z.union([
   projectFileResultSchema,
   projectContextResultSchema,
   projectEnvironmentResultSchema,
+  projectUsageResultSchema,
   projectDetailResultSchema,
   projectCleanupPreviewResultSchema,
 ]);

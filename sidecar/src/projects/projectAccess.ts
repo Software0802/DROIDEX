@@ -103,6 +103,12 @@ export class ProjectAccessFile {
     return this.saved.formerChats[appSessionId];
   }
 
+  formerChatsOf(projectId: string): string[] {
+    return Object.keys(this.saved.formerChats).filter(
+      (chat) => this.saved.formerChats[chat] === projectId,
+    );
+  }
+
   async setUpgraded(): Promise<void> {
     await this.save({ ...this.saved, upgraded: true });
   }

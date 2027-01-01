@@ -19,6 +19,7 @@ import type { ProjectService } from './projects/ProjectService.js';
 import { configureAutomationLookup } from './automations/automationSessionLookup.js';
 import type { AutomationManager } from './automations/AutomationManager.js';
 import { registerTerminalAdmission } from './terminalAdmission.js';
+import { sessionFilePath } from './history.js';
 import { SessionManager } from './SessionManager.js';
 import { startBridgeServer } from './bridgeServer.js';
 import { createDesktopBrowserChannel } from './browser/desktopBrowserChannel.js';
@@ -444,7 +445,15 @@ const handleProjectCommand = createProjectCommandHandler(
   (event) => {
     server.broadcast(event);
   },
-  { readPlan: (appSessionId) => manager.timeline.plan(appSessionId) },
+  {
+    readPlan: (appSessionId) => manager.timeline.plan(appSessionId),
+    usage: {
+      chats: () => manager.registry.listSummaries().sessions,
+      subagents: (appSessionId) => manager.history.childSessions(appSessionId),
+      transcriptPath: sessionFilePath,
+      ledger: (sessionIds) => usage.sessionUsage(sessionIds),
+    },
+  },
 );
 async function startTidySession(prompt: string, model: TidyModel): Promise<void> {
   await manager.startChat({

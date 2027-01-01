@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rename, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test from 'node:test';
 
@@ -196,4 +197,41 @@ test('new tasks start from the chosen branch, and never from another when it is 
   await git(h.home, ['branch', '-D', 'release']);
   await assert.rejects(startingPoint(record(), true), /release, which no longer exists/);
   assert.equal((await readEnvironment(record())).baseMissing, true);
+});
+
+test('new tasks use the fork tip even when the local integration branch and checkout differ', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'project-start-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, 'checkout');
+  await git(root, ['init', '-q', '-b', 'integration/project', cwd]);
+  const commit = (message: string) =>
+    git(cwd, [
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.invalid',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      message,
+    ]);
+  await commit('Local integration');
+  const local = await git(cwd, ['rev-parse', 'HEAD']);
+  const fork = join(root, 'fork.git');
+  await git(root, ['init', '-q', '--bare', fork]);
+  await git(cwd, ['remote', 'add', 'fork', fork]);
+  await git(cwd, ['switch', '-qc', 'other']);
+  await commit('Merged on fork');
+  const remote = await git(cwd, ['rev-parse', 'HEAD']);
+  // Push by URL so this checkout has no previously fetched fork ref.
+  await git(cwd, ['push', '-q', fork, 'HEAD:refs/heads/integration/project']);
+  await commit('Unrelated local work');
+  const head = await git(cwd, ['rev-parse', 'HEAD']);
+  const project = { cwd, integrationBranch: 'integration/project' };
+  assert.equal(await startingPoint(project, false), local);
+  assert.equal(await startingPoint(project, true), remote);
+  assert.equal(await git(cwd, ['rev-parse', 'HEAD']), head);
+  await rename(fork, `${fork}.offline`);
+  assert.equal(await startingPoint(project, true), remote);
+  assert.equal(await startingPoint({ cwd }, true), undefined);
 });

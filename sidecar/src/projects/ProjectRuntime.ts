@@ -104,7 +104,6 @@ import {
   createThreadWorkspace,
   readWorktreeChanges,
   removeThreadWorkspace,
-  updateIntegrationCheckout,
   type ThreadWorkspace,
 } from './threadWorkspace.js';
 import type {
@@ -187,7 +186,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   /** The workers' chats the last run left working, each until it takes a turn. */
   private readonly leftWorking = new Set<string>();
   private readonly startingWorkers = new Set<string>();
-  private readonly updatingCheckouts = new Map<string, Promise<void>>();
+  private readonly updatingCheckouts = new Map<string, Promise<string | undefined>>();
   private readonly memberFolders: MemberFolders;
   private readonly mergedWorktrees: MergedWorktreeCleanup;
   private readonly desk: DispatchDesk;
@@ -2503,22 +2502,23 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         workspace = { worktree: existing.worktree, branch: existing.branch };
       } else {
         const skipRemoteFetch = restrictsNetwork(this.projects, projectId);
-        if (record.integrationBranch && !input.reviewBase && !skipRemoteFetch) {
+        let base = input.reviewBase;
+        if (!base && record.integrationBranch && !record.baseBranch && !skipRemoteFetch) {
           let update = this.updatingCheckouts.get(record.cwd);
           if (!update) {
-            update = updateIntegrationCheckout(record.cwd, record.integrationBranch).finally(() =>
+            update = startingPoint(record, true).finally(() =>
               this.updatingCheckouts.delete(record.cwd),
             );
             this.updatingCheckouts.set(record.cwd, update);
           }
-          await update;
-          if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-          checkAllowed();
-        }
+          base = await update;
+        } else if (!base) base = await startingPoint(record, !skipRemoteFetch);
+        if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+        checkAllowed();
         created = await createThreadWorkspace({
           cwd: record.cwd,
           title: input.taskId,
-          base: input.reviewBase ?? (await startingPoint(record, !skipRemoteFetch)),
+          base,
           branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
         });
         await configureMemberGit(created.cwd, isCurrent, checkAllowed);

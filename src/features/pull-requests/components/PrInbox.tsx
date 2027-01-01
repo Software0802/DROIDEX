@@ -465,6 +465,7 @@ export function PrInbox({
               focusedKey={focusedKey}
               backlogIds={backlogIds}
               repoErrors={visibleRepoErrors}
+              onRetry={onRetry}
               onSelect={onSelect}
               onToggleBacklog={onToggleBacklog}
             />

@@ -46,6 +46,7 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
             viewerLogin: merged.viewerLogin,
             repoErrors: merged.repoErrors,
             error: merged.error,
+            cwds: listedCwds,
           });
         })
         .catch(() => {
@@ -57,6 +58,7 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
             viewerLogin: null,
             repoErrors: [],
             error: 'Could not load pull requests',
+            cwds: listedCwds,
           });
         })
         .finally(() => {
@@ -73,9 +75,9 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
   // request too, or re-enabling the same set renders its rows.
   useLayoutEffect(() => {
     bindingRef.current = bindingKey;
-    dispatch({ type: 'bind' });
+    dispatch({ type: 'bind', cwds: enabled ? listedCwds : [] });
     generationRef.current += 1;
-  }, [bindingKey]);
+  }, [bindingKey, enabled, listedCwds]);
 
   useLayoutEffect(() => {
     if (!enabled || listedCwds.length === 0) return;

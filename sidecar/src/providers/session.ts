@@ -211,7 +211,8 @@ export type UsageMetersListener = (meters: ReportedMeter[]) => void;
 
 // How a turn the provider started by itself ended.
 export type DelegatedTurnEnd =
-  { status: 'completed' | 'interrupted' } | { status: 'failed'; error: Error };
+  | { status: 'completed' | 'interrupted' }
+  | { status: 'failed'; error: Error };
 
 export interface ProviderChildSession {
   providerSessionId: string;

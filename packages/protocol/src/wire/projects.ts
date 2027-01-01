@@ -738,7 +738,6 @@ export const projectDetailViewSchema = z.object({
     limitReadAt: finiteNum.nullable(),
     limitState: z.enum(['known', 'stale', 'unknown']),
   }),
-  cleanupPreview: z.array(projectCleanupPreviewEntrySchema),
   diagnostics: z.object({
     quarantinedCount: nonNegInt,
     downgradeProtected: z.boolean(),

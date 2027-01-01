@@ -97,13 +97,11 @@ export function ActivityRowActions({
     if (!permission || !respondPermission(appSessionId, permission.requestId, outcome)) return;
     clearPermission(permission.requestId);
   };
-  // As PlanApprovalInline's Implement at its default autonomy, without a comment.
+  // As PlanApprovalInline's Implement at the chat's own autonomy, without a comment.
   const approvePlan = () => {
     if (!permission || isAppUpdateInstalling()) return;
-    const spec = permission.kind === 'spec';
-    const outcome = spec ? 'proceed_auto_run_high' : 'proceed_once';
-    if (!respondPermission(appSessionId, permission.requestId, outcome)) return;
-    if (spec) {
+    if (!respondPermission(appSessionId, permission.requestId, 'proceed_once')) return;
+    if (permission.kind === 'spec') {
       dispatch({ type: 'SESSION_SET_INTERACTION_MODE', appSessionId, interactionMode: 'auto' });
     }
     clearPermission(permission.requestId);

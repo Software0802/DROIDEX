@@ -9,8 +9,9 @@ import { createHmac } from 'node:crypto';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium, expect, test } from '@playwright/test';
+import { openApp } from './app.mjs';
 
-const port = process.env.DROIDEX_WALK_PORT;
+const repository = process.env.DROIDEX_WALK_REPOSITORY;
 const evidence = process.env.EVIDENCE_DIR;
 const relayUrl = process.env.DROIDEX_WALK_RELAY_URL;
 const clientUrl = process.env.DROIDEX_WALK_CLIENT_URL;
@@ -32,25 +33,16 @@ function authenticatorCode(secret, step) {
 }
 
 test('the installed app works and speaks like an Ubuntu app', async () => {
-  let browser;
-  await expect(async () => {
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-  }).toPass({ timeout: 60_000 });
-  const context = browser.contexts()[0];
-  const appPage = () => context.pages().find((page) => page.url().includes('index.html'));
-  await expect.poll(appPage, { timeout: 30_000 }).toBeTruthy();
-  let page = appPage();
+  const app = await openApp();
+  const { browser } = app;
+  // The window is closed and reopened below, which makes a new page.
+  let { page } = app;
+  const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
+  const shot = (name) => page.screenshot({ path: path.join(evidence, `${name}.png`) });
   // A stuck action fails with its reason rather than running out the whole test.
   page.setDefaultTimeout(30_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
-  const shot = (name) => page.screenshot({ path: path.join(evidence, `${name}.png`) });
-
-  // Bot introduces itself over the whole window after a few idle seconds, which
-  // would cover the steps below on a slow machine. It is not what they test.
-  await page.evaluate(() => localStorage.setItem('droid-sidebar-card-seen:bot-welcome', '1'));
-  await page.reload();
 
   await test.step('first run shows the welcome page and the signed-in Codex', async () => {
     await expect(page.getByRole('heading', { name: 'Welcome to' })).toBeVisible();
@@ -238,8 +230,13 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
       'click',
       'Open DROIDEX Dev',
     ]);
-    await expect.poll(appPage, { timeout: 30_000 }).toBeTruthy();
-    page = appPage();
+    const reopened = () =>
+      browser
+        .contexts()[0]
+        .pages()
+        .find((candidate) => candidate.url().includes('index.html'));
+    await expect.poll(reopened, { timeout: 30_000 }).toBeTruthy();
+    page = reopened();
     page.on('pageerror', (error) => errors.push(error.message));
     await expect(page.getByRole('textbox', { name: 'Prompt' })).toBeVisible();
     await shot('walk-13-reopened');
@@ -249,6 +246,21 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     }
     await chrome.close();
     await page.evaluate(() => window.droidex.configureRemote({ enabled: false }));
+  });
+
+  await test.step('a chat in a new worktree opens and gets a reply', async () => {
+    await page.evaluate((folder) => {
+      localStorage.setItem('droid-workspaces', JSON.stringify([folder]));
+    }, repository);
+    await page.reload();
+    await click('button', `New chat in ${path.basename(repository)}`);
+    await expect(page.getByText('Temporary worktree')).toBeVisible();
+    await page.getByRole('textbox', { name: 'Prompt' }).click();
+    await page.keyboard.type('在新的 worktree 里');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Fake Codex received your message.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start voice mode' })).toBeVisible();
+    await shot('walk-13-worktree-chat');
   });
 
   expect(errors).toEqual([]);

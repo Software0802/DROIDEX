@@ -123,13 +123,15 @@ export interface InstallOption {
   command: string;
 }
 
-// The installers this Mac can run for an agent, in the order setup offers them.
+// The installers this computer can run for an agent, in the order setup offers them.
 export function installOptions(
   agent: ProviderKind,
   available: readonly InstallChannel[],
+  platform: string | undefined,
 ): InstallOption[] {
   return HARNESSES[agent].cli.installers
     .filter(({ channel }) => available.includes(channel))
+    .filter((installer) => !('platform' in installer) || installer.platform === platform)
     .map((installer) => ({
       channel: installer.channel,
       label: installer.label,

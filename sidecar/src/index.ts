@@ -851,6 +851,7 @@ async function createBots(): Promise<Bots> {
     bots.chatsSeen(chats);
   };
   manager.projectInteractions.botData = (chat) => bots.dataOf(chat);
+  manager.projectInteractions.botAutonomy = (chat) => bots.autonomyOf(chat);
   manager.projectInteractions.allowBotStep = (chat, approval) => bots.allowStep(chat, approval);
   manager.projectInteractions.consumeBotGrant = (chat, approval) =>
     bots.consumeGrant(chat, approval);

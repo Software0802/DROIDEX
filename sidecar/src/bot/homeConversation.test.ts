@@ -82,6 +82,47 @@ function spoken(messages: readonly BotHomeMessage[]) {
   );
 }
 
+test('changing Bot permissions closes its session before saving the new limit', async (t) => {
+  const h = await talking(t);
+  const before = h.service.readRecord().delegation;
+  const stop = h.host.stop;
+  let stopped = false;
+  h.host.stop = async (chat) => {
+    assert.equal(h.service.readRecord().delegation.autonomy, undefined);
+    await stop(chat);
+    stopped = true;
+  };
+  await h.runtime.updateDelegation(before.revision, { ...before, autonomy: 'off' });
+  assert.equal(stopped, true);
+  assert.equal(h.service.readRecord().delegation.autonomy, 'off');
+});
+
+test('a Bot cannot start tools while a permission change waits for its session to close', async (t) => {
+  const h = await talking(t);
+  const before = h.service.readRecord().delegation;
+  const stop = h.host.stop;
+  let release: (() => void) | undefined;
+  let entered: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  h.host.stop = async (chat) => {
+    entered?.();
+    await waiting;
+    await stop(chat);
+  };
+  const changing = h.runtime.updateDelegation(before.revision, { ...before, autonomy: 'off' });
+  await started;
+  assert.equal(h.runtime.permissionLevel(), 'off');
+  assert.throws(() => h.runtime.serve(h.segment, 'home'), /permissions are changing/);
+  release?.();
+  await changing;
+  assert.equal(h.service.readRecord().delegation.autonomy, 'off');
+});
+
 test('Home streams become whole messages in the conversation, which survives a restart', async (t) => {
   const h = await talking(t);
   await h.runtime.send('Fix the auth test');

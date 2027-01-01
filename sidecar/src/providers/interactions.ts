@@ -44,6 +44,8 @@ export type QuestionOutcome = QuestionAnswer[] | 'dismissed' | 'unsent';
 // A session's side of the user interactions a provider runtime needs. Provider
 // adapters translate their own callbacks into these calls and nothing else.
 export interface ProviderInteractions {
+  /** Filesystem isolation for a Bot, resolved from its current identity. */
+  botSandboxPaths?(): { denied: string[]; readable: string[] } | undefined;
   projectUnattended?: () => boolean;
   /** Turn policy can veto a provider's local autonomy shortcut. */
   requiresApprovalReview?(

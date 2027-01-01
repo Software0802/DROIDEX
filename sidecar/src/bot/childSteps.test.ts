@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { git } from '../gitWorktrees.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
-import { AGENT_PASSES, allowedMerges } from './childSteps.js';
+import { AGENT_PASSES, allowedMerges, withinFolders } from './childSteps.js';
 
 const levels = ['off', 'low', 'medium', 'high'] as const;
 const branch = 'thread/bot-1';
@@ -25,6 +25,23 @@ function allowedAt(own: Own, kind: 'exec' | 'edit', raw: object) {
   const approval = step(own, kind, raw);
   return levels.filter((autonomy) => allowedMerges(approval, own, autonomy)?.length === 0);
 }
+
+test('folder grants allow edits within them and hold outside writes for the user', () => {
+  const own = { cwd: '/work/bot', folders: ['/work/granted'] };
+  assert.equal(withinFolders(step(own, 'edit', { filePath: '/work/granted/a' }), own), true);
+  assert.deepEqual(
+    allowedMerges(step(own, 'edit', { filePath: '/work/granted/a' }), own, 'low'),
+    [],
+  );
+  assert.equal(withinFolders(step(own, 'edit', { filePath: '/work/other/a' }), own), false);
+  assert.equal(withinFolders(step(own, 'edit', { filePath: '~/elsewhere' }), own), false);
+  assert.equal(withinFolders(step(own, 'exec', { command: 'cat /work/other/a' }), own), true);
+  assert.deepEqual(
+    allowedMerges(step(own, 'exec', { command: 'cat /work/other/a' }), own, 'off'),
+    [],
+  );
+  assert.equal(withinFolders(step(own, 'exec', { command: 'touch /work/other/a' }), own), false);
+});
 
 test("Home's folder is its own, and what lies beside it is not", (t) => {
   // Outside the temporary folders, which are Home's to write in too.

@@ -85,6 +85,22 @@ export function codexSandboxPolicy(sandbox: SandboxMode, role?: LaunchRole): San
   };
 }
 
+/** The two Bot profiles have the same write scope as the existing Bot sandboxes. */
+export function botProfile(sandbox: SandboxMode): string {
+  return sandbox === 'read-only' ? 'droidex-bot-read' : 'droidex-bot-write';
+}
+
+export function botProfileConfig(paths: { denied: string[]; readable: string[] }) {
+  const files: Record<string, 'read' | 'deny'> = { '/': 'read' };
+  for (const path of paths.denied) files[path] = 'deny';
+  for (const path of paths.readable) files[path] = 'read';
+  return {
+    default_permissions: 'droidex-bot-read',
+    'permissions.droidex-bot-read.filesystem': files,
+    'permissions.droidex-bot-write.filesystem': { ...files, ':workspace_roots': 'write' },
+  };
+}
+
 /**
  * Who answers a Bot session's approvals: the user, through Bot's decisions.
  * Codex would otherwise let its own reviewer model approve eligible

@@ -28,7 +28,7 @@ import {
   botToolRole,
   shouldAutoApproveBotTool,
 } from './bot/botMcpServer.js';
-import { reachesAnotherBot, type BotData } from './bot/anotherBots.js';
+import { botSandboxPaths, reachesAnotherBot, type BotData } from './bot/anotherBots.js';
 import {
   isAlwaysOutcome,
   isApprovalOutcome,
@@ -170,6 +170,7 @@ export class SessionInteractions {
   ) => Promise<boolean> | undefined;
   /** What the Bot a session belongs to saved and works in. */
   botData?: (appSessionId: string) => BotData | undefined;
+  botAutonomy?: (appSessionId: string) => Autonomy | undefined;
   /** Whether a step of Bot Home, a writer child or a chat the user handed to Bot runs without them. */
   allowBotStep?: (appSessionId: string, approval: ProviderApprovalRequest) => boolean;
   /** A one-shot grant of Home or a Bot child for this exact step, which the user approved. */
@@ -256,11 +257,23 @@ export class SessionInteractions {
       );
     };
     return {
+      botSandboxPaths: () => {
+        const own = this.botData?.(ref.id);
+        return own && botSandboxPaths(own);
+      },
       projectUnattended: () => this.projectGate?.unattended(ref.id) === true,
       isBlockedDuringAutoFix,
       runsUnasked: ({ serverName, toolName }) => {
         const role = botToolRole(this.dependencies.getLiveSession(ref.id)?.summary.botTools);
-        return role !== undefined && shouldAutoApproveBotTool(serverName, toolName, role);
+        return (
+          role !== undefined &&
+          shouldAutoApproveBotTool(
+            serverName,
+            toolName,
+            role,
+            this.botAutonomy ? (this.botAutonomy(ref.id) ?? 'off') : 'high',
+          )
+        );
       },
       requiresApprovalReview: (kind, raw, source) => {
         const live = this.dependencies.getLiveSession(ref.id);
@@ -492,7 +505,12 @@ export class SessionInteractions {
       // A Bot session runs its own role's tools, the browser and computer use without a card, nothing else.
       const allowed = (tool: (typeof tools)[number]) =>
         botRole
-          ? shouldAutoApproveBotTool(tool.serverName, tool.toolName, botRole)
+          ? shouldAutoApproveBotTool(
+              tool.serverName,
+              tool.toolName,
+              botRole,
+              this.botAutonomy ? (this.botAutonomy(sessionId) ?? 'off') : 'high',
+            )
           : shouldAutoApproveAutomationTool(
               tool.serverName,
               tool.toolName,
@@ -538,7 +556,12 @@ export class SessionInteractions {
       if (botStepRunsUnreviewed(approval.request.kind, approval.request.raw)) return 'proceed_once';
       // A Bot reader has nothing else to ask for; a step of Home or a writer can become a decision.
       if (botRole === 'reader') return 'refuse';
-      if (this.allowBotStep?.(appSessionId, approval)) return 'proceed_once';
+      const botLevel = this.botAutonomy ? (this.botAutonomy(appSessionId) ?? 'off') : 'high';
+      if (
+        (tools.length === 0 || botLevel === 'high' || botLevel === 'bypass') &&
+        this.allowBotStep?.(appSessionId, approval)
+      )
+        return 'proceed_once';
     }
     // A chat of the user's own that they handed to Bot. A Stop holds there too.
     const isOwnChat = !botRole && !projectRole;
@@ -1074,6 +1097,7 @@ export type OwnerInteractions = Pick<
   | 'consumeProjectGrant'
   | 'consumeBotGrant'
   | 'botData'
+  | 'botAutonomy'
   | 'projectGate'
   | 'onPermissionAnswered'
 >;

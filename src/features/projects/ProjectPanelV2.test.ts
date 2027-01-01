@@ -10,7 +10,12 @@ import type {
 import type { ProjectRead } from './useProjectRead';
 import type { WaitingAnswers } from './waitingAnswers';
 
-import { sampleProject, sampleArtifact, sampleDetail } from './projectPanelFixtures';
+import {
+  sampleProject,
+  sampleArtifact,
+  sampleDetail,
+  sampleCleanupPreview,
+} from './projectPanelFixtures';
 
 const fakeWindow = new EventTarget();
 if (!('window' in globalThis)) Object.assign(globalThis, { window: fakeWindow });
@@ -509,18 +514,7 @@ test('ProjectDetailView renders loading, error retry, four-stage delivery, activ
         onOpenArtifactVersion: NOOP,
       }),
     ),
-    [
-      /This preview only checks resources/,
-      /data-verdict="retain"/,
-      /data-verdict="unverifiable-retain"/,
-      /data-verdict="eligible-candidate"/,
-      /Unverifiable — retain/,
-      /Eligible candidate/,
-      /external-borrowing-unverified/,
-      /external-package-inbound-link/,
-      /Reclaimed bytes not reported \(preview only\)/,
-      /Fingerprints unchanged/,
-    ],
+    [/This preview only checks resources/, /Run preview to see task resources/, /Run preview/],
   );
   assert.equal(
     formatCleanupRetainReason('external-borrowing-unverified'),
@@ -535,6 +529,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
     renderToStaticMarkup(
       createElement(RoutingRationaleSection, {
         project,
+        cleanup: { value: undefined, error: null, loading: true, retry: NOOP },
         detail: { value: undefined, error: null, loading: true, retry: NOOP },
         open: true,
         onToggle: NOOP,
@@ -546,6 +541,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
     renderToStaticMarkup(
       createElement(RoutingRationaleSection, {
         project,
+        cleanup: { value: undefined, error: null, loading: true, retry: NOOP },
         detail: { value: undefined, error: 'Read timed out', loading: false, retry: NOOP },
         open: true,
         onToggle: NOOP,
@@ -557,6 +553,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
     createElement(RoutingRationaleSection, {
       project,
       detail: { value: detail, error: null, loading: false, retry: NOOP },
+      cleanup: { value: sampleCleanupPreview(), error: null, loading: false, retry: NOOP },
       open: true,
       onToggle: NOOP,
     }),

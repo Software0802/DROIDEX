@@ -942,9 +942,8 @@ export class ProjectService {
     return conditionRevisionHighWater(this.record(projectId));
   }
 
-  async readDetail(projectId: string): Promise<ProjectDetailView> {
+  readDetail(projectId: string): ProjectDetailView {
     const record = this.record(projectId);
-    const cleanupPreviews = await this.previewWorktreeCleanup(projectId).catch(() => []);
     const delivery = this.leadDeliveryState(projectId);
     const confirmed = this.isLeadStateConfirmed(projectId, record.lead.appSessionId).confirmed;
     return buildProjectDetail(record, {
@@ -957,7 +956,6 @@ export class ProjectService {
       leadDelivery: delivery,
       leadDeliveryConfirmed: confirmed,
       quarantinedCount: this.quarantined.length,
-      cleanupPreviews,
     });
   }
 

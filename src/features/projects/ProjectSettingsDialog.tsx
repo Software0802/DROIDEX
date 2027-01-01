@@ -1,6 +1,6 @@
 import { lazy, useState } from 'react';
 import { Bell, Brain, Gauge, GitBranch, Lock, Settings, X } from '@droidex/icons';
-import type { ProjectDetailView, ProjectView } from '@droidex/protocol';
+import type { ProjectCleanupPreviewEntry, ProjectDetailView, ProjectView } from '@droidex/protocol';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
 import { Button } from '../../components/ui/Button';
@@ -15,6 +15,7 @@ import { PROVIDER_LABELS } from '../providers/providerIdentity';
 import { useProject } from './client';
 import { formatBytes } from './formatBytes';
 import {
+  previewProjectCleanup,
   readProjectDetail,
   renameProject,
   setProjectCleanup,
@@ -34,10 +35,7 @@ const LIMIT_STATE_LABELS: Record<ProjectDetailView['routingRationale']['limitSta
   unknown: 'Unknown time',
 };
 
-const CLEANUP_VERDICT_LABELS: Record<
-  ProjectDetailView['cleanupPreview'][number]['verdict'],
-  string
-> = {
+const CLEANUP_VERDICT_LABELS: Record<ProjectCleanupPreviewEntry['verdict'], string> = {
   'eligible-candidate': 'Eligible candidate',
   retain: 'Retain',
   'unverifiable-retain': 'Unverifiable — retain',
@@ -145,6 +143,7 @@ function GeneralPage({ project }: { project: ProjectView }) {
   const [error, setError] = useState<string>();
   const [rationaleOpen, setRationaleOpen] = useState(true);
   const detail = useProjectRead(project.id, project.updatedAt, readProjectDetail);
+  const cleanup = useProjectRead(project.id, project.updatedAt, previewProjectCleanup);
 
   const change = async (request: () => Promise<void>) => {
     setError(undefined);
@@ -294,6 +293,7 @@ function GeneralPage({ project }: { project: ProjectView }) {
       <RoutingRationaleSection
         project={project}
         detail={detail}
+        cleanup={cleanup}
         open={rationaleOpen}
         onToggle={() => {
           setRationaleOpen((current) => !current);
@@ -351,11 +351,13 @@ function UnattendedActivity({
 export function RoutingRationaleSection({
   project,
   detail,
+  cleanup,
   open,
   onToggle,
 }: {
   project: ProjectView;
   detail: ProjectRead<ProjectDetailView>;
+  cleanup: ProjectRead<ProjectCleanupPreviewEntry[]>;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -400,6 +402,7 @@ export function RoutingRationaleSection({
             activeRestrictions={activeRestrictions}
             pendingRestrictions={pendingRestrictions}
           />
+          <CleanupSummary cleanup={cleanup} />
         </div>
       </Collapse>
     </section>
@@ -424,7 +427,7 @@ function RoutingRationaleBody({
     return (
       <div role="alert" className="flex min-w-0 items-center gap-2 text-caption text-danger">
         <span className="min-w-0 flex-1 break-words">
-          Couldn&apos;t load routing rationale: {detail.error}
+          Couldn&apos;t load routing rationale: {detail.error} Try again.
         </span>
         <Button size="sm" onClick={detail.retry}>
           Retry
@@ -434,18 +437,13 @@ function RoutingRationaleBody({
   }
   if (!value) return <p className="text-body text-muted">Loading routing rationale…</p>;
 
-  const cleanupEntries = value.cleanupPreview;
-  const eligibleCount = cleanupEntries.filter((e) => e.verdict === 'eligible-candidate').length;
-  const retainCount = cleanupEntries.filter((e) => e.verdict === 'retain').length;
-  const unverifiableCount = cleanupEntries.filter(
-    (e) => e.verdict === 'unverifiable-retain',
-  ).length;
-
   return (
     <>
       {detail.error && (
         <div role="alert" className="flex min-w-0 items-center gap-2 text-caption text-danger">
-          <span className="min-w-0 flex-1 break-words">Refresh failed: {detail.error}</span>
+          <span className="min-w-0 flex-1 break-words">
+            Couldn&apos;t refresh routing rationale: {detail.error} Try again.
+          </span>
           <Button size="sm" onClick={detail.retry}>
             Retry
           </Button>
@@ -488,47 +486,71 @@ function RoutingRationaleBody({
           </ul>
         </div>
       )}
-      <div data-testid="settings-cleanup-summary" className="flex min-w-0 flex-col gap-1">
-        <p className="text-label tabular-nums text-muted">
-          Cleanup preview ({cleanupEntries.length})
-        </p>
-        <p className="text-caption text-muted">Read-only preview (no files deleted).</p>
-        {cleanupEntries.length === 0 ? (
-          <p className="text-caption text-muted">No task resources found.</p>
-        ) : (
-          <>
-            <p className="text-caption tabular-nums text-secondary">
-              Eligible {eligibleCount} · Retain {retainCount} · Unverifiable {unverifiableCount}
-            </p>
-            <ul className="flex flex-col gap-1">
-              {cleanupEntries.map((entry) => (
-                <li
-                  key={`${entry.resourceKind ?? 'worktree'}:${entry.canonicalPath}:${entry.branch}`}
-                  data-verdict={entry.verdict}
-                  className="flex min-w-0 flex-col text-caption"
-                >
-                  <div className="flex min-w-0 items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate text-secondary">{entry.branch}</span>
-                    <span
-                      className={
-                        entry.verdict === 'eligible-candidate'
-                          ? 'shrink-0 text-muted'
-                          : 'shrink-0 text-warning'
-                      }
-                    >
-                      {CLEANUP_VERDICT_LABELS[entry.verdict]}
-                    </span>
-                  </div>
-                  <span className="break-words tabular-nums text-muted">
-                    Est. {formatBytes(entry.estimatedLogicalBytes)}
-                    {entry.retainReasons.length > 0 ? ` · ${entry.retainReasons.join('; ')}` : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </div>
     </>
+  );
+}
+
+function CleanupSummary({ cleanup }: { cleanup: ProjectRead<ProjectCleanupPreviewEntry[]> }) {
+  const cleanupEntries = cleanup.value;
+  const eligibleCount = cleanupEntries?.filter((e) => e.verdict === 'eligible-candidate').length;
+  const retainCount = cleanupEntries?.filter((e) => e.verdict === 'retain').length;
+  const unverifiableCount = cleanupEntries?.filter(
+    (e) => e.verdict === 'unverifiable-retain',
+  ).length;
+
+  return (
+    <div data-testid="settings-cleanup-summary" className="flex min-w-0 flex-col gap-1">
+      <p className="text-label tabular-nums text-muted">
+        Cleanup preview{cleanupEntries && <> ({cleanupEntries.length})</>}
+      </p>
+      <p className="text-caption text-muted">Read-only preview (no files deleted).</p>
+      {cleanup.loading && <p className="text-caption text-muted">Loading cleanup preview…</p>}
+      {cleanup.error && (
+        <div role="alert" className="flex min-w-0 items-center gap-2 text-caption text-danger">
+          <span className="min-w-0 flex-1 break-words">
+            Couldn&apos;t load cleanup preview: {cleanup.error} Try again, or use Run preview on the
+            Cleanup page.
+          </span>
+          <Button size="sm" onClick={cleanup.retry} disabled={cleanup.loading}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {!cleanupEntries ? null : cleanupEntries.length === 0 ? (
+        <p className="text-caption text-muted">No task resources found.</p>
+      ) : (
+        <>
+          <p className="text-caption tabular-nums text-secondary">
+            Eligible {eligibleCount} · Retain {retainCount} · Unverifiable {unverifiableCount}
+          </p>
+          <ul className="flex flex-col gap-1">
+            {cleanupEntries.map((entry) => (
+              <li
+                key={`${entry.resourceKind ?? 'worktree'}:${entry.canonicalPath}:${entry.branch}`}
+                data-verdict={entry.verdict}
+                className="flex min-w-0 flex-col text-caption"
+              >
+                <div className="flex min-w-0 items-baseline gap-2">
+                  <span className="min-w-0 flex-1 truncate text-secondary">{entry.branch}</span>
+                  <span
+                    className={
+                      entry.verdict === 'eligible-candidate'
+                        ? 'shrink-0 text-muted'
+                        : 'shrink-0 text-warning'
+                    }
+                  >
+                    {CLEANUP_VERDICT_LABELS[entry.verdict]}
+                  </span>
+                </div>
+                <span className="break-words tabular-nums text-muted">
+                  Est. {formatBytes(entry.estimatedLogicalBytes)}
+                  {entry.retainReasons.length > 0 ? ` · ${entry.retainReasons.join('; ')}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }

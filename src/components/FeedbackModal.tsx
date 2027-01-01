@@ -23,6 +23,8 @@ import { Button } from './ui/Button';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from './ui/Dialog';
 import { Input } from './ui/Field';
 import { Kbd } from './ui/Kbd';
+import { keysLabel } from '../lib/shortcuts';
+import { systemName } from '../lib/hostComputer';
 
 const CATEGORIES: {
   value: FeedbackCategory;
@@ -226,7 +228,7 @@ export function FeedbackModal({ initialReport, onClose }: FeedbackModalProps) {
               </p>
             </div>
             <p className="text-caption text-muted">
-              Reports go to DROIDEX via Sentry with a random ID, app and macOS versions,
+              Reports go to DROIDEX via Sentry with a random ID, app and {systemName()} versions,
               architecture and runtime versions. The ID is unique to this report when automatic
               diagnostics are off.
             </p>
@@ -353,7 +355,7 @@ export function FeedbackModal({ initialReport, onClose }: FeedbackModalProps) {
 
           <DialogActions>
             <span className="mr-auto flex items-center gap-2 text-caption text-muted">
-              <Kbd>⌘↵</Kbd>
+              <Kbd>{keysLabel('⌘↵', 'Ctrl+↵')}</Kbd>
               to preview
             </span>
             <Button

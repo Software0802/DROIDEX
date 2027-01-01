@@ -22,6 +22,7 @@ import { WorkspaceHeaderButton } from '../WorkspaceHeaderButton';
 import { LinkBadge } from '../transcript/LinkBadge';
 import { browserAddressValue } from './browserUrlSafety';
 import { normalizeUrl, SEARCH_URL } from './browserViewport';
+import { formatChord } from '../../lib/shortcuts';
 
 interface BrowserToolbarProps {
   urlInputRef: RefObject<HTMLInputElement | null>;
@@ -79,19 +80,23 @@ export function BrowserToolbar({
       leading={
         <div className="-ml-1.5 flex shrink-0 items-center gap-1">
           <WorkspaceHeaderButton
-            label="Back: return to the previous page (⌘[)"
+            label={`Back: return to the previous page (${formatChord('Meta+[')})`}
             icon={ArrowLeft}
             disabled={!canGoBack || loading}
             onClick={onGoBack}
           />
           <WorkspaceHeaderButton
-            label="Forward: go to the next page in history (⌘])"
+            label={`Forward: go to the next page in history (${formatChord('Meta+]')})`}
             icon={ArrowRight}
             disabled={!canGoForward || loading}
             onClick={onGoForward}
           />
           <WorkspaceHeaderButton
-            label={loading ? 'Loading page' : 'Reload: refresh the current page (⌘R)'}
+            label={
+              loading
+                ? 'Loading page'
+                : `Reload: refresh the current page (${formatChord('Meta+R')})`
+            }
             icon={RefreshCw}
             loading={loading}
             onClick={onReload}

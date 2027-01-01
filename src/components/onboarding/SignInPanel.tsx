@@ -8,6 +8,7 @@ import { Input } from '../ui/Field';
 import type { AgentInstall, AgentStatus } from './agents';
 import { CommandLine } from './CommandLine';
 import { recheckAgents } from './useAgentSetup';
+import { hostNoun } from '../../lib/hostComputer';
 
 // A re-check answers through the bridge; past this, stop showing it as busy.
 const CHECK_TIMEOUT_MS = 8000;
@@ -79,7 +80,7 @@ function ApiKeyForm({
         </Button>
       </div>
       <p id={noteId} className={`text-caption ${error ? 'text-danger' : 'text-muted'}`}>
-        {error ?? 'Saved to secure storage on this Mac.'}
+        {error ?? `Saved to secure storage on this ${hostNoun()}.`}
       </p>
     </form>
   );

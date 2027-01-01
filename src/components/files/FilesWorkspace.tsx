@@ -31,6 +31,7 @@ import { navigateTree } from './treeNavigation';
 import { TRANSITION } from '../../lib/motion';
 import { PanelHeader } from '../ui/PanelHeader';
 import { rowFill } from '../ui/Row';
+import { isLinuxHost } from '../../lib/hostComputer';
 
 const FILE_TREE_ID = 'files-workspace-tree';
 
@@ -438,7 +439,7 @@ export function FilesWorkspace({
                 onClick={handleOpenExternal}
               />
               <WorkspaceHeaderButton
-                label="Reveal in Finder / Explorer"
+                label={isLinuxHost() ? 'Show in file manager' : 'Reveal in Finder / Explorer'}
                 icon={FolderOpen}
                 onClick={handleReveal}
               />

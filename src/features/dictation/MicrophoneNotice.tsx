@@ -1,4 +1,5 @@
 import { Notice } from '../../components/ui/Notice';
+import { hostNoun } from '../../lib/hostComputer';
 
 export function MicrophoneNotice({
   reason,
@@ -24,7 +25,7 @@ export function MicrophoneNotice({
   return (
     <Notice problem onDismiss={onDismiss}>
       {reason === 'restricted'
-        ? 'Microphone access is restricted by this Mac’s settings.'
+        ? `Microphone access is restricted by this ${hostNoun()}’s settings.`
         : 'No microphone is available. Connect one and try again.'}
     </Notice>
   );

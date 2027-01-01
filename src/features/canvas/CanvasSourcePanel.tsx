@@ -50,6 +50,7 @@ import { CompareCaption, ConflictBar, ConflictCompare } from './CanvasSourceConf
 import { ReadFailure, SourceEmptyState } from './CanvasSourceStates';
 import { revisionNumber, useFrameHistory, type HistoryClient } from './frameHistory';
 import type { CanvasFrame, SourceFiles, WriteFilesInput, WriteReceipt } from '@droidex/protocol';
+import { formatChord } from '../../lib/shortcuts';
 
 // Prism and the editor's chrome load with the first file the user opens, not
 // with the board.
@@ -199,7 +200,7 @@ export function CanvasSourcePanel({
             size="sm"
             onClick={save}
             disabled={!canSubmit}
-            title="Save and rebuild (⌘S)"
+            title={`Save and rebuild (${formatChord('Meta+S')})`}
           >
             {saveLabel(state)}
           </Button>

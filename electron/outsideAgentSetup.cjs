@@ -26,7 +26,8 @@ const CLAUDE_PATHS = [
 
 async function claude(args) {
   const executable = await resolveExecutable({ binaryName: 'claude', commonPaths: CLAUDE_PATHS });
-  if (!executable) throw new SecretsRefusal('Claude Code is not installed on this Mac.');
+  const computer = process.platform === 'linux' ? 'computer' : 'Mac';
+  if (!executable) throw new SecretsRefusal(`Claude Code is not installed on this ${computer}.`);
   return runFile(executable, args, { cwd: os.homedir() });
 }
 

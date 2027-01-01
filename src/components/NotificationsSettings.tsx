@@ -21,6 +21,7 @@ import { PageHeader } from './ui/Page';
 import { Card } from './ui/Card';
 import { SettingRow } from './settingsKit';
 import { SectionHeader } from './ui/SectionHeader';
+import { systemName, isLinuxHost } from '../lib/hostComputer';
 
 // Settings → Notifications: turn-finished cards and desktop banners.
 
@@ -28,22 +29,25 @@ type SettingKey = keyof FinishNotificationSettings;
 
 function notificationFailureMessage(result: Exclude<NotifyResult, { shown: true }>): string {
   if (result.reason === 'permission_denied') {
-    return 'Notifications are disabled for DROIDEX. Enable them in macOS System Settings.';
+    return `Notifications are disabled for DROIDEX. Enable them in ${systemName()} ${isLinuxHost() ? 'Settings' : 'System Settings'}.`;
   }
   if (result.reason === 'unsupported') {
     return 'Desktop notifications are unavailable in this DROIDEX environment.';
   }
   if (result.reason === 'timeout') {
-    return 'DROIDEX could not confirm the notification. Check macOS notification settings.';
+    return `DROIDEX could not confirm the notification. Check ${systemName()} notification settings.`;
   }
-  return result.message ?? 'macOS could not show the notification. Check notification settings.';
+  return (
+    result.message ??
+    `${systemName()} could not show the notification. Check notification settings.`
+  );
 }
 
 function notificationPermissionFailureMessage(
   permission: Exclude<NotificationPermissionResult, 'granted'>,
 ): string {
   if (permission === 'denied') {
-    return 'Notifications are disabled for DROIDEX. Enable them in macOS System Settings.';
+    return `Notifications are disabled for DROIDEX. Enable them in ${systemName()} ${isLinuxHost() ? 'Settings' : 'System Settings'}.`;
   }
   if (permission === 'default') {
     return 'Notification permission was not granted. Try again when you are ready.';

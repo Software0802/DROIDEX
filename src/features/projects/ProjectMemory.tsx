@@ -205,7 +205,12 @@ export default function ProjectMemory({
         ...(details ? readProjectMemoryText(text, details.category) : prepareProjectMemory(text)),
         text,
         legacy: details === undefined,
-        source: details?.source ?? 'Project memory',
+        source:
+          details?.authorship === 'user'
+            ? 'Written by you'
+            : details?.authorship === 'lead'
+              ? 'Lead proposal · approved by you'
+              : 'Legacy · source unconfirmed',
         at: details?.at ?? meta?.updatedAt,
         original: details ? details.original : text,
       };
@@ -219,7 +224,7 @@ export default function ProjectMemory({
       <>
         <div className="space-y-3 px-5 pb-3 pt-1">
           <div className="flex justify-between gap-2 text-caption text-muted">
-            <span>Every task reads this first</span>
+            <span>New tasks receive titles</span>
             <span className="tabular-nums">About {tokenCount(meta?.tokens ?? 0)} tokens</span>
           </div>
           <div className="flex items-center gap-2">

@@ -74,6 +74,15 @@ const accessChange = z.discriminatedUnion('kind', [
 
 const notePath = z.string().regex(/^notes\/[a-z0-9-]{1,64}\.md$/);
 const memoryText = z.string().min(1).max(100_000);
+const memoryDraft = z
+  .object({
+    rules: z.string().max(100_000),
+    leadRules: z.string().max(100_000),
+    decisions: z.string().max(100_000),
+    privateEntries: z.array(id).max(2000),
+    discardEntries: z.array(id).max(2000),
+  })
+  .strict();
 const contextChange = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('goal'), text: z.string().trim().min(1).max(20_000) }).strict(),
   z.object({ kind: z.literal('pin'), path: notePath, pinned: z.boolean() }).strict(),
@@ -88,6 +97,9 @@ const contextChange = z.discriminatedUnion('kind', [
     .strict(),
   z
     .object({ kind: z.literal('instructions'), text: z.string().max(20_000), baseVersion: id })
+    .strict(),
+  z
+    .object({ kind: z.literal('lead-instructions'), text: z.string().max(20_000), baseVersion: id })
     .strict(),
   z
     .object({
@@ -113,6 +125,16 @@ const contextChange = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('tidy-now') }).strict(),
+  z.object({ kind: z.literal('memory-proposal'), id, approve: z.boolean() }).strict(),
+  z
+    .object({
+      kind: z.literal('memory-cleanup'),
+      baseVersion: id,
+      libraryVersion: id,
+      draft: memoryDraft,
+    })
+    .strict(),
+  z.object({ kind: z.literal('memory-cleanup-undo'), baseVersion: id }).strict(),
   z.object({ kind: z.literal('tidy-undo') }).strict(),
   z.object({ kind: z.literal('restore'), text: memoryText }).strict(),
 ]);
@@ -270,7 +292,13 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.plan.read'), ...project }).strict(),
   z.object({ type: z.literal('project.worker.plan.read'), ...project, appSessionId: id }).strict(),
   z.object({ type: z.literal('project.worker.diff.read'), ...project, workerId: id }).strict(),
-  z.object({ type: z.literal('project.context.read'), ...project }).strict(),
+  z
+    .object({
+      type: z.literal('project.context.read'),
+      ...project,
+      memoryDraft: memoryDraft.optional(),
+    })
+    .strict(),
   z
     .object({ type: z.literal('project.notes.search'), ...project, query: z.string().max(200) })
     .strict(),
@@ -825,7 +853,7 @@ async function runCommand(
         return { type: 'project.environment.result', requestId, ok: true, environment };
       }
       case 'project.context.read': {
-        const context = await readProjectContext(projects, command.projectId);
+        const context = await readProjectContext(projects, command.projectId, command.memoryDraft);
         return { type: 'project.context.result', requestId, ok: true, context };
       }
       case 'project.notes.search': {

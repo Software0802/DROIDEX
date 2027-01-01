@@ -89,7 +89,7 @@ it('imports discovered memory files idempotently and joins hard-wrapped rules', 
 it('keeps compatible rules active when saving without replacesId', () => {
   const { service } = createTempService();
   try {
-    const rule = { scope: 'team', projectId: 'A', kind: 'rule', sourceKind: 'user' } as const;
+    const rule = { scope: 'preference', kind: 'rule', sourceKind: 'user' } as const;
     const first = service.memory.remember({
       ...rule,
       text: 'Always run payment tests before merging.',
@@ -102,10 +102,45 @@ it('keeps compatible rules active when saving without replacesId', () => {
     assert.equal(second.replaced, undefined);
     assert.equal(service.memory.get(first.entry.id)?.status, 'active');
     assert.equal(service.memory.get(second.entry.id)?.status, 'active');
-    const hits = service.memory.search({ projectIds: ['A'], query: 'payment' });
+    const hits = service.memory.search({ query: 'payment' });
     assert.deepEqual(
       new Set(hits.map((hit) => hit.id)),
       new Set([first.entry.id, second.entry.id]),
+    );
+  } finally {
+    service.close();
+  }
+});
+
+it('rejects a batch and an undo that would exceed the UTF-8 budget without leaving a partial write', () => {
+  const { service } = createTempService();
+  try {
+    const input = { kind: 'rule', sourceKind: 'agent', scope: 'preference' } as const;
+    const retired = service.memory.remember({ ...input, text: 'Earlier condition' }).entry;
+    service.memory.retire(retired.id, { label: 'Assistant', reason: 'Replaced' });
+    // The canonical header and the single bullet's marker and LF use 22 B.
+    const full = service.memory.remember({ ...input, text: '漢'.repeat(491) + '🙂x' }).entry;
+    assert.equal(service.snapshot().globalMemoryBytes, 1500);
+    assert.throws(() => service.memory.update({ id: full.id, text: full.text + 'x' }), /1501 B/);
+    assert.throws(() => service.memory.undoAgentChange(retired.id), /Global memory/);
+    assert.equal(service.memory.find(retired.id)?.status, 'retired');
+    assert.throws(() => service.updateProfile({ preferredName: 'Hi' }), /Global memory/);
+    assert.equal(service.getProfile().preferredName, '');
+    assert.throws(
+      () =>
+        service.memory.rememberMany([
+          { ...input, text: 'First', replacesId: full.id },
+          { ...input, text: 'x'.repeat(1500) },
+        ]),
+      /Global memory/,
+    );
+    assert.deepEqual(
+      service.memory.list('active').map(({ id }) => id),
+      [full.id],
+    );
+    assert.throws(
+      () => service.memory.remember({ ...input, scope: 'team', projectId: 'one', text: 'New' }),
+      /Project’s Memory settings/,
     );
   } finally {
     service.close();

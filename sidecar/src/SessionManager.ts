@@ -959,7 +959,8 @@ export class SessionManager {
       },
     });
     this.compaction = new SessionCompaction({
-      refreshMemoryHeader: ({ appSessionId, provider }, previous) => {
+      refreshMemoryHeader: ({ appSessionId, provider, projectTools }, previous) => {
+        if (projectTools) return previous;
         const cwd = this.projectFolder(appSessionId) ?? undefined;
         if (!this.library || this.library.memory.sharesGlobal({ cwd })) return previous;
         return this.library.restoreLaunch({ appSessionId, provider, cwd }).systemPromptAppend ?? '';

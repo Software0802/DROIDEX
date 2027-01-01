@@ -130,6 +130,19 @@ export class ProjectFolder {
     await writeFileAtomically(join(this.folder(projectId), path), content);
   }
 
+  readMemoryCleanup(projectId: string, id: string) {
+    return this.current(projectId, this.memoryCleanupPath(id));
+  }
+
+  async putMemoryCleanup(projectId: string, id: string, content: string) {
+    await writeFileAtomically(join(this.folder(projectId), this.memoryCleanupPath(id)), content);
+  }
+
+  private memoryCleanupPath(id: string) {
+    if (!/^[a-f0-9]{16}$/.test(id)) throw new Error('Invalid memory cleanup id.');
+    return `memory-cleanup-${id}.json`;
+  }
+
   async remove(projectId: string): Promise<void> {
     await rm(this.folder(projectId), { recursive: true, force: true });
   }

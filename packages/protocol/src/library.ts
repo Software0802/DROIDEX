@@ -284,6 +284,7 @@ export interface LibrarySnapshotCounts {
 }
 
 export interface LibrarySnapshot {
+  globalMemoryBytes?: number;
   artifacts: ArtifactRecord[];
   memories: MemoryEntry[];
   personalReads: PersonalAccessEntry[];

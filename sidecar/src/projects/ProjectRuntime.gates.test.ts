@@ -267,7 +267,8 @@ test('inline answers, cancellation and close retire only their own prompt gates'
 });
 
 test('a gate approves one exact command before any card or wake and never an entire bundle', async (t) => {
-  const { h, requestGate, ask, flush, record, answer, interactions } = await gateWorker(t);
+  const { h, requestGate, ask, flush, record, answer, interactions, projects } =
+    await gateWorker(t);
   assert.equal(
     await requestGate('Approve'),
     'From DROIDEX, not the user:\n\nApproved by the user: release v2. Run it once.',
@@ -277,10 +278,13 @@ test('a gate approves one exact command before any card or wake and never an ent
   const cards = () => h.events.filter((event) => event.type === 'approval.requested');
   // The fake worker's brief and gate reply both ended silently before this command.
   await flush();
-  const beforeCommand = record().inbox;
+  const permissionWakes = () => record().inbox.filter(({ nativeRequest }) => nativeRequest);
+  const beforeCommand = permissionWakes();
+  const notify = t.mock.method(projects, 'notifyWorkerPrompt');
   assert.equal(await ask('first', 'vercel --prod'), 'proceed_once');
   assert.deepEqual(cards(), []);
-  assert.deepEqual(record().inbox, beforeCommand);
+  assert.equal(notify.mock.callCount(), 0);
+  assert.deepEqual(permissionWakes(), beforeCommand);
   const second = ask('second', 'vercel --prod');
   await flush();
   assert.equal(cards().length, 1);
@@ -640,7 +644,7 @@ test('a stale Codex worker pauses at startup and start_agent reuses its checkout
   ]);
   const result = JSON.parse(await call('start_agent', { ...start, worker: 'W1' }));
   assert.equal(result.app_session_id, 'worker-codex');
-  assert.equal(h.manager.sessionSummary('worker-codex')?.projectTools, 'worker-5');
+  assert.equal(h.manager.sessionSummary('worker-codex')?.projectTools, 'worker-6');
   assert.equal(h.manager.sessionSummary('worker-codex')?.provider, 'codex');
   assert.equal(result.worktree, workspace.worktree);
   assert.equal(result.branch, workspace.branch);
@@ -768,7 +772,7 @@ test('a worker with an unsettled start refuses a manual send before opening', as
     await h.dispose();
   });
   h.fixture.seedHistorySummaries([
-    { ...historicalSummary(appSessionId, appSessionId), projectTools: 'worker-5' },
+    { ...historicalSummary(appSessionId, appSessionId), projectTools: 'worker-6' },
   ]);
   writeProviderConversation(h.home, appSessionId, 'Ship it');
   historyLoaded.resolve();

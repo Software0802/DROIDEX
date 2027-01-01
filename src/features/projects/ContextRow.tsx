@@ -7,6 +7,7 @@ import { tokenCount } from './projectContext';
 export const CONTEXT_ICONS = {
   instructions: Pencil,
   memory: Brain,
+  global: Brain,
   note: FileText,
   index: BookOpen,
 } satisfies Record<string, ComponentType<{ className?: string }>>;

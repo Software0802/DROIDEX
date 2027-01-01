@@ -40,15 +40,25 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - name: Install and build
+      - name: Install locked dependencies and Chromium headless shell
         run: |
           npm ci
           npm ci --prefix sidecar
+          npx playwright install --only-shell chromium
+      - name: Build prerequisites
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          npm run electron:rebuild
           npm run sparkle:prepare
           npm run assets:build
           npm run build
           npm run simulator:build
           npm run canvas:runtime -- arm64
+          test -f native/sparkle-updater/build/Release/sparkle_updater.node
+          test -f electron/dist/simulator-trace/simulator-trace
+          test -f electron/dist/simulator-trace/listener.dylib
       - name: Build candidate and hidden test copy
         run: |
           node tools/preview/build.cjs "$SOURCE_SHA" 0

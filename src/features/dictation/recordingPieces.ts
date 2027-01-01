@@ -4,14 +4,17 @@
  * a long talk waits after its stop only for its last piece (docs/composer.md,
  * "Talking for a long time").
  */
-export const PIECE_SECONDS = 120;
+export const PIECE_SECONDS = 25;
 
 /**
  * From this far into a piece, it ends at the first pause, so a cut falls
  * between words rather than through one; a piece with no pause ends at
  * PIECE_SECONDS.
  */
-export const PAUSE_CUT_FROM_SECONDS = 100;
+export const PAUSE_CUT_FROM_SECONDS = 20;
+
+/** Audio retained across a forced cut, so speech straddling it is heard twice. */
+export const OVERLAP_SECONDS = 2;
 
 /**
  * A runaway guard for a recording left on by mistake, in seconds, never a
@@ -25,7 +28,7 @@ const PAUSE_MS = 150;
 /** Frame loudness below which the microphone hears no speech, after the browser's gain control. */
 const PAUSE_RMS = 0.01;
 
-export type PieceVerdict = 'listen' | 'piece' | 'limit';
+export type PieceVerdict = 'listen' | 'piece' | 'overlap' | 'limit';
 
 /**
  * Counts the samples of one recording and says when a piece ends and when
@@ -37,6 +40,7 @@ export class RecordingPieces {
   private readonly pauseFrom: number;
   private readonly limit: number;
   private readonly pauseSamples: number;
+  private readonly overlapSamples: number;
   private inPiece = 0;
   private inRecording = 0;
   private quietRun = 0;
@@ -54,6 +58,7 @@ export class RecordingPieces {
     this.pauseFrom = Math.round(sampleRate * seconds.pauseFrom);
     this.limit = Math.round(sampleRate * seconds.limit);
     this.pauseSamples = Math.round((sampleRate * PAUSE_MS) / 1000);
+    this.overlapSamples = Math.round(sampleRate * OVERLAP_SECONDS);
   }
 
   /** Starts a recording whose first piece already holds the pre-roll. */
@@ -62,6 +67,11 @@ export class RecordingPieces {
     this.inRecording = preRollSamples;
     this.quietRun = 0;
     this.ended = false;
+  }
+
+  /** Samples left before a forced cut, including any retained overlap. */
+  remaining(): number {
+    return Math.max(0, this.pieceMax - this.inPiece);
   }
 
   /** Counts one frame; after "limit" every later frame is "listen" until the next begin. */
@@ -76,9 +86,9 @@ export class RecordingPieces {
     this.quietRun = rms(samples) < PAUSE_RMS ? this.quietRun + samples.length : 0;
     const paused = this.inPiece >= this.pauseFrom && this.quietRun >= this.pauseSamples;
     if (!paused && this.inPiece < this.pieceMax) return 'listen';
-    this.inPiece = 0;
+    this.inPiece = paused ? 0 : this.overlapSamples;
     this.quietRun = 0;
-    return 'piece';
+    return paused ? 'piece' : 'overlap';
   }
 }
 

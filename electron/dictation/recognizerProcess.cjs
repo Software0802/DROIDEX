@@ -1,10 +1,10 @@
 // The recognizer runs separately so a native crash cannot take down the app.
-function createRecognizerProcess({ fork, entry }) {
+function createRecognizerProcess({ fork, entry, args = [] }) {
   let current = null;
   let nextId = 0;
 
   function start() {
-    const child = fork(entry, [], { serviceName: 'DROIDEX Dictation', stdio: 'ignore' });
+    const child = fork(entry, args, { serviceName: 'DROIDEX Dictation', stdio: 'ignore' });
     const pending = new Map();
     const instance = { child, pending };
     current = instance;
@@ -17,7 +17,7 @@ function createRecognizerProcess({ fork, entry }) {
       if (!call) return;
       pending.delete(message.id);
       if (message.error) call.reject(new Error(message.error));
-      else call.resolve(message.text);
+      else call.resolve(message.result);
     });
     child.once('exit', () => {
       if (current === instance) current = null;

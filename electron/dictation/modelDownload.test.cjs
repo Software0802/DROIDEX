@@ -37,6 +37,7 @@ test('only installs a complete verified model, retries failures, and detects cor
   payload = data;
   await model.download();
   assert.equal(await model.ready(), true);
+  assert.equal(await model.hasData(), true);
   assert.deepEqual(updates.at(-1), { received: data.length, total: data.length });
   await model.download();
   assert.equal(calls, 2);
@@ -46,6 +47,7 @@ test('only installs a complete verified model, retries failures, and detects cor
   assert.equal(await model.ready(), true);
   await model.remove();
   assert.equal(await model.ready(), false);
+  assert.equal(await model.hasData(), false);
 });
 
 test('cancelling an in-flight transfer leaves no model and allows retry', async () => {

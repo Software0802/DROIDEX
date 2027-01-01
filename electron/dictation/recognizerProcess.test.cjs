@@ -27,7 +27,7 @@ test('a crash rejects in-flight audio and the next recording uses a fresh proces
   children[0].emit('exit', 1);
   await assert.rejects(first, /stopped/);
   const second = recognizer.transcribe(new Float32Array([0.2]), 16000);
-  children[1].emit('message', { type: 'result', id: children[1].lastMessage.id, text: '你好' });
+  children[1].emit('message', { type: 'result', id: children[1].lastMessage.id, result: '你好' });
   assert.equal(await second, '你好');
 });
 
@@ -39,9 +39,9 @@ test('a cancelled process cannot settle a replacement recording', async () => {
   controller.abort();
   await assert.rejects(first, /cancelled/);
   const second = recognizer.transcribe(new Float32Array([0.2]), 16000);
-  children[0].emit('message', { type: 'result', id: oldId, text: '过期结果' });
+  children[0].emit('message', { type: 'result', id: oldId, result: '过期结果' });
   children[0].emit('exit', 0);
-  children[1].emit('message', { type: 'result', id: children[1].lastMessage.id, text: '新结果' });
+  children[1].emit('message', { type: 'result', id: children[1].lastMessage.id, result: '新结果' });
   assert.equal(await second, '新结果');
 });
 
@@ -49,10 +49,10 @@ test('aborting a completed request cannot cancel a later recording', async () =>
   const { recognizer, children } = setup();
   const controller = new AbortController();
   const first = recognizer.transcribe(new Float32Array([0.5]), 16000, controller.signal);
-  children[0].emit('message', { type: 'result', id: children[0].lastMessage.id, text: '完成' });
+  children[0].emit('message', { type: 'result', id: children[0].lastMessage.id, result: '完成' });
   assert.equal(await first, '完成');
   const second = recognizer.transcribe(new Float32Array([0.2]), 16000);
   controller.abort();
-  children[0].emit('message', { type: 'result', id: children[0].lastMessage.id, text: '继续' });
+  children[0].emit('message', { type: 'result', id: children[0].lastMessage.id, result: '继续' });
   assert.equal(await second, '继续');
 });

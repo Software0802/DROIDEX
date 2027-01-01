@@ -44,6 +44,19 @@ function createModelDownload({ directory, files, fetchImpl = fetch, onProgress =
     return true;
   }
 
+  async function hasData() {
+    for (const file of files) {
+      for (const name of [file.name, `${file.name}.partial`]) {
+        try {
+          if ((await stat(join(directory, name))).size > 0) return true;
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+      }
+    }
+    return false;
+  }
+
   async function run(signal) {
     await mkdir(directory, { recursive: true });
     const total = files.reduce((sum, file) => sum + file.bytes, 0);
@@ -188,7 +201,7 @@ function createModelDownload({ directory, files, fetchImpl = fetch, onProgress =
     }
   }
 
-  return { ready, download, cancel, remove };
+  return { ready, hasData, download, cancel, remove };
 }
 
 module.exports = { createModelDownload };

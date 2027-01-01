@@ -4,7 +4,15 @@
 // only as external edits — seeds, history recall, formatting actions — and the
 // editor is the only writer while the user types.
 
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
 import { EditorView, placeholder as cmPlaceholder } from '@codemirror/view';
 import {
@@ -19,7 +27,14 @@ import { ghostText } from './ghostText';
 import { inlineSkills, setKnownSkills } from './inlineSkills';
 import { isLongPaste } from '../../lib/pastedText';
 import { noteComposerInteractive } from '../../lib/rendererPerf';
-import { offerDictationField } from '../../features/dictation/fields';
+import { offerDictationField, type DictationField } from '../../features/dictation/fields';
+import {
+  attachDictation,
+  getDictationHint,
+  subscribeNotice,
+} from '../../features/dictation/runtime';
+import { DictationNotice } from '../../features/dictation/DictationNotice';
+import { useVoiceCallActive } from '../../features/voice/VoiceProvider';
 
 export interface ComposerHandle {
   focus(): void;
@@ -72,8 +87,13 @@ interface ComposerEditorProps {
   onReady: () => void;
 }
 
-function emptyFieldText(placeholder: string, prediction: string | undefined): Extension {
-  return prediction ? ghostText(prediction) : cmPlaceholder(placeholder);
+function emptyFieldText(
+  placeholder: string,
+  prediction: string | undefined,
+  hint?: string,
+): Extension {
+  const text = placeholder && hint ? `${placeholder} · ${hint}` : placeholder;
+  return prediction ? ghostText(prediction) : cmPlaceholder(text);
 }
 
 const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function ComposerEditor(
@@ -99,6 +119,10 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const [dictationField, setDictationField] = useState<DictationField | null>(null);
+  const withdrawDictationRef = useRef<(() => void) | null>(null);
+  const dictationHint = useSyncExternalStore(subscribeNotice, getDictationHint, () => undefined);
+  const isCallActive = useVoiceCallActive();
   const viewRef = useRef<EditorView | null>(null);
   const placeholderCompartment = useRef(new Compartment());
   const insetTargetsRef = useRef({ leadPx, trailPx, indentPx });
@@ -133,7 +157,7 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
           inlineSkills(skills),
           caretFollowsInsets(insetTargetsRef.current),
           EditorView.lineWrapping,
-          placeholderCompartment.current.of(emptyFieldText(placeholder, prediction)),
+          placeholderCompartment.current.of(emptyFieldText(placeholder, prediction, dictationHint)),
           EditorView.contentAttributes.of({
             'aria-label': ariaLabel,
             'aria-multiline': 'true',
@@ -170,7 +194,7 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
       parent: host,
     });
     viewRef.current = view;
-    const withdrawDictation = offerDictationField({
+    const field: DictationField = {
       element: () => view.contentDOM,
       begin: () => {
         dictationAt = view.state.selection.main.head;
@@ -193,7 +217,11 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
       cancel: () => {
         dictationAt = undefined;
       },
-    });
+    };
+    const withdrawDictation = offerDictationField(field);
+    withdrawDictationRef.current = withdrawDictation;
+    const detachDictation = attachDictation(isCallActive);
+    setDictationField(field);
     // The composer's keydown handling runs before the editor's: capture on the
     // host sees events headed for the content element first, and stopping
     // propagation keeps the editor keymap out of keys it must not interpret.
@@ -221,7 +249,11 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
     host.addEventListener('paste', onHostPaste, true);
     propsRef.current.onReady();
     return () => {
-      withdrawDictation();
+      if (withdrawDictationRef.current === withdrawDictation) {
+        withdrawDictation();
+        withdrawDictationRef.current = null;
+      }
+      detachDictation();
       host.removeEventListener('keydown', onHostKeyDown, true);
       host.removeEventListener('paste', onHostPaste, true);
       view.destroy();
@@ -230,13 +262,25 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the imperative editor mounts once and reads event callbacks through propsRef; ariaLabel, theme and the first skill labels are read at mount
   }, []);
 
+  // Withdraw synchronously during the commit that replaces this editor, before
+  // a pending transcription can reach another draft.
+  useLayoutEffect(
+    () => () => {
+      withdrawDictationRef.current?.();
+      withdrawDictationRef.current = null;
+    },
+    [],
+  );
+
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
-      effects: placeholderCompartment.current.reconfigure(emptyFieldText(placeholder, prediction)),
+      effects: placeholderCompartment.current.reconfigure(
+        emptyFieldText(placeholder, prediction, dictationHint),
+      ),
     });
-  }, [placeholder, prediction]);
+  }, [placeholder, prediction, dictationHint]);
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: setKnownSkills.of(skills) });
@@ -299,7 +343,10 @@ const ComposerEditor = forwardRef<ComposerHandle, ComposerEditorProps>(function 
   );
 
   return (
-    <div ref={hostRef} className="w-full text-prose text-primary" onContextMenu={onContextMenu} />
+    <>
+      <div ref={hostRef} className="w-full text-prose text-primary" onContextMenu={onContextMenu} />
+      {dictationField && <DictationNotice field={dictationField} />}
+    </>
   );
 });
 

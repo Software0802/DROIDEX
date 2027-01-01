@@ -184,6 +184,7 @@ const macPermissions = createMacPermissions({
   logError: (message, error) => console.error('[permissions] %s:', message, error),
 });
 let simulators = null;
+let dictation = null;
 function loadSimulators() {
   simulators ??= require('./simulators.cjs').createSimulators({
     onChange: (state) => {
@@ -487,6 +488,20 @@ app.whenReady().then(async () => {
   });
   if (process.platform === 'darwin') {
     registerMacPermissionsIpc({ ipcMain, assertRenderer: assertMainRenderer, macPermissions });
+    dictation = require('./dictation/ipc.cjs').registerDictationIpc({
+      ipcMain,
+      assertRenderer: assertMainRenderer,
+      userDataPath,
+      systemPreferences,
+      shell,
+      notify: (kind, value) => {
+        if (isWindowUsable(getMainWindow()))
+          getMainWindow().webContents.send(
+            kind === 'progress' ? 'dictation-model-progress' : 'dictation-model-changed',
+            value,
+          );
+      },
+    });
     void macPermissions.removeOutdatedEntries();
   }
   profileImport.registerProfileImportIpc({
@@ -618,6 +633,7 @@ const appQuit = installAppQuit({
     terminalManager.closeAll();
     terminalSubscriptions.clear();
     filesRootAccess.clear();
+    void dictation?.stop().catch((error) => console.error('[dictation] Could not stop:', error));
     void closeSimulators();
   },
   logError: (message, error) => console.error('[quit] %s:', message, error),

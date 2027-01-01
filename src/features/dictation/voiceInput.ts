@@ -37,16 +37,20 @@ export function framesToMono16k(frames: Float32Array[], inputRate: number): Floa
 }
 
 /**
- * Whether a clip is effectively silent (RMS below `threshold`) - used to
- * skip transcribing an accidental tap or empty room, which Whisper would
- * otherwise "hear" as a stock phrase.
+ * A short spoken phrase must not disappear just because a long clip also
+ * contains silence. Check short windows instead of averaging the whole clip.
  */
 export function isAudioSilent(samples: Float32Array, threshold = 0.006): boolean {
   if (samples.length === 0) return true;
-  let sumSquares = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const sample = samples[i] ?? 0;
-    sumSquares += sample * sample;
+  const windowSamples = VOICE_SAMPLE_RATE / 10;
+  for (let start = 0; start < samples.length; start += windowSamples) {
+    const end = Math.min(start + windowSamples, samples.length);
+    let sumSquares = 0;
+    for (let i = start; i < end; i++) {
+      const sample = samples[i] ?? 0;
+      sumSquares += sample * sample;
+    }
+    if (Math.sqrt(sumSquares / (end - start)) >= threshold) return false;
   }
-  return Math.sqrt(sumSquares / samples.length) < threshold;
+  return true;
 }

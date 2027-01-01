@@ -46,8 +46,8 @@ export class ClipPreparer {
   }
 
   /** The piece captured since the last cut; capture goes on. */
-  cut(): Promise<PcmClip> {
-    return this.ask({ type: 'cut' });
+  cut(overlap: boolean): Promise<PcmClip> {
+    return this.ask({ type: 'cut', overlap });
   }
 
   /** The rest of the recording; the worker ends once every piece asked for is answered. */

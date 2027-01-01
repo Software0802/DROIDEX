@@ -38,6 +38,7 @@ interface SettingsSearchEntry {
   label: string;
   /** Extra tokens matched case-insensitively. */
   keywords?: string[];
+  desktopDictation?: boolean;
 }
 
 function e(tab: SettingsTab, label: string, keywords: string[] = []): SettingsSearchEntry {
@@ -170,6 +171,24 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     'attachment quality',
     'compact image',
   ]),
+  {
+    tab: 'General',
+    label: 'Voice input',
+    keywords: ['dictation', 'speech', 'microphone'],
+    desktopDictation: true,
+  },
+  {
+    tab: 'General',
+    label: 'Dictation key',
+    keywords: ['shortcut', 'right option'],
+    desktopDictation: true,
+  },
+  {
+    tab: 'General',
+    label: 'Voice model',
+    keywords: ['download', 'speech model', 'offline'],
+    desktopDictation: true,
+  },
   e('General', 'Voice', ['voice mode', 'voice picker', 'speak', 'spoken', 'talk']),
   e('General', 'While it works', [
     'narration',
@@ -429,12 +448,14 @@ export const NO_HIDDEN_TABS: ReadonlySet<SettingsTab> = new Set();
 export function searchSettings(
   query: string,
   hiddenTabs: ReadonlySet<SettingsTab> = NO_HIDDEN_TABS,
+  desktopDictation = false,
 ): SettingsSearchGroup[] {
   const words = normalize(query).split(' ').filter(Boolean);
   if (words.length === 0) return [];
 
   const pages = new Map<SettingsTab, { group: SettingsSearchGroup; score: number }>();
   for (const entry of SETTINGS_SEARCH_ENTRIES) {
+    if (entry.desktopDictation && !desktopDictation) continue;
     const { tab, label } = entry;
     const match = hiddenTabs.has(tab) ? null : matchEntry(entry, words);
     if (!match) continue;

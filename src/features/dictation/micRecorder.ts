@@ -38,6 +38,7 @@ const PRE_ROLL_MS = 300;
  */
 export class MicRecorder {
   private generation = 0;
+  private pendingStart: Promise<void> = Promise.resolve();
   private stream: MediaStream | null = null;
   private clipPreparer: ClipPreparer | null = null;
   private analyser: AnalyserNode | null = null;
@@ -56,7 +57,21 @@ export class MicRecorder {
   onLimitReached: (() => void) | null = null;
 
   /** Opens the mic and starts buffering. Returns the analyser for the waveform. */
-  async start(): Promise<AnalyserNode> {
+  start(): Promise<AnalyserNode> {
+    const starting = this.openMicrophone();
+    this.pendingStart = starting.then(
+      () => {},
+      () => {},
+    );
+    return starting;
+  }
+
+  /** Resolves after a cancelled pending permission request has released its tracks. */
+  whenReleased(): Promise<void> {
+    return this.pendingStart;
+  }
+
+  private async openMicrophone(): Promise<AnalyserNode> {
     const generation = ++this.generation;
     try {
       // Browser DSP on (AEC/NS/AGC) - deliberate for messy real-world audio.
@@ -78,7 +93,7 @@ export class MicRecorder {
       const ctx = await getCaptureContext();
       if (generation !== this.generation)
         throw new DOMException('Recording was cancelled.', 'AbortError');
-      await ctx.resume().catch(() => {});
+      await ctx.resume();
       if (generation !== this.generation)
         throw new DOMException('Recording was cancelled.', 'AbortError');
       this.maxPreRoll = Math.round((ctx.sampleRate * PRE_ROLL_MS) / 1000);
@@ -98,15 +113,15 @@ export class MicRecorder {
         channelCount: 1,
         channelCountMode: 'explicit',
       });
-      node.port.onmessage = (event) => {
+      const processFrame = (frame: Float32Array) => {
         // Transfer ownership immediately; never accumulate a clip-sized buffer list here.
-        const frame = event.data as Float32Array;
         const samples = frame.length;
         // Read before the push: handing the frame to the worker detaches its samples.
         const verdict = this.capturing ? this.pieces?.frame(frame) : undefined;
         this.clipPreparer?.push(frame);
         if (this.capturing) {
-          if (verdict === 'piece' && this.clipPreparer) this.onPiece?.(this.clipPreparer.cut());
+          if ((verdict === 'piece' || verdict === 'overlap') && this.clipPreparer)
+            this.onPiece?.(this.clipPreparer.cut(verdict === 'overlap'));
           if (verdict === 'limit') {
             this.capturing = false;
             this.onLimitReached?.();
@@ -119,6 +134,16 @@ export class MicRecorder {
           const dropped = this.preRoll.shift();
           if (!dropped) break;
           this.preRollSamples -= dropped;
+        }
+      };
+      node.port.onmessage = (event) => {
+        const frame = event.data as Float32Array;
+        const remaining = this.capturing ? this.pieces?.remaining() : undefined;
+        if (remaining !== undefined && remaining > 0 && remaining < frame.length) {
+          processFrame(frame.slice(0, remaining));
+          if (this.capturing) processFrame(frame.slice(remaining));
+        } else {
+          processFrame(frame);
         }
       };
       source.connect(node);

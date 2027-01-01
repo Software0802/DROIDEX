@@ -363,10 +363,12 @@ into `main` still requires approval, and GitHub-created commits there carry
 the same risk. Direct access to GitHub outside the member command gate is
 controlled by the repository's rules.
 
-At most three workers run at once across the Project. Further workers queue
-in the order requested. Task order applies until a worker has started the task. Use
-`interrupt_agent` with `mode: "end"` to end a running worker or cancel a queued
-worker.
+There is no Project-wide limit on how many workers can run at once. Independent
+workers can start in parallel; `list_agents` reports `limit: null`. A worker may
+still queue while its task has unresolved dependencies or when a real resource
+constraint prevents it from starting. Task order applies until a worker has
+started the task. Use `interrupt_agent` with `mode: "end"` to end a running
+worker or cancel a queued worker.
 
 A worker writes a short report message. DROIDEX adds the task ID and status
 for the lead and folds the report to six lines. A `needs input` report carries

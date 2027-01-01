@@ -1,4 +1,9 @@
-import type { PromptFileBlock, ResponseFormat, ServerEvent, SessionSummary } from '@droidex/protocol';
+import type {
+  PromptFileBlock,
+  ResponseFormat,
+  ServerEvent,
+  SessionSummary,
+} from '@droidex/protocol';
 import { APP_PROMPT_SUFFIX, assertValidResponseFormat, formatAppPrompt } from './appPrompt.js';
 import { SIDE_CHAT_SUFFIX, formatSideChatPrompt } from './sideChatPrompt.js';
 import { harnessCommand } from './providers/codex/codexTurn.js';

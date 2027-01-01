@@ -14,6 +14,7 @@ import {
   parseHandoff,
 } from './handoffFile';
 import { ChatDraftContext, useEditChatDraft } from '../composer-drafts/chatDraft';
+import { DesignSection } from './DesignSection';
 import { PanelSection, PanelText } from './PanelSection';
 import { workerIsRunning } from './projectActivity';
 import { readProjectFile } from './projectCommands';
@@ -45,6 +46,9 @@ export function WorkerDetail({
   onOpenFile: (path: string) => void;
 }) {
   const { appSessionId } = worker;
+  const designTask = project.tasks.find(
+    (task) => task.id === taskId && task.design?.workerId === worker.id,
+  );
   // An archived Project drops its PR watches.
   const archived = project.archivedAt !== undefined;
   const session = useStoreSelector((state): SessionSummary | undefined => {
@@ -81,6 +85,7 @@ export function WorkerDetail({
           live={live}
         />
       )}
+      {designTask && <DesignSection project={project} task={designTask} />}
       <HandoffSummary
         project={project}
         path={handoffPath(taskId, worker.id)}

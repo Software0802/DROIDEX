@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 
 import { DroidInteractionMode } from '@factory/droid-sdk/node';
 
-import { DESIGN_SESSION_GUIDANCE } from '../../canvas/designSessionGuidance.js';
 import { sessionGuidance } from '../../sessionGuidance.js';
 import type { DroidProfile, Autonomy } from '@droidex/protocol';
 
@@ -153,7 +152,10 @@ export class DroidProvider implements Provider {
     const autonomy = droidBotAutonomy(botTools, asked);
     const gated = asksFirst({ projectRole, botTools });
     const append = droidSessionAppend(
-      sessionPurpose === 'design' ? DESIGN_SESSION_GUIDANCE : undefined,
+      // Design's guidance is not kept with the session; a drawing worker's also names its role.
+      sessionPurpose === 'design'
+        ? sessionGuidance(sessionPurpose, undefined, projectRole)
+        : undefined,
       systemPromptAppend,
       extraEnv?.DROIDEX_OUTPUTS,
     );

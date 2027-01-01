@@ -37,6 +37,8 @@ export interface WorkShape {
   kind: WorkKind;
   /** The finished task whose result this work rests on. */
   basis?: string;
+  /** It draws screens for the user to approve. */
+  design?: true;
   /** The level the lead judged it needs. */
   level?: WorkLevel;
   /** The user asked for the strongest models. */

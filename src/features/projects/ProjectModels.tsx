@@ -33,6 +33,7 @@ import { setProjectPreference } from './projectCommands';
 const ROLES: { role: ProjectRole; label: string; says: string }[] = [
   { role: 'workers', label: 'Workers', says: 'Do the tasks, each in its own worktree' },
   { role: 'reviewers', label: 'Reviewers', says: 'Read the work of another harness' },
+  { role: 'design', label: 'Design', says: 'Draw the screens you approve before they are built' },
 ];
 
 const BY_LEVEL = 'level';

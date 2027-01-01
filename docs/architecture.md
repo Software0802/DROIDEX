@@ -139,6 +139,10 @@ validates commands and replays the first reply to a resent request ID. The
 renderer validates snapshots and replies with the shared Projects wire schemas.
 `ProjectWakeQueue` delivers messages, reports, timers and pull request updates
 one lead turn at a time. See [Projects](projects.md#waking-the-lead).
+`projects/designTasks` owns design tasks and their approval, reading canvases
+through `canvas/designStudio`; the renderer's `DesignCaptureHost` pictures their
+frames while no board shows them. See
+[Projects](projects.md#screens-before-code).
 
 `PrWatchService` keeps one durable watch per pull request in
 `pr-watches.sqlite`, with the chats that follow it. All watches share one timer

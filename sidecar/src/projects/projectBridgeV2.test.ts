@@ -31,6 +31,7 @@ function stubRuntime(projects: ProjectService) {
     answerGate: async () => '',
     answerFailure: async () => undefined,
     recordAnswer: () => undefined,
+    designs: { approve: () => Promise.reject(new Error('No designs in these tests.')) },
     messageWorker: async () => 'now' as const,
     currentAssignment: () => false,
     keepInLeadChat: () => undefined,

@@ -1,0 +1,55 @@
+name: Project migration rehearsal
+
+on:
+  pull_request:
+    branches: ['integration/**']
+    paths:
+      - 'tools/project-migration/**'
+      - '.github/workflows/project-migration.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Project migration on Windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/project-migration/
+            /sidecar/package.json
+            /sidecar/src/library/libraryDatabase.ts
+            /sidecar/src/projects/projectIsolation.ts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: node --experimental-transform-types --test tools/project-migration/rehearse.test.cjs
+
+  startup:
+    name: Migrated Project sidecar startup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/sidecar/regression/
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix sidecar --no-audit --no-fund
+      - run: |
+          npm --prefix sidecar run build:main
+          npm --prefix sidecar run build:history-worker
+          npm --prefix sidecar run build:usage-worker
+      - run: node --experimental-transform-types --test tools/project-migration/boot.test.cjs
+        env:
+          CI_MIGRATION_BOOT: '1'

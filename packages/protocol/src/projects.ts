@@ -325,7 +325,7 @@ export type ProjectCommand =
       requestId: string;
       projectId: string;
       enabled: boolean;
-      scope?: 'merged-task-resources-v1';
+      scope?: 'merged-task-resources-v1' | 'merged-task-resources-v2';
       expectedRevision?: number;
       clientProtocolVersion?: number;
     }

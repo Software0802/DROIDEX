@@ -82,6 +82,16 @@ export const dispatchSettingsSchema = z.object({
   }),
 });
 
+export const projectRemoteCleanupSchema = z
+  .object({
+    state: z.enum(['checking', 'deleted', 'restored', 'kept']),
+    repository: nonEmptyStr,
+    branch: nonEmptyStr,
+    head: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+    reason: nonEmptyStr.optional(),
+  })
+  .strict();
+
 export const projectWorkerViewSchema = z.object({
   id: workerId,
   title: nonEmptyStr,
@@ -99,6 +109,7 @@ export const projectWorkerViewSchema = z.object({
   changedFiles: nonNegInt.optional(),
   baseCommit: nonEmptyStr.optional(),
   route: workerRouteSchema.optional(),
+  remoteCleanup: projectRemoteCleanupSchema.optional(),
   cleanup: z
     .discriminatedUnion('state', [
       z.object({ state: z.literal('kept'), reason: nonEmptyStr }),
@@ -343,6 +354,7 @@ export const projectViewSchema = z
     integrationBranch: nonEmptyStr.optional(),
     autoCleanup: z.literal(false).optional(),
     cleanupAuthorized: z.literal(true).optional(),
+    cleanupRemoteAuthorized: z.literal(true).optional(),
     /** Absent, it is on. */
     autoApprove: z.literal(false).optional(),
     unattended: projectUnattendedSchema.optional(),

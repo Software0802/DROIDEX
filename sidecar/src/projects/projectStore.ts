@@ -15,6 +15,7 @@ import {
   projectAccessSchema,
   projectModelsSchema,
   projectNotifySchema,
+  projectRemoteCleanupSchema,
   projectUnattendedSchema,
   projectMarkSchema,
   reasoningEffortSchema,
@@ -125,6 +126,7 @@ const worker = z
           .strict(),
       ])
       .optional(),
+    remoteCleanup: projectRemoteCleanupSchema.optional(),
     ...assignment,
     commandGrants: z
       .array(
@@ -534,7 +536,10 @@ const recordShape = {
   hasGit: z.boolean().optional(),
   integrationBranch: text.optional(),
   autoCleanup: z.literal(false).optional(),
-  cleanupAuthorization: z.object({ id: text, repository: text, branch: text }).strict().optional(),
+  cleanupAuthorization: z
+    .object({ id: text, repository: text, branch: text, remote: z.literal(true).optional() })
+    .strict()
+    .optional(),
   autoApprove: z.literal(false).optional(),
   unattended: projectUnattendedSchema.optional(),
   access: projectAccessSchema.optional(),

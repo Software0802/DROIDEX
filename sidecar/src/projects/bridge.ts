@@ -168,7 +168,7 @@ const commandSchema = z.discriminatedUnion('type', [
       type: z.literal('project.cleanup.set'),
       ...projectWrite,
       enabled: z.boolean(),
-      scope: z.literal('merged-task-resources-v1').optional(),
+      scope: z.enum(['merged-task-resources-v1', 'merged-task-resources-v2']).optional(),
     })
     .strict(),
   z

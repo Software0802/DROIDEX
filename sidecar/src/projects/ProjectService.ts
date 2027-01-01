@@ -195,7 +195,6 @@ import type {
   WakeRequest,
   WorkerRequest,
   WorktreeRegistration,
-  WorkerCleanup,
   WorkerReportFollowUp,
   StopsChange,
 } from './types.js';
@@ -1311,7 +1310,7 @@ export class ProjectService {
   setAutoCleanup(
     projectId: string,
     enabled: boolean,
-    scope?: 'merged-task-resources-v1',
+    scope?: 'merged-task-resources-v1' | 'merged-task-resources-v2',
   ): Promise<ProjectView> {
     return this.change(async () => {
       const record = this.record(projectId);
@@ -1327,6 +1326,7 @@ export class ProjectService {
             id: randomUUID(),
             repository: target.repository,
             branch: target.branch,
+            ...(scope === 'merged-task-resources-v2' && { remote: true }),
           },
         }),
       );
@@ -1336,8 +1336,7 @@ export class ProjectService {
   setWorkerCleanup(
     projectId: string,
     worker: ProjectWorker,
-    cleanup: WorkerCleanup,
-    changeCommits?: ProjectWorker['changeCommits'],
+    update: Pick<ProjectWorker, 'cleanup' | 'changeCommits' | 'remoteCleanup'>,
   ): Promise<boolean> {
     return this.change(async () => {
       const record = this.find(projectId);
@@ -1351,13 +1350,14 @@ export class ProjectService {
         !current ||
         current.assignmentId !== worker.assignmentId ||
         current.worktree !== worker.worktree ||
+        current.branch !== worker.branch ||
         current.reportedAt !== worker.reportedAt
       )
         return false;
-      if (changeCommits)
+      if (update.changeCommits)
         await this.folder.read(projectId, `${workerFolder(task.id, worker.id)}/HANDOFF.md`);
-      if (!changeCommits && isDeepStrictEqual(current.cleanup, cleanup)) return true;
-      await this.replace(withWorkerCleanup(record, current, cleanup, changeCommits));
+      const next = withWorkerCleanup(record, current, update);
+      if (next !== record) await this.replace(next);
       return true;
     });
   }

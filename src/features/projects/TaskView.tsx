@@ -229,6 +229,17 @@ export function TaskView({
           {cleanup.state === 'kept' ? `Worktree kept: ${cleanup.reason}` : 'Worktree removed'}
         </PanelText>
       ))}
+      {task.workers.map(({ id, remoteCleanup }) =>
+        remoteCleanup ? (
+          <PanelText key={id} muted>
+            Remote branch{' '}
+            {remoteCleanup.state === 'checking' ? 'recovery pending' : remoteCleanup.state}
+            {' · '}
+            {remoteCleanup.repository} / {remoteCleanup.branch} ({remoteCleanup.head}).{' '}
+            {remoteCleanup.reason}
+          </PanelText>
+        ) : null,
+      )}
     </div>
   );
 }

@@ -968,6 +968,7 @@ export function projectView(
     ...(record.paused && { paused: true }),
     ...(record.autoCleanup === false && { autoCleanup: false }),
     ...(record.cleanupAuthorization && { cleanupAuthorized: true }),
+    ...(record.cleanupAuthorization?.remote && { cleanupRemoteAuthorized: true }),
     ...(record.autoApprove === false && { autoApprove: false }),
     ...(record.unattended && { unattended: record.unattended }),
     ...(record.models && { models: record.models }),
@@ -1033,6 +1034,7 @@ export function projectView(
               baseCommit,
               changeCommits,
               cleanup,
+              remoteCleanup,
             }) => ({
               id,
               title: workerTitle ?? title,
@@ -1060,6 +1062,7 @@ export function projectView(
                 (cleanup?.state !== 'removed' || changeCommits) && { baseCommit }),
               // Turned off, nothing rechecks it, so the reason would go stale.
               ...(cleanup?.state === 'kept' && record.autoCleanup !== false && { cleanup }),
+              ...(remoteCleanup && { remoteCleanup }),
               ...(record.dispatch?.routes[id] && { route: record.dispatch.routes[id] }),
               ...(cleanup?.state === 'removed' && {
                 cleanup: { state: cleanup.state, bytes: cleanup.bytes },

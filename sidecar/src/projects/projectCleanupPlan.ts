@@ -1,5 +1,6 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { worktrees } from '../../../electron/gitWorktrees.cjs';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { git } from '../gitWorktrees.js';
@@ -132,6 +133,7 @@ async function planWorkerCleanup(
     if (
       record.archivedAt !== undefined ||
       task.state !== 'done' ||
+      task.cancelled ||
       worker.state !== 'done' ||
       worker.pendingStart ||
       worker.queuedLaunch ||
@@ -159,12 +161,26 @@ async function planWorkerCleanup(
     const landing = await cleanupLanding(record.cwd, target, { ...worker, branch }, head);
     const remotePath = landing.remotePath ?? `${target.repository}/${ref}`;
     if ('keep' in landing || landing.remoteExists) {
+      const reasons = [];
+      if ('keep' in landing) reasons.push(landing.keep);
+      else if (worker.remoteCleanup?.state === 'checking')
+        reasons.push('An earlier remote cleanup is still being checked.');
+      else if (
+        worker.remoteCleanup?.state === 'restored' ||
+        worker.remoteCleanup?.state === 'deleted'
+      )
+        reasons.push('This branch was restored or recreated after automatic cleanup.');
+      const authorization = record.cleanupAuthorization;
       result.entries.push(
-        cleanupEntry(remotePath, branch, 'remote-branch', [
-          'keep' in landing
-            ? landing.keep
-            : 'Manual review: the forge cannot protect against a new pull request during branch deletion.',
-        ]),
+        cleanupEntry(
+          remotePath,
+          branch,
+          'remote-branch',
+          reasons,
+          authorization?.remote === true &&
+            authorization.repository === target.repository &&
+            authorization.branch === target.branch,
+        ),
       );
     }
     if ('keep' in landing) return keep(landing.keep);
@@ -181,11 +197,11 @@ async function planWorkerCleanup(
       result.resources = resources.eligible;
       result.tests = resources.tests;
     }
-    if (worker.cleanup?.state === 'removed') return result;
     // Resources outside the worktree can be reclaimed independently when its
     // contents are protected. The branch stays with the worktree.
     result.landing = landing;
     result.registration = registration;
+    if (worker.cleanup?.state === 'removed') return result;
     const checkoutList = await worktrees(record.cwd, { live: true });
     if (root && (result.resources?.length || result.tests?.length)) {
       for (const other of checkoutList) {
@@ -193,7 +209,8 @@ async function planWorkerCleanup(
           result.resources = [];
           result.tests = [];
           for (const item of result.entries.filter(
-            (entry) => entry.verdict === 'eligible-candidate',
+            (entry) =>
+              entry.verdict === 'eligible-candidate' && entry.resourceKind !== 'remote-branch',
           )) {
             item.verdict = 'retain';
             item.retainReasons.push('A checkout borrows dependencies from this resource folder.');
@@ -325,18 +342,17 @@ async function linksInto(folder: string, target: string) {
 }
 
 export function withWorkerCleanup(
-  record: Readonly<ProjectRecord>,
+  record: ProjectRecord,
   current: ProjectWorker,
-  cleanup: NonNullable<ProjectWorker['cleanup']>,
-  changeCommits?: ProjectWorker['changeCommits'],
+  update: Pick<ProjectWorker, 'cleanup' | 'changeCommits' | 'remoteCleanup'>,
 ): ProjectRecord {
+  const next = { ...current, ...update };
+  if (isDeepStrictEqual(current, next)) return record;
   return {
     ...record,
     tasks: record.tasks.map((task) => ({
       ...task,
-      workers: task.workers.map((entry) =>
-        entry === current ? { ...entry, cleanup, ...(changeCommits && { changeCommits }) } : entry,
-      ),
+      workers: task.workers.map((entry) => (entry === current ? next : entry)),
     })),
   };
 }

@@ -237,7 +237,11 @@ function GeneralPage({ project }: { project: ProjectView }) {
       <div className="-mx-4">
         <SettingRow
           label="Automatically clean up merged tasks"
-          description="Starts in preview mode. You can authorize cleanup for this Project and turn it off at any time."
+          description={
+            project.cleanupAuthorized && !project.cleanupRemoteAuthorized
+              ? 'Turn cleanup off and authorize it again to include remote task branches.'
+              : 'Starts in preview mode. Authorization includes deleting eligible remote task branches.'
+          }
           switchControl
         >
           <Switch
@@ -261,10 +265,10 @@ function GeneralPage({ project }: { project: ProjectView }) {
           <DialogTitle>Authorize automatic cleanup?</DialogTitle>
           <p id="project-cleanup-description" className="mt-3 text-body text-secondary">
             After a task merges into this Project’s integration branch or main, DROIDEX can clean up
-            eligible registered worktrees, local task branches, dependency copies, build outputs,
-            and temporary directories. It can stop isolated tests that their launchers still own.
-            Remote branches stay available for manual review. You can revoke this permission in
-            Project settings.
+            eligible registered worktrees, dependency copies, build outputs, and temporary
+            directories. It can delete eligible local and GitHub remote task branches and stop
+            isolated tests that their launchers still own. You can revoke this permission in Project
+            settings.
           </p>
           <DialogActions>
             <Button

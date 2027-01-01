@@ -61,12 +61,15 @@ export async function stopWindowsProcess(
     throw new Error('Invalid Windows process identity.');
   // The handle pins this process across the identity check and Kill. Never
   // terminate a process by a PID that could have been reused since discovery.
-  await runWindowsPowerShell(run, `
+  await runWindowsPowerShell(
+    run,
+    `
 try { $child = [Diagnostics.Process]::GetProcessById(${String(pid)}) } catch [ArgumentException] { return }
 try {
   $null = $child.Handle
   if (!$child.HasExited -and ([DateTimeOffset]$child.StartTime).ToUnixTimeMilliseconds() -eq ${String(startedAt)}) {
     $child.Kill()
   }
-} finally { $child.Dispose() }`);
+} finally { $child.Dispose() }`,
+  );
 }

@@ -25,7 +25,11 @@ import {
   type ServerEvent,
 } from '@droidex/protocol';
 import { resolveClaudePath } from './claude/claudeExecutable.js';
-import { resolveCodexPath, wrapCodexInvocation } from './codex/codexExecutable.js';
+import {
+  resolveCodexPath,
+  windowsCodexNpmLauncher,
+  wrapCodexInvocation,
+} from './codex/codexExecutable.js';
 import { resolveOpenCodePath } from './opencode/opencodeExecutable.js';
 import { childEnv } from '../childEnv.js';
 
@@ -51,6 +55,13 @@ export function locateInstall(
   path: string,
   resolvedPath: string,
 ): InstalledCli {
+  if (
+    process.platform === 'win32' &&
+    provider === 'codex' &&
+    /\.(cmd|bat)$/i.test(path) &&
+    windowsCodexNpmLauncher(path)
+  )
+    return { path, source: 'npm', update: null };
   if (resolvedPath.includes('/ChatGPT.app/Contents/'))
     return { path, source: 'chatgpt', update: null };
   const brew = /^(.*)\/(Caskroom|Cellar)\/([^/]+)\//.exec(resolvedPath);

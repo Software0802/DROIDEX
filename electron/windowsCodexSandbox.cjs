@@ -1,5 +1,5 @@
 const { isAbsolute, join } = require('node:path');
-const { powershellCommand, windowsSystemFile } = require('./windowsPowerShell.cjs');
+const { powershellCommand } = require('./windowsPowerShell.cjs');
 
 // A native AppContainer owns the agent and every process it starts. The job
 // closes with the trusted launcher, including if Electron is stopped abruptly.
@@ -141,7 +141,8 @@ public static class DroidexCodex {
     return copy;
   }
 
-  public static int Run(string app, string command, string cwd, string environment, bool internet) {
+  public static int Run(string app, string command, string cwd, string environment, bool internet, bool inspect) {
+    if (inspect) Console.Error.WriteLine("Opening the AppContainer profile.");
     IntPtr profile = OpenProfile();
     IntPtr attributes = IntPtr.Zero, sids = IntPtr.Zero, internetSid = IntPtr.Zero;
     IntPtr capability = IntPtr.Zero, handles = IntPtr.Zero, env = IntPtr.Zero;
@@ -189,10 +190,12 @@ public static class DroidexCodex {
       env = Marshal.StringToHGlobalUni(environment);
       // The launcher is noninteractive. A loader failure must exit, not show a dialog.
       SetErrorMode(0x8003);
+      if (inspect) Console.Error.WriteLine("Creating the isolated process suspended.");
       Check(CreateProcess(app, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, true,
         0x08080404, env, cwd, ref startup, out child), "Could not create the Codex AppContainer process");
       assigned = AssignProcessToJobObject(job, child.Process);
       Check(assigned, "Could not attach the suspended Codex process to its job");
+      if (inspect) Console.Error.WriteLine("Resuming the isolated process in its job.");
       Check(ResumeThread(child.Thread) != uint.MaxValue, "Could not resume the Codex process");
       Check(WaitForSingleObject(child.Process, uint.MaxValue) == 0, "Could not wait for Codex");
       int code;
@@ -226,6 +229,20 @@ const SYSTEM_ENV = new Set([
   'SYSTEMROOT',
   'WINDIR',
 ]);
+const HOST_PROFILE_ENV = new Set([
+  'APPDATA',
+  'HOME',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'LOCALAPPDATA',
+  'PUBLIC',
+  'TEMP',
+  'TMP',
+  'USERDOMAIN',
+  'USERNAME',
+  'USERPROFILE',
+  'DROIDEX_CODEX_LAUNCH_DIAGNOSTICS',
+]);
 
 function appContainerProfileCommand() {
   return powershellCommand(`${LAUNCHER}\n[DroidexCodex]::ProfileSid()`);
@@ -237,7 +254,7 @@ function quoteArgument(value) {
 }
 
 /**
- * @param {{ command: string, args: string[], windowsVerbatimArguments?: boolean }} invocation
+ * @param {{ command: string, args: string[] }} invocation
  * @param {string} [cwd]
  */
 function sandboxedCodexCommand(invocation, cwd) {
@@ -246,15 +263,9 @@ function sandboxedCodexCommand(invocation, cwd) {
     throw new Error(
       'Configure a dedicated Windows Codex home and grant the DROIDEX.Codex AppContainer access.',
     );
-  const app =
-    invocation.command.toLowerCase() === 'cmd.exe'
-      ? windowsSystemFile('cmd.exe')
-      : invocation.command;
+  const app = invocation.command;
   if (!isAbsolute(app)) throw new Error('Windows Codex launchers must use an absolute path.');
-  const args = invocation.windowsVerbatimArguments
-    ? invocation.args
-    : invocation.args.map(quoteArgument);
-  const command = [quoteArgument(app), ...args].join(' ');
+  const command = [app, ...invocation.args].map(quoteArgument).join(' ');
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key, value]) => value !== undefined && SYSTEM_ENV.has(key.toUpperCase()),
@@ -274,15 +285,18 @@ function sandboxedCodexCommand(invocation, cwd) {
   const internet = process.env.DROIDEX_WINDOWS_CODEX_OFFLINE === '1' ? '$false' : '$true';
   const launcher = powershellCommand(`${LAUNCHER}
 $launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DROIDEX_CODEX_LAUNCH_ARGS)) | ConvertFrom-Json
-try { exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet})) }
+try { exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet}, $env:DROIDEX_CODEX_LAUNCH_DIAGNOSTICS -eq '1')) }
 catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exit 1 }`);
   return {
     command: launcher.file,
     args: launcher.args,
     env: {
-      ...env,
-      TEMP: process.env.TEMP,
-      TMP: process.env.TMP,
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([key, value]) => {
+          const name = key.toUpperCase();
+          return value !== undefined && (SYSTEM_ENV.has(name) || HOST_PROFILE_ENV.has(name));
+        }),
+      ),
       DROIDEX_CODEX_LAUNCH_ARGS: parameters,
     },
   };

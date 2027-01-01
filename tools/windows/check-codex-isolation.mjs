@@ -36,6 +36,7 @@ assert.ok(readFileSync(canary, 'utf8') === secret, 'The host can read the canary
 
 process.env.DROIDEX_WINDOWS_CODEX_HOME = home;
 process.env.DROIDEX_WINDOWS_CODEX_OFFLINE = '1';
+process.env.DROIDEX_CODEX_LAUNCH_DIAGNOSTICS = '1';
 process.env.GH_TOKEN = secret;
 process.env.OPENAI_API_KEY = secret;
 process.env.DROIDEX_USER_DATA_DIR = host;

@@ -33,9 +33,12 @@ test('Windows opens, edits, commits and reopens a real Project', async ({}, test
   mkdirSync(repo);
   mkdirSync(join(home, 'tmp'), { recursive: true });
   copyFileSync(process.execPath, join(home, 'node.exe'));
-  copyFileSync(resolve('tools/linux/fake-codex.mjs'), join(home, 'fake-codex.mjs'));
+  const cliPackage = join(home, 'node_modules', '@openai', 'codex');
+  mkdirSync(join(cliPackage, 'bin'), { recursive: true });
+  writeFileSync(join(cliPackage, 'package.json'), JSON.stringify({ type: 'module' }));
+  copyFileSync(resolve('tools/linux/fake-codex.mjs'), join(cliPackage, 'bin', 'codex.js'));
   const shim = join(home, 'Codex.CMD');
-  writeFileSync(shim, '@echo off\r\n"%~dp0node.exe" "%~dp0fake-codex.mjs" %*\r\n');
+  writeFileSync(shim, '@echo off\r\n"%~dp0node.exe" "%~dp0node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
   const appContainer = appContainerProfileCommand();
   const sid = execFileSync(appContainer.file, appContainer.args, { encoding: 'utf8', windowsHide: true }).trim();
   expect(sid).toMatch(/^S-1-15-2-(?:\d+-)*\d+$/);

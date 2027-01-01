@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { HARNESSES } from '@droidex/protocol';
 import { childEnv } from '../../childEnv.js';
@@ -11,7 +11,6 @@ import {
   resolveCliExecutable,
   resolveOnPathSync,
 } from '../../Environment.js';
-import { windowsCmdInvocation } from '../../windowsCmd.js';
 
 // The ChatGPT desktop app ships its own Codex CLI and keeps it current. It is
 // the last resort, so a CLI the user installed always wins over it.
@@ -41,6 +40,15 @@ function isCompleteInstall(path: string): boolean {
   return !isNpmShim || nativeCodexBinary(path) !== undefined;
 }
 
+/** The package entry an npm-generated Codex batch shim runs on Windows. */
+export function windowsCodexNpmLauncher(shim: string): string | undefined {
+  const folder = dirname(shim);
+  const modules =
+    basename(folder).toLowerCase() === '.bin' ? dirname(folder) : join(folder, 'node_modules');
+  const launcher = join(modules, '@openai', 'codex', 'bin', 'codex.js');
+  return isRunnableFile(launcher) ? launcher : undefined;
+}
+
 // The npm package's JavaScript shim only picks the native binary for this
 // platform and hands off to it. The Node runtime on PATH, which owns the
 // installation, runs the shim when there is one; without it, DROIDEX picks the
@@ -52,11 +60,15 @@ export function wrapCodexInvocation(
   command: string;
   args: string[];
   env: Record<string, string>;
-  windowsVerbatimArguments?: boolean;
 } {
   const env = childEnv();
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable)) {
-    return { ...windowsCmdInvocation(executable, args), env };
+    const launcher = windowsCodexNpmLauncher(executable);
+    if (!launcher) throw new Error(`The npm Codex launcher at ${executable} is incomplete.`);
+    const bundledNode = join(dirname(executable), 'node.exe');
+    if (isRunnableFile(bundledNode))
+      return { command: resolve(bundledNode), args: [resolve(launcher), ...args], env };
+    executable = launcher;
   }
   if (!isJavaScriptLauncher(executable)) return { command: executable, args, env };
   const node = resolveOnPathSync('node');

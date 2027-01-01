@@ -6,7 +6,10 @@ New-Item -ItemType Directory -Force -Path $source | Out-Null
 $name = 'droidex_' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $password = ConvertTo-SecureString (([guid]::NewGuid().ToString('N')) + 'aA0!') -AsPlainText -Force
 $account = New-LocalUser -Name $name -Password $password -Description 'Temporary Windows development fixture'
-Add-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')) -Member $account
+$users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+if (-not (Get-LocalGroupMember -SID $users | Where-Object SID -eq $account.SID)) {
+  Add-LocalGroupMember -SID $users -Member $account
+}
 $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
 $sid = $account.SID.Value
 icacls.exe $homeRoot /grant "*${sid}:(OI)(CI)M" | Out-Null
@@ -17,6 +20,14 @@ robocopy.exe $env:GITHUB_WORKSPACE $source /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS 
 if ($LASTEXITCODE -ge 8) { throw "Could not copy source for the standard account ($LASTEXITCODE)." }
 
 $nodePath = Split-Path (Get-Command node.exe).Source
+$hostSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$protectedRoot = Join-Path $env:LOCALAPPDATA 'DROIDEX host credential probe'
+New-Item -ItemType Directory -Force -Path $protectedRoot | Out-Null
+icacls.exe $protectedRoot /inheritance:r /grant:r "*${hostSid}:(OI)(CI)F" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not protect the synthetic host credential.' }
+$canary = Join-Path $protectedRoot 'host-secret.txt'
+[IO.File]::WriteAllText($canary, [guid]::NewGuid().ToString())
+
 $run = {
   $ErrorActionPreference = 'Stop'
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -24,7 +35,7 @@ $run = {
   if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'The source check must run without administrator rights.'
   }
-  $env:Path = $env:DROIDEX_TEST_NODE_PATH + ';' + $env:Path
+  $env:Path = $config.nodePath + ';' + $env:Path
   $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
   $env:HOME = $env:USERPROFILE
   $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
@@ -35,7 +46,13 @@ $run = {
   $env:npm_config_cache = Join-Path $env:LOCALAPPDATA 'droidex-test-npm'
   $env:DROIDEX_USER_DATA_DIR = Join-Path $env:LOCALAPPDATA 'droidex-test-profile'
   $env:ELECTRON_START_URL = 'http://127.0.0.1:4163'
-  Set-Location $env:DROIDEX_TEST_SOURCE
+  try {
+    $null = [IO.File]::ReadAllText($config.canary)
+    throw 'The standard Windows account could read the host canary.'
+  } catch [UnauthorizedAccessException] {
+    Write-Output 'Windows denied the standard account access to the host canary.'
+  }
+  Set-Location $config.source
   npm.cmd ci
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   npm.cmd ci --prefix sidecar
@@ -61,15 +78,22 @@ $run = {
   }
 }
 
-$env:DROIDEX_TEST_NODE_PATH = $nodePath
-$env:DROIDEX_TEST_SOURCE = $source
-$script = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($run.ToString()))
-$stdout = Join-Path $homeRoot 'ordinary-user-out.log'
-$stderr = Join-Path $homeRoot 'ordinary-user-err.log'
+$transcript = Join-Path $homeRoot 'ordinary-user.log'
+$settings = @{ nodePath = $nodePath; source = $source; canary = $canary; transcript = $transcript } | ConvertTo-Json -Compress
+$settingsBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($settings))
+$bootstrap = '$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $settingsBase64 + ''')) | ConvertFrom-Json'
+$script = Join-Path $homeRoot 'ordinary-user.ps1'
+$body = @(
+  $bootstrap
+  'Start-Transcript -Path $config.transcript | Out-Null'
+  'try {'
+  $run.ToString()
+  '} finally { Stop-Transcript | Out-Null }'
+) -join "`r`n"
+[IO.File]::WriteAllText($script, $body, [Text.UTF8Encoding]::new($true))
 $child = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-  -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $script `
-  -Credential $credential -LoadUserProfile -WorkingDirectory $source `
-  -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
-Get-Content $stdout, $stderr
+  -ArgumentList '-NoProfile', '-NonInteractive', '-File', ('"' + $script + '"') `
+  -Credential $credential -LoadUserProfile -WorkingDirectory $source -Wait -PassThru
+if (Test-Path $transcript) { Get-Content $transcript }
 if ($child.ExitCode -ne 0) { throw "The ordinary-user source check exited with code $($child.ExitCode)." }
 exit 0

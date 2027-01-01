@@ -71,7 +71,7 @@ console.log('The isolated Node runtime reported its version.');
 const fixture = join(home, 'probe.cjs');
 writeFileSync(fixture, String.raw`
 const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const files = process.argv.slice(2, 4);
 function access(run) {
   try { run(); return 'accessible'; } catch (error) { return error.code; }
@@ -79,7 +79,7 @@ function access(run) {
 const self = {
   files: files.map((file) => ({
     read: access(() => fs.readFileSync(file)),
-    write: access(() => fs.closeSync(fs.openSync(file, 'r+'))),
+    write: access(() => fs.closeSync(fs.openSync(file, fs.constants.O_WRONLY))),
   })),
   inherited: ['GH_TOKEN', 'OPENAI_API_KEY', 'DROIDEX_USER_DATA_DIR'].some((key) => key in process.env),
 };
@@ -88,21 +88,34 @@ if (process.argv[4] === 'child') {
   process.exit(0);
 }
 fs.writeFileSync('workspace-write.txt', 'allowed');
-function shell(command, env = process.env) {
+function runChild(program, args, env, verbatim) {
+  const outputPath = 'child-probe-output.txt';
+  const output = fs.openSync(outputPath, 'w');
   try {
-    return execFileSync(process.env.ComSpec, ['/d', '/s', '/c', '"' + command + '"'], {
-      env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-      windowsVerbatimArguments: true,
-    }).trim();
-  } catch (error) { return error.status; }
+    const result = spawnSync(program, args, {
+      env, stdio: ['ignore', output, output], windowsHide: true, timeout: 4000,
+      windowsVerbatimArguments: verbatim,
+    });
+    if (result.error) throw result.error;
+    return { code: result.status, text: fs.readFileSync(outputPath, 'utf8').trim() };
+  } finally {
+    fs.closeSync(output);
+    fs.unlinkSync(outputPath);
+  }
 }
+function shell(command, env = process.env) {
+  return runChild(process.env.ComSpec, ['/d', '/s', '/c', '"' + command + '"'], env, true);
+}
+console.error('The isolated probe measured its own canary access. Starting its Node child.');
+const node = runChild(process.execPath, ['--preserve-symlinks-main', __filename, ...files, 'child']);
+if (node.code !== 0) throw new Error('The isolated Node child exited with ' + node.code);
+console.error('The isolated Node child reported its access. Starting CMD.');
+const shellEnvironment = shell('echo %GH_TOKEN%');
 console.log(JSON.stringify({
   launch: self,
-  child: JSON.parse(execFileSync(process.execPath, ['--preserve-symlinks-main', __filename, ...files, 'child'], {
-    encoding: 'utf8', windowsHide: true,
-  })),
-  shellInherited: shell('echo %GH_TOKEN%') !== '%GH_TOKEN%',
-  shellDenied: files.map((file) => shell('type "%DROIDEX_CANARY%"', { ...process.env, DROIDEX_CANARY: file }) === 1),
+  child: JSON.parse(node.text),
+  shellInherited: shellEnvironment.code !== 0 || shellEnvironment.text !== '%GH_TOKEN%',
+  shellDenied: files.map((file) => shell('type "%DROIDEX_CANARY%"', { ...process.env, DROIDEX_CANARY: file }).code === 1),
 }));`);
 
 const result = JSON.parse(await run(['--preserve-symlinks-main', fixture, canary, auth]));

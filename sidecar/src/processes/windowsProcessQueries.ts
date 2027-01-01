@@ -11,7 +11,7 @@ function runWindowsPowerShell(
 }
 
 const PROCESS_TABLE = `
-$rows = @(Get-CimInstance -ClassName Win32_Process | ForEach-Object {
+$rows = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate,CommandLine,Name | ForEach-Object {
   if ($_.CreationDate) {
     @{
       pid = $_.ProcessId

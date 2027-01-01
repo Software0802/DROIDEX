@@ -11,7 +11,7 @@ export interface ProcessRecord {
 
 export type CommandRunner = (file: string, args: string[], signal?: AbortSignal) => Promise<string>;
 
-export const WINDOWS_PROCESS_QUERY_TIMEOUT_MS = 6_000;
+export const WINDOWS_PROCESS_QUERY_TIMEOUT_MS = 10_000;
 
 // `ps etime` is second-granular; tolerate its rounding, not a new process.
 export function sameProcess(

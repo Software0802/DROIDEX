@@ -9,7 +9,7 @@ import {
   type Ref,
 } from 'react';
 import { Maximize } from '@droidex/icons';
-import type { Mermaid } from 'mermaid';
+import type { ColorScheme } from './drawMermaid';
 
 import { useVisibleOnce } from '../hooks/useVisibleOnce';
 import { svgImageAlternative, svgImageSrc } from '../lib/svgMarkup';
@@ -21,35 +21,6 @@ import { cn } from './ui/cn';
 import { ImageLightbox } from './media/ImageLightbox';
 
 /* Renderers for the fenced languages that draw a diagram instead of code. */
-
-type ColorScheme = 'light' | 'dark';
-
-let mermaidPromise: Promise<Mermaid> | null = null;
-let mermaidScheme: ColorScheme | null = null;
-
-// Mermaid's configuration is global, so the theme is set before each render
-// from the app's current canvas; its dark theme draws light ink that vanishes
-// on a light canvas.
-async function loadMermaid(scheme: ColorScheme): Promise<Mermaid> {
-  mermaidPromise ??= import('mermaid').then(({ default: mermaid }) => mermaid);
-  const mermaid = await mermaidPromise;
-  if (mermaidScheme !== scheme) {
-    mermaid.initialize({
-      startOnLoad: false,
-      // Mermaid otherwise leaves an error drawing at the end of the page.
-      suppressErrorRendering: true,
-      // Agents write these diagrams, so a link in one must not run script.
-      securityLevel: 'strict',
-      theme: scheme === 'dark' ? 'dark' : 'neutral',
-      themeVariables: {
-        fontFamily: 'ui-sans-serif, system-ui, sans-serif',
-        fontSize: '13px',
-      },
-    });
-    mermaidScheme = scheme;
-  }
-  return mermaid;
-}
 
 function currentColorScheme(): ColorScheme {
   const canvas = getComputedStyle(document.documentElement).getPropertyValue('--bg');
@@ -78,29 +49,6 @@ const drawnDiagrams = new Map<string, string | null>();
 
 function diagramKey(code: string, scheme: ColorScheme): string {
   return `${scheme}\n${code}`;
-}
-
-// Models frequently emit flowchart syntax mermaid rejects (unquoted special
-// characters in subgraph titles, and `[/text]` which mermaid reads as a
-// parallelogram shape). Quote these so common flowcharts render instead of
-// falling back to a raw code block.
-function sanitizeMermaid(src: string): string {
-  return src
-    .split('\n')
-    .map((line) => {
-      const sg = /^(\s*subgraph\s+)(.+?)\s*$/i.exec(line);
-      if (sg) {
-        const title = sg[2].trim();
-        const alreadySafe = title.startsWith('"') || /^[\w-]+(\[.*\]|\(.*\))?$/.test(title);
-        if (!alreadySafe && /[/()\-:&.,]/.test(title)) {
-          return `${sg[1]}"${title.replace(/"/g, '')}"`;
-        }
-        return line;
-      }
-      // [/register] -> ["/register"] (but keep real parallelograms [/text/]).
-      return line.replace(/\[\/([^/\]\n]+)\]/g, '["/$1"]');
-    })
-    .join('\n');
 }
 
 function svgDataUrl(markup: string): string {
@@ -194,16 +142,14 @@ export const MermaidBlock = memo(function MermaidBlock({ code }: { code: string 
       setRendered({ code, svg: drawn });
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const raw = code.trim();
     const draw = async () => {
-      const mermaid = await loadMermaid(scheme);
-      const { svg } = await mermaid
-        .render(idRef.current, raw)
-        // Retry once with a sanitized version of common bad flowchart syntax.
-        .catch(() => mermaid.render(`${idRef.current}-s`, sanitizeMermaid(raw)))
-        .catch(() => ({ svg: null }));
-      if (cancelled) return;
+      const { drawMermaid } = await import('./drawMermaid');
+      signal.throwIfAborted();
+      const svg = await drawMermaid(idRef.current, raw, scheme);
+      if (signal.aborted) return;
       // A fence still being written draws many versions; only its last is kept.
       if (key.startsWith(storedKey.current)) drawnDiagrams.delete(storedKey.current);
       storedKey.current = key;
@@ -211,10 +157,10 @@ export const MermaidBlock = memo(function MermaidBlock({ code }: { code: string 
       setRendered({ code, svg });
     };
     draw().catch(() => {
-      if (!cancelled) setRendered({ code, svg: null });
+      if (!signal.aborted) setRendered({ code, svg: null });
     });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [code, scheme, visible]);
 

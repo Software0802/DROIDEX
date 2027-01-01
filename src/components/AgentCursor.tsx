@@ -1,7 +1,41 @@
-import { useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { lazy, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { AgentCursorLook } from '@droidex/protocol';
 import { cursorTravel } from '../lib/cursorTravel';
 import { prefersReducedMotion } from '../lib/motion';
+import { toast } from '../lib/toast';
+import { LazyBoundary } from './ui/LazyBoundary';
+
+const StyledCursorLayer = lazy(async () => {
+  await import('./agentCursor.css');
+  return { default: CursorLayer };
+});
+
+interface CursorLayerProps {
+  children: ReactNode;
+  resting?: boolean;
+}
+
+function CursorLayer({ children, resting }: CursorLayerProps) {
+  return (
+    <span
+      aria-hidden
+      className="agent-cursor-layer pointer-events-none absolute inset-0 overflow-hidden"
+      data-resting={resting}
+    >
+      {children}
+    </span>
+  );
+}
+
+// The host listens for agent events on startup. Only a visible cursor asks
+// for its stylesheet, and the page is already usable while it loads.
+export function AgentCursorLayer(props: CursorLayerProps) {
+  return (
+    <LazyBoundary onError={() => toast.error('The agent cursor could not load. Reload to retry.')}>
+      <StyledCursorLayer {...props} />
+    </LazyBoundary>
+  );
+}
 
 /** The very picture the sidecar puts over the user's apps. */
 export function cursorPicture(look: AgentCursorLook): string {

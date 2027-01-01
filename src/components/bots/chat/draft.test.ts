@@ -10,8 +10,8 @@ import { addPicked, chatDraft, keepSentFiles, readDraft } from './draft';
 const require = createRequire(path.join(process.cwd(), 'package.json'));
 
 test('a picture and a file picked from disk can be sent from a Bot chat', async (t) => {
-  const attachments = require('./electron/attachments.cjs');
-  const localImages = require('./electron/localImages.cjs');
+  const attachments = require(path.resolve('electron/attachments.cjs'));
+  const localImages = require(path.resolve('electron/localImages.cjs'));
   const folder = await mkdtemp(path.join(tmpdir(), 'bot-pick-'));
   const store: string = attachments.attachmentStoreDirectory(folder);
   const picture = path.join(folder, 'picture.png');

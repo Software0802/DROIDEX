@@ -28,7 +28,8 @@ async function boot(profile, env, protocol) {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         requests.delete(waiter);
-        reject(new Error(`No ${type} from sidecar. Recent events: ${events.slice(-8).map(({ type }) => type).join(', ')}. ${stderr}`));
+        const recent = events.slice(-8).map(({ type }) => type).join(', ');
+        reject(new Error(`No ${type} from sidecar. Recent events: ${recent}. ${stderr}`));
       }, 15_000);
       function waiter(event) {
         if (event.requestId && event.requestId !== command.requestId) return;
@@ -72,10 +73,16 @@ async function boot(profile, env, protocol) {
     assert.equal(plan.plan.tasks[0].title, 'Verify the copy');
     const roster = await ask({ type: 'bot.list', requestId: 'bots' }, 'bot.roster');
     assert.equal(roster.bots.length, 1);
-    const bot = await ask({ type: 'bot.snapshot', botId: roster.bots[0].botId, requestId: 'bot' }, 'bot.snapshot');
-    assert.ok(bot.snapshot);
+    // Reading Home history leaves the harness catalog alone. The Customize
+    // snapshot explicitly probes installed CLIs and their logins on request.
+    const home = await ask({ type: 'bot.home.read', botId: roster.bots[0].botId, requestId: 'home' }, 'bot.home.page');
+    assert.deepEqual(home.messages, []);
     const automations = await ask({ type: 'automations.list', requestId: 'automations' }, 'automations.snapshot');
     assert.deepEqual(automations.snapshot.automations, []);
+    const health = await fetch(`http://127.0.0.1:${port}/health?token=${token}`);
+    assert.equal(health.ok, true);
+    const { workingSessions, reportWakesDue } = await health.json();
+    assert.deepEqual({ workingSessions, reportWakesDue }, { workingSessions: 0, reportWakesDue: 0 });
   } finally {
     clearTimeout(readyTimer);
     ws?.close();
@@ -88,8 +95,12 @@ async function boot(profile, env, protocol) {
       clearTimeout(stopTimer);
     }
   }
-  assert.equal(events.some((event) => event.type === 'session.started'), false);
-  assert.equal(fs.existsSync(env.MIGRATION_INVOCATIONS), false, 'A PR query, Bot turn or agent was started');
+  assert.equal(events.some((event) => event.type === 'session.created' ||
+    (event.type === 'session.updated' && event.session.streaming)), false);
+  const invocations = fs.existsSync(env.MIGRATION_INVOCATIONS)
+    ? fs.readFileSync(env.MIGRATION_INVOCATIONS, 'utf8')
+    : '';
+  assert.equal(invocations, '', 'Unexpected startup CLI calls');
 }
 
 test('first open and restart of the real sidecar keep the migrated Project idle',
@@ -105,7 +116,7 @@ test('first open and restart of the real sidecar keep the migrated Project idle'
     for (const name of ['codex', 'droid', 'claude', 'gh', 'opencode', 'copilot', 'grok', 'devin']) {
       put(root, 'bin/' + name, '#!/bin/sh\n' +
         'if [ "$1" = "--version" ]; then printf "0.180.0\\n"; exit 0; fi\n' +
-        'printf "%s\\n" "$0" >> "$MIGRATION_INVOCATIONS"\nexit 1\n');
+        'printf "%s %s %s\\n" "${0##*/}" "${1-}" "${2-}" >> "$MIGRATION_INVOCATIONS"\nexit 1\n');
       fs.chmodSync(path.join(bin, name), 0o700);
     }
     const env = {

@@ -93,7 +93,7 @@ function runChild(program, args, env, verbatim) {
   const output = fs.openSync(outputPath, 'w');
   try {
     const result = spawnSync(program, args, {
-      env, stdio: ['ignore', output, output], windowsHide: true, timeout: 4000,
+      env, stdio: ['inherit', output, output], windowsHide: true, timeout: 4000,
       windowsVerbatimArguments: verbatim,
     });
     if (result.error) throw result.error;

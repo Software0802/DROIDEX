@@ -173,7 +173,7 @@ async function worker(thread) {
     writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');
     execFileSync(process.execPath, ['--preserve-symlinks-main', '--check', file], {
       windowsHide: true,
-      stdio: 'ignore',
+      stdio: 'inherit',
     });
     log({ windowsWorktree: thread.cwd, checked: true });
   }

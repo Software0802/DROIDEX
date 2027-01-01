@@ -65,6 +65,7 @@ async function initialize(client: AppServerClient): Promise<InitializeResponse> 
     clientInfo: CLIENT_INFO,
     capabilities: { experimentalApi: true },
   });
+  client.version = codexVersion(response.userAgent);
   client.notify('initialized');
   return response;
 }
@@ -250,7 +251,7 @@ export class CodexProvider implements Provider {
         const modelId = publishedDefault(await listModels(client, configured), configured);
         if (modelId) await session.setModel({ modelId });
       }
-      const version = initialized && codexVersion(initialized.userAgent);
+      const version = initialized && client.version;
       await session.open(
         resumeId,
         process.platform !== 'win32' && !!version && atLeast(version, '0.180.0'),
@@ -326,7 +327,7 @@ function codexSessionInput(
 
 async function readiness(client: AppServerClient): Promise<ProviderStatus> {
   const { userAgent } = await initialize(client);
-  const version = codexVersion(userAgent);
+  const version = client.version;
   if (!version)
     return unavailableStatus('codex', 'error', `Codex did not report a version (${userAgent}).`);
   if (!atLeast(version, MINIMUM_VERSION))

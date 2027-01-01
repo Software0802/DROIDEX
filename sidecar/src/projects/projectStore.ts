@@ -456,17 +456,20 @@ const worktreeRegistrationSchema = z
     projectId: z.string().uuid(),
     taskId: text.optional(),
     workerId: workerId.optional(),
+    assignmentId: text.optional(),
     originDeviceId: text,
     repoRoot: text,
     gitCommonDir: text,
     canonicalPath: text,
     directoryIdentity: text,
+    directoryBirthtimeMs: z.number().finite().optional(),
     creationEpoch: z.number().int().positive(),
     branch: text,
     sourceHead: text,
     mergeProofRef: text.optional(),
     lockfileEnvDigest: text.optional(),
     managedManifest: z.array(text).optional(),
+    resourceRoot: z.object({ path: text, identity: text, token: text }).strict().optional(),
     borrowingRelations: z
       .array(
         z
@@ -531,6 +534,7 @@ const recordShape = {
   hasGit: z.boolean().optional(),
   integrationBranch: text.optional(),
   autoCleanup: z.literal(false).optional(),
+  cleanupAuthorization: z.object({ id: text, repository: text, branch: text }).strict().optional(),
   autoApprove: z.literal(false).optional(),
   unattended: projectUnattendedSchema.optional(),
   access: projectAccessSchema.optional(),
@@ -1100,6 +1104,7 @@ function toLegacyCompatibleRecord(record: Readonly<ProjectRecord>): Record<strin
 
 const RECORD_FIELDS_LEGACY_DROPS = [
   'autoCleanup',
+  'cleanupAuthorization',
   'autoApprove',
   'access',
   'pinned',

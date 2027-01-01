@@ -7,6 +7,7 @@ const { createHash } = require('node:crypto');
 const { build, Platform, Arch } = require('electron-builder');
 const { signAsync } = require('@electron/osx-sign');
 const asar = require('@electron/asar');
+const { allocateCleanupResource } = require('../project-cleanup-resources.cjs');
 
 async function stage() {
   const sha = process.argv[2];
@@ -30,7 +31,10 @@ async function stage() {
   const config = require('../../electron-builder.config.cjs');
   const mac = config.mac;
   fs.mkdirSync('release', { recursive: true });
-  const output = fs.mkdtempSync('release/' + (probe ? 'test-' : 'stage-') + sha.slice(0, 9) + '-');
+  const prefix = (probe ? 'test-' : 'stage-') + sha.slice(0, 9) + '-';
+  const output =
+    (probe ? allocateCleanupResource('build', prefix) : undefined) ??
+    fs.mkdtempSync(path.join('release', prefix));
   const input = path.join(output, 'launcher');
   fs.mkdirSync(input);
   const source = fs.readFileSync('electron/main.cjs', 'utf8');

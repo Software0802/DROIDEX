@@ -322,6 +322,7 @@ export function GeneralSettingsSection() {
       imagePasteQuality: current.imagePasteQuality,
       defaultVoice: current.defaultVoice,
       knownVoices: current.knownVoices,
+      codexVersion: current.providerStatuses.find((status) => status.provider === 'codex')?.version,
       narrationMode: current.narrationMode,
       diffView: current.diffView,
       theme: current.theme,
@@ -329,6 +330,9 @@ export function GeneralSettingsSection() {
     shallowEqual,
   );
   const selected = state.compactionModel || 'current-model';
+  // The app-server's start request accepted a voice through Codex 0.173.x.
+  const codexMinor = state.codexVersion?.match(/^0\.(\d+)\.\d+/)?.[1];
+  const canChooseVoice = codexMinor !== undefined && Number(codexMinor) < 174;
   const { touch } = useViewportLayout();
 
   const setCompaction = (value: string) => {
@@ -404,19 +408,21 @@ export function GeneralSettingsSection() {
 
       <SectionHeader title="Voice mode" />
       <Card className="mb-8">
-        <SettingRow
-          label="Voice"
-          description="Which voice speaks in voice mode. The harness offers the list; leave this on its default to take whichever voice it picks."
-        >
-          <Select
+        {canChooseVoice && (
+          <SettingRow
             label="Voice"
-            value={state.defaultVoice}
-            options={voiceOptions(state.knownVoices, state.defaultVoice)}
-            onChange={(voice) => {
-              dispatch({ type: 'SET_DEFAULT_VOICE', voice });
-            }}
-          />
-        </SettingRow>
+            description="Which voice speaks in voice mode. The harness offers the list; leave this on its default to take whichever voice it picks."
+          >
+            <Select
+              label="Voice"
+              value={state.defaultVoice}
+              options={voiceOptions(state.knownVoices, state.defaultVoice)}
+              onChange={(voice) => {
+                dispatch({ type: 'SET_DEFAULT_VOICE', voice });
+              }}
+            />
+          </SettingRow>
+        )}
         <SettingRow
           label="While it works"
           description="What you hear once a spoken request starts a turn — a short acknowledgement, or a running account of the work."

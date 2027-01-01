@@ -4,7 +4,7 @@ import type { VoiceStatus } from './voiceSessions';
 export interface VoiceActivity {
   status: VoiceStatus;
   muted: boolean;
-  micDenied: boolean;
+  waitingForPermission: boolean;
   error?: string;
   /** The chat's model is running a turn the conversation asked for. */
   working: boolean;
@@ -20,9 +20,9 @@ export interface VoiceActivity {
  * asked for, and listening the rest of the time.
  */
 export function voiceStatusLabel(activity: VoiceActivity): string {
-  const { status, muted, micDenied, error } = activity;
+  const { status, muted, waitingForPermission, error } = activity;
   if (error) return error;
-  if (micDenied) return 'Microphone unavailable';
+  if (waitingForPermission) return 'Waiting for microphone permission…';
   if (status === 'connecting') return 'Connecting…';
   if (status !== 'live') return 'Starting voice…';
   if (muted) return 'Muted';
@@ -33,7 +33,7 @@ export function voiceStatusLabel(activity: VoiceActivity): string {
 
 /** True while the line stands for something in progress, which shimmers. */
 export function voiceStatusIsLive(activity: VoiceActivity): boolean {
-  const { status, muted, micDenied, error } = activity;
-  if (error || micDenied || muted) return false;
+  const { status, muted, error } = activity;
+  if (error || muted) return false;
   return status === 'connecting' || status === 'live';
 }

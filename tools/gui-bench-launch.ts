@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { allocateCleanupResource, watchCleanupRequest } from './project-cleanup-resources.cjs';
 import { CdpClient, sleep, waitForCdpTarget } from './gui-bench-cdp.ts';
 import { seedGuiBenchHistory } from './gui-bench-seed.ts';
 
@@ -76,7 +77,9 @@ export async function launchApp(options: {
   sidecarEntry?: string;
   extraEnv?: NodeJS.ProcessEnv;
 }): Promise<LaunchedApp> {
-  writeCompletedOnboarding(options.userDataDir);
+  const managedProfile = allocateCleanupResource('temporary', 'gui-bench-', 'test');
+  const userDataDir = managedProfile ?? options.userDataDir;
+  writeCompletedOnboarding(userDataDir);
   const electronBin = join(options.tree.root, 'node_modules/.bin/electron');
   const main = join(options.tree.root, 'electron/main.cjs');
   const env: NodeJS.ProcessEnv = {
@@ -85,7 +88,7 @@ export async function launchApp(options: {
     XAUTHORITY: process.env.XAUTHORITY || '/home/ubuntu/.Xauthority',
     HOME: options.home,
     USERPROFILE: options.home,
-    DROIDEX_USER_DATA_DIR: options.userDataDir,
+    DROIDEX_USER_DATA_DIR: userDataDir,
     ELECTRON_ENABLE_LOGGING: '1',
   };
   delete env.ELECTRON_START_URL;
@@ -108,6 +111,7 @@ export async function launchApp(options: {
     child.kill();
     throw new Error(`Failed to spawn Electron for ${options.tree.name}.`);
   }
+  watchCleanupRequest(managedProfile, child);
   const logChunks: string[] = [];
   const onLog = (chunk: Buffer) => {
     const text = String(chunk);
@@ -124,7 +128,7 @@ export async function launchApp(options: {
       tree: options.tree,
       pid,
       cdpPort: options.cdpPort,
-      userDataDir: options.userDataDir,
+      userDataDir,
       home: options.home,
       child,
       cdp,

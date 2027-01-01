@@ -36,6 +36,8 @@ export interface VoiceSessionState {
   lines: VoiceTranscriptLine[];
   /** How many lines this chat has ever opened. */
   linesOpened: number;
+  /** Lines through this id belong to earlier calls, even if a speaker repeats one. */
+  previousCallEnd?: number;
 }
 
 export type VoiceSessions = Record<string, VoiceSessionState>;
@@ -113,13 +115,13 @@ function reduceVoiceSession<S extends VoiceSlice>(state: S, action: VoiceAction)
 function nextSession(current: VoiceSessionState, action: VoiceAction): VoiceSessionState {
   switch (action.type) {
     case 'VOICE_CONNECTING':
-      // A fresh attempt keeps only the voices already listed for this chat.
+      // A retry keeps completed words from the interrupted call.
       return {
         status: 'connecting',
-        voices: current.voices,
-        defaultVoice: current.defaultVoice,
-        lines: [],
+        voices: [],
+        lines: current.error ? current.lines.filter((line) => line.final) : [],
         linesOpened: current.linesOpened,
+        previousCallEnd: current.linesOpened,
       };
     case 'VOICE_ANSWERED':
       return { ...current, answer: { sdp: action.sdp, attempt: action.attempt } };
@@ -140,15 +142,15 @@ function nextSession(current: VoiceSessionState, action: VoiceAction): VoiceSess
     case 'VOICE_ERROR':
       return { ...current, error: action.message };
     case 'VOICE_ENDED':
-      if (current.status === 'idle' && !current.answer && current.lines.length === 0)
-        return current;
+      if (current.status === 'idle' && !current.answer) return current;
       return {
         status: 'idle',
         error: current.error,
         voices: current.voices,
         defaultVoice: current.defaultVoice,
-        lines: [],
+        lines: current.error ? current.lines.filter((line) => line.final) : [],
         linesOpened: current.linesOpened,
+        previousCallEnd: current.previousCallEnd,
       };
   }
 }
@@ -180,7 +182,13 @@ function withSpokenText(
   // reply before continuing it. Both arrive right after the line they belong
   // to, so only that line is extended — anything further back stays as it was
   // said, and a later line never rewrites an earlier one.
-  if (final && text && open?.final && open.role === role) {
+  if (
+    final &&
+    text &&
+    open?.final &&
+    open.role === role &&
+    open.id > (current.previousCallEnd ?? 0)
+  ) {
     if (open.text === text) return current;
     if (text.startsWith(open.text)) {
       return { ...current, lines: [...lines.slice(0, -1), { ...open, text }] };

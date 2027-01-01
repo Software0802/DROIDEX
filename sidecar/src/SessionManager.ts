@@ -2,6 +2,7 @@ import { BotChats } from './BotChats.js';
 import { botRefusal, commandTarget, isUserControl, MANAGED_BY_BOT } from './ownedSession.js';
 import type { ServeBotSession } from './bot/botMcpServer.js';
 import type { PrWatchService } from './pullRequests/PrWatchService.js';
+import { hasProjectRemovalIntent, ProjectRemovalFence } from './projects/projectRemovalFence.js';
 import { TemporaryWorktreeCleanup, type RemovableWorktree } from './TemporaryWorktreeCleanup.js';
 import {
   clearRemovalIntent,
@@ -342,6 +343,7 @@ export class SessionManager {
   readonly childHistoryWatch: ChildHistoryWatch;
   readonly lifecycle: SessionLifecycle;
   private readonly removalIntentsBaseDir = droidexUserDataDir();
+  private readonly projectRemovals = new ProjectRemovalFence();
   private readonly worktreeCleanup = new TemporaryWorktreeCleanup({
     reserve: (cwd, cancel) => this.lifecycle.reserveWorktreeRemoval(cwd, cancel),
     remove: (root, cwd, commit, requireActive, which) =>
@@ -676,22 +678,16 @@ export class SessionManager {
   );
   private readonly commandHandlers: CommandHandlers;
 
-  // Retries an interrupted removal through the fully revalidating path. A
-  // missing target only needs its fence cleared; the scan is the backstop
-  // for a retry the orphan's own Git process makes fail transiently.
-  // Returns true only when nothing recoverable remains: the target is gone,
-  // orphaned chats are reanchored, and every intent for it is retired.
+  // Retry ordinary removals. A Project removal needs a fresh authorization check.
+  // Return true after the target is gone and its chats are reanchored.
   async reconcileInterruptedRemoval(cwd: string, root: string): Promise<boolean> {
     if (!existsSync(cwd)) {
-      // Without the boot mirror the reanchor below would update nothing and
-      // still retire the intent, permanently stranding chats on the deleted
-      // directory — the same ordering the removal path enforces.
+      // The boot mirror must load before its recorded working folders can move.
       await this.sessionFiles.whenBootReconciled();
       if (this.botChats.worksIn(cwd)) return false;
       try {
         await this.registry.prepareCwdReanchor(cwd, root)();
-        // The crash may have come after the chats moved but before their
-        // transcripts did, so relocation runs whether or not anything moved now.
+        // A crash can strand transcripts even after the chats have moved.
         relocateClaudeTranscripts(this.registry.summariesWithin(root), cwd, root);
       } catch {
         return false;
@@ -700,6 +696,7 @@ export class SessionManager {
       this.lifecycle.clearOrphanedRemovalTarget(cwd);
       return true;
     }
+    if (hasProjectRemovalIntent(this.removalIntentsBaseDir, cwd)) return false;
     await this.worktreeCleanup.remove(`interrupted-${randomUUID()}`, cwd, root, 10_000, 'finished');
     return false;
   }
@@ -1706,8 +1703,10 @@ export class SessionManager {
     }
   }
 
-  removeProjectWorktree(cwd: string, root: string) {
-    return this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished');
+  removeProjectWorktree(cwd: string, root: string, check?: () => void) {
+    return this.projectRemovals.run(cwd, check, () =>
+      this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished'),
+    );
   }
 
   private async removeWorktree(
@@ -1717,8 +1716,7 @@ export class SessionManager {
     requireActive: () => void,
     which: RemovableWorktree,
   ) {
-    // Historical cwds are captured before deletion, so startup cleanup must
-    // not race the first session-file reconcile.
+    // Load historical working folders before removing their checkout.
     await this.sessionFiles.whenBootReconciled();
     requireActive();
     // Releasing only retirable warm runtimes preserves active work while
@@ -1726,7 +1724,7 @@ export class SessionManager {
     if (!(await this.releaseWorktreeRuntimes(cwd, requireActive)))
       return { ok: false, reason: 'unsafe' } as const;
     const reanchor = this.registry.prepareCwdReanchor(cwd, root);
-    const op = randomUUID();
+    const { op, check } = this.projectRemovals.intent(cwd);
     const recordIntent = () => {
       writeRemovalIntent(this.removalIntentsBaseDir, {
         op,
@@ -1742,6 +1740,7 @@ export class SessionManager {
       () => {
         // Durable before admission commits: no crash after this point can
         // lose the evidence that Git may still be deleting this checkout.
+        check?.();
         recordIntent();
         commit();
       },

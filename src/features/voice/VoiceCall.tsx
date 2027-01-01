@@ -1,9 +1,17 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { shallowEqual, useStoreSelector, type AppState } from '../../hooks/useStore';
+import { setStandingToast, toast } from '../../lib/toast';
 import { useVoice, type Voice } from './useVoice';
 import { closeVoiceAnalysis } from './voiceAnalysis';
-import { waitForDictationRelease } from '../dictation/microphone';
+import {
+  microphoneMessage,
+  microphoneSettingsAction,
+  waitForDictationRelease,
+} from '../dictation/microphone';
+import { attachDictation } from '../dictation/runtime';
 import { startWhenReleased } from './voiceCallStart';
+
+let recoveryToast: number | null = null;
 
 /**
  * The running call: the microphone, the connection to the provider, and where
@@ -19,6 +27,8 @@ export function VoiceCall({
   onScreen,
   onOpened,
   onEnded,
+  onRetry,
+  isCallActive,
   onChange,
 }: {
   appSessionId: string;
@@ -28,6 +38,8 @@ export function VoiceCall({
   onScreen: boolean;
   onOpened: () => void;
   onEnded: () => void;
+  onRetry: () => void;
+  isCallActive: () => boolean;
   onChange: (voice: Voice | null) => void;
 }) {
   const preferences = useStoreSelector(
@@ -38,16 +50,20 @@ export function VoiceCall({
     shallowEqual,
   );
   const voice = useVoice(appSessionId, preferences, onScreen);
+  const { open, session } = voice;
+  const { microphoneIssue, error, toggleMuted } = session;
+  useEffect(() => attachDictation(isCallActive, toggleMuted), [isCallActive, toggleMuted]);
 
   // Opening waits a commit, because the connection can only start once the
   // session hook is bound to the chat it was opened on.
   useEffect(() => {
     if (!opening) return;
+    recoveryToast = setStandingToast(recoveryToast, null);
     return startWhenReleased(waitForDictationRelease, () => {
       onOpened();
-      voice.open();
+      open();
     });
-  }, [onOpened, opening, voice]);
+  }, [onOpened, open, opening]);
 
   // The voice and the narration are chosen when a conversation opens, so
   // changing either while one is running reopens it on the new choice. Both
@@ -60,10 +76,13 @@ export function VoiceCall({
     const previous = held.current;
     held.current = preferences;
     if (!previous) return;
-    if (previous.voice === preferences.voice && previous.narration === preferences.narration)
+    if (
+      (!session.voices.length || previous.voice === preferences.voice) &&
+      previous.narration === preferences.narration
+    )
       return;
     running.current();
-  }, [preferences]);
+  }, [preferences, session.voices.length]);
 
   // The orbs hear the call through one shared audio graph. Once the call holds
   // neither a microphone nor a reply, the graph has nothing left to hear and
@@ -80,8 +99,27 @@ export function VoiceCall({
   // connection, the chat stops owning one.
   useEffect(() => {
     if (opening || voice.view !== 'off') return;
+    if (microphoneIssue) {
+      const settings = microphoneIssue === 'denied' ? microphoneSettingsAction() : undefined;
+      recoveryToast = setStandingToast(recoveryToast, {
+        message: microphoneMessage(microphoneIssue),
+        variant: 'error',
+        action: settings && {
+          label: settings.label,
+          run: () => {
+            void settings.open().catch(() => toast.error(microphoneMessage('denied')));
+          },
+        },
+      });
+    } else if (error) {
+      recoveryToast = setStandingToast(recoveryToast, {
+        message: error,
+        variant: 'error',
+        action: { label: 'Call again', run: onRetry },
+      });
+    }
     onEnded();
-  }, [onEnded, opening, voice.view]);
+  }, [error, microphoneIssue, onEnded, onRetry, opening, voice.view]);
 
   // Chats and surfaces read the call through the provider's context, so every
   // change reaches them before the frame is painted.

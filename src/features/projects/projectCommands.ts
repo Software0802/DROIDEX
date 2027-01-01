@@ -104,6 +104,7 @@ export async function setProjectCleanup(projectId: string, enabled: boolean): Pr
     requestId,
     projectId,
     enabled,
+    ...(enabled && { scope: 'merged-task-resources-v1' as const }),
     clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
   }));
 }

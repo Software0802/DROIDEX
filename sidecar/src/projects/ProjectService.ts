@@ -44,8 +44,13 @@ import { copyProjectFileReadOnly, CrossProjectAccessError } from './projectIsola
 import {
   previewProjectWorktreesReadOnly,
   type WorktreeCleanupPreviewResult,
-  type WorktreeRunningProcess,
 } from './projectCleanupPreview.js';
+import { cleanupTarget } from './cleanupLanding.js';
+import {
+  inspectProjectCleanup,
+  precedingRegistration,
+  withWorkerCleanup,
+} from './projectCleanupPlan.js';
 import type { LeadStatePacket } from './projectMessages.js';
 import {
   applyConditionEvidenceToRecord,
@@ -188,7 +193,6 @@ import type {
   UserDecision,
   WakeRequest,
   WorkerRequest,
-  WorktreeBorrowingRelation,
   WorktreeRegistration,
   WorkerCleanup,
   StopsChange,
@@ -1302,47 +1306,56 @@ export class ProjectService {
     });
   }
 
-  setAutoCleanup(projectId: string, enabled: boolean): Promise<ProjectView> {
+  setAutoCleanup(
+    projectId: string,
+    enabled: boolean,
+    scope?: 'merged-task-resources-v1',
+  ): Promise<ProjectView> {
     return this.change(async () => {
-      const record = await this.replace({
-        ...this.record(projectId),
-        autoCleanup: enabled ? undefined : false,
-      });
-      return this.view(record);
+      const record = this.record(projectId);
+      if (enabled && !scope) return this.view(record);
+      const target = enabled ? await cleanupTarget(record) : undefined;
+      if (enabled && !target)
+        throw new Error('Set a GitHub integration repository before authorizing cleanup.');
+      return this.view(
+        await this.replace({
+          ...record,
+          autoCleanup: enabled ? undefined : false,
+          cleanupAuthorization: target && {
+            id: randomUUID(),
+            repository: target.repository,
+            branch: target.branch,
+          },
+        }),
+      );
     });
   }
 
-  /** Records where a checkout's removal stands. False when the worker has moved on. */
   setWorkerCleanup(
     projectId: string,
-    worker: Pick<ProjectWorker, 'id' | 'assignmentId' | 'worktree'>,
+    worker: ProjectWorker,
     cleanup: WorkerCleanup,
+    changeCommits?: ProjectWorker['changeCommits'],
   ): Promise<boolean> {
     return this.change(async () => {
       const record = this.find(projectId);
-      const current = workersOf(record?.tasks ?? []).find((entry) => entry.id === worker.id);
+      const task = record?.tasks.find((entry) =>
+        entry.workers.some((member) => member.id === worker.id),
+      );
+      const current = task?.workers.find((entry) => entry.id === worker.id);
       if (
         !record ||
+        !task ||
         !current ||
         current.assignmentId !== worker.assignmentId ||
-        current.worktree !== worker.worktree
+        current.worktree !== worker.worktree ||
+        current.reportedAt !== worker.reportedAt
       )
         return false;
-      // Saving an unchanged reason would announce a change that starts another look.
-      if (isDeepStrictEqual(current.cleanup, cleanup)) return true;
-      await this.replace({
-        ...record,
-        tasks: record.tasks.map((task) => ({
-          ...task,
-          workers: task.workers.map((entry) => (entry === current ? { ...entry, cleanup } : entry)),
-        })),
-        // A removed checkout is no longer one the cleanup preview has to judge.
-        ...(cleanup.state === 'removed' && {
-          worktreeRegistrations: record.worktreeRegistrations?.filter(
-            (entry) => entry.branch !== current.branch,
-          ),
-        }),
-      });
+      if (changeCommits)
+        await this.folder.read(projectId, `${workerFolder(task.id, worker.id)}/HANDOFF.md`);
+      if (!changeCommits && isDeepStrictEqual(current.cleanup, cleanup)) return true;
+      await this.replace(withWorkerCleanup(record, current, cleanup, changeCommits));
       return true;
     });
   }
@@ -1942,37 +1955,23 @@ export class ProjectService {
     });
   }
 
-  registerWorktree(projectId: string, registration: WorktreeRegistration) {
-    return this.change(async () => {
-      const record = this.leadRecord(projectId);
-      const existing = (record.worktreeRegistrations ?? []).filter(
-        (item) => item.canonicalPath !== registration.canonicalPath,
-      );
-      const saved = await this.replace({
-        ...record,
-        worktreeRegistrations: [...existing, registration],
-      });
-      return saved.worktreeRegistrations ?? [];
-    });
+  async previewWorktreeCleanup(
+    projectId: string,
+    options?: Parameters<typeof previewProjectWorktreesReadOnly>[1],
+  ): Promise<WorktreeCleanupPreviewResult[]> {
+    if (options) return previewProjectWorktreesReadOnly(this.record(projectId), options);
+    return (await this.planWorkerCleanup(projectId)).entries;
   }
 
-  previewWorktreeCleanup(
-    projectId: string,
-    options?: {
-      currentDeviceId?: string;
-      runningProcessesByPath?: ReadonlyMap<string, readonly WorktreeRunningProcess[]>;
-      externalLinksByPath?: ReadonlyMap<string, readonly WorktreeBorrowingRelation[]>;
-      occupancyProbeComplete?: boolean;
-    },
-  ): Promise<WorktreeCleanupPreviewResult[]> {
-    const activeAutoFixSessionIds = new Set<string>();
-    for (const [sessionId, ownerProjectId] of this.autoFixSlots) {
-      if (ownerProjectId === projectId) activeAutoFixSessionIds.add(sessionId);
-    }
-    return previewProjectWorktreesReadOnly(this.record(projectId), {
-      ...options,
-      activeAutoFixSessionIds,
-    });
+  planWorkerCleanup(projectId: string, workerId?: string) {
+    return inspectProjectCleanup(
+      this.record(projectId),
+      this.records,
+      this,
+      this.folder,
+      this.autoFixSlots,
+      workerId,
+    );
   }
 
   reserveWorkerId(projectId: string) {
@@ -2240,13 +2239,14 @@ export class ProjectService {
       now: this.now(),
     });
     const attempt = worker.assignmentId ? this.starting.get(worker.assignmentId) : undefined;
-    const reg = admitted ? attempt?.worktreeRegistration : undefined;
+    const reg =
+      admitted && (attempt?.worktreeRegistration ?? precedingRegistration(record, taskId, worker));
     const worktreeRegistrations = reg
       ? [
           ...(record.worktreeRegistrations ?? []).filter(
             (item) => item.canonicalPath !== reg.canonicalPath,
           ),
-          reg,
+          { ...reg, assignmentId: worker.assignmentId },
         ]
       : record.worktreeRegistrations;
     await this.writeLeadAfter(

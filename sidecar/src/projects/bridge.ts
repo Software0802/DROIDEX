@@ -164,7 +164,12 @@ const commandSchema = z.discriminatedUnion('type', [
     })
     .strict(),
   z
-    .object({ type: z.literal('project.cleanup.set'), ...projectWrite, enabled: z.boolean() })
+    .object({
+      type: z.literal('project.cleanup.set'),
+      ...projectWrite,
+      enabled: z.boolean(),
+      scope: z.literal('merged-task-resources-v1').optional(),
+    })
     .strict(),
   z
     .object({ type: z.literal('project.access.set'), ...projectWrite, change: accessChange })
@@ -598,8 +603,12 @@ async function runCommand(
       case 'project.cleanup.set': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
-        const project = await projects.setAutoCleanup(command.projectId, command.enabled);
-        if (command.enabled) runtime.reclaimWorktrees(command.projectId, true);
+        const project = await projects.setAutoCleanup(
+          command.projectId,
+          command.enabled,
+          command.scope,
+        );
+        if (project.cleanupAuthorized) runtime.reclaimWorktrees(command.projectId, true);
         return { type: 'project.result', requestId, ok: true, project };
       }
       case 'project.access.set': {

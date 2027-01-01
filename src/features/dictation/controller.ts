@@ -2,7 +2,7 @@ import { focusedDictationField, onFieldRemoved, type DictationField } from './fi
 import type { PcmClip } from './pcm.worker';
 import type { DictationResult } from '../../lib/desktopContract';
 import { joinOverlap } from './overlap';
-import { trackMicrophoneRelease } from './microphone';
+import { trackMicrophoneRelease, waitForMicrophoneRelease } from './microphone';
 
 export type DictationState = 'idle' | 'starting' | 'recording' | 'processing';
 export interface DictationOptions {
@@ -17,6 +17,7 @@ export interface DictationOptions {
   onBoundaryUncertain?(): void;
   isAvailable(): boolean;
   onUnavailable?(): void;
+  callMuteAction?(): (() => void) | undefined;
   key(): 'AltRight' | 'MetaRight' | 'ControlRight';
 }
 
@@ -56,6 +57,7 @@ export function followDictationKey(
         at: number;
         stopping: boolean;
         holdsShortcuts: boolean;
+        mute?: () => void;
         timer?: ReturnType<typeof setTimeout>;
       }
     | undefined;
@@ -156,9 +158,10 @@ export function followDictationKey(
       finish(one);
     };
     setState('starting');
-    void one.recorder
-      .start()
-      .then(() => {
+    void waitForMicrophoneRelease()
+      .then(async () => {
+        if (!current(one)) return;
+        await one.recorder.start();
         if (!current(one)) {
           one.recorder.stop();
           return;
@@ -199,6 +202,12 @@ export function followDictationKey(
       return;
     }
     if (event.repeat || press) return;
+    const mute = options.callMuteAction?.();
+    if (mute) {
+      event.preventDefault();
+      press = { at: performance.now(), stopping: false, holdsShortcuts: true, mute };
+      return;
+    }
     if (!options.isAvailable()) {
       options.onUnavailable?.();
       return;
@@ -225,6 +234,10 @@ export function followDictationKey(
     event.preventDefault();
     const ended = press;
     clearPress();
+    if (ended.mute) {
+      if (options.callMuteAction?.() === ended.mute) ended.mute();
+      return;
+    }
     if (ended.stopping) return;
     if (ended.timer) start();
     else if (performance.now() - ended.at >= HOLD_MS && session) finish(session);

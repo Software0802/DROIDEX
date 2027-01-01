@@ -14,6 +14,7 @@ import {
 import { sessionSummary } from '../testing/sessionSummaryFixture.js';
 import { PortRanges } from './portRanges.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
+import { projectToolSet } from './projectSessionTools.js';
 import { ProjectStore } from './projectStore.js';
 import { readPullRequest } from './pullRequests.js';
 
@@ -141,7 +142,7 @@ test('review_of starts a read-only review in a fresh worktree at the builder bra
   assert.ok(server);
   const call = toolCaller(server);
   const chats = h.manager.chatLaunches;
-  mockWorkerChats(t, chats);
+  const { summaries } = mockWorkerChats(t, chats);
   t.mock.method(chats, 'catalog', async () =>
     ['codex', 'claude'].map((provider) => ({
       provider,
@@ -155,6 +156,9 @@ test('review_of starts a read-only review in a fresh worktree at the builder bra
   await call('start_agent', { ...start, harness: 'codex' });
   const [builder] = projects.leadRecord(id).tasks[0].workers;
   assert.ok(builder.worktree && builder.appSessionId);
+  const builderSession = summaries.get(builder.appSessionId);
+  assert.ok(builderSession);
+  builderSession.projectTools = projectToolSet('worker');
   const tree = await git(builder.worktree, ['rev-parse', 'HEAD^{tree}']);
   const head = await git(builder.worktree, [
     '-c',

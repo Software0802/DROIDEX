@@ -446,6 +446,7 @@ export function LibraryView({
           <div className="pb-16">
             <UnifiedMemoryView
               memories={snapshot.memories}
+              globalMemoryBytes={snapshot.globalMemoryBytes}
               suggestions={snapshot.memorySuggestions ?? []}
               totalActiveCount={snapshot.counts?.activeMemories}
               totalRetiredCount={snapshot.counts?.retiredMemories}

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import { seedLegacyMemory } from './legacyMemoryFixture.js';
 import { LibraryService } from './LibraryService.js';
 import { serveLibraryObjects } from './libraryObjectRoute.js';
 import { captureTranscript } from './libraryHistory.js';
@@ -375,7 +376,7 @@ describe('LibraryService', () => {
         workspaceLabel: 'app',
         sourceKind: 'user',
       });
-      service.memory.remember({
+      seedLegacyMemory(service, {
         scope: 'team',
         kind: 'rule',
         text: 'Coordinate API schema changes with the backend lead.',
@@ -393,11 +394,10 @@ describe('LibraryService', () => {
 
       // Add many long preference rules to verify the 2,000-char hard cap
       for (let i = 0; i < 30; i++) {
-        service.memory.remember({
+        seedLegacyMemory(service, {
           scope: 'preference',
           kind: 'rule',
           text: `Rule ${String(i)}: Always verify edge cases, check resource cleanup, keep diffs minimal, and avoid unnecessary abstractions when changing modules.`,
-          topics: ['engineering'],
           sourceKind: 'user',
         });
       }

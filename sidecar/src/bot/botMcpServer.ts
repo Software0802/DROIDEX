@@ -10,8 +10,10 @@ import {
   BOT_DEPTHS,
   BOT_EVIDENCE_KINDS,
   BOT_HELP_QUESTION_LIMIT,
+  BOT_INSTRUCTIONS_LIMIT,
   BOT_MEMORY_ITEM_LIMIT,
   BOT_MESSAGE_LIMIT,
+  BOT_NAME_LIMIT,
   BOT_REMINDER_MIN_MINUTES,
   BOT_REMINDER_REPEATS,
   BOT_TOOL_ROLES,
@@ -486,12 +488,25 @@ const HOME_TOOLS = [
   ),
   declare('memory_forget', 'Forget one thing you remember.', { id: text(64) }),
   declare(
+    'create_bot',
+    'Create one specialist Bot during a turn with a user message. Save its name and role, and return its botId. Use that ID with ask_bot to send a test when the user asks for one.',
+    {
+      name: text(BOT_NAME_LIMIT),
+      role: text(BOT_INSTRUCTIONS_LIMIT),
+    },
+  ),
+  declare(
     'ask_bot',
     'Put one question to another Bot of the user’s, when they let you. It answers from its role, folder and permissions, without its notes or conversation, and you get its answer later as an update. It gets only your request, so make it stand on its own. Without bot and request it lists who can be asked.',
     {
       bot: text(200).optional().describe('The name or botId of the Bot you ask.'),
       request: text(BOT_HELP_QUESTION_LIMIT).optional(),
     },
+  ),
+  declare(
+    'delete_bot',
+    'Ask the user to confirm deleting another idle Bot during a Home turn with a user message. Without bot, list other Bots. Only the user can approve the card.',
+    { bot: text(200).optional().describe('The name or botId of the Bot to delete.') },
   ),
   declare('ask_bot_cancel', 'Stop waiting for another Bot’s answer.', { requestId: text(128) }),
   declare('ask_user', 'Ask the user what only they can decide, with your recommendation.', {
@@ -769,6 +784,8 @@ export function shouldAutoApproveBotTool(
         'memory_list',
         'memory_save',
         'memory_forget',
+        'create_bot',
+        'delete_bot',
         // What the other Bot then does is held to the lower of the two levels.
         'ask_bot',
         'ask_bot_cancel',

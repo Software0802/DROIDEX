@@ -982,9 +982,15 @@ user" settings block on the next delivered turn when the revision changed.
 
 ### 4.15 One Bot asks another
 
-Off until the user turns on **Ask other bots for help** for the asking Bot; the
-sidecar refuses `ask_bot` otherwise. `sidecar/src/bot/botHelp.ts` holds the saved
-state and `helpRun.ts` the answering.
+**Permissions** includes **Create Bots** and **Message other Bots** for each Bot.
+The sidecar checks them before a Home tool writes or sends anything. Both start
+on for new Bots. Older records without `asksBots` keep messaging off.
+
+- `create_bot` saves a name, a role and a default look during a Home turn with
+  a user message. Repeating the same request in that turn returns the same Bot
+  ID. The new Bot inherits the creator's messaging setting. It starts at Off
+  with no folder grants or paid extra usage and a quota share at or below the
+  creator's. The saved Bot remains in the roster if starting its runtime fails.
 
 - The asked Bot answers in a **one-off chat**, never in Home. It gets the asked
   Bot's role, skills and folders, and none of its memory, conversation or Bot
@@ -995,9 +1001,13 @@ state and `helpRun.ts` the answering.
 - The asker keeps `asks`, the asked one `helps`, both show a `help` message, and
   one call (`Bots.settle`) ends both sides, asker first. A restart never sends a
   begun question again; it fails it and tells the asker.
-- Limits: three open asks, one answer at a time per Bot, fifteen minutes each,
-  and a turn woken by an answer asks no Bot again. The user cancels from either
-  chat. A paused or removed Bot, and a change of either Bot's permissions, end it.
+- A Bot can have three unanswered outgoing and three pending incoming requests.
+  It can send up to three new requests per Home turn and six in five minutes.
+  Repeating a target and message in the same turn returns the original request.
+  Answers run one at a time with a 15-minute timeout and without paid extra
+  usage. An answer can wake Home, and further requests from that turn require a
+  user message. Turning off messaging cancels its outgoing requests. The user
+  can also cancel from either chat.
 - Not covered: this is not a disk sandbox, so a harness's own transcript files
   stay readable like any other file.
 
@@ -1261,7 +1271,8 @@ content hash differs from the one recorded.
 | `session_start` | `{ title, prompt, userSaid?, login, model?, effort?, folder?, autonomy?: up to 'medium' }` | `{ sessionId }` of a normal chat in the user's sidebar, without a folder when none is named |
 | `design_start` | `{ title, brief, harness, model?, effort?, canvas?, folder? }` | `{ sessionId }` of a Design session in the user's sidebar, on a new canvas or the one named |
 | `ask_user` | `{ items: [{ commitmentId, question, options, recommendation }] }` | `{ decisionIds }`; answers arrive as typed inbox items |
-| `ask_bot` | `{ bot?, request? }` | `{ bots }` without a request, else `{ requestId }`; the answer arrives as a `bot` inbox item (4.15) |
+| `create_bot` | `{ name, role }` | `{ botId, name, role, appearance, createsBots, asksBots, status }` and `startError` if saved without starting (4.15) |
+| `ask_bot` | `{ bot?, request? }` | `{ bots }` without a request, else `{ requestId, status }`; the answer arrives as a `bot` inbox item (4.15) |
 | `ask_bot_cancel` | `{ requestId }` | `{ status: 'cancelled' }` |
 | `close_question` | `{ decisionId }` of an open `ask_user` question or `pr_merge` card | `{ state: 'closed' }`; it proves no criterion, and whether a child the user stopped may be replaced stays theirs to say |
 | `react` | `{ emoji }`, on the newest message the turn answers | `{ reacted }`; refused in a turn that answers no message |

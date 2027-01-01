@@ -9,6 +9,7 @@ import { createAutomationMcpTools } from '../automations/automationMcpTools.js';
 import { BotService } from '../bot/BotService.js';
 import { homeToolHandlers, type HomeToolContext } from '../bot/botTools.js';
 import { chatNewsHost } from '../bot/chatNews.js';
+import { seedLegacyMemory } from '../library/legacyMemoryFixture.js';
 import { deferred } from '../testing/deferred.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { project, projectLibrary } from '../testing/leadToolFixture.js';
@@ -16,6 +17,7 @@ import { createSessionManagerTestContext } from '../testing/sessionManagerTestCo
 import { wakePrompt } from './projectMessages.js';
 import { ProjectService } from './ProjectService.js';
 import { ProjectStore } from './projectStore.js';
+import { changeProjectContext } from './projectStartPack.js';
 
 /** In every text of the closed Project, and nowhere else. */
 const SECRET = 'heliotrope';
@@ -128,7 +130,11 @@ async function world(t: TestContext) {
     lead: { provider: 'droid' },
   });
   const rule = `The door code is ${SECRET}`;
-  await projects.remember(closed.id, 'rules', rule, undefined, () => undefined);
+  await changeProjectContext(projects, closed.id, {
+    kind: 'instructions',
+    text: `Door code：${rule}`,
+    baseVersion: (await projects.readFile(closed.id, 'TEAM.md')).version,
+  });
   await projects.bindLead(closed.id, await chat('its-lead', `Lead of the ${SECRET} site`), {
     provider: 'droid',
   });
@@ -139,7 +145,7 @@ async function world(t: TestContext) {
     title: `${SECRET} notes`,
     content: SECRET,
   });
-  const { entry } = library.memory.remember({
+  const entry = seedLegacyMemory(library, {
     ...owner,
     scope: 'team',
     kind: 'fact',

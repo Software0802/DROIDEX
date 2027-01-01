@@ -943,7 +943,6 @@ export function buildProjectDetail(
       limitReadAt: lastRoutedAt ?? null,
       limitState: lastRoutedAt === undefined ? 'unknown' : 'known',
     },
-    cleanupPreview: (ctx.cleanupPreviews ?? []).map(toProtocolCleanupPreviewEntry),
     diagnostics: {
       quarantinedCount: ctx.quarantinedCount,
       downgradeProtected: effectiveDowngradeProtection(record) !== undefined,

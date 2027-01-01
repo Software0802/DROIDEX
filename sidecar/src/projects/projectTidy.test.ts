@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import { project } from '../testing/leadToolFixture.js';
 import { runningWorker } from '../testing/projectRuntimeFixture.js';
 import { TIDY_HEADING } from './projectMessages.js';
 import { changeProjectContext, readProjectContext } from './projectStartPack.js';
+import type { ProjectService } from './ProjectService.js';
+import { setTeamSection } from './formats.js';
 import { askTidy } from './projectTidy.js';
 
 const OWN = [
@@ -18,18 +22,28 @@ const ASKED = 'Reply language：Answer me in Chinese.';
 const ONLY = 'Only line：Only line';
 const MINE = 'Mine：Mine';
 
+async function seedLegacyTidy(service: ProjectService, id: string, lines: readonly string[]) {
+  const { content } = await service.readFile(id, 'TEAM.md');
+  await writeFile(
+    join(service.read(id).folder, 'TEAM.md'),
+    setTeamSection(content, 'decisions', lines),
+  );
+  await service.changeStops(id, (record) => ({
+    record: { ...record, tidy: { ...record.tidy, team: [...lines] } },
+  }));
+}
+
 /** A Project whose memory holds the user's line and three the lead wrote on its own. */
 async function remembered(t: TestContext) {
   const p = await project(t);
-  let asked = false;
-  p.port.userTurn = () => asked;
+  await seedLegacyTidy(p.service, p.id, OWN);
   const change = (value: Parameters<typeof changeProjectContext>[2]) =>
     changeProjectContext(p.service, p.id, value);
   await change({ kind: 'remember', text: USER });
-  for (const text of OWN) await p.call('remember', { section: 'decisions', text });
-  asked = true;
   await p.call('remember', { section: 'decisions', text: ASKED });
-  asked = false;
+  const proposal = p.service.leadRecord(p.id).memoryProposal;
+  assert.ok(proposal);
+  await change({ kind: 'memory-proposal', id: proposal.id, approve: true });
   const context = () => readProjectContext(p.service, p.id);
   const memory = async () => (await context()).memory;
   const tidy = (changes: unknown) => p.call('tidy_memory', { changes });
@@ -49,7 +63,7 @@ test('a tidy-up changes only the team’s own lines, all or nothing, and can be 
   assert.deepEqual(await memory(), before);
 
   await tidy([{ lines: OWN.slice(0, 2), replacement: MERGED }]);
-  assert.deepEqual(await memory(), [USER, MERGED, OWN[2], ASKED]);
+  assert.deepEqual(await memory(), [MERGED, OWN[2], USER, ASKED]);
   assert.deepEqual(
     (await context()).tidy.removed.map(({ text }) => text),
     [OWN[1], OWN[0]],
@@ -60,13 +74,14 @@ test('a tidy-up changes only the team’s own lines, all or nothing, and can be 
   assert.deepEqual([...(await memory())].sort(), [...before].sort());
   assert.deepEqual((await context()).tidy.removed, []);
 
-  // The lead's own remember can write over the user's line, never silently.
-  const replaces = USER;
-  await call('remember', { section: 'decisions', text: 'Ship on Mondays', replaces });
-  assert.deepEqual(
-    (await context()).tidy.removed.map(({ text }) => text),
-    [replaces],
-  );
+  // A lead may propose a replacement for user memory, pending explicit approval.
+  await call('remember', {
+    section: 'decisions',
+    text: 'Release weekday：Ship on Mondays.',
+    replaces: USER,
+  });
+  assert.ok((await memory()).includes(USER));
+  assert.equal((await context()).memoryProposal?.replaces, USER);
 });
 
 test('a line moved to a note is read when needed, and comes back on request', async (t) => {
@@ -87,7 +102,7 @@ test('a line moved to a note is read when needed, and comes back on request', as
 test('a change by the user calls off the tidy-up under way, and no tidy-up empties memory', async (t) => {
   const p = await project(t);
   p.port.userTurn = () => false;
-  await p.call('remember', { section: 'decisions', text: 'Only line' });
+  await seedLegacyTidy(p.service, p.id, [ONLY]);
   await changeProjectContext(p.service, p.id, { kind: 'tidy-now' });
   await assert.rejects(p.call('tidy_memory', { changes: [{ lines: [ONLY] }] }), /empty/);
 
@@ -105,14 +120,14 @@ test('a scheduled tidy-up waits for twenty new lines, asks once, and skips an ar
   const asks = () => record().inbox.filter(({ text }) => text.startsWith(TIDY_HEADING)).length;
   assert.equal(record().tidy?.everyDays, 7);
 
-  for (let line = 0; line < 19; line++)
-    await p.call('remember', { section: 'decisions', text: `Line ${String(line)}` });
+  const old = Array.from({ length: 19 }, (_, i) => `Line ${i}：Check it.`);
+  await seedLegacyTidy(p.service, p.id, old);
   const first = later();
   await askTidy(p.service, p.id, false, first);
   assert.equal(asks(), 0);
   assert.equal(record().tidy?.dueAt, first + 7 * day);
 
-  await p.call('remember', { section: 'decisions', text: 'Line 19' });
+  await seedLegacyTidy(p.service, p.id, [...old, 'Line 19：Check it.']);
   const due = later();
   await askTidy(p.service, p.id, false, due);
   // As after a restart: the time it was due at has been moved on.
@@ -127,7 +142,7 @@ test('a scheduled tidy-up waits for twenty new lines, asks once, and skips an ar
 });
 
 test('the turn that only tidies memory is quiet, and one that brings news too is not', async (t) => {
-  const { h, id, projects, call, record } = await runningWorker(t);
+  const { h, id, projects, record } = await runningWorker(t);
   const lead = record().lead.appSessionId;
   assert.ok(lead);
   const chat = h.provider.session('lead');
@@ -136,7 +151,7 @@ test('the turn that only tidies memory is quiet, and one that brings news too is
   // The worker ends without a report, which is news of its own.
   await chat.waitForPrompts(2);
   await h.waitForIdle();
-  await call('remember', { section: 'decisions', text: 'Releases go out on Fridays' });
+  await seedLegacyTidy(projects, id, [USER]);
 
   await tidyNow();
   await chat.waitForPrompts(3);
@@ -152,19 +167,26 @@ test('the turn that only tidies memory is quiet, and one that brings news too is
   assert.equal(quiet(), undefined);
 });
 
+test('an old unformatted line restores verbatim from Project tidying history', async (t) => {
+  const { service, id } = await project(t);
+  const line = 'Legacy text without a title, with an exact condition.';
+  await service.changeStops(id, (record) => ({
+    record: { ...record, tidy: { removed: [{ text: line, at: 10 }] } },
+  }));
+  await changeProjectContext(service, id, { kind: 'restore', text: line });
+  const context = await readProjectContext(service, id);
+  assert.deepEqual(context.memory, [line]);
+  assert.deepEqual(context.tidy.removed, []);
+});
+
 test('formatting an installed Project memory preserves the original outside the task prompt', async (t) => {
   const { service, id } = await project(t);
   const file = await service.readFile(id, 'TEAM.md');
   const original =
     'Open the link in a signed-out browser. Use the seeded invoice for guest checks.\n\nThe old fixtures folder was named March files.';
-  await service.writeFile(
-    id,
-    'TEAM.md',
-    file.content.replace(
-      '## Decisions\n',
-      `## Decisions\n- ${original.replaceAll('\n', '\n  ')}\n`,
-    ),
-    file.version,
+  await writeFile(
+    join(service.read(id).folder, 'TEAM.md'),
+    setTeamSection(file.content, 'decisions', [original]),
   );
 
   const before = await readProjectContext(service, id);
@@ -188,7 +210,11 @@ test('formatting an installed Project memory preserves the original outside the 
   assert.deepEqual(after.memory, [text]);
   assert.equal(after.memoryDetails?.[text]?.original, original);
   assert.equal(after.memoryDetails?.[text]?.category, 'rule');
-  assert.ok(after.tokens <= before.tokens);
+  assert.ok(
+    after.memoryBudget &&
+      before.memoryBudget &&
+      after.memoryBudget.project < before.memoryBudget.project,
+  );
   assert.doesNotMatch(
     after.every.find(({ kind }) => kind === 'memory')?.text ?? '',
     /March files|droidex-memory/,

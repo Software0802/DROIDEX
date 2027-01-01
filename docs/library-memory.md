@@ -312,3 +312,42 @@ Memory is surfaced in two synchronized views backed by the same `useLibrary()` s
 | Renderer | `src/features/library/MemorySuggestions.tsx` | Changes that wait for the user's yes, with their own words. |
 | Renderer | `src/features/library/memoryGrouping.ts` | Deterministic grouping of active/retired memories into You, Topics, and Areas. |
 | Renderer | `src/features/library/PersonalisationSettings.tsx` | `Settings → Personalisation` tab backed by the same unified memory view. |
+
+## Memory limits
+
+DROIDEX measures canonical memory in UTF-8 bytes. A project and its global memory
+have a combined limit of 6,000 bytes. The fixed limits are 1,500 bytes globally
+and 4,500 bytes per Project. Workspace and profile memory count globally. A
+legacy Library entry tied to a unique Project counts inside that Project.
+
+| Project layer | Bytes | Entries | Automatic readers |
+| --- | ---: | ---: | --- |
+| Project rules | 2,000 | 10 | Lead and new task chats |
+| Lead rules | 1,400 | 10 | Lead chats when opened |
+| Feature decisions | 2,000 | 16 | Titles only, with the text available by title |
+
+Open Project Settings → Memory to see usage, approve a lead proposal, or review
+a one-time cleanup. The lead can suggest an addition or replacement. Project
+members report findings in task notes and handoffs. Temporary rules belong in
+their task brief and stop appearing in startup prompts once the named task is
+accepted. The Context tab previews the memory sent to a new task. Pinned notes
+stay at the top of the notes list for lookup.
+
+Cleanup offers the original text, proposed edits, and usage before confirmation.
+A user can share eligible historical entries with members, who can list and open
+them using `read_team` with `file: history`. Lead rules stay within their
+own audience. Undo preserves the installed original. If edits followed cleanup,
+the app keeps the newer edits and provides the originals in Memory history.
+Existing oversized data remains available for review. New sessions wait if
+their required memory exceeds the relevant limits.
+
+Tidying keeps its schedule and undo. It uses the same write budget and leaves
+user-authored and user-approved entries protected. Entries it moves out of
+active memory are available as historical notes.
+
+Run `node tools/check-project-memory.mjs < memory-budget.json` with the
+`project.context.result` response from an authorized `project.context.read`,
+or with explicit canonical strings in `global`, `rules`, `leadRules`,
+`decisions`, and `projectLibrary`. An empty string represents a verified empty
+bucket. Use `null` for an unknown global or Project Library bucket. The check
+returns 0 within budget, 1 over budget, and 2 for unknown or invalid input.

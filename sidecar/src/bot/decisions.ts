@@ -21,6 +21,7 @@ import {
   type AppUse,
 } from './appUse.js';
 import { HOME_AUTONOMY } from './botRoles.js';
+import type { BotRemovalOutcome } from './botRemoval.js';
 import type { BotService } from './BotService.js';
 import {
   activeChild,
@@ -76,8 +77,18 @@ function isUnanswered(decision: BotDecision, policyRevision: number): boolean {
 
 /** What the user is shown of a decision. */
 export function decisionView(decision: BotDecision, policyRevision: number): BotDecisionView {
-  const { id, revision, commitmentId, subject, gate, state, settlement, result, createdAt } =
-    decision;
+  const {
+    id,
+    revision,
+    commitmentId,
+    subject,
+    gate,
+    state,
+    settlement,
+    result,
+    createdAt,
+    unavailableReason,
+  } = decision;
   return {
     id,
     revision,
@@ -87,6 +98,7 @@ export function decisionView(decision: BotDecision, policyRevision: number): Bot
     state,
     awaitsUser: awaitsUser(decision, policyRevision),
     result,
+    ...(unavailableReason && { unavailableReason }),
     createdAt,
     ...(settlement && {
       settlement: { by: settlement.by, choice: settlement.choice, at: settlement.at },
@@ -149,6 +161,8 @@ export function asked({ subject, commitmentId }: BotDecision): string {
       return `An agent asks to ${subject.action}${subject.command ? ` (${subject.command})` : ''}`;
     case 'merge':
       return `Merge pull request #${String(subject.number)} "${subject.title}" into ${subject.base}`;
+    case 'delete-bot':
+      return `Delete ${subject.name}`;
     case 'user-choice':
       return subject.question;
     case 'app-use':
@@ -213,9 +227,10 @@ export function closeQuestion(draft: BotRecord, decisionId: string, now: number)
 }
 
 /** Ends a decision nobody needs to answer any more. */
-export function expireDecision(draft: BotRecord, decision: BotDecision): void {
+export function expireDecision(draft: BotRecord, decision: BotDecision, reason?: string): void {
   decision.state = 'expired';
   decision.revision += 1;
+  if (reason) decision.unavailableReason = reason;
   dropAsksNotice(draft, decision);
 }
 
@@ -408,10 +423,31 @@ function finishMerge(
 export function finishSettlement(
   draft: BotRecord,
   decision: BotDecision,
-  callback: CallbackOutcome | MergeOutcome,
+  callback: CallbackOutcome | MergeOutcome | BotRemovalOutcome,
   now: number,
 ): void {
   dropAsksNotice(draft, decision);
+  if (
+    decision.subject.kind === 'delete-bot' &&
+    typeof callback === 'object' &&
+    !('result' in callback)
+  ) {
+    if ('invalidated' in callback) {
+      expireDecision(draft, decision, callback.invalidated);
+    } else {
+      decision.state = 'deleted' in callback ? 'approved' : 'denied';
+      decision.revision += 1;
+      delete decision.unavailableReason;
+    }
+    const text =
+      'invalidated' in callback
+        ? `The request to delete ${decision.subject.name} expired. ${callback.invalidated}`
+        : 'deleted' in callback
+          ? `${decision.subject.name} was deleted with the user's approval.`
+          : `The user denied deleting ${decision.subject.name}.`;
+    notifyHome(draft, decision, text, now);
+    return;
+  }
   if (decision.subject.kind === 'app-use' && typeof callback === 'string') {
     finishAppUse(draft, decision, decision.subject, callback, now);
     return;
@@ -421,7 +457,7 @@ export function finishSettlement(
   decision.state = approved ? 'approved' : 'denied';
   decision.revision += 1;
   if (typeof callback === 'object') {
-    if (decision.subject.kind === 'merge')
+    if (decision.subject.kind === 'merge' && 'result' in callback)
       finishMerge(draft, decision, decision.subject, callback, now);
     return;
   }
@@ -554,7 +590,7 @@ export function voidApprovals(draft: BotRecord, now: number, commitmentId?: stri
  */
 export function stalePolicyDecisions(draft: BotRecord, now: number): void {
   for (const decision of draft.decisions) {
-    if (decision.subject.kind === 'user-choice') continue;
+    if (decision.subject.kind === 'user-choice' || decision.subject.kind === 'delete-bot') continue;
     // One that was put off would only stand as stale already.
     if (decision.putOff && isUnanswered(decision, decision.policyRevision))
       expireDecision(draft, decision);
@@ -702,6 +738,7 @@ export function recoverDecisions(draft: BotRecord, now: number, runId: number): 
   for (const decision of draft.decisions) {
     const { subject } = decision;
     if ('runtime' in subject && subject.runtime === runId) continue;
+    if (subject.kind === 'delete-bot') continue;
     if (decision.state === 'settling') {
       finishSettlement(draft, decision, interrupted(decision), now);
     } else endRequest(draft, decision, now);

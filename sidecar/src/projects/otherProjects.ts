@@ -94,7 +94,10 @@ export function otherProjectTools(
           };
         open(project);
         if (file !== undefined) {
-          const { content } = await projects.readFile(project, file);
+          const { content } =
+            file === 'TEAM.md'
+              ? await projects.memory.readForAgent(project, 'visitor', 'team')
+              : await projects.readFile(project, file);
           open(project);
           return { file, content: cut(content, MOST_TEXT) };
         }

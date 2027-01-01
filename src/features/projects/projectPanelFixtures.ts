@@ -243,21 +243,24 @@ export function sampleDetail(): ProjectDetailViewData {
       limitReadAt: null,
       limitState: 'unknown',
     },
-    cleanupPreview: [
-      cleanupEntry('feat/wt-14', 'retain', ['external-package-inbound-link'], {
-        evidenceLocations: ['/external/pkg/link'],
-        errorCode: 'WORKTREE_RETAINED_EXTERNAL_PACKAGE_LINK',
-      }),
-      cleanupEntry('feat/wt-15', 'unverifiable-retain', ['external-borrowing-unverified'], {
-        estimatedLogicalBytes: 8192,
-        errorCode: 'WORKTREE_UNVERIFIABLE_NON_ORIGIN_OR_INCOMPLETE_PROBE',
-      }),
-      cleanupEntry('feat/wt-16', 'eligible-candidate', [], { estimatedLogicalBytes: 2048 }),
-    ],
     diagnostics: {
       quarantinedCount: 1,
       downgradeProtected: true,
       unsavedRestrictionHold: 'Restriction write failed; outbound actions held.',
     },
   };
+}
+
+export function sampleCleanupPreview(): ProjectCleanupPreviewEntry[] {
+  return [
+    cleanupEntry('feat/wt-14', 'retain', ['external-package-inbound-link'], {
+      evidenceLocations: ['/external/pkg/link'],
+      errorCode: 'WORKTREE_RETAINED_EXTERNAL_PACKAGE_LINK',
+    }),
+    cleanupEntry('feat/wt-15', 'unverifiable-retain', ['external-borrowing-unverified'], {
+      estimatedLogicalBytes: 8192,
+      errorCode: 'WORKTREE_UNVERIFIABLE_NON_ORIGIN_OR_INCOMPLETE_PROBE',
+    }),
+    cleanupEntry('feat/wt-16', 'eligible-candidate', [], { estimatedLogicalBytes: 2048 }),
+  ];
 }

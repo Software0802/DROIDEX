@@ -214,7 +214,7 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     // on this phone would start with Droid, which is not set up here.
     await phone.getByRole('button', { name: 'Back to settings' }).click();
     await phone.getByRole('button', { name: 'Back to app' }).click();
-    await phone.getByRole('button', { name: 'Toggle sidebar' }).click();
+    await phone.getByRole('button', { name: 'Open navigation' }).click();
     await phone.getByText('你好，Ubuntu').first().click();
     const replies = phone.getByText('Fake Codex received your message.');
     await expect(replies).toHaveCount(1);

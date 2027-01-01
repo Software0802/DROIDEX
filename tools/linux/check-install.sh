@@ -199,7 +199,6 @@ no_tray() {
   kill -0 "$app_pid" || fail 'Minimize quit the app'
   [ "$(service)" = "$before" ] || fail 'minimizing stopped the background service'
   launch_again no-tray-second
-  sleep 5
 
   # Closing again after being restored, first by key without touching the window.
   # A key the app never received is the desktop's focus; one it received must ask.

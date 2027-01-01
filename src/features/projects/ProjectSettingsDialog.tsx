@@ -19,6 +19,7 @@ import {
   renameProject,
   setProjectCleanup,
   setProjectLook,
+  setProjectPreference,
 } from './projectCommands';
 import { projectMark } from './ProjectMarkBadge';
 import { ProjectMarkPicker } from './ProjectMarkPicker';
@@ -182,6 +183,29 @@ function GeneralPage({ project }: { project: ProjectView }) {
           void change(() => setProjectLook(project.id, { mark }));
         }}
       />
+      <div className="-mx-4">
+        <SettingRow
+          label="Unattended mode"
+          description="Keep working through usage resets and let the Project lead review routine permissions. Decisions that need you wait here."
+          switchControl
+        >
+          <Switch
+            label="Unattended mode"
+            checked={
+              !!project.unattended &&
+              project.unattended.endedAt === undefined &&
+              project.archivedAt === undefined
+            }
+            disabled={busy || project.archivedAt !== undefined}
+            onChange={(enabled) => {
+              void run(() =>
+                change(() => setProjectPreference(project.id, { kind: 'unattended', enabled })),
+              );
+            }}
+          />
+        </SettingRow>
+      </div>
+      {project.unattended && <UnattendedActivity project={project} period={project.unattended} />}
       <ProjectInstructions project={project} />
       <ProjectModels project={project} />
       {error && (
@@ -214,6 +238,49 @@ function GeneralPage({ project }: { project: ProjectView }) {
         }}
       />
     </>
+  );
+}
+
+function UnattendedActivity({
+  project,
+  period,
+}: {
+  project: ProjectView;
+  period: NonNullable<ProjectView['unattended']>;
+}) {
+  const reports = project.tasks
+    .flatMap(({ title, workers }) =>
+      workers.flatMap((worker) =>
+        worker.lastReport &&
+        worker.reportedAt !== undefined &&
+        worker.reportedAt >= period.startedAt &&
+        worker.reportedAt <= (period.endedAt ?? Infinity)
+          ? [{ title, text: worker.lastReport, at: worker.reportedAt }]
+          : [],
+      ),
+    )
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 5);
+  return (
+    <section aria-label="Unattended activity" className="flex flex-col gap-2 text-body">
+      <h3 className="text-body-strong">Unattended activity</h3>
+      <p className="text-text-muted">
+        {period.approvalCount} approved by the lead · {project.waiting.length} waiting for you
+      </p>
+      {reports.map(({ title, text, at }, index) => (
+        <p key={`${String(at)}-${String(index)}`} className="line-clamp-2">
+          {title} · {text}
+        </p>
+      ))}
+      {period.approved.map((description, index) => (
+        <p key={index}>Approved · {description}</p>
+      ))}
+      {project.waiting.slice(0, 5).map(({ id, text }) => (
+        <p key={id} className="line-clamp-2">
+          Waiting · {text}
+        </p>
+      ))}
+    </section>
   );
 }
 

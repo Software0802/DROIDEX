@@ -1,6 +1,6 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { FileText, Pin, PinOff, Search, X } from '@droidex/icons';
-import type { ProjectContextNote } from '@droidex/protocol';
+import type { ProjectContextNote, ProjectView } from '@droidex/protocol';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { Button } from '../../components/ui/Button';
 import { FoldChevron } from '../../components/ui/Collapse';
@@ -10,7 +10,9 @@ import { Row, rowFill } from '../../components/ui/Row';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { usePlaceInScroller } from '../../hooks/usePlaceInScroller';
 import { PanelText } from './PanelSection';
+import { searchProjectNotes } from './projectCommands';
 import { noteTime } from './projectContext';
+import { useProjectRead } from './useProjectRead';
 
 /** What the user left the list showing, held by the panel so coming back finds it. */
 export interface NoteListView {
@@ -28,6 +30,7 @@ const PLAN = 'PLAN.md';
 /** The Plan, then the notes by what keeps them in view: a pin, or being from
     today. Only the rows near the window are mounted. */
 export function NoteList({
+  project,
   notes,
   view,
   onView,
@@ -36,6 +39,7 @@ export function NoteList({
   onOpen,
   onPin,
 }: {
+  project: ProjectView;
   notes: readonly ProjectContextNote[];
   view: NoteListView;
   onView: (view: NoteListView) => void;
@@ -46,11 +50,18 @@ export function NoteList({
   onOpen: (path: string) => void;
   onPin: (path: string, pinned: boolean) => void;
 }) {
-  const query = view.query.trim().toLowerCase();
-  const written = notes.filter(({ path }) => path !== PLAN);
-  const found = written.filter(({ title, by, body }) =>
-    [title, by, body].some((text) => text?.toLowerCase().includes(query)),
+  const query = view.query.trim();
+  // The sidecar holds the notes' words, so it does the matching.
+  const read = useCallback(
+    async (id: string) => ({ query, paths: query ? await searchProjectNotes(id, query) : [] }),
+    [query],
   );
+  const matches = useProjectRead(project.id, project.updatedAt, read);
+  // The last answer stays up while the next query is on its way.
+  const paths = new Set(matches.value?.paths);
+  const written = notes.filter(({ path }) => path !== PLAN);
+  const found = query ? written.filter(({ path }) => paths.has(path)) : written;
+  const answered = matches.value?.query === query && !matches.error;
   const plan = query ? undefined : notes.find(({ path }) => path === PLAN);
   const today = new Date().toDateString();
   const isToday = (note: ProjectContextNote) => new Date(note.updatedAt).toDateString() === today;
@@ -144,7 +155,17 @@ export function NoteList({
             ) : undefined
           }
         />
-        {query && (
+        {query && matches.error && (
+          <div role="alert" className="flex items-center gap-2 pt-2 text-caption text-danger">
+            <span className="min-w-0 flex-1 break-words">
+              Couldn&apos;t search: {matches.error}
+            </span>
+            <Button size="sm" onClick={matches.retry}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {query && answered && (
           <p role="status" className="pt-2 text-caption text-muted">
             {found.length} {found.length === 1 ? 'note' : 'notes'} found
           </p>
@@ -193,7 +214,7 @@ export function NoteList({
           );
         })}
       </div>
-      {query && found.length === 0 && (
+      {query && answered && found.length === 0 && (
         <EmptyState
           className="px-3"
           icon={Search}

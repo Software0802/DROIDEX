@@ -35,17 +35,7 @@ export function NoteDetail({
         })
       ) : (
         <>
-          {note.body === '' ? (
-            <p className="text-body text-muted">This note has no text.</p>
-          ) : (
-            <div className="rounded-lg bg-surface p-4 [&_.md-shell]:text-body [&_.md-shell]:text-secondary">
-              {note.body === undefined ? (
-                <FileText project={project} path={note.path} />
-              ) : (
-                <MessageBody text={note.body} live={false} />
-              )}
-            </div>
-          )}
+          <NoteWords project={project} note={note} />
           {note.yours && (
             <Button
               size="sm"
@@ -63,18 +53,37 @@ export function NoteDetail({
   );
 }
 
-/** The Plan's words, which the context does not carry. */
-function FileText({ project, path }: { project: ProjectView; path: string }) {
-  const read = useCallback((id: string) => readProjectFile(id, path), [path]);
-  const file = useProjectRead(project.id, project.updatedAt, read);
-  if (file.value) return <MessageBody text={file.value.content} live={false} />;
-  if (!file.error) return <p className="text-muted">Opening…</p>;
+/** What the file holds under the `by` line and the title shown above. */
+const HEADING = /^(?:by .+?, .*\n\s*)?(?:# +.*(?:\n|$))?/;
+
+/** The words, read when the note opens; only the user's own come with the list. */
+function NoteWords({ project, note }: { project: ProjectView; note: ProjectContextNote }) {
+  const { path, body } = note;
+  const read = useCallback(
+    async (id: string) => {
+      if (body !== undefined) return body;
+      const { content } = await readProjectFile(id, path);
+      return path === 'PLAN.md' ? content : content.replace(HEADING, '').trim();
+    },
+    [path, body],
+  );
+  const words = useProjectRead(project.id, project.updatedAt, read);
+  const text = body ?? words.value;
+  if (text === '') return <p className="text-body text-muted">This note has no text.</p>;
   return (
-    <div role="alert" className="flex items-center gap-2 text-caption text-danger">
-      <span className="min-w-0 flex-1 break-words">Couldn&apos;t read it: {file.error}</span>
-      <Button size="sm" onClick={file.retry}>
-        Retry
-      </Button>
+    <div className="rounded-lg bg-surface p-4 [&_.md-shell]:text-body [&_.md-shell]:text-secondary">
+      {text !== undefined ? (
+        <MessageBody text={text} live={false} />
+      ) : words.error ? (
+        <div role="alert" className="flex items-center gap-2 text-caption text-danger">
+          <span className="min-w-0 flex-1 break-words">Couldn&apos;t read it: {words.error}</span>
+          <Button size="sm" onClick={words.retry}>
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <p className="text-muted">Opening…</p>
+      )}
     </div>
   );
 }

@@ -138,12 +138,27 @@ export async function readNotes(
           updatedAt,
           tokens: approxTokens(text),
           yours,
-          body,
-          ...(yours && { version }),
+          ...(yours && { body, version }),
         };
-        return { name, text, note };
+        return { name, text, body, note };
       }),
   );
+}
+
+/** The notes whose title, source or words hold `query`. The page's list leaves the
+    words out, so they are searched here. */
+export async function searchNotes(
+  projects: Sources,
+  projectId: string,
+  query: string,
+): Promise<string[]> {
+  const wanted = query.trim().toLowerCase();
+  const notes = await readNotes(projects, projectId, await projects.files(projectId));
+  return notes
+    .filter(({ note, body }) =>
+      [note.title, note.by, body].some((text) => text?.toLowerCase().includes(wanted)),
+    )
+    .map(({ note }) => note.path);
 }
 
 /** Each task's briefs and handoffs: the worker's own copies, else the task's. */

@@ -126,6 +126,7 @@ export function ContextTab({
             </Tooltip>
           </div>
           <NoteList
+            project={project}
             notes={value.notes}
             view={notesView}
             onView={onNotesView}

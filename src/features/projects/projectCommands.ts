@@ -263,6 +263,18 @@ export async function readProjectContext(projectId: string): Promise<ProjectCont
   ).context;
 }
 
+export async function searchProjectNotes(projectId: string, query: string): Promise<string[]> {
+  return (
+    await requestProject('project.notes.result', (requestId) => ({
+      type: 'project.notes.search',
+      requestId,
+      projectId,
+      query,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).paths;
+}
+
 export async function readProjectEnvironment(projectId: string): Promise<ProjectEnvironment> {
   return (
     await requestProject('project.environment.result', (requestId) => ({

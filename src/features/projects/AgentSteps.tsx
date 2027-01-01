@@ -176,16 +176,14 @@ function AnswerStep({ project, args, running }: StepProps) {
   );
 }
 
-/* The lead marks a task done, in its own summary's words. */
 function ResolveStep({ project, args, running }: StepProps) {
   const name = taskName(project, typeof args.task === 'string' ? args.task : '');
   const summary = typeof args.summary === 'string' ? args.summary : '';
+  const cancelled = args.cancelled === true;
+  let verb = cancelled ? `Lead cancelled ${name}` : `Lead marked ${name} done`;
+  if (running) verb = cancelled ? `Cancelling ${name}` : `Marking ${name} done`;
   return (
-    <Step
-      faces={<Faces project={project} />}
-      verb={running ? `Marking ${name} done` : `Lead marked ${name} done`}
-      running={running}
-    >
+    <Step faces={<Faces project={project} />} verb={verb} running={running}>
       {summary && <Note text={summary} />}
     </Step>
   );

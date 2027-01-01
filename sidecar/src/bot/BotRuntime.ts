@@ -51,6 +51,8 @@ import type {
 import type { SessionManager } from '../SessionManager.js';
 import { transcriptEnding } from '../sidebar/transcriptEnding.js';
 import type { Suggestions } from '../suggestions/Suggestions.js';
+import { helpGuidance, HelpRunner } from './helpRun.js';
+import type { HelpDesk } from './botHelp.js';
 import { botToolSet, type BotSessionServe } from './botMcpServer.js';
 import {
   childGuidance,
@@ -87,6 +89,7 @@ import { homeToolHandlers } from './botTools.js';
 import { ChatNews, chatNewsHost, type ChatNewsHost } from './chatNews.js';
 import { botFolder } from './childFolder.js';
 import { BotChildLauncher, checkChildWorkspace } from './childLaunch.js';
+import { allowedMerges, HOME_PASSES } from './childSteps.js';
 import { childInScope, mayWork, requireChildDispatch, requireChildScope } from './childScope.js';
 import { awaitedDelivery, lastDelivery } from './childDeliveries.js';
 import { recoverChildMessages, tellOwner } from './childMessages.js';
@@ -535,7 +538,7 @@ async function reconcileSegment(
 }
 
 /** Home's first settings: the first harness Bot is signed in to and may use, on its default model and effort. */
-async function defaultHomeSettings(
+export async function defaultHomeSettings(
   host: BotHomeHost,
   catalog: readonly ProviderStatus[],
   delegation: Pick<BotDelegation, 'logins'>,
@@ -601,6 +604,8 @@ interface HomeTurn {
   /** The user's messages this turn answers; none for a background turn. */
   messageIds: readonly string[];
   sourceMessageId?: string;
+  /** It was given another Bot's answer. */
+  answersBot?: true;
   /** It turned a message down, so what the user sends now waits for the next turn. */
   declinedSteer?: true;
   /** The user's last edit of Bot's memory that this turn knows. */
@@ -657,6 +662,10 @@ export class BotRuntime {
   private readonly takenPages = new Set<string>();
   private readonly awake: AwakeWhileWorking;
   private readonly quiet: QuietChildren;
+  /** The other Bots, set by the list of Bots that made this one. */
+  desk?: HelpDesk;
+  /** Answers what other Bots ask this one. */
+  readonly help: HelpRunner;
   /** This sidecar run, which holds the native callbacks of the decisions it opens. */
   private readonly runId = Date.now();
 
@@ -681,6 +690,13 @@ export class BotRuntime {
       watchOptions,
     );
     this.news = new ChatNews(service, host.news);
+    this.help = new HelpRunner(service, host, {
+      settle: async (id, outcome) => this.desk?.settle(id, outcome),
+      isStopped: () => this.stopped || this.changingPermissions,
+      changed: () => {
+        this.wake();
+      },
+    });
     this.children = new BotChildLauncher(
       service,
       host,
@@ -934,6 +950,10 @@ export class BotRuntime {
       throw new Error('Wait for the Bot to finish changing its model before changing permissions.');
     this.changingPermissions = true;
     try {
+      await this.desk?.end({
+        asked: 'The permissions of the Bot that asked changed.',
+        received: 'Its permissions changed.',
+      });
       const chats = this.service.peek(({ home, intents }) => [
         ...(home.activeAppSessionId ? [home.activeAppSessionId] : []),
         ...intents.flatMap(({ child }) => (child ? [child.appSessionId] : [])),
@@ -950,9 +970,22 @@ export class BotRuntime {
     }
   }
 
+  /** What another Bot asked or answered was saved. */
+  helpChanged(): void {
+    this.wake();
+  }
+
+  /** Whether the user lets this Bot ask other Bots. Off ends what it waits on. */
+  async setAsksBots(on: boolean): Promise<number> {
+    const seq = await this.service.setAsksBots(on);
+    if (!on) await this.desk?.end({ asked: 'Asking other Bots was turned off.' });
+    return seq;
+  }
+
   /** `bot.pause` and `bot.resume` */
   async setPaused(paused: boolean, requestId?: string): Promise<number> {
     const seq = await this.service.setPaused(paused, requestId);
+    if (paused) await this.desk?.end({ received: 'It was paused.' });
     await this.interruptHeld();
     this.wake();
     return seq;
@@ -1055,16 +1088,30 @@ export class BotRuntime {
   /** Whether a step of Home or a writer child runs without the user, by its autonomy (Section 4.3), or one of a chat they handed to Bot. */
   allowStep(chat: string, approval: ProviderApprovalRequest): boolean {
     if (this.changingPermissions) return false;
+    const answering = this.help.autonomyOf(chat);
+    if (answering !== undefined) return this.allowAnswerStep(answering, approval);
     return (
       this.decisions?.allowStep(chat, approval) === true ||
       this.userApprovals?.allowStep(chat, approval) === true
     );
   }
 
-  permissionLevel(): Autonomy {
-    return this.changingPermissions
-      ? 'off'
-      : this.service.peek(({ delegation }) => delegation.autonomy ?? 'high');
+  permissionLevel(chat?: string): Autonomy {
+    if (this.changingPermissions) return 'off';
+    return (
+      (chat === undefined ? undefined : this.help.autonomyOf(chat)) ??
+      this.service.peek(({ delegation }) => delegation.autonomy ?? 'high')
+    );
+  }
+
+  /** What the chat that answers another Bot runs by itself. It never puts a card to the user. */
+  private allowAnswerStep(autonomy: Autonomy, approval: ProviderApprovalRequest): boolean {
+    if (approval.request.app) return false;
+    const { homeFolder, delegation } = this.service.peek((bot) => bot);
+    if (homeFolder === undefined) return false;
+    const folders = delegation.anyFolder ? undefined : delegation.workspaces;
+    const own = { cwd: homeFolder, passes: HOME_PASSES, folders };
+    return allowedMerges(approval, own, autonomy)?.length === 0;
   }
 
   /** Before a writer child's step waits on the user, a grant the user issued may let it run once. */
@@ -1077,6 +1124,7 @@ export class BotRuntime {
     this.observeHome(event);
     const decisions = this.decisions;
     if (this.stopped) return;
+    if (this.observeAnswering(event)) return;
     this.news.observe(event);
     this.observePage(event);
     if (event.type === 'event.appended') this.quiet.heard(event.event.appSessionId);
@@ -1118,6 +1166,28 @@ export class BotRuntime {
     }
   }
 
+  /** Nobody can answer what the chat that answers another Bot asks for, so it is refused. */
+  private observeAnswering(event: ServerEvent): boolean {
+    if (event.type === 'session.closed') {
+      this.help.broke(event.appSessionId, 'Its chat closed before it answered.');
+    } else if (event.type === 'approval.requested') {
+      const { appSessionId, requestId } = event.request;
+      if (!this.help.isSession(appSessionId)) return false;
+      this.interactions
+        ?.respondToApproval(appSessionId, requestId, 'refuse')
+        .catch((error: unknown) => {
+          console.error('Bot could not refuse a step of an answering chat', error);
+        });
+      return true;
+    } else if (event.type === 'question.requested') {
+      const { appSessionId } = event.question;
+      if (!this.help.isSession(appSessionId)) return false;
+      this.help.broke(appSessionId, 'It needed to ask the user something first.');
+      return true;
+    }
+    return false;
+  }
+
   /** A Bot chat's turn ended by itself, so a child that still owes a report has stopped without one. */
   chatTurnEnded(chat: string, reply: string, error?: string): void {
     if (chat === this.activeSegment()) {
@@ -1125,6 +1195,10 @@ export class BotRuntime {
       return;
     }
     if (this.stopped) return;
+    if (this.help.isSession(chat)) {
+      this.help.turnEnded(chat, reply, error);
+      return;
+    }
     const child = this.service.peek((bot) => activeChild(bot, chat));
     if (child) void this.watches.findPr(child);
     const delivery = lastDelivery(this.service, chat);
@@ -1225,7 +1299,8 @@ export class BotRuntime {
   private noteWorking(): void {
     const { isWorking } = this.host;
     this.awake.note(
-      this.service.peek(
+      this.help.working ||
+        this.service.peek(
         ({ home, intents }) =>
           (home.activeAppSessionId !== undefined && isWorking(home.activeAppSessionId)) ||
           intents.some(
@@ -1245,6 +1320,7 @@ export class BotRuntime {
     this.awake.stop();
     this.quiet.stop();
     this.news.stop();
+    this.help.stop();
     this.decisions?.stop();
   }
 
@@ -1263,6 +1339,7 @@ export class BotRuntime {
   /** Whether this Bot's Home, one of its agents or its next Home segment is this session. */
   owns(chat: string): boolean {
     return (
+      this.help.isSession(chat) ||
       this.homeSwitch.isCandidate(chat) ||
       this.service.peek(
         (bot) =>
@@ -1296,6 +1373,8 @@ export class BotRuntime {
     if (this.changingPermissions) throw new Error('Bot permissions are changing.');
     if (role !== 'home') return this.serveChild(appSessionId, role);
     const bot = this.service.readRecord();
+    // None of its Bot tools work there, so it neither asks on nor writes a note.
+    if (this.help.isSession(appSessionId)) return { guidance: helpGuidance(bot), handlers: {} };
     if (
       bot.home.activeAppSessionId !== appSessionId &&
       !this.homeSwitch.isCandidate(appSessionId)
@@ -1335,6 +1414,8 @@ export class BotRuntime {
             throw new Error('This tidy-up could not be confirmed, so it changes no note.');
         },
         turn: () => (this.turn?.segment === appSessionId ? this.turn : undefined),
+        desk: this.desk,
+        autonomy: () => this.permissionLevel(),
       }),
     };
   }
@@ -1585,6 +1666,7 @@ export class BotRuntime {
 
   private async deliverNext(): Promise<void> {
     if (!this.recovered) return;
+    this.help.pump();
     await this.service.fireDue(Date.now(), this.host.isWorking);
     await this.tellOwners();
     if (this.turn) {
@@ -1637,6 +1719,10 @@ export class BotRuntime {
       deliveryId,
       messageIds,
       memoryRevision: claim.memory.userRevision,
+      // One woken by another Bot's answer asks nothing on, so two Bots cannot go round.
+      ...(claim.inbox.some((item) => item.source === 'bot' && input.itemIds.includes(item.id)) && {
+        answersBot: true,
+      }),
       // What the user sends during a tidy-up waits for a turn of its own.
       ...(claim.tidy?.run && { declinedSteer: true }),
       ...(sourceMessageId && { sourceMessageId }),

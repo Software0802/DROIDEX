@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { isBotReaction, type BotEvidenceKind, type BotLogin } from '@droidex/protocol';
+import {
+  isBotReaction,
+  type Autonomy,
+  type BotEvidenceKind,
+  type BotLogin,
+} from '@droidex/protocol';
 import { canonicalPrRepo } from '../pullRequests/prRepo.js';
+import type { HelpDesk } from './botHelp.js';
 import type { BotToolHandler } from './botMcpServer.js';
 import type { BotRouteInput } from './botRouter.js';
 import type { BotHomeHost } from './BotRuntime.js';
@@ -46,6 +52,9 @@ export interface HomeToolContext extends EvidenceSources {
     Pick<BotHomeHost, 'projects' | 'leadSaid' | 'startUserChat'>;
   decisions?: BotDecisions;
   userApprovals?: UserApprovals;
+  /** The other Bots, and how far this one goes by itself, which an answer goes no further than. */
+  desk?: HelpDesk;
+  autonomy?: () => Autonomy;
   watches?: BotWatches;
   news?: ChatNews;
   cancelItem?: (id: string, revision: number, requireHome: () => void) => Promise<unknown>;
@@ -64,6 +73,7 @@ export interface HomeToolContext extends EvidenceSources {
         messageIds?: readonly string[];
         sourceMessageId?: string;
         memoryRevision: number;
+        answersBot?: true;
       }
     | undefined;
 }
@@ -190,6 +200,8 @@ export function homeToolHandlers(context: HomeToolContext): Record<string, BotTo
       return { id, forgotten: true };
     },
     ask_user: (input) => askUser(context, input as unknown as AskUserInput),
+    ask_bot: (input) => askBot(context, input as { bot?: string; request?: string }),
+    ask_bot_cancel: (input) => cancelAsk(context, input as { requestId: string }),
     close_question: async (input) => {
       const { decisionId } = input as { decisionId: string };
       await context.service.closeQuestion(decisionId, context.requireCurrent);
@@ -740,4 +752,44 @@ function listItems({ service }: HomeToolContext, input: ItemListInput) {
   rows.sort((left, right) => right.changedAt - left.changedAt);
   const cursor = Math.max(since ?? 0, ...rows.map((row) => row.changedAt));
   return { items: rows, cursor: String(cursor) };
+}
+
+/** Without a request it lists who can be asked. The answer comes later, as an update. */
+async function askBot(
+  { service, desk, autonomy, turn, requireCurrent }: HomeToolContext,
+  { bot, request }: { bot?: string; request?: string },
+) {
+  requireCurrent();
+  if (!desk || !autonomy || !service.peek(({ asksBots }) => asksBots))
+    throw new Error('The user has not let you ask other Bots. They can turn it on in Customize.');
+  const others = desk.others();
+  if (bot === undefined || request === undefined) return { bots: others };
+  const asking = turn();
+  if (!asking) throw new Error('Ask during a turn of your own.');
+  if (asking.answersBot && !asking.messageIds?.length)
+    throw new Error(
+      'Another Bot’s answer woke this turn, so ask no Bot again in it. Tell the user instead.',
+    );
+  const found = others.filter(({ botId, name }) => botId === bot || name === bot);
+  if (found.length !== 1)
+    throw new Error(
+      `Name one Bot by its botId. These can be asked: ${JSON.stringify(found.length ? found : others)}`,
+    );
+  const requestId = await desk.ask(found[0].botId, request, autonomy());
+  return {
+    requestId,
+    status: 'waiting',
+    next: 'Its answer reaches you later as an update. Go on, or end your turn: do not wait here.',
+  };
+}
+
+async function cancelAsk(
+  { service, desk, requireCurrent }: HomeToolContext,
+  { requestId }: { requestId: string },
+) {
+  requireCurrent();
+  if (!desk || !service.peek(({ asks }) => asks?.some(({ id }) => id === requestId)))
+    throw new Error('You wait on no question with that requestId.');
+  await desk.settle(requestId, { state: 'cancelled', quiet: true });
+  return { status: 'cancelled' };
 }

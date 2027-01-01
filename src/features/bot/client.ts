@@ -915,6 +915,14 @@ export class BotClient {
     return this.sendResultCommand('bot.memory.update', input);
   }
 
+  setAsksBots(on: boolean): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.asks.set', { on });
+  }
+
+  cancelHelp(helpId: string): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.help.cancel', { helpId });
+  }
+
   setTidy(everyDays: number | null): Promise<BotCommandOutcome<{ seq: number }>> {
     return this.sendResultCommand('bot.tidy.set', { everyDays });
   }

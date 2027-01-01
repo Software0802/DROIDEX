@@ -100,12 +100,8 @@ import type { PullRequestPort } from './pullRequests.js';
 import type { RescueToolPort } from './rescueTools.js';
 import { switchedEffort, type ProjectSessions } from './sessions.js';
 import { configureMemberGit } from './memberGitIdentity.js';
-import {
-  createThreadWorkspace,
-  readWorktreeChanges,
-  removeThreadWorkspace,
-  type ThreadWorkspace,
-} from './threadWorkspace.js';
+import { createMemberWorkspace } from './memberWorkspace.js';
+import { readWorktreeChanges } from './threadWorkspace.js';
 import type {
   FailureChoice,
   LeadWake,
@@ -2445,8 +2441,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         { skipLeadConfirmation: input.moved === true },
       );
     };
-    if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-    checkAllowed();
+    const requireCurrent = () => {
+      if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
+      checkAllowed();
+    };
+    requireCurrent();
     const record = this.projects.leadRecord(projectId);
     const key = workspaceKey(projectId, input.workerId);
     if (this.startingWorkers.has(key) || this.doneAutoFixes.has(key))
@@ -2455,7 +2454,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       throw new Error(`Close ${input.taskId}'s previous worker chat before restarting.`);
     const task = record.tasks.find((t) => t.id === input.taskId);
     const existing = task?.workers.find((w) => w.id === input.workerId);
-    let created: ThreadWorkspace | undefined;
+    let created: Awaited<ReturnType<typeof createMemberWorkspace>> | undefined;
     let worktreeRegistration: Awaited<ReturnType<typeof registerProjectCheckout>> | undefined;
     let started = false;
     const removeUnstartedWorktree = async () => {
@@ -2469,7 +2468,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       )
         return;
       created = undefined;
-      await removeThreadWorkspace(record.cwd, workspace).catch((error: unknown) => {
+      await workspace.remove().catch((error: unknown) => {
         console.error(`Could not remove ${input.taskId}'s unused worktree:`, error);
       });
     };
@@ -2513,14 +2512,15 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           }
           base = await update;
         } else if (!base) base = await startingPoint(record, !skipRemoteFetch);
-        if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-        checkAllowed();
-        created = await createThreadWorkspace({
-          cwd: record.cwd,
-          title: input.taskId,
-          base,
-          branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
-        });
+        created = await createMemberWorkspace(
+          {
+            cwd: record.cwd,
+            title: input.taskId,
+            base,
+            branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
+          },
+          requireCurrent,
+        );
         await configureMemberGit(created.cwd, isCurrent, checkAllowed);
         workspace = { worktree: created.cwd, branch: created.branch };
         worktreeRegistration = await registerProjectCheckout({
@@ -2539,8 +2539,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           return undefined;
         });
       }
-      if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-      checkAllowed();
+      requireCurrent();
       if (input.queue) {
         const queued = { ...workspace, ports: null };
         await bindWorkspace(queued);
@@ -2551,8 +2550,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         this.portRanges.allocate(key),
         this.loadDefaultBranch(record.cwd),
       ]);
-      if (!isCurrent()) throw new Error('This lead was replaced. Nothing was started.');
-      checkAllowed();
+      requireCurrent();
       const assignment = {
         worktree: workspace.worktree,
         branch: workspace.branch,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { SessionSummary, TranscriptEvent } from '@droidex/protocol';
 import { errMsg } from '../errors.js';
+import { loadSessionTranscriptWindow } from '../history.js';
 import type { SessionManager } from '../SessionManager.js';
 import { fileVersion } from './projectFolder.js';
 import { withoutProjectState } from './projectMessages.js';
@@ -223,7 +224,7 @@ export class ProjectLeadContinuity {
       if (!segment?.needsContinuity || !current()) return receipt;
       await this.port.flushRestrictionSaves();
       if (!current()) return;
-      const recent = await this.recentLeadWords(id);
+      const recent = await this.recentLeadWords(boundary.summary());
       if (!current()) return;
       const standing = await this.projects.memory.forLeadContinuity(projectId);
       if (!current()) return;
@@ -295,8 +296,17 @@ export class ProjectLeadContinuity {
     });
   }
 
-  private async recentLeadWords(appSessionId: string) {
-    const rows = await this.port.transcript(appSessionId).catch((error: unknown) => {
+  private async recentLeadWords(summary: SessionSummary) {
+    const { appSessionId, provider, providerSessionId = appSessionId } = summary;
+    const transcript =
+      provider === 'droid'
+        ? loadSessionTranscriptWindow(
+            appSessionId,
+            [...(summary.compactedFromProviderSessionIds ?? []), providerSessionId],
+            { limit: 128 },
+          ).then(({ events }) => events)
+        : this.port.transcript(appSessionId);
+    const rows = await transcript.catch((error: unknown) => {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return [];
       throw error;
     });
@@ -324,7 +334,7 @@ export class ProjectLeadContinuity {
     const notePath = `notes/lead-handoff-${fileVersion(summary.appSessionId + String(startedAt)).slice(0, 16)}.md`;
     const existing = await this.projects.leadSessions.saveLeadHandoff(projectId, notePath);
     checkCurrent();
-    const recent = await this.recentLeadWords(summary.appSessionId);
+    const recent = await this.recentLeadWords(summary);
     checkCurrent();
     if (!existing && recent) {
       if (!this.port.ask) throw new Error('The lead cannot run isolated memory maintenance.');

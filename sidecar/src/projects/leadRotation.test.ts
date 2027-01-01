@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { promptFileRange } from '@droidex/protocol';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { deferred } from '../testing/deferred.js';
@@ -179,6 +180,41 @@ test('a wake with no provider receipt stays on disk and does not run again', asy
   assert.deepEqual(await reopened.claimLeadWake(id), []);
   assert.equal(await runtime.mayContinue(summary.appSessionId), false);
   assert.equal(old.prompts.length, 2);
+});
+
+test('a fresh Droid lead gets recent work from its previous provider session', async (t) => {
+  const { h, projects, id, summary } = await startLead(t);
+  const path = join(h.home, 'old-lead.jsonl');
+  const result = 'The synthetic build passed, and review is still pending.';
+  await writeFile(
+    path,
+    [
+      { type: 'session_start', id: 'old-lead', cwd: h.home },
+      {
+        type: 'message',
+        id: 'synthetic-result',
+        timestamp: new Date().toISOString(),
+        message: { role: 'assistant', content: [{ type: 'text', text: result }] },
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join('\n') + '\n',
+  );
+  h.fixture.publishSessionFiles([{ providerSessionId: 'old-lead', path }]);
+  await projects.leadSessions.editLeadSegment(
+    id,
+    summary,
+    () => true,
+    (segment, now) => ({
+      ...segment,
+      startedAt: now - LEAD_SEGMENT_AGE,
+      tidyFinished: true,
+    }),
+  );
+  const next = new FakeFactorySession('new-lead', {}, h.calls);
+  h.runtime.createQueue.push(next);
+  await h.handle({ type: 'session.send', appSessionId: summary.appSessionId, text: 'Continue' });
+  assert.ok(next.prompts[0]?.includes(result));
 });
 
 test('a received composer input remains recoverable if opening an emergency candidate fails', async (t) => {

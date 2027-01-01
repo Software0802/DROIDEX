@@ -210,8 +210,7 @@ export function mapWorkers(tasks: ProjectTask[], edit: (worker: ProjectWorker) =
 
 export async function saveReportFollowUp(
   record: ProjectRecord,
-  taskId: string,
-  workerId: string,
+  { taskId, workerId }: { taskId: string; workerId: string },
   followUp: NonNullable<ProjectTask['reportFollowUps']>[string],
   isCurrent: () => boolean,
   save: (record: ProjectRecord, checkCurrent: () => void) => Promise<void>,
@@ -237,9 +236,11 @@ function withReportFollowUp(
   followUp?: NonNullable<ProjectTask['reportFollowUps']>[string],
 ): ProjectTask {
   if (!followUp && !task.reportFollowUps?.[workerId]) return task;
-  const reportFollowUps = { ...task.reportFollowUps };
-  if (followUp) reportFollowUps[workerId] = followUp;
-  else delete reportFollowUps[workerId];
+  const reportFollowUps = followUp
+    ? { ...task.reportFollowUps, [workerId]: followUp }
+    : Object.fromEntries(
+        Object.entries(task.reportFollowUps ?? {}).filter(([id]) => id !== workerId),
+      );
   return { ...task, reportFollowUps };
 }
 

@@ -35,6 +35,7 @@ export class WorkerReportRecovery {
     const { projectId, taskId, worker } = run;
     const { appSessionId, assignmentId } = worker;
     if (!appSessionId) return;
+    const target = { taskId, workerId: worker.id };
     let followUp = run.reportFollowUp;
     if (followUp?.state === 'failed') return;
     const ready = (delivering?: true) => {
@@ -67,10 +68,7 @@ export class WorkerReportRecovery {
     if (!reason) {
       const requested = { state: 'requested', assignmentId } as const;
       // Persist the request before delivery. A crash can make the receipt ambiguous.
-      if (
-        !(await this.projects.updateReportFollowUp(projectId, taskId, worker.id, requested, ready))
-      )
-        return;
+      if (!(await this.projects.updateReportFollowUp(projectId, target, requested, ready))) return;
       followUp = requested;
       if (!ready()) return;
       reason = await this.request(run, appSessionId, ready, backgroundWork);
@@ -81,8 +79,7 @@ export class WorkerReportRecovery {
     const failed: WorkerReportFollowUp = { state: 'failed', assignmentId, note };
     await this.projects.updateReportFollowUp(
       projectId,
-      taskId,
-      worker.id,
+      target,
       failed,
       ready,
       `${run.taskTitle ?? worker.title ?? 'Project task'}\n${note}`,

@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Lock, Plus } from '@droidex/icons';
 import type { ProjectContext, ProjectView } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
@@ -47,10 +47,11 @@ export function ContextTab({
 }) {
   const [settings, setSettings] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const restore = (node: HTMLDivElement | null) => {
-    scrollRef.current = node;
-    if (node) node.scrollTop = offsetRef.current;
-  };
+  const [startOffset] = useState(() => offsetRef.current);
+  const read = context.value !== undefined;
+  useLayoutEffect(() => {
+    if (read && scrollRef.current) scrollRef.current.scrollTop = startOffset;
+  }, [read, startOffset]);
   const value = context.value;
   if (!value)
     return context.error ? (
@@ -74,7 +75,7 @@ export function ContextTab({
   return (
     <>
       <div
-        ref={restore}
+        ref={scrollRef}
         data-testid="project-context"
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-6"
         onScroll={(event) => {
@@ -128,6 +129,7 @@ export function ContextTab({
             view={notesView}
             onView={onNotesView}
             scrollRef={scrollRef}
+            startOffset={startOffset}
             onOpen={onOpenDoc}
             onPin={(path, pinned) => {
               pinNote(project.id, context, path, pinned);
@@ -214,7 +216,7 @@ function Meter({ tokens, parts }: { tokens: number; parts: ProjectContext['every
           </span>
         </Tooltip>
       </div>
-      <div aria-hidden="true" className="mt-2 flex h-2 overflow-hidden rounded-full bg-elevated">
+      <div aria-hidden="true" className="mt-2 flex h-2 overflow-hidden rounded-full bg-active">
         {parts.map((item, index) => (
           <span
             key={item.path ?? item.kind}

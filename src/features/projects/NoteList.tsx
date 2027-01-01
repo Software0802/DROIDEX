@@ -32,6 +32,7 @@ export function NoteList({
   view,
   onView,
   scrollRef,
+  startOffset,
   onOpen,
   onPin,
 }: {
@@ -40,6 +41,8 @@ export function NoteList({
   onView: (view: NoteListView) => void;
   /** The scroller the list sits in. */
   scrollRef: RefObject<HTMLDivElement | null>;
+  /** Where the scroller starts. */
+  startOffset: number;
   onOpen: (path: string) => void;
   onPin: (path: string, pinned: boolean) => void;
 }) {
@@ -103,7 +106,7 @@ export function NoteList({
     },
     overscan: 8,
     scrollMargin: margin,
-    initialOffset: () => scrollRef.current?.scrollTop ?? 0,
+    initialOffset: startOffset,
     initialRect: { width: 480, height: 800 },
   });
 

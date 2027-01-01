@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  botReach,
   SEALED_PROJECT_ACCESS,
   type ProjectAccess,
   type ProjectAccessChange,
@@ -22,15 +23,20 @@ export type Visitor =
   | { by: 'bot'; botId: string }
   | { by: 'chat' };
 
+/** A Project a Bot started for the user: every Bot, also a later one, until the user shuts it out. */
+export const OPEN_TO_BOTS: ProjectAccess = { ...SEALED_PROJECT_ACCESS, otherBots: 'message' };
+
 export const accessOf = (record: Pick<ProjectRecord, 'access'>): ProjectAccess =>
   record.access ?? SEALED_PROJECT_ACCESS;
 
 /** The one place that says what a visitor may do with a Project. */
 export function reachOf(record: Readonly<ProjectRecord>, visitor: Visitor): ProjectReach {
-  const { projects, bots } = accessOf(record);
-  if (visitor.by === 'bot') return bots[visitor.botId] ?? 'none';
+  const access = accessOf(record);
+  if (visitor.by === 'bot') return botReach(access, visitor.botId);
   if (visitor.by === 'chat') return 'none';
-  return visitor.projectId === record.id ? 'message' : (projects[visitor.projectId] ?? 'none');
+  return visitor.projectId === record.id
+    ? 'message'
+    : (access.projects[visitor.projectId] ?? 'none');
 }
 
 export function libraryReachOf(
@@ -56,10 +62,14 @@ export function changedAccess(access: ProjectAccess, change: ProjectAccessChange
   const key = change.kind === 'project' ? 'projects' : 'bots';
   const id = change.kind === 'project' ? change.projectId : change.botId;
   const others = Object.fromEntries(Object.entries(access[key]).filter(([known]) => known !== id));
-  return {
+  const next = {
     ...access,
     [key]: change.reach === 'none' ? others : { ...others, [id]: change.reach },
   };
+  if (change.kind !== 'bot') return next;
+  const closed = (access.closedBots ?? []).filter((known) => known !== id);
+  if (change.reach === 'none' && access.otherBots) closed.push(id);
+  return { ...next, closedBots: closed.length ? closed : undefined };
 }
 
 const savedSchema = z.object({

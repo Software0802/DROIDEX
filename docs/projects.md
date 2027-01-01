@@ -457,11 +457,17 @@ record holds all of it.
 
 ## Who can reach a Project
 
-A new Project is closed. Its chats, `TEAM.md` and other files, its Library
+A new Project the user makes is closed. Its chats, `TEAM.md` and other files, its Library
 outputs and its team memory are read by its own agents and by the user, and by
 nobody else: not another Project, not a Bot, not an ordinary chat. An id of a
 closed Project gets the same answer as an id that does not exist. The user opens
 it under Access in its settings, to one other Project or one Bot at a time.
+
+A Project a Bot starts for the user with `project_start` is open to every Bot,
+to read and message, also to Bots added later; other Projects and ordinary chats
+are kept out as usual. Turning one Bot off under Access lasts: the record keeps
+it in `closedBots`, beside `otherBots`, which is what an unnamed Bot reaches.
+Projects that already exist are not changed.
 
 | Grant                | Another Project's lead                         | A Bot                                                              |
 | -------------------- | ---------------------------------------------- | ------------------------------------------------------------------ |

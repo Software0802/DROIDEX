@@ -240,6 +240,10 @@ export const projectAccessSchema = z.object({
   /** By Project id. One that is not named reaches nothing. */
   projects: z.record(nonEmptyStr, grantSchema),
   bots: z.record(nonEmptyStr, grantSchema),
+  /** What a Bot not named here reaches, also one added later: set on a Project a Bot started. */
+  otherBots: grantSchema.optional(),
+  /** The Bots the user shut out of a Project whose `otherBots` would let them in. */
+  closedBots: z.array(nonEmptyStr).optional(),
   personalMemory: z.boolean(),
   /** What other chats in the same folder noted. */
   workspaceMemory: z.boolean(),

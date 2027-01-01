@@ -33,6 +33,7 @@ import {
   accessOf,
   changedAccess,
   libraryReachOf,
+  OPEN_TO_BOTS,
   ProjectAccessFile,
   reachOf,
   type Visitor,
@@ -264,6 +265,7 @@ export interface NewProject {
   cwd: string;
   lead: { provider: ProviderKind; modelId?: string };
   mark?: ProjectMark;
+  openToBots?: true;
 }
 
 type ProjectsPublished = (projects: ProjectView[], unreadable: UnreadableProject[]) => void;
@@ -1210,7 +1212,7 @@ export class ProjectService {
         goal: input.goal,
         cwd: integration?.folder ?? input.cwd,
         ...(integration ? { integrationBranch: integration.branch } : { hasGit: false }),
-        access: SEALED_PROJECT_ACCESS,
+        access: input.openToBots ? OPEN_TO_BOTS : SEALED_PROJECT_ACCESS,
         tidy: newTidy(time),
         lead: input.lead,
         ...(input.mark && { mark: input.mark }),

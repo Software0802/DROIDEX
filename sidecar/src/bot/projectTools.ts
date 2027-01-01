@@ -113,22 +113,17 @@ async function startProject(
   requireLogin(context, { provider: lead.harness });
   const cwd = await enterFolder(context, folder, requireTurn);
   const { id } = await projects.create(
-    { name, goal, cwd, lead: chosenLead(context, lead) },
+    { name, goal, cwd, lead: chosenLead(context, lead), openToBots: true },
     requireTurn,
   );
-  // A new Project is closed to the Bot that starts it too. This is the one place
-  // to open it to that Bot instead, with `projects.setAccess`.
   // The goal is what starts the lead.
   await projects.queueWake(id, { kind: 'bot', text: goal });
-  if (projects.reach(id, visitorOf(context)) === 'none') return { projectId: id, next: CLOSED };
   await context.news?.follow(id, `You started it: ${name}`);
   return { projectId: id, next: STARTED };
 }
 
 const STARTED =
-  'Its lead plans it and starts the workers. You hear when it stops or asks, so do not poll it.';
-const CLOSED =
-  'Its lead plans it and starts the workers. A new Project is closed to you: you do not see it or hear of it until the user opens it to you in its settings, under Access. Tell them so.';
+  'Its lead plans it and starts the workers. You hear when it stops or asks, so do not poll it. You and the user’s other Bots can read and message it until the user turns that off in its settings, under Access.';
 
 /** What Bot starts for the user works where its own agents may. */
 export async function enterFolder(

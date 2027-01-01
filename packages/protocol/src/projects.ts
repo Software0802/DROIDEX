@@ -171,6 +171,12 @@ export const SEALED_PROJECT_ACCESS: ProjectAccess = {
   library: false,
 };
 
+/** What one Bot reaches; `reachOf` in the sidecar is what enforces it. */
+export function botReach(access: ProjectAccess, botId: string): ProjectReach {
+  if (access.closedBots?.includes(botId)) return 'none';
+  return access.bots[botId] ?? access.otherBots ?? 'none';
+}
+
 export type ProjectAccessChange =
   | { kind: 'project'; projectId: string; reach: ProjectReach }
   | { kind: 'bot'; botId: string; reach: ProjectReach }

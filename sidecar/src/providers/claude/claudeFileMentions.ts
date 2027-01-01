@@ -65,6 +65,22 @@ export function claudeUserContent(
   return { content: [...files, ...pictures, words], notices };
 }
 
+const MAX_STEERED_PICTURE_CHARS = 5 * 1024 * 1024;
+
+export function hasOversizedPicture(
+  content: ReturnType<typeof buildClaudeUserMessageContent>['content'],
+): boolean {
+  return (
+    typeof content !== 'string' &&
+    content.some(
+      (block) =>
+        block.type === 'image' &&
+        block.source.type === 'base64' &&
+        block.source.data.length > MAX_STEERED_PICTURE_CHARS,
+    )
+  );
+}
+
 // Adds what one attached file needs to `out`, and returns how the words name it.
 function sendFile(
   path: string,

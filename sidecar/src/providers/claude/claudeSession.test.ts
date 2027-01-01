@@ -486,6 +486,12 @@ test('a picture steered into a running turn goes with the message', async (t) =>
     },
     { type: 'text', text: '@shot.png' },
   ]);
+  // Too big to steer: an older CLI would send it unshrunk and fail the turn.
+  writeFileSync(join(cwd, 'huge.png'), Buffer.concat([png, Buffer.alloc(4 * 1024 * 1024)]));
+  const declined = await session.steer('@huge.png', undefined, randomUUID(), undefined, [
+    { paths: ['huge.png'], after: 0 },
+  ]);
+  assert.equal(declined, false);
   await session.close();
   await rest;
 });

@@ -110,14 +110,16 @@ export async function readEnvironment(record: ProjectRecord): Promise<ProjectEnv
 const shortName = (ref: string) => ref.replace(/^refs\/(?:heads|remotes)\//, '');
 
 /**
- * The commit-ish a new task's checkout starts from: undefined for the Project
- * branch. `fetch` is off where the user forbade the network.
+ * The commit-ish a new task's checkout starts from. `fetch` is off where the
+ * user forbade the network.
  */
 export async function startingPoint(
   record: ProjectRecord,
   fetch: boolean,
 ): Promise<string | undefined> {
-  const ref = record.baseBranch;
+  const ref =
+    record.baseBranch ??
+    (record.integrationBranch ? `refs/heads/${record.integrationBranch}` : undefined);
   if (!ref) return undefined;
   const gone = () =>
     new Error(

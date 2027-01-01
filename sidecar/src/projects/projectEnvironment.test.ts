@@ -197,3 +197,13 @@ test('new tasks start from the chosen branch, and never from another when it is 
   await assert.rejects(startingPoint(record(), true), /release, which no longer exists/);
   assert.equal((await readEnvironment(record())).baseMissing, true);
 });
+
+test('new tasks default to the Project branch even when its checkout moved', async (t) => {
+  const { h, record } = await editingWorker(t);
+  await git(h.home, ['branch', 'project-base']);
+  const project = { ...record(), integrationBranch: 'project-base', baseBranch: undefined };
+  await git(h.home, ['checkout', '-q', '--detach', 'HEAD']);
+  assert.equal(await startingPoint(project, false), 'refs/heads/project-base');
+  await git(h.home, ['branch', '-D', 'project-base']);
+  await assert.rejects(startingPoint(project, false), /project-base, which no longer exists/);
+});

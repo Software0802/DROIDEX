@@ -79,7 +79,7 @@ export async function getGitWorktreeCleanupSafety(dir: string): Promise<GitWorkt
 
 /** What deleting a worktree loses beside its uncommitted changes, one sentence each. */
 export async function getGitWorktreeLosses(
-  worktree: Pick<GitWorktree, 'path' | 'branch'>,
+  worktree: Pick<GitWorktree, 'path'>,
 ): Promise<string[] | null> {
   let result: { commits: string[]; ignoredFiles: string[] } | null = null;
   try {
@@ -90,9 +90,7 @@ export async function getGitWorktreeLosses(
   }
   if (!result) return null;
   const losses: string[] = [];
-  if (!worktree.branch) {
-    for (const commit of result.commits) losses.push(`Unbranched commit: ${commit}`);
-  }
+  for (const commit of result.commits) losses.push(`Unbranched commit: ${commit}`);
   for (const path of result.ignoredFiles) losses.push(`Ignored file: ${path}`);
   return losses;
 }

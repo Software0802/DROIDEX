@@ -12,9 +12,8 @@ const forbiddenContent = [
   /gh[pousr]_[A-Za-z0-9]{30,}/,
   /github_pat_[A-Za-z0-9_]{30,}/,
   /AKIA[0-9A-Z]{16}/,
-  /\/Users\/(?:runner|zhikun\.lu)\//,
-  /\/home\/runner\//,
 ];
+const homePaths = /(?:\/(?:Users|home)\/[^/\r\n'"<>\x00]+\/|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\r\n'"<>\x00]+[\\/]+)/g;
 
 function checkName(name) {
   if (forbiddenName.test(name)) throw new Error('Delivery contains a forbidden path');
@@ -27,7 +26,11 @@ function walk(dir) {
     else if (entry.isFile()) {
       const content = fs.readFileSync(file).toString('latin1');
       if (forbiddenContent.some((pattern) => pattern.test(content)))
-        throw new Error('Delivery contains a forbidden credential or local path');
+        throw new Error('Delivery contains a forbidden credential');
+      for (const [home] of content.matchAll(homePaths)) {
+        if (home !== '/Users/runner/' && home !== '/home/runner/')
+          throw new Error('Delivery contains a non-runner user path');
+      }
     } else if (entry.isSymbolicLink()) {
       const target = fs.readlinkSync(file);
       if (path.isAbsolute(target) || !path.resolve(dir, target).startsWith(app + path.sep))

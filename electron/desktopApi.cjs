@@ -56,6 +56,7 @@ function createDesktopApi({ invoke, on }) {
     gitBranches: (dir) => invoke('git-branches', { dir }),
     gitWorktrees: (dir, options) => invoke('git-worktrees', { dir, options }),
     gitWorktreeCleanupSafety: (dir) => invoke('git-worktree-cleanup-safety', { dir }),
+    gitWorktreeRemovalLosses: (dir) => invoke('git-worktree-removal-losses', { dir }),
     gitDiffStat: (dir, options) => invoke('git-diff-stat', { dir, options }),
     gitDiffFiles: (dir, options) => invoke('git-diff-files', { dir, options }),
     gitFileDiff: (dir, options) => invoke('git-file-diff', { dir, options }),

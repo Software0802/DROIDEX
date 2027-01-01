@@ -26,4 +26,6 @@ export type AutomationEditorState = {
   /** Its prompt is the words alone; the texts that go with them are apart. */
   draft: AutomationDraft;
   pastedTexts: readonly ComposerDraftPastedText[];
+  /** The user has written in it, so it is never dropped without asking. */
+  changed?: true;
 } & ({ mode: 'create' } | { mode: 'edit'; automation: Automation });

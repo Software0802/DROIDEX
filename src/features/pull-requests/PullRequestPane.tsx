@@ -7,8 +7,7 @@ import { prReviewKey } from './lib/prReviewState';
 
 // One pull request inside a chat's utility pane, opened from a link. The pane
 // sits beside that chat, so every chat action goes to it rather than to a new
-// chat: review prompts send there, and Chat drafts the pull request into its
-// composer.
+// chat. Each is drafted into its composer, and sending stays the user's decision.
 export function PullRequestPane({
   appSessionId,
   cwd,
@@ -29,14 +28,13 @@ export function PullRequestPane({
         dispatch({ type: 'SEED_COMPOSER', appSessionId, text: prChatSeed(pr) });
       }}
       onReviewWithDroid={(pr) => {
-        dispatch({ type: 'SEED_COMPOSER', appSessionId, text: droidReviewSeed(pr), send: true });
+        dispatch({ type: 'SEED_COMPOSER', appSessionId, text: droidReviewSeed(pr) });
       }}
       onSendReview={(pr, annotations) => {
         dispatch({
           type: 'SEED_COMPOSER',
           appSessionId,
           text: formatAnnotationsForPrompt(pr, orderedAnnotations(annotations)),
-          send: true,
         });
         dispatch({ type: 'PR_REVIEW_NOTES_CLEAR', key: prReviewKey(cwd, number) });
       }}

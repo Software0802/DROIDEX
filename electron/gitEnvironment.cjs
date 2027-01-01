@@ -212,7 +212,7 @@ async function worktreeRemovalLosses(dir) {
   try {
     const [commits, ignored] = await Promise.all([
       run(root, ['log', '--format=%h %s', '-z', 'HEAD', '--not', '--branches', '--remotes']),
-      run(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z']),
+      run(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']),
     ]);
     return {
       commits: commits.split('\0').filter(Boolean),

@@ -1,9 +1,12 @@
 import type { AutomationDeliveryReceipt } from '../automations/types.js';
 import { wakePrompt } from './projectMessages.js';
 import type { ProjectService } from './ProjectService.js';
+import { askTidy } from './projectTidy.js';
 import { errorMessage } from './projectTools.js';
 import type { PullRequestPort, PullRequestReading } from './pullRequests.js';
-import type { ProjectWake, PullRequestSeen } from './types.js';
+import { deliveredTasks, landedPullRequest, landingKey } from './taskLanding.js';
+import type { LeadWake, ProjectRecord, ProjectWake, PullRequestSeen } from './types.js';
+import { restrictsNetwork } from './worktreeReclaim.js';
 
 /** Wakes that arrive within this time of each other go to the lead in one turn. */
 const COALESCE_MS = 500;
@@ -12,6 +15,8 @@ const MAX_REDELIVERY_MS = 60_000;
 const PULL_REQUEST_POLL_MS = 3 * 60_000;
 /** How long to wait before trying again when a due wake could not be saved. */
 const FIRE_RETRY_MS = 30_000;
+/** Where `problems` keeps why the lead did not start. */
+const LEAD_START = 'lead start';
 
 /** The lead's chat, which step 3 implements: DROIDEX's one way to start a lead turn. */
 export interface LeadPort {
@@ -24,7 +29,10 @@ export interface LeadPort {
     prompt: string,
     isCurrent: () => boolean,
     autoFix?: boolean,
+    wakes?: readonly LeadWake[],
   ): Promise<AutomationDeliveryReceipt>;
+  /** Only the callbacks in this batch belong to the turn that took it. */
+  delivered?(wakes: readonly LeadWake[], receipt: AutomationDeliveryReceipt): void;
   /** A failure's reset wake came due: the chat it names carries on. */
   resume(projectId: string, appSessionId: string): void;
 }
@@ -34,6 +42,8 @@ type Projects = Pick<
   | 'list'
   | 'find'
   | 'onChange'
+  | 'readFile'
+  | 'changeStops'
   | 'fireDueWakes'
   | 'firePullRequestWake'
   | 'notePullRequest'
@@ -41,6 +51,8 @@ type Projects = Pick<
   | 'claimLeadWake'
   | 'isLeadWakeCurrent'
   | 'settleLeadWake'
+  | 'completeMerged'
+  | 'activeRestrictions'
 >;
 
 /** What the queue keeps for one Project: nothing runs here while the Project has nothing to wait for. */
@@ -52,8 +64,12 @@ interface Watch {
   lead?: string;
   /** The lead's running turn; no wake is delivered until it settles. */
   turn?: Promise<void>;
-  /** Delivery stopped (the lead was busy, or unavailable) until `kick`. */
-  stalled: boolean;
+  /**
+   * Delivery stopped (the lead was busy, or unavailable) until `kick`. A lead
+   * with no chat that did not start keeps the wakes it was tried with, and one
+   * not among them tries again.
+   */
+  stalled: boolean | ReadonlySet<string>;
   /** Counts kicks, so one that lands while a delivery is awaiting its receipt is not undone by it. */
   kicks: number;
   /** Failed or at once retried deliveries in a row; each one doubles the wait before the next. */
@@ -61,8 +77,10 @@ interface Watch {
   timer?: { handle: NodeJS.Timeout; at: number };
   poll?: NodeJS.Timeout;
   polling: boolean;
-  /** The last problem reported for each pull request wake and URL, so a poll that keeps failing says so once. */
+  /** The last problem reported for each thing that is retried, so one that keeps failing says so once. */
   problems: Map<string, string>;
+  /** The delivered tasks whose pull requests were read, as they stood then. */
+  landingsRead: Set<string>;
 }
 
 /**
@@ -107,6 +125,11 @@ export class ProjectWakeQueue {
     this.react(projectId);
   }
 
+  /** A chat can start now. That is no reason to try again a lead that did not start. */
+  roomFreed(projectId: string): void {
+    if (typeof this.watches.get(projectId)?.stalled !== 'object') this.kick(projectId);
+  }
+
   private react(projectId: string): void {
     if (this.closed) return;
     const record = this.projects.find(projectId);
@@ -124,8 +147,11 @@ export class ProjectWakeQueue {
       clearTimeout(watch.coalescing);
       watch.coalescing = undefined;
     }
-    this.armTimer(projectId, watch, record.wakes);
-    this.armPoll(projectId, watch, record.wakes);
+    const { stalled } = watch;
+    if (typeof stalled === 'object' && record.inbox.some(({ id }) => !stalled.has(id)))
+      watch.stalled = false;
+    this.armTimer(projectId, watch, record);
+    this.armPoll(projectId, watch, record);
     if (record.inbox.length && !watch.turn && !watch.stalled && !watch.coalescing)
       watch.coalescing = setTimeout(
         () => {
@@ -150,6 +176,7 @@ export class ProjectWakeQueue {
         refused: 0,
         polling: false,
         problems: new Map(),
+        landingsRead: new Set(),
       };
       this.watches.set(projectId, watch);
     }
@@ -165,9 +192,10 @@ export class ProjectWakeQueue {
     clearInterval(watch.poll);
   }
 
-  /** One timer, for the earliest stored time wake. */
-  private armTimer(projectId: string, watch: Watch, wakes: readonly ProjectWake[]): void {
+  /** One timer, for the earliest stored time wake or the next memory tidy-up. */
+  private armTimer(projectId: string, watch: Watch, { wakes, tidy }: ProjectRecord): void {
     const times = wakes.flatMap((wake) => (wake.kind === 'time' ? [wake.at] : []));
+    if (tidy?.dueAt !== undefined) times.push(tidy.dueAt);
     const next = times.length ? Math.min(...times) : undefined;
     if (watch.timer?.at === next) return;
     clearTimeout(watch.timer?.handle);
@@ -179,7 +207,7 @@ export class ProjectWakeQueue {
   private setTimer(projectId: string, watch: Watch, at: number, delay: number): void {
     const handle = setTimeout(() => {
       watch.timer = undefined;
-      this.projects.fireDueWakes(projectId).then(
+      this.fireDue(projectId).then(
         // Nothing may have been due yet; this arms the timer again.
         (resumed) => {
           for (const appSessionId of resumed) this.lead.resume(projectId, appSessionId);
@@ -196,9 +224,17 @@ export class ProjectWakeQueue {
     watch.timer = { handle, at };
   }
 
-  /** The poll runs only while the Project has a pull request wake. */
-  private armPoll(projectId: string, watch: Watch, wakes: readonly ProjectWake[]): void {
-    const watching = wakes.some((wake) => wake.kind === 'pull-request');
+  private async fireDue(projectId: string): Promise<string[]> {
+    const resumed = await this.projects.fireDueWakes(projectId);
+    await askTidy(this.projects, projectId);
+    return resumed;
+  }
+
+  /** The poll runs only while a pull request wake or a delivered task waits on GitHub. */
+  private armPoll(projectId: string, watch: Watch, record: ProjectRecord): void {
+    const { wakes } = record;
+    const delivered = deliveredTasks(record);
+    const watching = delivered.length > 0 || wakes.some((wake) => wake.kind === 'pull-request');
     let readNow = false;
     if (watching && !watch.poll) {
       watch.poll = setInterval(() => void this.pollPullRequests(projectId), PULL_REQUEST_POLL_MS);
@@ -214,7 +250,8 @@ export class ProjectWakeQueue {
     // could not be read waits for the next poll.
     const isUnread = (wake: ProjectWake) =>
       wake.kind === 'pull-request' && !wake.seen && !watch.problems.has(problemKey(wake));
-    if (readNow || wakes.some(isUnread)) void this.pollPullRequests(projectId);
+    const justDelivered = delivered.some((task) => !watch.landingsRead.has(landingKey(task)));
+    if (readNow || justDelivered || wakes.some(isUnread)) void this.pollPullRequests(projectId);
   }
 
   private async deliver(projectId: string, watch: Watch): Promise<void> {
@@ -231,7 +268,7 @@ export class ProjectWakeQueue {
     let receipt: AutomationDeliveryReceipt = { status: 'cancelled' };
     if (record && wakes.length && isCurrent()) {
       try {
-        receipt = await this.lead.deliver(projectId, wakePrompt(wakes), isCurrent);
+        receipt = await this.lead.deliver(projectId, wakePrompt(wakes), isCurrent, false, wakes);
       } catch (error) {
         receipt = { status: 'unavailable', error: errorMessage(error) };
       }
@@ -243,11 +280,17 @@ export class ProjectWakeQueue {
         // A lead that fails each delivery at once kicks as it fails: waiting
         // longer each time keeps that from becoming a loop.
         if (retryNow || receipt.status === 'unavailable') watch.refused += 1;
-        if (receipt.status === 'unavailable') this.failed(projectId, receipt.error);
+        // Still no chat, so what failed was starting one.
+        const notStarted = receipt.status === 'unavailable' && watch.lead === undefined;
+        if (receipt.status === 'unavailable') {
+          if (notStarted) this.report(projectId, watch, LEAD_START, receipt.error);
+          else this.failed(projectId, receipt.error);
+        }
         // A kick during a busy delivery says the lead can take it now. A launch
         // that failed kicks as it frees its room, and that is no reason to retry.
         if (retryNow) this.react(projectId);
-        else watch.stalled = true;
+        // All it held then, one already sent included: only a later wake is new.
+        else watch.stalled = notStarted ? new Set(record?.inbox.map((wake) => wake.id)) : true;
       }
     } else if (
       receipt.status === 'accepted' &&
@@ -255,17 +298,21 @@ export class ProjectWakeQueue {
       (lead === undefined || this.projects.find(projectId)?.lead.appSessionId === lead)
     ) {
       watch.refused = 0;
+      watch.problems.delete(LEAD_START);
       this.trackTurn(projectId, watch, receipt.settled);
     } else if (receipt.status === 'unknown' && currentBatch) {
       // The lead may have taken these wakes, so they are settled and never sent again.
       this.failed(projectId, receipt.error);
     }
+    if (currentBatch || receipt.status === 'accepted' || receipt.status === 'unknown')
+      this.lead.delivered?.(wakes, receipt);
     await this.projects.settleLeadWake(
       projectId,
       claimed.map((wake) => wake.id),
       receipt.status === 'accepted' || receipt.status === 'unknown',
     );
-    if (!wakes.length || !currentBatch) this.react(projectId);
+    // A failed start also looks again, for what arrived while it was starting.
+    if (!wakes.length || !currentBatch || receipt.status === 'unavailable') this.react(projectId);
   }
 
   // The PR watch owns retry and persistence. Serialize with inbox claims but never
@@ -322,8 +369,27 @@ export class ProjectWakeQueue {
     try {
       for (const wake of this.projects.find(projectId)?.wakes ?? [])
         if (wake.kind === 'pull-request') await this.pollPullRequest(projectId, watch, wake.id);
+      await this.completeLanded(projectId, watch);
     } finally {
       watch.polling = false;
+    }
+  }
+
+  /** Marks done each delivered task whose pull request merged with its checks passing. */
+  private async completeLanded(projectId: string, watch: Watch): Promise<void> {
+    const record = this.projects.find(projectId);
+    if (!record || restrictsNetwork(this.projects, projectId)) return;
+    for (const task of deliveredTasks(record)) {
+      if (this.closed || this.watches.get(projectId) !== watch) return;
+      watch.landingsRead.add(landingKey(task));
+      try {
+        const landing = await landedPullRequest(record, task, this.pullRequests);
+        // Closing drops the watch, so a late reading writes nothing.
+        if (landing && this.watches.get(projectId) === watch)
+          await this.projects.completeMerged(projectId, task, landing);
+      } catch (error) {
+        console.warn(`Could not tell whether ${task.id} has merged:`, error);
+      }
     }
   }
 

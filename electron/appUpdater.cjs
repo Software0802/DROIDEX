@@ -62,7 +62,9 @@ function createAppUpdater(options) {
   // With automatic updates on, the first the user hears of a release is usually
   // that it is ready.
   async function checkAndDownload() {
+    if (options.isPrivacyModeEnabled()) return 'failed';
     const result = await check();
+    if (options.isPrivacyModeEnabled()) return result;
     if (result === 'found' && canDownload() && automaticDownloads < MAX_AUTOMATIC_DOWNLOADS) {
       automaticDownloads += 1;
       download();

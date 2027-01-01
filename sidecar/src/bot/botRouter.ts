@@ -335,7 +335,8 @@ function blockedWindowStats(
   };
 }
 
-const NO_FRESH_READING = 'Its usage has no fresh reading yet. A new one can take a minute.';
+const NO_FRESH_READING =
+  'DROIDEX has no reading of its usage recent enough to go by, which does not mean it is full. A new one can take five minutes.';
 
 function classifyMeteredFailure(
   outcome: 'stale' | 'at-line' | 'extra-usage',
@@ -380,7 +381,7 @@ function buildAdmittedMetered(
 ): QuotaAdmitted {
   const bounding = sample.requiresExtraUsage ? (sample.extraUsageWindows ?? []) : sample.windows;
   const usedPercent =
-    (bindingWindowOf(bounding)?.usedPercent ?? 0) + unreadUsage(sample, admittedAt);
+    (bindingWindowOf(bounding)?.usedPercent ?? 0) + unreadUsage(sample, admittedAt, now);
   const resetsAt = earliestFutureReset(bounding, now);
   return {
     eligible: true,
@@ -405,7 +406,10 @@ export function evaluateLoginQuota(input: {
     return {
       eligible: false,
       blockReason: 'quota-unavailable',
-      reason: row ? 'Not signed in.' : 'No quota reading is available for this login.',
+      reason:
+        row?.signed_in === false
+          ? 'Not signed in.'
+          : 'No quota reading is available for this login.',
     };
   }
   if (row.unavailable !== undefined && row.unavailable !== 'no_plan_limits') {
@@ -731,7 +735,7 @@ function checkLoginEligibility(params: {
       skipped: skipEntry(login, label, 'provider-unavailable', `${label} status is still loading.`),
     };
   }
-  if (status.readiness === 'unauthenticated' || (row && !row.signed_in)) {
+  if (status.readiness === 'unauthenticated' || row?.signed_in === false) {
     return {
       ok: false,
       skipped: skipEntry(login, label, 'not-signed-in', `${label} is not signed in.`),

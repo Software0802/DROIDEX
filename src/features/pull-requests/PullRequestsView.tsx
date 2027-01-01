@@ -170,22 +170,21 @@ export function PullRequestsView() {
                 // Start a fresh local draft in this checkout before seeding it. This
                 // prevents an active chat from another workspace from owning the PR
                 // prompt; sending stays the user's decision.
-                dispatch({ type: 'START_CHAT', cwd: detailCwd, executionMode: 'local' });
                 dispatch({
-                  type: 'SEED_COMPOSER',
-                  text: prChatSeed(item),
-                  replace: true,
+                  type: 'START_CHAT',
+                  cwd: detailCwd,
+                  executionMode: 'local',
+                  initialPrompt: prChatSeed(item),
                 });
               }}
               onReviewWithDroid={(item) => {
                 // A local review starts as its own chat in this checkout, opened with
                 // the review skill and the pull request already typed in.
-                dispatch({ type: 'CLOSE_PULL_REQUESTS' });
-                dispatch({ type: 'START_CHAT', cwd: detailCwd, executionMode: 'local' });
                 dispatch({
-                  type: 'SEED_COMPOSER',
-                  text: droidReviewSeed(item),
-                  replace: true,
+                  type: 'START_CHAT',
+                  cwd: detailCwd,
+                  executionMode: 'local',
+                  initialPrompt: droidReviewSeed(item),
                 });
               }}
               onSendReview={(item, annotations: PrLineAnnotation[]) => {
@@ -193,12 +192,11 @@ export function PullRequestsView() {
                 // stays the user's decision — and the draft clears because its
                 // content now lives there.
                 const key = prReviewKey(detailCwd, item.number);
-                dispatch({ type: 'CLOSE_PULL_REQUESTS' });
-                dispatch({ type: 'START_CHAT', cwd: detailCwd, executionMode: 'local' });
                 dispatch({
-                  type: 'SEED_COMPOSER',
-                  text: formatAnnotationsForPrompt(item, orderedAnnotations(annotations)),
-                  replace: true,
+                  type: 'START_CHAT',
+                  cwd: detailCwd,
+                  executionMode: 'local',
+                  initialPrompt: formatAnnotationsForPrompt(item, orderedAnnotations(annotations)),
                 });
                 dispatch({ type: 'PR_REVIEW_NOTES_CLEAR', key });
               }}

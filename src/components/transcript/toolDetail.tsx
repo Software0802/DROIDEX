@@ -475,6 +475,33 @@ function Empty({ children }: { children: ReactNode }) {
 
 /* ── Project previews ── */
 
+function RememberPreview({ args }: { args: Fields }) {
+  const { openMemory } = useContext(ToolActionsContext);
+  const section = args.section === 'rules' ? 'rules' : 'decisions';
+  return (
+    <div className="space-y-2">
+      <FieldRows
+        rows={[
+          ['Section', textOf(args.section)],
+          ['Line', textOf(args.text)],
+          ['Replaces', textOf(args.replaces)],
+        ]}
+      />
+      {openMemory && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            openMemory(section);
+          }}
+        >
+          {section === 'rules' ? 'Open instructions' : 'Open memory'}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function HandoffPreview({ appSessionId, result }: { appSessionId: string; result: Fields }) {
   const { openHandoff } = useContext(ToolActionsContext);
   const content = textOf(result.content);
@@ -970,15 +997,7 @@ function projectPreview(
         />
       );
     case 'remember':
-      return (
-        <FieldRows
-          rows={[
-            ['Section', textOf(args.section)],
-            ['Line', textOf(args.text)],
-            ['Replaces', textOf(args.replaces)],
-          ]}
-        />
-      );
+      return <RememberPreview args={args} />;
     case 'rescue':
       return <MetaLine parts={[harnessName(result.harness), textOf(result.model)]} />;
     default: {

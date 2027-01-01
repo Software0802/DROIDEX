@@ -105,7 +105,7 @@ it('a deleted Project image stays deleted when only its inline preview is left',
     return files;
   };
   const chat = (appSessionId: string) => sessionSummary({ appSessionId, cwd });
-  const projectA = { id: 'a', title: 'A' };
+  const projectA = { projectId: 'a', projectTitle: 'A' };
 
   assert.equal(generated('s-a').capture(service, chat('s-a'), projectA), 1);
   const [card] = service.searchArtifacts({ projectId: 'a' });
@@ -115,6 +115,9 @@ it('a deleted Project image stays deleted when only its inline preview is left',
 
   assert.equal(generated('s-a').capture(service, chat('s-a'), projectA), 0);
   assert.equal(service.searchArtifacts({ projectId: 'a' }).length, 0);
-  assert.equal(generated('s-b').capture(service, chat('s-b'), { id: 'b', title: 'B' }), 1);
-  assert.equal(generated('chat-1').capture(service, chat('chat-1')), 1);
+  assert.equal(
+    generated('s-b').capture(service, chat('s-b'), { projectId: 'b', projectTitle: 'B' }),
+    1,
+  );
+  assert.equal(generated('chat-1').capture(service, chat('chat-1'), {}), 1);
 });

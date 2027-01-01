@@ -1,13 +1,24 @@
-import { useSyncExternalStore } from 'react';
-import { bridge } from '../../lib/bridge';
-import { BotClient, type BotClientState } from './client';
+import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
+import type { BotClient, BotClientState } from './client';
+import { clientOf } from './bots';
 
-/** The window's one Bot client. Only lazy screens import it, so its wire schemas stay out of the first load. */
-export const bot = new BotClient(bridge);
+/**
+ * Whose screen this is. Everything under it acts on that Bot alone, however
+ * late its action finishes.
+ */
+export const BotIdContext = createContext('');
 
-const subscribe = (listener: () => void) => bot.subscribe(listener);
+export function useBotId(): string {
+  return useContext(BotIdContext);
+}
 
-/** A part of Bot's state. `select` returns something the state holds, or a primitive. */
+export function useBotClient(): BotClient {
+  return clientOf(useBotId());
+}
+
+/** A part of the Bot's state. `select` returns something the state holds, or a primitive. */
 export function useBot<T>(select: (state: BotClientState) => T): T {
-  return useSyncExternalStore(subscribe, () => select(bot.getState()));
+  const client = useBotClient();
+  const subscribe = useCallback((listener: () => void) => client.subscribe(listener), [client]);
+  return useSyncExternalStore(subscribe, () => select(client.getState()));
 }

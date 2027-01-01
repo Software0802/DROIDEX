@@ -269,7 +269,7 @@ function TodoChecklist({ event }: { event: TranscriptEvent }) {
 // for, so the renderer never shows a correlated result a second time as raw
 // activity. A plan_update's own *successful* result is consumed silently (the
 // checklist conveys it); a failed one is left to surface.
-export function correlateResults(events: TranscriptEvent[]): {
+export function correlateResults(events: readonly TranscriptEvent[]): {
   resultByCall: Map<TranscriptEvent, TranscriptEvent>;
   consumed: Set<TranscriptEvent>;
 } {

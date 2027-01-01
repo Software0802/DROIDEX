@@ -1,37 +1,57 @@
 import { useEffect, useState } from 'react';
-import { readAttachmentPreview, revealAttachment } from '../../lib/desktop';
+import {
+  authorizeFilesRoot,
+  readAttachmentPreview,
+  readFilePreview,
+  revealAttachment,
+} from '../../lib/desktop';
 import type { FilePreviewPayload } from '../../lib/desktopContract';
 import { attachmentDisplayName, fileSummary } from '../../lib/fileKind';
 import { ipcErrorMessage } from '../../lib/ipcError';
+import type { OpenedFiles } from '../../lib/openedFiles';
+import { relativeWorkspaceFilePath } from '../../lib/pathDisplay';
 import { toast } from '../../lib/toast';
+import { revealWorkspaceFile, workspaceDocument } from '../../lib/workspaceFileActions';
 import { FilePreviewBody } from './FilePreviewPane';
 import { PreviewLoading, PreviewProblem } from './PreviewStatus';
 
 type Loaded = { payload: FilePreviewPayload } | { error: string };
 
-export function revealAttachedFile(path: string): void {
-  revealAttachment(path).catch((error: unknown) => toast.error(ipcErrorMessage(error)));
-}
-
-/** A file outside the workspace, read whole, and what to say about it. Key its owner by the opening. */
-export function useAttachedFile(path: string): { loaded: Loaded | null; meta: string } {
+/** A read-only file preview. Key its owner by the opening. */
+export function useAttachedFile({ path, workspaceRoot }: Extract<OpenedFiles, { kind: 'file' }>) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
-    let active = true;
-    readAttachmentPreview(path).then(
-      (payload) => {
-        if (active) setLoaded({ payload });
-      },
-      (error: unknown) => {
-        if (active) setLoaded({ error: ipcErrorMessage(error) });
-      },
-    );
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load() {
+      try {
+        let payload: FilePreviewPayload;
+        const file = await workspaceDocument(path, workspaceRoot);
+        signal.throwIfAborted();
+        if (file) {
+          const token = await authorizeFilesRoot(file.root);
+          signal.throwIfAborted();
+          payload = await readFilePreview(token, relativeWorkspaceFilePath(file.path, file.root));
+        } else {
+          payload = await readAttachmentPreview(path);
+        }
+        if (!signal.aborted) setLoaded({ payload });
+      } catch (error) {
+        if (!signal.aborted) setLoaded({ error: ipcErrorMessage(error) });
+      }
+    }
+    void load();
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [path]);
+  }, [path, workspaceRoot]);
+  const reveal = () => {
+    void workspaceDocument(path, workspaceRoot)
+      .then((file) => (file ? revealWorkspaceFile(file.root, file.path) : revealAttachment(path)))
+      .catch((error: unknown) => toast.error(ipcErrorMessage(error)));
+  };
   const size = loaded && 'payload' in loaded ? loaded.payload.totalSize : 0;
-  return { loaded, meta: fileSummary(attachmentDisplayName(path), size) };
+  return { loaded, reveal, meta: fileSummary(attachmentDisplayName(path), size) };
 }
 
 export function AttachedFileBody({

@@ -44,8 +44,16 @@ export type QuestionOutcome = QuestionAnswer[] | 'dismissed' | 'unsent';
 // A session's side of the user interactions a provider runtime needs. Provider
 // adapters translate their own callbacks into these calls and nothing else.
 export interface ProviderInteractions {
+  /** Filesystem isolation for a Bot, resolved from its current identity. */
+  botSandboxPaths?(): { denied: string[]; readable: string[] } | undefined;
+  /** Whether DROIDEX must see each step of a Project's agent, also one its sandbox would allow. */
+  projectAsksFirst?: () => boolean;
   /** Turn policy can veto a provider's local autonomy shortcut. */
-  requiresApprovalReview?(kind: PermissionRequest['kind'], raw: unknown): boolean;
+  requiresApprovalReview?(
+    kind: PermissionRequest['kind'],
+    raw: unknown,
+    source?: 'observation',
+  ): boolean;
   isBlockedDuringAutoFix?(kind: PermissionRequest['kind'], raw: unknown): boolean;
   /** A tool that needs no one's yes, so a request that bundles it with others is about the others. */
   runsUnasked?(tool: { serverName: string; toolName: string }): boolean;

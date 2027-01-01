@@ -101,7 +101,7 @@ test('a worker merges into a non-default branch on its own but a merge into the 
     const [pr] = /\d+$/.exec(args.at(-1) ?? '') ?? [];
     if (args[0] === 'pr') return Promise.resolve(`https://github.com/o/r/pull/${String(pr)}`);
     const base = args.includes('repos/o/r/pulls/7') ? 'project/integration' : 'trunk';
-    return Promise.resolve(JSON.stringify([base, 'trunk', 'task']));
+    return Promise.resolve(JSON.stringify([base, 'trunk']));
   });
   const integration = ask(
     'integration',
@@ -112,6 +112,35 @@ test('a worker merges into a non-default branch on its own but a merge into the 
   assert.equal(record().waiting.length, 1);
   assert.match(record().waiting[0].text, /gh pr merge 8/);
   assert.equal(await integration, 'proceed_once');
+});
+
+test('with auto-approve off the merge base is checked before asking the lead and again before running', async (t) => {
+  const { gh, ask, h, id, projects, record, call, answer, flush } = await gateWorker(t);
+  await projects.setPreferences(id, { kind: 'auto-approve', enabled: false });
+  let base = 'integration';
+  gh.mock.mockImplementation((args) =>
+    Promise.resolve(
+      args[0] === 'pr' ? 'https://github.com/o/r/pull/7' : JSON.stringify([base, 'trunk']),
+    ),
+  );
+  const merge = ask('merge', 'gh pr merge 7');
+  assert.deepEqual((await h.manager.runtimeSnapshot('no_cursor')).approvals, []);
+  await t.waitFor(() => assert.ok(record().inbox.some((wake) => wake.nativeRequest)));
+  const request = record().inbox.find((wake) => wake.nativeRequest)?.nativeRequest;
+  assert.ok(request);
+  await call('list_agents', {});
+  assert.ok(!h.events.some((event) => event.type === 'approval.requested'));
+  base = 'trunk';
+  await call(
+    'answer_agent',
+    { task: 'T1', request_id: request.requestId, decision: 'allow' },
+    /changed/,
+  );
+  await flush();
+  assert.equal(record().waiting[0]?.kind, 'gate');
+  assert.equal(h.events.filter((event) => event.type === 'approval.requested').length, 1);
+  await answer('Deny');
+  assert.equal(await merge, 'refuse');
 });
 
 test('only the user can answer gated and opaque prompts, including pushes to origin HEAD', async (t) => {

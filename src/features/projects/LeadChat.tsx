@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type Dispatch,
   type RefObject,
@@ -27,15 +26,17 @@ import { sessionIsLive } from '../../lib/sessions';
 import { CompactComposer } from '../../components/composer/CompactComposer';
 import { ModelIcon, shortModelName } from '../../components/ModelIcon';
 import PromptInput from '../../components/PromptInput';
+import { UserBubble } from '../../components/transcript/UserBubble';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Menu } from '../../components/ui/Menu';
 import { ChatDraftContext, useEditChatDraft } from '../composer-drafts/chatDraft';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../providers/providerIdentity';
-import { messageProject, setProjectLead, type ProjectLeadChoice } from './projectCommands';
+import { messageProject } from './projectCommands';
 import { answeredWords, answerRecorded, recordedAnswer } from './givenAnswers';
+import { ContinueProject } from './ContinueProject';
 import { AnsweredPrompt, InlinePrompts, type GivenAnswer } from './InlinePrompts';
-import { LeadPicker, useLeadModel } from './LeadPicker';
+import { LeadModelChip, useLeadModel } from './LeadPicker';
 import { shownTranscripts } from './projectFeed';
+import { toldRow } from './toldWorkers';
 import { outputsByReply } from './projectOutputs';
 import { ProjectUpdateOutputs } from './projectUpdateOutputs';
 import { ProjectUserWords } from './projectUserWords';
@@ -56,6 +57,7 @@ export function LeadChat({
   artifacts,
   waitingRef,
   onOpenWorker,
+  onOpenTask,
   onOpenArtifact,
 }: {
   project: ProjectView;
@@ -64,6 +66,7 @@ export function LeadChat({
   /** Where what waits on the user is asked. */
   waitingRef: RefObject<HTMLElement | null>;
   onOpenWorker: (workerId: string) => void;
+  onOpenTask: (taskId: string) => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
 }) {
   const leadId = project.lead.appSessionId;
@@ -82,14 +85,7 @@ export function LeadChat({
     dispatch({ type: 'SEED_COMPOSER', appSessionId: leadChat, text: wakeDraft, focus: true });
     setWakeDraft('');
   }, [leadChat, wakeDraft, dispatch]);
-  // So do messages queued for a lead it replaced: only the composer on screen sends its queue.
-  // Each goes ahead of what waits already, so the latest lead's move first.
   const { earlierLeads } = project;
-  useEffect(() => {
-    if (!leadChat) return;
-    for (const { appSessionId } of earlierLeads?.toReversed() ?? [])
-      dispatch({ type: 'MOVE_QUEUE', fromAppSessionId: appSessionId, toAppSessionId: leadChat });
-  }, [leadChat, earlierLeads, dispatch]);
   const leads = useMemo(
     () => [...(earlierLeads ?? []), project.lead],
     [earlierLeads, project.lead],
@@ -135,12 +131,13 @@ export function LeadChat({
       conversation,
       live,
       openWorker: onOpenWorker,
+      openTask: onOpenTask,
       showWaiting: () => {
         waitingRef.current?.focus({ preventScroll: true });
         waitingRef.current?.scrollIntoView({ block: 'start' });
       },
     }),
-    [conversation, live, onOpenWorker, waitingRef],
+    [conversation, live, onOpenWorker, onOpenTask, waitingRef],
   );
   const answered = useCallback(
     (answer: GivenAnswer) => {
@@ -173,6 +170,14 @@ export function LeadChat({
   );
   // Every other answer is kept in the lead's chat as a row of its own.
   const answeredNote = useCallback((event: TranscriptEvent) => {
+    const told = toldRow(event);
+    if (told)
+      return (
+        <div className={NOTE}>
+          <UserBubble event={{ text: told.words }} />
+          <p className="mt-1 text-right text-caption text-muted">{told.reach}</p>
+        </div>
+      );
     const answer = recordedAnswer(event);
     return (
       answer && (
@@ -231,11 +236,19 @@ export function LeadChat({
           <div className={`${COLUMN} flex flex-1 flex-col justify-center gap-2 py-6`}>
             <EmptyState
               icon={Project}
-              title={archived ? 'This project is archived' : 'The lead is getting ready'}
+              title={
+                project.paused
+                  ? 'This project is paused'
+                  : archived
+                    ? 'This project is archived'
+                    : 'The lead is getting ready'
+              }
               description={
-                archived
-                  ? 'Unarchive it from its menu to wake the lead again.'
-                  : 'It reads the goal and writes a plan first. Anything you send reaches it then.'
+                project.paused
+                  ? 'It came with your import and waits for you.'
+                  : archived
+                    ? 'Unarchive it from its menu to wake the lead again.'
+                    : 'It reads the goal and writes a plan first. Anything you send reaches it then.'
               }
             />
             {notes.map((note) => (
@@ -245,7 +258,11 @@ export function LeadChat({
           </div>
         </div>
       )}
-      {archived ? (
+      {project.paused ? (
+        <div className={`${COLUMN} shrink-0 pb-5`}>
+          <ContinueProject project={project} />
+        </div>
+      ) : archived ? (
         parts.length > 0 && (
           <p className={`${COLUMN} shrink-0 pb-5 text-center text-caption text-muted`}>
             Unarchive the project to message the lead.
@@ -306,59 +323,6 @@ function useLeadLabel(lead: ProjectLead): string {
   const model = useLeadModel(lead);
   const harness = PROVIDER_LABELS[lead.provider];
   return model ? `${harness} · ${shortModelName(model.displayName)}` : harness;
-}
-
-/* The composer's harness and model chip, for the lead: another model carries
-   on in this chat, and another harness takes over below it at once. */
-function LeadModelChip({
-  project,
-  leadBusy = false,
-}: {
-  project: ProjectView;
-  /** The lead's chat is running a turn. */
-  leadBusy?: boolean;
-}) {
-  const [choice, setChoice] = useState<ProjectLeadChoice | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const latestChoice = useRef<ProjectLeadChoice | null>(null);
-  // A model on the same harness may wait for the lead's turn to end.
-  const waiting = choice?.provider === project.lead.provider && leadBusy;
-
-  const choose = async (next: ProjectLeadChoice) => {
-    latestChoice.current = next;
-    setChoice(next);
-    setError(null);
-    let problem: string | null = null;
-    try {
-      await setProjectLead(project.id, next);
-    } catch (failure) {
-      problem = failure instanceof Error ? failure.message : String(failure);
-    }
-    // A later pick shows its own outcome.
-    if (latestChoice.current !== next) return;
-    setError(problem);
-    setChoice(null);
-  };
-
-  return (
-    <LeadPicker
-      lead={choice ?? project.lead}
-      onChange={(next) => void choose(next)}
-      placement="top-end"
-      note={
-        <>
-          {project.lead.appSessionId && (
-            <Menu.Note>
-              Another model carries on in this chat. Another harness takes over below it at once,
-              from the Project&apos;s notes and plan.
-            </Menu.Note>
-          )}
-          {waiting && <Menu.Note role="status">Applies after this turn.</Menu.Note>}
-          {error && <Menu.Note role="alert">{error}</Menu.Note>}
-        </>
-      }
-    />
-  );
 }
 
 /* Before the lead has a chat, the user's message goes to its inbox and wakes it. */

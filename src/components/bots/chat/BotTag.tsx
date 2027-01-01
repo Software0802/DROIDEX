@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Chat, Project, Task, type IconComponent } from '@droidex/icons';
-import { useBot } from '../../../features/bot/bot';
+import { useBot, useBotId } from '../../../features/bot/bot';
 import { ARTIFACT_KIND_META, listedKind } from '../../../features/library/libraryFormat';
 import { useLibrary } from '../../../features/library/useLibrary';
 import type { AppLink } from '../../../lib/appLinks';
@@ -50,6 +50,7 @@ function JobTag({ id, children }: TagProps) {
 }
 
 function FileTag({ id, children }: TagProps) {
+  const botId = useBotId();
   const { snapshot } = useLibrary();
   const artifact = snapshot?.artifacts.find((one) => one.id === id);
   if (!artifact) return children;
@@ -62,7 +63,7 @@ function FileTag({ id, children }: TagProps) {
       title={artifact.title}
       detail={`${label} · ${formatRelativeTime(artifact.updatedAt)}`}
       onOpen={() => {
-        openFromLibrary(id).catch((error: unknown) => {
+        openFromLibrary(botId, id).catch((error: unknown) => {
           toast.error(whyNot(error));
         });
       }}

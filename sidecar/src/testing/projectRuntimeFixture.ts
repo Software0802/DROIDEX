@@ -45,8 +45,17 @@ export async function projectRuntime(
       refusedTurn(appSessionId, projectTools) {
         return observer.runtime?.refusedTurn(appSessionId, projectTools);
       },
-      heardUser(appSessionId, text) {
-        observer.runtime?.heardUser(appSessionId, text);
+      onUserMessageSubmitted(appSessionId, text, messageId) {
+        observer.runtime?.onUserMessageSubmitted(appSessionId, text, messageId);
+      },
+      async prepareLeadUserTurn(appSessionId, text, messageId) {
+        return observer.runtime?.prepareLeadUserTurn(appSessionId, text, messageId);
+      },
+      onSessionCompacted(appSessionId) {
+        void observer.runtime?.notifyCompaction(appSessionId);
+      },
+      heardUser(appSessionId, text, messageId) {
+        observer.runtime?.heardUser(appSessionId, text, messageId);
       },
     },
     onEvent: (event) => {
@@ -85,6 +94,8 @@ export async function projectRuntime(
       interruptProjectTurn: (id) => h.manager.interruptProjectTurn(id),
       answerQuestion: (...args) => h.manager.answerQuestion(...args),
       setChatModel: (...args) => h.manager.setChatModel(...args),
+      removeProjectWorktree: (cwd, root) => h.manager.removeProjectWorktree(cwd, root),
+      whenHarnessChecked: (harness) => h.manager.whenHarnessChecked(harness),
       turnsContinuedAtStart: () => h.manager.turnsContinuedAtStart(),
       whenSessionsKnown: () => historyLoaded.promise.then(() => h.manager.whenSessionsKnown()),
     },
@@ -125,7 +136,7 @@ export async function runningWorker(t: TestContext) {
   const call = toolCaller(lead);
   await call('update_plan', {
     ...plan,
-    tasks: plan.tasks.slice(0, 2).map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks.slice(0, 2),
   });
   await call('start_agent', start);
   await worker.waitForPrompts(1);
@@ -165,9 +176,9 @@ export async function leadWithLimits(t: TestContext, limits?: HarnessLimits) {
   const call = toolCaller(server);
   await call('update_plan', {
     ...plan,
-    tasks: plan.tasks.slice(0, 2).map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks.slice(0, 2),
   });
-  return { call, h, projects, id };
+  return { call, h, runtime, projects, id };
 }
 
 export function altWorker(name: string, calls: RecordedCall[]) {
@@ -223,7 +234,15 @@ export async function queuedWorker(t: TestContext, missingLaunch: boolean, limit
         id: `T${String(i + 1)}`,
         title: plan.tasks[i].title,
         state,
-        workers: [{ id: `W${String(i + 1)}`, label: 'builder', harness: 'droid', state }],
+        workers: [
+          {
+            id: `W${String(i + 1)}`,
+            label: 'builder',
+            harness: 'droid',
+            state,
+            started: i === 0 ? true : undefined,
+          },
+        ],
       };
     }),
     limits,
@@ -246,13 +265,24 @@ export async function queuedWorker(t: TestContext, missingLaunch: boolean, limit
   await call('update_plan', {
     ...plan,
     tasks: [...plan.tasks, { ...plan.tasks[0], id: 'T5' }, { ...plan.tasks[0], id: 'T6' }].map(
-      (task) => ({ ...task, harness: task.id === 'T6' ? 'devin' : 'droid' }),
+      (task) => ({
+        ...task,
+        depends_on: ['T5', 'T6'].includes(task.id) ? ['T1'] : [],
+      }),
     ),
   });
   const worker = new FakeFactorySession('worker', {}, h.calls);
   h.runtime.createQueue.push(worker);
-  assert.match(await call('start_agent', { ...start, task: 'T5' }), /"state":"queued"/);
+  assert.match(
+    await call('start_agent', { ...start, task: 'T5', harness: 'droid' }),
+    /"state":"queued"/,
+  );
   const task = (taskId: string) =>
     projects.find(id)?.tasks.find(({ id }) => id === taskId)?.workers[0];
-  return { ...fixture, call, task, worker };
+  async function finishDependency() {
+    await projects.releaseWorker(id, 'W1', 'done');
+    assert.equal(task('T5')?.state, 'queued');
+    await call('resolve_task', { task: 'T1', summary: 'Verified' });
+  }
+  return { ...fixture, call, task, lead, worker, finishDependency };
 }

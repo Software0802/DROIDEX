@@ -16,6 +16,7 @@ import { InstallChoice, InstallLog } from './InstallPanel';
 import { ReadyBody, SignIn } from './SignInPanel';
 import { StepHeader } from './StepHeader';
 import { recheckAgents, type InstallRun, type InstallRuns } from './useAgentSetup';
+import { hostNoun } from '../../lib/hostComputer';
 
 function runLine(run: InstallRun, installer: string, skippedNote: string): ReactNode {
   if (run.outcome === 'running') {
@@ -34,6 +35,7 @@ function AgentRow({
   skipped,
   installing,
   availableChannels,
+  platform,
   pickedChannel,
   onToggle,
   onSpotlight,
@@ -52,6 +54,7 @@ function AgentRow({
   skipped: boolean;
   installing: ProviderKind | null;
   availableChannels: readonly InstallChannel[];
+  platform: string | undefined;
   pickedChannel: InstallChannel | undefined;
   onToggle: () => void;
   onSpotlight: () => void;
@@ -69,7 +72,7 @@ function AgentRow({
   let action: string | null = null;
 
   if (run && (run.outcome === 'running' || status.state === 'missing')) {
-    const runOption = installOptions(agent, [run.channel]).at(0);
+    const runOption = installOptions(agent, [run.channel], platform).at(0);
     line = runLine(run, runOption?.label ?? 'the installer', skippedNote);
     action = 'Install';
     body = (
@@ -83,11 +86,11 @@ function AgentRow({
       />
     );
   } else if (status.state === 'checking') {
-    line = <span className="shimmer-text">Checking this Mac</span>;
+    line = <span className="shimmer-text">Checking this {hostNoun()}</span>;
   } else if (status.state === 'missing') {
     line = `${skippedNote}Not installed`;
     action = 'Install';
-    const options = installOptions(agent, availableChannels);
+    const options = installOptions(agent, availableChannels, platform);
     body = (
       <InstallChoice
         agent={agent}
@@ -197,6 +200,7 @@ export function AgentsStep({
   skipped,
   open,
   availableChannels,
+  platform,
   onToggle,
   onSpotlight,
   onOpen,
@@ -215,6 +219,7 @@ export function AgentsStep({
   skipped: readonly ProviderKind[];
   open: ProviderKind | null;
   availableChannels: readonly InstallChannel[];
+  platform: string | undefined;
   onToggle: (agent: ProviderKind) => void;
   onSpotlight: (agent: ProviderKind) => void;
   onOpen: (agent: ProviderKind) => void;
@@ -260,6 +265,7 @@ export function AgentsStep({
       skipped={skipped.includes(agent)}
       installing={installing}
       availableChannels={availableChannels}
+      platform={platform}
       pickedChannel={picked[agent]}
       onToggle={() => {
         onToggle(agent);
@@ -287,7 +293,7 @@ export function AgentsStep({
   );
 
   let note = `${String(ready.length)} of ${String(chosen.length)} ready`;
-  if (scanning) note = 'Checking this Mac for agent CLIs';
+  if (scanning) note = `Checking this ${hostNoun()} for agent CLIs`;
   else if (chosen.length === 0) note = 'Pick at least one agent to continue.';
 
   return (

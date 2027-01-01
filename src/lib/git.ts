@@ -77,6 +77,24 @@ export async function getGitWorktreeCleanupSafety(dir: string): Promise<GitWorkt
   }
 }
 
+/** What deleting a worktree loses beside its uncommitted changes, one sentence each. */
+export async function getGitWorktreeLosses(
+  worktree: Pick<GitWorktree, 'path'>,
+): Promise<string[] | null> {
+  let result: { commits: string[]; ignoredFiles: string[] } | null = null;
+  try {
+    if (isDesktop() && worktree.path)
+      result = (await bridge().gitWorktreeRemovalLosses?.(worktree.path)) ?? null;
+  } catch {
+    // An unavailable check must be visible before the user decides.
+  }
+  if (!result) return null;
+  const losses: string[] = [];
+  for (const commit of result.commits) losses.push(`Unbranched commit: ${commit}`);
+  for (const path of result.ignoredFiles) losses.push(`Ignored file: ${path}`);
+  return losses;
+}
+
 export async function getGitDiffStat(dir: string, mode: DiffStatMode): Promise<GitDiffStat | null> {
   if (!isDesktop() || !dir) return null;
   try {
@@ -91,9 +109,10 @@ export async function getGitDiffFiles(
   mode: DiffScope,
   appSessionId?: string,
   since?: string,
+  range?: FileDiffOptions['range'],
 ): Promise<DiffFileList> {
   if (!isDesktop() || !dir) return { mode, base: null, files: [] };
-  return bridge().gitDiffFiles(dir, { mode, appSessionId, since });
+  return bridge().gitDiffFiles(dir, { mode, appSessionId, since, ...(range && { range }) });
 }
 
 export async function getGitFileDiff(

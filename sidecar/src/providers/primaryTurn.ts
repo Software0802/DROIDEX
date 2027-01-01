@@ -1,5 +1,10 @@
 import { isDesignPrompt } from '../browser/designPromptPacks.js';
-import type { ServerEvent, SessionSummary, ProviderMention } from '@droidex/protocol';
+import type {
+  ServerEvent,
+  SessionSummary,
+  ProviderMention,
+  PromptFileBlock,
+} from '@droidex/protocol';
 import type { TurnAttachment } from './turnAttachments.js';
 import { withMissingConnectors } from '../connectors/chatConnectors.js';
 import type { NormalizedEvent } from '../normalize.js';
@@ -39,6 +44,7 @@ export interface PrimaryTurnRequest {
   autoFix?: boolean;
   mentions?: ProviderMention[];
   attachments?: readonly TurnAttachment[];
+  fileBlocks?: readonly PromptFileBlock[];
   delivery?: ScheduledTurnDelivery;
   // Set when the app, not the user, started this turn, or an answer the chat
   // shows on its question's row did. The prompt is never drawn as a bubble; the
@@ -242,6 +248,7 @@ export async function runPrimaryTurn(
           return false;
         },
         request.attachments,
+        request.fileBlocks,
       )) {
         // Only provider-backed events prove the runtime accepted the prompt;
         // local adapter status notices before native output must not. Droid can
@@ -365,6 +372,10 @@ function settleTurnFailure(
     d.updateSummary(appSessionId, { phase: 'paused' });
     return;
   }
+  // A refusal must expose its reset before the error reaches the queue.
+  // Other failures must stop it before a stale limit can let it drain.
+  const failure = failedTurnSummary(error);
+  if (failure.usageLimit) d.updateSummary(appSessionId, failure);
   let reportError: string | undefined;
   if (!isReportedStreamingTranscriptError(error)) {
     const message = errMsg(error);
@@ -375,7 +386,7 @@ function settleTurnFailure(
     }
     d.emitError({ appSessionId, message });
   }
-  d.updateSummary(appSessionId, failedTurnSummary(error));
+  if (!failure.usageLimit) d.updateSummary(appSessionId, failure);
   return reportError;
 }
 

@@ -42,7 +42,7 @@ export interface PrReviewOption {
 const DROID_OPTION: PrReviewOption = {
   action: 'droid',
   title: 'Review with Droid',
-  hint: 'Opens a new chat with the review skill',
+  hint: 'Drafts a prompt with the review skill',
 };
 
 // What the Review menu offers: the cloud provider first when it can act, then
@@ -66,7 +66,7 @@ export function prReviewOptions(input: {
   ];
 }
 
-// The prompt the new chat opens with: the review skill, then which pull request
+// The prompt drafted for the review: the review skill, then which pull request
 // to review. Sending stays the user's decision.
 export function droidReviewSeed(pr: PullRequest): string {
   const title = pr.title.trim();

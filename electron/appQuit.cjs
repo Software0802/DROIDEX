@@ -12,6 +12,7 @@ function installAppQuit({
   getMainWindow,
   openMainWindow,
   keepsSidecarWithoutWindows,
+  hasTrayIcon = () => false,
   isRestartConfirmed,
   hideWindows,
   saveDocuments,
@@ -38,11 +39,12 @@ function installAppQuit({
   });
 
   // macOS keeps the app open without windows, so agents still working keep
-  // their sidecar until they finish or the user quits.
+  // their sidecar until they finish or the user quits. Linux does so while a
+  // top bar icon can bring the window back, and keeps the sidecar until Quit.
   app.on('window-all-closed', () => {
     // electron-updater closes the windows itself before it quits the app.
     if (isRestartConfirmed()) return;
-    if (platform !== 'darwin') {
+    if (platform !== 'darwin' && !hasTrayIcon()) {
       app.quit();
       return;
     }
@@ -86,7 +88,7 @@ function installAppQuit({
   }
 
   function needsSidecar() {
-    return keepsSidecarWithoutWindows() || Boolean(getMainWindow());
+    return hasTrayIcon() || keepsSidecarWithoutWindows() || Boolean(getMainWindow());
   }
 
   async function stopSidecarWhenIdle(hasAsked) {
@@ -178,7 +180,10 @@ function installAppQuit({
     return response === 1;
   }
 
-  return { confirmRestart };
+  // True once only the exit itself is left, which nothing may hold up.
+  const isExiting = () => isReadyToExit || isRestartConfirmed();
+
+  return { confirmRestart, isExiting };
 }
 
 function workingMessage(working) {
@@ -187,8 +192,12 @@ function workingMessage(working) {
   return `${working} agents are still working`;
 }
 
+// The sidecar names several Bots together as "3 Bots".
+const areSeveral = (from) => /^\d+ Bots$/.test(from);
+
 function remindersMessage({ from, count }) {
-  return `${from} still has ${count === 1 ? 'a reminder' : `${count} reminders`} for you`;
+  const have = areSeveral(from) ? 'have' : 'has';
+  return `${from} still ${have} ${count === 1 ? 'a reminder' : `${count} reminders`} for you`;
 }
 
 function remindersDetail({ from, next }, appName) {
@@ -198,7 +207,8 @@ function remindersDetail({ from, next }, appName) {
   const day = isToday
     ? 'today'
     : `on ${at.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}`;
-  return `${from}’s next reminder is ${day} at ${time}. If ${appName} is closed then, it waits until you open ${appName} again.`;
+  const whose = areSeveral(from) ? 'Their' : `${from}’s`;
+  return `${whose} next reminder is ${day} at ${time}. If ${appName} is closed then, it waits until you open ${appName} again.`;
 }
 
 module.exports = { installAppQuit };

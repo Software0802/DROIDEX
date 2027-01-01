@@ -378,12 +378,27 @@ async function viewPr(dir, { prNumber } = {}, runGh = gh) {
 async function prDiff(dir, { prNumber } = {}, runGh = gh) {
   const selector = prSelector(prNumber);
   if (selector == null) return { ok: false, reason: 'missing_pr', diff: '' };
+  const readHead = async () => {
+    const result = await runGh(dir, ['pr', 'view', '--json', 'headRefOid', '--', selector]);
+    const oid = result.code === 0 ? parseJson(result.stdout, null)?.headRefOid : null;
+    return typeof oid === 'string' && /^[a-f\d]{40}(?:[a-f\d]{24})?$/i.test(oid) ? oid : null;
+  };
+  const before = await readHead();
   const res = await runGh(dir, ['pr', 'diff', '--', selector], { timeout: 30000 });
   if (res.spawnFailed) return { ok: false, reason: 'gh_unavailable', diff: '' };
   if (res.code !== 0) {
     return { ok: false, reason: 'gh_error', message: res.stderr.trim(), diff: '' };
   }
-  return { ok: true, diff: String(res.stdout || '') };
+  const after = await readHead();
+  if (!before || before !== after) {
+    return {
+      ok: false,
+      reason: 'stale_head',
+      message: 'Could not verify the diff. Refresh and try again.',
+      diff: '',
+    };
+  }
+  return { ok: true, diff: String(res.stdout || ''), headSha: after };
 }
 
 async function prChecks(dir, { prNumber } = {}) {
@@ -437,17 +452,41 @@ const MERGE_FLAGS = { merge: '--merge', squash: '--squash', rebase: '--rebase' }
 // Merging is irreversible from the app's side, so the strategy must be one gh
 // understands; passing an unknown method through would let gh fall back to its
 // interactive prompt and hang the invisible child process.
-async function mergePr(dir, { prNumber, method } = {}, runGh = gh) {
+async function mergePr(dir, { prNumber, method, expectedHeadSha } = {}, runGh = gh) {
   const selector = prSelector(prNumber);
   if (selector == null) return { ok: false, reason: 'missing_pr' };
   // Own-key only: an inherited name such as `toString` would otherwise resolve
   // to a truthy function and reach execFile in place of a flag string.
   const requested = String(method);
   if (!Object.hasOwn(MERGE_FLAGS, requested)) return { ok: false, reason: 'invalid_method' };
+  if (
+    typeof expectedHeadSha !== 'string' ||
+    !/^[a-f\d]{40}(?:[a-f\d]{24})?$/i.test(expectedHeadSha)
+  ) {
+    return { ok: false, reason: 'missing_head', message: 'Review the changes before merging.' };
+  }
   const flag = MERGE_FLAGS[requested];
-  const res = await runGh(dir, ['pr', 'merge', flag, '--', selector], { timeout: 60000 });
+  const res = await runGh(
+    dir,
+    ['pr', 'merge', flag, '--match-head-commit', expectedHeadSha, '--', selector],
+    { timeout: 60000 },
+  );
   if (res.spawnFailed) return { ok: false, reason: 'gh_unavailable' };
-  if (res.code !== 0) return { ok: false, reason: 'gh_error', message: res.stderr.trim() };
+  if (res.code !== 0) {
+    const message = res.stderr.trim();
+    if (
+      /head branch was modified|expected head|head commit.*(?:does not match|mismatch|changed)/i.test(
+        message,
+      )
+    ) {
+      return {
+        ok: false,
+        reason: 'stale_head',
+        message: 'New commits arrived. Refresh the changes before merging.',
+      };
+    }
+    return { ok: false, reason: 'gh_error', message };
+  }
   return { ok: true };
 }
 

@@ -14,7 +14,7 @@ import { Tooltip } from './ui/Tooltip';
 
 function ProfileRow({ onNavigate }: { onNavigate?: () => void }) {
   const dispatch = useStoreDispatch();
-  const { state } = useRemoteAccess();
+  const { state, deferred } = useRemoteAccess('background');
   const profile = useKnownProfile(state?.profile);
   const botOpen = useBotChatOpen();
   const isProfileOpen = useStoreSelector((current) => current.mainView === 'profile');
@@ -25,7 +25,7 @@ function ProfileRow({ onNavigate }: { onNavigate?: () => void }) {
   // Until the laptop first answers there is no one to show, and a stand-in
   // would flash before the real profile.
   let label = name;
-  if (profile && !name) label = 'Profile';
+  if ((profile || deferred) && !name) label = 'Profile';
   return (
     <Row
       ref={ref}

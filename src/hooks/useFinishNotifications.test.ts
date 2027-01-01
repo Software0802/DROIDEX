@@ -22,11 +22,13 @@ async function mountWithNotifications(
   main: { pending: PendingOpen; unreachable?: boolean },
 ) {
   const acks: string[] = [];
+  const banners: string[] = [];
   const storage = new Map<string, string>();
   const document = {
     nodeType: 9,
     activeElement: null,
     visibilityState: 'visible',
+    hasFocus: () => false,
     addEventListener() {},
     removeEventListener() {},
   };
@@ -44,6 +46,10 @@ async function mountWithNotifications(
       removeItem: (key: string) => storage.delete(key),
     },
     droidex: {
+      notify: async (_title: string, body: string) => {
+        banners.push(body);
+        return { shown: true };
+      },
       onNotificationActivate: (handler: typeof push) => {
         push = handler;
         return () => {};
@@ -67,7 +73,11 @@ async function mountWithNotifications(
       else Reflect.deleteProperty(globalThis, key);
     });
   }
-  t.mock.method(bridge, 'subscribeBatch', () => () => {});
+  let deliver: (events: ServerEvent[], fromSnapshot: boolean) => void = () => {};
+  t.mock.method(bridge, 'subscribeBatch', (listener: typeof deliver) => {
+    deliver = listener;
+    return () => {};
+  });
   t.mock.method(bridge, 'subscribeRuntimeReplaced', () => () => {});
   t.mock.method(bridge, 'send', () => true);
   let serve: (event: ServerEvent) => void = () => {};
@@ -100,12 +110,44 @@ async function mountWithNotifications(
   await act(async () => root.render(createElement(StoreProvider, null, createElement(Harness))));
   return {
     acks,
+    banners,
+    document,
+    deliver: (event: ServerEvent) => act(async () => deliver([event], false)),
     getState: () => getState(),
     dispatch: (action: Action) => dispatch(action),
     push,
     serve: (event: ServerEvent) => serve(event),
   };
 }
+
+test('a hidden window sees a short review with a real reply once, even before its next timer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const app = await mountWithNotifications(t, { pending: null });
+  app.document.visibilityState = 'hidden';
+  const session = sessionSummary('lead', { projectTools: 'lead-7', phase: 'running' });
+  const update = (streaming: boolean, permissionReview?: true) =>
+    app.deliver({ type: 'session.updated', session: { ...session, streaming, permissionReview } });
+  await update(false);
+  await update(true, true);
+  await update(true);
+  await app.deliver({
+    type: 'event.appended',
+    event: {
+      appSessionId: 'lead',
+      sourceSessionId: 'lead',
+      role: 'primary',
+      kind: 'text',
+      id: 'reply',
+      ts: 1,
+      text: 'Build blocked.',
+    },
+  });
+  await update(false);
+  await update(true, true);
+  await update(false, true);
+  await act(async () => t.mock.timers.tick(1000));
+  assert.deepEqual(app.banners, ['Build blocked.']);
+});
 
 test('a late push for an older click does not replace the chat main opened', async (t) => {
   const main = { pending: { appSessionId: 'newer' } as PendingOpen };

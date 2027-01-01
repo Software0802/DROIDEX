@@ -79,6 +79,7 @@ export async function openProject(
   } = {},
 ) {
   const messages: string[] = [];
+  const continued: string[] = [];
   const leadSets: unknown[] = [];
   const answers: { waitingId: string; answer: string }[] = [];
   const responses: { requestId: string; outcome: string }[] = [];
@@ -209,6 +210,10 @@ export async function openProject(
           case 'approval.respond':
             responses.push({ requestId: command.requestId, outcome: command.outcome });
             return;
+          case 'project.worker.continue':
+            continued.push(command.workerId);
+            reply({ type: 'project.result', requestId: command.requestId, ok: true });
+            return;
           case 'project.answer':
             answers.push({ waitingId: command.waitingId, answer: command.answer });
             reply({ type: 'project.result', requestId: command.requestId, ok: true });
@@ -224,6 +229,7 @@ export async function openProject(
   await expect(page.getByTestId('project-view')).toBeVisible();
   return {
     messages,
+    continued,
     leadSets,
     answers,
     responses,

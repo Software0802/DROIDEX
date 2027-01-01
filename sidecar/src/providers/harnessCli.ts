@@ -187,6 +187,8 @@ type HarnessCliCommand = Extract<ClientCommand, { type: `harness.cli.${string}` 
 export class HarnessCliInstaller {
   private readonly busy = new Set<HarnessCliProvider>();
   private readonly updateErrors = new Map<HarnessCliProvider, string>();
+  private reportsStarted = 0;
+  private lastReported = 0;
 
   constructor(
     private readonly emit: (event: HarnessCliEvent) => void,
@@ -204,14 +206,18 @@ export class HarnessCliInstaller {
         await this.install(cmd.provider, cmd.channel);
         return;
       case 'harness.cli.update':
-        await this.update(cmd.provider);
+        await this.update(cmd.provider, cmd.requestId);
         return;
     }
     cmd satisfies never;
   }
 
   private async report(): Promise<void> {
+    const order = ++this.reportsStarted;
     const clis = await Promise.all(HARNESS_CLI_PROVIDERS.map((provider) => this.state(provider)));
+    // One slow CLI can hold a check past a newer one, whose report must stand.
+    if (order < this.lastReported) return;
+    this.lastReported = order;
     this.emit({ type: 'harness.cli.report', clis });
   }
 
@@ -229,13 +235,19 @@ export class HarnessCliInstaller {
     } finally {
       this.busy.delete(provider);
     }
-    const ok = exitCode === 0;
+    // Devin's script ends by starting its own sign-in, which exits 1 without a
+    // terminal although the CLI is in place. A CLI that answers is installed.
+    let ok = exitCode === 0;
+    if (!ok && process.platform === 'linux' && channel === 'script') {
+      const cli = await this.state(provider);
+      ok = cli.installed && cli.version !== undefined;
+    }
     this.emit({ type: 'harness.cli.install.done', provider, ok, exitCode });
     await this.report();
     if (ok) await this.afterChange();
   }
 
-  private async update(provider: HarnessCliProvider): Promise<void> {
+  private async update(provider: HarnessCliProvider, requestId?: string): Promise<void> {
     if (!HARNESS_CLI_PROVIDERS.includes(provider)) {
       throw new Error(`No updatable CLI for provider: ${provider}`);
     }
@@ -247,12 +259,16 @@ export class HarnessCliInstaller {
     }
     this.busy.add(provider);
     let previousVersion: string | undefined;
+    let version: string | undefined;
     let lastLine: string | undefined;
     let exitCode: number;
     try {
       previousVersion = await installedVersion(provider, install.path);
       await this.report();
       ({ exitCode, lastLine } = await runUpdater(install.update));
+      // An update can move the CLI. Keep the next updater out until we've
+      // read the version this one left behind.
+      version = await installedVersion(provider, resolveHarnessPath(provider) ?? install.path);
     } finally {
       this.busy.delete(provider);
     }
@@ -263,11 +279,9 @@ export class HarnessCliInstaller {
       // An updater's last output line usually names why it stopped.
       this.updateErrors.set(provider, lastLine ?? `Updater exited with code ${String(exitCode)}.`);
     }
-    // An update can move where the CLI resolves: one run through the version
-    // store writes the launcher back.
-    const version = await installedVersion(provider, resolveHarnessPath(provider) ?? install.path);
     this.emit({
       type: 'harness.cli.update.done',
+      requestId,
       provider,
       ok,
       ...(previousVersion ? { previousVersion } : {}),

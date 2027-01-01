@@ -8,6 +8,7 @@
 // a single directory a packaged compile may resolve from.
 //
 //   node tools/stage-canvas-runtime.mjs arm64 x64
+//   node tools/stage-canvas-runtime.mjs --platform=linux x64
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -26,6 +27,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import {
   CANVAS_RUNTIME_MANIFEST,
+  EXECUTABLE_ARCH,
   README_LICENSES,
   isNotice,
   verifyCanvasRuntime,
@@ -33,9 +35,11 @@ import {
 
 const sidecarDir = 'sidecar';
 const stagingDir = join(sidecarDir, 'canvas-runtime');
-// DROIDEX packages macOS only, so the architecture is the whole variable part
-// of esbuild's platform package name.
-const PLATFORM = 'darwin';
+// macOS unless a package for another system asks.
+const PLATFORM_FLAG = '--platform=';
+const PLATFORM =
+  process.argv.find((arg) => arg.startsWith(PLATFORM_FLAG))?.slice(PLATFORM_FLAG.length) ??
+  'darwin';
 const ARCHITECTURES = ['arm64', 'x64'];
 
 /** Loaded by the worker through Node; keep their complete dependency closure. */
@@ -307,7 +311,7 @@ async function stagePlatformBinary(arch, version, archDir) {
   const binary = join(archDir, binaryPath);
   if ((statSync(binary).mode & 0o111) === 0) fail(`${binaryPath} is not executable.`);
   const described = execFileSync('/usr/bin/file', [binary], { encoding: 'utf8' });
-  const expected = arch === 'arm64' ? 'arm64' : 'x86_64';
+  const expected = EXECUTABLE_ARCH[PLATFORM][arch];
   if (!described.includes(expected)) fail(`${binaryPath} is not ${expected}.`);
   return binaryPath;
 }
@@ -343,7 +347,8 @@ function writeManifest(archDir, binaryPath) {
   };
 }
 
-const requested = process.argv.slice(2);
+if (!EXECUTABLE_ARCH[PLATFORM]) fail(`${PLATFORM} is not a packaged platform.`);
+const requested = process.argv.slice(2).filter((arg) => !arg.startsWith(PLATFORM_FLAG));
 const architectures = requested.length > 0 ? requested : [process.arch];
 for (const arch of architectures) {
   if (!ARCHITECTURES.includes(arch)) fail(`${arch} is not a packaged architecture.`);
@@ -366,7 +371,7 @@ for (const arch of architectures) {
   // The gate the release runs, run here: an input missing one file of one
   // package stages and records faithfully, and only loading the packages finds
   // it. Failing now beats shipping a runtime that cannot start.
-  verifyCanvasRuntime(archDir, arch);
+  verifyCanvasRuntime(archDir, arch, PLATFORM);
   process.stdout.write(
     `${archDir}: ${String(packages)} packages, ${String(files)} files, ${String(bytes)} bytes (${(bytes / 1024 / 1024).toFixed(2)} MiB)\n`,
   );

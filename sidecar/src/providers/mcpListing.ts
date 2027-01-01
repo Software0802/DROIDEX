@@ -1,3 +1,4 @@
+import { approxTokens } from '../library/approxTokens.js';
 import { homedir } from 'node:os';
 import type { McpServerInfo, McpServerStatus, McpServerType } from '@droidex/protocol';
 
@@ -68,7 +69,7 @@ export const EVERY_TRANSPORT = ['stdio', 'http', 'sse'] as const;
 export const sentAsLine: HarnessMcp['sentAtStart'] = ({ name }, about) => `- ${name}: ${about}\n`;
 
 /** English runs at about four characters a token on every model DROIDEX offers. */
-export const estimateTokens = (text: string) => Math.ceil(text.length / 4);
+export const estimateTokens = approxTokens;
 
 export function addressOf(url: string | undefined): string | undefined {
   if (!url || !URL.canParse(url)) return undefined;

@@ -1,11 +1,19 @@
 import { useSyncExternalStore } from 'react';
-import type { ProjectCommand, ProjectEvent, ProjectView, ServerEvent } from '@droidex/protocol';
+import type {
+  ProjectCommand,
+  ProjectEvent,
+  ProjectView,
+  ServerEvent,
+  UnreadableProject,
+} from '@droidex/protocol';
 import { bridge } from '../../lib/bridge';
 import { getLocalStorage } from '../../lib/localStorage';
 
 /** The Projects the sidecar last published; `loaded` stays false until its first list arrives. */
 export interface ProjectsSnapshot {
   projects: ProjectView[];
+  /** Saved ones this version cannot read, listed with the reason. */
+  unreadable: UnreadableProject[];
   loaded: boolean;
   error: string | null;
 }
@@ -18,7 +26,7 @@ type Success<Type extends Reply['type']> = Extract<Reply, { type: Type; ok: true
 // place until the list arrives instead of pushing the chats down with it.
 const SIDEBAR_ROWS_KEY = 'droid-sidebar-project-rows';
 
-let snapshot: ProjectsSnapshot = { projects: [], loaded: false, error: null };
+let snapshot: ProjectsSnapshot = { projects: [], unreadable: [], loaded: false, error: null };
 let initialized = false;
 const listeners = new Set<() => void>();
 const pending = new Map<
@@ -31,11 +39,18 @@ export function useProjects(): ProjectsSnapshot {
   return useSyncExternalStore(subscribeProjects, getSnapshot, getSnapshot);
 }
 
+/** What has arrived, without asking for the list, for code that only narrows by it. */
+export const knownProjects = (): ProjectsSnapshot => snapshot;
+
 /** The Projects as last published, for code outside React. */
 export function readProjects(): ProjectsSnapshot {
   initialize();
   return snapshot;
 }
+
+/** Archived by the user. One an import paused stays in the list, waiting for them. */
+export const isPutAway = ({ archivedAt, paused }: ProjectView) =>
+  archivedAt !== undefined && !paused;
 
 export function useProject(projectId: string): ProjectView | undefined {
   return useProjects().projects.find((project) => project.id === projectId);
@@ -48,9 +63,12 @@ export function lastSidebarProjectRows(): number {
 }
 
 function rememberSidebarRows(projects: ProjectView[]): void {
-  const live = projects.filter((project) => project.archivedAt === undefined).length;
-  // The archived ones fold into one row.
-  const rows = live + (live < projects.length ? 1 : 0);
+  const live = projects.filter((project) => !isPutAway(project));
+  // The archived ones fold into one row, and the Pinned heading takes another.
+  const rows =
+    live.length +
+    (live.length < projects.length ? 1 : 0) +
+    (live.some((project) => project.pinned) ? 1 : 0);
   try {
     getLocalStorage()?.setItem(SIDEBAR_ROWS_KEY, String(rows));
   } catch {
@@ -82,10 +100,12 @@ function publish(next: ProjectsSnapshot): void {
 
 function handleEvent(event: ServerEvent): void {
   switch (event.type) {
-    case 'projects.snapshot':
-      publish({ projects: event.projects, loaded: true, error: null });
-      rememberSidebarRows(event.projects);
+    case 'projects.snapshot': {
+      const { projects, unreadable = [] } = event;
+      publish({ projects, unreadable, loaded: true, error: null });
+      rememberSidebarRows(projects);
       return;
+    }
     case 'connection':
       if (event.status === 'connected') bridge.send({ type: 'projects.list' });
       return;
@@ -95,7 +115,15 @@ function handleEvent(event: ServerEvent): void {
     case 'project.result':
     case 'project.files.result':
     case 'project.plan.result':
-    case 'project.file.result': {
+    case 'project.file.result':
+    case 'project.context.result':
+    case 'project.notes.result':
+    case 'project.environment.result':
+    case 'project.usage.result':
+    case 'project.worker.plan.result':
+    case 'project.worker.diff.result':
+    case 'project.detail.result':
+    case 'project.cleanup.preview.result': {
       const waiter = pending.get(event.requestId);
       if (!waiter) return;
       window.clearTimeout(waiter.timeout);

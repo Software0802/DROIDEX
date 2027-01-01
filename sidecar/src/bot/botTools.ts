@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { isBotReaction, type BotEvidenceKind, type BotLogin } from '@droidex/protocol';
+import {
+  isBotReaction,
+  type Autonomy,
+  type BotEvidenceKind,
+  type BotLogin,
+} from '@droidex/protocol';
 import { canonicalPrRepo } from '../pullRequests/prRepo.js';
+import type { HelpDesk } from './botHelp.js';
 import type { BotToolHandler } from './botMcpServer.js';
 import type { BotRouteInput } from './botRouter.js';
 import type { BotHomeHost } from './BotRuntime.js';
@@ -46,11 +52,16 @@ export interface HomeToolContext extends EvidenceSources {
     Pick<BotHomeHost, 'projects' | 'leadSaid' | 'startUserChat'>;
   decisions?: BotDecisions;
   userApprovals?: UserApprovals;
+  /** The other Bots, and how far this one goes by itself, which an answer goes no further than. */
+  desk?: HelpDesk;
+  autonomy?: () => Autonomy;
   watches?: BotWatches;
   news?: ChatNews;
   cancelItem?: (id: string, revision: number, requireHome: () => void) => Promise<unknown>;
   /** Throws when the calling segment is no longer Home's active one. */
   requireCurrent: () => void;
+  /** The same for a change to the notes, also refused to a tidy-up that may be running unseen. */
+  requireNotes?: () => void;
   /**
    * The Home turn calling: its delivery, so a call the model repeats in that
    * turn is one effect, the user's messages it answers, if any, the one a new
@@ -62,6 +73,7 @@ export interface HomeToolContext extends EvidenceSources {
         messageIds?: readonly string[];
         sourceMessageId?: string;
         memoryRevision: number;
+        answersBot?: true;
       }
     | undefined;
 }
@@ -82,6 +94,7 @@ interface ItemSaveInput {
   title: string;
   goal: string;
   scope: string;
+  asked?: string;
   criteria: CriterionInput[];
   expectedRevision?: number;
 }
@@ -171,20 +184,24 @@ export function homeToolHandlers(context: HomeToolContext): Record<string, BotTo
     react: (input) => react(context, input as { emoji: string }),
     memory_list: () => {
       context.requireCurrent();
-      return Promise.resolve(context.service.peek(({ memory }) => memory.items));
+      return Promise.resolve(context.service.notes(context.turn()?.deliveryId));
     },
     memory_save: async (input) => {
       const { text, id } = input as { text: string; id?: string };
       // A new note overwrites nothing the user wrote.
-      const requireCurrent = id === undefined ? context.requireCurrent : memoryAsRead(context);
-      return { id: await context.service.remember(text, id, requireCurrent) };
+      const requireCurrent =
+        id === undefined ? (context.requireNotes ?? context.requireCurrent) : memoryAsRead(context);
+      const turn = context.turn()?.deliveryId;
+      return { id: await context.service.remember(text, id, requireCurrent, turn) };
     },
     memory_forget: async (input) => {
       const { id } = input as { id: string };
-      await context.service.forget(id, memoryAsRead(context));
+      await context.service.forget(id, memoryAsRead(context), context.turn()?.deliveryId);
       return { id, forgotten: true };
     },
     ask_user: (input) => askUser(context, input as unknown as AskUserInput),
+    ask_bot: (input) => askBot(context, input),
+    ask_bot_cancel: (input) => cancelAsk(context, input as { requestId: string }),
     close_question: async (input) => {
       const { decisionId } = input as { decisionId: string };
       await context.service.closeQuestion(decisionId, context.requireCurrent);
@@ -194,10 +211,10 @@ export function homeToolHandlers(context: HomeToolContext): Record<string, BotTo
 }
 
 /** Refuses a change to what Home remembers once the user edited it during this turn. */
-function memoryAsRead({ requireCurrent, turn }: HomeToolContext) {
+function memoryAsRead({ requireCurrent, requireNotes = requireCurrent, turn }: HomeToolContext) {
   const calling = turn();
   return ({ userRevision }: { userRevision: number }) => {
-    requireCurrent();
+    requireNotes();
     if (calling && calling.memoryRevision !== userRevision)
       throw new Error(
         'The user edited your memory during this turn, so nothing was changed. You get their version with your next turn.',
@@ -511,6 +528,19 @@ function reviseCriteria(current: BotCommitment, inputs: readonly CriterionInput[
   return { criteria, removed: unused };
 }
 
+/** The user's message a new commitment comes from: the last with the words `asked`, also from before a restart, or the newest this turn answers. */
+function sourceOf(
+  service: BotService,
+  sourceMessageId: string | undefined,
+  asked: string | undefined,
+): string | undefined {
+  if (asked === undefined) return sourceMessageId;
+  const quoted = service.peek(({ conversation }) =>
+    conversation.findLast((message) => message.kind === 'user' && message.text.includes(asked)),
+  );
+  return quoted?.id ?? sourceMessageId;
+}
+
 async function saveItem(
   context: HomeToolContext,
   input: ItemSaveInput,
@@ -534,7 +564,7 @@ async function saveItem(
   }
   if (input.id === undefined) {
     const turn = context.turn();
-    const sourceMessageId = turn?.sourceMessageId;
+    const sourceMessageId = sourceOf(service, turn?.sourceMessageId, input.asked);
     if (!turn || !sourceMessageId) {
       throw new Error('A commitment answers something the user asked; save one after they ask.');
     }
@@ -558,7 +588,7 @@ async function saveItem(
       },
       requireCurrent,
     );
-    return { ...savedResult(service, commitmentId), next: SET_UP };
+    return savedResult(service, commitmentId);
   }
 
   const id = input.id;
@@ -683,10 +713,6 @@ async function withdrawChangeCards(service: BotService, id: string): Promise<voi
   for (const card of cards) await service.withdrawDecision(card.id);
 }
 
-/** Said when Home is about to choose how to split the work, since a model that queues it all loses hours to one stuck agent. */
-const SET_UP =
-  'Set the whole of it up in this turn. If it has several parts, start all of them now, side by side, that can be made without what another part makes. An order to land in is no reason to wait: each makes its part on its own branch, and one last child, lined up after them, lands them in that order. Leave a step that needs the user’s yes, such as a push to the default branch, out of their briefs and to that last child too.';
-
 function savedResult(service: BotService, commitmentId: string) {
   const saved = service.peek((bot) =>
     bot.commitments.find((item) => item.commitmentId === commitmentId),
@@ -726,4 +752,44 @@ function listItems({ service }: HomeToolContext, input: ItemListInput) {
   rows.sort((left, right) => right.changedAt - left.changedAt);
   const cursor = Math.max(since ?? 0, ...rows.map((row) => row.changedAt));
   return { items: rows, cursor: String(cursor) };
+}
+
+/** Without a request it lists who can be asked. The answer comes later, as an update. */
+async function askBot(
+  { service, desk, autonomy, turn, requireCurrent }: HomeToolContext,
+  { bot, request }: { bot?: string; request?: string },
+) {
+  requireCurrent();
+  if (!desk || !autonomy || !service.peek(({ asksBots }) => asksBots))
+    throw new Error('The user has not let you ask other Bots. They can turn it on in Customize.');
+  const others = desk.others();
+  if (bot === undefined || request === undefined) return { bots: others };
+  const asking = turn();
+  if (!asking) throw new Error('Ask during a turn of your own.');
+  if (asking.answersBot && !asking.messageIds?.length)
+    throw new Error(
+      'Another Bot’s answer woke this turn, so ask no Bot again in it. Tell the user instead.',
+    );
+  const found = others.filter(({ botId, name }) => botId === bot || name === bot);
+  if (found.length !== 1)
+    throw new Error(
+      `Name one Bot by its botId. These can be asked: ${JSON.stringify(found.length ? found : others)}`,
+    );
+  const requestId = await desk.ask(found[0].botId, request, autonomy());
+  return {
+    requestId,
+    status: 'waiting',
+    next: 'Its answer reaches you later as an update. Go on, or end your turn: do not wait here.',
+  };
+}
+
+async function cancelAsk(
+  { service, desk, requireCurrent }: HomeToolContext,
+  { requestId }: { requestId: string },
+) {
+  requireCurrent();
+  if (!desk || !service.peek(({ asks }) => asks?.some(({ id }) => id === requestId)))
+    throw new Error('You wait on no question with that requestId.');
+  await desk.settle(requestId, { state: 'cancelled', quiet: true });
+  return { status: 'cancelled' };
 }

@@ -79,6 +79,21 @@ flowchart LR
 - `session.withdrawSteer` carries `appSessionId`, `steerId`, and a `requestId`; `session.steerWithdrawn` echoes those identities with `withdrawn` and, on success, the full prompt text and mentions. True means the model cannot see the prompt: app-owned queued prompts are removed immediately; Claude harness-held steers require `cancelAsyncMessage` confirmation or a matching cancelled lifecycle frame. That confirmation survives provider shutdown. Codex and Droid harness-held steers return false. Lifecycle retains the latest 64 withdrawn or delivered outcomes per live session so repeated requests replay the receipt. The renderer keeps a lost withdrawal marked and retries once per bridge reconnect; it never infers withdrawal from the pending list. Pending summary rows publish `canWithdraw`; only listed steers offer Send now or take-back. Send now retains harness ownership until settlement even while the prompt also waits in `pendingSends`. Confirmed withdrawal settles the original steer without delivery or fallback requeue.
 - Workspace sessions pass their selected folder to Factory unchanged. Folder-less sessions remain `workspaceKind: none` in navigation, while their Factory runtime uses the app-owned `chats/` directory under `DROIDEX_USER_DATA_DIR`; DROIDEX creates it before opening the session, resumes the session from it (Claude Code files sessions under the directory they ran from), and never uses the user's home directory as an implicit workspace.
 
+### Voice input
+
+The desktop composer owns the focused dictation target. The renderer captures
+microphone audio only while recording, prepares 16 kHz PCM in a worker, and sends
+ordered pieces to a separate Electron utility process for local X-ASR recognition.
+Text is inserted at the captured caret without sending. Changing drafts,
+starting a voice call, cancelling, or closing the composer invalidates in-flight
+results. Long recordings cut at pauses or use overlapping bounded pieces; an
+uncertain boundary or failed piece is marked in the draft for review.
+
+The model is not bundled. A user starts its download from Settings; the main
+process retains resumable partial files and verifies each file's size and hash
+before use. After installation, recognition requires no network. The paired Remote
+client does not expose the desktop dictation API.
+
 ### Chat preferences
 
 `fastMode` and `contextWindowTokens` are per-chat preferences, independent of
@@ -124,6 +139,10 @@ validates commands and replays the first reply to a resent request ID. The
 renderer validates snapshots and replies with the shared Projects wire schemas.
 `ProjectWakeQueue` delivers messages, reports, timers and pull request updates
 one lead turn at a time. See [Projects](projects.md#waking-the-lead).
+`projects/designTasks` owns design tasks and their approval, reading canvases
+through `canvas/designStudio`; the renderer's `DesignCaptureHost` pictures their
+frames while no board shows them. See
+[Projects](projects.md#screens-before-code).
 
 `PrWatchService` keeps one durable watch per pull request in
 `pr-watches.sqlite`, with the chats that follow it. All watches share one timer
@@ -131,7 +150,8 @@ and one batched GitHub request; a PR is read in full only when that request
 shows it changed. A chat follows the PRs it opens and is never woken by them.
 Auto-fix is on for at most one chat per PR: once checks and reviewers are done,
 it wakes that chat with failing, stuck or passed checks, review comments and
-conflicts, after checking they still stand on the latest commit. A busy chat is
+conflicts, after checking they still stand on the latest commit. It names whoever
+commented without push access, so the agent asks before acting on their words. A busy chat is
 woken when it is free. An agent turns Auto-fix on only in a turn the user
 started and never moves it from another chat; the user's switch does both.
 Watches outlive turns, runtimes and restarts, and end when the PR merges or
@@ -1341,13 +1361,14 @@ Anchoring `require` is not a boundary on its own: node resolution also walks anc
 ## Update path
 
 Free macOS builds (self-signed when configured, otherwise ad-hoc) use Sparkle against architecture-specific,
-EdDSA-signed appcasts and ZIPs in the public
-`droidex-anas/droidex-releases` repository. With automatic updates on
+EdDSA-signed appcasts and ZIPs attached to this repository's GitHub releases.
+Installs up to 1.8.3 read the same feed from the `droidex-anas/droidex-releases`
+mirror. With automatic updates on
 (the default), DROIDEX checks for a new version and downloads it in the
 background, at most three times for one release; with them off, it does both only
 when the user asks. Either way it installs when they restart into it or next
 quit. The future Developer ID path uses `electron-updater` and
-`latest-mac.yml`. The source repository is never a client update feed.
+`latest-mac.yml`. The source archives GitHub adds to a release are never an update.
 
 `electron/appUpdater.cjs` owns the update from a found release to the restart
 and sends each state to the renderer, which shows it above the profile in the

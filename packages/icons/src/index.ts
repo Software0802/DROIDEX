@@ -13,3 +13,4 @@ export * from './modes.js';
 export * from './computer.js';
 export * from './chats.js';
 export * from './text.js';
+export * from './projects.js';

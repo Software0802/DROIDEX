@@ -371,6 +371,7 @@ export const SessionRow = memo(function SessionRow({
             e.currentTarget.select();
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'Enter') {
               renameHandled.current = true;
               onRenameCommit(session.appSessionId, e.currentTarget.value);

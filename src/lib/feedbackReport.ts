@@ -1,4 +1,9 @@
-import type { FeedbackReportReceipt, FeedbackReportRequest } from './desktopContract';
+import type {
+  FeedbackAttachments,
+  FeedbackAttachmentData,
+  FeedbackReportRequest,
+} from './desktopContract';
+import { desktopApi } from './desktop';
 import { getSessionLog, getCurrentAppState } from './rendererDiagnostics';
 
 export function feedbackDraftFromCommand(text: string): FeedbackReportRequest | null {
@@ -7,21 +12,28 @@ export function feedbackDraftFromCommand(text: string): FeedbackReportRequest | 
   return { category: match[1] === 'bug' ? 'bug' : 'other', description: match.at(2)?.trim() ?? '' };
 }
 
+export async function previewFeedbackAttachments(attachments: FeedbackAttachments) {
+  const desktop = desktopApi();
+  if (!desktop) throw new Error('Feedback is available only in the desktop app.');
+  const data: FeedbackAttachmentData = {};
+  if (attachments.sessionLog) data.sessionLog = getSessionLog();
+  if (attachments.appState) data.appState = { ...getCurrentAppState() };
+  return desktop.previewFeedbackAttachments(data, attachments.screenshot);
+}
+
 export async function submitFeedbackReport(
   report: FeedbackReportRequest,
-): Promise<FeedbackReportReceipt> {
-  if (typeof window === 'undefined')
-    throw new Error('Feedback is available only in the desktop app.');
-  const desktop = window.droidex;
-  if (!desktop) throw new Error('DROIDEX desktop bridge is unavailable.');
-
-  const enriched: FeedbackReportRequest = { ...report };
-  if (report.attachments) {
-    const data: Record<string, unknown> = {};
-    if (report.attachments.sessionLog) data.sessionLog = getSessionLog();
-    if (report.attachments.appState) data.appState = getCurrentAppState();
-    if (Object.keys(data).length > 0) enriched.attachmentData = data;
-  }
-
-  return desktop.submitFeedbackReport(enriched);
+  preview: FeedbackAttachmentData,
+  attachments: FeedbackAttachments,
+) {
+  const desktop = desktopApi();
+  if (!desktop) throw new Error('Feedback is available only in the desktop app.');
+  const data: FeedbackAttachmentData = {};
+  if (attachments.sessionLog) data.sessionLog = preview.sessionLog;
+  if (attachments.appState) data.appState = preview.appState;
+  if (attachments.screenshot) data.screenshot = preview.screenshot;
+  return desktop.submitFeedbackReport({
+    ...report,
+    attachmentData: Object.keys(data).length ? data : undefined,
+  });
 }

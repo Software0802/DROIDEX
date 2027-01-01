@@ -15,12 +15,55 @@ import { leadAgent } from './projectNames';
 
 const LIBRARY_CHANGE_COALESCE_MS = 180;
 
+/** Returned when an output has no verifiable task or lead session provenance. */
+export const UNKNOWN_OUTPUT_SOURCE = 'Unknown source';
+
+/** Hide the task ID used by older exports while keeping their Library records intact. */
+export function withTaskOutputTitles(project: ProjectView, artifacts: readonly ArtifactRecord[]) {
+  const taskOf = tasksBySession(project);
+  return artifacts.map((artifact) => {
+    const task = artifact.appSessionId ? taskOf.get(artifact.appSessionId) : undefined;
+    if (!task) return artifact;
+    const prefix = `${task.id} `;
+    return artifact.title.startsWith(prefix)
+      ? { ...artifact, title: artifact.title.slice(prefix.length) }
+      : artifact;
+  });
+}
+
+export interface ProjectOutputsRead {
+  artifacts: ArtifactRecord[];
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Reads a Project's Library outputs without hiding search failures as empty. */
+export async function loadProjectOutputs(
+  projectId: string,
+  search: typeof searchLibraryArtifacts = searchLibraryArtifacts,
+): Promise<ArtifactRecord[]> {
+  const found = await search({ projectId, uploads: 'exclude' });
+  return found.filter(({ tags }) => !(tags.length === 1 && tags[0] === 'workspace'));
+}
+
 /* What the Project saved to the Library for the user. The Library leaves out
    the team's own files (the plan, handoffs and evidence); files it only
    collected from a worker's checkout are left out here. */
-export function useProjectOutputs(project: ProjectView): ArtifactRecord[] {
-  const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([]);
+export function useProjectOutputs(project: ProjectView): ProjectOutputsRead {
+  const [state, setState] = useState<{
+    projectId: string;
+    artifacts: ArtifactRecord[];
+    loading: boolean;
+    error: string | null;
+  }>({
+    projectId: project.id,
+    artifacts: [],
+    loading: true,
+    error: null,
+  });
   const [libraryRevision, setLibraryRevision] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   const { id, updatedAt } = project;
   // A worker can save an output without the project itself changing.
   useEffect(() => {
@@ -39,19 +82,40 @@ export function useProjectOutputs(project: ProjectView): ArtifactRecord[] {
   }, []);
   useEffect(() => {
     let current = true;
-    searchLibraryArtifacts({ projectId: id, uploads: 'exclude' }).then(
-      (found) => {
+    setState((previous) => ({
+      projectId: id,
+      artifacts: previous.projectId === id ? previous.artifacts : [],
+      loading: true,
+      error: previous.projectId === id ? previous.error : null,
+    }));
+    loadProjectOutputs(id).then(
+      (artifacts) => {
         if (!current) return;
-        setArtifacts(found.filter(({ tags }) => !(tags.length === 1 && tags[0] === 'workspace')));
+        setState({ projectId: id, artifacts, loading: false, error: null });
       },
-      // Outputs are extras: the Library being unreachable leaves them out.
-      () => undefined,
+      (failure: unknown) => {
+        if (!current) return;
+        const message = failure instanceof Error ? failure.message : String(failure);
+        setState((previous) => ({
+          projectId: id,
+          artifacts: previous.projectId === id ? previous.artifacts : [],
+          loading: false,
+          error: message || "Couldn't load outputs.",
+        }));
+      },
     );
     return () => {
       current = false;
     };
-  }, [id, updatedAt, libraryRevision]);
-  return artifacts;
+  }, [id, updatedAt, libraryRevision, attempt]);
+  return {
+    artifacts: state.projectId === id ? state.artifacts : [],
+    loading: state.loading,
+    error: state.projectId === id ? state.error : null,
+    retry: () => {
+      setAttempt((count) => count + 1);
+    },
+  };
 }
 
 // The task each worker's chat works on.
@@ -63,18 +127,30 @@ function tasksBySession(project: ProjectView): Map<string, ProjectTaskView> {
   return taskOf;
 }
 
-/** Who made an output, as the panel names them: the task it came from, else the lead. */
-export function outputSource(project: ProjectView, artifact: ArtifactRecord): string {
-  return tasksBySession(project).get(artifact.appSessionId ?? '')?.title ?? leadAgent(project).name;
+function isLeadSession(project: ProjectView, sessionId: string | undefined): boolean {
+  if (!sessionId) return false;
+  if (project.lead.appSessionId === sessionId) return true;
+  return (project.earlierLeads ?? []).some((lead) => lead.appSessionId === sessionId);
 }
 
-/** The outputs under the task each came from, in the order the outputs come. */
+/** Who made an output: its worker's task, a confirmed lead session, or unknown when provenance is missing. */
+export function outputSource(project: ProjectView, artifact: ArtifactRecord): string {
+  const sessionId = artifact.appSessionId;
+  if (!sessionId) return UNKNOWN_OUTPUT_SOURCE;
+  const task = tasksBySession(project).get(sessionId);
+  if (task) return task.title;
+  if (isLeadSession(project, sessionId)) return leadAgent(project).name;
+  return UNKNOWN_OUTPUT_SOURCE;
+}
+
+/** The outputs under their verified source, in the order the outputs come. */
 export function outputsBySource(project: ProjectView, artifacts: readonly ArtifactRecord[]) {
   const taskOf = tasksBySession(project);
   const groups = new Map<string, { key: string; source: string; artifacts: ArtifactRecord[] }>();
   for (const artifact of artifacts) {
-    const task = taskOf.get(artifact.appSessionId ?? '');
-    const key = task?.id ?? 'lead';
+    const sessionId = artifact.appSessionId;
+    const task = sessionId ? taskOf.get(sessionId) : undefined;
+    const key = task?.id ?? (isLeadSession(project, sessionId) ? 'lead' : 'unknown');
     const group = groups.get(key) ?? {
       key,
       source: outputSource(project, artifact),

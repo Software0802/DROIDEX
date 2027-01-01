@@ -1,3 +1,5 @@
+import type { BotClient } from '../../../features/bot/client';
+import { useBotClient } from '../../../features/bot/bot';
 import { ExternalLink, Monitor } from '@droidex/icons';
 import type { BotDecisionChoice, BotDecisionView, BotSnapshot } from '@droidex/protocol';
 import { PR_STATE_BADGE } from '../../../features/pull-requests/lib/prStateBadge';
@@ -46,6 +48,7 @@ export function DecisionItem({
   last: boolean;
   arriving: boolean;
 }) {
+  const bot = useBotClient();
   const { subject } = decision;
   if (subject.kind === 'user-choice')
     return (
@@ -68,7 +71,7 @@ export function DecisionItem({
             state,
           }}
           from={from}
-          answers={answersFor(decision)}
+          answers={answersFor(bot, decision)}
         />
       );
     case 'gate-request':
@@ -82,7 +85,7 @@ export function DecisionItem({
             state,
           }}
           from={from}
-          answers={answersFor(decision)}
+          answers={answersFor(bot, decision)}
         />
       );
     case 'app-use': {
@@ -98,7 +101,7 @@ export function DecisionItem({
             state,
           }}
           from={from}
-          answers={appAnswers(decision, subject)}
+          answers={appAnswers(bot, decision, subject)}
         />
       );
     }
@@ -137,6 +140,7 @@ function Asker({
 }
 
 function answer(
+  bot: BotClient,
   decision: BotDecisionView,
   label: string,
   variant: ApprovalAnswer['variant'],
@@ -146,35 +150,40 @@ function answer(
     label,
     variant,
     onPick: () => {
-      void settle(decision, { kind });
+      void settle(bot, decision, { kind });
     },
   };
 }
 
 const canAnswer = ({ awaitsUser, state }: BotDecisionView) => awaitsUser || state === 'settling';
 
-const laterFor = (decision: BotDecisionView): ApprovalAnswer[] =>
-  decision.state === 'deferred' ? [] : [answer(decision, 'Later', 'ghost', 'later')];
+const laterFor = (bot: BotClient, decision: BotDecisionView): ApprovalAnswer[] =>
+  decision.state === 'deferred' ? [] : [answer(bot, decision, 'Later', 'ghost', 'later')];
 
-function answersFor(decision: BotDecisionView): ApprovalAnswer[] {
+function answersFor(bot: BotClient, decision: BotDecisionView): ApprovalAnswer[] {
   if (!canAnswer(decision)) return [];
   return [
-    answer(decision, 'Approve', 'success', 'approve'),
-    answer(decision, 'Deny', 'danger', 'deny'),
-    ...laterFor(decision),
+    answer(bot, decision, 'Approve', 'success', 'approve'),
+    answer(bot, decision, 'Deny', 'danger', 'deny'),
+    ...laterFor(bot, decision),
   ];
 }
 
-function appAnswers(decision: BotDecisionView, { access }: SubjectOf<'app-use'>): ApprovalAnswer[] {
+function appAnswers(
+  bot: BotClient,
+  decision: BotDecisionView,
+  { access }: SubjectOf<'app-use'>,
+): ApprovalAnswer[] {
   if (!canAnswer(decision)) return [];
-  const no = answer(decision, 'Don’t allow', 'danger', 'deny');
+  const no = answer(bot, decision, 'Don’t allow', 'danger', 'deny');
   // It asks for the level itself, so its one yes already lasts.
-  if (access) return [answer(decision, 'Allow', 'success', 'approve'), no, ...laterFor(decision)];
+  if (access)
+    return [answer(bot, decision, 'Allow', 'success', 'approve'), no, ...laterFor(bot, decision)];
   return [
-    answer(decision, 'Allow once', 'success', 'approve'),
-    answer(decision, 'Always allow', 'secondary', 'always'),
+    answer(bot, decision, 'Allow once', 'success', 'approve'),
+    answer(bot, decision, 'Always allow', 'secondary', 'always'),
     no,
-    ...laterFor(decision),
+    ...laterFor(bot, decision),
   ];
 }
 
@@ -199,6 +208,7 @@ function MergeCard({
   decision: BotDecisionView;
   subject: SubjectOf<'merge'>;
 }) {
+  const bot = useBotClient();
   const merged = decision.result === 'merged';
   const { icon: Icon, tone } = PR_STATE_BADGE[merged ? 'merged' : 'open'];
   const settling = decision.state === 'settling';
@@ -225,7 +235,7 @@ function MergeCard({
               variant="success"
               loading={settling}
               onClick={() => {
-                void settle(decision, { kind: 'approve' });
+                void settle(bot, decision, { kind: 'approve' });
               }}
             >
               Merge into {subject.base}
@@ -233,12 +243,12 @@ function MergeCard({
             <Button
               disabled={settling}
               onClick={() => {
-                void settle(decision, { kind: 'deny' });
+                void settle(bot, decision, { kind: 'deny' });
               }}
             >
               Don’t merge
             </Button>
-            {laterFor(decision).map(({ label, variant, onPick }) => (
+            {laterFor(bot, decision).map(({ label, variant, onPick }) => (
               <Button key={label} variant={variant} disabled={settling} onClick={onPick}>
                 {label}
               </Button>

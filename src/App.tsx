@@ -62,6 +62,7 @@ import { ChatTiles } from './features/tabs/ChatTiles';
 import { DesignDropTarget } from './features/tabs/DesignDropTarget';
 import { activeGrid, activeProduct, mainRowLeadPx, showsTabStrip } from './features/tabs/tabStrip';
 import RuntimeStatusBanner from './components/RuntimeStatusBanner';
+import { usePrivacyMode } from './lib/privacyMode';
 import { startAutomaticAppUpdates } from './lib/appUpdate';
 import { toast } from './lib/toast';
 import type { WorkspaceScope } from './lib/workspaces';
@@ -106,6 +107,7 @@ import { Announcements } from './features/announcements/Announcements';
 import { OnboardingLazyHost } from './components/onboarding/OnboardingLazyHost';
 import { PhoneNavControls, PhoneNavProvider, usePhoneNav } from './components/PhoneNavControls';
 import { SettingsLazyHost } from './components/SettingsLazyHost';
+import { DesignCaptures } from './features/projects/DesignCaptures';
 import {
   PanelSkeleton,
   PullRequestsSkeleton,
@@ -171,6 +173,7 @@ if (window.matchMedia(PHONE_QUERY).matches) {
 }
 const LazyPhoneNavDrawer = lazy(() => import('./components/PhoneNavDrawer'));
 const LazySimulatorOpener = lazy(() => import('./components/simulator/SimulatorOpener'));
+const LazyImportFinished = lazy(() => import('./components/onboarding/ImportFinished'));
 const LazyPublicProfileKeeper = lazy(() =>
   import('./features/profile/PublicProfileKeeper').then((module) => ({
     default: module.PublicProfileKeeper,
@@ -716,36 +719,30 @@ function AppShell() {
     return stopReconnectRefresh;
   }, [embedded, store]);
 
-  // App update discovery must never wait on CLI/env probing: that work can be
-  // slow or unavailable, while the verified appcast is independent.
-  useEffect(() => {
-    if (embedded) return;
-    if (!onboard.ready || !onboard.onboarding?.completed) return;
-    if (onboard.onboarding.appAutoUpdate === false) return;
-    return startAutomaticAppUpdates();
-  }, [embedded, onboard.ready, onboard.onboarding?.completed, onboard.onboarding?.appAutoUpdate]);
+  const privacyMode = usePrivacyMode();
+  const automaticUpdates =
+    !embedded && !privacyMode && onboard.ready && onboard.onboarding?.completed === true;
+  const updateApp = automaticUpdates && onboard.onboarding?.localAppAutoUpdate === true;
 
-  // Optional CLI maintenance still waits for environment detection, but it no
-  // longer gates app update discovery or the sidebar update button.
+  // App update discovery must never wait on CLI/env probing.
   useEffect(() => {
-    if (embedded || cliLaunchHandled.current) return;
-    if (!onboard.ready || !onboard.onboarding?.completed) return;
-    // Defer until env detection lands so the CLI auto-update isn't skipped by a
-    // race where this runs before `env` arrives.
+    if (updateApp) return startAutomaticAppUpdates();
+  }, [updateApp]);
+
+  // Don't queue automatic maintenance while disconnected. Privacy Mode may
+  // change before the bridge comes back.
+  const updateClis = automaticUpdates && runtimeHealth.transport === 'connected';
+  useEffect(() => {
+    if (!updateClis || cliLaunchHandled.current || !onboard.onboarding) return;
     const wantsCliAutoUpdate = onboard.onboarding.cliAutoUpdate !== false;
     if (wantsCliAutoUpdate && !onboard.env) return;
     cliLaunchHandled.current = true;
     if (wantsCliAutoUpdate && onboard.env?.cli.present) {
       updateCli(onboard.onboarding.installChannel);
     }
-  }, [embedded, onboard.ready, onboard.onboarding, onboard.env]);
+  }, [updateClis, onboard.onboarding, onboard.env]);
 
-  useHarnessCliAutoUpdate(
-    !embedded &&
-      onboard.ready &&
-      onboard.onboarding?.completed === true &&
-      onboard.onboarding.harnessCliAutoUpdate !== false,
-  );
+  useHarnessCliAutoUpdate(updateClis && onboard.onboarding?.harnessCliAutoUpdate !== false);
 
   // Surface the result of a background CLI update.
   useEffect(() => {
@@ -1440,6 +1437,7 @@ function AppShell() {
               <LazyCanvasChatBootstrap clientRef={clientRef} appSessionId={request.appSessionId} />
             </Suspense>
           ))}
+        {!embedded && <DesignCaptures />}
         {!embedded && <OutsideSecrets />}
         <ArtifactViewer />
         <OpenedFilesHost />
@@ -1463,9 +1461,13 @@ function AppShell() {
       {/* Setup makes the app behind it inert, so it and what can show over it
           stand beside the app rather than in it. */}
       <Toaster />
-      <Suspense fallback={null}>
+      <LazyBoundary
+        onError={() => {
+          toast.error('Device approvals could not be loaded. Reload the window to retry.');
+        }}
+      >
         <LazyRemoteApprovalPanel />
-      </Suspense>
+      </LazyBoundary>
       {!isRemoteClient() && (
         <Suspense fallback={null}>
           <LazySimulatorOpener />
@@ -1474,6 +1476,7 @@ function AppShell() {
       {!isRemoteClient() && !embedded && (
         <Suspense fallback={null}>
           <LazyPublicProfileKeeper />
+          <LazyImportFinished />
         </Suspense>
       )}
       {!embedded && !isRemoteClient() && onboard.ready && <Announcements afterSetup={showWizard} />}

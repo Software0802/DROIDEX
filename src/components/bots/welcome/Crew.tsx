@@ -11,7 +11,7 @@ import {
   type ProviderKind,
   type BotHomeHarness,
 } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient } from '../../../features/bot/bot';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../../../features/providers/providerIdentity';
 import { ModelIcon } from '../../ModelIcon';
 import { Switch } from '../../Switch';
@@ -48,6 +48,7 @@ export function Crew({
   customize,
   statuses,
   channels,
+  platform,
   onLogins,
   onThinksWith,
   say,
@@ -63,10 +64,12 @@ export function Crew({
   customize: BotSnapshot['customize'];
   statuses: AgentStatuses;
   channels: readonly InstallChannel[];
+  platform: string | undefined;
   onLogins: (logins: BotDelegation['logins']) => void;
   onThinksWith: (agent: BotHomeHarness) => void;
   say: (line: string, reaction?: BotReaction) => void;
 }) {
+  const bot = useBotClient();
   const gathering = step === 'team';
   const thinking = step === 'thinks';
   // Signing in happens in a terminal, so look again each time you come back from one.
@@ -146,7 +149,7 @@ export function Crew({
               on={on}
               canJoin={canJoin}
               word={statusWord(agent, customize, statuses)}
-              command={canJoin ? undefined : setUpCommand(agent, statuses, channels)}
+              command={canJoin ? undefined : setUpCommand(agent, statuses, channels, platform)}
               onToggle={(enabled) => {
                 const next = allow(logins, accounts, enabled);
                 if (!firstToThink(customize, next) && firstToThink(customize, logins)) {
@@ -338,9 +341,10 @@ function setUpCommand(
   agent: ProviderKind,
   statuses: AgentStatuses,
   channels: readonly InstallChannel[],
+  platform: string | undefined,
 ): string | undefined {
   const { state } = statuses[agent];
   if (state === 'signin') return HARNESSES[agent].signIn.command;
-  if (state === 'missing') return installOptions(agent, channels).at(0)?.command;
+  if (state === 'missing') return installOptions(agent, channels, platform).at(0)?.command;
   return undefined;
 }

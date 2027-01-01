@@ -19,6 +19,7 @@ export function toastMessageForEvent(ev: ServerEvent): string | undefined {
       ev.code === 'session.autonomy_update_failed' ||
       ev.code === 'session.model_update_failed' ||
       ev.code === 'session.create_failed' ||
+      ev.code === 'session.resume_failed' ||
       ev.code === 'interaction.answer_unrecorded')
   ) {
     return ev.message;
@@ -134,6 +135,13 @@ export function adaptEvent(ev: ServerEvent): Action | null {
           type: 'SESSION_CREATE_FAILED',
           clientRef: ev.clientRef,
           message: ev.message,
+        };
+      }
+      if (ev.code === 'session.send_failed' && ev.appSessionId && ev.requestId) {
+        return {
+          type: 'SESSION_SEND_FAILED',
+          appSessionId: ev.appSessionId,
+          requestId: ev.requestId,
         };
       }
       if (ev.recoverable) return null;

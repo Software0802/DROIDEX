@@ -12,8 +12,10 @@ function composerOf(page: Page): Locator {
   return page.getByRole('textbox', { name: 'Prompt' });
 }
 
-async function startComposerTurn(page: Page) {
+async function sendFirstPrompt(page: Page) {
   const submissions: ClientCommand[] = [];
+  let openChat: (() => void) | undefined;
+  let send: ((event: ServerEvent) => void) | undefined;
   let finishFirstTurn: (() => void) | undefined;
   await page.routeWebSocket(
     (url) => url.searchParams.has('bridgeProtocol'),
@@ -21,9 +23,11 @@ async function startComposerTurn(page: Page) {
       socket.onMessage((message) => {
         if (typeof message !== 'string') return;
         const command = JSON.parse(message) as ClientCommand;
-        if (command.type === 'session.send') submissions.push(command);
+        if (command.type === 'session.send' || command.type === 'question.respond')
+          submissions.push(command);
         if (command.type !== 'session.create') return;
         submissions.push(command);
+        if (submissions.length > 1) return;
         const event: ServerEvent = {
           type: 'session.created',
           clientRef: command.clientRef,
@@ -47,10 +51,11 @@ async function startComposerTurn(page: Page) {
             }),
           );
         };
+        send = emit;
         finishFirstTurn = () => {
           emit({ type: 'session.updated', session: { ...event.session, streaming: false } });
         };
-        emit(event);
+        openChat = () => emit(event);
       });
     },
   );
@@ -63,10 +68,45 @@ async function startComposerTurn(page: Page) {
     .poll(() => submissions)
     .toMatchObject([{ type: 'session.create', goal: 'ship **now**' }]);
   await expect(composer).not.toContainText('ship now');
-  await expect(page.getByRole('button', { name: 'Stop turn' })).toBeVisible();
-  if (!finishFirstTurn) throw new Error('The test chat did not start a turn');
-  return { composer, submissions, finishFirstTurn };
+  if (!openChat || !finishFirstTurn || !send) throw new Error('The test chat did not start a turn');
+  return { composer, submissions, openChat, finishFirstTurn, send };
 }
+
+async function startComposerTurn(page: Page) {
+  const turn = await sendFirstPrompt(page);
+  turn.openChat();
+  await expect(page.getByRole('button', { name: 'Stop turn' })).toBeVisible();
+  return turn;
+}
+
+test('typing through an incoming question cannot answer it, but its own field works immediately', async ({
+  page,
+}) => {
+  const { composer, submissions, send } = await startComposerTurn(page);
+  await composer.fill('Please ');
+  send({
+    type: 'question.requested',
+    question: {
+      appSessionId: 'composer-test-chat',
+      requestId: 'database',
+      questions: [{ index: 0, question: 'Which database?', options: [{ label: 'Alpha' }] }],
+    },
+  });
+  const answer = page.getByRole('textbox', { name: 'Your own answer' });
+  await expect(answer).toBeVisible();
+  await page.keyboard.type('be careful 1');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeDisabled();
+
+  await answer.click();
+  await page.keyboard.type('beta1');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(() => submissions.slice(1))
+    .toMatchObject([
+      { type: 'question.respond', cancelled: false, answers: [{ selected: [], custom: 'beta1' }] },
+    ]);
+});
 
 test('composer drafts stay with their chats across switching and reload', async ({ page }) => {
   const sessions = [
@@ -207,10 +247,90 @@ test('the first prompt opens a chat and a queued follow-up waits for its turn', 
     .toEqual({
       type: 'session.send',
       appSessionId: 'composer-test-chat',
+      requestId: expect.stringMatching(/^local-q-/),
       text: 'Keep going',
       typed: true,
     });
   await expect(queue).not.toBeVisible();
+});
+
+test('pressing Enter twice sends one draft and retyping the same words sends another', async ({
+  page,
+}) => {
+  const { composer, submissions, finishFirstTurn } = await startComposerTurn(page);
+  finishFirstTurn();
+  await expect(page.getByRole('button', { name: 'Stop turn' })).toHaveCount(0);
+
+  await composer.fill('Keep going');
+  await composer.evaluate(async (editor) => {
+    const sent = Promise.withResolvers<void>();
+    const send = WebSocket.prototype.send;
+    const enter = () =>
+      editor.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    try {
+      WebSocket.prototype.send = function (data) {
+        send.call(this, data);
+        if (typeof data === 'string' && JSON.parse(data).type === 'session.send') sent.resolve();
+      };
+      enter();
+      await sent.promise;
+    } finally {
+      WebSocket.prototype.send = send;
+    }
+    // Let the send promises settle without yielding to the render that clears the draft.
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    enter();
+  });
+  await expect(composer).not.toContainText('Keep going');
+  const message = { type: 'session.send', appSessionId: 'composer-test-chat', text: 'Keep going' };
+  await expect.poll(() => submissions.slice(1)).toMatchObject([message]);
+
+  await composer.fill('Keep going');
+  await composer.press('Enter');
+  await expect(composer).not.toContainText('Keep going');
+  await expect.poll(() => submissions.slice(1)).toMatchObject([message, message]);
+});
+
+test('opening the first chat and remounting its pane cannot resend a pending draft', async ({
+  page,
+}) => {
+  const saved = Promise.withResolvers<string>();
+  const { composer, submissions, openChat, finishFirstTurn } = await sendFirstPrompt(page);
+  await composer.fill('Read my notes');
+  await pasteAttachment(page, () => saved.promise);
+  await composer.press('Enter');
+
+  openChat();
+  const working = page.getByTestId('chat-view').getByText('Working', { exact: true });
+  await expect(working).toBeVisible();
+  finishFirstTurn();
+  await expect(working).toHaveCount(0);
+  await expect(composer).toHaveText('Read my notes');
+  await composer.press('Enter');
+
+  // Switching tabs unmounts the split pane while its attachment is still saving.
+  await page.keyboard.press('ControlOrMeta+d');
+  await expect(composer).toHaveCount(2);
+  await page.keyboard.press('ControlOrMeta+t');
+  await expect(composer).toHaveCount(1);
+  await page.getByRole('tab').first().click();
+  await expect(composer).toHaveCount(2);
+  const original = composer.first();
+  await expect(original).toHaveText('Read my notes');
+  await original.press('Enter');
+  saved.resolve('/tmp/notes.txt');
+
+  await expect(original).not.toContainText('Read my notes');
+  await original.fill('Continue here');
+  await original.press('Enter');
+  await expect
+    .poll(() => submissions.slice(1))
+    .toMatchObject([
+      { type: 'session.create', goal: 'Read my notes\n\n@/tmp/notes.txt' },
+      { type: 'session.send', appSessionId: 'composer-test-chat', text: 'Continue here' },
+    ]);
 });
 
 test('a queued follow-up sends when its attachment finishes after the current turn', async ({
@@ -236,7 +356,9 @@ test('a queued follow-up sends when its attachment finishes after the current tu
       {
         type: 'session.send',
         appSessionId: 'composer-test-chat',
+        requestId: expect.stringMatching(/^local-q-/),
         text: 'Read my notes\n\n@/tmp/notes.txt',
+        fileBlock: { paths: ['/tmp/notes.txt'], after: 0 },
       },
     ]);
   await expect(page.getByText('Queued · sends after the current turn')).not.toBeVisible();
@@ -287,6 +409,7 @@ test('a long paste becomes a chip that can be edited, queued, taken back and sen
     .toEqual({
       type: 'session.send',
       appSessionId: 'composer-test-chat',
+      requestId: expect.stringMatching(/^local-q-/),
       text: [
         'Explain this log',
         '',

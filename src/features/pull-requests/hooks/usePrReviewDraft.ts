@@ -2,10 +2,10 @@ import { useCallback } from 'react';
 
 import { useStoreDispatch, useStoreSelector } from '../../../hooks/useStore';
 import type { DiffLineTarget } from '../../../components/environment/DiffBody';
-import { emptyPrReviewDraft } from '../lib/prAnnotations';
+import { emptyPrReviewDraft, type PrLineAnnotation } from '../lib/prAnnotations';
 import { prReviewKey } from '../lib/prReviewState';
 
-// The review draft (line annotations and viewed-file marks) for one pull
+// The review draft (comment, line annotations and viewed-file marks) for one pull
 // request, backed by the root store so it survives leaving the workspace and
 // the summary/code tab switch. Never persisted: it is reading state.
 export function usePrReviewDraft(cwd: string, number: number) {
@@ -48,6 +48,15 @@ export function usePrReviewDraft(cwd: string, number: number) {
     dispatch({ type: 'PR_REVIEW_NOTES_CLEAR', key });
   }, [dispatch, key]);
 
+  const restoreNotes = useCallback(
+    (annotations: readonly PrLineAnnotation[]) => {
+      for (const annotation of annotations) {
+        dispatch({ type: 'PR_REVIEW_NOTE_ADD', key, annotation, preserveExisting: true });
+      }
+    },
+    [dispatch, key],
+  );
+
   const toggleViewed = useCallback(
     (path: string) => {
       dispatch({ type: 'PR_FILE_VIEWED_TOGGLE', key, path });
@@ -55,5 +64,29 @@ export function usePrReviewDraft(cwd: string, number: number) {
     [dispatch, key],
   );
 
-  return { draft, addNote, updateNote, removeNote, clearNotes, toggleViewed };
+  const writeComment = useCallback(
+    (comment: string) => {
+      dispatch({ type: 'PR_COMMENT_WRITE', key, comment });
+    },
+    [dispatch, key],
+  );
+
+  const clearPostedComment = useCallback(
+    (comment: string) => {
+      dispatch({ type: 'PR_COMMENT_POSTED', key, comment });
+    },
+    [dispatch, key],
+  );
+
+  return {
+    writeComment,
+    clearPostedComment,
+    draft,
+    addNote,
+    updateNote,
+    removeNote,
+    clearNotes,
+    restoreNotes,
+    toggleViewed,
+  };
 }

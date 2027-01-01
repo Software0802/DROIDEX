@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BOT_INSTRUCTIONS_LIMIT, type BotSnapshot } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient } from '../../../features/bot/bot';
 import { toast } from '../../../lib/toast';
 import { Button } from '../../ui/Button';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../ui/Dialog';
@@ -10,8 +10,9 @@ import { openDialog } from './botUi';
 
 const COUNT = new Intl.NumberFormat();
 
-/** Your standing rules for the bot, in your own words, as in Dots. */
+/** What the Bot does and your standing rules for it, in your own words, as in Dots. */
 export function InstructionsDialog({ snapshot }: { snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   /** What yours would replace. */
   const [saved, setSaved] = useState(snapshot.instructions);
   const [text, setText] = useState(saved.text);
@@ -41,7 +42,7 @@ export function InstructionsDialog({ snapshot }: { snapshot: BotSnapshot }) {
   return (
     <Dialog onClose={close} size="content">
       <div className="flex items-baseline justify-between gap-4">
-        <DialogTitle>Instructions</DialogTitle>
+        <DialogTitle>Role</DialogTitle>
         <p className="text-caption tabular-nums text-muted" aria-live="polite">
           {COUNT.format(text.length)} / {COUNT.format(BOT_INSTRUCTIONS_LIMIT)}
         </p>
@@ -51,7 +52,7 @@ export function InstructionsDialog({ snapshot }: { snapshot: BotSnapshot }) {
           value={text}
           rows={14}
           maxLength={BOT_INSTRUCTIONS_LIMIT}
-          aria-label="Instructions"
+          aria-label="Role"
           placeholder="Tell it how you like things done."
           onChange={(event) => {
             setText(event.target.value);

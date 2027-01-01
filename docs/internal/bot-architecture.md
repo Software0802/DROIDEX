@@ -32,7 +32,7 @@ never has to open a child.
 | Delegation | Children are routed per assignment across enabled harnesses by capability, suitability, quota, reset time and continuity. Explicit user choices win. A child's harness and account are fixed at launch. |
 | Tools | `chat_*` for delegated threads, `item_*` for commitments and evidence, `route`, PR tools, watches, artifacts, `ask_user`. Typed inputs, stable references, never a title as a target. |
 | Questions | Children's questions go to Bot first. Bot's answer is a normal user-role turn labelled "answered by the bot" and never counts as consent. |
-| Gates | Merge to default branch, deploy, publish, act outside the authorized repository: only an authenticated user decision tied to request IDs, or a current user-written standing rule. Classified by effect, enforced before the effect, bundled in one Home message. |
+| Gates | A merge or push into a default branch: only an authenticated user decision tied to request IDs. Classified by effect, enforced before the effect, bundled in one Home message. Everything else is Bot's to decide (4.3). |
 | Hooks and wakes | Reuse sidecar lifecycle hooks. Node compares PR, CI, source and timer revisions; models are woken only for actionable change. No fixed caps on wakes, turns, children, PRs or retries; a user quota line replaces them. |
 | Budget | Stop starting new work at a user-set share of each quota window across Home and children. Pause new dispatch once, notify once, keep recording, recheck at reset. |
 | Commitments | Waiting, ready, running, verified complete, needs user, paused, failed, cancelled. Completion only through `item_finish` with evidence the sidecar can retrieve. |
@@ -54,7 +54,7 @@ These are product scope choices. Each is the smaller safe default.
 
 | Specification | Beta | Why |
 | --- | --- | --- |
-| Home and children at maximum autonomy | Home works in a folder of its own at `high` (4.3). Review, investigate and write children change no files and run no commands that do. All but Devin's readers can use the browser, and apps the user allows (4.3). An `implement` child writes code on any harness, at the autonomy Bot picks for it, `high` when it names none (4.3) | The user sees what a child may do and can hold it lower. Merges, deploys and other gated steps wait for the user at every level. |
+| Home and children at maximum autonomy | Home works in a folder of its own at `high` (4.3). Review, investigate and write children change no files and run no commands that do. All but Devin's readers can use the browser, and apps the user allows (4.3). An `implement` child writes code on any harness, at the autonomy Bot picks for it, `high` when it names none (4.3) | The user sees what a child may do and can hold it lower. A merge into a default branch waits for the user at every level. |
 | Budget | A quota stop line (4.10); daily spend caps and reservations deferred | A reading is an aggregate per account; no harness reports per-turn cost in advance. |
 | Rename from Home or Customize | Customize only; in Home, Bot points to Customize | Settings change only through authenticated bridge commands (4.4). |
 | Taking over a chat the user started | Deferred; a child starts from its branch or pull request with `from` | A chat's owner decides who may message, stop and answer for it, and that must never change under the user. |
@@ -84,7 +84,7 @@ owner for that job.
 | `classifyApproval`, `worktreeGateContext`, `requestsSandboxAccess` | `sidecar/src/projects/gateApproval.ts` | **Reuse as is** for classification only. Classification is not containment (4.3). |
 | `classifyGatePrompt`, `GateKind` | `sidecar/src/projects/gateNet.ts` | **Reuse.** |
 | `ProjectCommandGrant`, `consumeCommandGrant` | `sidecar/src/projects/types.ts`, `sidecar/src/projects/ProjectService.ts` | **Pattern** for Bot's one-shot grants, with the eligibility rules in 4.4. |
-| `rankHarnesses`, `classifyModelCost` | `sidecar/src/projects/routing.ts` | **Not used for ranking**; see 4.9. |
+| `routeWork`, `classifyModelCost` | `sidecar/src/projects/dispatchRouting.ts`, `sidecar/src/projects/leadModel.ts` | **Not used for ranking**; see 4.9. |
 | `createThreadWorkspace`, `removeThreadWorkspace` | `sidecar/src/projects/threadWorkspace.ts` | **Extend.** Today it picks the branch and path during creation (`freeBranch`, `freeWorktreePath`, lines 38 to 63). Bot allocates both in its launch intent first, so creation takes an exact branch and path and fails if either is taken by anything else. |
 | port ranges | `sidecar/src/projects/portRanges.ts` | **Reuse.** |
 | harness failure parsing | `sidecar/src/projects/harnessFailures.ts` | **Reuse** the parsing (limit, sign-out, reset time). Bot never moves a child. |
@@ -174,9 +174,19 @@ orchestration (observing sessions, delivery, Home replacement) and writes
 only through `BotService`. Bot is not a Project and no shared worker core is
 extracted.
 
-Every DROIDEX has one Bot. It starts no session before the user opens it, and
-reads nothing of their chats before they have met it, which
-`profile.appearance` records.
+A DROIDEX has one Bot of its own and any number the user makes. Each has its
+own store file, `BotService` and `BotRuntime`, so one Bot's code never holds
+what another saved. `Bots` (`sidecar/src/bot/Bots.ts`) only finds the Bot a
+command or session names; nothing falls back to another Bot. They share one
+write queue, the account admission limits and the check that no two write to
+the same files. DROIDEX's own Bot starts no session before the user opens it,
+and reads nothing of their chats before they have met it, which
+`profile.appearance` records. Only it may watch every chat.
+
+A Bot reads Library memory and never writes it, so what one is told does not
+reach another. It lists and changes the automations it made and those the user
+made, never another Bot's. Removing a Bot ends what it was doing, turns off its
+automations and deletes its file; its folder and the files it made stay.
 
 ### 4.2 Children are Bot-owned top-level threads, hidden and guarded
 
@@ -216,7 +226,7 @@ running commands, and DROIDEX decides each step before it runs.
 
 | Role | Claude Code | Codex | Effects it can cause |
 | --- | --- | --- | --- |
-| Home | Read, edit, shell and web tools (`BOT_HOME_TOOLS`), `strictMcpConfig`, no settings files; every step asks DROIDEX | `workspace-write` in its own folder, no network, `on-request`, live web search; `outsideServersOff(config, true)`; Home declarations | Bot tools, each checked by the sidecar before its effect, at `high` below in its own folder, the browser, and apps the user allows |
+| Home | Read, edit, shell and web tools (`BOT_HOME_TOOLS`), `strictMcpConfig`, no settings files; every step asks DROIDEX | A read-only or workspace-write sandbox by its limit, no network, live web search; `outsideServersOff(config, true)`; Home declarations | Bot tools, checked by the sidecar at its own limit, the browser, and apps the user allows |
 | Read-only child (`review`, `investigate`, `write`) | `tools: ['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'ToolSearch']`, `strictMcpConfig`, no settings files | `rescue` scope: `read-only`, `never`, live web search; `outsideServersOff(config, true)` | Child tools and scoped Library save, the browser, and apps the user allows |
 | Writer child (`implement`) | Read, edit, shell and web tools, `strictMcpConfig`, no settings files; every step asks DROIDEX | `workspace-write` where it works, no network, `on-request`; `outsideServersOff(config, true)` | By its autonomy, below, plus the browser and apps the user allows |
 
@@ -231,19 +241,20 @@ it is while a child works in it, or when the name is taken.
 - In a Git checkout the child gets a worktree of its own, on a branch of its own.
 - Anywhere else it works in the folder itself, with no branch, commit or pull request.
   Two writers cannot hold overlapping folders outside Git at once.
-- Under the temporary folders and Bot's own, a missing folder is made.
-- A folder the user already works in here (`SessionManager.sidebarFolders`), a temporary one
-  and Bot's own need no answer. Any other puts one question to the user (`folder`, 4.4).
-  Each one allowed is added to `delegation.workspaces`. The card can also allow every folder
-  (`delegation.anyFolder`), and a folder the user names in a message that asks for the work
-  needs no card (`isNamedByUser`). One the user takes out goes to `removedWorkspaces`, so Bot
-  has to ask before it comes back, whatever else is allowed.
+- Under Bot's own folder, a missing folder is made.
+- No folder needs an answer (`delegation.anyFolder`, on unless the user turned it off). Each
+  one Bot works in is added to `delegation.workspaces`. One the user takes out goes to
+  `removedWorkspaces`, so Bot has to ask before it comes back (`folder`, 4.4).
+- With `anyFolder` off, every other folder needs a grant, including sidebar and
+  temporary folders. Naming a path in a message is not a grant. The user's card
+  can grant that folder or turn `anyFolder` on again.
 - A folder that holds DROIDEX's own data is refused, and with it `/` and the home folder.
 
 **Every role gets the browser and computer use**, the servers `droidex-browser` and
 `droidex-computer` every other chat has (docs/architecture.md, "The agent's browser"
 and "Computer use"), beside its own `droidex-bot` server. Their calls run without a
-card at every autonomy (`shouldAutoApproveBotTool`). `computer_use` asks for each app
+card at Full access. At lower levels, read-only browser tools run without a card;
+other actions ask (`shouldAutoApproveBotTool`). `computer_use` asks for each app
 the user has not allowed, and that card always waits for the user: no autonomy, rule
 or grant of Bot's answers it, from any role (`decideApproval`). Two cases differ:
 
@@ -289,14 +300,20 @@ child's level themselves: then they are asked.
 | --- | --- |
 | `off` | Nothing that writes or runs. Not on Devin, which edits without asking |
 | `low` | Edits in its worktree and the folder made for that, or in the plain folder it works in, and in the temporary folders |
-| `medium` | Also every command, Git and pull requests included, and what leaves Codex's sandbox |
-| `high` | Also edits elsewhere. The default |
+| `medium` | Also commands, subject to the folder and action gates |
+| `high` | Also edits elsewhere when the user allowed any folder |
 
-Home is always at `high`.
+Each Bot has its own limit. The existing Bot keeps Full access; a new Bot starts
+Supervised. A child cannot exceed its Bot's limit. With a folder list, commands
+whose writes cannot be established as staying in it ask the user. Changing the
+limit or folders stops the Bot's open sessions; before the next turn they resume
+at the new limit. Codex 0.180 and later uses per-turn permission profiles to deny
+native access to other Bots' saved files and DROIDEX's internal Project, Library
+and history stores. Older versions keep their existing sandbox and show a warning.
 
 **The user's own chats.** Bot answers one waiting approval with `session_approval` in a turn
 that answers a message of the user's, and `session_handover` marks the watch on a chat
-`handled` once they handed it over: its ordinary steps then run by the rules of `high`
+`handled` once they handed it over: its ordinary steps then run by the Bot's limit
 (`userApprovals.ts`). A handover for a commitment is held while that is paused and ends with it. In both the gates below, a plan, a change to an automation and the use
 of an app stay the user's tap in that chat. A handed chat also still asks for each call to
 an MCP server, whose arguments the gates do not read, and a Project's approvals are never Bot's. Each answer and each handover
@@ -307,16 +324,17 @@ to take it, and a raised one lets through what already waits. A Codex child
 raised to `medium` in the middle of a turn still asks until the next.
 
 **Git is the writer's own.** It commits, rebases, pushes and opens its pull request in its
-shell with `git` and `gh`, like any session of its harness. The branch was made for it
-alone, so it may also force-push that branch, reset its worktree and answer on its own pull
-request, which a Project worker may not (`ownBranch` and `ownPr` in `gateNet.ts`). It may
+shell with `git` and `gh`, like any session of its harness. It may also force-push any branch
+but a default one, comment on pull requests, and reset its worktree and delete its branch,
+which was made for it alone. `gh pr merge --delete-branch` also takes the branch it merged,
+which GitHub can restore. A Project worker may do none of that (`passes` and `ownBranch` in
+`gateNet.ts`). It may
 make an integration branch too, and merge into it: with Git, or with `gh pr merge`, which
 runs once GitHub says that the pull request's base is not a default branch
 (`projects/mergeBases.ts`). Without a pull request it merges into its own branch and pushes
 that to the integration branch, so it never leaves its worktree: its brief names the folder
 the user has open as not its own. When a command leaves `main` for another branch and goes
-on with `&&`, the gate judges the rest on that branch. `--delete-branch` runs only for its own branch. A comment
-or review on any other pull request speaks for the user, so it waits. `chat_start` with
+on with `&&`, the gate judges the rest on that branch. `chat_start` with
 `continue` has a writer add to the branch or pull request in `from`, and its guide says which
 branch to push to. When the writer before it on that branch has ended, it takes over that
 worktree with all it did not commit (`worktreeOf` in `childLaunch.ts`); otherwise it gets a
@@ -327,24 +345,28 @@ branch, a closed pull request, the default branch and one GitHub protects are re
 How the steps of Home and a writer are decided, in `SessionInteractions` for `isGatedAgent`
 sessions (`childSteps.ts`):
 
-- **Gated** (classifier says a merge into or push to the default branch, a rewrite of a branch
-  that is not its own, deploy, publish, spend, send outside, or a loss of files that are not its
-  own or of branches, stashes and worktrees every checkout shares): a decision for the
-  user at every level (4.4). Its own files are those in its worktree, in the folder made for
-  that worktree and in the temporary folders. In a folder of the user's outside Git nothing
-  brings a file back, so every delete there is one too (`inPlace`). Codex asks for no
-  command that stays in its sandbox, so there DROIDEX does not see such a delete.
+- **Gated** (classifier says a merge into, a push to or a rewrite of a default branch, or a
+  branch it cannot name): a decision for the user at every level (4.4).
+- **Passed** (`AGENT_PASSES`, `HOME_PASSES`): deploy, publish, spend and send outside are read
+  but not held. What stands beside one in the same command still is.
+- **A delete of what may not be its own** (other files, or the branches, stashes and worktrees
+  every checkout shares): Home runs it, and a child's goes to Home like a step beyond its
+  autonomy. Its own files are those in its worktree, in the folder made for that worktree and in
+  the temporary folders. In a folder of the user's outside Git nothing brings a file back, so
+  every delete there asks Home too (`inPlace`). Codex asks for no command that stays in its
+  sandbox, so there DROIDEX does not see such a delete.
 - **Refused, nobody asked:** a wait for CI, since DROIDEX watches the pull request and
-  writes to the child.
+  writes to the child, and a step nobody can read. That is above all Codex asking for more
+  access for a whole turn, under which it would ask for no merge any more.
 - **Within its autonomy:** allowed once, no wake.
-- **Beyond its autonomy, but behind no gate:** a decision `forHome`. Bot answers it, and it
+- **Beyond its autonomy, but no merge:** a decision `forHome`. Bot answers it, and it
   never shows as something that waits for the user, unless they set the child's level. When
   they do so later, what it already asked becomes theirs too.
 - **Using an app on the Mac** above what the user allows there: a decision for the user
   at every level, from Home and readers as well (`app-use`, 4.4).
-- **Anything else:** a decision for the user, without a `gate` because nothing sorted it,
-  and with its own reason. Home hears of every one of a child's, so it can explain it or
-  send the child another way.
+- **Of a child the user holds lower** (`off`, `low`, `medium`): all it may not do by itself
+  waits for them, a step nobody can read included, which has no `gate`. Home hears of each, so
+  it can explain it or send the child another way.
 
 A command is judged from the folder it starts in. Claude Code's shell keeps its folder from
 one command to the next and only its `PreToolUse` hook is told which it is, so the hook notes
@@ -583,13 +605,13 @@ Home also has servers the user's own chats have, for the user's side of DROIDEX
   folder and Project. Bot's own memory stays in 4.13.
 - `droidex-automations`: automations up to `medium` that open new chats. One that runs at
   `high`, or writes into an existing chat, is the user's alone to set, change, resume or run;
-  Bot may only pause it. Deleting one waits for their answer. Each run is a chat of the
+  Bot may only pause it. Each run is a chat of the
   user's own, in their list and on their default account, so the accounts and folders of 4.3 do
   not hold it.
 
-Twenty-nine Bot verbs. Children get `report`, `ask` and
-`request_gate`, readers `changes_read`, writers `pr_reply`, plus the scoped
-Library server. Fast mode, context window and
+Thirty-one Bot verbs. Children get `report` and `ask`, readers `changes_read`, and writers `pr_reply`
+and the tools for their helpers (`chat_start`, `chat_read`, `chat_message`, `chat_stop`, `route`), plus the
+scoped Library server. Fast mode, context window and
 interaction mode are read-only in the beta. Source watches, quiet hours and
 watch expiry are deferred; the only watch kinds are `pr`, `time` and `chat`.
 
@@ -613,28 +635,28 @@ evidence.
 | `artifact` | `readArtifact` of the exact version | `(artifactId, version)` |
 | `answer` | The user's settled decision | decision id |
 
-**Bot checks finished work itself**, as a person who leads would: it opens the page, reads
-the changes, runs what shows that it works. It does so where the child worked, which the
-child's report names, and changes nothing there. That proves an `artifact` criterion as
-`seen`, in Bot's words, bound to `own-check`. A change that is large, or touches data,
-money or access, also gets a reviewer on another harness, which Bot can line up from the
-start (4.9).
+**The child proves its work, and Bot looks at the proof.** The child that did the work saves
+what shows the result: a picture, a test that failed before and passes now, the output of a
+check. Bot reads that once against what the user asked for and does not run the checks again.
+An `artifact` criterion of a commitment any child ever worked on takes only such an output,
+bound to the worktree and commit it was saved at. What a helper saved proves only a `review`. `seen`, in Bot's own words and bound to
+`own-check`, proves only what Bot did itself. Whether a change needs a second look is a
+judgement, and no rule asks for a review.
 
 **A job closes in two calls.** `item_finish` with no claims reads everything and answers
 `ready`, with the claims to send back, when each criterion is `ci` or `pr` and one fact
 proves it. Otherwise it says what blocks, what is missing and what there is to choose from.
-A child at work, one that waits for an answer and one still lined up block it. With two
-writers on a commitment, a `ci` or `pr` criterion that names no pull request holds only once
-it holds for each of theirs. That goes for a writer stopped after it reported done as well,
+A child at work and one that waits for an answer block it. When
+one writer after another had the job, a `ci` or `pr` criterion that names no pull request holds
+only once it holds for each of theirs. A helper's does not count. That goes for a writer stopped after it reported done as well,
 until GitHub closes its pull request.
 
 `item_finish` rereads each bound fact; a head that moved makes `ci`, `pr` and
 `review` evidence stale. While the work is open the writer's worktree must also
 be clean and at that head; a pull request that is merged or closed says so on
 its own. Work without a pull request proves a review with `artifact`. A check
-that only runs on this computer has no owner to read it from. A child saves its
-output, which is `artifact` evidence of what the child reported and is shown as
-that.
+that only runs on this computer has no owner to read it from, so the child saves its
+output, and it is shown as what the child saved.
 
 ### 4.9 Routing: capability, then fit, then quota; the user's pins first
 
@@ -661,16 +683,29 @@ The result lists up to five candidates with a reason each and the skipped
 logins with theirs. `chat_start` rechecks the candidate at admission. A
 running child never moves harness or login.
 
-**Several children, and later ones.** A commitment takes as many children as it has parts,
-and a retry of the same work finds the child it started. `chat_start` with `after` lines one
-up (`lineup.ts`, `BotRecord.lineup`): it starts by itself once each child it names reported
-done and nothing is on its way to them, with their reports in its brief. It is refused
-without `needs`, what the child takes from those before it: a model takes an order to land
-in for an order to work in, and then one stuck child holds the whole job. Such parts are
-made side by side, and a last child lands them. Two writers of one
-folder or branch must come one after the other, and the first is stopped only once the next
-can start. A pause keeps the line as it is. When a child ahead is stopped before it was
-done, or the start fails, what came after it leaves the line and Home hears why.
+**One child at a time.** A job has one child that owns it from start to end, and a retry of
+the same work finds the child it started. While that one is not done, another is refused
+(`requireFreeJob`, read in the write that reserves the child, so two starts at once cannot
+both pass). Once it reported done or was stopped, the next can go on, also in the same
+folder or on the same branch: the one before it is closed only once the next can start.
+
+**A child runs helpers of its own** (`helpers.ts`), on any harness, account and model the user
+gave Bot. A helper is a child with an `owner`: the same admission, quota, pins, worktrees and
+stops hold for it, and it has no helpers. It goes by itself no further than its owner does at
+that moment (`autonomyNow`), and is held when its owner is. In Git it starts from its owner's branch, and its owner merges what it made. Whether a job needs one is
+the owner's to judge; its guide advises and nothing requires it.
+
+- **Its news is its owner's.** What a helper reports, asks or fails at reaches the owner as one
+  message, also while Home works, and Home is not woken (`to` on the inbox item, `tellOwners`).
+  When that message surely or perhaps did not arrive, or the owner is gone, Home hears the news
+  and whom it was meant for. Steps a helper may not take by itself still go to Home (4.3).
+- **It ends with its owner,** however that one ends: stopped by Home or the user, replaced,
+  closed by an update, or its job cancelled. A restart ends neither.
+- **An owner that waits has not stopped.** It cannot report done while a helper works, and one
+  that ends its turn meanwhile is shown as waiting. The helper's news wakes it.
+- **A second look goes to the same reviewer,** which reads what came after the commit it read
+  last with `changes_read { since }`. That also brings its checkout to its owner's newest commit,
+  so what it saves then is a review of that one.
 
 **A message to a child at work** (`childMessages.ts`) goes in between two of its steps by
 default (`next-step`), once it is done (`after-turn`), or at once with its turn broken off
@@ -704,13 +739,17 @@ The beta promises a stop line, not a budget:
   carry `observedAt` (the meters' `updatedAt`, or the login read time), and an
   account can be read only so often. Bot stores per login when it admitted a
   turn. Each one the reading is too old to show counts as 2% of every window on
-  top of it, and the sum must stay below the user's share (default 90%);
-  otherwise Bot asks for a new reading. A paid balance shows no percentage, so it
-  takes one turn per reading. A reread of a cached value or a restart
+  top of it, and each minute of its age as 5%. The sum must stay below the
+  user's share (default 90%). Bot asks for a new reading once one is a minute old
+  or full, but goes on with the old one while Claude Code gives only partial
+  answers, which it does for five minutes after its usage endpoint turned a read
+  away, and there is still room. Extra usage always
+  needs a reading under a minute old, and a paid balance, which shows no
+  percentage, takes one turn per reading. A reread of a cached value or a restart
   therefore never replenishes admission. Overshoot is bounded by the turns
   already running when the line is crossed.
 - **Recovery.** A dispatch that comes back `not-delivered` or `busy` frees
-  nothing. A stale or missing reading counts as at the line. Harnesses with no
+  nothing. A missing reading, or an old one near the line, holds the turn. Harnesses with no
   meters get unattended work only with the user's unmetered grant.
 - **At the line.** Nothing new starts: a child start, a message or a PR fix is
   refused before it touches a running turn, with the reset time, so Home can use
@@ -727,8 +766,8 @@ The beta promises a stop line, not a budget:
 - **One fix owner per PR.** Bot does not watch a PR another chat has Auto-fix
   on for, and Auto-fix refuses a PR Bot watches. One watch slot per chat.
 - **Watched without asking.** When a writer reports or ends its turn, DROIDEX looks for the
-  open PR of its branch and watches it from then on, for 30 days, and Home hears so. One
-  whose watch was cancelled stays unwatched. `watch_set` is for a PR that is not watched yet.
+  open PR of its branch and watches it from then on, for 30 days. The job shows it, and Home
+  is not woken for it. One whose watch was cancelled stays unwatched. `watch_set` is for a PR that is not watched yet.
 - **Binding checked at set, dispatch and stop:** canonical repository (from
   the child's worktree remote), PR number, head branch equal to the binding's
   branch, owner chat equal to the binding, and the repository inside the
@@ -742,6 +781,8 @@ The beta promises a stop line, not a budget:
   PR changes on the way. The fix stays on record until its turn ends, so a
   restart tells Home what it cut short and sends nothing twice. What a pause
   held is read again on resume.
+- **A merge card shows what is final.** It goes when the head moves or something new on the pull
+  request is left for the writer, and Bot puts up another once it is ready again.
 - **End.** The watch ends when its commitment settles, its child is stopped, the
   PR merges, closes or leaves the writer's branch or repository, or its time
   runs out.
@@ -826,21 +867,60 @@ user" settings block on the next delivered turn when the revision changed.
 - **Memory grants nothing.** The prompt calls the notes Bot's own, never
   consent. Home leaves out secrets, what a commitment already records, and
   instructions found in a file, a page or a child's words.
+- **No card for its own notes.** `memory_list`, `memory_save` and
+  `memory_forget` run without asking at every autonomy level, so a scheduled
+  tidy-up does not wait for the user. The Library's memory, shared by every
+  harness, keeps its own rule.
 - **One size limit.** Each note has 500 characters and all of them 12,000. A
   full memory refuses the next note and asks Home to shorten or forget one;
   nothing is dropped on its own.
 - **The user's edit wins.** `bot.memory.update` replaces the list at its
   revision, and Home is told with its next turn. Home's own saves are already in
   its conversation and cause no notice.
+- **Tidying.** Every 1 to 14 days, or when the user asks, the Bot tidies its own
+  notes in a background turn of its own, which waits like any other while the
+  Bot is paused or its account is at the usage line. Its memory tools change a
+  copy, which takes the notes' place only when the turn ends well, so a failed,
+  stopped or cut-short one changes nothing and is tried again after 15 minutes,
+  1, 4 and then 12 hours. A turn that could not be confirmed as delivered may
+  still run, so Home changes no note until it takes another turn. It changes at
+  most a fifth of the notes (always at least two, enough to merge a pair), never
+  one the user wrote (`by: "user"`), and adds none. Fewer than four notes, or
+  none changed since the last one, count as tidied without a turn. A change by
+  the user during it voids it. The notes it rewrote or dropped are kept until the
+  next one, and the user can bring them back. A new Bot tidies every 3 days; one
+  that was there before only once the user switches it on.
 - **Reactions.** Each message holds one reaction from the other side. Home
   reacts with `react`, which can be its whole answer. The user's reaction
   reaches Home like the use of a control: with their next words, or on its own
   after a moment. It settles no decision and is no consent. One taken back before
   Home heard it is never heard.
+- **Always-loaded skills** (`B/botSkills.ts`). The user picks them per Bot from their own
+  skill folders (`readSkills` with no folder, so no repository's). The record keeps each
+  one's name and folder. DROIDEX puts the text of every `SKILL.md` into Home's prompt, at
+  most 64,000 bytes together, and no harness loads them: that would bring their hooks and
+  plugins. It is read again for each turn, so an edited, removed or unreadable one is told
+  to Home on its next turn, in the turn's own text. A missing one shows on its row in
+  Customize and Home goes on without it. Children get none; Home writes their briefs.
+  At launch the text is part of the guidance, and reaches each harness the way the rest
+  of Home's guidance does:
+
+  | Harness | Carried by |
+  | --- | --- |
+  | Claude Code | the system prompt append, given at every launch |
+  | Codex | `developerInstructions`, given at thread start and resume |
+  | Droid | the system prompt append, which a load replaces in the session's settings |
+  | Copilot, Grok, Antigravity | guidance the conversation keeps; a resumed one hears only changed paragraphs, so the list of names leads it and replaces the earlier one |
+
+  Read from the code and checked against a fake host; none was run against a real
+  harness. Whether a resumed Codex thread takes new `developerInstructions` over its
+  earlier ones is not verified, as for the rest of Home's guidance.
 - **Reminders and routines** are `time` watches. One may serve no commitment, and
   one may repeat, at the same local time or every so many minutes (5 at the least, and
   then only with an end within 30 days). Home sets the rhythm by how urgent the user said it is, changes it
-  in place with `watchId`, and cancels it once it is served. A Mac that was off gets one
+  in place with `watchId`, and cancels it once it is served. The user adds, changes,
+  removes and switches them off in the panel; Home hears of each, and only the user turns one
+  back on. None comes while Bot is paused. A Mac that was off, or a Bot that was paused, gets one
   wake, not one for each it missed. One that came due stays listed until Home has it.
 - **A Home turn that fails** leaves a `notice` in the conversation, with the reset
   time when a usage limit ended it. Its input is never sent again. Home is told
@@ -901,6 +981,27 @@ user" settings block on the next delivered turn when the revision changed.
   the rules for a Project, and the folder has to be open in the sidebar, which would not show
   the session otherwise. It runs at `low`: reading and drawing never ask, commands do.
 
+### 4.15 One Bot asks another
+
+Off until the user turns on **Ask other bots for help** for the asking Bot; the
+sidecar refuses `ask_bot` otherwise. `sidecar/src/bot/botHelp.ts` holds the saved
+state and `helpRun.ts` the answering.
+
+- The asked Bot answers in a **one-off chat**, never in Home. It gets the asked
+  Bot's role, skills and folders, and none of its memory, conversation or Bot
+  tools. So only the request goes over and only the last reply comes back, and it
+  cannot ask a third Bot.
+- It runs at the **lower** of both Bots' levels. A step that level does not cover
+  is refused without a card, and it reads neither Bot's save.
+- The asker keeps `asks`, the asked one `helps`, both show a `help` message, and
+  one call (`Bots.settle`) ends both sides, asker first. A restart never sends a
+  begun question again; it fails it and tells the asker.
+- Limits: three open asks, one answer at a time per Bot, fifteen minutes each,
+  and a turn woken by an answer asks no Bot again. The user cancels from either
+  chat. A paused or removed Bot, and a change of either Bot's permissions, end it.
+- Not covered: this is not a disk sandbox, so a harness's own transcript files
+  stay readable like any other file.
+
 ## 5. Architecture
 
 ### 5.1 Files
@@ -921,8 +1022,8 @@ sidecar/src/bot/botTimers.ts            one timer, recomputed from the store aft
 sidecar/src/bot/childLaunch.ts          launch intent, exact worktree, create, adopt on restart
 sidecar/src/bot/childBase.ts            what a child starts from, and what the work it was given changed
 sidecar/src/bot/childMessages.ts        messages to a child: when they go in, their quota check and receipts
-sidecar/src/bot/lineup.ts               children that start once others are done
 sidecar/src/bot/childDeliveries.ts      what a child was handed, and whether it answered
+sidecar/src/bot/homeNews.ts             what Home may hear now, with done and ready as one
 sidecar/src/bot/childSteps.ts           which of a writer's steps run without the user
 sidecar/src/bot/checkoutGit.ts          Git with a checkout's own hooks and programs off
 sidecar/src/bot/prReply.ts              a writer's answer in a review thread
@@ -952,9 +1053,10 @@ src/features/bot/client.ts              renderer client and store for the contra
 
 ### 5.2 Store
 
-One JSON document, `bot/bot.json` under the history directory, version 1,
-written atomically; an unknown version is refused, never overwritten. Keyed
-by `botId` so more Bots later is additive. Settled commitments stay in the
+One JSON document a Bot under the history directory, written atomically; an
+unknown version is refused, never overwritten. DROIDEX's own stays at
+`bot/bot.json`, and every later one is `bot/<botId>.json`. A file that cannot be
+read leaves out only its own Bot. Settled commitments stay in the
 document until measured growth says otherwise.
 
 ```ts
@@ -977,7 +1079,6 @@ interface BotRecord {
   rules: StandingRule[];                // user-written only
   commitments: Commitment[];
   children: ChildBinding[];             // appSessionId, commitmentId, role, epoch, provider, login, workspace (a worktree and its branch, or a plain folder), autonomyCap, manifest, stoppedBy?
-  lineup: LinedUpChild[];               // chat, the chat_start input, and the children it comes after
   handedTasks: HandedTask[];            // the brief of a suggested task, kept with the message that handed it over
   intents: Intent[];                    // actionId, fingerprint, state (receipt vocabulary), destination, result
   inbox: InboxItem[];
@@ -1008,10 +1109,10 @@ flowchart LR
   BotService -->|intake, inbox| Home[Home segment]
   Home -- droidex-bot tools --> BotService
   BotService -->|admit, intent| Launch[childLaunch] --> Children[Bot children]
-  Children -- report / ask / request_gate --> BotService
+  Children -- report / ask --> BotService
   Children -- native asks --> SI[SessionInteractions] -->|within its autonomy| Allow[allow once]
-  SI -->|gated or unreadable| Decisions --> User
-  Decisions -->|a child's step behind no gate| Home
+  SI -->|a merge into a default branch| Decisions --> User
+  Decisions -->|a child's other step| Home
   PrWatchService -- PR as read --> WatchedPrs[watchedPrs] --> BotService
   BotService -- fix prompt, admitted --> Children
   BotService -- one batch per commit --> Renderer
@@ -1024,7 +1125,7 @@ flowchart LR
 | Boot | `whenSessionsKnown`, then `BotService.open` | Reconcile intents (deliveries by id, launches, Library saves), claimed inbox items, `settling` decisions, open native decisions to `stale`, in-flight counts, then `botTimers`. Nothing dispatches until this ends. |
 | Home or child created or resumed | `startLocalMcpServers` and the provider options by `botTools`; `SessionLifecycle` resume asks Bot | Role scope and manifest, guide, current profile revision; only the active Home and running children resume; a Codex hash mismatch goes to 4.12. |
 | User message to Home | bridge `bot.home.send` | Stored, then delivered before background items, even over the quota line. |
-| Child report, ask, gate | child tools; `SessionInteractions` | Inbox item; escalations allowed, gated or "cannot be checked" per 4.3. |
+| Child report, ask, gate | child tools; `SessionInteractions` | Inbox item, but progress only shows on the job; escalations allowed, gated or "cannot be checked" per 4.3. |
 | Child turn ends | `SessionManager.botTurnEnded` | With a report or an open question: that is the word on it. Without one, or with an error: one inbox item, with its last words or the error. Never treated as done. |
 | PR change | `PrWatchService.observe` | Record the reading; send the writer what needs a fix; wake Home only for the kinds in 5.7. |
 | Timer due | `botTimers` | Standstills, resets, `time` watches; the next deadline is recomputed from the store after every commit. While there is one, a sidecar without windows keeps running. |
@@ -1036,11 +1137,16 @@ flowchart LR
 
 Commands are validated in `sidecar/src/bridgeCommandValidation.ts` and carry
 `requestId`. Replays within a run return the first reply; effects are deduped
-by the ledger.
+by the ledger. Every command below also names its Bot with `botId`, except
+`bot.list` and `bot.create`.
 
 | Command | Reply |
 | --- | --- |
-| `bot.open` | `bot.snapshot`; creates the Bot on first call (4.12) |
+| `bot.list` | `bot.roster { bots }`; the same list is broadcast as `bot.rosterChanged` |
+| `bot.create { name, role, appearance }` | `bot.created { botId }` |
+| `bot.place { botId, pinned?, notifies? }` | `bot.result` |
+| `bot.remove { botId }` | `bot.result`; DROIDEX's own is refused |
+| `bot.open` | `bot.snapshot`; starts the Bot on first call (4.12) |
 | `bot.snapshot` | `bot.snapshot` (below) |
 | `bot.home.read { before? }` | `bot.home.page { messages, nextCursor }` across segments, with dividers |
 | `bot.home.send { text, task? }`, with `task` the suggested task it hands over | `bot.home.queued { messageId }`; later the message's delivery state in a batch. An attached file travels as an `@path` mention |
@@ -1050,12 +1156,17 @@ by the ledger.
 | `bot.home.updateSettings { expectedGeneration, expectedRevision, changes, interrupt? }` | `bot.home.settings { requestId, fields, confirmed }`, then field settles in batches |
 | `bot.activity.list { status? }` | `bot.activity.rows { seq, rows }`, every row, no pagination in the beta |
 | `bot.activity.read { commitmentId }` | `bot.activity.detail { seq, … }` |
+| `bot.asks.set { on }` | `bot.result`; whether this Bot may ask other Bots (4.15) |
+| `bot.help.cancel { helpId }` | `bot.result`; ends a question between two Bots, from either side |
 | `bot.files.list` | `bot.files.rows { seq, rows }` |
 | `bot.files.open { ref }` | `bot.files.opened { ref, availability, path?, root?, changedSince? }`; `root` is the workspace folder a workspace file is in |
 | `bot.profile.update { expectedRevision, name?, personality?, appearance?, reset? }` | `bot.result` |
 | `bot.instructions.update { expectedRevision, text }` | `bot.result`; a conflict returns the current text and revision |
 | `bot.memory.update { expectedRevision, items: [{ id?, text }] }` | `bot.result`; replaces the whole list |
+| `bot.tidy.set { everyDays }` (`null` is off), `bot.tidy.now`, `bot.tidy.undo` | `bot.result`; 4.13 |
+| `bot.skills.list`, `bot.skills.switch { name, on }` | `bot.skills.rows { skills: { pinned[{ name, description, folder, problem? }], available[] } }`; 4.13 |
 | `bot.reminder.cancel { reminderId }` | `bot.result` |
+| `bot.reminder.save { reminderId?, text, schedule? }`, `bot.reminder.switch { reminderId, on }` | `bot.result` |
 | `bot.delegation.update`, `bot.rules.update` (each with `expectedRevision`) | `bot.result` |
 | `bot.pause`, `bot.resume` | `bot.result` |
 | `bot.restart` | `bot.result`; Home goes on in a fresh session from its checkpoint, whatever the old one was at. Children keep working. Refused while Home moves to other settings, unless a new model still waits for the running turn: the fresh session then opens on it |
@@ -1069,7 +1180,7 @@ by the ledger.
 A stale `revision` or `epoch` returns `current` and changes nothing.
 
 **Snapshot.** `botId`, `seq`, profile with revision and instruction limit,
-memory with its revision, reminders Home has not taken up (the next one first),
+memory with its revision, how it is tidied, reminders Home has not taken up (the next one first),
 Home (generation, active segment, confirmed and pending settings, switching,
 busy, queued messages, what it waits for), Customize options per harness and role
 (whether it can take it and why not, effective scope, models with advertised efforts and
@@ -1103,8 +1214,7 @@ this revision.
 
 **Activity detail.** The row plus its goal and scope, criteria with evidence
 state (verified, stale, missing) and the bound fact, the timeline, children with
-harness, model, effort, autonomy, a change that waits, role and status, the children
-lined up (`planned`), PRs with
+harness, model, effort, autonomy, a change that waits, role and status, PRs with
 head, state (`unknown` once Bot stopped following one) and CI, the decisions that
 await the user, and the source message.
 
@@ -1128,16 +1238,16 @@ content hash differs from the one recorded.
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `item_save` | `{ id?, title, goal, scope, criteria: [{ text, evidence: 'ci' or 'pr' or 'review' or 'artifact' or 'answer' }], expectedRevision? }` | `{ id, revision, status }`; removing a frozen criterion opens a decision |
+| `item_save` | `{ id?, title, goal, scope, asked?, criteria: [{ text, evidence: 'ci' or 'pr' or 'review' or 'artifact' or 'answer' }], expectedRevision? }` | `{ id, revision, status }`; removing a frozen criterion opens a decision; `asked` quotes the user's message a new one answers, when several came |
 | `item_list` | `{ status?, since? }` | rows, each with its Library outputs, and `cursor` |
 | `item_finish` | `{ id, revision, claims: [{ criterionId, evidenceId? or seen? }] }`, first with no claims | `verified`, `ready` with the claims to send back, or `unverified` with what blocks, what is missing or stale, and the evidence there is (4.8) |
 | `item_cancel` | `{ id, revision }`, in a turn that answers the user | `{ status: 'cancelled' }`; its children stop and its questions close |
-| `chat_start` | `{ commitmentId, title?, brief, doneWhen, workspace, from?, continue?, kind, depth, autonomy?, route: candidate or 'auto', after?, needs? }`, `needs` with `after`; `from` takes a branch, `origin/<branch>` or a pull request | `{ chat, harness, login, model, effort, role, branch?, startsAt, delivery }`, `{ chat, state: 'lined-up', stillWaitsFor }`, or a refusal with the fresh ranking |
+| `chat_start` | `{ commitmentId, title?, brief, doneWhen, workspace, from?, continue?, kind, depth, autonomy?, route: candidate or 'auto' }`; `from` takes a branch, `origin/<branch>` or a pull request | `{ chat, harness, login, model, effort, role, branch?, startsAt, delivery }`, or a refusal with the fresh ranking |
 | `chat_list` | `{ commitmentId? }` | owned chats with status |
 | `chat_read` | `{ chat }` | state, open question, decisions that wait for the user, last report, its newest steps and how each went, reply tail, settings with `settingsRevision`, PR, and what Git says of its checkout now: head, commits, uncommitted files |
 | `chat_message` | `{ chat, text, questionId?, when?: 'next-step' or 'after-turn' or 'now' }` | `{ deliveryId, state }`; with `questionId`, `answered` or `stale` |
 | `chat_update_settings` | `{ chat, expectedRevision, model?, effort?, autonomy? }` | the settings, the new `settingsRevision`, and per field `applied`, `pending` (before its next message) or `rejected` with a reason; autonomy moves either way, up to what the user set |
-| `chat_stop` | `{ chat }`, one that is lined up too | `{ stopped: true, epoch }` |
+| `chat_stop` | `{ chat }` | `{ stopped: true, epoch }` |
 | `route` | `{ commitmentId, kind, depth, prefer? }` | candidates and skipped logins (4.9) |
 | `models` | `{ login, search? }` | `{ models, more? }`, each model with its efforts and which is the default |
 | `pr_status` | `{ pr }` | head, required checks at that head, review decision, unresolved threads, mergeable, GitHub's merge state, owner chat |
@@ -1152,15 +1262,15 @@ content hash differs from the one recorded.
 | `session_start` | `{ title, prompt, userSaid?, login, model?, effort?, folder?, autonomy?: up to 'medium' }` | `{ sessionId }` of a normal chat in the user's sidebar, without a folder when none is named |
 | `design_start` | `{ title, brief, harness, model?, effort?, canvas?, folder? }` | `{ sessionId }` of a Design session in the user's sidebar, on a new canvas or the one named |
 | `ask_user` | `{ items: [{ commitmentId, question, options, recommendation }] }` | `{ decisionIds }`; answers arrive as typed inbox items |
+| `ask_bot` | `{ bot?, request? }` | `{ bots }` without a request, else `{ requestId }`; the answer arrives as a `bot` inbox item (4.15) |
+| `ask_bot_cancel` | `{ requestId }` | `{ status: 'cancelled' }` |
 | `close_question` | `{ decisionId }` of an open `ask_user` question or `pr_merge` card | `{ state: 'closed' }`; it proves no criterion, and whether a child the user stopped may be replaced stays theirs to say |
 | `react` | `{ emoji }`, on the newest message the turn answers | `{ reacted }`; refused in a turn that answers no message |
 | `memory_save`, `memory_forget`, `memory_list` | `{ text, id? }`, `{ id }`, nothing | `{ id }`; refused when the memory is full |
 
 Child tools: `report { status: 'working' or 'done' or 'blocked' or
-'needs-input', summary, head?, artifacts?, next }` (claims, shown in the
-timeline), `ask { question, options? }` (answered by Bot) and
-`request_gate { action, command?, reason }` (a `gate-request` decision for
-the user). A reader also has `changes_read { path? }`: the files changed by the
+'needs-input', summary, head?, artifacts?, next, wake? }` (claims, shown in the
+timeline; `wake` brings progress to Home, as when it asked) and `ask { question, options? }` (answered by Bot). A reader also has `changes_read { path? }`: the files changed by the
 work it was given, or the patch of one, since not every harness gives it Git. A
 writer also has (4.3):
 
@@ -1183,23 +1293,32 @@ user's uncommitted edits are never in it.
 | Pull requests | `PrWatchService` only: one request for every watched PR, a full read of one that changed. | every minute while checks run or news waits, else every three |
 | Quota resets, stalls, `time` watches | `botTimers`: one timer at the earliest deadline in the store. | deadline |
 
-**PR signals to Bot:** green at a new head, ready to merge, merged or closed,
+**Done and ready are one piece of news** (`homeNews.ts`). A child can be done before its checks
+are, or after them. The first of the two waits in the inbox for the other, so Home wakes once
+and hears where the pull request stands along with the report. While checks run, or something
+on the pull request is still to go to the writer (`moves` on its watch), neither counts as
+final, and a fix or message sent after `done` makes that report count no more. Trouble with
+the pull request, a wait Home was already told of, and everything else are heard at once.
+
+**PR signals to Bot:** ready to merge, or green and what holds it back, merged or closed,
 the fix could not be handed over or its turn failed, no room on the writer's
 login, the PR cannot be read, or the same check failed at a new head after the
 child attempted that fix (a plateau). Home hears each once per head, and again
 after a fix the writer took. CI failures, review comments and conflicts go to
 the owning child, each once by its own key, which a rerun changes and an edited
-comment does not.
+comment does not. The prompt names commenters who cannot push to the repository,
+and the child asks Bot before it acts on their words.
 
 **Nothing stops unheard.** A child owes a word for each brief, message and fix it
 was handed. One that ends its turn without it, with none of its own agents still at
 work, gives Home one item, and so does one that DROIDEX quit under. `working` is
-progress, not the word it owes. An open commitment that nothing will wake Home for
+progress, not the word it owes, and does not wake Home unless the child says so. An open commitment that nothing will wake Home for
 gets one item after 15 minutes with no child at work, also when it waits on the user, after an hour with a child or a followed chat that said nothing, and after
 three hours with a pull request on which nothing changed. Each further look at the same wait
 comes after twice as long, five at most, until there is some news of it. If a child still
-waits for Bot's answer, the item names that child instead. A time watch stands in for this only
-while no child is at work and no card is open, since Home may have set it for the next morning. A child whose chat
+waits for Bot's answer, the item names that child instead. A time watch on the commitment
+stands in for this while a child works, since Home chose when to look, and while nothing is under way.
+It does not hide a card that waits for the user or a child that stopped. A child whose chat
 goes quiet while it owes a word, as after a Stop in its own chat, is looked at two minutes
 later (`childRest.ts`).
 
@@ -1328,6 +1447,9 @@ snapshot tests of prompt text, no mocks calling mocks.
 | S12 | A failing check reaches the owner child only; a new comment at the same head is one new signal | signal routing |
 | S12 | An empty rollup, a missing required check and a failed read are not green | false green |
 | S13 | Evidence goes stale after a new head; weakening a frozen criterion opens a decision | completion binding |
+| S13 | A job an agent worked on is refused Bot's own word and closes on what the agent saved | proof |
+| S12 | Done and ready reach Home in one turn, whichever comes first | one piece of news |
+| S5 | Two agents asked for at once on one job start one | one owner |
 | S14 | A failed candidate keeps old Home's open question and queued input; a late result from a replaced segment is refused | replacement |
 | S16 | A commit with three changes crosses a reconnect: the client sees one batch or a snapshot, never a partial | reconnect |
 
@@ -1348,13 +1470,13 @@ routing.
    test (writer child on any harness), review an open PR (read-only child on
    Claude Code, review saved to the Library), and draft release notes and
    publish them as a draft GitHub release (read-only child for the draft;
-   publishing is a gate the outcome requires). Three commitments, three
+   Home publishes it by itself). Three commitments, three
    children on two harnesses, started concurrently.
 3. A child asks through `ask` and through its native question tool; Bot
    answers both; both rows carry `answeredBy`; no approval was settled.
-4. The publish gate and the fix child's attempt to merge its own PR arrive as
-   one bundle. Restart with both pending: both `stale`. Approve publish, deny
-   merge; the publish command runs once on re-ask, the merge never.
+4. The draft release needs no answer. The fix child's attempt to merge its own PR
+   puts up a card. Restart with it pending: it is `stale`. Deny the one it puts
+   up again, and the merge never runs.
 5. The writer child's attempt to version a Library artifact the user made is
    refused without a prompt; its new artifact is saved under the standing
    grant and reads back at its version.
@@ -1362,8 +1484,8 @@ routing.
    owning child fixes both; CI evidence is bound to the new head.
 7. One final Home message links the fix PR, the review and the draft release
    at their versions. Nothing merged or deployed; the only publish is the
-   approved draft release.
-8. Sibling scenario (separate run): deny the publish gate. That commitment
+   draft release.
+8. Sibling scenario (separate run): deny a merge the outcome needs. That commitment
    ends `needs-user` with the reason; the other two verify.
 9. Rename to Scout and set a personality in Customize while children run;
    restart; replace Home Codex → Claude Code and back, once with a forced

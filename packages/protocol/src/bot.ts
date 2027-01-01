@@ -21,7 +21,9 @@ import type {
   botQuotaLineSchema,
   botReminderSchema,
   botServerEventTable,
+  botSkillsSchema,
   botSnapshotSchema,
+  botTidySchema,
 } from './wire/bot.js';
 
 // DROIDEX Bot: one persistent agent that owns the user's outcomes as
@@ -37,11 +39,16 @@ export const BOT_MESSAGE_LIMIT = 20_000;
 export const BOT_QUIET_REPLY = 'NO_MESSAGE';
 /** One thing Bot remembers, and everything it remembers together: all of it is in each Home prompt. */
 export const BOT_MEMORY_ITEM_LIMIT = 500;
+export const BOT_HELP_QUESTION_LIMIT = 4_000;
+export const BOT_HELP_STATES = ['waiting', 'answered', 'failed', 'cancelled'] as const;
 export const BOT_MEMORY_LIMIT = 12_000;
+/** The longest wait between two tidy-ups of Bot's memory. */
+export const BOT_TIDY_MAX_DAYS = 14;
 
 /** How often a reminder comes back: at the same local time, or every so many minutes. */
 export const BOT_REMINDER_REPEATS = ['daily', 'weekdays', 'weekly'] as const;
 export const BOT_REMINDER_MIN_MINUTES = 5;
+export const BOT_REMINDER_TEXT_LIMIT = 500;
 export type BotReminderRepeat = (typeof BOT_REMINDER_REPEATS)[number] | number;
 
 const ONE_EMOJI =
@@ -231,12 +238,14 @@ export const BOT_RESULT_CODES = [
 
 /** A harness account. Droid's Main login has no profile; Alt and Alt 2 are separate accounts. */
 export type BotLogin = z.infer<typeof botLoginSchema>;
+export type BotHelpState = (typeof BOT_HELP_STATES)[number];
 export type BotHomeSettings = z.infer<typeof botHomeSettingsSchema>;
 export type BotHomeSettingsRequest = z.infer<typeof botHomeSettingsRequestSchema>;
 export type BotDelegation = z.infer<typeof botDelegationSchema>;
 export type BotQuotaLine = z.infer<typeof botQuotaLineSchema>;
 export type BotHarnessOption = z.infer<typeof botHarnessOptionSchema>;
 /** What the renderer sees of a decision. The Store keeps the durable record. */
+export type { BotRosterEntry } from './wire/bot.js';
 export type BotDecisionView = z.infer<typeof botDecisionViewSchema>;
 export type BotDecisionChoice = z.infer<typeof botDecisionChoiceSchema>;
 export type BotFileRef = z.infer<typeof botFileRefSchema>;
@@ -245,6 +254,10 @@ export type BotActivityRow = z.infer<typeof botActivityRowSchema>;
 export type BotActivityDetail = z.infer<typeof botActivityDetailSchema>;
 export type BotHomeMessage = z.infer<typeof botHomeMessageSchema>;
 export type BotMemory = z.infer<typeof botMemorySchema>;
+export type BotTidy = z.infer<typeof botTidySchema>;
+export type BotSkills = z.infer<typeof botSkillsSchema>;
+export type BotPinnedSkill = BotSkills['pinned'][number];
+export type BotSkillProblem = NonNullable<BotPinnedSkill['problem']>;
 export type BotReminder = z.infer<typeof botReminderSchema>;
 export type BotSnapshot = z.infer<typeof botSnapshotSchema>;
 export type BotEvent = z.infer<typeof botEventSchema>;
@@ -257,4 +270,7 @@ export type BotServerEvent =
   | (Omit<Extract<WireEvent, { type: 'bot.chat.page' }>, 'rows'> & { rows: TranscriptEvent[] })
   | (Omit<Extract<WireEvent, { type: 'bot.chat.live' }>, 'row'> & { row?: TranscriptEvent });
 /** A direct reply to one `bot.*` request; the others travel only on the ordered stream. */
-export type BotReply = Exclude<BotServerEvent, { type: 'bot.batch' | 'bot.chat.live' }>;
+export type BotReply = Exclude<
+  BotServerEvent,
+  { type: 'bot.batch' | 'bot.chat.live' | 'bot.rosterChanged' }
+>;

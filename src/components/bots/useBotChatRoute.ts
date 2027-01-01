@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { useStoreApi, useStoreDispatch } from '../../hooks/useStore';
-import { closeBotChat, readWelcomeCover, useBotChatOpen } from './botChatOpen';
+import { closeBotChat, isWelcomeCovering, useBotChatOpen } from './botChatOpen';
 
 /** The tab of what is behind the bot's chat. */
 const BEHIND = '[aria-label="Tabs"] [role="tab"][aria-selected="true"]';
@@ -32,7 +32,7 @@ export function useBotChatRoute(): boolean {
     };
     let start = where();
     const unsubscribe = store.subscribe(() => {
-      if (readWelcomeCover()) start = where();
+      if (isWelcomeCovering()) start = where();
       else if (where().some((value, index) => value !== start[index])) closeBotChat();
     });
     const onPress = (event: MouseEvent) => {

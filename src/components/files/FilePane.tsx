@@ -6,7 +6,7 @@ import { AgentPaneExpand } from '../agents/AgentPaneExpand';
 import { useOpenedImageName } from '../composer/useAttachmentDisplayName';
 import { PanelHeader } from '../ui/PanelHeader';
 import { WorkspaceHeaderButton } from '../WorkspaceHeaderButton';
-import { AttachedFileBody, revealAttachedFile, useAttachedFile } from './AttachedFile';
+import { AttachedFileBody, useAttachedFile } from './AttachedFile';
 import { FileMark } from './FileMark';
 import { ImageStage } from './ImageStage';
 
@@ -32,19 +32,19 @@ export function FilePane({
     onRename,
   };
   return opened.kind === 'file' ? (
-    <DocumentPane key={opened.opening} path={opened.path} name={opened.name} {...frame} />
+    <DocumentPane key={opened.opening} opened={opened} {...frame} />
   ) : (
     <PicturePane key={opened.opening} opened={opened} {...frame} />
   );
 }
 
 function DocumentPane({
-  path,
-  name,
+  opened,
   expand,
   onRename,
-}: { path: string; name: string } & PaneFrame) {
-  const { loaded, meta } = useAttachedFile(path);
+}: { opened: Extract<OpenedFiles, { kind: 'file' }> } & PaneFrame) {
+  const { path, name } = opened;
+  const { loaded, meta, reveal } = useAttachedFile(opened);
   return (
     <Pane
       name={name}
@@ -53,13 +53,7 @@ function DocumentPane({
       onRename={onRename}
       actions={
         <>
-          <WorkspaceHeaderButton
-            label="Show in folder"
-            icon={FolderOpen}
-            onClick={() => {
-              revealAttachedFile(path);
-            }}
-          />
+          <WorkspaceHeaderButton label="Show in folder" icon={FolderOpen} onClick={reveal} />
           {expand}
         </>
       }

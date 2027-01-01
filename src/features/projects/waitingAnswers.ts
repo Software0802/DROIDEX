@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import type { ProjectView } from '@droidex/protocol';
 import { bridge } from '../../lib/bridge';
 import { respondPermission } from '../../lib/commands';
@@ -34,7 +35,7 @@ export interface WaitingAnswers {
   answering: (key: string) => Answering;
   /** Sends the answer; false when it was not sent, such as while one is in flight. */
   answer: (entry: WaitingEntry, text: string) => Promise<boolean>;
-  /** Scrolls the lead's chat to the entry's card and puts focus on it. */
+  /** Shows the entry's card in the lead's chat and puts focus on its reply, else on it. */
   reveal: (key: string) => void;
 }
 
@@ -51,7 +52,11 @@ export function waitingCardId(key: string): string {
   return `project-waiting-${key}`;
 }
 
-export function useWaitingAnswers(project: ProjectView, reduceMotion: boolean): WaitingAnswers {
+export function useWaitingAnswers(
+  project: ProjectView,
+  reduceMotion: boolean,
+  showPane: (pane: 'lead') => void,
+): WaitingAnswers {
   const [states, setStates] = useState<Readonly<Partial<Record<string, Answering>>>>({});
   // Held at once, so a second click before the next render sends nothing.
   const sending = useRef(new Set<string>());
@@ -95,7 +100,7 @@ export function useWaitingAnswers(project: ProjectView, reduceMotion: boolean): 
       update(entry.key, { busy: true, error: null });
       sending.current.add(entry.key);
       try {
-        await answerProject(project.id, entry.key, sent);
+        await answerProject(project.id, entry.item.id, sent);
         // A failure without options stays open until the lead settles it.
         const { kind, options } = entry.item;
         update(entry.key, { busy: false, sent: kind === 'failure' && options.length === 0 });
@@ -115,11 +120,16 @@ export function useWaitingAnswers(project: ProjectView, reduceMotion: boolean): 
 
   const reveal = useCallback(
     (key: string) => {
+      // On a phone the card takes focus only while its pane shows.
+      flushSync(() => {
+        showPane('lead');
+      });
       const card = document.getElementById(waitingCardId(key));
-      card?.focus({ preventScroll: true });
+      // A click shows no ring on the card, but the reply's caret always shows.
+      (card?.querySelector<HTMLElement>('input:enabled') ?? card)?.focus({ preventScroll: true });
       card?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'center' });
     },
-    [reduceMotion],
+    [reduceMotion, showPane],
   );
 
   return useMemo(

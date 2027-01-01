@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Copy, GitBranch, Globe } from '@droidex/icons';
 import type { BotSnapshot, TranscriptEvent } from '@droidex/protocol';
-import { bot, useBot } from '../../../features/bot/bot';
+import { useBot, useBotClient } from '../../../features/bot/bot';
 import type { BotChat } from '../../../features/bot/chats';
 import { shallowEqual, useStoreSelector } from '../../../hooks/useStore';
 import { useFollowLatest } from '../../../hooks/useFollowLatest';
@@ -28,6 +28,7 @@ export function AgentPage({
   chat: string;
   snapshot: BotSnapshot;
 }) {
+  const bot = useBotClient();
   const [failure, setFailure] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
   const follow = useFollowLatest(true);
@@ -65,7 +66,7 @@ export function AgentPage({
           <AgentRow
             agent={agentOf(child, job, snapshot)}
             runsOn={!changeable}
-            onStop={job && stopOf(job, child)}
+            onStop={job && stopOf(bot, job, child)}
           />
           {changeable && <AgentSettings child={child} snapshot={snapshot} />}
           {child.branch && <Branch name={child.branch} />}

@@ -1,26 +1,29 @@
 import { useEffect } from 'react';
-import { Folder, FolderOpen, Notebook, X } from '@droidex/icons';
+import { Bell, ChatText, Notebook } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
-import { compactPath, pathFileName } from '../../../lib/pathDisplay';
+import { useBotClient, useBotId } from '../../../features/bot/bot';
+import { placeBot, useRoster } from '../../../features/bot/bots';
+import { toast } from '../../../lib/toast';
 import { Switch } from '../../Switch';
-import { Button } from '../../ui/Button';
 import { Row } from '../../ui/Row';
 import { BotGlyph } from '../BotGlyph';
-import { lookOf, nameOf } from '../botView';
+import { lookOf } from '../botView';
 import { OpensMark } from '../kit/BotCard';
 import { AccentPicker } from './AccentPicker';
-import { attempt, saveDelegation } from './act';
+import { attempt, whyNot } from './act';
 import { openDialog } from './botUi';
 import { DelegationSettings } from './DelegationSettings';
 import { Notes } from './Notes';
 import { Reminders } from './Reminders';
-import { FoldedList, SettingsGroup } from './SettingsGroup';
+import { SkillSettings } from './SkillSettings';
+import { SettingsGroup } from './SettingsGroup';
 import { ThinksWith } from './ThinksWith';
+import { PermissionSettings } from './PermissionSettings';
 
 /** How the bot works for you: who it is, what it thinks with, and what it may use. */
 export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
-  const { workspaces: folders, anyFolder } = snapshot.delegation;
+  const bot = useBotClient();
+  const botId = useBotId();
   // Signing in somewhere and what your plans have left are only read when asked for.
   useEffect(() => {
     bot.refresh().catch(() => undefined);
@@ -38,7 +41,7 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
         />
         <Row
           icon={<Notebook />}
-          label="Instructions"
+          label="Role"
           trailing={<OpensMark />}
           onClick={() => {
             openDialog('instructions');
@@ -47,58 +50,56 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
       </SettingsGroup>
       <AccentPicker snapshot={snapshot} />
       <ThinksWith snapshot={snapshot} />
+      <SkillSettings key={botId} />
+      <PermissionSettings snapshot={snapshot} />
       <DelegationSettings snapshot={snapshot} />
-      <Reminders snapshot={snapshot} />
       <Notes snapshot={snapshot} />
+      <Reminders snapshot={snapshot} />
       <SettingsGroup>
-        {folders.length > 0 && <Folders folders={folders} name={nameOf(snapshot)} />}
-        {/* You turn it on in the chat, when it asks for a folder. Here is the way back. */}
-        {anyFolder && (
-          <Row
-            icon={<FolderOpen />}
-            label="Use new folders without asking"
-            trailing={
-              <Switch
-                label="Use new folders without asking"
-                checked
-                onChange={() => {
-                  void attempt(saveDelegation({ anyFolder: false }));
-                }}
-              />
-            }
-          />
-        )}
+        <AskRow snapshot={snapshot} />
+        <NotifyRow />
       </SettingsGroup>
     </div>
   );
 }
 
-/** Where it has worked. The list grows by itself, so all there is to do here is take one back. */
-function Folders({ folders, name }: { folders: string[]; name: string }) {
+function AskRow({ snapshot }: { snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   return (
-    <FoldedList
-      icon={<Folder />}
-      label="Folders"
-      meta={folders.length}
-      note={`Where ${name} works. Remove one and it stays out until you ask for it there.`}
-    >
-      {folders.map((folder) => (
-        <li key={folder} className="flex items-center gap-1 pl-9 pr-1.5" title={folder}>
-          <span className="min-w-0 flex-1 py-1.5">
-            <span className="block truncate text-body text-primary">{pathFileName(folder)}</span>
-            <span className="block truncate text-caption text-muted">{compactPath(folder)}</span>
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={X}
-            aria-label={`Remove: ${folder}`}
-            onClick={() => {
-              void attempt(saveDelegation({ workspaces: folders.filter((one) => one !== folder) }));
-            }}
-          />
-        </li>
-      ))}
-    </FoldedList>
+    <Row
+      icon={<ChatText />}
+      label="Ask other bots for help"
+      trailing={
+        <Switch
+          label="Ask other bots for help"
+          checked={snapshot.asksBots}
+          onChange={(on) => {
+            void attempt(bot.setAsksBots(on));
+          }}
+        />
+      }
+    />
+  );
+}
+
+function NotifyRow() {
+  const botId = useBotId();
+  const notifies = useRoster()?.find((bot) => bot.botId === botId)?.notifies ?? true;
+  return (
+    <Row
+      icon={<Bell />}
+      label="Notify me when it writes"
+      trailing={
+        <Switch
+          label="Notify me when it writes"
+          checked={notifies}
+          onChange={() => {
+            placeBot(botId, { notifies: !notifies }).catch((error: unknown) => {
+              toast.error(whyNot(error));
+            });
+          }}
+        />
+      }
+    />
   );
 }

@@ -11,6 +11,7 @@ import { initWorktreeRepo } from '../testing/projectRuntimeFixture.js';
 import { createProjectCommandHandler } from './bridge.js';
 import { ProjectService } from './ProjectService.js';
 import { ProjectStore } from './projectStore.js';
+import type { ProjectRecord } from './types.js';
 
 /** The bridge over a ProjectService in a temporary profile, as the window reaches it. */
 async function projects(t: TestContext) {
@@ -24,7 +25,13 @@ async function projects(t: TestContext) {
   const runtime = {
     answerGate: () => Promise.reject(new Error('No gates in these tests.')),
     answerFailure: () => Promise.reject(new Error('No failure choices in these tests.')),
+    continueWorker: () => Promise.reject(new Error('No worker continues in these tests.')),
     recordAnswer: () => undefined,
+    designs: { approve: () => Promise.reject(new Error('No designs in these tests.')) },
+    messageWorker: async () => 'now' as const,
+    currentAssignment: () => false,
+    keepInLeadChat: () => undefined,
+    reclaimWorktrees: () => undefined,
     // These leads have no chat, so a new lead always waits for its next wake.
     setLead: (...args: Parameters<ProjectService['setLead']>) =>
       service.then((projects) => projects.setLead(...args)),
@@ -283,6 +290,61 @@ test('saving a pull request keeps a rename and question queued ahead of it', asy
   assert.equal(saved.tasks[0].workers[0].pullRequestUrl, url);
 });
 
+test('a pin and a mark survive an older writer, and an unpinned one stays unpinned', async (t) => {
+  const p = await projects(t);
+  const { id } = await p.create();
+  const path = join(p.root, 'projects', 'records.json');
+  const read = async () => (await p.service()).read(id);
+  const mark = { icon: 'zap', hue: 'violet' };
+  // An older version rewrites its mirror with no room for either.
+  const writtenByOlder = async () => {
+    const [record] = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(
+      path,
+      JSON.stringify([{ ...record, name: 'Older', updatedAt: Date.now() + 1 }]),
+    );
+    p.restart();
+  };
+
+  await p.ok({ type: 'project.look.set', projectId: id, pinned: true, mark });
+  await writtenByOlder();
+  assert.deepEqual(
+    [(await read()).name, (await read()).pinned, (await read()).mark],
+    ['Older', true, mark],
+  );
+
+  await p.ok({ type: 'project.look.set', projectId: id, pinned: false });
+  await writtenByOlder();
+  assert.deepEqual([(await read()).pinned, (await read()).mark], [undefined, mark]);
+});
+
+test('auto-approve stays off after an older version drops it or sets it aside', async (t) => {
+  const p = await projects(t);
+  const { id } = await p.create();
+  const root = join(p.root, 'projects');
+  const change = { kind: 'auto-approve', enabled: false };
+  await p.ok({ type: 'project.preferences.set', projectId: id, change });
+  const rewrite = async (path: string, edit: (saved: unknown) => unknown) => {
+    await writeFile(path, JSON.stringify(edit(JSON.parse(await readFile(path, 'utf8')))));
+    p.restart();
+  };
+  const isOff = async () => (await (await p.service()).read(id)).autoApprove === false;
+
+  // Versions before per-Project records have no room for it.
+  await rewrite(join(root, 'records.json'), (saved) => {
+    const [record] = saved as ProjectRecord[];
+    return [{ ...record, updatedAt: Date.now() + 1 }];
+  });
+  assert.equal(await isOff(), true);
+  // Later ones keep a field they do not know beside the record.
+  await rewrite(join(root, id, 'record.json'), (saved) => {
+    const { record, ...envelope } = saved as { record: ProjectRecord };
+    const { autoApprove, ...known } = record;
+    return { ...envelope, record: known, preservedUnknownFields: { autoApprove } };
+  });
+  assert.equal(await isOff(), true);
+});
+
 test('the project store loads a worker with the retired checkout-sharing field', async (t) => {
   const p = await projects(t);
   await p.create();
@@ -310,7 +372,7 @@ test('reopening recovers a first or changed plan and keeps the worker through an
     first.read(id).tasks.map((task) => task.id),
     ['T1', 'T2'],
   );
-  assert.match((await first.readFile(id, 'LEAD.md')).content, /T2 Review, codex, planned/);
+  assert.match((await first.readFile(id, 'LEAD.md')).content, /T2 Review, planned/);
 
   const store = new ProjectStore(join(root, 'records.json'));
   const [record] = await store.load();
@@ -349,9 +411,16 @@ test('reopening recovers a first or changed plan and keeps the worker through an
         },
       ],
     },
-    { id: 'T3', title: 'Review', state: 'planned', workers: [] },
+    {
+      id: 'T3',
+      title: 'Review',
+      state: 'planned',
+      dependsOn: ['T1'],
+      waitsFor: ['T1'],
+      workers: [],
+    },
   ]);
-  assert.match((await changed.readFile(id, 'LEAD.md')).content, /T3 Review, codex, planned/);
+  assert.match((await changed.readFile(id, 'LEAD.md')).content, /T3 Review, planned/);
   await changed.answer(id, waitingId, 'Yes');
   assert.equal(changed.read(id).tasks[0].state, 'working');
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useOnboarding } from '../hooks/useOnboarding';
-import { isRemoteClient } from '../lib/desktop';
+import { desktopApi, isRemoteClient } from '../lib/desktop';
+import { usePrivacyMode } from '../lib/privacyMode';
 import { getAppVersion } from '../lib/onboarding';
 import {
   appUpdateLabel,
@@ -29,13 +30,29 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
     void getAppVersion().then(setAppVersion);
   }, []);
 
+  const [canImport, setCanImport] = useState(false);
+  useEffect(() => {
+    if (isRemoteClient()) return;
+    void desktopApi()
+      ?.getProfileImport()
+      .then(({ available }) => {
+        setCanImport(available);
+      });
+  }, []);
+  const openSetup = () => {
+    window.dispatchEvent(new CustomEvent('droid:open-onboarding'));
+    onClose();
+  };
+
+  const privacyMode = usePrivacyMode();
   const cliAuto = onboarding?.cliAutoUpdate ?? true;
-  const appAuto = onboarding?.appAutoUpdate ?? true;
+  const appAuto = onboarding?.localAppAutoUpdate ?? false;
   const signedIn = Boolean(env?.auth.loginPresent) || Boolean(env?.auth.apiKeyConfigured);
+  const cliUpdateFailed = onboard.lastResult?.phase === 'update' && !onboard.lastResult.ok;
 
   const runCheck = async () => {
     setChecking(true);
-    setCheckResult(await checkForAppUpdate(appAuto));
+    setCheckResult(await checkForAppUpdate(!privacyMode && appAuto));
     setChecking(false);
   };
 
@@ -53,14 +70,27 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
     <div>
       <PageHeader
         title="Setup & updates"
-        description="Manage your agent CLIs, your sign-in, and app updates."
+        description={
+          privacyMode && !isRemoteClient()
+            ? 'Privacy Mode pauses automatic app and CLI updates. Your choices below apply when you turn it off. You can still update manually.'
+            : 'Manage your agent CLIs, your sign-in, and app updates.'
+        }
       />
 
       <SectionHeader title="Droid CLI" />
       <Card className="mb-8">
         <SettingRow
           label="CLI status"
-          description={env?.cli.present ? env.cli.path : 'Not detected on this machine.'}
+          description={
+            <>
+              {env?.cli.present ? env.cli.path : 'Not detected on this machine.'}
+              {cliUpdateFailed && (
+                <span role="status" className="block text-danger">
+                  Droid CLI update failed. Try again.
+                </span>
+              )}
+            </>
+          }
         >
           <div className="flex items-center gap-2">
             <span className="text-body tabular-nums text-muted">
@@ -140,12 +170,12 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
         <SettingRow
           switchControl
           label="Keep DROIDEX up to date"
-          description="Downloads new versions in the background. They install when you restart or quit."
+          description="Off by default in this local version. An official release replaces it when you restart or quit."
         >
           <Switch
             label="Keep DROIDEX up to date"
             checked={appAuto}
-            onChange={(v) => void onboard.patch({ appAutoUpdate: v })}
+            onChange={(v) => void onboard.patch({ localAppAutoUpdate: v })}
           />
         </SettingRow>
       </Card>
@@ -153,16 +183,20 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
       <SectionHeader title="Onboarding" />
       <Card>
         <SettingRow label="Run setup again" description="Re-open the first-run setup tour.">
-          <Button
-            size="sm"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('droid:open-onboarding'));
-              onClose();
-            }}
-          >
+          <Button size="sm" onClick={openSetup}>
             Run setup
           </Button>
         </SettingRow>
+        {canImport && (
+          <SettingRow
+            label="Import from DROIDEX"
+            description="Copies the projects, chats and settings of the DROIDEX installed beside this one."
+          >
+            <Button size="sm" onClick={openSetup}>
+              Import…
+            </Button>
+          </SettingRow>
+        )}
       </Card>
     </div>
   );

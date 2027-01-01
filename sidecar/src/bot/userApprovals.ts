@@ -3,12 +3,13 @@ import { gatePrompts } from '../projects/gateApproval.js';
 import { mergesElsewhere } from '../projects/mergeBases.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
 import { ghRunner, type GhRunner } from '../pullRequests/prSnapshot.js';
+import { reachesAnotherBot } from './anotherBots.js';
 import { botStepRunsUnreviewed } from './botMcpServer.js';
 import type { BotService, ChatHandover } from './BotService.js';
 import { HOME_AUTONOMY } from './botRoles.js';
 import { activeChild, botName, isPaused, type BotDecision, type BotRecord } from './botStore.js';
 import type { HomeToolContext } from './botTools.js';
-import { allowedMerges, botMerges, mayRun } from './childSteps.js';
+import { allowedMerges, mayRun } from './childSteps.js';
 import { afterPutOff, decisionsOf, isForHome, type BotInteractionPort } from './decisions.js';
 
 export interface SessionApprovalInput {
@@ -69,9 +70,18 @@ export class UserApprovals {
     const own = isAllowing ? this.interactions.userChat(chat) : undefined;
     // While it plans, whatever it asks to do is the user's to weigh.
     if (!own || own.isPlanning || approval.request.app) return undefined;
+    // Bot never lets a chat of the user's into another Bot's data by itself.
+    if (reachesAnotherBot(approval, this.service.ownData(), own.cwd)) return undefined;
     if (botStepRunsUnreviewed(approval.request.kind, approval.request.raw)) return [];
+    const folders = this.service.peek(({ delegation }) =>
+      delegation.anyFolder ? undefined : delegation.workspaces,
+    );
     return isJudged(approval)
-      ? allowedMerges(approval, { cwd: own.cwd }, HOME_AUTONOMY)
+      ? allowedMerges(
+          approval,
+          { cwd: own.cwd, folders, noCwdGrant: true },
+          this.service.peek((bot) => bot.delegation.autonomy ?? HOME_AUTONOMY),
+        )
       : undefined;
   }
 
@@ -163,7 +173,22 @@ export class UserApprovals {
     if (users)
       return async (approval) => {
         if (approval.request.app || changesAutomation(approval)) return true;
-        const merges = botMerges(approval, { cwd: users.cwd, isAgreed: true });
+        if (reachesAnotherBot(approval, this.service.ownData(), users.cwd)) return true;
+        if (botStepRunsUnreviewed(approval.request.kind, approval.request.raw)) return false;
+        if (!isJudged(approval)) return true;
+        const { autonomy, anyFolder, workspaces } = this.service.peek(
+          ({ delegation }) => delegation,
+        );
+        const merges = allowedMerges(
+          approval,
+          {
+            cwd: users.cwd,
+            isAgreed: true,
+            folders: anyFolder ? undefined : workspaces,
+            noCwdGrant: true,
+          },
+          autonomy ?? HOME_AUTONOMY,
+        );
         return !merges || !(await mergesElsewhere(this.gh, merges));
       };
     if (!this.service.peek((bot) => activeChild(bot, chat))) throw new Error(NOT_THEIRS);

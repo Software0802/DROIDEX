@@ -10,7 +10,7 @@ import {
   type PrReviewDraft,
 } from './prAnnotations';
 
-// Review drafts are per pull request and session-scoped: annotations and
+// Review drafts are per pull request and session-scoped: the comment, annotations and
 // viewed-file marks are reading state, worthless after a restart, so unlike
 // the backlog they are not persisted. The key is the checkout plus number —
 // stable before the pull request's metadata loads, unlike its url.
@@ -19,11 +19,18 @@ export function prReviewKey(cwd: string, number: number): string {
 }
 
 export type PrReviewAction =
-  | { type: 'PR_REVIEW_NOTE_ADD'; key: string; annotation: Omit<PrLineAnnotation, 'id'> }
+  | {
+      type: 'PR_REVIEW_NOTE_ADD';
+      key: string;
+      annotation: Omit<PrLineAnnotation, 'id'>;
+      preserveExisting?: boolean;
+    }
   | { type: 'PR_REVIEW_NOTE_UPDATE'; key: string; id: string; body: string }
   | { type: 'PR_REVIEW_NOTE_REMOVE'; key: string; id: string }
   | { type: 'PR_REVIEW_NOTES_CLEAR'; key: string }
-  | { type: 'PR_FILE_VIEWED_TOGGLE'; key: string; path: string };
+  | { type: 'PR_FILE_VIEWED_TOGGLE'; key: string; path: string }
+  | { type: 'PR_COMMENT_WRITE'; key: string; comment: string }
+  | { type: 'PR_COMMENT_POSTED'; key: string; comment: string };
 
 export interface PrReviewSlice {
   prReviewDrafts: Record<string, PrReviewDraft | undefined>;
@@ -37,7 +44,7 @@ function applyDraftUpdate<S extends PrReviewSlice>(
   const current = state.prReviewDrafts[key] ?? emptyPrReviewDraft;
   const next = update(current);
   if (next === current) return state;
-  if (next.annotations.length === 0 && next.viewedFiles.length === 0) {
+  if (!next.comment && next.annotations.length === 0 && next.viewedFiles.length === 0) {
     if (!(key in state.prReviewDrafts)) return state;
     return { ...state, prReviewDrafts: withoutKey(state.prReviewDrafts, key) };
   }
@@ -48,7 +55,7 @@ export function reducePrReview<S extends PrReviewSlice>(state: S, action: PrRevi
   switch (action.type) {
     case 'PR_REVIEW_NOTE_ADD':
       return applyDraftUpdate(state, action.key, (draft) =>
-        addAnnotation(draft, action.annotation),
+        addAnnotation(draft, action.annotation, action.preserveExisting),
       );
     case 'PR_REVIEW_NOTE_UPDATE':
       return applyDraftUpdate(state, action.key, (draft) =>
@@ -63,5 +70,15 @@ export function reducePrReview<S extends PrReviewSlice>(state: S, action: PrRevi
     }
     case 'PR_FILE_VIEWED_TOGGLE':
       return applyDraftUpdate(state, action.key, (draft) => toggleViewedFile(draft, action.path));
+    case 'PR_COMMENT_WRITE':
+      return applyDraftUpdate(state, action.key, (draft) => ({
+        ...draft,
+        comment: action.comment,
+      }));
+    case 'PR_COMMENT_POSTED':
+      // Text typed while the post was in flight is the next comment.
+      return applyDraftUpdate(state, action.key, (draft) =>
+        draft.comment === action.comment ? { ...draft, comment: '' } : draft,
+      );
   }
 }

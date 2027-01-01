@@ -116,9 +116,11 @@ export const makeSnapshot = (patch: Partial<BotSnapshot> = {}): BotSnapshot => (
   botId: 'bot-1',
   seq: 9,
   paused: false,
+  asksBots: false,
   profile: { name: 'Scout', revision: 1 },
   instructions: { text: 'Prefer small PRs.', limit: 4_000, revision: 3 },
   memory: { items: [], revision: 0 },
+  tidy: {},
   reminders: [],
   home: {
     generation: 2,
@@ -310,7 +312,7 @@ export async function openClient(
   options?: BotClientOptions,
 ): Promise<{ transport: FakeBotTransport; client: BotClient }> {
   const transport = new FakeBotTransport();
-  const client = new BotClient(transport, options);
+  const client = new BotClient(transport, 'bot-1', options);
   const openPromise = client.open();
   transport.replySnapshot('bot.open', snapshotPatch);
   await openPromise;

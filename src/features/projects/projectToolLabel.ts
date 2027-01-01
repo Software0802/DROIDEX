@@ -22,6 +22,7 @@ const TEAM_FILES = new Map([
   ['brief', 'the brief'],
   ['handoff', 'the handoff'],
   ['notes', 'the notes'],
+  ['note', 'a note'],
 ]);
 
 const GATE_KINDS = new Map([
@@ -75,7 +76,10 @@ function labelTool(
       );
     case 'start_agent': {
       const started = phrase(failed, STARTED, '', task);
-      return result.state === 'queued' && !failed ? { ...started, verb: 'Queued' } : started;
+      if (failed) return started;
+      // A spent allowance starts nothing until it is back or the user picks another model.
+      if (result.state === 'waiting for allowance') return { ...started, verb: 'Held back' };
+      return result.state === 'queued' ? { ...started, verb: 'Queued' } : started;
     }
     case 'route':
       return phrase(failed, ['Ranked', 'Ranking', 'rank'], 'harnesses for', task);
@@ -99,12 +103,24 @@ function labelTool(
       return phrase(failed, READ, '', owned('handoff'));
     case 'resolve_task': {
       const resolved = phrase(failed, ['Marked', 'Marking', 'mark'], '', task);
-      return { ...resolved, object: `${task} done` };
+      return { ...resolved, object: `${task} ${args.cancelled === true ? 'cancelled' : 'done'}` };
     }
     case 'update_plan':
       return phrase(failed, UPDATED, 'the plan');
     case 'remember':
-      return phrase(failed, UPDATED, 'project memory');
+      return args.section === 'rules'
+        ? phrase(
+            failed,
+            ['Added', 'Adding', 'add'],
+            'to the instructions:',
+            typeof args.text === 'string' ? args.text : '',
+          )
+        : phrase(
+            failed,
+            ['Remembered', 'Remembering', 'remember'],
+            'for every task:',
+            typeof args.text === 'string' ? args.text : '',
+          );
     case 'pr_status': {
       const pr = typeof result.number === 'number' ? `PR #${String(result.number)}` : owned('PR');
       return phrase(failed, CHECKED, '', pr);

@@ -4,6 +4,7 @@ import {
   catalogModel,
   type ModelInfo,
   type ProjectLead,
+  type ProjectView,
   type ProviderKind,
 } from '@droidex/protocol';
 import { shallowEqual, useStoreSelector } from '../../hooks/useStore';
@@ -20,7 +21,7 @@ import {
   providerDefaultModel,
   providerModelCatalog,
 } from '../providers/providerIdentity';
-import type { ProjectLeadChoice } from './projectCommands';
+import { setProjectLead, type ProjectLeadChoice } from './projectCommands';
 
 /** A lead as it is, or as a new Project will start it. */
 type Lead = ProjectLeadChoice & Pick<Partial<ProjectLead>, 'appSessionId'>;
@@ -144,5 +145,60 @@ export function LeadPicker({
         />
       </Popover>
     </>
+  );
+}
+
+/* The composer's harness and model chip, for the lead: another model carries
+   on in this chat, and another harness takes over below it at once. */
+export function LeadModelChip({
+  project,
+  leadBusy = false,
+  placement = 'top-end',
+}: {
+  project: ProjectView;
+  /** The lead's chat is running a turn. */
+  leadBusy?: boolean;
+  placement?: 'top-end' | 'bottom-start';
+}) {
+  const [choice, setChoice] = useState<ProjectLeadChoice | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const latestChoice = useRef<ProjectLeadChoice | null>(null);
+  // A model on the same harness may wait for the lead's turn to end.
+  const waiting = choice?.provider === project.lead.provider && leadBusy;
+
+  const choose = async (next: ProjectLeadChoice) => {
+    latestChoice.current = next;
+    setChoice(next);
+    setError(null);
+    let problem: string | null = null;
+    try {
+      await setProjectLead(project.id, next);
+    } catch (failure) {
+      problem = failure instanceof Error ? failure.message : String(failure);
+    }
+    // A later pick shows its own outcome.
+    if (latestChoice.current !== next) return;
+    setError(problem);
+    setChoice(null);
+  };
+
+  return (
+    <LeadPicker
+      lead={choice ?? project.lead}
+      onChange={(next) => void choose(next)}
+      placement={placement}
+      note={
+        <>
+          {project.lead.appSessionId && (
+            <Menu.Note>
+              Another model carries on in this chat. Another harness takes over below it at once,
+              from the Project&apos;s notes and plan.
+            </Menu.Note>
+          )}
+          {waiting && <Menu.Note role="status">Applies after this turn.</Menu.Note>}
+          {error && <Menu.Note role="alert">{error}</Menu.Note>}
+        </>
+      }
+    />
   );
 }

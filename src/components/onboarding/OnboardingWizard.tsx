@@ -11,7 +11,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import type { OnboardingController } from '../../hooks/useOnboarding';
 import { useStoreDispatch, useStoreSelector } from '../../hooks/useStore';
-import { listEditors } from '../../lib/desktop';
+import { desktopApi, isRemoteClient, listEditors } from '../../lib/desktop';
 import {
   getDefaultEditor,
   normalizeEditorId,
@@ -35,6 +35,7 @@ import {
   type FlowStep,
 } from './agents';
 import { DefaultsStep, type Defaults } from './DefaultsStep';
+import { ImportStep } from './ImportStep';
 import { SetupScene } from './SetupScene';
 import { StepHeader } from './StepHeader';
 import { recheckAgents, useAgentSetup } from './useAgentSetup';
@@ -64,7 +65,7 @@ function initialDefaults(onboarding: OnboardingState | null, draftAgent: Provide
     draftAgent,
     cliAutoUpdate: onboarding?.cliAutoUpdate ?? true,
     harnessCliAutoUpdate: onboarding?.harnessCliAutoUpdate ?? true,
-    appAutoUpdate: onboarding?.appAutoUpdate ?? true,
+    localAppAutoUpdate: onboarding?.localAppAutoUpdate ?? false,
   };
 }
 
@@ -126,6 +127,8 @@ export default function OnboardingWizard({
   );
   const [installedEditors, setInstalledEditors] = useState<EditorId[]>([]);
   const [saving, setSaving] = useState(false);
+  const [canImport, setCanImport] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [seenStatuses, setSeenStatuses] = useState(statuses);
 
   // A row that turns ready closes itself: the sign-in or install is done.
@@ -157,6 +160,15 @@ export default function OnboardingWizard({
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    if (isRemoteClient()) return;
+    void desktopApi()
+      ?.getProfileImport()
+      .then(({ available }) => {
+        setCanImport(available);
+      });
   }, []);
 
   useStepKeys(root);
@@ -200,12 +212,12 @@ export default function OnboardingWizard({
   }
 
   async function finish(openRemote: boolean) {
-    const { editor, cliAutoUpdate, harnessCliAutoUpdate, appAutoUpdate } = defaults;
+    const { editor, cliAutoUpdate, harnessCliAutoUpdate, localAppAutoUpdate } = defaults;
     const saved = await complete({
       defaultEditor: editor,
       cliAutoUpdate,
       harnessCliAutoUpdate,
-      appAutoUpdate,
+      localAppAutoUpdate,
     });
     if (!saved) return;
     setDefaultEditor(editor);
@@ -223,9 +235,22 @@ export default function OnboardingWizard({
   let body: ReactNode;
   switch (step) {
     case 'welcome':
-      body = (
+      body = importing ? (
+        <ImportStep
+          onBack={() => {
+            setImporting(false);
+          }}
+        />
+      ) : (
         <Welcome
           finishing={saving}
+          onImport={
+            canImport
+              ? () => {
+                  setImporting(true);
+                }
+              : undefined
+          }
           onStart={() => {
             go('agents');
           }}
@@ -244,6 +269,7 @@ export default function OnboardingWizard({
           skipped={skipped}
           open={open}
           availableChannels={controller.env?.availableChannels ?? []}
+          platform={controller.env?.platform}
           onToggle={(agent) => {
             setPicks((current) => ({ ...current, [agent]: !chosen.includes(agent) }));
             setSpotlight(agent);

@@ -30,6 +30,9 @@ export const APP_TOOLS: SkillInfo[] = [
   appTool('Automations', 'Schedule prompts and recurring tasks'),
 ];
 
+/** Those a Linux computer has: computer use works in Mac apps only. */
+export const LINUX_APP_TOOLS = APP_TOOLS.filter(({ name }) => name !== 'Computer');
+
 export function isAppTool(row: SkillInfo): boolean {
   return row.filePath.startsWith(SCHEME);
 }

@@ -54,6 +54,8 @@ export async function assertValidBridgeCommand(command: unknown): Promise<void> 
   )
     throw new Error('Bot sessions are opened by the Bot, not by session.create.');
   assertValidSteerId(command);
+  if ('type' in command && command.type === 'session.send' && 'requestId' in command)
+    assertValidRequestId(command.requestId, 'Send');
   assertValidInteractionResponse(command);
   assertValidChatPreferences(command);
   if ('canvas' in command || 'canvasContext' in command) {
@@ -69,7 +71,7 @@ export async function assertValidBridgeCommand(command: unknown): Promise<void> 
   assertValidSearchCommand(command);
   assertValidFindCommand(command);
   assertValidNativeImportCommand(command);
-  assertValidLibraryAttachments(command);
+  assertValidAttachments(command);
 }
 
 function assertValidBotCommand(command: object): void {
@@ -282,16 +284,26 @@ function assertValidNativeImportCommand(command: object): void {
   }
 }
 
-const LIBRARY_ATTACHMENT_COMMANDS = new Set([
-  'session.create',
-  'session.send',
-  'design.sendPrompt',
-]);
+const ATTACHMENT_COMMANDS = new Set(['session.create', 'session.send', 'design.sendPrompt']);
 
-function assertValidLibraryAttachments(command: object): void {
-  if (!('libraryAttachments' in command) || command.libraryAttachments === undefined) return;
+function assertValidAttachments(command: object): void {
   const type = 'type' in command && typeof command.type === 'string' ? command.type : '';
-  if (!LIBRARY_ATTACHMENT_COMMANDS.has(type)) {
+  if ('fileBlock' in command && command.fileBlock !== undefined) {
+    if (!ATTACHMENT_COMMANDS.has(type)) throw new Error('Unexpected prompt files.');
+    z.object({
+      paths: z
+        .array(
+          z
+            .string()
+            .min(1)
+            .regex(/^[^\0]+$/),
+        )
+        .min(1),
+      after: z.number().int().nonnegative().safe(),
+    }).parse(command.fileBlock);
+  }
+  if (!('libraryAttachments' in command) || command.libraryAttachments === undefined) return;
+  if (!ATTACHMENT_COMMANDS.has(type)) {
     throw new Error('libraryAttachments is only valid on prompt-sending commands.');
   }
   const raw = command.libraryAttachments;

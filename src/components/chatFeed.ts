@@ -146,11 +146,22 @@ export type FeedItem =
       step?: string;
       /** What the fold holds when it is not one turn's work. */
       label?: string;
+      /** A run of consecutive Project worker reports and failed steps. */
+      activity?: ProjectActivityEntry[];
     }
   | CanvasArtifactItem
   | TurnChangesItem
   | TurnPullRequestItem
   | { type: 'turn_skeleton'; key: string; outline: TranscriptTurnOutline };
+
+export interface ProjectActivityEntry {
+  id: string;
+  kind: 'report' | 'failure';
+  title: string;
+  body: string;
+  ts: number;
+  workerId?: string;
+}
 
 // Extraction is cached per tool-args object, so unchanged edits compare equal
 // by identity before any diff line is read.
@@ -335,6 +346,7 @@ export function isCancellationArtifact(e: TranscriptEvent): boolean {
 }
 
 export interface BuildFeedOptions {
+  showStopNotice?: boolean;
   // Render child-session spawns as cards/lines instead of plain tool calls.
   childSessionCards?: boolean;
   // Group each contiguous run of spawns into one wave item for the dock card.
@@ -801,11 +813,24 @@ function withStepsAfterScripts(
 
 export function buildFeed(
   events: TranscriptEvent[],
-  { childSessionCards = false, groupChildSessions = false }: BuildFeedOptions = {},
+  {
+    childSessionCards = false,
+    groupChildSessions = false,
+    showStopNotice = false,
+  }: BuildFeedOptions = {},
 ): FeedItem[] {
   // Fold before cancellations go, so a cancelled call's result still closes it.
+  const visible = foldRepeatedToolCalls(events).filter(
+    (event) =>
+      !event.pullRequestUpdate &&
+      ((showStopNotice && event.kind !== 'tool_result') || !isCancellationArtifact(event)),
+  );
   const artifacts = canvasArtifactRows(
-    foldRepeatedToolCalls(events).filter((e) => !isCancellationArtifact(e) && !e.pullRequestUpdate),
+    showStopNotice
+      ? visible.map((event) =>
+          isCancellationArtifact(event) ? { ...event, kind: 'status' } : event,
+        )
+      : visible,
   );
   const state: FeedBuildState = {
     events: artifacts.events,

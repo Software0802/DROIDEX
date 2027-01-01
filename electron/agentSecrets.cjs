@@ -39,9 +39,18 @@ function isSavedRecord(record) {
 }
 
 /** `browserLogins()` is the browser's own store of logins, made after this one. */
-function createAgentSecrets({ app, safeStorage, notifyChanged, browserLogins }) {
+function createAgentSecrets({
+  app,
+  safeStorage,
+  notifyChanged,
+  browserLogins,
+  isPrivacyModeEnabled,
+}) {
   const vault = createSecretsFile({
     filePath: () => path.join(app.getPath('userData'), 'agent-secrets.bin'),
+    isIdle: (records) => !records.some((secret) => secret.connections?.length),
+    // A manual read after a declined unlock also restores saved connections.
+    onRead: (records) => connections.restore(records),
     safeStorage,
     empty: () => [],
     isValid: (records) => Array.isArray(records) && records.every(isSavedRecord),
@@ -49,6 +58,19 @@ function createAgentSecrets({ app, safeStorage, notifyChanged, browserLogins }) 
       'Your saved secrets could not be read. To start over, quit DROIDEX and delete agent-secrets.bin from its app data folder.',
   });
   const loaded = vault.loaded;
+  async function startConnections() {
+    try {
+      await vault.startup(isPrivacyModeEnabled);
+    } catch (error) {
+      logUnexpected(error);
+      if (!isPrivacyModeEnabled()) {
+        setTimeout(() => {
+          if (!isPrivacyModeEnabled()) void startConnections();
+        }, 15_000).unref();
+      }
+    }
+  }
+
   // requestId -> { kind: 'request', name, label, service, pasted?, clientId?, fromApp?, reply, runEnded }
   //            | { kind: 'run', names, ids, approved, clientId?, reply, runEnded }
   //            | { kind: 'sign-in', browserSessionId, origin, reply, runEnded }
@@ -60,6 +82,7 @@ function createAgentSecrets({ app, safeStorage, notifyChanged, browserLogins }) 
     app,
     safeStorage,
     notifyChanged,
+    isPrivacyModeEnabled,
     // A revoked client's open cards can no longer be answered or run.
     onRevoked: (clientId) => {
       for (const [requestId, entry] of pending) {
@@ -521,7 +544,7 @@ function createAgentSecrets({ app, safeStorage, notifyChanged, browserLogins }) 
     askFromApp,
     valueFor,
     clients,
-    startConnections: connections.start,
+    startConnections,
   };
 }
 

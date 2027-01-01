@@ -41,7 +41,7 @@ import { EASE_SMOOTH_OUT } from '../lib/motion';
 import { WindowBar } from './ui/WindowBar';
 import { useScrolling } from './ui/useScrolling';
 import AutonomySelector from './AutonomySelector';
-import { isRemoteClient } from '../lib/desktop';
+import { desktopApi, isRemoteClient } from '../lib/desktop';
 import { GeneralSettingsSection } from './GeneralSettingsSection';
 import { SetupSettingsSection } from './SetupSettingsSection';
 import { AppearanceSection } from './AppearanceSettings';
@@ -77,6 +77,7 @@ import { SECTION_GAP, SidebarHeading } from './SidebarSectionHeading';
 import { Row } from './ui/Row';
 import { Card } from './ui/Card';
 import { SectionHeader } from './ui/SectionHeader';
+import { useLinuxHost } from '../lib/hostComputer';
 
 interface NavItem {
   label: SettingsTab;
@@ -128,6 +129,8 @@ const LAPTOP_ONLY_TABS: ReadonlySet<SettingsTab> = new Set([
   'Computer use',
   'Passwords & keys',
 ]);
+// Computer use works in Mac apps only, and DroidProxy is a Mac app.
+const MAC_ONLY_TABS: ReadonlySet<SettingsTab> = new Set(['Computer use', 'DroidProxy']);
 // A touch screen has no keyboard to rebind.
 const TOUCH_HIDDEN_TABS: ReadonlySet<SettingsTab> = new Set(['Keyboard shortcuts']);
 
@@ -217,34 +220,41 @@ export default function SettingsPanel() {
   const selectedTab = phone ? active : shownTab;
   const [query, setQuery] = useState('');
   /** The setting a search led to on the open page. */
-  const [found, setFound] = useState<{ label: string }>();
+  const [found, setFound] = useState<{ label: string } | undefined>(() =>
+    request?.tab === 'General' ? { label: request.setting } : undefined,
+  );
   const navRef = useRef<HTMLElement>(null);
   useScrolling(navRef);
   const phoneDetailOpen = phone && active !== null;
 
-  // Escape on a phone's open section goes back to the list before it closes settings.
-  useEscapeLayer(phoneDetailOpen, () => {
-    setActive(null);
-  });
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dispatch({ type: 'TOGGLE_SETTINGS' });
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      const field = e.target;
+      if (
+        field instanceof HTMLElement &&
+        (field.matches('input, textarea, select') || field.isContentEditable)
+      )
+        return;
+      if (phoneDetailOpen) setActive(null);
+      else dispatch({ type: 'TOGGLE_SETTINGS' });
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [dispatch]);
+  }, [dispatch, phoneDetailOpen]);
 
   const close = () => {
     dispatch({ type: 'TOGGLE_SETTINGS' });
   };
   const q = query.trim();
   const remote = isRemoteClient();
-  const hiddenTabs = hiddenSettingsTabs(remote, touch);
+  const desktopDictation = !remote && Boolean(desktopApi()?.dictation);
+  const linux = useLinuxHost();
+  const hiddenTabs = hiddenSettingsTabs(remote, touch, linux);
   const showsTab = (label: SettingsTab) => !hiddenTabs.has(label);
-  const groups = searchSettings(q, hiddenTabs);
+  const groups = searchSettings(q, hiddenTabs, desktopDictation);
 
   const open = (target: SettingsTarget) => {
     setActive(target.tab);
@@ -255,7 +265,7 @@ export default function SettingsPanel() {
     setQuery(next);
     // A phone shows the list or a page, so there the match has to be tapped.
     if (phone) return;
-    const first = searchSettings(next, hiddenTabs).at(0);
+    const first = searchSettings(next, hiddenTabs, desktopDictation).at(0);
     if (first) open(first.best);
     else setFound(undefined);
   };
@@ -503,9 +513,17 @@ export default function SettingsPanel() {
   );
 }
 
-function hiddenSettingsTabs(remote: boolean, touch: boolean): ReadonlySet<SettingsTab> {
-  if (!remote && !touch) return NO_HIDDEN_TABS;
-  return new Set([...(remote ? LAPTOP_ONLY_TABS : []), ...(touch ? TOUCH_HIDDEN_TABS : [])]);
+function hiddenSettingsTabs(
+  remote: boolean,
+  touch: boolean,
+  linux: boolean,
+): ReadonlySet<SettingsTab> {
+  if (!remote && !touch && !linux) return NO_HIDDEN_TABS;
+  return new Set([
+    ...(remote ? LAPTOP_ONLY_TABS : []),
+    ...(touch ? TOUCH_HIDDEN_TABS : []),
+    ...(linux ? MAC_ONLY_TABS : []),
+  ]);
 }
 
 /** The phone's top row in settings, drawn like the app's PhoneTopBar. */

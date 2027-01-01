@@ -1,15 +1,16 @@
 import { useRef } from 'react';
 import { Check } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient } from '../../../features/bot/bot';
 import { ACCENTS, accentStyle, type Accent } from '../accents';
-import { Radios } from '../BotLookPickers';
+import { Radios } from '../../ui/Radios';
 import { accentOf, appearanceOf, lookOf } from '../botView';
 import { attempt } from './act';
 import { SettingsGroup } from './SettingsGroup';
 
 /** The colour of your texts and the send button. The chat beside it changes as you pick. */
 export function AccentPicker({ snapshot }: { snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   const saving = useRef(false);
   const pick = async (accent: Accent) => {
     // Each change builds on the one before, so they go one at a time.

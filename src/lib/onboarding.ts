@@ -7,7 +7,8 @@ export interface OnboardingState {
   installChannel?: 'script' | 'brew' | 'npm';
   cliAutoUpdate?: boolean;
   harnessCliAutoUpdate?: boolean;
-  appAutoUpdate?: boolean;
+  // Its own key: the installed official app shares this file and keeps its own choice.
+  localAppAutoUpdate?: boolean;
 }
 
 function bridge(): NonNullable<Window['droidex']> {

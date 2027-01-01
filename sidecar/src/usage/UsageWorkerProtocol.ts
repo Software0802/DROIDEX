@@ -1,11 +1,17 @@
 import type { MessagePort } from 'node:worker_threads';
 
 import type { RemoteUsageSync } from '../../../packages/remote/src/usage.js';
+import type { SessionUsage } from './UsageDatabase.js';
 import type { UsageSourceRoot } from './UsageIngest.js';
 import type { UsageSnapshot } from './UsageSnapshot.js';
 
 export interface UsageWorkerSnapshot extends UsageSnapshot {
   sync: RemoteUsageSync;
+}
+
+export interface UsageWorkerSessions {
+  rows: SessionUsage[];
+  sync: RemoteUsageSync['status'];
 }
 
 export interface UsageWorkerData {
@@ -19,10 +25,12 @@ export interface UsageWorkerData {
 export type UsageWorkerRequest =
   | { type: 'snapshot' }
   | { type: 'record-droidex-sessions'; ids: string[] }
+  | { type: 'session-usage'; sessionIds: string[] }
   | { type: 'close' };
 
 export type UsageWorkerValue =
   | UsageWorkerSnapshot
+  | UsageWorkerSessions
   | { insertedSessions: number }
   | { closed: true };
 

@@ -13,7 +13,8 @@ import { SidebarBotRow } from '../components/bots/SidebarBotRow';
 import { Page, PageHeader } from '../components/ui/Page';
 import { Row } from '../components/ui/Row';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
-import { useBot } from '../features/bot/bot';
+import { BotIdContext, useBot } from '../features/bot/bot';
+import { SAMPLE_BOT_ID } from './sampleBot';
 import { initialState, useStoreDispatch } from '../hooks/useStore';
 import { applyTheme, DEFAULT_THEME } from '../lib/theme';
 import { CardsPage } from './CardsPage';
@@ -53,6 +54,14 @@ const PAGES: {
 ];
 
 export function BotKit() {
+  return (
+    <BotIdContext.Provider value={SAMPLE_BOT_ID}>
+      <Kit />
+    </BotIdContext.Provider>
+  );
+}
+
+function Kit() {
   const [page, setPage] = useState(PAGES[0]);
   const [scheme, setScheme] = useState<Scheme>('dark');
   const chatting = useBotChatOpen();

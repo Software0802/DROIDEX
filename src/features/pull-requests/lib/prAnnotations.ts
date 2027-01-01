@@ -3,7 +3,7 @@ import type { PullRequest } from '../../../types/vcs';
 
 // Review annotations are the reader's own line-anchored notes on a pull
 // request diff: local drafts, never posted to GitHub. They live next to the
-// diff lines they point at, and the whole set is what "Send to Droid" turns
+// diff lines they point at, and the whole set is what "Draft for Droid" turns
 // into a seeded chat prompt.
 
 export interface PrLineAnnotation {
@@ -18,30 +18,41 @@ export interface PrLineAnnotation {
 }
 
 export interface PrReviewDraft {
+  /** The comment being written to the pull request itself, not to one line. */
+  comment: string;
   annotations: PrLineAnnotation[];
   viewedFiles: string[];
 }
 
-export const emptyPrReviewDraft: PrReviewDraft = { annotations: [], viewedFiles: [] };
+export const emptyPrReviewDraft: PrReviewDraft = { comment: '', annotations: [], viewedFiles: [] };
 
-const ANNOTATION_LIMIT = 100;
-const ANNOTATION_BODY_MAX = 4000;
+export const ANNOTATION_LIMIT = 100;
+export const ANNOTATION_BODY_MAX = 4000;
+
+export function findAnnotationAtLine(
+  annotations: readonly PrLineAnnotation[],
+  path: string,
+  side: DiffLineSide,
+  line: number,
+): PrLineAnnotation | undefined {
+  const key = diffLineAnchorKey(side, line);
+  return annotations.find(
+    (item) => item.path === path && diffLineAnchorKey(item.side, item.line) === key,
+  );
+}
 
 export function addAnnotation(
   draft: PrReviewDraft,
   input: Omit<PrLineAnnotation, 'id'>,
+  preserveExisting = false,
 ): PrReviewDraft {
   const body = input.body.trim();
   if (!body || body.length > ANNOTATION_BODY_MAX) return draft;
   if (input.line < 1 || !input.path) return draft;
-  if (draft.annotations.length >= ANNOTATION_LIMIT) return draft;
   // One note per line: annotating a line that already has one edits it.
-  const existing = draft.annotations.find(
-    (item) =>
-      item.path === input.path &&
-      diffLineAnchorKey(item.side, item.line) === diffLineAnchorKey(input.side, input.line),
-  );
+  const existing = findAnnotationAtLine(draft.annotations, input.path, input.side, input.line);
   if (existing) {
+    if (preserveExisting) return draft;
     return {
       ...draft,
       annotations: draft.annotations.map((item) =>
@@ -49,6 +60,7 @@ export function addAnnotation(
       ),
     };
   }
+  if (draft.annotations.length >= ANNOTATION_LIMIT) return draft;
   const annotation: PrLineAnnotation = { ...input, body, id: crypto.randomUUID() };
   return { ...draft, annotations: [...draft.annotations, annotation] };
 }

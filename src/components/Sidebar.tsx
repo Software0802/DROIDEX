@@ -50,7 +50,11 @@ import { WINDOW_CONTROLS_END_PX } from '../lib/windowChrome';
 import { SidebarFooter } from './SidebarFooter';
 import { closeBotChat, useBotChatOpen } from './bots/botChatOpen';
 import { SidebarNavigation } from './SidebarNavigation';
-import { SidebarNewProject, SidebarProjects } from '../features/projects/SidebarProjects';
+import {
+  SidebarNewProjectLoading,
+  SidebarProjectsFailed,
+  SidebarProjectsLoading,
+} from '../features/projects/SidebarProjectsLoading';
 import { activeGrid } from '../features/tabs/tabStrip';
 
 const loadSessionContextMenu = () => import('./SessionContextMenu');
@@ -60,6 +64,14 @@ const SidebarBotRow = lazy(async () => {
   const module = await import('./bots/SidebarBotRow');
   return { default: module.SidebarBotRow };
 });
+// Projects load beside the sidebar, out of the first load.
+const loadSidebarProjects = () => import('../features/projects/SidebarProjects');
+const SidebarProjects = lazy(async () => ({
+  default: (await loadSidebarProjects()).SidebarProjects,
+}));
+const SidebarNewProject = lazy(async () => ({
+  default: (await loadSidebarProjects()).SidebarNewProject,
+}));
 // The views other than Workspaces load when picked, out of the first load too.
 const SidebarActivity = lazy(async () => {
   const module = await import('./SidebarActivity');
@@ -449,7 +461,7 @@ export default function Sidebar({
         key={m.appSessionId}
         session={m}
         title={chatDisplayTitle(m, chatMetadata[m.appSessionId])}
-        active={activeId === m.appSessionId}
+        active={state.mainView === 'session' && activeId === m.appSessionId}
         unread={isUnread(m)}
         running={sessionIsLive(m)}
         agentsWorking={agentsWorking(m)}
@@ -603,7 +615,10 @@ export default function Sidebar({
           }}
         />
         <SidebarNavigation onNavigate={onNavigate} />
-        <SidebarNewProject onNavigate={onNavigate} />
+        {/* A failure says so once, where the Projects go. */}
+        <LazyBoundary loading={<SidebarNewProjectLoading />}>
+          <SidebarNewProject onNavigate={onNavigate} />
+        </LazyBoundary>
       </div>
 
       {/* Projects are a destination of their own, outside what the view
@@ -611,7 +626,9 @@ export default function Sidebar({
       <div
         className={`scrollbar-while-scrolling max-h-projects shrink-0 overflow-y-auto pl-2 pr-0.5 [scrollbar-gutter:stable] empty:hidden short:max-h-projects-short ${SECTION_GAP_BELOW}`}
       >
-        <SidebarProjects onNavigate={onNavigate} />
+        <LazyBoundary loading={<SidebarProjectsLoading />} error={<SidebarProjectsFailed />}>
+          <SidebarProjects onNavigate={onNavigate} />
+        </LazyBoundary>
       </div>
       <SidebarCustomize
         preferences={preferences}

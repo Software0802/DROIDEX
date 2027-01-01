@@ -126,7 +126,13 @@ export interface PersonalAccessEntry {
   accessedAt: number;
 }
 
+/** null allows all, an empty list allows none. A Project and its folder are distinct. */
+export interface MemorySharing {
+  projects: string[] | null;
+}
+
 export interface LibraryUserProfile {
+  memorySharing?: MemorySharing;
   preferredName: string;
   howToAddress: string;
   timezone: string;

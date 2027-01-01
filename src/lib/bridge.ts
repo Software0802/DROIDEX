@@ -367,7 +367,8 @@ export class Bridge {
   }
 
   private sendOpen(ws: BridgeSocket, command: ClientCommand): void {
-    if ('requestId' in command && typeof command.requestId === 'string')
+    if (command.type === 'session.fork') this.sentRequestIds?.add(command.clientRef);
+    else if ('requestId' in command && typeof command.requestId === 'string')
       this.sentRequestIds?.add(command.requestId);
     ws.send(JSON.stringify(command));
   }

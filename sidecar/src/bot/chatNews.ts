@@ -37,6 +37,8 @@ export interface ChatNewsHost {
   newsId: (appSessionId: string) => string | undefined;
   /** What the id Bot names stands for, unless it is gone, and when a chat last did something. */
   find: (id: string) => { id: string; isProject: boolean; activeAt?: number } | undefined;
+  /** Whether the user lets this Bot read the Project, archived or not. */
+  mayRead: (projectId: string) => boolean;
   /** When a Project last put something to the user. */
   lastAsked: (projectId: string) => number | undefined;
   /** Whether the user has it before them. */
@@ -135,10 +137,23 @@ export class ChatNews {
 
   /** A Project was saved. What it newly puts to the user is news; the rest its lead tells. */
   projectChanged(id: string): void {
+    if (!this.host.mayRead(id)) {
+      this.forget(id);
+      return;
+    }
     const asked = this.host.lastAsked(id);
     if (asked === undefined || asked <= (this.asked.get(id) ?? this.startedAt)) return;
     this.asked.set(id, asked);
     this.note(id);
+  }
+
+  /** The user closed the Project to this Bot or deleted it, so nothing of it is told from here on. */
+  private forget(projectId: string): void {
+    this.due.delete(projectId);
+    this.told.delete(projectId);
+    this.service.forgetChat(projectId).catch((error: unknown) => {
+      console.error(`Bot could not forget Project ${projectId}`, error);
+    });
   }
 
   /** The user looks at these chats now, so they need no word of them. */
@@ -215,7 +230,11 @@ export class ChatNews {
     for (const id of ids) this.due.delete(id);
     this.schedule();
     const read = await Promise.all(ids.map((id) => this.read(id)));
-    const news = read.flat().filter(({ chat }) => this.isWanted(chat));
+    const news = read
+      .flat()
+      .filter(
+        ({ chat, isProject }) => this.isWanted(chat) && (!isProject || this.host.mayRead(chat)),
+      );
     if (news.length === 0) return;
     for (const { chat, asks, isProject } of news) if (isProject) this.told.set(chat, asks);
     await this.service.tellChatNews(news, now);
@@ -243,7 +262,8 @@ export class ChatNews {
 
 export function chatNewsHost(
   manager: SessionManager,
-  projects: () => ProjectService | undefined,
+  allProjects: () => ProjectService | undefined,
+  botId: string,
   chats: {
     isWorking: (appSessionId: string) => boolean;
     /** How its last turn ended. */
@@ -252,9 +272,15 @@ export function chatNewsHost(
     leadSaid: (appSessionId: string) => Promise<string>;
   },
 ): ChatNewsHost {
-  const leadOf = (id: string) => projects()?.find(id)?.lead.appSessionId;
+  const mayRead = (id: string) => {
+    const reach = allProjects()?.reach(id, { by: 'bot', botId });
+    return reach !== undefined && reach !== 'none';
+  };
+  /** Only what the user opened to this Bot. */
+  const projectOf = (id: string) => (mayRead(id) ? allProjects()?.find(id) : undefined);
+  const leadOf = (id: string) => projectOf(id)?.lead.appSessionId;
   const readProject = async (id: string, isAwaited: boolean): Promise<News> => {
-    const project = projects()?.find(id);
+    const project = projectOf(id);
     if (!project || project.archivedAt !== undefined) return undefined;
     const lead = project.lead.appSessionId;
     const subject = `Project "${project.name}" (${id})`;
@@ -301,30 +327,30 @@ export function chatNewsHost(
   };
   const newsId = (chat: string) => {
     if (manager.isBotSession(chat)) return undefined;
-    const project = projects()?.projectForSession(chat);
-    if (!project) return chat;
-    return leadOf(project.id) === chat ? project.id : undefined;
+    const projectId = allProjects()?.projectIdOfChat(chat);
+    if (projectId === undefined) return chat;
+    return leadOf(projectId) === chat ? projectId : undefined;
   };
   return {
     newsId,
+    mayRead,
     find: (target) => {
       const summary = manager.sessionSummary(target);
       const isChat = !!summary && !manager.isChatHidden(target);
       const id = isChat ? newsId(target) : target;
-      const project = id === undefined ? undefined : projects()?.find(id);
+      const project = id === undefined ? undefined : projectOf(id);
       if (id === undefined || !(isChat || project) || project?.archivedAt !== undefined)
         return undefined;
       return { id, isProject: project !== undefined, activeAt: summary?.updatedAt };
     },
     lastAsked: (id) => {
-      const waiting = projects()?.find(id)?.waiting ?? [];
+      const waiting = projectOf(id)?.waiting ?? [];
       return waiting.length > 0
         ? Math.max(...waiting.map(({ createdAt }) => createdAt))
         : undefined;
     },
     isSeen: (id) => manager.isSeen(leadOf(id) ?? id),
-    read: (id, isAwaited) =>
-      projects()?.find(id) ? readProject(id, isAwaited) : readChat(id, isAwaited),
+    read: (id, isAwaited) => (projectOf(id) ? readProject(id, isAwaited) : readChat(id, isAwaited)),
   };
 }
 

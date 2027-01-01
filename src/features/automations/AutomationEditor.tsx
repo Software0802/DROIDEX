@@ -143,7 +143,8 @@ export function AutomationEditor({
             label="Automation prompt"
             value={draft.prompt}
             onChange={(next) => {
-              update('prompt', next);
+              // The field also reports the text it is given when another automation opens.
+              if (next !== draft.prompt) update('prompt', next);
             }}
             placeholder={
               isDelivery
@@ -359,7 +360,7 @@ export function AutomationEditor({
           </div>
         </fieldset>
 
-        <div className="flex flex-col px-5 py-4">
+        <div className="flex flex-col px-5 py-4" style={{ anchorName: '--docked-actions' }}>
           {validation && <p className="mb-2 text-caption text-muted">{validation}</p>}
           <Button
             variant="primary"

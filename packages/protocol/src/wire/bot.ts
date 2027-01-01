@@ -22,7 +22,10 @@ import {
   BOT_PERSONALITY_LIMIT,
   BOT_RECEIPT_STATES,
   BOT_REMINDER_REPEATS,
+  BOT_REMINDER_TEXT_LIMIT,
   BOT_RESULT_CODES,
+  BOT_TIDY_MAX_DAYS,
+  BOT_HELP_STATES,
   BOT_TIMELINE_KINDS,
   BOT_TOOL_ROLES,
   isBotReaction,
@@ -57,6 +60,14 @@ export const decisionIdSchema = z.string().regex(BOT_DECISION_ID);
 const chat = appSessionIdSchema;
 const revision = nonNegInt;
 const at = nonNegInt;
+const messageFiles = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .regex(/^[^\0]+$/),
+  )
+  .optional();
 const absolutePath = z
   .string()
   .max(4_096)
@@ -123,7 +134,7 @@ const botHomeSchema = z.object({
   /** The user's messages the turn under way is for, until Bot's first words in it. */
   answering: z.array(wireId).optional(),
   /** The user's messages no turn has been given yet, which they can still take back. */
-  queued: z.array(z.object({ messageId: wireId, text: z.string(), at })),
+  queued: z.array(z.object({ messageId: wireId, text: z.string(), at, files: messageFiles })),
   /** Why Home takes nothing now, or only the user's messages, and when it tries again. */
   waiting: z
     .object({ what: z.enum(['all', 'updates']), reason: nonEmptyStr, until: at })
@@ -145,9 +156,35 @@ const botInstructionsSchema = z.object({
 
 /** What Bot wrote down to keep across conversations. The user can read, change and delete all of it. */
 export const botMemorySchema = z.object({
-  items: z.array(z.object({ id: wireId, text: text(BOT_MEMORY_ITEM_LIMIT), at }).strict()),
+  items: z.array(
+    z
+      .object({
+        id: wireId,
+        text: text(BOT_MEMORY_ITEM_LIMIT),
+        at,
+        /** The user wrote these words, so a tidy-up leaves them as they are. */
+        by: z.literal('user').optional(),
+      })
+      .strict(),
+  ),
   revision,
 });
+
+/** How Bot tidies its own memory. */
+export const botTidySchema = z
+  .object({
+    /** Absent, it tidies only when the user asks. */
+    everyDays: z.number().int().min(1).max(BOT_TIDY_MAX_DAYS).optional(),
+    nextAt: at.optional(),
+    lastAt: at.optional(),
+    /** One waits for its turn or is under way. */
+    running: z.literal(true).optional(),
+    /** The last one did not finish, and the notes are as they were. */
+    failed: z.literal(true).optional(),
+    /** The notes the last one changed can be brought back. */
+    undo: z.literal(true).optional(),
+  })
+  .strict();
 
 /** A time Bot set to come back at: for the user, or to go on with a commitment. */
 export const botReminderSchema = z.object({
@@ -163,6 +200,8 @@ export const botReminderSchema = z.object({
   /** What Bot told itself to do when it is due, in full. */
   text: z.string(),
   commitmentId: commitmentIdSchema.optional(),
+  /** The user switched it off. */
+  off: z.literal(true).optional(),
 });
 
 const childKindSchema = z.enum(BOT_CHILD_KINDS);
@@ -187,6 +226,8 @@ const botDelegationInputSchema = z
     workspaces: z.array(absolutePath),
     /** Bot need not ask before it works in another folder. An update without it leaves it as it is. */
     anyFolder: z.boolean().optional(),
+    /** The most this Bot may do without the user. Missing in older records means Full access. */
+    autonomy: autonomySchema.optional(),
     /** Harnesses with no usage meters may run unattended work. */
     unmetered: z.boolean(),
     /** Paid extra usage past a plan's limit may be spent. */
@@ -459,10 +500,6 @@ export const botActivityDetailSchema = botActivityRowSchema.extend({
       branch: nonEmptyStr.optional(),
     }),
   ),
-  /** The children lined up for it. Each starts by itself once those in `after` are done, and is in `children` from then on. */
-  planned: z
-    .array(z.object({ chat, title: z.string(), kind: childKindSchema, after: z.array(chat) }))
-    .optional(),
   pullRequests: z.array(
     z.object({
       url: z.string().regex(githubPrUrl),
@@ -495,6 +532,7 @@ export const botHomeMessageSchema = z.discriminatedUnion('kind', [
     id: wireId,
     at,
     text: z.string(),
+    files: messageFiles,
     delivery: z.enum(BOT_RECEIPT_STATES),
     /** When Bot took it in. */
     readAt: at.optional(),
@@ -523,6 +561,20 @@ export const botHomeMessageSchema = z.discriminatedUnion('kind', [
     /** Set when the account ran out, and when it has room again. */
     limit: usageLimitSchema.optional(),
   }),
+  /** A question one Bot put to another, on both sides. The id is the request's own. */
+  z.object({
+    kind: z.literal('help'),
+    id: wireId,
+    at,
+    /** Whether this Bot asked it, or was asked. */
+    direction: z.enum(['asked', 'received']),
+    /** The other Bot's name when it was asked. */
+    name: z.string(),
+    question: z.string(),
+    state: z.enum(BOT_HELP_STATES),
+    /** The other Bot's answer, or why there is none. */
+    answer: z.string().optional(),
+  }),
   /** Where a new Home segment or model begins, with the settings it runs on from there. */
   z.object({
     kind: z.literal('divider'),
@@ -535,6 +587,21 @@ export const botHomeMessageSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+const skillChoice = { name: z.string(), description: z.string() };
+
+/** The skills Bot loads in every conversation, and those it can be given. */
+export const botSkillsSchema = z.object({
+  pinned: z.array(
+    z.object({
+      ...skillChoice,
+      folder: z.string(),
+      /** Why it is not loaded. */
+      problem: z.enum(['missing', 'unreadable', 'too-long']).optional(),
+    }),
+  ),
+  available: z.array(z.object(skillChoice)),
+});
+
 export const botSnapshotSchema = z.object({
   botId: botIdSchema,
   seq: nonNegInt,
@@ -542,6 +609,9 @@ export const botSnapshotSchema = z.object({
   profile: botProfileSchema,
   instructions: botInstructionsSchema,
   memory: botMemorySchema,
+  tidy: botTidySchema,
+  /** Whether it may put a question to another Bot. */
+  asksBots: z.boolean(),
   home: botHomeSchema,
   delegation: botDelegationSchema,
   rules: z.object({ items: z.array(botRuleSchema), revision }),
@@ -563,6 +633,8 @@ export const botEventSchema = z.discriminatedUnion('kind', [
         profile: true,
         instructions: true,
         memory: true,
+        tidy: true,
+        asksBots: true,
         home: true,
         delegation: true,
         rules: true,
@@ -579,19 +651,42 @@ export const botEventSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('filesChanged'), rows: z.array(botFileRowSchema) }),
 ]);
 
-const request = { requestId: wireId };
+/** Every command but the two on the list of Bots names the Bot it is for. */
+const request = { requestId: wireId, botId: botIdSchema };
 const commitment = { ...request, commitmentId: commitmentIdSchema, revision };
 const expected = { ...request, expectedRevision: revision };
 const optionalText = (max: number) => text(max).nullable().optional();
 
 export const botCommandSchema = z.discriminatedUnion('type', [
-  /** Creates the Bot on the first call. */
+  z.object({ type: z.literal('bot.list'), requestId: wireId }).strict(),
+  z
+    .object({
+      type: z.literal('bot.create'),
+      requestId: wireId,
+      name: text(BOT_NAME_LIMIT),
+      role: z.string().max(BOT_INSTRUCTIONS_LIMIT),
+      appearance: text(200),
+    })
+    .strict(),
+  /** Where it stands in the list, and whether you are told when it writes. */
+  z
+    .object({
+      type: z.literal('bot.place'),
+      ...request,
+      pinned: z.boolean().optional(),
+      notifies: z.boolean().optional(),
+    })
+    .strict(),
+  /** Stops all it does and forgets it. Its files and branches stay. */
+  z.object({ type: z.literal('bot.remove'), ...request }).strict(),
+  /** Creates DROIDEX's own Bot's first Home segment, or resumes the active one. */
   z.object({ type: z.literal('bot.open'), ...request }).strict(),
   z.object({ type: z.literal('bot.snapshot'), ...request }).strict(),
   z.object({ type: z.literal('bot.home.read'), ...request, before: wireId.optional() }).strict(),
   z
     .object({
       type: z.literal('bot.home.send'),
+      files: messageFiles,
       ...request,
       text: text(BOT_MESSAGE_LIMIT),
       /** The suggested task this message hands to Bot, which reads its brief too. */
@@ -634,6 +729,11 @@ export const botCommandSchema = z.discriminatedUnion('type', [
     .object({ type: z.literal('bot.activity.read'), ...request, commitmentId: commitmentIdSchema })
     .strict(),
   z.object({ type: z.literal('bot.files.list'), ...request }).strict(),
+  z.object({ type: z.literal('bot.skills.list'), ...request }).strict(),
+  /** Has Bot always load a skill, or no more. */
+  z
+    .object({ type: z.literal('bot.skills.switch'), ...request, name: text(200), on: z.boolean() })
+    .strict(),
   z.object({ type: z.literal('bot.files.open'), ...request, ref: botFileRefSchema }).strict(),
   /** A string sets a field, null resets it to the default, and an absent field stays. */
   z
@@ -667,7 +767,48 @@ export const botCommandSchema = z.discriminatedUnion('type', [
       ),
     })
     .strict(),
+  /** A number is the days between tidy-ups of Bot's memory; null is no tidying on its own. */
+  z
+    .object({
+      type: z.literal('bot.tidy.set'),
+      ...request,
+      everyDays: z.number().int().min(1).max(BOT_TIDY_MAX_DAYS).nullable(),
+    })
+    .strict(),
+  z.object({ type: z.literal('bot.tidy.now'), ...request }).strict(),
+  z.object({ type: z.literal('bot.tidy.undo'), ...request }).strict(),
+  /** Whether this Bot may put a question to another one. */
+  z.object({ type: z.literal('bot.asks.set'), ...request, on: z.boolean() }).strict(),
+  /** Ends a question between two Bots that is not answered yet, from either side. */
+  z.object({ type: z.literal('bot.help.cancel'), ...request, helpId: wireId }).strict(),
   z.object({ type: z.literal('bot.reminder.cancel'), ...request, reminderId: wireId }).strict(),
+  /**
+   * A new one, or with `reminderId` another wording for one that is set. A `schedule` gives it a
+   * time of day on the computer Bot runs on; without one it keeps the times it has.
+   */
+  z
+    .object({
+      type: z.literal('bot.reminder.save'),
+      ...request,
+      reminderId: wireId.optional(),
+      text: text(BOT_REMINDER_TEXT_LIMIT),
+      schedule: z
+        .object({
+          repeat: z.enum(BOT_REMINDER_REPEATS),
+          minute: z.number().int().min(0).max(1439),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('bot.reminder.switch'),
+      ...request,
+      reminderId: wireId,
+      on: z.boolean(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal('bot.delegation.update'),
@@ -691,6 +832,7 @@ export const botCommandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('bot.commitment.steer'),
+      files: messageFiles,
       ...commitment,
       text: text(BOT_MESSAGE_LIMIT),
     })
@@ -764,8 +906,27 @@ export const botDecisionSettledSchema = z.object({
   }),
 });
 
+export const botRosterEntrySchema = z.object({
+  botId: botIdSchema,
+  /** DROIDEX's own, which cannot be removed. */
+  isFirst: z.boolean(),
+  pinnedAt: nonNegInt.nullable(),
+  notifies: z.boolean(),
+  createdAt: nonNegInt,
+  /** Why it could not be loaded. Its file is left as it is. */
+  error: nonEmptyStr.optional(),
+});
+
+export type BotRosterEntry = z.infer<typeof botRosterEntrySchema>;
+
 /** Replies to `bot.*` commands, sent straight to the client that asked. */
 export const botReplyTable = {
+  'bot.roster': z.object({
+    type: z.literal('bot.roster'),
+    ...reply,
+    bots: z.array(botRosterEntrySchema),
+  }),
+  'bot.created': z.object({ type: z.literal('bot.created'), ...reply, botId: botIdSchema }),
   'bot.snapshot': z.object({
     type: z.literal('bot.snapshot'),
     ...reply,
@@ -801,6 +962,11 @@ export const botReplyTable = {
     ...reply,
     seq: nonNegInt,
     detail: botActivityDetailSchema,
+  }),
+  'bot.skills.rows': z.object({
+    type: z.literal('bot.skills.rows'),
+    ...reply,
+    skills: botSkillsSchema,
   }),
   'bot.files.rows': z.object({
     type: z.literal('bot.files.rows'),
@@ -861,8 +1027,15 @@ const botChatLiveSchema = z.object({
   streaming: z.boolean().optional(),
 });
 
+/** The list of Bots changed, to every window. */
+const botRosterChangedSchema = z.object({
+  type: z.literal('bot.rosterChanged'),
+  bots: z.array(botRosterEntrySchema),
+});
+
 export const botServerEventTable = {
   ...botReplyTable,
+  'bot.rosterChanged': botRosterChangedSchema,
   'bot.batch': botBatchSchema,
   'bot.chat.live': botChatLiveSchema,
 };

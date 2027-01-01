@@ -3,6 +3,29 @@ import test from 'node:test';
 import type { PrCheck, PrComment } from '../../../types/vcs';
 import { initialPrDetailState, reducePrDetail } from './prDetailState';
 
+test('refresh invalidates the reviewed commit until its new diff is available', () => {
+  const loaded = reducePrDetail(
+    { ...initialPrDetailState, diffRequested: true },
+    { type: 'diff-success', generation: 0, diff: 'old', headSha: 'a'.repeat(40) },
+  );
+  const refreshing = reducePrDetail(loaded, { type: 'diff-request', generation: 0 });
+  assert.equal(refreshing.diffHeadSha, null);
+  const failed = reducePrDetail(refreshing, {
+    type: 'diff-failure',
+    generation: 0,
+    message: 'offline',
+  });
+  assert.equal(failed.diffHeadSha, null);
+  const refreshed = reducePrDetail(failed, {
+    type: 'diff-success',
+    generation: 0,
+    diff: 'new',
+    headSha: 'b'.repeat(40),
+  });
+  assert.equal(refreshed.diffHeadSha, 'b'.repeat(40));
+  assert.equal(refreshed.diff, 'new');
+});
+
 const sampleCheck: PrCheck = {
   name: 'ci',
   workflow: null,

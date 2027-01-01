@@ -11,6 +11,7 @@ import { botCommandSchema, isServerEvent, serverWireMessage } from '@droidex/pro
 import { WebSocket } from 'ws';
 import { startBridgeServer } from '../bridgeServer.js';
 import { createBotCommandHandler } from './bridge.js';
+import { Bots } from './Bots.js';
 import { BotRuntime, type BotHomeHost } from './BotRuntime.js';
 import { BotService } from './BotService.js';
 import { createWaiter, setupWatchHarness, WRITER_CHAT } from './watchesTestSupport.js';
@@ -18,7 +19,7 @@ import { createWaiter, setupWatchHarness, WRITER_CHAT } from './watchesTestSuppo
 type Batch = Extract<BotServerEvent, { type: 'bot.batch' }>;
 type Input = BotCommand extends infer Command
   ? Command extends BotCommand
-    ? Omit<Command, 'requestId'>
+    ? Omit<Command, 'requestId' | 'botId'> & { botId?: string }
     : never
   : never;
 
@@ -46,20 +47,26 @@ async function bridgedBot(t: TestContext) {
   const h = await setupWatchHarness(t, undefined, true);
   await h.reserveChild(WRITER_CHAT, 'implement', 'bot/ship');
   h.runtime.stop();
-  const service = await BotService.open(
-    h.dir,
-    (batch) => {
-      server.broadcast(batch);
+  const opened: { runtime: BotRuntime; service: BotService }[] = [];
+  const bots = await Bots.load({
+    historyDirectory: h.dir,
+    publish: (event) => {
+      server.broadcast(event);
       h.progressed();
     },
-    h.limits as never,
-  );
-  const runtime = new BotRuntime(service, h.host.host, undefined, noNativeRequests);
-  const { handle } = createBotCommandHandler(
-    async () => {
-      await runtime.start();
-      return { runtime, service };
+    limits: h.limits as never,
+    createRuntime: (service) => {
+      const runtime = new BotRuntime(service, h.host.host, undefined, noNativeRequests);
+      opened.push({ runtime, service });
+      return runtime;
     },
+    disableAutomations: () => Promise.resolve(),
+    keepAwake: () => undefined,
+  });
+  const [{ runtime, service }] = opened;
+  const botId = service.peek((bot) => bot.botId);
+  const { handle } = createBotCommandHandler(
+    () => Promise.resolve(bots),
     () => false,
   );
   const server = startBridgeServer({
@@ -100,7 +107,8 @@ async function bridgedBot(t: TestContext) {
       if (message.type === 'events.batch') {
         for (const { event } of (message as ServerEventBatch).events) {
           assert.ok(isServerEvent(event));
-          if (event.type === 'bot.batch') batches.push(event);
+          // Each Bot numbers its own commits.
+          if (event.type === 'bot.batch' && event.botId === botId) batches.push(event);
         }
         Object.assign(cursor, { generation: message.generation, lastSeq: message.lastSeq });
       } else if ('requestId' in message && message.requestId) {
@@ -111,7 +119,8 @@ async function bridgedBot(t: TestContext) {
     await new Promise((resolve) => socket.once('open', resolve));
     const send = async (input: Input | object, requestId = `r${String((sent += 1))}`) => {
       replies.delete(requestId);
-      socket.send(JSON.stringify({ ...input, requestId }));
+      const isOfAll = 'type' in input && ['bot.list', 'bot.create'].includes(String(input.type));
+      socket.send(JSON.stringify({ ...(!isOfAll && { botId }), ...input, requestId }));
       await waitFor(() => replies.has(requestId));
       return replies.get(requestId) as BotReply;
     };
@@ -122,17 +131,20 @@ async function bridgedBot(t: TestContext) {
     await h.waitFor(() => !service.snapshot().home.busy);
     await service.idle();
   };
-  return { ...h, service, runtime, connect, quiet };
+  return { ...h, bots, botId, service, runtime, connect, quiet };
 }
 
 /** Answers commands on a stopped runtime, which delivers nothing, so every queued message stays countable. */
 function handlerWithoutDelivery(service: BotService, host: BotHomeHost) {
   const runtime = new BotRuntime(service, host, undefined, noNativeRequests);
   runtime.stop();
-  return createBotCommandHandler(
-    () => Promise.resolve({ runtime, service }),
+  const bots = { get: () => Promise.resolve({ runtime, service }) } as unknown as Bots;
+  const { handle } = createBotCommandHandler(
+    () => Promise.resolve(bots),
     () => false,
-  ).handle;
+  );
+  const botId = service.peek((bot) => bot.botId);
+  return (input: Input | BotCommand) => handle({ botId, ...input } as BotCommand);
 }
 
 test('every bot.* command is answered over the bridge, and the commits behind them arrive as consecutive batches', async (t) => {
@@ -151,6 +163,13 @@ test('every bot.* command is answered over the bridge, and the commits behind th
   };
   const revision = () => h.runtime.commitment('c_1').detail.revision;
 
+  await ask({ type: 'bot.list' }, 'bot.roster');
+  const { botId: added } = await ask(
+    { type: 'bot.create', name: 'Scout Two', role: 'Triage.', appearance: 'plush:bunny' },
+    'bot.created',
+  );
+  await commit({ type: 'bot.place', botId: added, pinned: true, notifies: false });
+  await commit({ type: 'bot.remove', botId: added });
   const { snapshot } = await ask({ type: 'bot.open' }, 'bot.snapshot');
   assert.deepEqual(
     snapshot.activity.map(({ commitmentId }) => commitmentId),
@@ -200,10 +219,28 @@ test('every bot.* command is answered over the bridge, and the commits behind th
   );
   assert.equal(refused.fields.modelId?.state, 'rejected');
   await ask({ type: 'bot.files.list' }, 'bot.files.rows');
+  await commit({ type: 'bot.asks.set', on: true });
+  const noneOpen = await ask({ type: 'bot.help.cancel', helpId: 'h_none' }, 'bot.result');
+  assert.equal(!noneOpen.ok && noneOpen.code, 'not-found');
+  // The skill folders are read under a home of the test's own.
+  const userHome = process.env.HOME;
+  process.env.HOME = h.dir;
+  t.after(() => {
+    process.env.HOME = userHome;
+  });
+  await ask({ type: 'bot.skills.list' }, 'bot.skills.rows');
+  await ask({ type: 'bot.skills.switch', name: 'none-pinned', on: false }, 'bot.skills.rows');
   await commit({ type: 'bot.profile.update', expectedRevision: 0, changes: { name: 'Scout' } });
   await commit({ type: 'bot.instructions.update', expectedRevision: 0, text: 'Small PRs.' });
   await commit({ type: 'bot.memory.update', expectedRevision: 0, items: [{ text: 'Night owl.' }] });
+  await commit({ type: 'bot.tidy.set', everyDays: 3 });
+  await commit({ type: 'bot.tidy.now' });
+  // Too few notes to have changed any, so there is nothing to bring back.
+  const notUndone = await ask({ type: 'bot.tidy.undo' }, 'bot.result');
+  assert.equal(!notUndone.ok && notUndone.code, 'refused');
   await h.service.setTimeWatch({ ...REMINDER, at: Date.now() + 60_000 });
+  await commit({ type: 'bot.reminder.save', reminderId: REMINDER.watchId, text: 'Stretch.' });
+  await commit({ type: 'bot.reminder.switch', reminderId: REMINDER.watchId, on: false });
   await commit({ type: 'bot.reminder.cancel', reminderId: REMINDER.watchId });
   const { revision: expectedRevision, ...delegation } = snapshot.delegation;
   await commit({
@@ -300,7 +337,7 @@ test('a Pause or Resume sent again after a restart does not undo the newer one',
   h.runtime.stop();
   // A fresh handler remembers no request, so only the saved receipt can answer a repeat.
   const send = async (service: BotService, type: 'bot.pause' | 'bot.resume', requestId: string) => {
-    const reply = await handlerWithoutDelivery(service, h.host.host)({ type, requestId });
+    const reply = await handlerWithoutDelivery(service, h.host.host)({ type, requestId } as Input);
     assert.ok(reply.type === 'bot.result' && reply.ok, JSON.stringify(reply));
     return service.snapshot().paused;
   };
@@ -339,12 +376,20 @@ test('no command sent again after a restart changes what Bot saved', async (t) =
     () => ({ type: 'bot.home.send', text: 'Ship it' }),
     () => ({ type: 'bot.home.stop' }),
     () => ({ type: 'bot.home.react', messageId, reaction: '👍' }),
+    () => ({
+      type: 'bot.reminder.save',
+      text: 'Stretch.',
+      schedule: { repeat: 'daily', minute: 540 },
+    }),
+    () => ({ type: 'bot.reminder.switch', reminderId: REMINDER.watchId, on: false }),
     () => ({ type: 'bot.reminder.cancel', reminderId: REMINDER.watchId }),
     () => ({
       type: 'bot.memory.update',
       expectedRevision: memory.revision,
       items: [{ text: 'Night owl.' }],
     }),
+    () => ({ type: 'bot.tidy.set', everyDays: 3 }),
+    () => ({ type: 'bot.tidy.now' }),
     () => ({
       type: 'bot.home.updateSettings',
       expectedGeneration: home.generation,
@@ -388,7 +433,11 @@ test('no command sent again after a restart changes what Bot saved', async (t) =
   ];
   const sent: BotCommand[] = [];
   for (const [index, input] of inputs.entries()) {
-    const command = { ...input(), requestId: `once-${String(index)}` } as BotCommand;
+    const command = {
+      botId: h.botId,
+      ...input(),
+      requestId: `once-${String(index)}`,
+    } as BotCommand;
     const reply = await handlerWithoutDelivery(h.service, h.host.host)(command);
     assert.ok(reply.type !== 'bot.result' || reply.ok, `${command.type} ${JSON.stringify(reply)}`);
     // Its id is the request's, so the window that sent it finds it among the saved ones.
@@ -412,21 +461,24 @@ test('once shutdown starts new commands are refused, and the admitted ones finis
     finishStart = resolve;
   });
   const commands = createBotCommandHandler(
-    () => started.then(() => h),
+    () => started.then(() => h.bots),
     () => shuttingDown,
   );
-  const admitted = commands.handle({ type: 'bot.pause', requestId: 'admitted' });
+  const admitted = commands.handle({ type: 'bot.pause', botId: h.botId, requestId: 'admitted' });
   shuttingDown = true;
   const settled = commands.settled().then(() => h.service.snapshot().paused);
 
-  const refusal = commands.handle({ type: 'bot.resume', requestId: 'late' });
+  const refusal = commands.handle({ type: 'bot.resume', botId: h.botId, requestId: 'late' });
   finishStart();
   const late = await refusal;
   assert.equal(late.type === 'bot.result' && !late.ok && late.code, 'unavailable');
   assert.equal(await settled, true);
   const reply = await admitted;
   assert.ok(reply.type === 'bot.result' && reply.ok);
-  assert.equal(await commands.handle({ type: 'bot.pause', requestId: 'admitted' }), reply);
+  assert.equal(
+    await commands.handle({ type: 'bot.pause', botId: h.botId, requestId: 'admitted' }),
+    reply,
+  );
 });
 
 test('a commit made while the window is away reaches it whole and once after it reconnects', async (t) => {

@@ -1,12 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import type { McpServerConfig, SdkMcpServer } from '@factory/droid-sdk/node';
-import type { ProjectToolSet, SessionSummary } from '@droidex/protocol';
+import type { ProjectToolSet, ServerEvent, SessionSummary } from '@droidex/protocol';
+
+import { isSlashCommand } from '../providers/catalog.js';
+import { DEFAULT_PROVIDER } from '../providers/providerKind.js';
 
 import type { ProjectRole } from './projectMcpPolicy.js';
+import { privateState } from './projectMessages.js';
 import type { ProjectRecord } from './types.js';
 
 const ROLES = ['lead', 'worker', 'rescue'] as const;
 const TOOL_SETS: Record<ProjectRole['role'], ProjectToolSet> = {
-  lead: 'lead-6',
+  lead: 'lead-11',
   worker: 'worker-5',
   rescue: 'rescue-1',
 };
@@ -41,6 +46,11 @@ export interface WorkerPortUse {
   release: () => void;
 }
 
+interface LeadRecovery {
+  packetText: string;
+  confirmDelivery: () => Promise<void>;
+}
+
 /** How the session layer learns a session's Project role and gets the tools for it. */
 export interface ProjectSessionTools {
   /**
@@ -60,8 +70,71 @@ export interface ProjectSessionTools {
   mayContinue(appSessionId: string, projectTools: ProjectToolSet): Promise<boolean>;
   /** Why the Project worker cannot take a manual turn. */
   refusedTurn(appSessionId: string, projectTools: ProjectToolSet): string | undefined;
+  /**
+   * The user submitted a message into an open chat; for a Project lead this
+   * immediately freezes and persists any new restriction before delivery/wake.
+   */
+  onUserMessageSubmitted?(appSessionId: string, text: string, messageId?: string): void;
+  /**
+   * Prepares an optional required state recovery packet to attach to an open-chat user turn
+   * when the Project lead is unconfirmed (e.g. after compaction/cold-start) or uses an
+   * unreliable compaction signal, returning a confirmation callback invoked once delivered.
+   */
+  prepareLeadUserTurn?(
+    appSessionId: string,
+    text: string,
+    messageId: string,
+  ): Promise<LeadRecovery | undefined> | undefined;
+  /** The lead's session compacted; invalidate its delivery cursor before any further controlled write. */
+  onSessionCompacted?(appSessionId: string): void;
   /** The user typed into a chat; a lead may pass these words on as the user's. */
-  heardUser(appSessionId: string, text: string): void;
+  heardUser(appSessionId: string, text: string, messageId?: string): void;
+}
+
+/**
+ * What a typed turn owes its chat's Project: the words are noted before anything
+ * waits, and a lead that needs its state again gets it ahead of them. `ready` is
+ * absent for any other chat, whose message then goes without waiting. A command
+ * takes nothing ahead of it.
+ */
+export function projectUserTurn(
+  tools: ProjectSessionTools | undefined,
+  appSessionId: string,
+  text: string,
+) {
+  const messageId = randomUUID();
+  tools?.onUserMessageSubmitted?.(appSessionId, text, messageId);
+  let recovery: LeadRecovery | undefined;
+  let confirmed: Promise<void> | undefined;
+  const preparing = isSlashCommand(text)
+    ? undefined
+    : tools?.prepareLeadUserTurn?.(appSessionId, text, messageId);
+  return {
+    ready: preparing?.then((found) => {
+      recovery = found;
+    }),
+    frame: (prompt: string) =>
+      recovery ? `${privateState(recovery.packetText)}\n\n${prompt}` : prompt,
+    delivered: (to: string) => {
+      tools?.heardUser(to, text, messageId);
+      confirmed = recovery?.confirmDelivery();
+    },
+    settled: async () => {
+      await confirmed;
+    },
+  };
+}
+
+/** Droid reports compaction itself; other agents only show it in their timeline. */
+export function noteTimelineCompaction(
+  tools: ProjectSessionTools | undefined,
+  event: ServerEvent,
+  summaryOf: (appSessionId: string) => SessionSummary | undefined,
+) {
+  if (event.type !== 'event.appended' || event.event.kind !== 'compaction') return;
+  const summary = summaryOf(event.event.appSessionId);
+  if (summary && summary.provider !== DEFAULT_PROVIDER)
+    tools?.onSessionCompacted?.(event.event.appSessionId);
 }
 
 /** Archived Projects grant no tools. Their worker chats remain history-only. */

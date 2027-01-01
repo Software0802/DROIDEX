@@ -31,7 +31,13 @@ export function useReviewDiff(
   cwd: string,
   scope: DiffScope,
   enabled: boolean,
-  { appSessionId, since }: DiffBasis = {},
+  {
+    appSessionId,
+    since,
+    readFiles = getGitDiffFiles,
+  }: DiffBasis & {
+    readFiles?: typeof getGitDiffFiles;
+  } = {},
 ): ReviewDiffState {
   const [files, setFiles] = useState<DiffFile[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -71,7 +77,7 @@ export function useReviewDiff(
     const id = ++listReq.current;
     inFlight.current = true;
     if (isFirstLoad) setLoadingList(true);
-    getGitDiffFiles(cwd, scope, appSessionId, since)
+    readFiles(cwd, scope, appSessionId, since)
       .then((res) => {
         if (id !== listReq.current) return;
         // Poll results are freshly deserialized; keep the previous array when
@@ -124,7 +130,7 @@ export function useReviewDiff(
           }
         }
       });
-  }, [cwd, scope, enabled, appSessionId, since]);
+  }, [cwd, scope, enabled, appSessionId, since, readFiles]);
 
   useEffect(() => {
     loadList();

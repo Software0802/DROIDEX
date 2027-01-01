@@ -206,6 +206,23 @@ async function worktreeCleanupSafety(dir) {
   };
 }
 
+async function worktreeRemovalLosses(dir) {
+  const root = await repoRootOf(dir);
+  if (!root) return null;
+  try {
+    const [commits, ignored] = await Promise.all([
+      run(root, ['log', '--format=%h %s', '-z', 'HEAD', '--not', '--branches', '--remotes']),
+      run(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']),
+    ]);
+    return {
+      commits: commits.split('\0').filter(Boolean),
+      ignoredFiles: ignored.split('\0').filter(Boolean),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function environmentOf(root) {
   const [statusOut, head, dirs, remotes] = await Promise.all([
     // -uno: only the `# branch.*` headers matter here, so skip the untracked
@@ -301,6 +318,7 @@ module.exports = {
   stripRemotePrefix,
   effectiveBaseRef,
   worktreeCleanupSafety,
+  worktreeRemovalLosses,
   rememberBase,
   resolvesToCommit,
 };

@@ -9,11 +9,14 @@
 // Each test file runs in its own process. Loading TypeScript through tsx there
 // recompiled the same modules hundreds of times and took most of the run, so
 // the files are bundled once, with shared chunks, and Node runs the result.
+//
+// Tests get an empty HOME that is deleted afterwards, so none can reach the
+// profile of the person running them.
 import { spawn } from 'node:child_process';
-import { globSync, rmSync } from 'node:fs';
+import { globSync, mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { constants, getPriority, setPriority } from 'node:os';
+import { constants, getPriority, setPriority, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changedFiles, relatedTests } from './related-tests.mjs';
@@ -78,6 +81,17 @@ function selectChangedTests(changed, related) {
 
 // Ends a file that hangs, which would otherwise hold the machine's test lock.
 const FILE_TIMEOUT_MS = 180_000;
+
+// Names a person's own data wherever HOME points, or the running DROIDEX whose
+// terminal this was started from, such as its profile and ports.
+const OUTSIDE_ENV =
+  /^(?:DROIDEX_.*|BRIDGE_.*|XDG_.*|OPENCODE_.*|SIDECAR_ENTRY|ELECTRON_START_URL|CLAUDE_CONFIG_DIR|CODEX_HOME|COPILOT_HOME|GROK_HOME|GH_CONFIG_DIR|ZDOTDIR|APPDATA)$/;
+
+/** The environment for tests. Without its own variable, the DROIDEX profile is found under HOME. */
+function testEnv(home) {
+  const kept = Object.entries(process.env).filter(([name]) => !OUTSIDE_ENV.test(name));
+  return { ...Object.fromEntries(kept), HOME: home, USERPROFILE: home };
+}
 
 function suiteFiles(suite) {
   return globSync(suite.globs, { cwd: suite.cwd }).sort();
@@ -184,11 +198,20 @@ async function run({ suite, files }, nodeFlags) {
     tests = compiled;
   }
   if (stopped) return false;
-  child = spawn(process.execPath, [...flags, ...tests], { cwd: suite.cwd, stdio: 'inherit' });
-  return new Promise((done, fail) => {
-    child.on('error', fail);
-    child.on('exit', (code) => done(code === 0));
-  });
+  const home = mkdtempSync(join(tmpdir(), 'droidex-test-home-'));
+  try {
+    child = spawn(process.execPath, [...flags, ...tests], {
+      cwd: suite.cwd,
+      stdio: 'inherit',
+      env: testEnv(home),
+    });
+    return await new Promise((done, fail) => {
+      child.on('error', fail);
+      child.on('exit', (code) => done(code === 0));
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 
 async function main() {
@@ -230,6 +253,11 @@ async function main() {
   }
   if (groups.length === 0 && !changed) {
     console.error('Name a suite (frontend, sidecar, electron), test files, or --changed.');
+    process.exit(1);
+  }
+  // Given no file, `node --test` runs every test it can find.
+  if (groups.some(({ files }) => files.length === 0)) {
+    console.error('A named suite has no test files.');
     process.exit(1);
   }
 

@@ -26,9 +26,17 @@ import {
 } from '../harnessLists.js';
 import { BOT_TASK_KINDS, GUESS_OUTCOMES, TASK_SEARCHES } from '../suggestions.js';
 import {
+  projectCleanupPreviewResultSchema,
+  projectDetailResultSchema,
   projectFileResultSchema,
+  projectContextResultSchema,
+  projectNotesResultSchema,
+  projectEnvironmentResultSchema,
+  projectUsageResultSchema,
   projectFilesResultSchema,
   projectPlanResultSchema,
+  projectWorkerPlanResultSchema,
+  projectWorkerDiffResultSchema,
   projectResultSchema,
   projectsSnapshotSchema,
 } from './projects.js';
@@ -153,6 +161,7 @@ const sessionSummarySchema = z
       ])
       .optional(),
     projectThread: z.literal(true).optional(),
+    permissionReview: z.literal(true).optional(),
     ultracode: z.boolean().optional(),
     fastMode: z.boolean().optional(),
     contextWindowTokens: contextWindowTokensSchema.optional(),
@@ -593,7 +602,15 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
   'project.result': projectResultSchema,
   'project.files.result': projectFilesResultSchema,
   'project.plan.result': projectPlanResultSchema,
+  'project.worker.plan.result': projectWorkerPlanResultSchema,
+  'project.worker.diff.result': projectWorkerDiffResultSchema,
   'project.file.result': projectFileResultSchema,
+  'project.context.result': projectContextResultSchema,
+  'project.notes.result': projectNotesResultSchema,
+  'project.environment.result': projectEnvironmentResultSchema,
+  'project.usage.result': projectUsageResultSchema,
+  'project.detail.result': projectDetailResultSchema,
+  'project.cleanup.preview.result': projectCleanupPreviewResultSchema,
   'pr_watch.snapshot': z.object({ prWatches: z.array(prWatchSchema) }),
   'pr_watch.updated': z
     .object({ prUrl: nonEmptyStr, watch: prWatchSchema.nullable() })
@@ -629,6 +646,7 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     exitCode: finiteNum,
   }),
   'harness.cli.update.done': z.object({
+    requestId: z.string().optional(),
     provider: harnessCliProviderSchema,
     ok: z.boolean(),
     previousVersion: z.string().optional(),
@@ -676,6 +694,9 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     withdrawn: z.boolean(),
     text: z.string().optional(),
     mentions: z.array(z.object({ name: z.string(), kind: z.string() })).optional(),
+    fileBlock: z
+      .object({ paths: z.array(z.string()), after: z.number().int().nonnegative() })
+      .optional(),
   }),
   'session.model_update_applied': appAndRequestId,
   'session.autonomy_update_applied': appAndRequestId,
@@ -742,7 +763,10 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     z.object({ catalog: z.literal('models'), items: z.array(modelInfoSchema) }),
     z.object({ catalog: z.literal('skills'), items: z.array(skillInfoSchema) }),
   ]),
-  'provider.status': z.object({ statuses: z.array(providerStatusSchema) }),
+  'provider.status': z.object({
+    statuses: z.array(providerStatusSchema),
+    requestId: z.string().optional(),
+  }),
   'usage.updated': z.object({ usage: providerUsageSchema }),
   'settings.defaults': z.object({ defaults: plainRecord }),
   error: messageOnly,

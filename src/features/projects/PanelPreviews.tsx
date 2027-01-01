@@ -136,8 +136,18 @@ function HandoffField({
 }
 
 /** A Library artifact the Project made, previewed in the panel under who made it and when. */
-export function ArtifactView({ artifact, source }: { artifact: ArtifactRecord; source: string }) {
+export function ArtifactView({
+  artifact,
+  source,
+  version,
+}: {
+  artifact: ArtifactRecord;
+  source: string;
+  /** When set, loads that exact Library version rather than the latest. */
+  version?: number;
+}) {
   const { id, kind, currentVersion, updatedAt } = artifact;
+  const targetVersion = version ?? currentVersion;
   const [read, setRead] = useState<{
     content?: ArtifactContentResponse;
     image?: string | null;
@@ -151,9 +161,9 @@ export function ArtifactView({ artifact, source }: { artifact: ArtifactRecord; s
     const load =
       kind === 'image'
         ? loadBridgeHttpInfo().then((info) => ({
-            image: buildLibraryObjectUrl(info, id, { version: currentVersion }),
+            image: buildLibraryObjectUrl(info, id, { version: targetVersion }),
           }))
-        : readLibraryArtifact(id).then((content) => ({ content }));
+        : readLibraryArtifact(id, version).then((content) => ({ content }));
     load.then(
       (value) => {
         if (current) setRead(value);
@@ -165,7 +175,7 @@ export function ArtifactView({ artifact, source }: { artifact: ArtifactRecord; s
     return () => {
       current = false;
     };
-  }, [id, kind, currentVersion, updatedAt, attempt]);
+  }, [id, kind, targetVersion, version, updatedAt, attempt]);
 
   if (read.error)
     return (
@@ -186,14 +196,69 @@ export function ArtifactView({ artifact, source }: { artifact: ArtifactRecord; s
         {artifact.previewText && <MessageBody text={artifact.previewText} live={false} />}
       </>
     );
-  else if (read.content)
-    body = <MessageBody text={read.content.content ?? artifact.previewText} live={false} />;
+  else if (read.content) {
+    const text = read.content.content ?? artifact.previewText;
+    // Markdown would run a file's or a diff's lines together.
+    body =
+      kind === 'file' || kind === 'change' ? (
+        <pre className="whitespace-pre-wrap break-words font-mono text-caption">{text}</pre>
+      ) : (
+        <MessageBody text={text} live={false} />
+      );
+  }
   return (
     <div data-testid="project-artifact" className={BODY}>
-      <p className="truncate pb-3 text-label text-muted">
-        {source} · {formatRelativeTime(updatedAt)}
+      <p className="truncate pb-3 text-label tabular-nums text-muted">
+        {source}
+        {version !== undefined ? ` · v${String(version)}` : ''} · {formatRelativeTime(updatedAt)}
       </p>
       {body}
+    </div>
+  );
+}
+
+/** Exact-version Library evidence view when the object is not in the outputs shelf. */
+export function EvidenceArtifactView({
+  artifactId,
+  version,
+}: {
+  artifactId: string;
+  version?: number;
+}) {
+  const [read, setRead] = useState<{ content?: ArtifactContentResponse; error?: string }>({});
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    readLibraryArtifact(artifactId, version).then(
+      (content) => {
+        if (current) setRead({ content });
+      },
+      (error: unknown) => {
+        if (current) setRead({ error: error instanceof Error ? error.message : String(error) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [artifactId, version, attempt]);
+
+  if (read.error)
+    return (
+      <ReadFailure
+        message={`Couldn't open evidence object ${artifactId}: ${read.error}`}
+        onRetry={() => {
+          setAttempt((count) => count + 1);
+        }}
+      />
+    );
+  if (!read.content) return <p className={`${BODY} text-muted`}>Loading exact-version evidence…</p>;
+  return (
+    <div data-testid="project-evidence-artifact" className={BODY}>
+      <p className="truncate pb-3 text-label tabular-nums text-muted">
+        {read.content.artifact.title} · v{read.content.version}
+      </p>
+      <MessageBody text={read.content.content ?? read.content.artifact.previewText} live={false} />
     </div>
   );
 }

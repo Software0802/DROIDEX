@@ -1,13 +1,14 @@
 import type { ProjectView, TranscriptEvent } from '@droidex/protocol';
-import type { FeedItem } from '../../components/chatFeed';
+import { isCancellationArtifact, type FeedItem } from '../../components/chatFeed';
 import { isToolsStatus } from '../../components/transcript/chatNoticeText';
 import type { ProjectSteps, QuietStep } from '../../components/transcript/projectTranscript';
 import { correlateResults } from '../../components/transcript/rows';
 import { splitScriptSteps } from '../../components/transcript/scriptCard';
-import { droidexTool, loadedTool, selectedToolsOf } from '../../lib/tools';
+import { droidexTool, isQuestionTool, loadedTool, selectedToolsOf } from '../../lib/tools';
 import { argsOf } from './leadConversation';
 import { sidecarName, splitSubject } from './projectNames';
 import { projectToolLabel } from './projectToolLabel';
+import { hostNoun } from '../../lib/hostComputer';
 
 // The sidecar's Project tool errors (leadTools.ts, ProjectService.ts,
 // ProjectRuntime.ts) the user can act on or should know, as they would say
@@ -164,21 +165,70 @@ function isStepRun(events: readonly TranscriptEvent[]): boolean {
   );
 }
 
+function isWorkerNotice(event: TranscriptEvent): boolean {
+  if (event.isError || event.interrupted) return true;
+  if (event.kind !== 'tool_call') return false;
+  if (isQuestionTool(event.toolName)) return true;
+  const tool = droidexTool(event.toolName);
+  if (tool?.family !== 'project') return false;
+  if (tool.tool === 'ask' || tool.tool === 'request_gate') return true;
+  const status = argsOf(event).status;
+  return (
+    tool.tool === 'report' &&
+    (status === 'done' || status === 'stopped' || status === 'blocked' || status === 'needs input')
+  );
+}
+
+export function workerConversationSteps<T extends ProjectSteps>(project: T): T {
+  return {
+    ...project,
+    workerNotice: (item) =>
+      (item.type === 'status' && isCancellationArtifact(item.event)) ||
+      (item.type === 'tools' && item.events.some(isWorkerNotice)),
+    splitSteps: (turn) =>
+      project
+        .splitSteps(turn)
+        .flatMap((item) =>
+          item.type === 'tools' && item.events.some(isWorkerNotice)
+            ? splitToolRun(item, item.events, isWorkerNotice)
+            : [item],
+        ),
+  };
+}
+
+export function isFailureRun(events: readonly TranscriptEvent[]): boolean {
+  const { resultByCall } = correlateResults(events);
+  const calls = events.filter((event) => event.kind === 'tool_call');
+  return calls.length > 0 && calls.every((call) => projectFailure(call, resultByCall.get(call)));
+}
+
+function projectFailure(call: TranscriptEvent, result?: TranscriptEvent): boolean {
+  return result?.isError === true && !result.interrupted && isAgentStep(call);
+}
+
 // A lead's steps with its workers are its conversation with them, so they
 // leave the run of look-ups they were made in, in order, each call with its
 // own result. Consecutive steps stay one run.
-function splitToolRun(item: FeedItem & { type: 'tools' }, events: TranscriptEvent[]): FeedItem[] {
+function splitToolRun(
+  item: FeedItem & { type: 'tools' },
+  events: TranscriptEvent[],
+  standsApart?: (event: TranscriptEvent) => boolean,
+): FeedItem[] {
   const { resultByCall } = correlateResults(events);
   const placed = new Set(resultByCall.values());
-  const runs: { step: boolean; events: TranscriptEvent[] }[] = [];
+  const runs: { kind: 'failure' | 'step' | 'other'; events: TranscriptEvent[] }[] = [];
   for (const event of events) {
     if (placed.has(event)) continue;
-    const step = isAgentStep(event);
     const result = resultByCall.get(event);
+    let kind: 'failure' | 'step' | 'other' = 'other';
+    if (standsApart) {
+      if (standsApart(event) || (result && standsApart(result))) kind = 'step';
+    } else if (projectFailure(event, result)) kind = 'failure';
+    else if (isAgentStep(event)) kind = 'step';
     const pair = result ? [event, result] : [event];
     const last = runs.at(-1);
-    if (last?.step === step) last.events.push(...pair);
-    else runs.push({ step, events: pair });
+    if (last?.kind === kind) last.events.push(...pair);
+    else runs.push({ kind, events: pair });
   }
   return runs.map((run, index) => ({
     type: 'tools',
@@ -236,7 +286,7 @@ function failure(
 function failureReason(project: ProjectView, call: TranscriptEvent, output: string): string {
   const message = (output.trim().split('\n')[0] ?? '').replace(PREFIX, '');
   const known = KNOWN.find(([pattern]) => pattern.test(message));
-  if (known) return known[1];
+  if (known) return known[1].replace('this Mac', `this ${hostNoun()}`);
   const words = withoutToolHints(message).replace(/\.$/, '');
   // Only the agent that opens the error is named; the rest is as the sidecar wrote it.
   const opening = splitSubject(words);

@@ -5,9 +5,11 @@ import type { GateKind } from '@droidex/protocol';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 
 export type { GateKind };
-type PromptGate = Exclude<GateKind, 'change-goal'> | 'git-risk';
+type PromptGate = Exclude<GateKind, 'change-goal'> | 'git-risk' | 'sign-in';
+/** What an agent may be let do by itself. A merge into a default branch is never that. */
+export type PassableGate = Exclude<GateKind, 'merge-to-main' | 'change-goal'>;
 export type GateClassification =
-  | { kind: GateKind | 'git-risk' | 'unreadable'; reason: string }
+  | { kind: GateKind | 'git-risk' | 'sign-in' | 'unreadable'; reason: string }
   | { kind: 'none'; reason: null };
 
 export interface GatePrompt {
@@ -24,23 +26,26 @@ export interface PullRequestMerge {
   pr?: string;
   repo?: string;
   cwd?: string;
-  /** Only while this is the branch it merges, since the merge deletes that too. */
-  head?: string;
 }
 
 export interface GateContext {
   worktree: string;
+  /** A Project member: sign-ins and scripts named for a release wait for the user as well. */
+  member?: boolean;
+  /** The lead of an unattended Project: every delete and sign-in waits for the user. */
+  unattended?: boolean;
+  onShellWrite?: (path: string) => void;
   cwd?: string;
   defaultBranch?: string;
   currentBranch?: string;
   branchForDir?: (dir: string) => string | undefined;
-  /**
-   * The branch made for this agent alone, when its Git work is its own to do: it
-   * may rewrite that branch, reset its worktree and answer on its pull request.
-   */
+  /** The branch made for this agent alone, which it may reset and delete. */
   ownBranch?: string;
-  /** The URL of that pull request, once it is known. */
-  ownPr?: string;
+  /**
+   * The gates one of Bot's agents passes by itself. It also rewrites every branch
+   * but a default one. What stands beside a passed step is still read.
+   */
+  passes?: readonly PassableGate[];
   /** Where else it keeps files of its own and may delete them, though never the whole folder. */
   ownFolders?: readonly string[];
   /** The folder is the user's own and not in Git, so nothing brings back what is deleted there. */
@@ -57,6 +62,7 @@ export interface GateContext {
 
 const reasons = {
   'git-risk': 'May merge a pull request or branch.',
+  'sign-in': 'Requires the user to sign in or authorize access.',
   'merge-to-main': 'May merge or push to a default branch.',
   deploy: 'May deploy, publish or start a release.',
   delete: 'May delete data outside the task worktree.',
@@ -71,11 +77,23 @@ export function classifyGatePrompt(request: GatePrompt, context: GateContext): G
   if (!command && !paths.length && !name) {
     return { kind: 'unreadable', reason: 'No readable command, file path or tool name.' };
   }
-  if (request.toolKind === 'delete' && paths.some((path) => losesFiles(path, context))) {
-    return { kind: 'delete', reason: reasons.delete };
-  }
-  const kind = mcpGate(request, name) ?? shellGate(command, context);
+  const deletes =
+    request.toolKind === 'delete' &&
+    (context.unattended === true || paths.some((path) => losesFiles(path, context)));
+  const kind =
+    ((context.member || context.unattended) &&
+    request.mcpTool &&
+    /(?:^|[_-])(?:login|sign[_-]?in|oauth|authorize)(?:$|[_-])/i.test(request.mcpTool)
+      ? 'sign-in'
+      : undefined) ??
+    held(deletes ? 'delete' : mcpGate(request, name), context) ??
+    shellGate(command, context);
   return kind ? { kind, reason: reasons[kind] } : { kind: 'none', reason: null };
+}
+
+/** `kind`, unless this agent passes it by itself. */
+function held(kind: PromptGate | undefined, { passes }: GateContext): PromptGate | undefined {
+  return passes?.some((passed) => passed === kind) ? undefined : kind;
 }
 
 function mcpGate(request: GatePrompt, name?: string): PromptGate | undefined {
@@ -134,7 +152,7 @@ function shellSequenceGate(
   // What each folder is on when a switch to another branch did not go through.
   let settledBranches = context.branchForDir;
   let lastSwitch: ReturnType<typeof switchesTo>;
-  for (const { words: written, nested, fork, after } of commands) {
+  for (const { words: written, nested, fork, after, outputs } of commands) {
     if (after !== '&&' || !keepsBranch({ words: written, nested }, context, cwd))
       context = { ...context, branchForDir: settledBranches };
     const triedSwitch = lastSwitch;
@@ -149,6 +167,20 @@ function shellSequenceGate(
       else if (kind) return kind;
     }
     const command = unwrap(words, context, cwd);
+    if (context.onShellWrite) {
+      for (const target of outputs ?? [])
+        context.onShellWrite(resolvePath(expandVariables(target, context, cwd), context, cwd));
+      if (command) {
+        const { tool, args, cwd: where } = command;
+        const paths = operands(args);
+        const writes = ['cp', 'mv', 'ln', 'install'].includes(tool)
+          ? paths.slice(tool === 'mv' ? 0 : -1)
+          : ['touch', 'tee', 'mkdir', 'chmod', 'chown', 'truncate'].includes(tool)
+            ? paths
+            : [];
+        for (const path of writes) context.onShellWrite(resolvePath(path, context, where));
+      }
+    }
     if (context.mergeNotes && misleadsLookup(written, command)) return 'merge-to-main';
     context = withVariables(words, command, piped, context, cwd);
     if (!command) continue;
@@ -162,6 +194,7 @@ function shellSequenceGate(
     let kind: PromptGate | undefined;
     if (shells.includes(tool)) {
       const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/i.test(arg));
+      if (context.member && runsRelease(tool, args)) return 'deploy';
       if (index < 0) continue;
       // As written, since the script may set the variables it names.
       const [next, afterNext] = written.slice(written.length - args.length + index + 1);
@@ -178,7 +211,7 @@ function shellSequenceGate(
       const runContext = { ...context, mergeNotes: undefined };
       kind =
         (run && shellSequenceGate([{ words: run, nested: [] }], runContext, commandCwd)) ??
-        classifyCommand(tool, args, context, commandCwd);
+        held(classifyCommand(tool, args, context, commandCwd), context);
       if (tool === 'git' && checksOutDefault(args, context)) {
         settledBranches = () => 'main';
         context = { ...context, branchForDir: settledBranches };
@@ -316,8 +349,11 @@ interface Heredoc {
   expands: boolean;
 }
 
-interface ShellCommand {
+export interface ShellCommand {
   words: string[];
+  /** Where its output goes or its input comes from. */
+  targets?: string[];
+  outputs?: string[];
   nested: ShellCommand[][];
   fork?: 'pipe' | 'background';
   after?: '&&' | '||';
@@ -325,15 +361,17 @@ interface ShellCommand {
 
 // A substitution or parenthesized group has its own quotes and working directory.
 // Where a command's output goes is no word of it.
-function shellCommands(source: string): ShellCommand[] {
+export function shellCommands(source: string): ShellCommand[] {
   let i = 0;
   function sequence(end?: ')' | '`'): ShellCommand[] {
     const commands: ShellCommand[] = [];
     let words: string[] = [];
+    let targets: string[] = [];
+    let outputs: string[] = [];
     let nested: ShellCommand[][] = [];
     let word: string | undefined;
     let quote = '';
-    let redirects = false;
+    let redirects: 'input' | 'output' | undefined;
     let heredocs: Heredoc[] = [];
     let after: ShellCommand['after'];
     const append = (text: string) => {
@@ -341,18 +379,21 @@ function shellCommands(source: string): ShellCommand[] {
     };
     const finishWord = () => {
       if (word === undefined) return;
-      if (!redirects) words.push(word);
-      redirects = false;
+      (redirects ? targets : words).push(word);
+      if (redirects === 'output') outputs.push(word);
+      redirects = undefined;
       word = undefined;
     };
     const finishCommand = (fork?: ShellCommand['fork']) => {
       finishWord();
-      redirects = false;
-      if (words.length || nested.length) {
-        commands.push({ words, nested, fork, after });
+      redirects = undefined;
+      if (words.length || nested.length || targets.length) {
+        commands.push({ words, targets, nested, fork, after, ...(outputs.length && { outputs }) });
         after = undefined;
       }
       words = [];
+      targets = [];
+      outputs = [];
       nested = [];
     };
     const readHeredoc = ({ end, isIndented, expands }: Heredoc) => {
@@ -413,7 +454,9 @@ function shellCommands(source: string): ShellCommand[] {
           continue;
         }
         while (i < source.length && '<>&|'.includes(source[i])) i++;
-        redirects = source[i] !== '(';
+        // `2>&1` names a stream, not a file.
+        const joins = source[i - 1] === '&' && /^(?:\d+|-)(?![^\s;&|()<>])/.test(source.slice(i));
+        redirects = source[i] === '(' ? undefined : c === '<' || joins ? 'input' : 'output';
       } else if (';&|\n)'.includes(c)) {
         const pair = c + source[i];
         if (['&&', '||', '|&'].includes(pair)) i++;
@@ -733,18 +776,22 @@ function pushGate(args: string[], context: GateContext, cwd: string): PromptGate
   const remote = refs.shift();
   const defaults = defaultBranches(context);
   const targets = (refs.length ? refs : ['HEAD']).map((ref) => {
-    const target = ref.slice(ref.lastIndexOf(':') + 1).replace(/^\+?(?:refs\/heads\/)?/, '');
+    const target = ref.slice(ref.lastIndexOf(':') + 1).replace(/^\+?(?:(?:refs\/)?heads\/)?/, '');
     return target === 'HEAD' || target === '@'
       ? branchAt(context, cwd)?.replace(/^refs\/heads\//, '')
       : target;
   });
+  const isPattern = (branch: string) => /[*?{[]/.test(branch);
+  // One that cannot be named here may be a default one.
+  const mayBeDefault = (branch?: string) =>
+    !branch || branch.includes('$') || isPattern(branch) || defaults.includes(branch);
   const rewrites =
     flags.has('--force') ||
     flags.has('-f') ||
     flags.has('--force-with-lease') ||
     refs.some((ref) => ref.startsWith('+'));
   if (
-    (rewrites && !targets.every((branch) => branch && branch === context.ownBranch)) ||
+    (rewrites && (!context.passes || targets.some(mayBeDefault))) ||
     flags.has('--all') ||
     flags.has('--branches') ||
     flags.has('--mirror') ||
@@ -754,9 +801,12 @@ function pushGate(args: string[], context: GateContext, cwd: string): PromptGate
   }
   const deletes = flags.has('--delete') || flags.has('-d');
   const deleted = targets.filter((_, i) => deletes || /^\+?:\S/.test(refs[i]));
-  if (deleted.some((branch) => !branch || branch !== context.ownBranch)) return 'delete';
+  if (context.passes && deleted.some(mayBeDefault)) return 'merge-to-main';
+  const isOthers = deleted.some((branch) => !branch || branch !== context.ownBranch);
+  if (isOthers && held('delete', context)) return 'delete';
   if (remote === 'heroku') return 'deploy';
-  if (targets.some((branch) => branch && defaults.includes(branch))) return 'merge-to-main';
+  if (targets.some((branch) => branch && (defaults.includes(branch) || isPattern(branch))))
+    return 'merge-to-main';
 }
 
 const methodOptions = ['-X', '--method', '--request'];
@@ -765,7 +815,6 @@ function githubGate(args: string[], context: GateContext, cwd: string): PromptGa
   const [action, sub] = operands(args, ['-R', '--repo']);
   if (action === 'api') return githubApi(args.slice(args.indexOf(action) + 1), context, cwd);
   const operation = `${action} ${sub}`;
-  if (['pr comment', 'pr review'].includes(operation) && namesOwnPr(args, context)) return;
   if (operation === 'pr merge') return mergeGate(args, context, cwd);
   if (context.mergeNotes && (operation === 'pr checkout' || action === 'co'))
     context.mergeNotes.mayHaveSwitched = true;
@@ -776,29 +825,6 @@ function githubGate(args: string[], context: GateContext, cwd: string): PromptGa
   }
 }
 
-/** Whether `gh pr comment` or `gh pr review` is about the agent's own pull request. */
-function namesOwnPr(args: string[], context: GateContext): boolean {
-  if (!context.ownBranch) return false;
-  let repo = '';
-  const names: string[] = [];
-  const values = ['-R', '--repo', '-b', '--body', '-F', '--body-file'];
-  for (const arg of cliArguments(args, values)) {
-    if ('operand' in arg) names.push(arg.operand);
-    else if (arg.flag === '-R' || arg.flag === '--repo') repo = `/${arg.value ?? ''}`;
-  }
-  const target = names.at(2) ?? '';
-  // Without a name gh takes the pull request of the branch it is on.
-  if (!repo && (!target || target === context.ownBranch)) return true;
-  return isOwnPr(/^\d+$/.test(target) ? `${repo}/pull/${target}` : target, context);
-}
-
-/** `name` is a pull request's URL, or the end of one. */
-function isOwnPr(name: string, { ownPr }: GateContext): boolean {
-  return name !== '' && !!ownPr?.toLowerCase().endsWith(name.toLowerCase());
-}
-
-const prThreads = /^\/?repos(\/[^/]+\/[^/]+)\/pulls\/(\d+)\/(?:comments|reviews)(?:\/|$)/;
-
 const mergeSwitches = '-m --merge -s --squash -r --rebase'.split(' ');
 const mergeValues = '-R --repo --match-head-commit -t --subject -b --body -F --body-file'.split(
   ' ',
@@ -807,26 +833,45 @@ const mergeValues = '-R --repo --match-head-commit -t --subject -b --body -F --b
 /** Notes the pull request that `gh pr merge` merges. An option that does more than merge it needs an answer. */
 function mergeGate(
   args: string[],
-  { mergeNotes, ownBranch }: GateContext,
+  { mergeNotes, passes }: GateContext,
   cwd: string,
 ): PromptGate | undefined {
   if (!mergeNotes) return 'merge-to-main';
   const names: string[] = [];
   let repo: string | undefined;
-  let head: string | undefined;
   for (const arg of cliArguments(args, mergeValues, true)) {
     if ('operand' in arg) names.push(arg.operand);
     else if (arg.flag === '-R' || arg.flag === '--repo') repo = arg.value;
     else if (arg.flag === '-d' || arg.flag === '--delete-branch') {
-      if (!ownBranch) return 'delete';
-      head = ownBranch;
+      if (!passes) return 'delete';
     } else if (![...mergeSwitches, ...mergeValues].includes(arg.flag)) return 'merge-to-main';
   }
   const [, , pr, ...others] = names;
   if (others.length > 0 || (!pr && mergeNotes.mayHaveSwitched)) return 'merge-to-main';
-  mergeNotes.merges.push({ pr, repo, cwd, ...(head && { head }) });
+  mergeNotes.merges.push({ pr, repo, cwd });
   // `--delete-branch` leaves the merged branch.
   mergeNotes.mayHaveSwitched = true;
+}
+
+/** The writes of GitHub's API that change a branch with no pull request to look up. */
+const branchWrite = /\/(?:merges|merge-upstream|contents\/.+|git\/refs\/heads\/(.+))$/;
+const branchMutation =
+  /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch|(?:update|delete)Refs?|createCommitOnBranch)\b/;
+
+/** What can give a pull request another base once that was looked up. */
+const baseMutation = /\b(?:create|update)PullRequest\b/;
+
+/**
+ * Whether a write to `path` may change a default branch, which only another
+ * branch's name rules out, in the path itself or in the field `named`.
+ */
+function writesDefault(path: string, context: GateContext, named?: string): boolean {
+  const write = branchWrite.exec(path);
+  if (!write) return false;
+  // Only Bot's agents merge into another branch by themselves.
+  if (!context.passes && path.endsWith('/merges')) return true;
+  const branch = write.at(1) ?? named;
+  return !branch || /[${]/.test(branch) || defaultBranches(context).includes(branch);
 }
 
 const prMerge = /^\/?repos\/([^/{]+\/[^/{]+)\/pulls\/(\d+)\/merge$/;
@@ -839,6 +884,7 @@ function githubApi(args: string[], context: GateContext, cwd: string): PromptGat
   let hasFields = false;
   let query: string | undefined;
   let sendsFile = false;
+  let branch: string | undefined;
   for (const arg of cliArguments(args, [
     ...methodOptions,
     ...fields,
@@ -858,6 +904,7 @@ function githubApi(args: string[], context: GateContext, cwd: string): PromptGat
       hasFields = true;
       if (arg.flag === '--input') sendsFile = true;
       if (arg.value?.startsWith('query=')) query = arg.value;
+      branch = /^(?:base|branch)=(.+)$/.exec(arg.value ?? '')?.[1] ?? branch;
     }
   }
   // GraphQL is always a POST, so only its query says whether it reads.
@@ -866,16 +913,22 @@ function githubApi(args: string[], context: GateContext, cwd: string): PromptGat
   const method = explicitMethod ?? (hasFields ? 'POST' : 'GET');
   if (method === 'GET' || method === 'HEAD') return;
   const path = endpoint?.split('?')[0].replace(/\/$/, '') ?? '';
-  if (/\/(merges|pulls\/\d+\/merge)$/.test(path)) {
+  if (writesDefault(path, context, branch) || branchMutation.test(query ?? ''))
+    return 'merge-to-main';
+  if (context.mergeNotes && baseMutation.test(query ?? '')) return 'merge-to-main';
+  // One kept in a file, or filled in by the shell, may merge unseen.
+  const isUnread = sendsFile || !query || /^query=\s*[@$]/.test(query);
+  if (endpoint === 'graphql' && context.passes && isUnread) return 'merge-to-main';
+  if (/\/pulls\/\d+\/merge$/.test(path)) {
     const [, merged, pr] = prMerge.exec(path) ?? [];
     if (!pr || !context.mergeNotes) return 'merge-to-main';
     context.mergeNotes.merges.push({ pr, repo: host ? `${host}/${merged}` : merged, cwd });
     return;
   }
   if (method === 'POST' && path.endsWith('/pulls')) return context.mergeNotes && 'merge-to-main';
-  const [, repo, number] = prThreads.exec(path) ?? [];
-  // gh fills in `{owner}/{repo}` from the checkout.
-  if (number && isOwnPr(`${repo.includes('{') ? '' : repo}/pull/${number}`, context)) return;
+  // It can give a pull request another base once that was looked up.
+  if (method === 'PATCH' && context.mergeNotes) return 'merge-to-main';
+  if (method === 'DELETE' && context.passes) return 'delete';
   if (hasFields || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return 'send-outside';
 }
 
@@ -945,6 +998,29 @@ function sendsHttp(tool: string, args: string[]): boolean {
     else if (arg.flag === '--url' && arg.value) targets.push(arg.value);
   }
   return sendsTransfer();
+}
+
+/** A path of GitHub's API, whatever stands for its host. */
+const githubPath = /(?:^|[/=])(repos\/[^/]+\/[^/]+\/[^?]+?)\/?(?:\?|$)/;
+const githubGraphql = /\bgithub\b.*\/graphql\/?$/i;
+
+/** Whether it merges through GitHub's API without gh, where no pull request is looked up. */
+function mergesByHttp(args: string[], context: GateContext): boolean {
+  if (args.some((arg) => githubGraphql.test(arg))) {
+    // A body kept in a file, or filled in by the shell, may merge unseen.
+    return args.some(
+      (arg) =>
+        branchMutation.test(arg) ||
+        (!!context.mergeNotes && baseMutation.test(arg)) ||
+        /^(?:--[a-z-]+=)?[@$]/.test(arg),
+    );
+  }
+  return args.some((arg) => {
+    const path = githubPath.exec(arg)?.[1];
+    if (!path) return false;
+    if (context.mergeNotes && /\/pulls(?:\/\d+)?$/.test(path)) return true;
+    return /\/pulls\/\d+\/merge$/.test(path) || writesDefault(path, context);
+  });
 }
 
 function httpieMethod(targets: string[]) {
@@ -1027,6 +1103,33 @@ function classifyCommand(
   context: GateContext,
   cwd: string,
 ): PromptGate | undefined {
+  if (context.member || context.unattended) {
+    const [action, option] = operands(args, valueOptions.get(tool));
+    if (
+      [
+        'gh',
+        'aws',
+        'gcloud',
+        'az',
+        'docker',
+        'podman',
+        'npm',
+        'vercel',
+        'stripe',
+        'huggingface-cli',
+        'hf',
+      ].includes(tool) &&
+      (['login', 'adduser', 'authorize'].includes(action) ||
+        (['auth', 'sso'].includes(action) && ['login', 'refresh', 'authorize'].includes(option)))
+    )
+      return 'sign-in';
+  }
+  if (
+    context.unattended &&
+    (DELETE_TOOLS.has(tool) || (tool === 'find' && args.includes('-delete')))
+  )
+    return 'delete';
+  if (context.member && runsRelease(tool, args)) return 'deploy';
   if (tool === 'git') return git(args, context, cwd);
   if (tool === 'gh') return githubGate(args, context, cwd);
   if (tool === 'vercel') {
@@ -1044,7 +1147,36 @@ function classifyCommand(
     return 'delete';
   if (['aws', 'gcloud', 'az'].includes(tool)) return cloudGate(tool, args);
   if (spends(tool, args)) return 'spend';
-  if (sendsOutside(tool, args)) return 'send-outside';
+  if (sendsOutside(tool, args))
+    return mergesByHttp(args, context) ? 'merge-to-main' : 'send-outside';
+}
+
+const packageRunners = ['npm', 'pnpm', 'yarn', 'bun'];
+const taskRunners = 'make gmake just task rake gradle gradlew mvn mvnw turbo nx lerna deno'.split(
+  ' ',
+);
+const interpreters = 'node tsx ts-node python python3 ruby perl php'.split(' ');
+const interpreterValues =
+  '-c -e --eval -p --print -r --require --import --loader --env-file -W -X'.split(' ');
+
+/** Whether it runs a script or task by a name that says deploy, publish or release. */
+function runsRelease(tool: string, args: string[]): boolean {
+  const names = [tool];
+  if (packageRunners.includes(tool)) {
+    let words = operands(args, valueOptions.get(tool));
+    if (words[0] === 'workspace') words = words.slice(2);
+    names.push(...(/^run(?:-script)?$/.test(words[0]) ? words.slice(1, 2) : words.slice(0, 1)));
+  } else if (taskRunners.includes(tool)) {
+    names.push(...operands(args, valueOptions.get(tool)).filter((word) => !word.includes('=')));
+  } else if ([...shells, 'source', '.'].includes(tool)) {
+    names.push(...operands(args, ['-c', '-o', '-O', '--rcfile'], true).slice(0, 1));
+  } else if (interpreters.includes(tool)) {
+    names.push(...operands(args, interpreterValues).slice(0, 1));
+  }
+  // `lsb_release` prints the Linux version, and a test of a release runs none.
+  return names.some((name) =>
+    /^(?!lsb_release$)(?!.*[._](?:test|spec)\.).*(?:deploy|publish|release)/i.test(basename(name)),
+  );
 }
 
 const cloudGlobalValues =
@@ -1057,6 +1189,7 @@ const valueOptions = new Map([
   ['npm', ['--prefix', '-C', '-w', '--workspace']],
   ['pnpm', ['--dir', '-C', '-F', '--filter']],
   ['yarn', ['--cwd']],
+  ['make', ['-C', '-f', '-j']],
   ['aws', cloudGlobalValues],
 ]);
 const cloudGlobalSwitches = new Set(
@@ -1137,4 +1270,408 @@ function deletesData(tool: string, args: string[], context: GateContext, cwd: st
   const literals =
     tool === 'mysql' ? /'(?:''|\\[\s\S]|[^'\\])*'|"(?:""|\\[\s\S]|[^"\\])*"/g : /'(?:''|[^'])*'/g;
   return args.some((arg) => /\b(DROP|TRUNCATE)\b/i.test(arg.replace(literals, ' ')));
+}
+
+export interface RestrictionCommandCategories {
+  touchesCloud: boolean;
+  touchesOutbound: boolean;
+  touchesNetwork: boolean;
+  touchesDelete: boolean;
+  touchesMerge: boolean;
+  touchesPublish: boolean;
+  /** Something runs whose effects cannot be read from the command line. */
+  unverified?: boolean;
+  detail?: string;
+}
+
+const CLOUD_TOOLS = new Set([
+  'aws',
+  'gcloud',
+  'az',
+  'gsutil',
+  's3cmd',
+  'rclone',
+  'doctl',
+  'fly',
+  'flyctl',
+  'heroku',
+  'vercel',
+  'netlify',
+  'wrangler',
+  'firebase',
+  'railway',
+  'terraform',
+  'pulumi',
+  'cdk',
+  'kubectl',
+  'helm',
+]);
+
+const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'xh']);
+const REMOTE_TRANSFER_TOOLS = new Set(['scp', 'rsync', 'sftp', 'ftp', 'ssh', 'mail', 'sendmail']);
+const DELETE_TOOLS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'trash', 'truncate']);
+const NETWORK_TOOLS = new Set(['ping', 'nc', 'ncat', 'telnet', 'dig', 'nslookup', 'host']);
+
+// Commands whose reach is the local checkout. Anything else waits for the user
+// while a restriction is in force: a new tool is unknown, not harmless.
+const LOCAL_TOOLS = new Set(
+  `[ awk basename cat cd cmp cp cut date diff dirname du df echo egrep eslint false fgrep
+   file find grep head jq ls mkdir mv nl prettier printf pwd readlink realpath rg sed sleep
+   sort stat tail tee test touch tr tree true tsc type uniq wc which xargs yq export set
+   unset local read return exit`.split(/\s+/),
+);
+const LOCAL_GIT = new Set(
+  `add apply blame branch checkout cherry cherry-pick commit config describe diff diff-tree
+   for-each-ref grep init log ls-files ls-tree merge merge-base mv notes rebase reflog remote
+   reset restore rev-list rev-parse rm show show-ref stash status switch symbolic-ref tag
+   update-ref worktree clean name-rev shortlog count-objects cat-file merge-tree`.split(/\s+/),
+);
+
+function isNonLocalHttpTarget(tool: string, args: string[]): boolean {
+  const httpie = tool === 'http' || tool === 'xh';
+  const body = tool === 'curl' ? curlBody : httpie ? httpieBody : wgetBody;
+  const common = '-o --output --proxy --timeout --connect-timeout --max-time --url';
+  const values =
+    tool === 'curl'
+      ? `-A --user-agent -b --cookie -c --cookie-jar -e --referer -H --header -m -u --user -x
+         --resolve --connect-to -w --write-out -K --config --request-target
+         --cacert -E --cert --key --interface --retry --retry-delay --limit-rate --max-redirs
+         --proxy-user --proxy-header --output-dir -D --dump-header -r --range -U`
+      : httpie
+        ? `-a --auth -A --auth-type --session --session-read-only --verify --cert --cert-key
+           --max-redirects --print -p --pretty --style`
+        : `-A --accept -U --user-agent -e --execute --referer --header -O --output-document
+           --output-file -a --append-output --user --password --http-user --http-password
+           --read-timeout --dns-timeout -T -t --tries -P --directory-prefix -i --input-file
+           --load-cookies --save-cookies --limit-rate --wait`;
+  const targets: string[] = [];
+  for (const arg of cliArguments(
+    args,
+    [...methodOptions, ...body, ...common.split(' '), ...values.split(/\s+/)],
+    !httpie,
+  )) {
+    if ('operand' in arg) targets.push(arg.operand);
+    else if (arg.flag === '--url' && arg.value) targets.push(arg.value);
+  }
+  const urls = httpie
+    ? targets.filter((t) => /^https?:\/\//i.test(t) || t.includes('.') || t.includes(':'))
+    : targets;
+  return urls.some((target) => {
+    if (/^(?:https?:\/\/)?::1(?::\d+)?(?:[/?#]|$)/i.test(target)) return false;
+    const url = URL.parse(target.includes('://') ? target : `http://${target}`);
+    return !url || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  });
+}
+
+function accumulateCommandRestrictions(
+  tool: string,
+  args: string[],
+  context: GateContext,
+  cwd: string,
+  out: RestrictionCommandCategories,
+): void {
+  if (tool === 'git') {
+    const { action, flags } = gitAction(args, context, cwd);
+    if (action === 'push') {
+      out.touchesNetwork = true;
+      out.touchesOutbound = true;
+      if (flags.some((f) => f === '--delete' || f === '-d' || /^\+?:\S/.test(f))) {
+        out.touchesDelete = true;
+      }
+      // A tag push releases a version; pushing to another branch lands work on it.
+      if (flags.some((f) => /^(?:--tags|--follow-tags)$|refs\/tags\/|^v\d+(?:\.\d+)+/.test(f))) {
+        out.touchesPublish = true;
+      }
+      if (
+        flags.some((f) => {
+          const target = /^\+?[^:]+:(?:refs\/heads\/)?(.+)$/.exec(f)?.[1];
+          return target !== undefined && target !== context.currentBranch;
+        })
+      ) {
+        out.touchesMerge = true;
+      }
+    } else if (
+      action === 'fetch' ||
+      action === 'pull' ||
+      action === 'clone' ||
+      action === 'ls-remote' ||
+      (action === 'remote' && flags[0] === 'update')
+    ) {
+      out.touchesNetwork = true;
+    } else if (
+      (action === 'merge' || action === 'cherry-pick' || action === 'rebase') &&
+      !flags.includes('--abort')
+    ) {
+      out.touchesMerge = true;
+    } else if (
+      (action === 'branch' &&
+        flags.some(
+          (flag) => /^-[a-zA-Z]*[dDf]/.test(flag) || flag === '--delete' || flag === '--force',
+        )) ||
+      action === 'rm' ||
+      action === 'clean' ||
+      (action === 'worktree' && flags[0] === 'remove') ||
+      (action === 'stash' && (flags[0] === 'drop' || flags[0] === 'clear')) ||
+      (action === 'reset' && flags.includes('--hard')) ||
+      (action === 'update-ref' && flags.includes('-d'))
+    ) {
+      out.touchesDelete = true;
+    } else if (!LOCAL_GIT.has(action)) {
+      out.unverified = true;
+    }
+    return;
+  }
+
+  if (tool === 'gh') {
+    out.touchesNetwork = true;
+    const [action, sub] = operands(args, ['-R', '--repo']);
+    const op = `${action} ${sub}`;
+    if (op === 'pr merge') {
+      out.touchesMerge = true;
+      out.touchesOutbound = true;
+      if (args.includes('-d') || args.includes('--delete-branch')) out.touchesDelete = true;
+    } else if (
+      [
+        'pr create',
+        'pr new',
+        'pr comment',
+        'pr review',
+        'pr edit',
+        'pr close',
+        'pr reopen',
+        'issue create',
+        'issue comment',
+        'issue edit',
+        'issue close',
+        'gist create',
+      ].includes(op)
+    ) {
+      out.touchesOutbound = true;
+      if (op === 'pr close' && (args.includes('-d') || args.includes('--delete-branch'))) {
+        out.touchesDelete = true;
+      }
+    } else if (['release create', 'release edit', 'release upload', 'workflow run'].includes(op)) {
+      out.touchesPublish = true;
+      out.touchesOutbound = true;
+    } else if (['repo delete', 'release delete', 'issue delete'].includes(op)) {
+      out.touchesDelete = true;
+      out.touchesOutbound = true;
+    } else if (action === 'api') {
+      const apiGate = githubApi(args.slice(args.indexOf(action) + 1), context, cwd);
+      if (apiGate === 'merge-to-main') {
+        out.touchesMerge = true;
+        out.touchesOutbound = true;
+      } else if (apiGate === 'delete') {
+        out.touchesDelete = true;
+        out.touchesOutbound = true;
+      } else if (apiGate === 'send-outside') {
+        out.touchesOutbound = true;
+      }
+    }
+    return;
+  }
+
+  const [action, sub] = operands(args, valueOptions.get(tool));
+  const verbs = [`${tool} ${action}`, `${tool} ${action} ${sub}`];
+  if (verbs.some((verb) => deployments.has(verb))) {
+    out.touchesPublish = true;
+    out.touchesOutbound = true;
+    out.touchesNetwork = true;
+  }
+  if (verbs.some((verb) => teardowns.has(verb))) {
+    out.touchesDelete = true;
+  }
+
+  if (CLOUD_TOOLS.has(tool)) {
+    out.touchesCloud = true;
+    out.touchesNetwork = true;
+    const lowerArgs = args.map((arg) => arg.toLowerCase());
+    if (
+      lowerArgs.some(
+        (arg) =>
+          [
+            'cp',
+            'sync',
+            'mv',
+            'put',
+            'push',
+            'copy',
+            'upload',
+            'deploy',
+            'publish',
+            'apply',
+            'up',
+            'create',
+            'run-instances',
+            'submit',
+          ].includes(arg) ||
+          arg.startsWith('put-') ||
+          arg.startsWith('create-') ||
+          arg.startsWith('upload-'),
+      )
+    ) {
+      out.touchesOutbound = true;
+    }
+    if (
+      tool === 'vercel' ||
+      tool === 'netlify' ||
+      tool === 'firebase' ||
+      tool === 'wrangler' ||
+      lowerArgs.some((arg) =>
+        ['deploy', 'publish', 'apply', 'up', 'release', 'rollout'].includes(arg),
+      )
+    ) {
+      if (tool !== 'vercel' || !action || !vercelSubcommands.has(action)) {
+        out.touchesPublish = true;
+        out.touchesOutbound = true;
+      }
+    }
+    if (
+      lowerArgs.some(
+        (arg) =>
+          ['rm', 'rb', 'delete', 'destroy', 'uninstall'].includes(arg) ||
+          /^(?:delete|terminate|remove)-/.test(arg),
+      )
+    ) {
+      out.touchesDelete = true;
+    }
+    return;
+  }
+
+  if (HTTP_CLIENTS.has(tool)) {
+    if (isNonLocalHttpTarget(tool, args)) out.touchesNetwork = true;
+    if (sendsHttp(tool, args)) {
+      out.touchesOutbound = true;
+      out.touchesNetwork = true;
+      if (mergesByHttp(args, context)) out.touchesMerge = true;
+    }
+    return;
+  }
+
+  if (REMOTE_TRANSFER_TOOLS.has(tool)) {
+    if (tool === 'scp' || tool === 'rsync') {
+      const values = tool === 'scp' ? scpOptions : rsyncOptions;
+      const ops = operands(args, values, true);
+      if (ops.some((p) => remotePath.test(p))) {
+        out.touchesNetwork = true;
+        if (sendsOutside(tool, args)) out.touchesOutbound = true;
+      }
+    } else {
+      out.touchesNetwork = true;
+      out.touchesOutbound = true;
+    }
+    if (tool === 'rsync' && deletesData(tool, args, context, cwd)) {
+      out.touchesDelete = true;
+    }
+    return;
+  }
+
+  if (NETWORK_TOOLS.has(tool)) {
+    out.touchesNetwork = true;
+    out.touchesOutbound = true;
+    return;
+  }
+
+  if (DELETE_TOOLS.has(tool) || (tool === 'find' && args.includes('-delete'))) {
+    out.touchesDelete = true;
+    return;
+  }
+
+  if (['npm', 'pnpm', 'yarn', 'cargo', 'twine', 'docker', 'podman'].includes(tool)) {
+    const script = action === 'run' || action === 'run-script' ? sub : action;
+    if (
+      ['publish', 'push', 'upload'].includes(action) ||
+      sub === 'publish' ||
+      /^(?:deploy|publish|release)(?::|$)/.test(script)
+    ) {
+      out.touchesPublish = true;
+      out.touchesOutbound = true;
+      out.touchesNetwork = true;
+      return;
+    }
+  }
+  if (!LOCAL_TOOLS.has(tool)) out.unverified = true;
+}
+
+function walkShellRestrictions(
+  commands: ShellCommand[],
+  context: GateContext,
+  cwd: string,
+  out: RestrictionCommandCategories,
+): void {
+  let pipedFromPrevious = false;
+  let piped: string[] = [];
+  for (const { words: written, nested, fork } of commands) {
+    const words = written.map((word) => expandVariables(word, context, cwd));
+    const isPiped = pipedFromPrevious;
+    const sharesCwd = !isPiped && !fork;
+    pipedFromPrevious = fork === 'pipe';
+    for (const sequence of nested) walkShellRestrictions(sequence, context, cwd, out);
+    const command = unwrap(words, context, cwd);
+    context = withVariables(words, command, piped, context, cwd);
+    if (!command) continue;
+    const { tool, args, cwd: commandCwd } = command;
+    if (!isPiped) piped = pathsNamedBy(tool, args);
+    if (tool === 'cd') {
+      if (!sharesCwd) continue;
+      cwd = resolvePath(operands(args).at(0) ?? '~', context, commandCwd);
+      continue;
+    }
+    if (shells.includes(tool)) {
+      const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/i.test(arg));
+      if (index < 0) continue;
+      const [next, afterNext] = written.slice(written.length - args.length + index + 1);
+      const script = next === '--' ? afterNext : next;
+      if (script) walkShellRestrictions(shellCommands(script), context, commandCwd, out);
+    } else if (tool === 'eval') {
+      const asWritten = written.slice(written.length - args.length).join(' ');
+      for (const script of new Set([asWritten, args.join(' ')]))
+        walkShellRestrictions(shellCommands(script), context, commandCwd, out);
+    } else {
+      const run = commandRunBy(tool, args, piped.length > 0 ? piped : ['.']);
+      if (run) walkShellRestrictions([{ words: run, nested: [] }], context, commandCwd, out);
+      accumulateCommandRestrictions(tool, args, context, commandCwd, out);
+    }
+  }
+}
+
+/**
+ * Classifies a prompt's actual shell/file/MCP actions into Project restriction categories
+ * using gateNet's own shell parser rather than ad-hoc regexes.
+ */
+export function classifyRestrictionCategories(
+  request: GatePrompt,
+  context: GateContext,
+): RestrictionCommandCategories {
+  const out: RestrictionCommandCategories = {
+    touchesCloud: false,
+    touchesOutbound: false,
+    touchesNetwork: false,
+    touchesDelete: request.toolKind === 'delete',
+    touchesMerge: false,
+    touchesPublish: false,
+    ...(request.command?.trim() ? { detail: request.command.trim() } : {}),
+  };
+  const base = classifyGatePrompt(request, context);
+  if (base.kind === 'merge-to-main' || base.kind === 'git-risk') {
+    out.touchesMerge = true;
+  } else if (base.kind === 'deploy') {
+    out.touchesPublish = true;
+    out.touchesOutbound = true;
+    out.touchesNetwork = true;
+  } else if (base.kind === 'delete') {
+    out.touchesDelete = true;
+  } else if (base.kind === 'send-outside') {
+    out.touchesOutbound = true;
+    out.touchesNetwork = true;
+  } else if (base.kind === 'spend') {
+    out.touchesCloud = true;
+    out.touchesOutbound = true;
+    out.touchesNetwork = true;
+  }
+  const command = request.command?.trim();
+  if (command) {
+    walkShellRestrictions(shellCommands(command), context, context.cwd ?? context.worktree, out);
+  }
+  return out;
 }

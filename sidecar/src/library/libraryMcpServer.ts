@@ -1,10 +1,12 @@
 import { createSdkMcpServer } from '@factory/droid-sdk/node';
 import { z } from 'zod';
-import type { ProviderKind } from '@droidex/protocol';
+import type { MemoryScope, ProviderKind } from '@droidex/protocol';
 import { workspaceKeyOf } from './LibraryMemory.js';
 import type { LibraryService } from './LibraryService.js';
 import { LIBRARY_MCP_SERVER_NAME } from './libraryMcpPolicy.js';
 import { resolveAndReadAllowedArtifactPath } from './librarySourcePath.js';
+import { isProjectEntry, type LibraryReach } from './libraryReach.js';
+import { isGlobal } from './memorySharing.js';
 import { isTidySession } from './memoryTidy.js';
 
 export { resolveAndReadAllowedArtifactPath };
@@ -14,10 +16,11 @@ interface LibrarySessionContextLookup {
   title?: string;
   provider?: ProviderKind;
   modelId?: string;
-  projectId?: string;
-  projectTitle?: string;
-  /** Finds the memories of every workspace and Project. */
+  /** Finds the memories of every workspace. */
   everywhere?: boolean;
+  unknownTarget?: boolean;
+  /** A Bot's chat, which reads shared memory and writes none of it. */
+  memoryReadOnly?: boolean;
 }
 
 function agentLabel(sessionTitle: string | undefined): string {
@@ -139,7 +142,7 @@ const artifactSaveSchema = z.object(artifactSaveShape);
 const artifactSearchShape = {
   query: z.string().optional(),
   kind: z.enum(['doc', 'table', 'image', 'design', 'file', 'change']).optional(),
-  limit: z.number().int().min(1).max(20).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
 };
 const artifactSearchSchema = z.object(artifactSearchShape);
 
@@ -151,11 +154,18 @@ const artifactReadShape = {
 };
 const artifactReadSchema = z.object(artifactReadShape);
 
+const ONLY_TEAM =
+  'This Project reads the memory it shares with other chats and does not change it. Use scope "team" for what this Project should remember.';
+
 export function createLibraryMcpServer(
   library: LibraryService,
   sessionRef: () => string | undefined,
   lookupSession: (appSessionId: string) => LibrarySessionContextLookup | undefined,
+  /** What this chat may see, asked at every call. */
+  reachNow: () => LibraryReach,
   clientRef?: string,
+  /** The tools served, by name; all of them when omitted. */
+  only?: readonly string[],
 ) {
   const tidying = isTidySession(clientRef);
   const refuseWhileTidying = () => {
@@ -165,21 +175,64 @@ export function createLibraryMcpServer(
       );
     }
   };
+  /** What a Bot is told to remember stays with that Bot, so it writes none of the shared memory. */
+  const refuseForBot = (info: { memoryReadOnly?: boolean }) => {
+    if (info.memoryReadOnly)
+      throw new Error(
+        'Your memory is your own. Save this with your Bot memory tool; shared memory is read-only for you.',
+      );
+  };
   const ctx = () => {
     const appSessionId = sessionRef();
     const info = appSessionId ? lookupSession(appSessionId) : undefined;
     const trimmedCwd = info?.cwd?.trim();
     const workspaceKey = trimmedCwd && trimmedCwd.length > 0 ? trimmedCwd : undefined;
+    const reach = reachNow();
     return {
+      reach,
       appSessionId,
       sessionTitle: info?.title,
       provider: info?.provider,
       modelId: info?.modelId,
-      projectId: info?.projectId,
-      projectTitle: info?.projectTitle,
+      projectId: reach.project?.id,
+      projectTitle: reach.project?.title,
       workspaceKey,
       everywhere: info?.everywhere,
+      memoryReadOnly: info?.memoryReadOnly,
+      shareGlobal:
+        reach.personalMemory &&
+        library.memory.sharesGlobal(
+          info?.unknownTarget ? undefined : { projectId: reach.project?.id, cwd: info?.cwd },
+        ),
     };
+  };
+
+  /** The entry, unless this chat may not read it, which it hears as there being none. */
+  const visible = (id: string, { shareGlobal, reach }: ReturnType<typeof ctx>) => {
+    const entry = library.memory.find(id);
+    if (!entry) return undefined;
+    let isShown = shareGlobal;
+    if (isProjectEntry(entry)) isShown = reach.projectIds.includes(entry.projectId ?? '');
+    else if (!isGlobal(entry)) isShown = reach.workspaceMemory;
+    return isShown ? entry : undefined;
+  };
+  /** A Project's team memory is changed only from that Project, which changes no other. */
+  const requireChangeable = (id: string, info: ReturnType<typeof ctx>) => {
+    const entry = visible(id, info);
+    if (!entry) throw new Error('Memory entry not found.');
+    if (isProjectEntry(entry) && entry.projectId !== info.reach.project?.id)
+      throw new Error('This memory belongs to another Project, which you can read and not change.');
+    if (info.reach.project && !isProjectEntry(entry)) throw new Error(ONLY_TEAM);
+  };
+
+  const requireWritable = (
+    info: ReturnType<typeof ctx>,
+    scope: MemoryScope,
+    workspaceKey = info.workspaceKey,
+  ) => {
+    if (info.reach.project && scope !== 'team') throw new Error(ONLY_TEAM);
+    if (!info.shareGlobal && isGlobal({ scope, workspaceKey, projectId: info.projectId }))
+      throw new Error('Global memory sharing is restricted for this chat.');
   };
 
   const artifactSaveTool = {
@@ -205,6 +258,11 @@ export function createLibraryMcpServer(
         ? resolveAndReadAllowedArtifactPath(rawPath, allowedRoots, args.content === undefined)
         : undefined;
       const content = args.content ?? validatedSource?.bytes;
+      if (
+        args.artifactId !== undefined &&
+        library.requireReachable(args.artifactId, info.reach).projectId !== info.projectId
+      )
+        throw new Error('This file belongs to another Project, which you can read and not change.');
 
       const artifact = library.saveArtifact({
         id: args.artifactId,
@@ -218,6 +276,7 @@ export function createLibraryMcpServer(
         modelId: info.modelId,
         projectId: info.projectId,
         projectTitle: info.projectTitle,
+        botId: info.reach.botId,
         threadTitle: info.sessionTitle,
         tags: args.tags,
         note: args.note,
@@ -239,6 +298,7 @@ export function createLibraryMcpServer(
     inputSchema: artifactReadShape,
     handler: (raw: unknown) => {
       const args = artifactReadSchema.parse(raw);
+      library.requireReachable(args.id, ctx().reach);
       const response = library.readArtifact(args.id, args.version);
       if (response.content !== undefined) {
         const lines = response.content.split('\n');
@@ -275,7 +335,7 @@ export function createLibraryMcpServer(
     },
   };
 
-  return createSdkMcpServer({
+  const server = createSdkMcpServer({
     name: LIBRARY_MCP_SERVER_NAME,
     version: '1.0.0',
     tools: [
@@ -295,8 +355,9 @@ export function createLibraryMcpServer(
             reason: args.reason,
             limit: args.limit,
             everywhere: info.everywhere,
-            projectId: info.projectId,
-            workspaceKey: info.workspaceKey,
+            shareGlobal: info.shareGlobal,
+            projectIds: info.reach.projectIds,
+            workspaceKey: info.reach.workspaceMemory ? info.workspaceKey : undefined,
             appSessionId: info.appSessionId,
             sessionTitle: info.sessionTitle,
             provider: info.provider,
@@ -330,6 +391,10 @@ export function createLibraryMcpServer(
         handler: (raw) => {
           const args = memoryGetSchema.parse(raw);
           const info = ctx();
+          if (!visible(args.id, info)) {
+            if (info.shareGlobal) return Promise.resolve(jsonReply({ found: false }));
+            throw new Error('Memory entry not found.');
+          }
           const entry = library.memory.get(args.id, {
             reason: args.reason,
             appSessionId: info.appSessionId,
@@ -349,6 +414,8 @@ export function createLibraryMcpServer(
           refuseWhileTidying();
           const args = memoryNoteSchema.parse(raw);
           const info = ctx();
+          refuseForBot(info);
+          requireWritable(info, args.scope);
           if (library.memory.refusals.has('added', args.text, workspaceKeyOf(info.workspaceKey)))
             throw new Error('The user removed this memory. Save it only if they ask you to.');
           const { entry, duplicate } = library.memory.remember({
@@ -376,6 +443,9 @@ export function createLibraryMcpServer(
           refuseWhileTidying();
           const args = memoryRememberSchema.parse(raw);
           const info = ctx();
+          refuseForBot(info);
+          requireWritable(info, args.scope, args.workspacePath);
+          if (args.replaces) requireChangeable(args.replaces, info);
           const { entry, duplicate, replaced } = library.memory.remember({
             scope: args.scope,
             kind: args.kind,
@@ -414,6 +484,8 @@ export function createLibraryMcpServer(
         handler: (raw) => {
           const args = memoryUpdateSchema.parse(raw);
           const info = ctx();
+          refuseForBot(info);
+          requireChangeable(args.id, info);
           if (tidying) library.tidy.requireTidyable(args.id);
           const { entry, duplicate } = library.memory.revise({
             id: args.id,
@@ -435,9 +507,12 @@ export function createLibraryMcpServer(
         inputSchema: memoryRetireShape,
         handler: (raw) => {
           const args = memoryRetireSchema.parse(raw);
+          const info = ctx();
+          refuseForBot(info);
+          requireChangeable(args.id, info);
           if (tidying) library.tidy.requireTidyable(args.id);
           const entry = library.memory.retire(args.id, {
-            label: agentLabel(ctx().sessionTitle),
+            label: agentLabel(info.sessionTitle),
             reason: args.reason,
           });
           return Promise.resolve(jsonReply({ retired: true, id: entry.id }));
@@ -447,18 +522,24 @@ export function createLibraryMcpServer(
       {
         name: 'artifact_search',
         description:
-          'Search deliverables saved in the DROIDEX Library. Returns titles, kinds, versions, tags, and short snippets.',
+          'Search deliverables saved in the DROIDEX Library, or leave out query to list the newest ones. Returns titles, kinds, versions, tags, who saved them and short snippets; more says that the limit left some out.',
         inputSchema: artifactSearchShape,
         handler: (raw) => {
           const args = artifactSearchSchema.parse(raw);
-          const artifacts = library.searchArtifacts({
+          const limit = args.limit ?? (args.query?.trim() ? 12 : 50);
+          const found = library.searchArtifacts({
             query: args.query,
             kind: args.kind,
-            limit: args.limit ?? 12,
+            limit: limit + 1,
+            reach: ctx().reach,
+            // A Project member looks for deliverables; its team files come from read_team.
+            ...(only && { teamFiles: false }),
           });
+          const artifacts = found.slice(0, limit);
           return Promise.resolve(
             jsonReply({
               count: artifacts.length,
+              more: found.length > limit,
               artifacts: artifacts.map((a) => ({
                 id: a.id,
                 kind: a.kind,
@@ -467,6 +548,7 @@ export function createLibraryMcpServer(
                 sizeBytes: a.sizeBytes,
                 tags: a.tags,
                 projectTitle: a.projectTitle,
+                from: a.threadTitle,
                 updatedAt: a.updatedAt,
                 snippet: a.previewText.slice(0, 200),
               })),
@@ -476,5 +558,11 @@ export function createLibraryMcpServer(
       },
       artifactReadTool,
     ],
+  });
+  if (!only) return server;
+  return createSdkMcpServer({
+    name: server.name,
+    version: server.version,
+    tools: server.tools.filter((tool) => only.includes(tool.name)),
   });
 }

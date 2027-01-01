@@ -158,6 +158,9 @@ async function applyPending(
   const child = service.peek((bot) => startedChild(bot, chat));
   if (!child?.pending || !isCurrent()) return undefined;
   const { settings, autonomy } = child.pending;
+  const limit = service.peek(({ delegation }) => delegation.autonomy);
+  if (limit && isAutonomyHigher(autonomy, limit))
+    return 'This agent cannot exceed its Bot’s permissions.';
   const { settingsRevision } = child;
   // The user's new rules, or a newer request, can take the model back while the chat takes the rest.
   const stillAsked = () =>
@@ -263,7 +266,10 @@ async function change(
   if (autonomy !== undefined) {
     const { kind, autonomyLimit } = child;
     const refusal = autonomyRefusal(kind, child.settings.login.provider, autonomy);
-    if (refusal) refusals.autonomy = refusal;
+    const botLimit = service.peek(({ delegation }) => delegation.autonomy);
+    if (botLimit && isAutonomyHigher(autonomy, botLimit))
+      refusals.autonomy = 'This agent cannot exceed its Bot’s permissions.';
+    else if (refusal) refusals.autonomy = refusal;
     else if (!byUser && autonomyLimit && isAutonomyHigher(autonomy, autonomyLimit))
       refusals.autonomy = `The user set this child to ${autonomyLimit}, so only they raise it, in its settings.`;
     else target.autonomy = autonomy;

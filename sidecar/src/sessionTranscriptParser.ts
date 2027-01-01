@@ -14,7 +14,7 @@ import { droidVisualsAsApps, unescapeVisualize } from './droidVisuals.js';
 import { branchPromptDisplayFromText } from './branchPrompt.js';
 import { promptWithoutTurnAttachments } from './providers/turnAttachments.js';
 import { sideChatPromptDisplayFromText } from './sideChatPrompt.js';
-import { wakeWithoutHandover } from './projects/projectMessages.js';
+import { wakeWithoutHandover, withoutProjectState } from './projects/projectMessages.js';
 import { canvasPinsFromPrompt } from './canvas/canvasPinsPrompt.js';
 import { sideChatRepliesFromPrompt } from './sideChatReplies.js';
 import { parseSkillActivation } from './skillSignals.js';
@@ -243,10 +243,10 @@ const CARRIED_BLOCK_END =
 export const CARRIED_TEXT_TAGS = /^<\/?(?:pasted-content|quoted-text|reply-to-quote)(?:-\d+)?>$/gm;
 
 // A stored prompt as the chat shows it: plain text, never a runnable App, and
-// without the attached files' paths, the canvas pins, the side-chat answers or
+// without a Project's private state, the attached files' paths, the canvas pins, the side-chat answers or
 // the branch, design, app and side-chat framing it was sent with.
 export function userPromptDisplay(storedText: string) {
-  const outer = attachedToPrompt(promptWithoutTurnAttachments(storedText));
+  const outer = attachedToPrompt(promptWithoutTurnAttachments(withoutProjectState(storedText)));
   // A branch prompt carries a whole copied conversation after its request, and
   // a lead that takes over gets the Project's files ahead of its wake. Each is
   // cut to the part the user should see before the cap could cut that off.

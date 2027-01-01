@@ -19,7 +19,7 @@ export function ReminderFace({
   const isDue = at <= Date.now();
   return (
     <>
-      {isDue ? <Ringing /> : <ClockFace at={at} />}
+      <ReminderMark reminder={reminder} />
       <span className="min-w-0 flex-1">
         <span
           className={cn(
@@ -46,6 +46,17 @@ export function ReminderFace({
   );
 }
 
+/** A clock at its time, or a bell once that has come. One you switched off is faded. */
+export function ReminderMark({ reminder: { at, off } }: { reminder: BotReminder }) {
+  if (off)
+    return (
+      <span className="flex shrink-0 opacity-40">
+        <ClockFace at={at} />
+      </span>
+    );
+  return at <= Date.now() ? <Ringing /> : <ClockFace at={at} />;
+}
+
 /** Its name and the rest. One without a name goes by its first sentence, which "5 p.m. to" does not end. */
 export function headingOf({ title, text }: BotReminder): { title: string; note?: string } {
   if (title) return { title, note: text };
@@ -53,7 +64,7 @@ export function headingOf({ title, text }: BotReminder): { title: string; note?:
   return first ? { title: first, note: rest } : { title: text };
 }
 
-function rhythm(repeat: NonNullable<BotReminder['repeat']>): string {
+export function rhythm(repeat: NonNullable<BotReminder['repeat']>): string {
   if (typeof repeat === 'number') return `Every ${String(repeat)} minutes`;
   return { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week' }[repeat];
 }

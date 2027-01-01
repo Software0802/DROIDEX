@@ -127,6 +127,8 @@ export const normalizedAutomationInputSchema = z.object({
 
 export const automationSchema = normalizedAutomationInputSchema.extend({
   id: nonEmptyStr,
+  /** The Bot that made it, which alone among Bots may change it. */
+  botId: nonEmptyStr.optional(),
   nextRunAt: finiteNum.nullable(),
   lastRunAt: finiteNum.nullable(),
   lastRunStatus: automationRunStatusSchema.nullable(),

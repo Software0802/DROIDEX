@@ -59,6 +59,12 @@ const NOT_READY: Record<Exclude<ProviderReadiness, 'ready'>, string> = {
   error: 'It did not answer.',
 };
 
+// Raw CLI diagnostics are private. Missing and signed-out logins already have messages in each caller.
+export function probeMessage(readiness: ProviderReadiness) {
+  if (readiness === 'unsupported') return NOT_READY.unsupported;
+  if (readiness === 'error') return 'Check its CLI in Settings.';
+}
+
 async function readHarnesses(
   host: Pick<BotHomeHost, 'loginStatus' | 'canRunHome'>,
   catalog: readonly ProviderStatus[],

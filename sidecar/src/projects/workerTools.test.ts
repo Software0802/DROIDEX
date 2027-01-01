@@ -13,7 +13,7 @@ import type { WorkerToolPort } from './workerTools.js';
 const handoff = 'tasks/T1/workers/W1/HANDOFF.md';
 const done = { status: 'done', message: 'T1 done\nAll tests pass.' };
 const ask = { kind: 'choice', question: 'Which database?', options: ['Postgres', 'MySQL'] };
-const start = { task: 'T1', task_text: 'First brief', may_touch: [] };
+const start = { task: 'T1', kind: 'implement', task_text: 'First brief', may_touch: [] };
 
 async function workers(t: TestContext, taskCount = 2) {
   const p = await project(t);
@@ -138,7 +138,6 @@ test('restart drops live permission gates but keeps an explicit request for the 
     task.workers[0],
     { requestId: 'request', detail: '' },
     'unreadable',
-    'Tool',
   );
   await second('request_gate', step);
   assert.equal(service.leadRecord(id).waiting.length, 2);
@@ -327,7 +326,7 @@ test('only sent reports update state, with one wake each and no slot for done or
   assert.equal(parsed.value.summary, '1\n2\n3 4');
   const stopped = await second('report', { status: 'stopped', message: 'T2 stopped' });
   assert.match(stopped, /"next":"Stop here; the lead has your report\."/);
-  assert.match((await read('LEAD.md')).content, /T2 Build T2, codex, paused,/);
+  assert.match((await read('LEAD.md')).content, /T2 Build T2, paused,/);
   const reopened = await open();
   const { tasks: saved, inbox } = reopened.leadRecord(id);
   assert.equal(saved[0].workers[0].state, 'done');
@@ -372,7 +371,15 @@ test('a provisional worker cannot use tools before its launch is confirmed', asy
   const record = service.leadRecord(id);
   assert.deepEqual(record.inbox, []);
   assert.equal(await service.readHandoff(id, 'T3', 'W3'), undefined);
-  assert.deepEqual(record.tasks[2], { id: 'T3', title: 'Build T3', state: 'planned', workers: [] });
+  assert.deepEqual(record.tasks[2], {
+    id: 'T3',
+    title: 'Build T3',
+    state: 'planned',
+    workers: [],
+    // What the task was planned as, so a later edit of its done-when outdates its evidence.
+    taskRevision: 1,
+    doneWhenSnapshot: 'Tests pass',
+  });
 });
 
 test('an end, a same-session restart, or a removed task invalidates the old tools', async (t) => {
@@ -384,11 +391,6 @@ test('an end, a same-session restart, or a removed task invalidates the old tool
   await first('ask', ask, /no longer the worker/);
   const next = bind('T1').call;
   const plan = await read('PLAN.md');
-  const moved = plan.content.replace('harness: codex', 'harness: droid');
-  const needsTap = /Changing its harness needs the user's tap/;
-  await assert.rejects(service.writeFile(id, 'PLAN.md', moved, plan.version), needsTap);
-  await writeFile(join(root, id, 'PLAN.md'), moved);
-  await next('read_team', { file: 'plan' });
   await writeFile(join(root, id, 'PLAN.md'), plan.content.replaceAll('T1', 'T3'));
   await next('report', done, /no longer assigns/);
   await assert.rejects(read(handoff), /does not exist/);

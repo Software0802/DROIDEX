@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BOT_DEFAULT_NAME,
@@ -30,6 +30,7 @@ import {
   evidenceTargetSchema,
   finishReceiptSchema,
 } from './evidenceSchema.js';
+import { storedTidySchema } from './tidySchema.js';
 
 const VERSION = 2;
 /** How long Home waits after news, so that what comes together wakes it once. */
@@ -137,6 +138,10 @@ const childLaunchSchema = z
   .object({
     appSessionId: z.string().uuid(),
     commitmentId: z.string().regex(BOT_COMMITMENT_ID),
+    /** It was stopped before its first brief reached it, so it did nothing. */
+    unstarted: z.literal(true).optional(),
+    /** The agent this one helps, which briefs it, answers it and hears its news. It ends with that agent. */
+    owner: z.string().uuid().optional(),
     kind: z.enum(BOT_CHILD_KINDS),
     depth: z.enum(BOT_DEPTHS),
     route: z.union([z.literal('auto'), botHomeSettingsSchema]),
@@ -177,7 +182,7 @@ const childLaunchSchema = z
     base: z.object({ name: z.string(), since: z.string().optional() }).strict(),
     /** The branch of origin a writer adds to, when Home had it continue one. */
     continues: z.string().optional(),
-    /** The children it came after in the line. */
+    /** Written by versions that lined children up, and dropped on load. Goes with `lineup`. */
     after: z.array(z.string().uuid()).optional(),
     title: z.string(),
     prompt: z.string(),
@@ -191,36 +196,6 @@ const childLaunchSchema = z
   });
 
 export type BotChildLaunch = z.infer<typeof childLaunchSchema>;
-
-/** A child Home lined up, which has no session, route or worktree before it starts. */
-const linedUpChildSchema = z
-  .object({
-    /** The chat it becomes. */
-    chat: z.string().uuid(),
-    /** What Home asked for. */
-    input: childLaunchSchema
-      .innerType()
-      .pick({
-        commitmentId: true,
-        title: true,
-        brief: true,
-        doneWhen: true,
-        from: true,
-        kind: true,
-        depth: true,
-        route: true,
-      })
-      .extend({
-        workspace: z.string(),
-        continue: z.boolean().optional(),
-        autonomy: autonomySchema.optional(),
-      }),
-    /** The children it comes after. */
-    after: z.array(z.string().uuid()).min(1),
-  })
-  .strict();
-
-export type BotLinedUpChild = z.infer<typeof linedUpChildSchema>;
 
 const intentSchema = z
   .object({
@@ -236,10 +211,25 @@ const intentSchema = z
 
 export type BotIntent = z.infer<typeof intentSchema>;
 
+/** Whether a commitment in this state takes another child. One that waits for the user still has other work. */
+export function takesChildren(status: BotCommitment['status'] | undefined): boolean {
+  return status === 'ready' || status === 'running' || status === 'needs-user';
+}
+
 export function isActiveChildIntent(intent: BotIntent): boolean {
   return (
     intent.child !== undefined &&
     (intent.state === 'queued' || intent.state === 'delivered' || intent.state === 'unknown')
+  );
+}
+
+/** Whether its child ever got to work. Stopping one clears its delivery state, not its authorship. */
+export function hasWorked({ child, state }: BotIntent): boolean {
+  return (
+    child !== undefined &&
+    (state === 'delivered' ||
+      state === 'unknown' ||
+      (state === 'cancelled' && child.epoch > 0 && !child.unstarted))
   );
 }
 
@@ -261,6 +251,20 @@ export function activeChild(
 ): BotChildLaunch | undefined {
   const intent = bot.intents.find(({ child }) => child?.appSessionId === chat);
   return intent && isActiveChildIntent(intent) ? intent.child : undefined;
+}
+
+/** The agent `chat` helps, while that one may still act. */
+export function ownerOf(bot: Pick<BotRecord, 'intents'>, chat: string): BotChildLaunch | undefined {
+  const owner = bot.intents.find(({ child }) => child?.appSessionId === chat)?.child?.owner;
+  return owner === undefined ? undefined : activeChild(bot, owner);
+}
+
+/** The agents that help `chat` and that nobody stopped. */
+export function helpersOf(bot: Readonly<BotRecord>, chat: string) {
+  return bot.intents.filter(
+    (intent): intent is BotIntent & { child: BotChildLaunch } =>
+      intent.child?.owner === chat && isActiveChildIntent(intent),
+  );
 }
 
 /** The harness a Home segment or a child was opened on, known even when its session or binding is gone. */
@@ -343,6 +347,8 @@ const prWatchSchema = z
     lastHead: z.string().optional(),
     lastCheckStatus: z.enum(['passed', 'failed', 'pending', 'empty', 'unknown']).optional(),
     lastChecksDone: counter.optional(),
+    /** Its checks still run, or something on it is on its way to the writer. */
+    moves: z.boolean().optional(),
     /** The news the writer already had, for as long as it is still true. */
     handled: z.array(z.string()),
     /** The head at which the writer was last asked to fix each check. */
@@ -372,8 +378,11 @@ const timeWatchSchema = z
     /** What the user sees it by. */
     title: z.string().min(1).optional(),
     reason: z.string().min(1),
-    /** `due` until Home has it. One that was heard or cancelled, or lost its commitment, leaves the record. */
-    state: z.enum(['active', 'due']),
+    /**
+     * `due` until Home has it. One that was heard or cancelled, or lost its commitment, leaves the
+     * record. `off` is the user's switch: it does not come until they turn it back on.
+     */
+    state: z.enum(['active', 'due', 'off']),
     createdAt: counter,
   })
   .strict();
@@ -429,11 +438,13 @@ export type BotHomeSegment = z.infer<typeof segmentSchema>;
 const inboxItemSchema = z
   .object({
     id: z.string().min(1),
-    source: z.enum(['child', 'timer', 'pr', 'decision', 'home', 'chat']),
+    source: z.enum(['child', 'timer', 'pr', 'decision', 'home', 'chat', 'tidy', 'bot']),
     text: z.string().min(1),
     at: counter,
     commitmentId: z.string().regex(BOT_COMMITMENT_ID).optional(),
     key: z.string().min(1).optional(),
+    /** The agent whose helper it is about, which hears it instead of Home. Always one at work. */
+    to: z.string().uuid().optional(),
   })
   .strict();
 
@@ -497,6 +508,21 @@ const outputSchema = z
 
 export type BotOutput = z.infer<typeof outputSchema>;
 
+const helpSchema = z
+  .object({
+    id: z.string().min(1),
+    /** The asker's name when it asked. */
+    name: z.string(),
+    question: z.string().min(1),
+    /** How far the asker goes by itself: the answering chat goes no further. */
+    autonomy: autonomySchema,
+    /** The one-off chat answering it, once it was started. */
+    session: z.string().min(1).optional(),
+  })
+  .strict();
+
+export type BotHelp = z.infer<typeof helpSchema>;
+
 const holdSchema = z.object({ until: counter, reason: z.string().min(1).optional() }).strict();
 
 const recordSchema = botSnapshotSchema
@@ -506,16 +532,23 @@ const recordSchema = botSnapshotSchema
     quota: true,
     customize: true,
     reminders: true,
+    tidy: true,
+    asksBots: true,
   })
   .extend({
+    tidy: storedTidySchema.optional(),
+    /** The skills the user has it always load. Absent until they pick one. */
+    skills: z.array(z.object({ name: z.string(), path: z.string() }).strict()).optional(),
     seq: counter,
     policyRevision: counter,
     home: botSnapshotSchema.shape.home.omit({ waiting: true }),
     commitments: z.array(commitmentSchema),
     decisions: z.array(decisionSchema),
     intents: z.array(intentSchema),
-    /** In the order Home lined them up. lineup.ts keeps it. */
-    lineup: z.array(linedUpChildSchema).default([]),
+    /** What an older version lined up and never started, for retireChildren to tell. Remove it one release after this one. */
+    lineup: z
+      .array(z.object({ input: z.object({ commitmentId: z.string(), title: z.string() }) }))
+      .optional(),
     /** `userRevision` counts the user's own edits, which a running Home has not seen. */
     memory: botSnapshotSchema.shape.memory.extend({ userRevision: counter }),
     grants: z.array(grantSchema),
@@ -546,6 +579,19 @@ const recordSchema = botSnapshotSchema
     holds: z.object({ all: holdSchema.optional(), updates: holdSchema.optional() }).strict(),
     /** The user message Home heard last, which a commitment saved in its turn answers. */
     lastUserMessageId: z.string().min(1).optional(),
+    createdAt: counter.optional(),
+    /** When the user pinned it. Absent, only DROIDEX's own Bot is pinned; null is unpinned. */
+    pinnedAt: counter.nullable().optional(),
+    /** Whether the user lets it put a question to another Bot. */
+    asksBots: z.literal(true).optional(),
+    /** Questions it put to other Bots and still waits on. */
+    asks: z.array(z.object({ id: z.string().min(1) }).strict()).optional(),
+    /** Questions other Bots put to it, each answered in a one-off chat, one at a time. */
+    helps: z.array(helpSchema).optional(),
+    /** Absent, the user is told when it writes. */
+    notifies: z.literal(false).optional(),
+    /** Set before anything of a removed Bot is stopped, so a restart finishes the removal. */
+    removing: z.literal(true).optional(),
   })
   .strict();
 
@@ -578,6 +624,7 @@ export function newBotRecord(): BotRecord {
       pins: [],
       depthModels: [],
       workspaces: [],
+      anyFolder: true,
       unmetered: false,
       extraUsage: false,
       quotaShare: 90,
@@ -587,7 +634,6 @@ export function newBotRecord(): BotRecord {
     commitments: [],
     decisions: [],
     intents: [],
-    lineup: [],
     grants: [],
     removedWorkspaces: [],
     chatWatches: [],
@@ -604,12 +650,17 @@ export function newBotRecord(): BotRecord {
   };
 }
 
+export const botStoreDirectory = (historyDirectory: string) => join(historyDirectory, 'bot');
+
+/** DROIDEX's own Bot, the only one there was before there could be several, keeps its file. */
+export const FIRST_BOT_FILE = 'bot.json';
+
 /** The committed file is the only recovery source. Interrupted temporary writes are ignored. */
 export class BotStore {
   readonly path: string;
 
-  constructor(historyDirectory: string) {
-    this.path = join(historyDirectory, 'bot', 'bot.json');
+  constructor(historyDirectory: string, file = FIRST_BOT_FILE) {
+    this.path = join(botStoreDirectory(historyDirectory), file);
   }
 
   async load(): Promise<BotRecord | undefined> {
@@ -624,13 +675,21 @@ export class BotStore {
       const data: unknown = JSON.parse(content);
       const { version } = versionSchema.parse(data);
       if (version !== VERSION) throw new Error(`Unsupported Bot store version ${String(version)}`);
-      return documentSchema.parse(data).bot;
+      const { bot } = documentSchema.parse(data);
+      // Saved before that was the default, by a user who never said.
+      bot.delegation.anyFolder ??= true;
+      for (const { child } of bot.intents) delete child?.after;
+      return bot;
     } catch (cause) {
       throw new Error(
         `This version of DROIDEX cannot read what the Bot saved in ${this.path}. If a newer version wrote it, update DROIDEX. The file is left as it is.`,
         { cause },
       );
     }
+  }
+
+  async delete(): Promise<void> {
+    await rm(this.path, { force: true });
   }
 
   async save(bot: BotRecord): Promise<BotRecord> {

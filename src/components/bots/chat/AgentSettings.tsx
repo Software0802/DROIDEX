@@ -1,3 +1,4 @@
+import type { BotClient } from '../../../features/bot/client';
 import { Fragment, useRef, useState, type ReactElement } from 'react';
 import {
   HARNESSES,
@@ -6,7 +7,7 @@ import {
   type BotSnapshot,
 } from '@droidex/protocol';
 import { ChevronDown } from '@droidex/icons';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient } from '../../../features/bot/bot';
 import { AUTONOMY_LABELS, AUTONOMY_LEVELS } from '../../../lib/autonomy';
 import { BypassConfirmDialog } from '../../AutonomySelector';
 import { shortModelName } from '../../ModelIcon';
@@ -20,15 +21,16 @@ import { ModelMark } from './HomeControls';
 import { isOver } from './jobs';
 
 type Child = BotActivityDetail['children'][number];
-type Changes = Parameters<typeof bot.updateChatSettings>[0]['changes'];
+type Changes = Parameters<BotClient['updateChatSettings']>[0]['changes'];
 
 /** As the bot's backend lets each through (allowBotStep in sidecar/src/bot/childSteps.ts). */
 const ALLOWS: Record<Child['autonomy'], string> = {
   off: 'Asks before commands and file changes.',
   low: 'Edits its own folder. Asks before anything else.',
-  medium: 'Edits its own folder and runs any command. Asks before risky ones.',
-  high: 'Edits outside its folder too. Asks before risky steps.',
-  bypass: 'Runs without asking, except before risky steps.',
+  medium:
+    'Edits its own folder and runs any command. Asks before it edits or deletes elsewhere, or merges into main.',
+  high: 'Edits outside its folder too. Asks before it merges into main.',
+  bypass: 'Runs without asking, except to merge into main.',
 };
 
 const TAKES_CHANGES = new Set<Child['state']>(['running', 'waiting', 'idle']);
@@ -39,6 +41,7 @@ export const canChange = (child: Child, job: BotActivityRow, { paused }: BotSnap
 
 /** What an agent runs on and how much it does without asking, each a press away from something else. */
 export function AgentSettings({ child, snapshot }: { child: Child; snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   const { chat, epoch, login, role, pending } = child;
   const { modelId, reasoningEffort, autonomy } = pending ?? child;
   const [refused, setRefused] = useState<string | null>(null);

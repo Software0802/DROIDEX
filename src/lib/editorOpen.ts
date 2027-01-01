@@ -1,9 +1,15 @@
 import { useSyncExternalStore } from 'react';
+import { isLinuxHost } from '../lib/hostComputer';
 
 export const EDITOR_OPTIONS = [
   { id: 'vscode', label: 'VS Code' },
   { id: 'cursor', label: 'Cursor' },
-  { id: 'finder', label: 'Finder' },
+  {
+    id: 'finder',
+    get label() {
+      return isLinuxHost() ? 'Files' : 'Finder';
+    },
+  },
   { id: 'terminal', label: 'Terminal' },
   { id: 'xcode', label: 'Xcode' },
 ] as const;

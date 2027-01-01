@@ -4,14 +4,11 @@ import { botDecisionSettledSchema } from '@droidex/protocol/wire';
 import { errMsg } from '../errors.js';
 import type { BotRuntime } from './BotRuntime.js';
 import { BotMutationError, type BotService } from './BotService.js';
+import { botSkills, switchBotSkill } from './botSkills.js';
+import type { Bots, OpenBot } from './Bots.js';
 import { decisionView } from './decisions.js';
 
 const KEPT_REQUESTS = 128;
-
-export interface OpenBot {
-  runtime: BotRuntime;
-  service: BotService;
-}
 
 interface Request {
   command: BotCommand;
@@ -33,7 +30,7 @@ export interface BotCommandHandler {
  * starts.
  */
 export function createBotCommandHandler(
-  ready: () => Promise<OpenBot>,
+  ready: () => Promise<Bots>,
   isShuttingDown: () => boolean,
 ): BotCommandHandler {
   const requests = new Map<string, Request>();
@@ -54,7 +51,7 @@ export function createBotCommandHandler(
     if (requests.size >= KEPT_REQUESTS)
       return Promise.resolve(refused(requestId, 'Too many Bot requests are still running.'));
     const reply = ready()
-      .then((bot) => run(bot, command))
+      .then((bots) => runOnBots(bots, command))
       .catch((error: unknown) => failure(command, error));
     const request: Request = { command, reply, settled: false };
     requests.set(requestId, request);
@@ -71,7 +68,35 @@ export function createBotCommandHandler(
   };
 }
 
-async function run({ runtime, service }: OpenBot, command: BotCommand): Promise<BotReply> {
+async function runOnBots(bots: Bots, command: BotCommand): Promise<BotReply> {
+  const { requestId } = command;
+  const done: BotReply = { type: 'bot.result', requestId, ok: true, seq: 0 };
+  switch (command.type) {
+    case 'bot.list':
+      return { type: 'bot.roster', requestId, bots: bots.roster() };
+    case 'bot.create':
+      return { type: 'bot.created', requestId, botId: await bots.create(command) };
+    case 'bot.place':
+      await bots.place(command.botId, command);
+      return done;
+    case 'bot.remove':
+      await bots.remove(command.botId);
+      return done;
+    case 'bot.help.cancel':
+      await bots.cancelHelp(command.botId, command.helpId);
+      return done;
+    default:
+      return run(await bots.get(command.botId), command);
+  }
+}
+
+async function run(
+  { runtime, service }: OpenBot,
+  command: Exclude<
+    BotCommand,
+    { type: 'bot.list' | 'bot.create' | 'bot.place' | 'bot.remove' | 'bot.help.cancel' }
+  >,
+): Promise<BotReply> {
   const { requestId } = command;
   const committed = async (seq: Promise<number>): Promise<BotReply> => ({
     type: 'bot.result',
@@ -90,7 +115,7 @@ async function run({ runtime, service }: OpenBot, command: BotCommand): Promise<
       return {
         type: 'bot.home.queued',
         requestId,
-        messageId: await runtime.send(command.text, requestId, command.task),
+        messageId: await runtime.send(command.text, requestId, command.task, command.files),
       };
     case 'bot.home.withdraw':
       return committed(runtime.withdraw(command.messageId));
@@ -108,6 +133,12 @@ async function run({ runtime, service }: OpenBot, command: BotCommand): Promise<
         requestId,
         ...runtime.commitment(command.commitmentId),
       };
+    case 'bot.skills.list':
+      return { type: 'bot.skills.rows', requestId, skills: await botSkills(service) };
+    case 'bot.skills.switch': {
+      const skills = await switchBotSkill(service, command.name, command.on);
+      return { type: 'bot.skills.rows', requestId, skills };
+    }
     case 'bot.files.list':
       return { type: 'bot.files.rows', requestId, ...runtime.files() };
     case 'bot.files.open':
@@ -118,8 +149,22 @@ async function run({ runtime, service }: OpenBot, command: BotCommand): Promise<
       return committed(service.updateInstructions(command.expectedRevision, command.text));
     case 'bot.memory.update':
       return committed(service.updateMemory(command.expectedRevision, command.items));
+    case 'bot.asks.set':
+      return committed(runtime.setAsksBots(command.on));
+    case 'bot.tidy.set':
+      return committed(service.setTidy(command.everyDays, requestId));
+    case 'bot.tidy.now':
+      return committed(service.tidyNow(requestId));
+    case 'bot.tidy.undo':
+      return committed(service.undoTidy(requestId));
     case 'bot.reminder.cancel':
       return committed(service.cancelReminder(command.reminderId));
+    case 'bot.reminder.save':
+      return committed(
+        service.saveReminder(command.reminderId, command.text, command.schedule, requestId),
+      );
+    case 'bot.reminder.switch':
+      return committed(service.switchReminder(command.reminderId, command.on, requestId));
     case 'bot.delegation.update':
       return committed(runtime.updateDelegation(command.expectedRevision, command.delegation));
     case 'bot.rules.update':
@@ -138,7 +183,13 @@ async function run({ runtime, service }: OpenBot, command: BotCommand): Promise<
       return committed(runtime.resumeCommitment(command.commitmentId, command.revision));
     case 'bot.commitment.steer':
       return committed(
-        runtime.steerCommitment(command.commitmentId, command.revision, command.text, requestId),
+        runtime.steerCommitment(
+          command.commitmentId,
+          command.revision,
+          command.text,
+          requestId,
+          command.files,
+        ),
       );
     case 'bot.chat.read':
       return {

@@ -1,5 +1,4 @@
 import { saveDraftProvider } from '../features/providers/providerDraft';
-import { saveComposerDrafts } from '../features/composer-drafts/composerDraftWriter';
 import { saveFoundTasks } from '../features/suggestions/taskStorage';
 import { saveTabStrip } from '../features/tabs/tabStorage';
 import { saveDefaultAutonomy } from '../lib/autonomy';
@@ -8,6 +7,7 @@ import { writeSharedStorage } from '../lib/desktop';
 import type { SharedStorageKey } from '../lib/desktopContract';
 import { isEmbedded } from '../lib/embed';
 import { saveToolActivity } from '../lib/toolActivity';
+import { savePromptQueue } from './promptQueueStorage';
 import { persistTheme } from './persistedThemePreferences';
 import {
   saveCompactionModel,
@@ -51,7 +51,7 @@ const FIELD_SAVERS = [
   saver('theme', persistTheme),
   saver('chatMetadata', sharedSave(CHAT_METADATA_STORAGE_KEY, saveChatMetadata)),
   saver('sessionLastSeen', saveSessionLastSeen),
-  saver('composerDrafts', saveComposerDrafts),
+  saver('promptQueue', savePromptQueue),
   saver('suggestedTasks', saveFoundTasks),
   saver('workspaceCwds', sharedSave(WORKSPACES_STORAGE_KEY, saveWorkspaceCwds)),
   saver('reviewScope', saveReviewScope),
@@ -112,9 +112,8 @@ function saveTabsOnChange(previous: AppState, next: AppState) {
   }
 }
 
-// The one place the store writes to storage: reducers stay pure, and after
-// each commit this saves the persisted fields the commit changed. Two
-// exceptions: custom themes are saved by their handler before it dispatches
+// This saves changed fields after each commit. Drafts subscribe on boot once
+// their storage is ready. Custom themes are saved by their handler before it dispatches
 // (see persistCustomThemes), and compaction token limits by their reducer
 // branches, because whether the user set a limit lives only in storage
 // markers (see compactionSettings).

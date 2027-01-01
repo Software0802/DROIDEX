@@ -55,7 +55,6 @@ import type {
   CreateWorktreeOptions,
   DetectPrResult,
   DiffFileList,
-  DiffScope,
   DiffStatMode,
   FileDiffOptions,
   FileDiffResult,
@@ -370,19 +369,22 @@ export interface FilePreviewPayload {
 export type FeedbackCategory = 'bug' | 'bad_result' | 'good_result' | 'safety' | 'other';
 
 export interface FeedbackAttachments {
-  sessionLog?: boolean;
-  screenshot?: boolean;
-  appState?: boolean;
+  sessionLog: boolean;
+  screenshot: boolean;
+  appState: boolean;
+}
+
+export interface FeedbackAttachmentData {
+  sessionLog?: { category: string; message: string; level?: string; timestamp: number }[];
+  appState?: Record<string, unknown>;
+  /** The fitted PNG, encoded as base64. */
+  screenshot?: string;
 }
 
 export interface FeedbackReportRequest {
   category: FeedbackCategory;
   description: string;
-  attachments?: FeedbackAttachments;
-  attachmentData?: {
-    sessionLog?: { category: string; message: string; level?: string; timestamp: number }[];
-    appState?: Record<string, unknown>;
-  };
+  attachmentData?: FeedbackAttachmentData;
 }
 
 export interface FeedbackReportReceipt {
@@ -407,6 +409,21 @@ export type NotifyResult =
       reason: 'unsupported' | 'permission_denied' | 'failed' | 'timeout';
       message?: string;
     };
+
+/** Whether another installed DROIDEX has data this app can copy. */
+export type ProfileImport =
+  | { available: false }
+  | { available: true; running: boolean; /** Work done here is set aside. */ replaces: boolean };
+
+/** What an import brought over held, and what it could not bring. */
+export interface ProfileImportResult {
+  automationsOff: string[];
+  autoFixesOff: number;
+  botPaused: boolean;
+  signIns: string[];
+  /** Where this app's data from before the import is kept, if there was any work in it. */
+  previous?: string;
+}
 
 export type SaveImageResult = { saved: true; filePath: string } | { saved: false };
 export type RemoteNotificationState =
@@ -439,11 +456,46 @@ export interface BridgeSocket {
   send: (data: string) => void;
   close: (code?: number, reason?: string) => void;
 }
+export type DictationKey = 'AltRight' | 'MetaRight' | 'ControlRight';
+export interface DictationSettings {
+  enabled: boolean;
+  key: DictationKey;
+}
+export interface DictationResult {
+  text: string;
+  tokens: string[];
+  timestamps: number[];
+}
+export interface DictationApi {
+  getSettings(): Promise<DictationSettings>;
+  setSettings(settings: DictationSettings): Promise<void>;
+  modelStatus(): Promise<{
+    installed: boolean;
+    hasData: boolean;
+    downloading: boolean;
+    progress: { received: number; total: number } | null;
+    error: string | null;
+  }>;
+  downloadModel(): Promise<void>;
+  cancelDownload(): Promise<void>;
+  deleteModel(): Promise<void>;
+  onDownloadProgress(handler: (progress: { received: number; total: number }) => void): () => void;
+  onModelStatusChanged(handler: () => void): () => void;
+  microphoneStatus(): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'>;
+  openMicrophoneSettings(): Promise<void>;
+  transcribe(
+    requestId: string,
+    samples: Float32Array,
+    sampleRate: number,
+  ): Promise<DictationResult>;
+  cancelTranscription(requestId: string): Promise<void>;
+}
+
 export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
   remoteBrowser?: RemoteBrowserControls;
   openBridgeSocket?: (url: string) => BridgeSocket;
-  getRemoteState: () => Promise<RemoteState>;
+  getRemoteState: (reason?: 'background' | 'publication') => Promise<RemoteState | null>;
   configureRemote: (patch: Partial<RemoteSettings>) => Promise<RemoteState>;
   setupRemoteAuthenticator: () => Promise<RemoteSetup>;
   confirmRemoteAuthenticator: (code: string) => Promise<RemoteState>;
@@ -478,7 +530,7 @@ export interface DroidexApi {
     assetId: string,
   ) => Promise<{ mime: OwnedAsset['mediaType']; data: Uint8Array } | null>;
   listDirectories: (path: string) => Promise<DirectoryListing>;
-  canonicalPath: (path: string) => Promise<string>;
+  canonicalPath: (path: string, workspaceRoot?: string) => Promise<string>;
   saveImage: (dataUrl: string) => Promise<string>;
   saveAttachment: (name: string, dataUrl: string) => Promise<string>;
   discardImage: (path: string) => Promise<void>;
@@ -551,10 +603,13 @@ export interface DroidexApi {
   gitBranches: (dir: string) => Promise<GitBranchList>;
   gitWorktrees: (dir: string, options?: { live?: boolean }) => Promise<GitWorktree[]>;
   gitWorktreeCleanupSafety: (dir: string) => Promise<GitWorktreeCleanupSafety>;
+  gitWorktreeRemovalLosses?: (
+    dir: string,
+  ) => Promise<{ commits: string[]; ignoredFiles: string[] } | null>;
   gitDiffStat: (dir: string, options: { mode: DiffStatMode }) => Promise<GitDiffStat>;
   gitDiffFiles: (
     dir: string,
-    options: { mode: DiffScope; appSessionId?: string; since?: string },
+    options: Pick<FileDiffOptions, 'mode' | 'appSessionId' | 'since' | 'range'>,
   ) => Promise<DiffFileList>;
   gitFileDiff: (dir: string, options: FileDiffOptions) => Promise<FileDiffResult>;
   gitMarkTurnStart: (
@@ -595,7 +650,7 @@ export interface DroidexApi {
   ) => Promise<PostCommentResult>;
   githubMergePr: (
     dir: string,
-    options: { prNumber: number; method: PrMergeMethod },
+    options: { prNumber: number; method: PrMergeMethod; expectedHeadSha: string },
   ) => Promise<PrMergeResult>;
   getOnboarding: () => Promise<OnboardingState>;
   setOnboarding: (patch: Partial<OnboardingState>) => Promise<OnboardingState>;
@@ -605,12 +660,25 @@ export interface DroidexApi {
   checkAppUpdate: (shouldDownload: boolean) => Promise<AppUpdateCheckResult>;
   downloadAppUpdate: () => Promise<void>;
   restartToUpdate: () => Promise<void>;
+  previewFeedbackAttachments: (
+    data: Omit<FeedbackAttachmentData, 'screenshot'>,
+    screenshot: boolean,
+  ) => Promise<FeedbackAttachmentData>;
   submitFeedbackReport: (report: FeedbackReportRequest) => Promise<FeedbackReportReceipt>;
+  // Only the local desktop can change Privacy Mode.
+  getPrivacyMode?: () => Promise<{ enabled: boolean }>;
+  setPrivacyMode?: (enabled: boolean) => Promise<{ enabled: boolean }>;
+  onPrivacyMode?: (handler: (enabled: boolean) => void) => () => void;
   getUsageAnalytics: () => Promise<{ enabled: boolean }>;
   setUsageAnalytics: (enabled: boolean) => Promise<{ enabled: boolean }>;
   getHardwareAcceleration: () => Promise<{ enabled: boolean }>;
   setHardwareAcceleration: (enabled: boolean) => Promise<{ enabled: boolean }>;
   relaunchApp: () => Promise<void>;
+  getProfileImport: () => Promise<ProfileImport>;
+  /** Restarts the app once the copy is ready, so it only resolves with a reason it did not. */
+  startProfileImport: () => Promise<{ error?: string }>;
+  getProfileImportResult: () => Promise<ProfileImportResult | null>;
+  dismissProfileImportResult: () => Promise<void>;
   setAppIcon: (mode: AppIconMode) => Promise<AppIconMode>;
   setWindowAppearance: (appearance: {
     translucent: boolean;
@@ -632,6 +700,8 @@ export interface DroidexApi {
   terminalSubscribe: (id: string) => TerminalDataChannel;
   /** iOS simulators. Absent in a paired browser. */
   simulator?: SimulatorApi;
+  /** Local voice input; absent in a paired browser. */
+  dictation?: DictationApi;
   /** macOS permissions. Absent in a paired browser and used only on a Mac. */
   macPermissions?: {
     /** What macOS allows right now, whatever the switches in System Settings show. */

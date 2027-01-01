@@ -13,6 +13,7 @@ import type { AutomationDeliveryReceipt } from '../automations/types.js';
 import { homeGuidance } from './botGuidance.js';
 import { botToolSet } from './botMcpServer.js';
 import { createBotCommandHandler } from './bridge.js';
+import type { Bots } from './Bots.js';
 import { BotRuntime } from './BotRuntime.js';
 import { BotService } from './BotService.js';
 import { userWords } from './homeConversation.js';
@@ -77,9 +78,52 @@ async function talking(t: TestContext) {
 
 function spoken(messages: readonly BotHomeMessage[]) {
   return messages.map((message) =>
-    message.kind === 'divider' ? ['divider', message.segment] : [message.kind, message.text],
+    message.kind === 'divider'
+      ? ['divider', message.segment]
+      : [message.kind, message.kind === 'help' ? message.question : message.text],
   );
 }
+
+test('changing Bot permissions closes its session before saving the new limit', async (t) => {
+  const h = await talking(t);
+  const before = h.service.readRecord().delegation;
+  const stop = h.host.stop;
+  let stopped = false;
+  h.host.stop = async (chat) => {
+    assert.equal(h.service.readRecord().delegation.autonomy, undefined);
+    await stop(chat);
+    stopped = true;
+  };
+  await h.runtime.updateDelegation(before.revision, { ...before, autonomy: 'off' });
+  assert.equal(stopped, true);
+  assert.equal(h.service.readRecord().delegation.autonomy, 'off');
+});
+
+test('a Bot cannot start tools while a permission change waits for its session to close', async (t) => {
+  const h = await talking(t);
+  const before = h.service.readRecord().delegation;
+  const stop = h.host.stop;
+  let release: (() => void) | undefined;
+  let entered: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  h.host.stop = async (chat) => {
+    entered?.();
+    await waiting;
+    await stop(chat);
+  };
+  const changing = h.runtime.updateDelegation(before.revision, { ...before, autonomy: 'off' });
+  await started;
+  assert.equal(h.runtime.permissionLevel(), 'off');
+  assert.throws(() => h.runtime.serve(h.segment, 'home'), /permissions are changing/);
+  release?.();
+  await changing;
+  assert.equal(h.service.readRecord().delegation.autonomy, 'off');
+});
 
 test('Home streams become whole messages in the conversation, which survives a restart', async (t) => {
   const h = await talking(t);
@@ -131,7 +175,7 @@ test('what Bot remembers leads every later Home, and the user has the last word 
   const { handlers } = h.runtime.serve(h.segment, 'home');
   const { id } = (await handlers.memory_save?.({ text: 'Likes short answers.' })) as { id: string };
   await handlers.memory_save?.({ id, text: 'Likes short, blunt answers.' });
-  const guide = () => homeGuidance(h.service.readRecord());
+  const guide = () => homeGuidance(h.service.readRecord(), '');
   assert.match(guide(), /Likes short, blunt answers\./);
   assert.doesNotMatch(guide(), /Likes short answers\./);
   await h.runtime.send('Hi');
@@ -283,10 +327,12 @@ test('Stop sent again after its reply was forgotten or Bot restarted leaves late
     h.endTurn();
     return Promise.resolve();
   };
-  const stop = { type: 'bot.home.stop', requestId: 'stop' } as const;
+  const botId = h.service.peek((bot) => bot.botId);
+  const stop = { type: 'bot.home.stop', botId, requestId: 'stop' } as const;
   const handlerFor = (runtime: BotRuntime, service: BotService) =>
     createBotCommandHandler(
-      () => Promise.resolve({ runtime, service }),
+      () =>
+        Promise.resolve({ get: () => Promise.resolve({ runtime, service }) } as unknown as Bots),
       () => false,
     ).handle;
   const handle = handlerFor(h.runtime, h.service);
@@ -297,7 +343,7 @@ test('Stop sent again after its reply was forgotten or Bot restarted leaves late
   await handle(stop);
   await h.waitFor(() => h.delivered.length === 3);
   for (let read = 0; read < 128; read += 1)
-    await handle({ type: 'bot.home.read', requestId: `read-${String(read)}` });
+    await handle({ type: 'bot.home.read', botId, requestId: `read-${String(read)}` });
   const repeated = await handle(stop);
   assert.ok(repeated.type === 'bot.result' && repeated.ok);
   assert.deepEqual(interrupted, ['First']);

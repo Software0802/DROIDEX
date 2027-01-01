@@ -33,11 +33,8 @@ const home = summary({ appSessionId: 'home-1', sessionPurpose: 'bot', botTools: 
 
 test('Home text keeps its indentation', () => {
   const text = '  keep\n    this indented\n';
-  assert.deepEqual(botCommandSchema.parse({ type: 'bot.home.send', requestId: 'r1', text }), {
-    type: 'bot.home.send',
-    requestId: 'r1',
-    text,
-  });
+  const command = { type: 'bot.home.send', requestId: 'r1', botId: 'bot', text };
+  assert.deepEqual(botCommandSchema.parse(command), command);
 });
 
 test('Bot ownership must be whole and match the session that holds it', () => {

@@ -23,7 +23,6 @@ import {
 } from '../testing/projectRuntimeFixture.js';
 import { chatCommand } from '../testing/sessionManagerTestContext.js';
 import { createProjectCommandHandler } from './bridge.js';
-import { parsePlan } from './formats.js';
 
 const goal = 'Add a CHANGELOG entry and a test for it';
 const task = {
@@ -38,14 +37,14 @@ const plan = {
       ...task,
       id: 'T1',
       title: 'Add the CHANGELOG entry',
-      harness: 'codex',
+      depends_on: [],
       done_when: 'CHANGELOG.md has the entry',
     },
     {
       ...task,
       id: 'T2',
       title: 'Add a test for the entry',
-      harness: 'droid',
+      depends_on: [],
       done_when: 'npm test passes',
     },
   ],
@@ -86,6 +85,8 @@ async function twoHarnessProject(t: TestContext) {
   h.runtime.createQueue.push(second);
   await call('start_agent', {
     task: 'T1',
+    kind: 'implement',
+    harness: 'codex',
     task_text: 'Add the entry under Unreleased.',
     may_touch: ['CHANGELOG.md'],
     effort: 'xhigh',
@@ -93,6 +94,8 @@ async function twoHarnessProject(t: TestContext) {
   await projects.readFile(id, 'TEAM.md');
   await call('start_agent', {
     task: 'T2',
+    kind: 'implement',
+    harness: 'droid',
     task_text: 'Test that the entry is there.',
     may_touch: ['test/**'],
   });
@@ -158,30 +161,39 @@ async function twoHarnessProject(t: TestContext) {
   };
 }
 
-test('a capacity notification during a refused promotion is not lost', async (t) => {
-  const { h, runtime, projects, id, task, worker } = await queuedWorker(t, false);
-  const chats = h.manager.chatLaunches;
-  const entered = deferred();
-  const refusal = deferred<null>();
-  let attempts = 0;
-  const mock = t.mock.method(chats, 'open', () => {
-    // First refuse without a notification; the Project still has a slot.
-    if (++attempts === 1) return Promise.resolve(null);
-    mock.mock.restore();
-    entered.resolve();
-    return refusal.promise;
-  });
-  await projects.releaseWorker(id, 'W1', 'done');
-  await t.waitFor(() => assert.equal(attempts, 2), { timeout: 1500 });
-  await entered.promise;
-  runtime.capacityChanged();
-  refusal.resolve(null);
-  await t.waitFor(() => assert.equal(task('T5')?.state, 'working'), { timeout: 1500 });
-  await worker.waitForPrompts(1);
-});
+test(
+  'a capacity notification during a refused promotion is not lost',
+  { timeout: 15_000 },
+  async (t) => {
+    const { h, runtime, task, worker, finishDependency } = await queuedWorker(t, false);
+    const chats = h.manager.chatLaunches;
+    const entered = deferred();
+    const refusal = deferred<null>();
+    const open = chats.open.bind(chats);
+    let attempts = 0;
+    t.mock.method(chats, 'open', (...args: Parameters<typeof chats.open>) => {
+      attempts++;
+      if (attempts === 1) return Promise.resolve(null);
+      if (attempts === 2) {
+        entered.resolve();
+        return refusal.promise;
+      }
+      return open(...args);
+    });
+    await finishDependency();
+    await entered.promise;
+    assert.equal(attempts, 2);
+    runtime.capacityChanged();
+    refusal.resolve(null);
+    await worker.waitForPrompts(1);
+    assert.equal(task('T5')?.state, 'working');
+    assert.equal(attempts, 3);
+    assert.equal(worker.prompts.length, 1);
+  },
+);
 
 test('a failing queued worker launch does not spin on its own capacity notification', async (t) => {
-  const { h, runtime, projects, id, problems } = await queuedWorker(t, false);
+  const { h, runtime, projects, id, problems, finishDependency } = await queuedWorker(t, false);
   const chats = h.manager.chatLaunches;
   let attempts = 0;
   t.mock.method(chats, 'open', () => {
@@ -189,7 +201,7 @@ test('a failing queued worker launch does not spin on its own capacity notificat
     runtime.capacityChanged();
     return Promise.reject(new Error('Harness unavailable'));
   });
-  await projects.releaseWorker(id, 'W1', 'done');
+  await finishDependency();
   await t.waitFor(() => assert.equal(problems.length, 1), { timeout: 1500 });
   await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 1500 });
   await projects.readFile(id, 'TEAM.md');
@@ -221,6 +233,8 @@ async function reportingWorker(t: TestContext) {
   const { app_session_id: appSessionId }: { app_session_id: string } = JSON.parse(
     await callLead('start_agent', {
       task: 'T2',
+      kind: 'implement',
+      harness: 'droid',
       task_text: 'Test the entry.',
       may_touch: ['test/**'],
     }),
@@ -452,15 +466,6 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   assert.equal(resumed.worktree, t1.worktree);
   assert.equal(resumed.state, 'working');
   assert.equal(h.manager.sessionSummary(resumed.appSessionId ?? '')?.cwd, t1.worktree);
-  const written = parsePlan((await p.projects.readPlan(p.id))?.content ?? '');
-  assert.ok(written.ok);
-  assert.deepEqual(
-    written.value.tasks.map(({ id, harness }) => [id, harness]),
-    [
-      ['T1', 'droid'],
-      ['T2', 'droid'],
-    ],
-  );
   assert.deepEqual(record().waiting, []);
   await (
     await workerTools(resumed.appSessionId)
@@ -490,7 +495,7 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   );
 });
 
-test('a rescue that ends its turn without a report is closed, and a move that cannot start leaves PLAN.md as it was', async (t) => {
+test('a rescue that ends its turn without a report is closed, and a move that cannot start leaves the worker as it was', async (t) => {
   const p = await twoHarnessProject(t);
   const { h, call, first, record, worker, workerTools } = p;
   const t1 = worker('T1');
@@ -520,7 +525,7 @@ test('a rescue that ends its turn without a report is closed, and a move that ca
     item.text,
     /HANDOFF\.md may be behind its worktree, and no rescue could rewrite it\.$/,
   );
-  // A move whose new chat cannot start leaves T1 paused on Codex in PLAN.md, still offered.
+  // A move whose new chat cannot start leaves T1 paused on Codex, still offered.
   const moveTo = item.options.find((option) => /Droid/.test(option));
   assert.ok(moveTo);
   h.runtime.createQueue.push(new Error('Droid could not start.'));
@@ -529,9 +534,6 @@ test('a rescue that ends its turn without a report is closed, and a move that ca
     record().waiting.map(({ id }) => id),
     [item.id],
   );
-  const written = parsePlan((await p.projects.readPlan(p.id))?.content ?? '');
-  assert.ok(written.ok);
-  assert.equal(written.value.tasks[0].harness, 'codex');
   assert.equal(worker('T1').state, 'paused');
   assert.equal(worker('T1').harness, 'codex');
 });
@@ -548,6 +550,38 @@ test("the user's own words on a failed lead's item reach that lead in its chat",
   assert.equal(record().lead.appSessionId, chat);
   assert.equal(record().heldLead, undefined);
   assert.deepEqual(record().waiting, []);
+});
+
+test('unattended saves reset wakes for the same lead and worker without a choice card', async (t) => {
+  const { id, runtime, projects, call, lead, first, record, worker } = await twoHarnessProject(t);
+  await projects.setPreferences(id, { kind: 'unattended', enabled: true });
+  const time = new Date(Date.now() + 3 * 60 * 60_000).toISOString();
+  const failure = () => new Error(`429 Too Many Requests: usage limit reached, resets at ${time}`);
+  const appSessionId = worker('T1').appSessionId;
+  assert.ok(appSessionId);
+  first.nextStreamError = failure();
+  await call('message_agent', { task: 'T1', sender: 'lead', text: 'Continue work.' });
+  await t.waitFor(() =>
+    assert.ok(record().wakes.some((wake) => wake.kind === 'time' && wake.resumes === appSessionId)),
+  );
+
+  const leadId = record().lead.appSessionId;
+  assert.ok(leadId);
+  lead.nextStreamError = failure();
+  await runtime.deliver(id, 'Check the task.', () => true);
+  await t.waitFor(() =>
+    assert.ok(record().wakes.some((wake) => wake.kind === 'time' && wake.resumes === leadId)),
+  );
+  const at = Date.parse(time) + 120_000;
+  await projects.offerFailure(id, {
+    text: 'Reset time from the model catalog.',
+    options: ['Wait'],
+    choices: [{ kind: 'wait', at }],
+  });
+  const waits = record().wakes.filter((wake) => wake.kind === 'time' && wake.resumes === leadId);
+  assert.equal(waits.length, 1);
+  assert.ok(waits[0].kind === 'time' && waits[0].at === at);
+  assert.equal(record().waiting.length, 0);
 });
 
 test('a failed lead leaves its workers running, queues their reports, and one tap restarts it from the files', async (t) => {
@@ -601,7 +635,7 @@ test('a failed lead leaves its workers running, queues their reports, and one ta
   assert.match(prompt, /T2 done\nThe test for the entry passes\./);
   const restarted = record().lead.appSessionId;
   assert.ok(restarted && restarted !== 'lead');
-  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-6');
+  assert.equal(h.manager.sessionSummary(restarted)?.projectTools, 'lead-11');
   assert.deepEqual(record().waiting, []);
   assert.deepEqual(record().inbox, []);
   assert.equal(worker('T1').state, 'working');

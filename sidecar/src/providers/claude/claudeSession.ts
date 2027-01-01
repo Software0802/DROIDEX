@@ -17,6 +17,7 @@ import type {
   BotToolSet,
   ContextWindowTokens,
   DesignSystemRef,
+  PromptFileBlock,
   ProviderMention,
   ReasoningEffort,
   SessionInteractionMode,
@@ -40,6 +41,7 @@ import type {
 import { ClaudeCatalog } from './claudeCatalog.js';
 import { claudeLaunchModel, planningModelNotice, type ClaudeDefaultModel } from './claudeModels.js';
 import { ClaudeEventMapper } from './claudeEvents.js';
+import { claudeUserContent, hasOversizedPicture } from './claudeFileMentions.js';
 import { isSlashCommand } from '../catalog.js';
 import { MessageQueue } from '../messageQueue.js';
 import {
@@ -49,7 +51,7 @@ import {
   type SteeringQuery,
 } from './claudeMessages.js';
 import { sessionOptions, claudeEffort } from './claudeOptions.js';
-import { buildClaudeUserMessageContent, type TurnAttachment } from '../turnAttachments.js';
+import type { TurnAttachment } from '../turnAttachments.js';
 import { ClaudePermissionModes } from './claudePermissionModes.js';
 import { ClaudeUsage } from './claudeRateLimits.js';
 
@@ -136,6 +138,7 @@ export class ClaudeSession implements ProviderSession {
     string,
     {
       resolve: (outcome: SteerOutcome) => void;
+      notices: string[];
       outcome?: SteerOutcome;
       withdrawalRequested?: true;
       cancellation?: Promise<boolean>;
@@ -276,6 +279,7 @@ export class ClaudeSession implements ProviderSession {
     _autoFix?: boolean,
     canSend?: CanSend,
     attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): AsyncGenerator<NormalizedEvent, void, undefined> {
     if (this.startingTurnId || this.activeTurnId)
       throw new Error('This Claude session is already running a turn.');
@@ -294,7 +298,13 @@ export class ClaudeSession implements ProviderSession {
     let attachmentNotices: string[] = [];
     try {
       await this.waitUntilInitialized();
-      const built = buildClaudeUserMessageContent(prompt, attachments);
+      const built = claudeUserContent(
+        prompt,
+        this.input.cwd,
+        attachments,
+        fileBlocks,
+        this.input.projectRole === 'lead' ? 'start' : undefined,
+      );
       attachmentNotices = built.notices;
       const sent = await this.permissions.startTurn(() => {
         if (canSend && !canSend()) return false;
@@ -361,7 +371,7 @@ export class ClaudeSession implements ProviderSession {
         yield* events;
         if (!message) continue;
         const lifecycle = commandLifecycle(message);
-        if (lifecycle?.state === 'started') this.settleSteer(lifecycle.uuid, true);
+        if (lifecycle?.state === 'started') yield* this.settleSteer(lifecycle.uuid, true);
         // A local slash command bypasses the model loop and publishes this one
         // terminal frame instead of a result for the ordinary turn path.
         if (message.type === 'system' && message.subtype === 'local_command_output') {
@@ -388,7 +398,7 @@ export class ClaudeSession implements ProviderSession {
             throw failure;
           }
           this.turnAnswered = true;
-          for (const uuid of message.user_message_uuids ?? []) this.settleSteer(uuid, true);
+          yield* (message.user_message_uuids ?? []).flatMap((uuid) => this.settleSteer(uuid, true));
         }
         // Once answered, the turn ends when a result or a cancellation leaves no
         // steer waiting to start. A stopped turn does not wait, nor does a CLI
@@ -452,31 +462,39 @@ export class ClaudeSession implements ProviderSession {
     _mentions: ProviderMention[] | undefined,
     uuid: string,
     attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): Promise<SteerOutcome> {
     if (!this.steerable || this.isClosed || isSlashCommand(text)) return Promise.resolve(false);
+    const { content, notices } = claudeUserContent(
+      text,
+      this.input.cwd,
+      attachments,
+      fileBlocks,
+      this.input.projectRole === 'lead' ? 'steer' : undefined,
+    );
+    // A picture the API may refuse unshrunk waits for the next turn, where it is shrunk.
+    if (hasOversizedPicture(content)) return Promise.resolve(false);
     const delivery = new Promise<SteerOutcome>((resolve) => {
-      this.steerDeliveries.set(uuid, { resolve });
+      this.steerDeliveries.set(uuid, { resolve, notices });
     });
     this.prompts.push({
       type: 'user',
       uuid: uuid as SDKUserMessage['uuid'],
       session_id: this.providerSessionId,
       parent_tool_use_id: null,
-      message: {
-        role: 'user',
-        content: buildClaudeUserMessageContent(text, attachments).content,
-      },
+      message: { role: 'user', content },
       priority: 'next',
     });
     return delivery;
   }
 
-  private settleSteer(uuid: string, outcome: SteerOutcome): void {
+  private settleSteer(uuid: string, outcome: SteerOutcome): NormalizedEvent[] {
     const pending = this.steerDeliveries.get(uuid);
-    if (!pending) return;
+    if (!pending) return [];
     this.steerDeliveries.delete(uuid);
     pending.outcome = outcome;
     pending.resolve(outcome);
+    return outcome === true ? pending.notices.map((notice) => this.mapper.statusEvent(notice)) : [];
   }
 
   private settleCancelledSteer(uuid: string): void {

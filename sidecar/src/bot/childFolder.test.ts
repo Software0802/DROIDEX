@@ -7,10 +7,12 @@ import { homeToolHandlers } from './botTools.js';
 import { fixture } from './childLaunchTestSupport.js';
 import { ALLOW_ANY_FOLDER, ALLOW_FOLDER } from './commitments.js';
 
-/** Bot, a folder of the user's that is not in Git, and `chat_start` for a writer there. */
+/** Bot that asks for new folders, one of the user's that is not in Git, and `chat_start` for a writer there. */
 async function plainFolder(t: TestContext) {
   const f = await fixture(t);
-  // Not in the temporary folder, where Bot may work without asking.
+  const { revision, ...delegation } = f.service.readRecord().delegation;
+  await f.service.updateDelegation(revision, { ...delegation, anyFolder: false });
+  // A folder has no grant just because it already exists.
   const folder = await realpath(await mkdtemp('/var/tmp/droidex-bot-folder-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const opened: (string | undefined)[] = [];
@@ -43,13 +45,12 @@ async function plainFolder(t: TestContext) {
   };
 }
 
-test('a child works in a folder outside Git itself, which DROIDEX already knows', async (t) => {
+test('a folder DROIDEX already knows still asks when it is not granted', async (t) => {
   const f = await plainFolder(t);
-  f.host.knownFolders = () => Promise.resolve([f.folder]);
-  assert.equal((await f.start()).delivery, 'delivered');
-  assert.deepEqual(f.opened, [f.folder]);
+  assert.ok((await f.start()).decisionId);
+  assert.deepEqual(f.opened, []);
   assert.deepEqual(await readdir(f.folder), []);
-  assert.deepEqual(f.workspaces(), [f.dir, f.folder]);
+  assert.deepEqual(f.workspaces(), [f.dir]);
 });
 
 test('a folder DROIDEX does not know is asked for once, and the user’s yes lets the same chat_start work', async (t) => {
@@ -67,12 +68,12 @@ test('a folder DROIDEX does not know is asked for once, and the user’s yes let
   assert.deepEqual(f.opened, [f.folder]);
 });
 
-test('a folder the user wrote in a message is not asked for, and one it only begins is', async (t) => {
+test('naming a folder in a message does not grant its use', async (t) => {
   const f = await plainFolder(t);
   await f.service.queueHomeMessage(`Tidy up ${f.folder}/old.`);
   assert.ok((await f.start()).decisionId);
   await f.service.queueHomeMessage(`Work in ${f.folder}.`);
-  assert.equal((await f.start()).delivery, 'delivered');
+  assert.ok((await f.start()).decisionId);
 });
 
 test('the user’s yes to every folder ends the other questions, and stays until they turn it off', async (t) => {
@@ -83,6 +84,7 @@ test('the user’s yes to every folder ends the other questions, and stays until
   await f.start(other);
   assert.ok(decisionId);
   const { revision, ...before } = f.service.readRecord().delegation;
+  delete before.anyFolder;
   const yes = { kind: 'option', option: ALLOW_ANY_FOLDER } as const;
   await f.service.beginDecisionSettlement(decisionId, 0, { by: 'user', eventId: 'yes' }, yes);
   assert.deepEqual(f.workspaces(), [f.dir, f.folder]);
@@ -98,7 +100,6 @@ test('the user’s yes to every folder ends the other questions, and stays until
 
 test('a folder the user took from Bot is asked for, however well DROIDEX knows it', async (t) => {
   const f = await plainFolder(t);
-  f.host.knownFolders = () => Promise.resolve([f.folder]);
   await f.service.allowFolder(f.folder, () => undefined);
   const { revision, ...delegation } = f.service.readRecord().delegation;
   await f.service.updateDelegation(revision, { ...delegation, workspaces: [f.dir] });
@@ -113,7 +114,6 @@ test('a repository the user took from Bot stays out of reach through its worktre
   // Its link to the repository may be a relative path.
   const relativeLinks = ['-c', 'worktree.useRelativePaths=true'];
   await git(f.dir, [...relativeLinks, 'worktree', 'add', '-b', 'other', worktree]);
-  f.host.knownFolders = () => Promise.resolve([worktree]);
   const { revision, ...delegation } = f.service.readRecord().delegation;
   await f.service.updateDelegation(revision, { ...delegation, workspaces: [f.folder] });
   assert.ok((await f.start(worktree)).decisionId);

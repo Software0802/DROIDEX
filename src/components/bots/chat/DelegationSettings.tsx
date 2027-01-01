@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { BOT_HARNESSES, type BotSnapshot } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient } from '../../../features/bot/bot';
 import { PROVIDER_MARKS } from '../../../features/providers/providerIdentity';
 import { ModelIcon } from '../../ModelIcon';
 import { Switch } from '../../Switch';
@@ -23,6 +23,7 @@ export function DelegationSettings({ snapshot }: { snapshot: BotSnapshot }) {
 }
 
 function Team({ snapshot }: { snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   const { customize, delegation, home } = snapshot;
   const thinksOn = home.settings && loginKey(home.settings.login);
   const accounts = BOT_HARNESSES.flatMap((agent) => harnessOf(customize, agent)?.logins ?? []);
@@ -58,7 +59,7 @@ function Team({ snapshot }: { snapshot: BotSnapshot }) {
                   disabled={thinking}
                   onChange={(enabled) => {
                     void attempt(
-                      saveDelegation({
+                      saveDelegation(bot, {
                         logins: allow(delegation.logins, [login], enabled),
                         // Work set aside for one you turn off would wait for it forever.
                         ...(!enabled && {
@@ -80,6 +81,7 @@ function Team({ snapshot }: { snapshot: BotSnapshot }) {
 
 /** The slider for how much of your plans the bot may use, and what that leaves you. */
 export function ShareControl({ quotaShare }: { quotaShare: number }) {
+  const bot = useBotClient();
   // Follows your hand, and is saved once you let go.
   const [dragged, setDragged] = useState<number | null>(null);
   const share = dragged ?? quotaShare;
@@ -94,7 +96,7 @@ export function ShareControl({ quotaShare }: { quotaShare: number }) {
     do {
       saved = letGoAt.current;
       if (saved !== bot.getState().snapshot?.delegation.quotaShare)
-        await attempt(saveDelegation({ quotaShare: saved }));
+        await attempt(saveDelegation(bot, { quotaShare: saved }));
     } while (saved !== letGoAt.current);
     letGoAt.current = null;
     setDragged((current) => (current === saved ? null : current));
@@ -117,6 +119,7 @@ export function ShareControl({ quotaShare }: { quotaShare: number }) {
 }
 
 function Share({ snapshot }: { snapshot: BotSnapshot }) {
+  const bot = useBotClient();
   const { quotaShare, extraUsage, unmetered } = snapshot.delegation;
   return (
     <SettingsGroup title="Share of your plans">
@@ -130,7 +133,7 @@ function Share({ snapshot }: { snapshot: BotSnapshot }) {
             label="Spend paid extra usage"
             checked={extraUsage}
             onChange={(next) => {
-              void attempt(saveDelegation({ extraUsage: next }));
+              void attempt(saveDelegation(bot, { extraUsage: next }));
             }}
           />
         }
@@ -142,7 +145,7 @@ function Share({ snapshot }: { snapshot: BotSnapshot }) {
             label="Use agents that show no usage"
             checked={unmetered}
             onChange={(next) => {
-              void attempt(saveDelegation({ unmetered: next }));
+              void attempt(saveDelegation(bot, { unmetered: next }));
             }}
           />
         }

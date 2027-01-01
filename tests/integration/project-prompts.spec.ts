@@ -103,18 +103,49 @@ test("an answer to a worker's request that the connection lost can be given agai
 test('a gated worker prompt asks once in the chat, as Approve and Deny with no reply', async ({
   page,
 }) => {
-  const bridge = await openProject(page);
+  const bridge = await openProject(page, {
+    sessions: [{ ...session, appSessionId: 'worker-2', projectTools: 'worker-4', cwd: '/repo' }],
+  });
   gateWaiting(bridge);
+  await page.getByRole('button', { name: /^Answer Parser step 2/ }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Parser step 2' })).toBeVisible();
   const prompt = page.getByTestId('project-prompt');
   await expect(prompt).toHaveCount(1);
   await expect(prompt).toContainText('Parser step 2 wants your approval');
   await expect(prompt).toContainText('deploy: vercel --prod');
   await expect(prompt.getByText('vercel --prod', { exact: true })).toHaveCount(0);
-  await expect(prompt.getByRole('button', { name: /Allow once/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Allow once/ })).toHaveCount(0);
   await expect(prompt.getByRole('textbox')).toHaveCount(0);
   await expect(prompt.getByRole('button', { name: /Deny/ })).toBeVisible();
+  bridge.hold('project.answer');
   await prompt.getByRole('button', { name: /Approve/ }).click();
   await expect.poll(() => bridge.answers).toEqual([{ waitingId: 'gate-1', answer: 'Approve' }]);
+  // The gate leaves the snapshot before the worker takes the answer.
+  bridge.emit({ type: 'projects.snapshot', projects: [PROJECT] });
+  await expect(prompt).toContainText('needs a permission');
+  const deny = page.getByRole('button', { name: /Deny/ });
+  await expect(deny).toHaveCount(1);
+  await expect(deny).toBeDisabled();
+  await deny.press('Enter');
+  bridge.emit({ type: 'interaction.cancelled', appSessionId: 'worker-2', requestId: 'deploy-1' });
+  bridge.release();
+  await expect(prompt).toHaveCount(0);
+  expect(bridge.responses).toEqual([]);
+});
+
+test('on a phone the approval row opens the card and its heading opens the worker', async ({
+  page,
+}) => {
+  const bridge = await openProject(page);
+  await page.setViewportSize({ width: 390, height: 664 });
+  gateWaiting(bridge);
+  await page.getByRole('tab', { name: /Tasks/ }).click();
+  await page.getByRole('button', { name: /^Answer Parser step 2/ }).click();
+  const prompt = page.getByTestId('project-prompt');
+  await expect(prompt.getByRole('group')).toBeFocused();
+  await expect(prompt.getByRole('button', { name: /Approve/ })).toBeInViewport();
+  await prompt.getByRole('button', { name: 'Open Parser step 2' }).click();
+  await expect(page.getByRole('heading', { name: 'Parser step 2' })).toBeVisible();
 });
 
 test("a question is answered in the chat by its letter or in the user's own words", async ({

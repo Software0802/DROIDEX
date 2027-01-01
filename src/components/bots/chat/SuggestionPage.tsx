@@ -1,7 +1,8 @@
+import { useBotClient } from '../../../features/bot/bot';
 import { useRef, useState } from 'react';
 import { CircleDashed, Lightbulb } from '@droidex/icons';
 import type { BotSuggestedTask, BotTaskSource } from '@droidex/protocol';
-import { useBotTasks } from '../../../features/suggestions/useSuggestedTasks';
+import { useOwnTasks } from './useOwnTasks';
 import { hideSuggestedTask, restoreSuggestedTask } from '../../../lib/commands';
 import { openExternal } from '../../../lib/onboarding';
 import { pushToast } from '../../../lib/toast';
@@ -24,7 +25,7 @@ const UNDO_MS = 6_000;
 export function SuggestionPage({ workspace, taskKey }: { workspace: string; taskKey: string }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   useScrolling(scrollRef);
-  const { tasks } = useBotTasks();
+  const { tasks } = useOwnTasks();
   const listed = tasks.find((task) => task.workspace === workspace && task.key === taskKey);
   // It may be settled while you read it, which should not take the page away.
   const [opened] = useState(listed);
@@ -113,6 +114,7 @@ function ChatRow({ id, label }: { id: string; label: string }) {
 }
 
 function Answer({ task }: { task: BotSuggestedTask }) {
+  const bot = useBotClient();
   const { workspace, key } = task;
   return (
     <>
@@ -122,7 +124,7 @@ function Answer({ task }: { task: BotSuggestedTask }) {
         onClick={() => {
           // Where it leaves the list, or stays when it did not go.
           showPage({ kind: 'about' });
-          void handOver(task);
+          void handOver(bot, task);
         }}
       >
         Start task

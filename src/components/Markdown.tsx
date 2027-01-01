@@ -24,6 +24,7 @@ import { CodeCard, highlightFence } from './MarkdownCode';
 import { markdownTableComponents } from './MarkdownTable';
 import { LinkBadge } from './transcript/LinkBadge';
 import { LinkPreviewCard } from './transcript/LinkPreviewCard';
+import { ProjectTranscript } from './transcript/projectTranscript';
 import { LazyBoundary } from './ui/LazyBoundary';
 import { Tooltip } from './ui/Tooltip';
 import {
@@ -258,6 +259,7 @@ function MarkdownAnchor({
     destination === undefined ? undefined : (schemelessSiteUrl(destination) ?? destination);
   const linkActions = useContext(LinkActionsContext);
   const AppLinkTag = useContext(AppLinkContext);
+  const project = useContext(ProjectTranscript);
   const onOpenReviewFile = useProseFileOpen();
   const workspaceRoot = useProseWorkspaceRoot();
   const anchorRef = useRef<HTMLAnchorElement>(null);
@@ -280,6 +282,13 @@ function MarkdownAnchor({
   if (linkedImage) return <>{children}</>;
   const appLink = destination === undefined ? null : parseAppLink(destination);
   if (appLink) return AppLinkTag ? <AppLinkTag link={appLink}>{children}</AppLinkTag> : children;
+  if (project && localFilePath && /\.(?:md|txt)$/i.test(localFilePath)) {
+    return (
+      <project.DocumentLink path={localFilePath} cwd={workspaceRoot}>
+        {children}
+      </project.DocumentLink>
+    );
+  }
   if (localFilePath && onOpenReviewFile && href !== undefined) {
     const lines = fileLinkLines(href);
     return (

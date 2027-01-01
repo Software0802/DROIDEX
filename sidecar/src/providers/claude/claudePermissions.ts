@@ -80,7 +80,7 @@ export function claudeAutoFixHook(
           // Full access and bypass otherwise skip canUseTool entirely.
           if (
             !requiresOwnedAutomationReview(toolName) &&
-            !interactions.requiresApprovalReview?.(kind, raw)
+            !interactions.requiresApprovalReview?.(kind, raw, 'observation')
           )
             return Promise.resolve({});
           return Promise.resolve({
@@ -213,6 +213,7 @@ async function approveTool(
     ? sessionsToolDisplay(mcp.serverName, mcp.toolName, input, interactions.sessionFolder?.())
     : null;
   const canAlwaysAllow = Boolean(signature) && !options.suppressAlwaysAllowRule;
+  const reviewRequired = interactions.requiresApprovalReview?.(kind, call);
   const outcome = await interactions.requestApproval({
     request: {
       appSessionId,
@@ -232,11 +233,7 @@ async function approveTool(
   if (outcome === 'cancel')
     return { behavior: 'deny', message: 'The user stopped this tool.', interrupt: true };
   if (!outcome.startsWith('proceed'))
-    return deny(
-      interactions.requiresApprovalReview?.(kind, call)
-        ? NOT_LET_RUN
-        : 'The user declined this tool.',
-    );
+    return deny(reviewRequired ? NOT_LET_RUN : 'The user declined this tool.');
   // A grant narrower than the whole MCP tool stays DROIDEX's to match: the
   // CLI's own rule would name the tool and allow every later call of it.
   const cliMayRemember = !mcp || signature === `mcp::${mcp.serverName}::${mcp.toolName}`;

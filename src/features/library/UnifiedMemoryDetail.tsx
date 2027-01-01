@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -14,6 +14,7 @@ import { MarkdownEditor } from '../../components/markdown/MarkdownEditor';
 import { Dropdown } from '../../components/settingsKit';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Dialog, DialogActions, DialogTitle } from '../../components/ui/Dialog';
 import { Field, Input } from '../../components/ui/Field';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { detectSystemTimeZone, supportedLibraryTimeZones } from './libraryFormat';
@@ -79,6 +80,8 @@ export function UnifiedMemoryDetail({
 }: UnifiedMemoryDetailProps) {
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
   const [deletingGroup, setDeletingGroup] = useState(false);
+  const [deleteEntry, setDeleteEntry] = useState<MemoryEntry | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
 
   const title =
     selection.kind === 'profile'
@@ -246,13 +249,45 @@ export function UnifiedMemoryDetail({
                   void onToggleRetire(entry);
                 }}
                 onDelete={() => {
-                  void onDeleteMemory(entry.id);
+                  setDeleteEntry(entry);
                 }}
               />
             ))}
           </div>
         )}
       </section>
+      {deleteEntry && (
+        <Dialog
+          role="alertdialog"
+          initialFocusRef={cancelDeleteRef}
+          onClose={() => {
+            setDeleteEntry(null);
+          }}
+        >
+          <DialogTitle>Delete this memory?</DialogTitle>
+          <p className="mt-3 break-words text-body text-secondary">{deleteEntry.text}</p>
+          <DialogActions>
+            <Button
+              ref={cancelDeleteRef}
+              variant="ghost"
+              onClick={() => {
+                setDeleteEntry(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setDeleteEntry(null);
+                void onDeleteMemory(deleteEntry.id);
+              }}
+            >
+              Delete memory
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
     </div>
   );
 }

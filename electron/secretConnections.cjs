@@ -115,13 +115,14 @@ function createSecretConnections({ vault }) {
   }
 
   /** Listens again after a restart, on the port the programs' configs name. */
-  async function start() {
+  async function restore(secrets) {
+    const port = savedPort(secrets);
+    if (port === undefined) return;
     try {
-      const port = savedPort(await vault.loaded());
-      if (port !== undefined) await listen(port);
+      await listen(port);
     } catch (error) {
       console.error('[secrets] %s', error.message);
-      setTimeout(() => void start(), RETRY_LISTEN_MS).unref();
+      setTimeout(() => void vault.loaded().then(restore), RETRY_LISTEN_MS).unref();
     }
   }
 
@@ -233,7 +234,7 @@ function createSecretConnections({ vault }) {
       .catch((error) => console.error('[secrets] %s', error.message));
   }
 
-  return { siteOf, existing, connect, start };
+  return { siteOf, existing, connect, restore };
 }
 
 class Refused extends Error {

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { BOT_PERSONALITY_LIMIT, type BotSnapshot } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient, useBotId } from '../../../features/bot/bot';
 import { toast } from '../../../lib/toast';
 import { Button } from '../../ui/Button';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../ui/Dialog';
@@ -10,7 +10,7 @@ import { reactBot } from '../botReactions';
 import { LookChooser, NameField } from './LookChooser';
 import { accentOf, appearanceOf, lookOf, nameOf } from '../botView';
 import { run } from './act';
-import { BOT_ID, openDialog, setBotUi, useBotUi } from './botUi';
+import { openDialog, setBotUi, useBotUi } from './botUi';
 import { CURATED_LOOKS, sameLook } from './curatedLooks';
 
 /** The big face in the dialog reacts on its own, not with every face of the bot. */
@@ -22,6 +22,8 @@ const DRAFT_ID = 'bot-draft';
  * build one part by part. Nothing changes until Save.
  */
 export function CharacterDialog({ snapshot }: { snapshot: BotSnapshot }) {
+  const botId = useBotId();
+  const bot = useBotClient();
   // What you opened it on: a change from elsewhere meanwhile is not saved over.
   const [saved] = useState(snapshot);
   const savedLook = lookOf(saved);
@@ -63,7 +65,7 @@ export function CharacterDialog({ snapshot }: { snapshot: BotSnapshot }) {
     if (!CURATED_LOOKS.some((curated) => sameLook(curated, look)))
       setBotUi({ yours: [look, ...built] });
     close();
-    reactBot(BOT_ID, { kind: 'hop' });
+    reactBot(botId, { kind: 'hop' });
   };
 
   return (

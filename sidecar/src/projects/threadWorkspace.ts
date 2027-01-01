@@ -15,6 +15,7 @@ import {
   sanitizeSegment,
   worktreeHome,
 } from '../gitWorktrees.js';
+import type { LeadToolPort } from './leadTools.js';
 
 /* A thread's own checkout: a worktree on its own branch, cut from a base the
    chat names or the checkout's HEAD. DROIDEX cuts one when another thread is
@@ -240,46 +241,6 @@ export async function updateIntegrationCheckout(cwd: string, branch: string): Pr
     await git(cwd, ['merge', '--ff-only', '--quiet', '--no-overwrite-ignore', merged]);
 }
 
-const CHANGE_COUNT_TIMEOUT_MS = 1_000;
-
-/**
- * How many files a worker's checkout has changed since its worktree was
- * created: committed, uncommitted and untracked, ignored files left out.
- * Unknown when the checkout is gone or Git does not answer in time.
- */
-export async function countChangedFiles(
-  worktree: string,
-  baseCommit: string,
-): Promise<number | undefined> {
-  // Pinned to the worktree's own repository, so a checkout that is gone never
-  // counts the Project folder around it.
-  const pinned = ['--no-optional-locks', '--git-dir=.git', '--work-tree=.'];
-  const run = (args: string[]) => git(worktree, [...pinned, ...args], CHANGE_COUNT_TIMEOUT_MS);
-  const paths = async (args: string[]) => (await run(args)).split('\n').filter(Boolean);
-  try {
-    // A checkout that took in newer default-branch commits counts from where it
-    // meets that branch, so the commits it took in are not its changes. Once
-    // its own work is merged there too, that point is its tip and shows nothing.
-    const [meets, onDefault, head] = await Promise.all([
-      run(['merge-base', 'refs/remotes/origin/HEAD', 'HEAD']).catch(() => ''),
-      run(['merge-base', '--is-ancestor', baseCommit, 'refs/remotes/origin/HEAD']).then(
-        () => true,
-        () => false,
-      ),
-      run(['rev-parse', 'HEAD']),
-    ]);
-    const since = meets && onDefault && meets !== head ? meets : baseCommit;
-    const [tracked, untracked] = await Promise.all([
-      paths(['diff', '--name-only', '--no-renames', since, '--']),
-      paths(['ls-files', '--others', '--exclude-standard']),
-    ]);
-    // A file taken out of the index but left on disk is in both lists.
-    return new Set([...tracked, ...untracked]).size;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Takes back a worktree cut for a thread or Project that never started. A
  * worktree that holds changes is kept, and its branch with it.
@@ -324,3 +285,57 @@ async function freeBranch(root: string, name: string): Promise<string> {
   }
   throw new Error('Too many branches already use this name.');
 }
+
+/** When a worker's checkout last committed and last changed, or undefined when unreadable. */
+export const readWorktreeChanges: LeadToolPort['workerChanges'] = async (worktree) => {
+  try {
+    const [committedAt, listing] = await Promise.all([
+      git(worktree, ['log', '-1', '--format=%ct'], 5_000),
+      git(
+        worktree,
+        [
+          '--no-optional-locks',
+          'status',
+          '--porcelain=v1',
+          '-z',
+          '--branch',
+          '--no-renames',
+          '-uall',
+        ],
+        5_000,
+      ),
+    ]);
+    const lastCommitAt = Number(committedAt) * 1_000;
+    if (!committedAt || !Number.isFinite(lastCommitAt)) return undefined;
+    const entries = listing.split('\0').slice(1).filter(Boolean);
+    let lastUncommittedChangeAt: number | undefined;
+    for (let i = 0; i < entries.length; i += 32) {
+      const times = await Promise.all(
+        entries.slice(i, i + 32).map(async (entry) => {
+          let path = join(worktree, entry.slice(3));
+          for (;;) {
+            try {
+              return (await lstat(path)).mtimeMs;
+            } catch (error) {
+              if (
+                path === worktree ||
+                !(
+                  error instanceof Error &&
+                  'code' in error &&
+                  (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+                )
+              )
+                throw error;
+              // A deleted path has no timestamp. Its nearest remaining directory records the change.
+              path = dirname(path);
+            }
+          }
+        }),
+      );
+      lastUncommittedChangeAt = Math.max(lastUncommittedChangeAt ?? 0, ...times);
+    }
+    return { lastCommitAt, lastUncommittedChangeAt };
+  } catch {
+    return undefined;
+  }
+};

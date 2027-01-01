@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
-import type { ProviderKind } from '@droidex/protocol';
+import { PROJECT_MEMORY_CATEGORIES, type ProviderKind } from '@droidex/protocol';
 import { z } from 'zod';
 import type { LibraryService } from '../library/LibraryService.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
@@ -21,7 +21,11 @@ import { fileVersion, workerFolder } from './projectFolder.js';
 import type { WORKER_TOOL_NAMES } from './projectMcpPolicy.js';
 import { type ProjectService } from './ProjectService.js';
 import { bounded, gateInput, savableArtifactKind, text } from './projectInputs.js';
-import { cut, localTime, minutesAgo, projectTool } from './projectTools.js';
+import { localTime } from './localTime.js';
+import { noteLine, readNotes } from './projectStartPack.js';
+import { makeMemory, MEMORY_GUIDE, teamForAgent } from './projectMemory.js';
+import { leadRemembered } from './projectTidy.js';
+import { cut, minutesAgo, projectTool } from './projectTools.js';
 import type { ProjectWorker } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
 
@@ -158,14 +162,58 @@ export function workerTools(
   const define = projectTool<(typeof WORKER_TOOL_NAMES)[number], ProjectWorker>(
     () => current().worker,
   );
+  const rawPrWatch = port.prWatch;
+  const guardedPrWatch: PrWatchPort | undefined = rawPrWatch
+    ? {
+        set(input, caller, assertCurrent) {
+          if (input.mode !== 'off') {
+            projects.assertActionAllowed(projectId, {
+              kind: 'external_pr',
+              taskId,
+              workerId,
+              touchesNetwork: true,
+              touchesOutbound: true,
+              text: `${input.mode} ${input.prUrl ?? (input.prNumber !== undefined ? `PR #${String(input.prNumber)}` : 'pr_watch_set')}`,
+            });
+          }
+          const active = current('watch');
+          const project =
+            input.mode === 'once' && active.worker.branch && active.worker.state === 'working'
+              ? {
+                  projectId,
+                  taskId,
+                  workerId,
+                  assignmentId: active.attempt.assignmentId,
+                  branch: active.worker.branch,
+                }
+              : undefined;
+          return rawPrWatch.set(input, caller, assertCurrent, project);
+        },
+        check() {
+          projects.assertActionAllowed(projectId, {
+            kind: 'external_pr',
+            taskId,
+            workerId,
+            touchesNetwork: true,
+            touchesOutbound: true,
+            text: 'pr_watch_status check_now',
+          });
+          return rawPrWatch.check();
+        },
+        status: (appSessionId) => rawPrWatch.status(appSessionId),
+        autoFixes: (...args) => rawPrWatch.autoFixes(...args),
+      }
+    : undefined;
+
   return [
     ...prWatchTools(
       () => current('watch').attempt.appSessionId,
       undefined,
-      port.prWatch,
+      guardedPrWatch,
       () => {
         current('watch');
       },
+      true,
     ),
     define(
       'library_add',
@@ -227,6 +275,7 @@ export function workerTools(
           });
           const update = { ...context, previous, content, status: input.status };
           const result = await projects.report(projectId, update, message);
+          await projects.refreshAcceptance(projectId);
           sent = result.sent;
           const { appSessionId, assignmentId } = worker;
           if (result.terminal && appSessionId && assignmentId)
@@ -299,13 +348,36 @@ export function workerTools(
     ),
     define(
       'read_team',
-      'Read TEAM.md, PLAN.md, your brief, your prior handoff or the newest twenty notes.',
-      z.object({ file: z.enum(['team', 'plan', 'brief', 'handoff', 'notes', 'all']) }),
-      async ({ file }, worker) => {
+      'Open PLAN.md, TEAM.md, your brief, your prior handoff or one note. "notes" lists the notes without their text; "note" opens the one named.',
+      z.object({
+        file: z.enum(['team', 'plan', 'brief', 'handoff', 'notes', 'note', 'all']),
+        name: z.string().max(100).optional().describe('With file "note", its path from the list.'),
+      }),
+      async ({ file, name }, worker) => {
         const context = await edit(worker);
-        const files = await projects.readTeam(projectId, taskId, file, workerId);
+        const files =
+          file === 'note'
+            ? [await openNote(projects, projectId, name)]
+            : file === 'notes'
+              ? []
+              : await projects.readTeam(projectId, taskId, file, workerId);
+        if (file === 'notes' || file === 'all') files.push(await noteList(projects, projectId));
         context.checkCurrent();
         return teamResult(files);
+      },
+    ),
+    define(
+      'remember',
+      `Add one lasting memory for this Project. Never store secrets. ${MEMORY_GUIDE}`,
+      z.object({ text: text(300), category: z.enum(PROJECT_MEMORY_CATEGORIES).optional() }),
+      async ({ text, category }, worker) => {
+        const context = await edit(worker);
+        const memory = makeMemory(text, worker.title ?? context.task.title, Date.now(), {
+          category,
+        });
+        return leadRemembered(projects, projectId, { text: memory.text, asked: false }, () =>
+          projects.remember(projectId, 'decisions', memory, undefined, context.checkCurrent),
+        );
       },
     ),
     define(
@@ -321,17 +393,29 @@ export function workerTools(
             .slice(0, 64)
             .replace(/^-|-$/g, '') || 'note';
         const header = `by ${taskId} (${names[worker.harness]}), ${localTime(Date.now())}`;
-        return projects.writeNote(projectId, context, slug, `${header}\n\n${text}`);
+        return projects.writeNote(projectId, context, slug, `${header}\n\n# ${title}\n\n${text}`);
       },
     ),
   ];
 }
 
+async function openNote(projects: ProjectService, projectId: string, name = '') {
+  const path = name.startsWith('notes/') ? name : `notes/${name}`;
+  const file = path.endsWith('.md') ? path : `${path}.md`;
+  return { path: file, ...(await projects.readFile(projectId, file)) };
+}
+
+/** Every note by title, so a task opens only what it needs. */
+async function noteList(projects: ProjectService, projectId: string) {
+  const notes = await readNotes(projects, projectId, await projects.files(projectId));
+  const content = notes.map(({ note, name }) => noteLine({ ...note, title: name })).join('\n');
+  return { path: 'notes/', content: content || 'No notes yet.', version: fileVersion(content) };
+}
+
 function teamResult(files: Awaited<ReturnType<ProjectService['readTeam']>>) {
-  for (const file of files) {
-    if (file.path.startsWith('notes/')) file.content = cut(file.content, 4_000);
-  }
-  // Include the metadata and JSON escaping in the budget. Cut the oldest notes first.
+  for (const file of files) if (file.path === 'TEAM.md') file.content = teamForAgent(file.content);
+  // Include the metadata and JSON escaping in the budget. The brief comes first and the
+  // note list last, so what is cut is never the assignment.
   let excess = Array.from(JSON.stringify({ files })).length - 32_000;
   for (let i = files.length - 1; i >= 0 && excess > 0; i--) {
     const { content } = files[i];

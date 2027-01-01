@@ -11,6 +11,7 @@ import type {
   BotHomeSettings,
   BotReply,
   BotServerEvent,
+  BotSkills,
   BotSnapshot,
   ClientCommand,
   ServerEvent,
@@ -42,7 +43,7 @@ type BotChangedFields = Extract<BotEvent, { kind: 'changed' }>['changes'];
 type BridgeErrorEvent = Extract<ServerEvent, { type: 'error' }>;
 type CommandInput<Type extends BotCommand['type']> = Omit<
   Extract<BotCommand, { type: Type }>,
-  'type' | 'requestId'
+  'type' | 'requestId' | 'botId'
 >;
 
 export type BotClientStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -250,6 +251,8 @@ function applyChangedFields(snapshot: BotSnapshot, changes: BotChangedFields): B
   if (changes.profile !== undefined) next.profile = changes.profile;
   if (changes.instructions !== undefined) next.instructions = changes.instructions;
   if (changes.memory !== undefined) next.memory = changes.memory;
+  if (changes.tidy !== undefined) next.tidy = changes.tidy;
+  if (changes.asksBots !== undefined) next.asksBots = changes.asksBots;
   if (changes.home !== undefined) next.home = changes.home;
   if (changes.delegation !== undefined) next.delegation = changes.delegation;
   if (changes.rules !== undefined) next.rules = changes.rules;
@@ -537,6 +540,7 @@ export class BotClient {
 
   constructor(
     private readonly transport: BotTransport,
+    readonly botId: string,
     options: BotClientOptions = {},
   ) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -725,14 +729,15 @@ export class BotClient {
   async sendHomeMessage(
     text: string,
     task?: CommandInput<'bot.home.send'>['task'],
+    files?: readonly string[],
   ): Promise<BotCommandOutcome<{ messageId: string }>> {
-    const input = { text, ...(task && { task }) };
+    const input = { text, ...(task && { task }), ...(files && { files: [...files] }) };
     const id = newRequestId();
     this.publish({
       ...this.state,
       homeSending: [
         ...this.state.homeSending,
-        { kind: 'user', id, at: Date.now(), text, delivery: 'queued' },
+        { kind: 'user', id, at: Date.now(), text, files: input.files, delivery: 'queued' },
       ],
     });
     let messageId: string | undefined;
@@ -828,6 +833,18 @@ export class BotClient {
     }
   }
 
+  /** The skills it always loads, after switching one on or off when given. */
+  async skills(change?: {
+    name: string;
+    on: boolean;
+  }): Promise<BotCommandOutcome<{ skills: BotSkills }>> {
+    const reply = change
+      ? await this.sendCommand('bot.skills.switch', change, 'bot.skills.rows')
+      : await this.sendCommand('bot.skills.list', {}, 'bot.skills.rows');
+    if (reply.type === 'bot.result') return toFailureOutcome(reply);
+    return { ok: true, skills: reply.skills };
+  }
+
   async listFiles(): Promise<BotCommandOutcome<{ seq: number; rows: BotFileRow[] }>> {
     const generation = this.syncGeneration;
     const fetchOrder = ++this.filesFetchOrder;
@@ -900,8 +917,38 @@ export class BotClient {
     return this.sendResultCommand('bot.memory.update', input);
   }
 
+  setAsksBots(on: boolean): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.asks.set', { on });
+  }
+
+  cancelHelp(helpId: string): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.help.cancel', { helpId });
+  }
+
+  setTidy(everyDays: number | null): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.tidy.set', { everyDays });
+  }
+
+  tidyNow(): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.tidy.now', {});
+  }
+
+  undoTidy(): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.tidy.undo', {});
+  }
+
   cancelReminder(reminderId: string): Promise<BotCommandOutcome<{ seq: number }>> {
     return this.sendResultCommand('bot.reminder.cancel', { reminderId });
+  }
+
+  saveReminder(
+    input: CommandInput<'bot.reminder.save'>,
+  ): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.reminder.save', input);
+  }
+
+  switchReminder(reminderId: string, on: boolean): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.reminder.switch', { reminderId, on });
   }
 
   updateDelegation(
@@ -1086,7 +1133,7 @@ export class BotClient {
       error: null,
     });
 
-    void this.dispatchCommand({ type: kind, requestId }, 'bot.snapshot', true)
+    void this.dispatchCommand({ type: kind, requestId, botId: this.botId }, 'bot.snapshot', true)
       .then((reply) => {
         if (reply.type === 'bot.result') {
           throw new BotClientError('command-failed', reply.message);
@@ -1453,6 +1500,8 @@ export class BotClient {
   }
 
   private handleBotBatch(batch: BotBatch): void {
+    // Another Bot's commits are its own client's, and number apart from these.
+    if (batch.botId !== this.botId) return;
     if (this.snapshotInFlight) {
       this.bufferedBatches.push(batch);
       return;
@@ -1498,7 +1547,7 @@ export class BotClient {
     requestId = newRequestId(),
   ): Promise<Extract<BotReply, { type: Expected }> | BotResultFailureReply> {
     this.assertNotDisposed();
-    const validated = botCommandSchema.safeParse({ ...input, type, requestId });
+    const validated = botCommandSchema.safeParse({ ...input, type, requestId, botId: this.botId });
     if (!validated.success) {
       return Promise.reject(
         new BotClientError(

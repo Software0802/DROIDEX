@@ -4,7 +4,7 @@ import { Button } from '../../../components/ui/Button';
 import './pullRequest.css';
 
 // The review handoff bar: floats above the diff while the reader has notes,
-// and turns the whole set into a seeded Droid chat in one click. Clearing is
+// and turns the whole set into a drafted prompt in one click. Clearing is
 // deliberate and named, never part of the primary action.
 export function PrReviewBar({
   count,
@@ -29,7 +29,7 @@ export function PrReviewBar({
           onClick={onClear}
           title="Discard every note"
         >
-          Clear
+          Clear notes
         </Button>
         <Button
           variant="primary"
@@ -38,9 +38,9 @@ export function PrReviewBar({
           icon={ArrowUp}
           disabled={!onSend}
           onClick={() => onSend?.()}
-          title={onSend ? 'Open a Droid chat with these notes' : 'Waiting for the pull request'}
+          title={onSend ? 'Draft a prompt with these notes' : 'Waiting for the pull request'}
         >
-          Send to Droid
+          Draft for Droid
         </Button>
       </div>
     </div>

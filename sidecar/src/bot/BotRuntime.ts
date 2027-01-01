@@ -3,14 +3,13 @@ import { existsSync } from 'node:fs';
 import { mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import {
   harnessDefinition,
   PROVIDER_KINDS,
-  BOT_HOME_HARNESSES,
   type Autonomy,
   type BotCommand,
   type BotCommitmentStatus,
-  type BotDelegation,
   type BotDecisionChoice,
   type BotFileRef,
   type BotHomeSettings,
@@ -19,6 +18,7 @@ import {
   type BotToolRole,
   type DroidProfile,
   type ModelInfo,
+  type PromptFileBlock,
   type ProviderKind,
   type ProviderStatus,
   type ServerEvent,
@@ -49,6 +49,8 @@ import type {
 import type { SessionManager } from '../SessionManager.js';
 import { transcriptEnding } from '../sidebar/transcriptEnding.js';
 import type { Suggestions } from '../suggestions/Suggestions.js';
+import { helpGuidance, HelpRunner } from './helpRun.js';
+import type { HelpDesk } from './botHelp.js';
 import { botToolSet, type BotSessionServe } from './botMcpServer.js';
 import {
   childGuidance,
@@ -57,23 +59,25 @@ import {
   homeGuidance,
   inboxDigest,
   settingsKey,
+  skillsNotice,
   settingsNotice,
   userTurn,
 } from './botGuidance.js';
+import { skillsGuidance } from './botSkills.js';
 import {
   BotMutationError,
   type BotDelegationUpdate,
   type BotHomeSettingsCommand,
   type BotService,
+  type NewInboxItem,
 } from './BotService.js';
-import { childRole, isLoginEnabled } from './botRoles.js';
+import { childRole, HOME_AUTONOMY } from './botRoles.js';
 import {
   COALESCE_MS,
   activeChild,
   botName,
   chatProvider,
   isActiveChildIntent,
-  type BotInboxItem,
   type BotHomeDelivery,
   type BotRecord,
 } from './botStore.js';
@@ -83,19 +87,21 @@ import { homeToolHandlers } from './botTools.js';
 import { ChatNews, chatNewsHost, type ChatNewsHost } from './chatNews.js';
 import { botFolder } from './childFolder.js';
 import { BotChildLauncher, checkChildWorkspace } from './childLaunch.js';
+import { allowedMerges, HOME_PASSES } from './childSteps.js';
 import { childInScope, mayWork, requireChildDispatch, requireChildScope } from './childScope.js';
 import { awaitedDelivery, lastDelivery } from './childDeliveries.js';
-import { recoverChildMessages } from './childMessages.js';
+import { recoverChildMessages, tellOwner } from './childMessages.js';
 import { QuietChildren } from './childQuiet.js';
 import { RestingChildren } from './childRest.js';
 import { AwakeWhileWorking } from './keepAwake.js';
 import { followChildSettings, startedChild, updateChildSettings } from './childSettings.js';
 import { latestSteps } from './childStatus.js';
-import { childToolHandlers } from './childTools.js';
+import { childToolHandlers, type ChildToolContext } from './childTools.js';
 import { isControlNotice } from './commitments.js';
 import {
   checkDelegation,
   harnessView,
+  probeMessage,
   readHarnessState,
   withKnownUsage,
   type HarnessReading,
@@ -103,6 +109,8 @@ import {
 import { BotDecisions, type BotInteractionPort } from './decisions.js';
 import { homeCheckpoint, openWork } from './homeCheckpoint.js';
 import { briefOf, HomeReply, homePage, userWords } from './homeConversation.js';
+import { newsForHome, newsForOwners } from './homeNews.js';
+import { helperToolHandlers } from './helpers.js';
 import { heldUntil } from './homeHolds.js';
 import { followedPullRequests, handedOver, homeReply } from './homeSuggestions.js';
 import {
@@ -111,6 +119,7 @@ import {
   homeModelPool,
   newHomeSegment,
   type HomeLoginStatus,
+  defaultHomeSettings,
 } from './homeSwitch.js';
 import type { OpenProjects } from './projectTools.js';
 import { localTime, remindersAhead, type RemindersAhead } from './reminders.js';
@@ -144,6 +153,8 @@ const NOTHING_OPEN = fromDroidex('You have no open work now.');
 interface HomeKnows {
   /** Its Customize revision, from `settingsKey`. */
   settings: string;
+  /** Its `skillsGuidance`. */
+  skills: string;
   work?: string;
 }
 
@@ -163,8 +174,6 @@ export interface BotHomeHost {
   canRunHome: (provider: BotHomeSettings['login']['provider']) => Promise<boolean>;
   /** Home's folder under Bot's name, made if missing, with what `current` holds moved into it. */
   homeFolder: (name: string, current: string | undefined) => Promise<string>;
-  /** The folders the user works in here already, which Bot may work in without asking. */
-  knownFolders: () => Promise<string[]>;
   reserve: (appSessionId: string) => () => void;
   exists: (appSessionId: string) => boolean;
   /** Whether it has a conversation to go on with. One cut short while it opened exists without one. */
@@ -221,6 +230,7 @@ export interface BotHomeHost {
     isCurrent: () => boolean,
     deliveryId: string,
     prepare?: ScheduledTurnOptions['prepare'],
+    fileBlocks?: PromptFileBlock[],
   ) => Promise<AutomationDeliveryReceipt>;
   /**
    * Gives a prompt to the turn it is running. `taken` once the model has it;
@@ -230,6 +240,7 @@ export interface BotHomeHost {
     appSessionId: string,
     prompt: string,
     isCurrent: () => boolean,
+    fileBlocks?: PromptFileBlock[],
   ) => Promise<'taken' | 'declined' | 'unknown'>;
   /** Settles a delivery from what the chat's own harness, `provider`, keeps of it. */
   reconcile: (
@@ -246,10 +257,20 @@ function tookStop(stop: Promise<void>): Promise<boolean> {
   return Promise.race([stop.then(() => true), delay(STOP_WAIT_MS, false, { ref: false })]);
 }
 
+/** What differs between the hosts of two Bots. */
+export interface BotPlace {
+  botId: string;
+  isFirst: boolean;
+  /** Keeps a later Bot's folder apart from any other of the same name. */
+  folderSuffix: string;
+  keepAwake: (isOn: boolean) => void;
+}
+
 export function sessionManagerHomeHost(
   manager: SessionManager,
   projects: () => OpenProjects | undefined,
   canvases: () => Promise<CanvasWorkspace>,
+  { botId, folderSuffix, keepAwake }: BotPlace,
 ): BotHomeHost {
   /** Its open session, unless it is closing. */
   const openSession = (id: string) => {
@@ -264,7 +285,11 @@ export function sessionManagerHomeHost(
   const leadSaid = async (id: string) => leadWords(await latest(id));
   const chatSaid = async (id: string) => transcriptEnding(await latest(id)).reply;
   return {
-    news: chatNewsHost(manager, () => projects()?.projects, { isWorking, chatSaid, leadSaid }),
+    news: chatNewsHost(manager, () => projects()?.projects, botId, {
+      isWorking,
+      chatSaid,
+      leadSaid,
+    }),
     projects,
     leadSaid: async (id) => (await leadSaid(id)).slice(-LAST_REPLY_CHARS),
     startUserChat: userChatStarter(manager, canvases),
@@ -276,7 +301,7 @@ export function sessionManagerHomeHost(
       return Promise.resolve(true);
     },
     homeFolder: async (name, current) => {
-      const folder = join(botFolder(), sanitizeSegment(name) || 'bot');
+      const folder = join(botFolder(), `${sanitizeSegment(name) || 'bot'}${folderSuffix}`);
       // Fails on a folder that already holds files, so none are ever replaced.
       if (current !== undefined && current !== folder && existsSync(current)) {
         const automations = getAutomationManager();
@@ -291,7 +316,6 @@ export function sessionManagerHomeHost(
       await mkdir(folder, { recursive: true });
       return folder;
     },
-    knownFolders: () => manager.sidebarFolders(),
     reserve: (id) => manager.botChats.reserve(id),
     // Its persisted row counts too, but not a launch's reservation, which is still creating it.
     exists: (id) =>
@@ -343,28 +367,37 @@ export function sessionManagerHomeHost(
         await manager.lifecycle.close(id);
     },
     stopCount: (id) => manager.lifecycle.stopCount(id),
-    // The desktop app holds it for as long as this process runs.
-    keepAwake: (isOn) => {
-      process.send?.({ type: 'bot.keepAwake', isOn });
-    },
+    keepAwake,
+    // The guess in the composer and the tasks in the panel are the first Bot's alone.
     suggestions: manager.suggestions,
-    deliver: (id, prompt, isCurrent, deliveryId, prepare) =>
-      manager.lifecycle.deliverScheduled(id, prompt, isCurrent, { deliveryId, prepare }),
-    steer: (id, prompt, isCurrent) =>
+    deliver: (id, prompt, isCurrent, deliveryId, prepare, fileBlocks) =>
+      manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
+        deliveryId,
+        prepare,
+        fileBlocks,
+      }),
+    steer: (id, prompt, isCurrent, fileBlocks) =>
       new Promise((resolve, reject) => {
         let outcome: 'declined' | 'unknown' = 'declined';
         manager.lifecycle
-          .steerRunningTurn(id, prompt, isCurrent, false, {
-            accepted: () => {
-              outcome = 'unknown';
+          .steerRunningTurn(
+            id,
+            prompt,
+            isCurrent,
+            false,
+            {
+              accepted: () => {
+                outcome = 'unknown';
+              },
+              declined: () => {
+                outcome = 'declined';
+              },
+              acknowledged: () => {
+                resolve('taken');
+              },
             },
-            declined: () => {
-              outcome = 'declined';
-            },
-            acknowledged: () => {
-              resolve('taken');
-            },
-          })
+            fileBlocks,
+          )
           .then(() => {
             resolve(outcome);
           }, reject);
@@ -400,6 +433,7 @@ async function harnessStatuses(manager: SessionManager): Promise<ProviderStatus[
   const usable = catalog.filter(({ provider }) => harnessDefinition(provider).bot);
   return usable.map((status) => ({
     ...status,
+    message: probeMessage(status.readiness),
     ...(status.readiness === 'ready' && !isSignedIn(status) && { readiness: 'unauthenticated' }),
     ...(status.provider === 'droid' && { models: botDroidModels(status.models) }),
   }));
@@ -502,24 +536,6 @@ async function reconcileSegment(
   return found.includes('unknown') ? 'unknown' : 'not-delivered';
 }
 
-/** Home's first settings: the first harness Bot is signed in to and may use, on its default model and effort. */
-async function defaultHomeSettings(
-  host: BotHomeHost,
-  catalog: readonly ProviderStatus[],
-  delegation: Pick<BotDelegation, 'logins'>,
-): Promise<BotHomeSettings | undefined> {
-  for (const provider of BOT_HOME_HARNESSES) {
-    const status = catalog.find((item) => item.provider === provider);
-    if (status?.readiness !== 'ready' || !isLoginEnabled({ provider }, delegation)) continue;
-    const model =
-      status.models.find((item) => item.id === status.defaultModelId) ?? status.models.at(0);
-    if (!model || !(await host.canRunHome(provider))) continue;
-    const effort = model.defaultReasoningEffort;
-    return { login: { provider }, modelId: model.id, ...(effort && { reasoningEffort: effort }) };
-  }
-  return undefined;
-}
-
 /**
  * The user's queued messages go first, together, past any background hold, and
  * with them whatever the user did with a control, so Home never answers
@@ -529,25 +545,38 @@ async function defaultHomeSettings(
 function nextHomeInput(bot: BotRecord, now: number) {
   if (bot.home.queued.length > 0) {
     const heldUp = bot.holds.updates?.reason !== undefined && heldUntil(bot, 'updates') > now;
-    const items = heldUp ? bot.inbox : bot.inbox.filter(isControlNotice);
-    const words = userTurn(
-      bot.home.queued.map(({ messageId, text }) => {
+    const items = heldUp
+      ? // Never a tidy-up, which would pass the usage line with the user's message.
+        newsForHome(bot).filter(({ source }) => source !== 'tidy')
+      : bot.inbox.filter((item) => item.to === undefined && isControlNotice(item));
+    const { text: words, fileBlocks } = userTurn(
+      bot.home.queued.map(({ messageId, text, files }) => {
         const brief = briefOf(bot, messageId);
-        return { text: brief === undefined ? text : `${fromDroidex(brief)}\n\n${text}` };
+        return { files, text: brief === undefined ? text : `${fromDroidex(brief)}\n\n${text}` };
       }),
     );
     return {
+      fileBlocks,
       messageIds: bot.home.queued.map(({ messageId }) => messageId),
       itemIds: items.map(({ id }) => id),
       text: items.length > 0 ? `${inboxDigest(items, bot.commitments)}\n\n${words}` : words,
     };
   }
-  if (bot.inbox.length === 0 || heldUntil(bot, 'updates') > now) return undefined;
+  const news = newsForHome(bot);
+  if (news.length === 0 || heldUntil(bot, 'updates') > now) return undefined;
+  // A tidy-up is a turn of its own, after any other news.
+  const others = news.filter(({ source }) => source !== 'tidy');
+  const items = others.length > 0 ? others : news;
   return {
     messageIds: [],
-    itemIds: bot.inbox.map(({ id }) => id),
-    text: inboxDigest(bot.inbox, bot.commitments),
+    itemIds: items.map(({ id }) => id),
+    text: inboxDigest(items, bot.commitments),
   };
+}
+
+interface HomePrompt {
+  text: string;
+  fileBlocks?: PromptFileBlock[];
 }
 
 interface HomeTurn {
@@ -556,6 +585,8 @@ interface HomeTurn {
   /** The user's messages this turn answers; none for a background turn. */
   messageIds: readonly string[];
   sourceMessageId?: string;
+  /** It was given another Bot's answer. */
+  answersBot?: true;
   /** It turned a message down, so what the user sends now waits for the next turn. */
   declinedSteer?: true;
   /** The user's last edit of Bot's memory that this turn knows. */
@@ -578,6 +609,11 @@ export class BotRuntime {
   private draining?: Promise<void>;
   private pending = false;
   private turn?: HomeTurn;
+  /**
+   * The Home segment whose tidy-up turn may be running unseen, its copy of the
+   * notes gone. It writes none until Home takes another turn, which ends it.
+   */
+  private lostTidy?: string;
   /** Times in a row that Home could not open. */
   private refusals = 0;
   /** Home turns in a row that failed before they were done. */
@@ -587,6 +623,8 @@ export class BotRuntime {
   /** Resolves once the last message given to a running turn is settled in the store. */
   private steered = Promise.resolve();
   private stopped = false;
+  private changingPermissions = false;
+  private changingHomeSettings = 0;
   /** Ends the wait for a hand-over that may never come back. */
   private abandonHandOver?: () => void;
   /** Ends the wait for a turn that may never end. */
@@ -605,6 +643,10 @@ export class BotRuntime {
   private readonly takenPages = new Set<string>();
   private readonly awake: AwakeWhileWorking;
   private readonly quiet: QuietChildren;
+  /** The other Bots, set by the list of Bots that made this one. */
+  desk?: HelpDesk;
+  /** Answers what other Bots ask this one. */
+  readonly help: HelpRunner;
   /** This sidecar run, which holds the native callbacks of the decisions it opens. */
   private readonly runId = Date.now();
 
@@ -629,11 +671,16 @@ export class BotRuntime {
       watchOptions,
     );
     this.news = new ChatNews(service, host.news);
+    this.help = new HelpRunner(service, host, {
+      settle: async (id, outcome) => this.desk?.settle(id, outcome),
+      isStopped: () => this.stopped || this.changingPermissions,
+    });
     this.children = new BotChildLauncher(
       service,
       host,
       () => {
-        if (this.stopped) throw new Error('Bot is shutting down.');
+        if (this.stopped || this.changingPermissions)
+          throw new Error('Bot is not accepting work while permissions change.');
       },
       this.watches,
     );
@@ -692,14 +739,26 @@ export class BotRuntime {
    * background item, even over the quota line. The user typed it, so what it says
    * about using an app from now on counts, once.
    */
-  async send(text: string, requestId?: string, task?: SuggestedTaskRef): Promise<string> {
+  async send(
+    text: string,
+    requestId?: string,
+    task?: SuggestedTaskRef,
+    files?: string[],
+  ): Promise<string> {
     const tasks = this.host.suggestions?.botTasks;
-    const found = task && tasks?.find(task.workspace, task.key);
+    const botId = this.service.peek((bot) => bot.botId);
+    const found =
+      task && tasks?.find(task.workspace, task.key, { botId, isFirst: this.service.isFirst });
     const handed = task && { ...task, brief: found && handedOver(task.workspace, found) };
-    const { messageId, isNew } = await this.service.queueHomeMessage(text, requestId, handed);
+    const { messageId, isNew } = await this.service.queueHomeMessage(
+      text,
+      requestId,
+      handed,
+      files,
+    );
     if (isNew) {
       this.interactions?.followUser(text, (change) => this.service.recordNewSetting(change));
-      if (task) tasks?.hide(task.workspace, task.key);
+      if (task && found) tasks?.hide(task.workspace, task.key);
     }
     this.wake();
     if (isNew) await this.decisions?.freeHome();
@@ -775,7 +834,7 @@ export class BotRuntime {
   }
 
   /** A background update for Home, coalesced with the ones that arrive close to it. */
-  async notify(item: Omit<BotInboxItem, 'id' | 'at'>): Promise<string> {
+  async notify(item: NewInboxItem): Promise<string> {
     const id = await this.service.queueInboxItem(item, Date.now() + COALESCE_MS);
     this.wake();
     return id;
@@ -784,7 +843,13 @@ export class BotRuntime {
   /** `bot.home.updateSettings`: replies once recorded; fields still pending settle in later batches. */
   async updateHomeSettings(command: BotHomeSettingsCommand) {
     await this.start();
-    return this.homeSwitch.update(command);
+    if (this.changingPermissions) throw new Error('Wait for Bot permissions to finish changing.');
+    this.changingHomeSettings += 1;
+    try {
+      return await this.homeSwitch.update(command);
+    } finally {
+      this.changingHomeSettings -= 1;
+    }
   }
 
   /** `bot.decision.settle`: the user's choice, recorded before the request it answers is settled. */
@@ -843,15 +908,62 @@ export class BotRuntime {
   async updateDelegation(expectedRevision: number, input: BotDelegationUpdate): Promise<number> {
     const current = this.service.peek((bot) => bot.delegation);
     const delegation = await checkDelegation(input, current, this.host);
-    const seq = await this.service.updateDelegation(expectedRevision, delegation);
-    await this.interruptHeld();
+    const revision = this.service.peek(({ delegation: saved }) => saved.revision);
+    if (revision !== expectedRevision)
+      throw new BotMutationError('stale', 'The Bot record has changed. Read it and retry.', {
+        revision,
+      });
+    const changesAccess =
+      delegation.autonomy !== current.autonomy ||
+      delegation.anyFolder !== current.anyFolder ||
+      !isDeepStrictEqual(delegation.workspaces, current.workspaces);
+    if (!changesAccess) {
+      const seq = await this.service.updateDelegation(expectedRevision, delegation);
+      await this.interruptHeld();
+      this.wake();
+      return seq;
+    }
+    if (this.changingPermissions) throw new Error('Bot permissions are already changing.');
+    if (this.changingHomeSettings || this.homeSwitch.isChanging())
+      throw new Error('Wait for the Bot to finish changing its model before changing permissions.');
+    this.changingPermissions = true;
+    try {
+      await this.desk?.end({
+        asked: 'The permissions of the Bot that asked changed.',
+        received: 'Its permissions changed.',
+      });
+      const chats = this.service.peek(({ home, intents }) => [
+        ...(home.activeAppSessionId ? [home.activeAppSessionId] : []),
+        ...intents.flatMap(({ child }) => (child ? [child.appSessionId] : [])),
+      ]);
+      await Promise.all(
+        chats.filter((chat) => this.host.isLive(chat)).map((chat) => this.host.stop(chat)),
+      );
+      const seq = await this.service.updateDelegation(expectedRevision, delegation);
+      await this.interruptHeld();
+      return seq;
+    } finally {
+      this.changingPermissions = false;
+      this.wake();
+    }
+  }
+
+  /** What another Bot asked or answered was saved. */
+  helpChanged(): void {
     this.wake();
+  }
+
+  /** Whether the user lets this Bot ask other Bots. Off ends what it waits on. */
+  async setAsksBots(on: boolean): Promise<number> {
+    const seq = await this.service.setAsksBots(on);
+    if (!on) await this.desk?.end({ asked: 'Asking other Bots was turned off.' });
     return seq;
   }
 
   /** `bot.pause` and `bot.resume` */
   async setPaused(paused: boolean, requestId?: string): Promise<number> {
     const seq = await this.service.setPaused(paused, requestId);
+    if (paused) await this.desk?.end({ received: 'It was paused.' });
     await this.interruptHeld();
     this.wake();
     return seq;
@@ -893,8 +1005,9 @@ export class BotRuntime {
     revision: number,
     text: string,
     requestId?: string,
+    files?: string[],
   ): Promise<number> {
-    const seq = await this.service.steerCommitment(commitmentId, revision, text, requestId);
+    const seq = await this.service.steerCommitment(commitmentId, revision, text, requestId, files);
     this.wake();
     await this.decisions?.freeHome();
     return seq;
@@ -917,7 +1030,8 @@ export class BotRuntime {
   }: Extract<BotCommand, { type: 'bot.chat.updateSettings' }>) {
     await this.start();
     const requireCurrent = () => {
-      if (this.stopped) throw new Error('Bot is shutting down.');
+      if (this.stopped || this.changingPermissions)
+        throw new Error('Bot is not accepting changes while permissions change.');
       const child = this.service.peek((bot) => startedChild(bot, chat));
       if (!child)
         throw new BotMutationError('not-found', 'That chat has stopped or not started yet.');
@@ -944,17 +1058,38 @@ export class BotRuntime {
 
   /** `bot.chat.stop` */
   async stopChat(chat: string, epoch: number): Promise<number> {
-    const seq = await this.service.stopChildByUser(chat, epoch);
-    await this.closeStopped([chat]);
+    const { value: chats, seq } = await this.service.stopChildByUser(chat, epoch);
+    await this.closeStopped(chats);
     return seq;
   }
 
   /** Whether a step of Home or a writer child runs without the user, by its autonomy (Section 4.3), or one of a chat they handed to Bot. */
   allowStep(chat: string, approval: ProviderApprovalRequest): boolean {
+    if (this.changingPermissions) return false;
+    const answering = this.help.autonomyOf(chat);
+    if (answering !== undefined) return this.allowAnswerStep(answering, approval);
     return (
       this.decisions?.allowStep(chat, approval) === true ||
       this.userApprovals?.allowStep(chat, approval) === true
     );
+  }
+
+  permissionLevel(chat?: string): Autonomy {
+    if (this.changingPermissions) return 'off';
+    return (
+      (chat === undefined ? undefined : this.help.autonomyOf(chat)) ??
+      this.service.peek(({ delegation }) => delegation.autonomy ?? 'high')
+    );
+  }
+
+  /** What the chat that answers another Bot runs by itself. It never puts a card to the user. */
+  private allowAnswerStep(autonomy: Autonomy, approval: ProviderApprovalRequest): boolean {
+    if (approval.request.app) return false;
+    const { homeFolder, delegation } = this.service.peek((bot) => bot);
+    if (homeFolder === undefined) return false;
+    const folders = delegation.anyFolder ? undefined : delegation.workspaces;
+    const own = { cwd: homeFolder, passes: HOME_PASSES, folders };
+    return allowedMerges(approval, own, autonomy)?.length === 0;
   }
 
   /** Before a writer child's step waits on the user, a grant the user issued may let it run once. */
@@ -967,6 +1102,7 @@ export class BotRuntime {
     this.observeHome(event);
     const decisions = this.decisions;
     if (this.stopped) return;
+    if (this.observeAnswering(event)) return;
     this.news.observe(event);
     this.observePage(event);
     if (event.type === 'event.appended') this.quiet.heard(event.event.appSessionId);
@@ -1008,6 +1144,28 @@ export class BotRuntime {
     }
   }
 
+  /** Nobody can answer what the chat that answers another Bot asks for, so it is refused. */
+  private observeAnswering(event: ServerEvent): boolean {
+    if (event.type === 'session.closed') {
+      this.help.broke(event.appSessionId, 'Its chat closed before it answered.');
+    } else if (event.type === 'approval.requested') {
+      const { appSessionId, requestId } = event.request;
+      if (!this.help.isSession(appSessionId)) return false;
+      this.interactions
+        ?.respondToApproval(appSessionId, requestId, 'refuse')
+        .catch((error: unknown) => {
+          console.error('Bot could not refuse a step of an answering chat', error);
+        });
+      return true;
+    } else if (event.type === 'question.requested') {
+      const { appSessionId } = event.question;
+      if (!this.help.isSession(appSessionId)) return false;
+      this.help.broke(appSessionId, 'It needed to ask the user something first.');
+      return true;
+    }
+    return false;
+  }
+
   /** A Bot chat's turn ended by itself, so a child that still owes a report has stopped without one. */
   chatTurnEnded(chat: string, reply: string, error?: string): void {
     if (chat === this.activeSegment()) {
@@ -1015,6 +1173,10 @@ export class BotRuntime {
       return;
     }
     if (this.stopped) return;
+    if (this.help.isSession(chat)) {
+      this.help.turnEnded(chat, reply, error);
+      return;
+    }
     const child = this.service.peek((bot) => activeChild(bot, chat));
     if (child) void this.watches.findPr(child);
     const delivery = lastDelivery(this.service, chat);
@@ -1059,6 +1221,7 @@ export class BotRuntime {
     };
     if (error === undefined) {
       this.failures = 0;
+      this.service.finishTidy().catch(failed);
       // Home works again, so what waited is checked against its account anew.
       if (this.service.peek(({ holds }) => holds.updates))
         this.service.endHomeHold('updates').catch(failed);
@@ -1100,11 +1263,11 @@ export class BotRuntime {
     if (this.recovered && !this.stopped) {
       this.watches.sync();
       this.userApprovals?.committed();
-      this.host.suggestions?.botChanged(this.service.peek(homeReply));
-      this.host.suggestions?.botTasks.follows(this.service.peek(followedPullRequests));
-      this.children.startDue(async (chat, reason) => {
-        if (!this.stopped) await this.service.lineBroke(chat, reason);
-      });
+      // Both keep one Bot's news, the first one's.
+      if (this.service.isFirst) {
+        this.host.suggestions?.botChanged(this.service.peek(homeReply));
+        this.host.suggestions?.botTasks.follows(this.service.peek(followedPullRequests));
+      }
     }
     this.decisions?.releaseStale().catch((error: unknown) => {
       console.error('Bot could not release a withdrawn request', error);
@@ -1114,14 +1277,15 @@ export class BotRuntime {
   private noteWorking(): void {
     const { isWorking } = this.host;
     this.awake.note(
-      this.service.peek(
-        ({ home, intents }) =>
-          (home.activeAppSessionId !== undefined && isWorking(home.activeAppSessionId)) ||
-          intents.some(
-            (intent) =>
-              intent.child && isActiveChildIntent(intent) && isWorking(intent.child.appSessionId),
-          ),
-      ),
+      this.help.working ||
+        this.service.peek(
+          ({ home, intents }) =>
+            (home.activeAppSessionId !== undefined && isWorking(home.activeAppSessionId)) ||
+            intents.some(
+              (intent) =>
+                intent.child && isActiveChildIntent(intent) && isWorking(intent.child.appSessionId),
+            ),
+        ),
     );
   }
 
@@ -1134,6 +1298,7 @@ export class BotRuntime {
     this.awake.stop();
     this.quiet.stop();
     this.news.stop();
+    this.help.stop();
     this.decisions?.stop();
   }
 
@@ -1149,6 +1314,33 @@ export class BotRuntime {
     return this.service.peek(nextBotDeadline) === undefined ? 0 : 1;
   }
 
+  /** Whether this Bot's Home, one of its agents or its next Home segment is this session. */
+  owns(chat: string): boolean {
+    return (
+      this.help.isSession(chat) ||
+      this.homeSwitch.isCandidate(chat) ||
+      this.service.peek(
+        (bot) =>
+          bot.home.activeAppSessionId === chat ||
+          bot.handoffTo === chat ||
+          chatProvider(bot, chat) !== undefined,
+      )
+    );
+  }
+
+  /** Stops everything a removed Bot was doing. Its files and folders stay. */
+  async endAll(): Promise<void> {
+    this.stop();
+    const { home, segments, intents } = this.service.readRecord();
+    const chats = new Set([
+      ...(home.activeAppSessionId ? [home.activeAppSessionId] : []),
+      ...segments.map(({ appSessionId }) => appSessionId),
+      ...intents.flatMap(({ child }) => (child ? [child.appSessionId] : [])),
+    ]);
+    await this.closeStopped([...chats].filter((chat) => this.host.isLive(chat)));
+    await Promise.race([this.settled(), delay(STOP_WAIT_MS, undefined, { ref: false })]);
+  }
+
   /** What the user would miss with DROIDEX closed. */
   remindersAhead(): RemindersAhead | undefined {
     return this.service.peek(remindersAhead);
@@ -1156,22 +1348,33 @@ export class BotRuntime {
 
   /** What a Bot session opens with. Only Home's active segment or its candidate replacement opens. */
   serve(appSessionId: string, role: BotToolRole): BotSessionServe {
+    if (this.changingPermissions) throw new Error('Bot permissions are changing.');
     if (role !== 'home') return this.serveChild(appSessionId, role);
     const bot = this.service.readRecord();
+    // None of its Bot tools work there, so it neither asks on nor writes a note.
+    if (this.help.isSession(appSessionId)) return { guidance: helpGuidance(bot), handlers: {} };
     if (
       bot.home.activeAppSessionId !== appSessionId &&
       !this.homeSwitch.isCandidate(appSessionId)
     ) {
       throw new Error('This Bot Home segment is no longer active, so it was not opened.');
     }
-    this.told.set(appSessionId, { settings: settingsKey(bot) });
+    const skills = skillsGuidance(bot.skills);
+    this.told.set(appSessionId, { settings: settingsKey(bot), skills });
+    const requireCurrent = () => {
+      if (this.stopped || this.changingPermissions || this.activeSegment() !== appSessionId) {
+        throw new Error('This Home segment is no longer active; nothing was changed.');
+      }
+    };
     return {
       home: {
+        botId: bot.botId,
+        isFirst: this.service.isFirst,
         name: () => this.service.peek(botName),
         said: (words) => this.service.peek((bot) => userWords(bot, words)),
         sent: (chat) => this.news.follow(chat, 'You messaged it.'),
       },
-      guidance: homeGuidance(bot),
+      guidance: homeGuidance(bot, skills),
       handlers: homeToolHandlers({
         service: this.service,
         children: this.children,
@@ -1182,12 +1385,15 @@ export class BotRuntime {
         news: this.news,
         library: this.library,
         cancelItem: (...item) => this.cancelCommitment(...item),
-        requireCurrent: () => {
-          if (this.stopped || this.activeSegment() !== appSessionId) {
-            throw new Error('This Home segment is no longer active; nothing was changed.');
-          }
+        requireCurrent,
+        requireNotes: () => {
+          requireCurrent();
+          if (this.lostTidy === appSessionId)
+            throw new Error('This tidy-up could not be confirmed, so it changes no note.');
         },
         turn: () => (this.turn?.segment === appSessionId ? this.turn : undefined),
+        desk: this.desk,
+        autonomy: () => this.permissionLevel(),
       }),
     };
   }
@@ -1204,6 +1410,7 @@ export class BotRuntime {
       const current = binding();
       if (
         this.stopped ||
+        this.changingPermissions ||
         current?.child?.epoch !== child.epoch ||
         current.state === 'cancelled' ||
         current.state === 'failed' ||
@@ -1225,6 +1432,19 @@ export class BotRuntime {
         requireChildDispatch(bot, child);
       });
     };
+    const context: ChildToolContext = {
+      service: this.service,
+      library: this.library,
+      watches: this.watches,
+      child,
+      requireCurrent,
+      checkWorkspace,
+      requireDispatch,
+      wake: () => {
+        this.wake();
+      },
+    };
+    const { children, decisions, host } = this;
     return {
       guidance: childGuidance(role, child),
       validateWorkspace: async (cwd) => {
@@ -1233,19 +1453,10 @@ export class BotRuntime {
         await checkWorkspace();
         requireDispatch();
       },
-      handlers: childToolHandlers({
-        service: this.service,
-        library: this.library,
-        watches: this.watches,
-        decisions: this.decisions,
-        child,
-        requireCurrent,
-        checkWorkspace,
-        requireDispatch,
-        wake: () => {
-          this.wake();
-        },
-      }),
+      handlers: {
+        ...childToolHandlers(context),
+        ...(role === 'writer' && helperToolHandlers({ ...context, children, decisions, host })),
+      },
     };
   }
 
@@ -1263,7 +1474,9 @@ export class BotRuntime {
   }
 
   private async openHome(catalog: ReturnType<BotHomeHost['catalog']>): Promise<void> {
-    const ready = await this.isLoginReady(this.service.peek(({ home }) => home.settings));
+    if (this.changingPermissions) return;
+    const login = await this.readLogin(this.service.peek(({ home }) => home.settings));
+    const ready = login?.readiness === 'ready';
     await this.homeSwitch.prepareSegment();
     const active = this.activeSegment() ?? (await this.startSegment(await catalog));
     if (ready && active && this.host.exists(active) && !this.host.isLive(active)) {
@@ -1276,9 +1489,10 @@ export class BotRuntime {
   }
 
   /** A harness can open without an account, so Home's sign-in is checked before its runtime starts. */
-  private async isLoginReady(settings: BotHomeSettings | undefined): Promise<boolean> {
-    if (!settings) return false;
-    return (await this.host.loginStatus(settings.login))?.readiness === 'ready';
+  private async readLogin(
+    settings: BotHomeSettings | undefined,
+  ): Promise<HomeLoginStatus | undefined> {
+    return settings && this.host.loginStatus(settings.login);
   }
 
   /** Closes chats whose binding a committed stop already ended. One that will not close can no longer act. */
@@ -1348,6 +1562,7 @@ export class BotRuntime {
         if (this.stopped) return;
         await this.notify({
           source: 'child',
+          about: child.appSessionId,
           commitmentId: child.commitmentId,
           key: `launch:${child.appSessionId}`,
           text: `Child ${child.appSessionId} could not resume its launch. ${errMsg(error)}`,
@@ -1399,6 +1614,7 @@ export class BotRuntime {
   private wake(): void {
     if (this.stopped) return;
     this.pending = true;
+    if (this.changingPermissions) return;
     this.draining ??= this.drain().finally(() => {
       this.draining = undefined;
       if (this.pending) this.wake();
@@ -1406,7 +1622,7 @@ export class BotRuntime {
   }
 
   private async drain(): Promise<void> {
-    while (this.pending && !this.stopped) {
+    while (this.pending && !this.stopped && !this.changingPermissions) {
       this.pending = false;
       try {
         await this.deliverNext();
@@ -1416,9 +1632,21 @@ export class BotRuntime {
     }
   }
 
+  /** Hands each agent what is new of its helpers, whatever Home does meanwhile. */
+  private async tellOwners(): Promise<void> {
+    const { service, host } = this;
+    await Promise.all(
+      Array.from(service.peek(newsForOwners), ([chat, news]) =>
+        tellOwner({ service, host }, chat, news),
+      ),
+    );
+  }
+
   private async deliverNext(): Promise<void> {
     if (!this.recovered) return;
+    this.help.pump();
     await this.service.fireDue(Date.now(), this.host.isWorking);
+    await this.tellOwners();
     if (this.turn) {
       await this.steerTurn(this.turn);
       return;
@@ -1451,6 +1679,7 @@ export class BotRuntime {
     const claim = this.service.readRecord();
     const isCurrent = () =>
       !this.stopped &&
+      !this.changingPermissions &&
       this.service.peek(
         (current) =>
           !(background && current.paused) &&
@@ -1468,10 +1697,20 @@ export class BotRuntime {
       deliveryId,
       messageIds,
       memoryRevision: claim.memory.userRevision,
+      // One woken by another Bot's answer asks nothing on, so two Bots cannot go round.
+      ...(claim.inbox.some((item) => item.source === 'bot' && input.itemIds.includes(item.id)) && {
+        answersBot: true,
+      }),
+      // What the user sends during a tidy-up waits for a turn of its own.
+      ...(claim.tidy?.run && { declinedSteer: true }),
       ...(sourceMessageId && { sourceMessageId }),
     };
     const work = openWork(claim, this.host.isWorking);
-    const prompt = this.withContext(claim, segment, work, input.text);
+    const skills = skillsGuidance(claim.skills);
+    const prompt = {
+      text: this.withContext(claim, segment, { work, skills }, input.text),
+      fileBlocks: input.fileBlocks,
+    };
     const abandoned = new Promise<AutomationDeliveryReceipt>((resolve) => {
       this.abandonHandOver = () => {
         resolve({ status: 'cancelled' });
@@ -1484,7 +1723,9 @@ export class BotRuntime {
     // The user restarted Home meanwhile, which settled this delivery.
     if (this.service.peek(({ delivery }) => delivery?.deliveryId) !== deliveryId) return;
     if (receipt.status !== 'accepted') this.turn = undefined;
-    await this.settle(segment, deliveryId, receipt, { settings: settingsKey(claim), work });
+    if (receipt.status === 'unknown' && claim.tidy?.run) this.lostTidy = segment;
+    const knows = { settings: settingsKey(claim), skills, work };
+    await this.settle(segment, deliveryId, receipt, knows);
   }
 
   /** What the user sends while Home works goes into that turn, which takes it between two steps. */
@@ -1500,7 +1741,7 @@ export class BotRuntime {
     // Not claimed as the turn ends or Home is about to move: the next turn takes it.
     if (!(await this.service.claimHomeDelivery(claim))) return;
     // Not awaited: the turn may work for long before it takes this, and Stop waits for the drain.
-    this.steered = this.steer(turn, claim, input.text)
+    this.steered = this.steer(turn, claim, input)
       .catch((error: unknown) => {
         console.error('Bot could not settle a message for its running turn', error);
       })
@@ -1512,17 +1753,19 @@ export class BotRuntime {
   private async steer(
     turn: HomeTurn,
     { deliveryId, segment, messageIds, itemIds }: BotHomeDelivery,
-    text: string,
+    { text, fileBlocks }: HomePrompt,
   ): Promise<void> {
     const isCurrent = () =>
       !this.stopped &&
       this.turn === turn &&
       // What the user took back meanwhile goes to Home no more.
       this.service.peek(({ inbox }) => itemIds.every((id) => inbox.some((item) => item.id === id)));
-    const outcome = await this.host.steer(segment, text, isCurrent).catch((error: unknown) => {
-      console.error('Bot could not hand its running turn a message', error);
-      return 'unknown' as const;
-    });
+    const outcome = await this.host
+      .steer(segment, text, isCurrent, fileBlocks)
+      .catch((error: unknown) => {
+        console.error('Bot could not hand its running turn a message', error);
+        return 'unknown' as const;
+      });
     if (outcome === 'declined') {
       turn.declinedSteer = true;
       await this.service.settleHomeDelivery(deliveryId, 'held');
@@ -1544,16 +1787,40 @@ export class BotRuntime {
   private async handOver(
     bot: BotRecord,
     segment: string,
-    prompt: string,
+    prompt: HomePrompt,
     deliveryId: string,
     isCurrent: () => boolean,
   ): Promise<AutomationDeliveryReceipt> {
     try {
-      if (!this.host.isLive(segment) && !(await this.isLoginReady(bot.home.settings)))
-        return { status: 'unavailable', error: 'Its account is not signed in.' };
-      return this.host.exists(segment)
-        ? await this.host.deliver(segment, prompt, isCurrent, deliveryId)
-        : await this.createSegment(bot, segment, prompt, deliveryId, isCurrent);
+      if (!this.host.isLive(segment)) {
+        const login = await this.readLogin(bot.home.settings);
+        if (login?.readiness === 'unauthenticated')
+          return { status: 'unavailable', error: 'Its account is not signed in.' };
+        if (login?.readiness !== 'ready')
+          return { status: 'unavailable', error: 'Its agent is not ready.' };
+      }
+      if (this.host.exists(segment)) {
+        if (!this.host.isLive(segment)) await this.host.resume(segment);
+        if (!isCurrent()) return { status: 'cancelled' };
+        const autonomy = this.service.peek(
+          ({ delegation }) => delegation.autonomy ?? HOME_AUTONOMY,
+        );
+        if (
+          this.host.summary(segment)?.autonomy !== autonomy &&
+          !(await this.host.setAutonomy(segment, autonomy))
+        )
+          return { status: 'unavailable', error: 'Its permissions could not be applied.' };
+        if (!isCurrent()) return { status: 'cancelled' };
+        return await this.host.deliver(
+          segment,
+          prompt.text,
+          isCurrent,
+          deliveryId,
+          undefined,
+          prompt.fileBlocks,
+        );
+      }
+      return await this.createSegment(bot, segment, prompt, deliveryId, isCurrent);
     } catch (error) {
       console.error('Bot could not hand Home its turn', error);
       return { status: 'unknown', error: errMsg(error) };
@@ -1571,7 +1838,7 @@ export class BotRuntime {
       !pool &&
       this.host.exists(segment) &&
       !this.host.isLive(segment) &&
-      (await this.isLoginReady(settings))
+      (await this.readLogin(settings))?.readiness === 'ready'
     ) {
       // Opening Home lists its account's models, and spends nothing.
       await this.host.resume(segment).catch((error: unknown) => {
@@ -1604,7 +1871,7 @@ export class BotRuntime {
   private withContext(
     bot: BotRecord,
     segment: string,
-    work: string | undefined,
+    { work, skills }: Pick<HomeKnows, 'work' | 'skills'>,
     text: string,
   ): string {
     const told = this.host.isLive(segment) ? this.told.get(segment) : undefined;
@@ -1616,6 +1883,7 @@ export class BotRuntime {
       fromDroidex(`It is ${localTime(Date.now())}.`),
       isFirst ? FIRST_MEETING : undefined,
       told && told.settings !== settingsKey(bot) ? settingsNotice(bot) : undefined,
+      told && told.skills !== skills ? skillsNotice(skills) : undefined,
       bot.handoffTo === segment ? homeCheckpoint(bot) : undefined,
       work === told?.work ? undefined : (work ?? NOTHING_OPEN),
       text,
@@ -1627,7 +1895,7 @@ export class BotRuntime {
   private async createSegment(
     bot: BotRecord,
     segment: string,
-    prompt: string,
+    prompt: HomePrompt,
     deliveryId: string,
     isCurrent: () => boolean,
   ): Promise<AutomationDeliveryReceipt> {
@@ -1639,7 +1907,8 @@ export class BotRuntime {
       const started = await this.host.create(homeCommand(settings, bot), segment, {
         botTools: botToolSet('home'),
         firstTurn: {
-          prompt: () => prompt,
+          prompt: () => prompt.text,
+          fileBlocks: prompt.fileBlocks,
           isCurrent,
           deliveryId,
           dispatched: (receipt) => {
@@ -1679,6 +1948,7 @@ export class BotRuntime {
     switch (receipt.status) {
       case 'accepted':
         this.refusals = 0;
+        this.lostTidy = undefined;
         this.told.set(segment, told);
         // Hooked first, so the turn's end frees Home even if the receipt write fails.
         this.turnEnded = Promise.race([

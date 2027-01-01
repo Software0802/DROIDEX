@@ -1,3 +1,4 @@
+import { useBotClient } from '../../../features/bot/bot';
 import type { BotFileRef } from '@droidex/protocol';
 import { ArtifactThumbnailStage } from '../../../features/library/ArtifactCard';
 import { useLibrary } from '../../../features/library/useLibrary';
@@ -5,6 +6,7 @@ import { openFile } from './FilesTab';
 
 /** Something a job made, as a small picture of it. Pressing it opens it. */
 export function MadeFile({ made }: { made: Extract<BotFileRef, { kind: 'library' }> }) {
+  const bot = useBotClient();
   const { snapshot, objectUrl } = useLibrary();
   const artifact = snapshot?.artifacts.find(({ id }) => id === made.artifactId);
   if (!artifact) return null;
@@ -12,7 +14,7 @@ export function MadeFile({ made }: { made: Extract<BotFileRef, { kind: 'library'
     <button
       type="button"
       onClick={() => {
-        void openFile(made);
+        void openFile(bot, made);
       }}
       className="block w-56 max-w-full overflow-hidden rounded-lg bg-surface text-left shadow-sm transition-shadow duration-quick ease-out hover:shadow-md"
     >

@@ -6,7 +6,7 @@ import {
   type ProviderKind,
 } from '@droidex/protocol';
 
-import type { ProjectRecord, ProjectWake } from './types.js';
+import type { ProjectRecord, ProjectTask, ProjectWake } from './types.js';
 
 export const PROJECT_PROSE_GUIDE =
   'In anything a person reads, call a task by its title and a worker by its own title or its task’s title. Ids like T1 and W2 and role names belong only in tool arguments and file paths.';
@@ -108,7 +108,15 @@ function field(key: string, value: string): string {
 
 // PLAN.md
 
-const PLAN_KEYS = ['owner', 'harness', 'order', 'reviews', 'done when', 'assumptions'] as const;
+const PLAN_KEYS = [
+  'owner',
+  'harness',
+  'order',
+  'depends on',
+  'reviews',
+  'done when',
+  'assumptions',
+] as const;
 
 export function renderPlan(plan: ProjectPlan): string {
   return [
@@ -118,8 +126,9 @@ export function renderPlan(plan: ProjectPlan): string {
       '',
       `## ${task.id}: ${task.title}`,
       field('owner', task.owner),
-      `harness: ${task.harness}`,
+      ...(task.harness ? [`harness: ${task.harness}`] : []),
       `order: ${String(task.order)}`,
+      ...(task.dependsOn ? [`depends on: ${task.dependsOn.join(', ') || 'none'}`] : []),
       ...(task.reviews ? [`reviews: ${task.reviews}`] : []),
       field('done when', task.doneWhen),
       ...(task.assumptions.length
@@ -152,14 +161,11 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
     const owner = values.get('owner');
     const taskHarness = harness(values.get('harness'));
     const order = values.get('order');
+    const dependencies = values.get('depends on');
     const reviews = values.get('reviews');
     const doneWhen = values.get('done when');
     const assumptions = list(values.get('assumptions') ?? '');
     if (!owner) problems.push(`${id} needs an "owner:" line naming its role, such as builder.`);
-    if (!taskHarness)
-      problems.push(
-        `${id} needs a "harness:" line naming one of ${PROJECT_HARNESSES.join(', ')}; it has "${values.get('harness') ?? ''}".`,
-      );
     if (!order || !/^[1-9]\d*$/.test(order) || !Number.isSafeInteger(Number(order)))
       problems.push(`${id} needs an "order:" line with a whole number from 1.`);
     if (reviews !== undefined && !TASK_ID.test(reviews))
@@ -168,28 +174,55 @@ export function parsePlan(text: string): Parsed<ProjectPlan> {
       problems.push(`${id} needs a "done when:" line with a check someone can run or see.`);
     if (!assumptions)
       problems.push(`${id} needs "assumptions:" with "- " lines, or the word none.`);
-    if (owner && taskHarness && order && doneWhen && assumptions)
+    if (owner && order && doneWhen && assumptions)
       tasks.push({
         id,
         title: title.trim(),
         owner,
-        harness: taskHarness,
+        ...(taskHarness && { harness: taskHarness }),
         order: Number(order),
+        ...(dependencies !== undefined && {
+          dependsOn: dependencies === 'none' ? [] : dependencies.split(',').map((id) => id.trim()),
+        }),
         ...(reviews ? { reviews } : {}),
         doneWhen,
         assumptions,
       });
   }
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  function visit(task: ProjectPlanTask) {
+    if (visited.has(task.id)) return;
+    if (visiting.has(task.id)) {
+      problems.push(
+        `Circular dependency at ${task.id}. When only part of a task gives what the other needs, split that part into its own task, or fold the waiter into the task it waits on; remove a dependency only when it names the wrong task.`,
+      );
+      return;
+    }
+    visiting.add(task.id);
+    for (const id of task.dependsOn ?? []) {
+      const dependency = byId.get(id);
+      if (dependency) visit(dependency);
+      else problems.push(`${task.id} depends on "${id}", which is not in the plan.`);
+    }
+    visiting.delete(task.id);
+    visited.add(task.id);
+  }
+  // Older plans used order as a barrier. Preserve those dependencies on the next edit.
   for (const task of tasks) {
+    if (task.dependsOn === undefined) {
+      const earlier = tasks.filter((other) => other.order < task.order);
+      if (earlier.length) task.dependsOn = earlier.map((other) => other.id);
+    }
+  }
+  for (const task of tasks) {
+    visit(task);
     if (!task.reviews) continue;
     const reviewed = tasks.find((other) => other.id === task.reviews);
     if (task.reviews === task.id) problems.push(`${task.id} cannot review itself.`);
     else if (!reviewed)
       problems.push(`${task.id} reviews ${task.reviews}, which is not in the plan.`);
-    else if (reviewed.harness === task.harness)
-      problems.push(
-        `${task.id} reviews ${reviewed.id} on the same harness (${task.harness}); a review runs on another harness.`,
-      );
   }
   return result(problems, { goal: goal ?? '', tasks });
 }
@@ -213,12 +246,17 @@ const TEAM_SECTIONS = ['Rules', 'Decisions', 'Routing'] as const;
 
 function teamBullets(lines: Line[], problems?: string[]) {
   const entries: Line[] = [];
+  let blank = '';
   for (const { number, text: line } of lines) {
-    if (!line.trim()) continue;
+    if (!line.trim()) {
+      blank += '\n';
+      continue;
+    }
     if (line.startsWith('- ')) entries.push({ number, text: line.slice(2).trim() });
     else if (line.startsWith('  ') && entries.length)
-      entries[entries.length - 1].text += `\n${line.slice(2)}`;
+      entries[entries.length - 1].text += `${blank}\n${line.slice(2)}`;
     else problems?.push(`TEAM.md, line ${String(number)}: each entry is a "- " line.`);
+    blank = '';
   }
   return entries;
 }
@@ -255,19 +293,6 @@ function teamRoute(entry: string): TeamRoute | undefined {
   if (!harnesses.every((kind) => kind !== undefined) || new Set(harnesses).size < harnesses.length)
     return undefined;
   return { kind: route[1].trim(), harnesses };
-}
-
-/** Ranking can use complete preferences while the rest of TEAM.md is still a draft. */
-export function parseTeamRouting(text: string): TeamRoute[] {
-  const routing: TeamRoute[] = [];
-  for (const section of sections(lines(text)).found) {
-    if (section.heading.text.slice(3).trim() !== 'Routing') continue;
-    for (const { text } of teamBullets(section.lines)) {
-      const route = teamRoute(text);
-      if (route) routing.push(route);
-    }
-  }
-  return routing;
 }
 
 export function parseTeam(text: string): Parsed<Team> {
@@ -309,7 +334,7 @@ export function renderTeam(team: Team): string {
 
 export function editTeamLine(
   content: string,
-  section: 'rules' | 'decisions' | 'routing',
+  section: 'rules' | 'decisions',
   text: string,
   replaces?: string,
 ): string {
@@ -335,6 +360,28 @@ export function editTeamLine(
     const terminated = /[\r\n]$/.test(raw[group.last - 1]);
     raw.splice(group.last, 0, terminated ? `- ${text}${eol}` : `${eol}- ${text}`);
   }
+  return raw.join('');
+}
+
+/** Replaces one section's lines and leaves every other line as it was. */
+export function setTeamSection(
+  content: string,
+  section: 'rules' | 'decisions',
+  entries: readonly string[],
+): string {
+  const problems: string[] = [];
+  const items = teamEntries(content, problems);
+  const group = items.get(section === 'rules' ? 'Rules' : 'Decisions');
+  if (problems.length || !group) throw new Error(problems.join('\n') || 'TEAM.md is incomplete.');
+  const raw = content.split(/(?<=\n)|(?<=\r)(?!\n)/);
+  const heading = raw[group.heading.number - 1];
+  const eol = /[\r\n]+$/.exec(heading)?.[0] ?? '\n';
+  const lines = entries.map((entry) => `- ${entry.split('\n').join(`${eol}  `)}${eol}`);
+  raw.splice(
+    group.heading.number - 1,
+    group.last - group.heading.number + 1,
+    ...[/[\r\n]$/.test(heading) ? heading : `${heading}${eol}`, ...lines],
+  );
   return raw.join('');
 }
 
@@ -560,7 +607,7 @@ export function renderLead(record: ProjectRecord, plan: ProjectPlan | undefined)
   const tasks =
     plan?.tasks.map((task) => ({
       ...task,
-      resolved: states.get(task.id)?.resolvedSummary,
+      record: states.get(task.id),
       state: states.get(task.id)?.state ?? 'planned',
     })) ?? [];
   return [
@@ -580,7 +627,7 @@ export function renderLead(record: ProjectRecord, plan: ProjectPlan | undefined)
     ...(tasks.length
       ? tasks.map(
           (task) =>
-            `  ${task.id} ${task.title}, ${task.harness}, ${task.state}, tasks/${task.id}/HANDOFF.md${task.resolved ? `, verified: ${task.resolved}` : ''}`,
+            `  ${task.id} ${task.title}, ${task.state}, tasks/${task.id}/HANDOFF.md${closingNote(task.record)}`,
         )
       : ['  none']),
     `waiting on you: ${record.waiting.length ? '' : 'none'}`.trimEnd(),
@@ -595,6 +642,14 @@ export function renderLead(record: ProjectRecord, plan: ProjectPlan | undefined)
     PROJECT_PROSE_GUIDE,
     '',
   ].join('\n');
+}
+
+function closingNote(task: ProjectTask | undefined): string {
+  if (!task?.resolvedSummary) return '';
+  let how = 'verified';
+  if (task.cancelled) how = 'cancelled';
+  else if (task.unaccepted) how = 'done, not accepted';
+  return `, ${how}: ${task.resolvedSummary}`;
 }
 
 /** The earliest timed wake, else the first pull request watched. */

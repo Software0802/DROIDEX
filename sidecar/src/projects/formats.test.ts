@@ -7,7 +7,6 @@ import {
   parsePlan,
   parseReport,
   parseTeam,
-  parseTeamRouting,
   renderBrief,
   renderReport,
   type Brief,
@@ -51,6 +50,16 @@ test('a plan reads its tasks, with values that run over several lines', () => {
   assert.equal(parsed.tasks[1]?.reviews, 'T1');
 });
 
+test('explicit dependencies override legacy order and reject cycles and missing tasks', () => {
+  const later = task('T2').replace('order: 1', 'order: 2');
+  assert.deepEqual(value(parsePlan(plan(task('T1'), later))).tasks[1].dependsOn, ['T1']);
+  const independent = later.replace('order: 2', 'order: 2\ndepends on: none');
+  assert.deepEqual(value(parsePlan(plan(task('T1'), independent))).tasks[1].dependsOn, []);
+  const first = task('T1', 'droid', 'depends on: T2\n');
+  assert.match(problems(parsePlan(plan(first, later))).join(), /Circular dependency/);
+  assert.match(problems(parsePlan(plan(first))).join(), /not in the plan/);
+});
+
 test('replacing a rule with an existing one removes only the superseded line', () => {
   const content =
     '# TEAM\r\n## Decisions  \r\n- Keep   \r\n  this\r\n\r\n## Rules\r\n- Old\r\n- New\r\n## Routing';
@@ -62,7 +71,7 @@ test('replacing a rule with an existing one removes only the superseded line', (
   );
 });
 
-test('routing reads wrapped preferences in both complete and draft teams', () => {
+test('a team written with routing lines still opens', () => {
   const routes = `## Routing
 - builder:
   opencode, devin
@@ -72,7 +81,6 @@ test('routing reads wrapped preferences in both complete and draft teams', () =>
     { kind: 'builder', harnesses: ['opencode', 'devin'] },
     { kind: 'reviews', harnesses: ['codex', 'claude'] },
   ];
-  assert.deepEqual(parseTeamRouting(routes), expected);
   assert.deepEqual(value(parseTeam(`# TEAM\n## Rules\n## Decisions\n${routes}`)).routing, expected);
 });
 

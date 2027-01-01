@@ -1,4 +1,5 @@
 import type { Action } from '../../hooks/useStore';
+import { separatePromptFiles } from '../../lib/promptMentions';
 import type { QueuedPrompt } from '../../lib/promptQueue';
 import {
   beginSteerWithdrawal,
@@ -6,7 +7,9 @@ import {
   localSteersOf,
   takeSteerPrompt,
 } from '../../lib/localSteers';
-import type { ProviderMention, SessionSummary } from '@droidex/protocol';
+import type { ServerEvent, SessionSummary } from '@droidex/protocol';
+
+type Withdrawal = Extract<ServerEvent, { type: 'session.steerWithdrawn' }>;
 
 // A taken-back steer always returns as a whole prompt, so the composer only
 // adds it to whatever draft is there. Without the saved prompt (after a
@@ -15,8 +18,7 @@ export function restoreSteer(
   dispatch: (action: Action) => void,
   appSessionId: string,
   steerId: string,
-  text?: string,
-  mentions?: ProviderMention[],
+  { text, mentions, fileBlock }: Pick<Withdrawal, 'text' | 'mentions' | 'fileBlock'> = {},
 ): void {
   endSteerWithdrawal(steerId);
   const saved = takeSteerPrompt(steerId);
@@ -24,7 +26,12 @@ export function restoreSteer(
     saved ??
     (text === undefined
       ? undefined
-      : { id: steerId, text, skills: [], files: [], ...(mentions ? { mentions } : {}) });
+      : {
+          id: steerId,
+          ...separatePromptFiles(text, fileBlock),
+          skills: [],
+          ...(mentions ? { mentions } : {}),
+        });
   if (!prompt) return;
   dispatch({ type: 'SEED_COMPOSER', text: prompt.text, appSessionId, focus: true, prompt });
 }

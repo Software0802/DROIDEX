@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronLeft, ChevronRight, X } from '@droidex/icons';
 import type { BotReminder, BotSnapshot } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
+import { useBotClient, useBotId } from '../../../features/bot/bot';
 import { Button } from '../../ui/Button';
 import { cn } from '../../ui/cn';
 import { Dialog, DialogTitle } from '../../ui/Dialog';
@@ -12,7 +12,7 @@ import { accentOf, nameOf } from '../botView';
 import { attempt } from './act';
 import { cancelReply, closePanel } from './botUi';
 import { dayTitle, formatTime, WEEKDAY } from './chatTime';
-import { appendToDraft, CHAT_DRAFT } from './draft';
+import { appendToDraft, chatDraft } from './draft';
 import { addDays, comingOn, monthDays, startOfDay, weekDays, type Coming } from './reminderDays';
 import { headingOf, ReminderFace } from './ReminderFace';
 
@@ -39,7 +39,10 @@ export function ReminderCalendar({
   start: number;
   onClose: () => void;
 }) {
-  const { reminders } = snapshot;
+  const botId = useBotId();
+  const draftId = chatDraft(botId);
+  // One you switched off comes on no day.
+  const reminders = snapshot.reminders.filter(({ off }) => !off);
   const today = startOfDay(Date.now());
   const [day, setDay] = useState(() => startOfDay(Math.max(start, today.getTime())));
   const [month, setMonth] = useState(day);
@@ -61,7 +64,7 @@ export function ReminderCalendar({
     const when = day.getTime() === today.getTime() ? 'today' : `on ${LONG_DAY.format(day)}`;
     // It is a message of its own, not your answer to a question.
     cancelReply();
-    appendToDraft(CHAT_DRAFT, `Remind me ${when} to `);
+    appendToDraft(draftId, `Remind me ${when} to `);
     onClose();
     closePanel();
   };
@@ -275,6 +278,7 @@ function Day({
 }
 
 function ComingItem({ coming: { reminder, at } }: { coming: Coming }) {
+  const bot = useBotClient();
   const remove = reminder.repeat === undefined ? 'Remove' : 'Remove every one';
   return (
     <li className="group flex gap-3 rounded-lg p-3">

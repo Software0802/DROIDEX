@@ -19,6 +19,7 @@ import type { ProjectService } from './projects/ProjectService.js';
 import { configureAutomationLookup } from './automations/automationSessionLookup.js';
 import type { AutomationManager } from './automations/AutomationManager.js';
 import { registerTerminalAdmission } from './terminalAdmission.js';
+import { sessionFilePath } from './history.js';
 import { SessionManager } from './SessionManager.js';
 import { startBridgeServer } from './bridgeServer.js';
 import { createDesktopBrowserChannel } from './browser/desktopBrowserChannel.js';
@@ -27,9 +28,11 @@ import { startOutsideEndpoint } from './secrets/outsideEndpoint.js';
 import { createSecretsChannel } from './secrets/secretsChannel.js';
 import { createDesktopImageChannel } from './canvas/desktopImageChannel.js';
 import { canvasDir, droidexHistoryDir, droidexUserDataDir } from './droidexPaths.js';
-import type { BotCommandHandler, OpenBot } from './bot/bridge.js';
+import type { BotCommandHandler } from './bot/bridge.js';
+import type { Bots } from './bot/Bots.js';
 import { readRemovalIntents } from './worktreeRemovalIntents.js';
 import { canvasShutdownReply, shutdownCanvas, shutdownSidecar } from './shutdown.js';
+import { unattendedWorking } from './projects/unattended.js';
 import type { BotCommand, BotReply, ClientCommand } from '@droidex/protocol';
 import { hotPathMetrics } from './telemetry/hotPathMetrics.js';
 import { turnsLogged } from './usage/turnLog.js';
@@ -42,6 +45,8 @@ import { requestFactoryApiKey } from './factoryApiKeyHandoff.js';
 import { errMsg } from './errors.js';
 import { LibraryService } from './library/LibraryService.js';
 import { windowEvent } from './ownedSession.js';
+import { canvasOwner } from './library/libraryBackfill.js';
+import type { ArtifactOwner } from './library/libraryCapture.js';
 import { captureRecentHistory } from './library/libraryHistory.js';
 import { buildAgentImportPrompt, createLibraryCommandHandler } from './library/libraryBridge.js';
 import {
@@ -64,7 +69,7 @@ const library = new LibraryService(droidexUserDataDir());
 // eslint-disable-next-line prefer-const -- assigned once after the canvas boot closure exists.
 let manager: SessionManager;
 let automationManager: AutomationManager | null = null;
-let openBot: OpenBot | undefined;
+let openBots: Bots | undefined;
 const usage = new UsageWorkerClient({
   workerData: {
     databasePath: join(droidexUserDataDir(), 'usage.sqlite'),
@@ -83,16 +88,42 @@ const usageSessions = new UsageSessionQueue(usage, (error) => {
 let projectRuntime: Promise<{ projects: ProjectService; runtime: ProjectRuntime }> | undefined;
 let openProjects: ProjectService | undefined;
 let openProjectRuntime: ProjectRuntime | undefined;
+let projectKeepAwake = false;
+function updateProjectKeepAwake(): void {
+  const active =
+    !shuttingDown &&
+    !!openProjects
+      ?.list()
+      .some(
+        ({ id, unattended }) =>
+          unattended &&
+          unattendedWorking(
+            openProjects?.find(id),
+            (session) =>
+              !!session &&
+              manager.sessionSummary(session)?.streaming === true &&
+              !manager.interactions.isAwaitingAnswer(session),
+          ),
+      );
+  if (projectKeepAwake === active) return;
+  projectKeepAwake = active;
+  process.send?.({ type: 'project.keepAwake', isOn: active });
+}
 function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: ProjectRuntime }> {
   projectRuntime ??= (async () => {
-    const [{ ProjectService }, { ProjectRuntime }, { ghPullRequests }] = await Promise.all([
-      import('./projects/ProjectService.js'),
-      import('./projects/ProjectRuntime.js'),
-      import('./projects/pullRequests.js'),
-    ]);
-    const projects = await ProjectService.open(join(droidexUserDataDir(), 'projects'), (views) => {
-      server.broadcast({ type: 'projects.snapshot', projects: views });
-    });
+    const [{ ProjectService }, { ProjectRuntime }, { ghPullRequests }, { createDesignStudio }] =
+      await Promise.all([
+        import('./projects/ProjectService.js'),
+        import('./projects/ProjectRuntime.js'),
+        import('./projects/pullRequests.js'),
+        import('./canvas/designStudio.js'),
+      ]);
+    const projects = await ProjectService.open(
+      join(droidexUserDataDir(), 'projects'),
+      (views, unreadable) => {
+        server.broadcast({ type: 'projects.snapshot', projects: views, unreadable });
+      },
+    );
     const runtime = new ProjectRuntime(
       projects,
       manager,
@@ -103,16 +134,21 @@ function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: Proj
       undefined,
       library,
       prWatch,
+      createDesignStudio(loadCanvasWorkspace, (canvasId, ref, signal, image) =>
+        loadCanvasSubsystem().then(({ bridge }) => bridge.capture(canvasId, ref, signal, image)),
+      ),
     );
     try {
       await runtime.start();
       openProjects = projects;
       openProjectRuntime = runtime;
       projects.onChange((id) => {
+        updateProjectKeepAwake();
         prWatch.reconcile();
-        openBot?.runtime.news.projectChanged(id);
+        openBots?.projectChanged(id);
       });
       prWatch.reconcile();
+      updateProjectKeepAwake();
       return { projects, runtime };
     } catch (error) {
       runtime.close();
@@ -197,8 +233,8 @@ const server = startBridgeServer({
     server.broadcast({ type: 'pr_watch.snapshot', prWatches: prWatch.snapshot() });
   },
   workingSessionCount: () => manager.workingSessionCount(),
-  reportWakesDue: () => manager.reportWakesDue() + (openBot?.runtime.wakesDue() ?? 0),
-  reminders: () => openBot?.runtime.remindersAhead(),
+  reportWakesDue: () => manager.reportWakesDue() + (openBots?.wakesDue() ?? 0),
+  reminders: () => openBots?.remindersAhead(),
   getProfileUsage: async () => {
     await usageSessions.queue([], true);
     return await usage.snapshot();
@@ -227,14 +263,14 @@ function watchFolder(id: string): string | null | undefined {
   // Bot follows the pull requests of its own chats.
   if (manager.isBotSession(id)) return null;
   const summary = manager.sessionSummary(id);
-  if (summary?.appSessionId !== id) return undefined;
-  if (manager.isChatHidden(id)) return null;
   if (
     openProjects &&
-    (summary.projectTools || openProjects.hasSession(id)) &&
+    (openProjects.hasSession(id) || (summary?.appSessionId === id && summary.projectTools)) &&
     !openProjectRuntime?.autoFixTarget(id)
   )
     return null;
+  if (summary?.appSessionId !== id) return undefined;
+  if (manager.isChatHidden(id)) return null;
   return manager.projectFolder(id);
 }
 const prWatch = new PrWatchService(new PrWatchStore(droidexUserDataDir()), {
@@ -283,7 +319,17 @@ manager = new SessionManager(
   (event) => {
     if (event.type === 'session.created') void usageSessions.queue([event.session.appSessionId]);
     manager.chatLaunches.observe(event);
-    openBot?.runtime.observe(event);
+    openBots?.observe(event);
+    if (
+      event.type === 'session.updated' ||
+      event.type === 'session.closed' ||
+      event.type === 'approval.requested' ||
+      event.type === 'question.requested' ||
+      event.type === 'interaction.cancelled' ||
+      event.type === 'question.answered'
+    ) {
+      updateProjectKeepAwake();
+    }
     if (event.type === 'event.appended') followOpened(event.event);
     if (event.type === 'session.updated' && !event.session.streaming)
       prWatch.available(event.session.appSessionId);
@@ -329,7 +375,7 @@ manager = new SessionManager(
         admission,
       ),
     library,
-    projectForSession: (id) => openProjects?.projectForSession(id),
+    ownerOf,
     onSessionAvailable: (appSessionId) => {
       prWatch.available(appSessionId);
       void automationManager?.observeSessionAvailability(appSessionId).catch((error: unknown) => {
@@ -347,9 +393,25 @@ manager = new SessionManager(
         ) ?? false,
       refusedTurn: (appSessionId, projectTools) =>
         openProjectRuntime?.refusedTurn(appSessionId, projectTools),
-      heardUser: (appSessionId, text) => {
+      onUserMessageSubmitted: (appSessionId, text, messageId) => {
         whenProjectsOpen((runtime) => {
-          runtime.heardUser(appSessionId, text);
+          runtime.onUserMessageSubmitted(appSessionId, text, messageId);
+        });
+      },
+      prepareLeadUserTurn: async (appSessionId, text, messageId) =>
+        (await loadProjectRuntime().catch(() => undefined))?.runtime.prepareLeadUserTurn(
+          appSessionId,
+          text,
+          messageId,
+        ),
+      onSessionCompacted: (appSessionId) => {
+        whenProjectsOpen((runtime) => {
+          void runtime.notifyCompaction(appSessionId);
+        });
+      },
+      heardUser: (appSessionId, text, messageId) => {
+        whenProjectsOpen((runtime) => {
+          runtime.heardUser(appSessionId, text, messageId);
         });
       },
     },
@@ -417,14 +479,27 @@ const usageStartTimer = setTimeout(() => {
 }, USAGE_WORKER_START_DELAY_MS);
 usageStartTimer.unref();
 
-const handleProjectCommand = createProjectCommandHandler(loadProjectRuntime, (event) => {
-  server.broadcast(event);
-});
+const handleProjectCommand = createProjectCommandHandler(
+  loadProjectRuntime,
+  (event) => {
+    server.broadcast(event);
+  },
+  {
+    readPlan: (appSessionId) => manager.timeline.plan(appSessionId),
+    usage: {
+      chats: () => manager.registry.listSummaries().sessions,
+      subagents: (appSessionId) => manager.history.childSessions(appSessionId),
+      transcriptPath: sessionFilePath,
+      ledger: (sessionIds) => usage.sessionUsage(sessionIds),
+    },
+  },
+);
 async function startTidySession(prompt: string, model: TidyModel): Promise<void> {
   await manager.startChat({
     type: 'session.create',
     clientRef: `${TIDY_CLIENT_REF_PREFIX}${Date.now().toString(36)}`,
     title: TIDY_SESSION_TITLE,
+    allowPrompt: () => library.memory.sharesGlobal(),
     goal: prompt,
     cwd: '',
     sessionPurpose: 'chat',
@@ -458,24 +533,36 @@ function librarySyncStopped(): boolean {
   return shuttingDown || library.closed;
 }
 
+/** Owns the files of a Bot that is gone, so no other Bot takes them for its own. */
+const REMOVED_BOT = 'removed-bot';
+
+/** Whose files a chat saves, also a chat whose Project or Bot is gone. */
+function ownerOf(id: string): ArtifactOwner {
+  const projectId = openProjects?.projectIdOfChat(id);
+  if (projectId !== undefined)
+    return { projectId, projectTitle: openProjects?.find(projectId)?.name };
+  if (!manager.isBotSession(id)) return {};
+  const startedBy = manager.sessionSummary(id)?.startedBy;
+  return {
+    botId: openBots?.ownerOf(id) ?? (startedBy?.by === 'bot' ? startedBy.botId : REMOVED_BOT),
+  };
+}
+
 async function backfillLibrary() {
-  const [, projects] = await Promise.all([
+  // Without them no one can say whose a file is, and it must not pass for everyone's.
+  const [projects] = await Promise.all([
+    loadProjects(),
+    loadBots(),
     manager.whenSessionHistoryReady(),
-    loadProjects().catch((error: unknown) => {
-      console.warn('Library backfill could not load projects:', errMsg(error));
-      return undefined;
-    }),
-  ]);
-  if (librarySyncStopped()) return { artifactsAdded: 0, memoriesAdded: 0 };
-  const titles = new Map(projects ? projects.list().map(({ id, name }) => [id, name]) : []);
-  const outcome = await library.runBackfill(titles);
+  ]).catch((error: unknown) => {
+    console.warn('Library backfill waits for the next start:', errMsg(error));
+    return [undefined];
+  });
+  if (!projects || librarySyncStopped()) return { artifactsAdded: 0, memoriesAdded: 0 };
+  const titles = new Map(projects.list().map(({ id, name }) => [id, name]));
+  const outcome = await library.runBackfill(titles, ownerOf);
   if (librarySyncStopped()) return outcome;
-  const historyCount = await captureRecentHistory(
-    library,
-    manager,
-    (id) => projects?.projectForSession(id),
-    librarySyncStopped,
-  );
+  const historyCount = await captureRecentHistory(library, manager, ownerOf, librarySyncStopped);
   return { ...outcome, artifactsAdded: outcome.artifactsAdded + historyCount };
 }
 
@@ -487,6 +574,10 @@ const handleLibraryCommand = createLibraryCommandHandler({
   },
   startTidySession,
   startImportAgentSession: async ({ sourcePaths, provider, modelId, cwd }) => {
+    if (!library.memory.sharesGlobal({ cwd }))
+      throw new Error(
+        `Global memory sharing does not include ${cwd ? `the folder ${cwd}` : 'chats without a folder'}, so Sort with agent cannot save preferences there. Change Global memory sharing or use Instant local.`,
+      );
     const clientRef = `library-import:${Date.now().toString(36)}`;
     const prompt = buildAgentImportPrompt(sourcePaths);
     await manager.startChat({
@@ -538,12 +629,18 @@ function loadCanvasSubsystem(): Promise<CanvasSubsystem> {
             for (const frame of event.change.frames) {
               if (frame.hidden || !frame.revisionId) continue;
               try {
-                library.captureFrame({
-                  canvasId: event.change.canvasId,
-                  frameId: frame.designId,
-                  frameName: frame.name,
-                  revision: frame.revisionId,
-                });
+                library.captureFrame(
+                  {
+                    canvasId: event.change.canvasId,
+                    frameId: frame.designId,
+                    frameName: frame.name,
+                    revision: frame.revisionId,
+                  },
+                  canvasOwner(
+                    canvasStorage.workspace?.attachedChats(event.change.canvasId) ?? [],
+                    ownerOf,
+                  ),
+                );
               } catch {
                 // Canvas design linking never blocks canvas broadcasts.
               }
@@ -601,10 +698,15 @@ function loadAutomationManager(): Promise<AutomationManager> {
             server.broadcast(event);
           },
           launchSession: (command) => manager.startChat(command),
-          deliverMessage: (id, prompt, isCurrent) =>
-            manager.lifecycle.deliverScheduled(id, prompt, isCurrent),
+          deliverMessage: (id, prompt, isCurrent, files) =>
+            manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
+              fileBlocks: files.length ? [{ paths: files, after: 0 }] : undefined,
+            }),
           closeSession: (appSessionId) => manager.handle({ type: 'session.close', appSessionId }),
           resolveSessionContext: (appSessionId) => manager.automationSessionContext(appSessionId),
+          isProjectChat: (appSessionId) =>
+            openProjects?.projectIdOfChat(appSessionId) !== undefined ||
+            manager.sessionSummary(appSessionId)?.projectTools !== undefined,
           validateSelection: async (modelId, reasoningEffort) => {
             assertAutomationSelectionSupported(modelId, reasoningEffort, await manager.getModels());
           },
@@ -683,70 +785,82 @@ const outsideSecrets = startOutsideEndpoint(
   (caller) => manager.outsideSessionTools(caller),
 );
 
-// At boot Bot settles what the last run left in flight and keeps queued work
+// At boot each Bot settles what the last run left in flight and keeps queued work
 // moving with Home closed; a failed start is tried again on the next `bot.*`
 // command.
-let botReady: Promise<OpenBot> | undefined;
-function loadBot(): Promise<OpenBot> {
-  botReady ??= startBot().catch((error: unknown) => {
-    botReady = undefined;
+let botsReady: Promise<Bots> | undefined;
+function loadBots(): Promise<Bots> {
+  botsReady ??= startBots().catch((error: unknown) => {
+    botsReady = undefined;
     throw error;
   });
-  return botReady;
+  return botsReady;
 }
-void loadBot().catch((error: unknown) => {
+void loadBots().catch((error: unknown) => {
   console.error('Bot did not start:', error);
 });
 
-async function startBot(): Promise<OpenBot> {
-  openBot ??= await createBot();
+async function startBots(): Promise<Bots> {
+  openBots ??= await createBots();
   if (shuttingDown) throw new Error('DROIDEX is shutting down.');
-  await openBot.runtime.start();
-  return openBot;
+  await openBots.start();
+  return openBots;
 }
 
-async function createBot(): Promise<OpenBot> {
-  const [{ BotService }, { BotRuntime, sessionManagerHomeHost, sessionManagerInteractions }] =
+async function createBots(): Promise<Bots> {
+  const [{ Bots }, { BotRuntime, sessionManagerHomeHost, sessionManagerInteractions }] =
     await Promise.all([
-      import('./bot/BotService.js'),
+      import('./bot/Bots.js'),
       import('./bot/BotRuntime.js'),
       // Bot has tools for them. A failure is logged where they load.
       loadAutomationManager().catch(() => undefined),
       loadProjects().catch(() => undefined),
     ]);
-  const service = await BotService.open(
-    droidexHistoryDir(),
-    (batch) => {
-      server.broadcast(batch);
-      openBot?.runtime.committed();
+  const bots = await Bots.load({
+    historyDirectory: droidexHistoryDir(),
+    publish: (event) => {
+      server.broadcast(event);
     },
-    manager.harnessLimits,
-  );
-  const runtime = new BotRuntime(
-    service,
-    sessionManagerHomeHost(
-      manager,
-      () =>
-        openProjects && openProjectRuntime
-          ? { projects: openProjects, runtime: openProjectRuntime }
-          : undefined,
-      loadCanvasWorkspace,
-    ),
-    library,
-    sessionManagerInteractions(manager),
-    prWatch,
-  );
-  manager.serveBot = (appSessionId, role) => runtime.serve(appSessionId, role);
+    limits: manager.harnessLimits,
+    createRuntime: (service, place) =>
+      new BotRuntime(
+        service,
+        sessionManagerHomeHost(
+          manager,
+          () =>
+            openProjects && openProjectRuntime
+              ? { projects: openProjects, runtime: openProjectRuntime }
+              : undefined,
+          loadCanvasWorkspace,
+          place,
+        ),
+        library,
+        sessionManagerInteractions(manager),
+        prWatch,
+      ),
+    disableAutomations: async (botId) => {
+      await (await loadAutomationManager()).disableOfBot(botId);
+    },
+    // The desktop app holds it for as long as this process runs.
+    keepAwake: (isOn) => {
+      process.send?.({ type: 'bot.keepAwake', isOn });
+    },
+  });
+  // A Bot that could not be read keeps Projects from before grants closed until it can be.
+  if (bots.first) await openProjects?.upgradeAccess(bots.first);
+  manager.serveBot = (appSessionId, role) => bots.serve(appSessionId, role);
   manager.botTurnEnded = (appSessionId, reply, error) => {
-    runtime.chatTurnEnded(appSessionId, reply, error);
+    bots.chatTurnEnded(appSessionId, reply, error);
   };
   manager.chatsSeen = (chats) => {
-    runtime.news.seen(chats);
+    bots.chatsSeen(chats);
   };
-  manager.projectInteractions.allowBotStep = (chat, approval) => runtime.allowStep(chat, approval);
+  manager.projectInteractions.botData = (chat) => bots.dataOf(chat);
+  manager.projectInteractions.botAutonomy = (chat) => bots.autonomyOf(chat);
+  manager.projectInteractions.allowBotStep = (chat, approval) => bots.allowStep(chat, approval);
   manager.projectInteractions.consumeBotGrant = (chat, approval) =>
-    runtime.consumeGrant(chat, approval);
-  return { runtime, service };
+    bots.consumeGrant(chat, approval);
+  return bots;
 }
 
 function isBotCommand(command: ClientCommand): command is BotCommand {
@@ -756,7 +870,7 @@ function isBotCommand(command: ClientCommand): command is BotCommand {
 let botCommands: Promise<BotCommandHandler> | undefined;
 async function handleBotCommand(command: BotCommand): Promise<BotReply> {
   botCommands ??= import('./bot/bridge.js').then((bridge) =>
-    bridge.createBotCommandHandler(loadBot, () => shuttingDown),
+    bridge.createBotCommandHandler(loadBots, () => shuttingDown),
   );
   return (await botCommands).handle(command);
 }
@@ -769,10 +883,11 @@ async function settleBotCommands(): Promise<void> {
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  updateProjectKeepAwake();
   // The usage worker's delayed start must never fire into a settling shutdown;
   // its own stage only runs after sessions drain, which is far too late.
   clearTimeout(usageStartTimer);
-  openBot?.runtime.stop();
+  openBots?.stop();
   const savedWatches = prWatch.close();
   stopReconciliationTimer();
   void outsideSecrets.close();
@@ -794,8 +909,8 @@ async function shutdown(): Promise<void> {
       shutdownSessions: async () => {
         await Promise.all([manager.shutdown(), savedWatches, settleBotCommands()]);
         // Closing Home's session settles what was being handed to it.
-        await Promise.race([openBot?.runtime.settled(), delay(2_000)]);
-        await openBot?.service.idle();
+        await Promise.race([openBots?.settled(), delay(2_000)]);
+        await openBots?.idle();
       },
       shutdownAutomations: async () => {
         const running = automationReady;

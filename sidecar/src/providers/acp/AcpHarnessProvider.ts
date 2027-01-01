@@ -1,15 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type {
-  AcpRuntime,
-  HarnessDefinition,
-  ModelInfo,
-  ProviderStatus,
-  SkillInfo,
-} from '@droidex/protocol';
+import type { AcpRuntime, HarnessDefinition, ModelInfo, SkillInfo } from '@droidex/protocol';
 import { resolveHarnessCli } from '../../Environment.js';
 import { requireInertCheckout } from '../inertCheckout.js';
+import type { ProbeStatus } from '../providerProbes.js';
 import { unavailableStatus } from '../providerStatus.js';
 import { inQuestionFolder } from '../questionFolder.js';
 import type {
@@ -120,10 +115,11 @@ export class AcpHarnessProvider implements ProbedProvider {
     signal: AbortSignal,
     publishItems?: (items: SkillInfo[]) => void,
     publishModels?: (models: ModelInfo[]) => void,
-  ): Promise<ProviderStatus> {
+  ): Promise<ProbeStatus> {
     const executable = resolveHarnessCli(this.definition.cli);
     if (!executable) return unavailableStatus(this.kind, 'missing', this.installHint());
-    const abort = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    const deadline = AbortSignal.timeout(30_000);
+    const abort = AbortSignal.any([signal, deadline]);
     let session: AcpHarnessSession | undefined;
     let stopCatalogUpdates: (() => void) | undefined;
     try {
@@ -145,6 +141,11 @@ export class AcpHarnessProvider implements ProbedProvider {
       };
     } catch (error) {
       if (signal.aborted) throw error;
+      if (deadline.aborted)
+        return {
+          ...unavailableStatus(this.kind, 'error', 'CLI check timed out.', session?.agentVersion),
+          timedOut: true,
+        };
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof HarnessUnsupportedError)
         return unavailableStatus(this.kind, 'unsupported', message, error.version);

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { HANDLE_PATTERN } from '../../../packages/remote/src';
+import type { RemoteProfile } from '../../../packages/remote/src/desktop';
 import { isRemoteClient } from '../../lib/desktop';
 import type { DroidexApi } from '../../lib/desktopContract';
 import {
@@ -31,7 +32,8 @@ function useKeepPublicProfileCurrent() {
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
       try {
-        await republishIfStale(api, () => active);
+        const state = await api.getRemoteState('publication');
+        if (state?.pairingUrl) await republishIfStale(api, state.profile, () => active);
       } catch (cause) {
         if (!reported) console.warn('Could not keep the public profile current:', cause);
         reported = true;
@@ -46,16 +48,14 @@ function useKeepPublicProfileCurrent() {
   }, []);
 }
 
-async function republishIfStale(api: DroidexApi, isActive: () => boolean): Promise<void> {
-  const { profile, pairingUrl } = await api.getRemoteState();
+async function republishIfStale(
+  api: DroidexApi,
+  profile: RemoteProfile,
+  isActive: () => boolean,
+): Promise<void> {
   // Recorded by an earlier check or the page's own lookup: unpublished
   // profiles have nothing to keep current until the owner publishes.
-  if (
-    !pairingUrl ||
-    !HANDLE_PATTERN.test(profile.username) ||
-    sharedPublicationAbsent(profile.username)
-  )
-    return;
+  if (!HANDLE_PATTERN.test(profile.username) || sharedPublicationAbsent(profile.username)) return;
   const usage = await api.getProfileUsage();
   if (usage.sync.status !== 'ready') return;
   // Read the publication after usage so the window before republishing stays short.

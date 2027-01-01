@@ -1,3 +1,4 @@
+import { PROJECT_LIBRARY_TOOL_NAMES } from './projects/projectMcpPolicy.js';
 import type { McpServerConfig } from '@factory/droid-sdk';
 import type { SdkMcpServer } from '@factory/droid-sdk/node';
 import {
@@ -23,7 +24,9 @@ import type { ImportProjectImage } from './canvas/desktopImageChannel.js';
 import type { KitPreviews } from './canvas/kitPreviews.js';
 import type { ComputerUse } from './computerUse/ComputerUse.js';
 import { isChatServer } from './connectors/sharedServers.js';
+import type { LibraryReach } from './library/libraryReach.js';
 import type { LibraryService } from './library/LibraryService.js';
+import type { ProjectService } from './projects/ProjectService.js';
 import type { ProjectRole } from './projects/projectMcpPolicy.js';
 import type {
   ProjectMcpServerResource,
@@ -78,6 +81,8 @@ export interface SessionToolServersDependencies {
   >;
   loadConfiguredMcpServers: (cwd: string | undefined) => McpServerConfig[];
   projectsKnown: () => Promise<boolean>;
+  /** Absent while Projects cannot open, when every Project stays closed. */
+  projects: () => Pick<ProjectService, 'libraryReach' | 'visitorOf'> | undefined;
   taskSuggester: (cwd: string | undefined) => TaskSuggester | undefined;
   /** For Bot, which names the folder with each task. */
   suggestedTasks: TaskSuggester;
@@ -121,9 +126,15 @@ export class SessionToolServers {
     }
     const project = await this.d.projectTools?.serve(ref);
     if (project) {
+      const { role } = project.caller;
+      // A member reads the Library files its Project may; a contained rescue does not.
+      const files =
+        role === 'rescue'
+          ? undefined
+          : await this.libraryMcpServer(ref, undefined, PROJECT_LIBRARY_TOOL_NAMES);
       const mcp = await this.startProjectMcpServers(
-        project.server,
-        project.caller.role,
+        [project.server, ...(files ? [files] : [])],
+        role,
         kind,
         ref,
         cwd,
@@ -204,7 +215,7 @@ export class SessionToolServers {
    * user's own servers. None of them gets the session or automation tools.
    */
   private async startProjectMcpServers(
-    project: ProjectMcpServerResource,
+    own: ProjectMcpServerResource[],
     role: ProjectRole['role'],
     kind: ProviderKind,
     ref: { id: string; purpose?: SessionPurpose },
@@ -212,8 +223,8 @@ export class SessionToolServers {
   ): Promise<StartedLocalMcpResources> {
     if (role !== 'worker') {
       if (kind === 'codex')
-        return { servers: [], configs: [], inAppServers: [project], projectRole: role };
-      return { ...(await this.startListeners([project], [])), projectRole: role };
+        return { servers: [], configs: [], inAppServers: own, projectRole: role };
+      return { ...(await this.startListeners(own, [])), projectRole: role };
     }
     const appSessionId = () => ref.id;
     const canvas = await this.canvasMcpServer(kind, ref);
@@ -222,11 +233,11 @@ export class SessionToolServers {
       return {
         servers: [],
         configs: this.configuredMcpServers(cwd),
-        inAppServers: [project, canvas, ...(await this.agentToolServers(appSessionId, false))],
+        inAppServers: [...own, canvas, ...(await this.agentToolServers(appSessionId, false))],
         projectRole: role,
       };
     const servers = [
-      project,
+      ...own,
       canvas,
       ...(await this.localAgentToolServers(kind, appSessionId, false)),
     ];
@@ -244,7 +255,7 @@ export class SessionToolServers {
     botServer: SdkMcpServer,
     role: BotToolRole,
     kind: ProviderKind,
-    ref: { id: string },
+    ref: ProjectSessionRef,
     home: BotSessionServe['home'],
   ): Promise<StartedLocalMcpResources> {
     const appSessionId = () => ref.id;
@@ -263,12 +274,12 @@ export class SessionToolServers {
   }
 
   /** The user's chats, secrets, Library and automations, for Bot to see and manage. */
-  private async homeAppServers(ref: { id: string }, home: NonNullable<BotSessionServe['home']>) {
+  private async homeAppServers(ref: ProjectSessionRef, home: NonNullable<BotSessionServe['home']>) {
     const [{ createAutomationMcpServer }, { createBotSessionsMcpServer }, library, projectsKnown] =
       await Promise.all([
         import('./automations/automationMcpServer.js'),
         import('./sessionsMcpServer.js'),
-        this.libraryMcpServer(ref),
+        this.libraryMcpServer(ref, home.botId),
         this.d.projectsKnown(),
       ]);
     const appSessionId = () => ref.id;
@@ -293,12 +304,24 @@ export class SessionToolServers {
     return [
       ...(projectsKnown ? [sessions] : []),
       ...(library ? [library] : []),
-      createAutomationMcpServer(appSessionId, { forBot: true }),
+      createAutomationMcpServer(appSessionId, { bot: home }),
     ];
   }
 
-  private async libraryMcpServer(ref: Pick<ProjectSessionRef, 'id' | 'clientRef'>) {
+  /** What the chat's Library tools see now: a Bot's Home comes with its Bot. */
+  private libraryReach(id: string, botId?: string): LibraryReach {
+    const projects = this.d.projects();
+    if (!projects)
+      return { projectIds: [], botId, unowned: true, personalMemory: true, workspaceMemory: true };
+    return projects.libraryReach(
+      botId === undefined ? projects.visitorOf(id) : { by: 'bot', botId },
+    );
+  }
+
+  private async libraryMcpServer(ref: ProjectSessionRef, botId?: string, only?: readonly string[]) {
     if (!this.d.library) return undefined;
+    // Its reach is asked of the Projects, which a resumed member may be the first to need.
+    await this.d.projectsKnown();
     const { createLibraryMcpServer } = await import('./library/libraryMcpServer.js');
     return createLibraryMcpServer(
       this.d.library,
@@ -307,15 +330,19 @@ export class SessionToolServers {
         const summary = this.d.summary(sessionId);
         return summary
           ? {
+              memoryReadOnly: this.d.isBotSession(sessionId),
               cwd: this.d.projectFolder(sessionId) ?? undefined,
               title: summary.title,
               provider: summary.provider,
               modelId: summary.modelId,
               everywhere: this.d.isBotSession(sessionId),
+              unknownTarget: !ref.isCurrent(),
             }
           : undefined;
       },
+      () => this.libraryReach(ref.id, botId),
       ref.clientRef,
+      only,
     );
   }
 

@@ -6,7 +6,8 @@ import {
   classifyApproval,
   requestsSandboxAccess,
   worktreeGateContext,
-  type ApprovalGate,
+  type MemberGate,
+  type GateApproval,
 } from './projects/gateApproval.js';
 import type { PrimaryTurnState } from './PrimaryTurnState.js';
 import { shouldAutoApproveAutomationTool } from './automations/permissionPolicy.js';
@@ -20,13 +21,17 @@ import { shouldAutoApproveLoadTools } from './deferredTools.js';
 import { SIMULATOR_CONFIRMATION, shouldAutoApproveSimulator } from './simulator/simulatorPolicy.js';
 import { shouldAutoApproveLibraryTool } from './library/libraryMcpPolicy.js';
 import { shouldAutoApproveSessionsTool } from './sessionsMcpPolicy.js';
-import { shouldAutoApproveProjectTool } from './projects/projectMcpPolicy.js';
+import {
+  PROJECT_LIBRARY_TOOL_NAMES,
+  shouldAutoApproveProjectTool,
+} from './projects/projectMcpPolicy.js';
 import { projectToolRole } from './projects/projectSessionTools.js';
 import {
   botStepRunsUnreviewed,
   botToolRole,
   shouldAutoApproveBotTool,
 } from './bot/botMcpServer.js';
+import { botSandboxPaths, reachesAnotherBot, type BotData } from './bot/anotherBots.js';
 import {
   isAlwaysOutcome,
   isApprovalOutcome,
@@ -91,6 +96,9 @@ export interface SecretCard {
 interface InteractionScope {
   generation: number;
   pendingPermissions: Map<string, PendingPermission>;
+  /** Lead reviews hold the worker's turn, but are never requests to a window. */
+  reviewing: Map<string, AbortController>;
+  reviewed: Set<string>;
   pendingQuestions: Map<
     string,
     {
@@ -111,6 +119,8 @@ export interface InteractionLiveSession {
   session: Pick<ProviderSession, 'autonomy' | 'isClosed'>;
   closePromise?: Promise<void>;
 }
+
+export type ProjectReview = (signal: AbortSignal) => Promise<'proceed_once' | 'refuse' | 'user'>;
 
 type InteractionError = Omit<Extract<ServerEvent, { type: 'error' }>, 'type'>;
 
@@ -161,6 +171,9 @@ export class SessionInteractions {
     appSessionId: string,
     approval: ProviderApprovalRequest,
   ) => Promise<boolean> | undefined;
+  /** What the Bot a session belongs to saved and works in. */
+  botData?: (appSessionId: string) => BotData | undefined;
+  botAutonomy?: (appSessionId: string) => Autonomy | undefined;
   /** Whether a step of Bot Home, a writer child or a chat the user handed to Bot runs without them. */
   allowBotStep?: (appSessionId: string, approval: ProviderApprovalRequest) => boolean;
   /** A one-shot grant of Home or a Bot child for this exact step, which the user approved. */
@@ -168,11 +181,18 @@ export class SessionInteractions {
     appSessionId: string,
     approval: ProviderApprovalRequest,
   ) => Promise<boolean> | undefined;
-  /** What holds a Project worker's step, or 'none' when it runs without the user. */
-  projectGate?: (
-    appSessionId: string,
-    approval: ProviderApprovalRequest,
-  ) => ApprovalGate | undefined;
+  projectGate?: {
+    unattended(appSessionId: string): boolean;
+    /** Whether something the user forbade has to be caught in a worker's steps. */
+    restricted(appSessionId: string): boolean;
+    delegates(appSessionId: string): boolean;
+    route(
+      appSessionId: string,
+      approval: ProviderApprovalRequest,
+    ): MemberGate | ProjectReview | { kind: 'refuse'; detail: string } | undefined;
+    /** Whether a gate or a restriction of the user's holds a worker's step. Undefined for other chats. */
+    holds(appSessionId: string, approval: GateApproval): boolean | undefined;
+  };
   /** The user's answer to a request, from a window, as it settles. */
   onPermissionAnswered?: (request: PermissionRequest, outcome: PermissionOutcome) => void;
 
@@ -242,24 +262,52 @@ export class SessionInteractions {
       );
     };
     return {
+      botSandboxPaths: () => {
+        const own = this.botData?.(ref.id);
+        return own && botSandboxPaths(own);
+      },
+      projectAsksFirst: () =>
+        this.projectGate?.unattended(ref.id) === true ||
+        this.projectGate?.restricted(ref.id) === true,
       isBlockedDuringAutoFix,
       runsUnasked: ({ serverName, toolName }) => {
         const role = botToolRole(this.dependencies.getLiveSession(ref.id)?.summary.botTools);
-        return role !== undefined && shouldAutoApproveBotTool(serverName, toolName, role);
-      },
-      requiresApprovalReview: (kind, raw) => {
-        const live = this.dependencies.getLiveSession(ref.id);
-        // An interrupting gated agent must still reach decideApproval's Stop gate.
-        if (live && isGatedAgent(live.summary) && live.turn?.interrupting) return true;
-        // A Bot session's unreviewed steps are a fixed list, not what a classifier lets by.
-        if (live?.summary.botTools) return !botStepRunsUnreviewed(kind, raw);
-        if (requestsSandboxAccess(kind, raw) || isBlockedDuringAutoFix(kind, raw)) return true;
-        if (!live || !isGatedAgent(live.summary)) return false;
         return (
-          classifyApproval(
-            { request: { kind, raw }, confirmationType: kind },
-            worktreeGateContext(live.summary.cwd),
-          ) !== 'none'
+          role !== undefined &&
+          shouldAutoApproveBotTool(
+            serverName,
+            toolName,
+            role,
+            this.botAutonomy ? (this.botAutonomy(ref.id) ?? 'off') : 'high',
+          )
+        );
+      },
+      requiresApprovalReview: (kind, raw, source) => {
+        const live = this.dependencies.getLiveSession(ref.id);
+        const unattended =
+          !!live && this.projectGate?.unattended(live.summary.appSessionId) === true;
+        // An interrupting gated agent must still reach decideApproval's Stop gate.
+        if (live && (unattended || isGatedAgent(live.summary)) && live.turn?.interrupting)
+          return true;
+        // A Bot session's unreviewed steps are a fixed list, not what a classifier lets by.
+        if (live?.summary.botTools)
+          return (
+            !botStepRunsUnreviewed(kind, raw) ||
+            this.reachesAnotherBots(live.summary, {
+              request: { kind, raw },
+              confirmationType: kind,
+            })
+          );
+        if (requestsSandboxAccess(kind, raw) || isBlockedDuringAutoFix(kind, raw)) return true;
+        if (!live || (!unattended && !isGatedAgent(live.summary))) return false;
+        // PreToolUse observes every step. Only an actual request needs the lead's decision.
+        if (source !== 'observation' && this.projectGate?.delegates(live.summary.appSessionId))
+          return true;
+        const step = { request: { kind, raw }, confirmationType: kind };
+        return (
+          this.projectGate?.holds(live.summary.appSessionId, step) ??
+          classifyApproval(step, { ...worktreeGateContext(live.summary.cwd), unattended }) !==
+            'none'
         );
       },
       sessionFolder: () => {
@@ -290,6 +338,8 @@ export class SessionInteractions {
     const scope = liveSession ? this.scopes.get(liveSession.summary.appSessionId) : undefined;
     if (!scope) return;
     scope.generation++;
+    for (const review of scope.reviewing.values()) review.abort();
+    scope.reviewing.clear();
     const appSessionId = liveSession?.summary.appSessionId ?? sessionId;
     for (const [requestId, pending] of [...scope.pendingPermissions]) {
       scope.pendingPermissions.delete(requestId);
@@ -385,10 +435,15 @@ export class SessionInteractions {
   ): Promise<PermissionOutcome> {
     const liveSession = this.dependencies.getLiveSession(sessionId);
     if (!liveSession) return 'cancel';
+    const { appSessionId } = liveSession.summary;
+    const unattended = this.projectGate?.unattended(appSessionId) === true;
     // A Stop ends a gated agent's authority at once: a step it asks for while
     // the provider unwinds is cancelled, not allowed or shown to the user.
-    if (isGatedAgent(liveSession.summary) && liveSession.turn?.interrupting) return 'cancel';
-    const { appSessionId } = liveSession.summary;
+    if ((unattended || isGatedAgent(liveSession.summary)) && liveSession.turn?.interrupting)
+      return 'cancel';
+    // Refused before any level, grant or card could let it run.
+    if (liveSession.summary.botTools && this.reachesAnotherBots(liveSession.summary, approval))
+      return 'refuse';
     const projectRole = projectToolRole(liveSession.summary);
     const botRole = botToolRole(liveSession.summary.botTools);
     const providerSession = liveSession.session;
@@ -404,32 +459,66 @@ export class SessionInteractions {
       });
       return 'refuse';
     }
-    // A Project worker's step runs unless a Project gate holds it. Auto-fix at
-    // full access runs whatever blockedDuringAutoFix let through, apart from
-    // using an app or the simulator, which is always the user's to allow.
+    // Only Project workers can delegate. Auto-fix still has its own checks above.
+    const requestId = approval.request.requestId;
+    const scope = this.scope(appSessionId);
+    const generation = scope.generation;
+    if (
+      projectRole === 'worker' &&
+      (scope.reviewed.has(requestId) || scope.pendingPermissions.has(requestId))
+    )
+      return 'cancel';
+    const gate =
+      projectRole === 'worker' ? this.projectGate?.route(appSessionId, approval) : undefined;
+    const tools = approval.mcpTools ?? [];
+    if (
+      unattended &&
+      projectRole &&
+      tools.length &&
+      tools.every(({ serverName, toolName }) =>
+        shouldAutoApproveProjectTool(serverName, toolName, projectRole),
+      )
+    )
+      return 'proceed_once';
+    if (typeof gate === 'object' && gate.kind === 'refuse') {
+      this.dependencies.emitError({ appSessionId, message: gate.detail });
+      return 'refuse';
+    }
+    const held =
+      unattended &&
+      (projectRole === 'worker'
+        ? gate !== 'none'
+        : classifyApproval(approval, {
+            ...worktreeGateContext(liveSession.summary.cwd),
+            unattended,
+          }) !== 'none');
     const runs =
       projectRole === 'worker'
-        ? this.projectGate?.(appSessionId, approval) === 'none'
+        ? gate === 'none'
         : !botRole &&
           liveSession.turn?.typedTurn?.autoFix &&
           (providerSession.autonomy === 'high' || providerSession.autonomy === 'bypass') &&
           approval.confirmationType !== COMPUTER_USE_CONFIRMATION &&
           approval.confirmationType !== SIMULATOR_CONFIRMATION &&
           approval.request.kind !== 'spec';
-    if (runs)
+    if (runs && !held)
       return liveSession.closePromise || approval.signal?.aborted ? 'cancel' : 'proceed_once';
-    const tools = approval.mcpTools ?? [];
-    const isCurrent = () =>
-      !approval.signal?.aborted &&
+    const sameSession = () =>
       this.dependencies.getLiveSession(sessionId) === liveSession &&
       liveSession.session === providerSession;
+    const isCurrent = () => !approval.signal?.aborted && sameSession();
     const autoApproved = (unattended: boolean) => {
-      if (!isCurrent() || liveSession.closePromise) return false;
+      if (held || !isCurrent() || liveSession.closePromise) return false;
       const autonomy = liveSession.session.autonomy;
       // A Bot session runs its own role's tools, the browser and computer use without a card, nothing else.
       const allowed = (tool: (typeof tools)[number]) =>
         botRole
-          ? shouldAutoApproveBotTool(tool.serverName, tool.toolName, botRole)
+          ? shouldAutoApproveBotTool(
+              tool.serverName,
+              tool.toolName,
+              botRole,
+              this.botAutonomy ? (this.botAutonomy(sessionId) ?? 'off') : 'high',
+            )
           : shouldAutoApproveAutomationTool(
               tool.serverName,
               tool.toolName,
@@ -452,7 +541,10 @@ export class SessionInteractions {
             shouldAutoApproveSimulator(tool.serverName, tool.toolName) ||
             shouldAutoApproveLoadTools(tool.serverName, tool.toolName) ||
             (projectRole
-              ? shouldAutoApproveProjectTool(tool.serverName, tool.toolName, projectRole)
+              ? shouldAutoApproveProjectTool(tool.serverName, tool.toolName, projectRole) ||
+                (projectRole !== 'rescue' &&
+                  PROJECT_LIBRARY_TOOL_NAMES.some((name) => name === tool.toolName) &&
+                  shouldAutoApproveLibraryTool(tool.serverName, tool.toolName))
               : shouldAutoApproveLibraryTool(tool.serverName, tool.toolName));
       return tools.length > 0 && tools.every(allowed);
     };
@@ -475,7 +567,12 @@ export class SessionInteractions {
       if (botStepRunsUnreviewed(approval.request.kind, approval.request.raw)) return 'proceed_once';
       // A Bot reader has nothing else to ask for; a step of Home or a writer can become a decision.
       if (botRole === 'reader') return 'refuse';
-      if (this.allowBotStep?.(appSessionId, approval)) return 'proceed_once';
+      const botLevel = this.botAutonomy ? (this.botAutonomy(appSessionId) ?? 'off') : 'high';
+      if (
+        (tools.length === 0 || botLevel === 'high' || botLevel === 'bypass') &&
+        this.allowBotStep?.(appSessionId, approval)
+      )
+        return 'proceed_once';
     }
     // A chat of the user's own that they handed to Bot. A Stop holds there too.
     const isOwnChat = !botRole && !projectRole;
@@ -486,15 +583,14 @@ export class SessionInteractions {
       this.allowBotStep?.(appSessionId, approval)
     )
       return 'proceed_once';
-    const scope = this.scope(appSessionId);
-    const generation = scope.generation;
-    const scopeCurrent = () =>
-      isCurrent() &&
+    const ownsScope = () =>
+      sameSession() &&
       !liveSession.closePromise &&
       scope.generation === generation &&
       this.scopes.get(appSessionId) === scope;
+    const scopeCurrent = () => ownsScope() && !approval.signal?.aborted;
     const grantCurrent = () => scopeCurrent() && isGatedAgent(liveSession.summary);
-    if (!isBotAppCard && grantCurrent()) {
+    if (!held && !isBotAppCard && grantCurrent()) {
       const consume = botRole ? this.consumeBotGrant : this.consumeProjectGrant;
       const consuming = consume?.(appSessionId, approval);
       if (consuming) {
@@ -514,6 +610,26 @@ export class SessionInteractions {
         if (spent) return 'proceed_once';
       }
     }
+    if (typeof gate === 'function') {
+      if (!scopeCurrent() || scope.reviewed.has(requestId)) return 'cancel';
+      // Retain only the identity. No decision applies to another callback.
+      scope.reviewed.add(requestId);
+      const stop = new AbortController();
+      scope.reviewing.set(requestId, stop);
+      const signal = approval.signal
+        ? AbortSignal.any([approval.signal, stop.signal])
+        : stop.signal;
+      const result = await gate(signal).finally(() => {
+        scope.reviewing.delete(requestId);
+      });
+      if (!ownsScope() || providerSession.isClosed || liveSession.turn?.interrupting)
+        return 'cancel';
+      const outcome = signal.aborted ? 'cancel' : result;
+      if (outcome !== 'user') {
+        if (!this.hasPending(appSessionId)) this.dependencies.onSessionAvailable?.(appSessionId);
+        return outcome;
+      }
+    }
     return await new Promise<PermissionOutcome>((resolve) => {
       const { request, signature } = approval;
       // What a gated agent still asks is decided every time, apart from a level for an app,
@@ -521,7 +637,7 @@ export class SessionInteractions {
       const canAlwaysAllow =
         request.canAlwaysAllow &&
         Boolean(signature) &&
-        (!isGatedAgent(liveSession.summary) || isBotAppCard);
+        ((!unattended && !isGatedAgent(liveSession.summary)) || isBotAppCard);
       if (canAlwaysAllow && signature && scope.permissionGrants.has(signature)) {
         resolve('proceed_always');
         return;
@@ -551,9 +667,24 @@ export class SessionInteractions {
     });
   }
 
+  private reachesAnotherBots(
+    { appSessionId, cwd }: SessionSummary,
+    approval: GateApproval,
+  ): boolean {
+    // A Bot chat that no Bot answers for has nothing of its own.
+    return reachesAnotherBot(approval, this.botData?.(appSessionId) ?? {}, cwd);
+  }
+
   private dismiss(appSessionId: string, requestId: string): void {
     this.dependencies.emit({ type: 'interaction.cancelled', appSessionId, requestId });
     if (!this.hasPending(appSessionId)) this.dependencies.onSessionAvailable?.(appSessionId);
+  }
+
+  /** This review also had a reply for the user. A late tool or answer belongs to its own turn. */
+  announceTurn(appSessionId: string, identity: symbol): void {
+    const live = this.dependencies.getLiveSession(appSessionId);
+    if (live?.summary.permissionReview && live.turn?.typedTurn?.identity === identity)
+      this.dependencies.updateSummary(appSessionId, { permissionReview: undefined });
   }
 
   private askQuestion(
@@ -585,11 +716,13 @@ export class SessionInteractions {
         this.dismiss(appSessionId, requestId);
       };
       signal?.addEventListener('abort', cancel, { once: true });
+      const review = liveSession.summary.permissionReview && liveSession.turn?.typedTurn?.identity;
       const pending = {
         questions,
         resolve: (result: ProviderQuestionAnswers) => {
           signal?.removeEventListener('abort', cancel);
           resolve(result);
+          if (review && !result.cancelled) this.announceTurn(appSessionId, review);
         },
         validateTyped,
         ...(whileWorking ? { whileWorking } : {}),
@@ -841,6 +974,10 @@ export class SessionInteractions {
       .map((pending) => pending.approval);
   }
 
+  wasReviewed(appSessionId: string, requestId: string): boolean {
+    return this.scopes.get(appSessionId)?.reviewed.has(requestId) === true;
+  }
+
   /** Every approval, question and secret card the user has not answered yet, in the chats `shows` lets through. */
   waiting(
     shows: (appSessionId: string) => boolean,
@@ -875,6 +1012,7 @@ export class SessionInteractions {
     if (!scope) return false;
     const isBots = this.dependencies.getLiveSession(appSessionId)?.summary.botTools !== undefined;
     return (
+      scope.reviewing.size > 0 ||
       [...scope.pendingQuestions.values()].some((asked) => !asked.whileWorking) ||
       scope.pendingSecrets.size > 0 ||
       [...scope.pendingPermissions.values()].some(
@@ -888,6 +1026,7 @@ export class SessionInteractions {
     this.cancelSecrets(appSessionId, false);
     const scope = this.scopes.get(appSessionId);
     this.scopes.delete(appSessionId);
+    for (const review of scope?.reviewing.values() ?? []) review.abort();
     for (const requestId of [
       ...(scope?.pendingPermissions.keys() ?? []),
       ...(scope?.pendingQuestions.keys() ?? []),
@@ -901,6 +1040,8 @@ export class SessionInteractions {
     const created: InteractionScope = {
       generation: 0,
       pendingPermissions: new Map(),
+      reviewing: new Map(),
+      reviewed: new Set(),
       pendingQuestions: new Map(),
       pendingSecrets: new Map(),
       permissionGrants: new Set(),
@@ -960,11 +1101,14 @@ export class SessionInteractions {
 export type OwnerInteractions = Pick<
   SessionInteractions,
   | 'pendingApprovals'
+  | 'wasReviewed'
   | 'respondToApproval'
   | 'isQuestionPending'
   | 'allowBotStep'
   | 'consumeProjectGrant'
   | 'consumeBotGrant'
+  | 'botData'
+  | 'botAutonomy'
   | 'projectGate'
   | 'onPermissionAnswered'
 >;

@@ -15,6 +15,7 @@ function loadApi(invokeResult) {
   };
   const source = readFileSync(path.join(__dirname, 'preload.cjs'), 'utf8');
   vm.runInNewContext(source, {
+    process: { platform: 'darwin' },
     require(name) {
       // The preview guest's owned source has one owner; the preload reads it
       // from there rather than repeating the URL.
@@ -118,6 +119,9 @@ const invokeContract = [
     'canvas-image-save',
     { format: 'svg', svg: '<svg/>', suggestedName: 'mark' },
   ],
+  ['getRemoteState', ['background'], 'remote-state', 'background'],
+  ['getPrivacyMode', [], 'privacy-mode-get', undefined],
+  ['setPrivacyMode', [false], 'privacy-mode-set', { enabled: false }],
   ['setAutomaticDiagnostics', [false], 'diagnostics-preference-set', { enabled: false }],
   ['setHardwareAcceleration', [false], 'hardware-acceleration-preference-set', { enabled: false }],
   [

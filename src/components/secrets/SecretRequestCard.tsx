@@ -8,6 +8,7 @@ import { Button } from '../ui/Button';
 import { ChoiceRow } from '../ui/Choice';
 import { SecretInput } from './SecretInput';
 import { useVaultAction } from './useVaultAction';
+import { hostNoun, keyStoreName, useLinuxHost } from '../../lib/hostComputer';
 
 /**
  * The paste card for a secret an agent asked for. The value goes straight from
@@ -24,6 +25,7 @@ export function SecretRequestCard({
   onSettled?: (action: string) => void;
 }) {
   const vault = secretVault();
+  useLinuxHost(); // A paired browser may learn the laptop's system after this draws.
   const inputRef = useRef<HTMLInputElement>(null);
   const [length, setLength] = useState(0);
   const action = useVaultAction<string>();
@@ -62,8 +64,8 @@ export function SecretRequestCard({
         <>
           <p className="break-words text-pretty text-body text-muted">
             {agent} says you pasted it, so check that it ends like yours. It is kept in your
-            Keychain as {request.label} ({request.name}), and agents can then use it without seeing
-            it. This chat keeps the message you pasted it in.
+            {keyStoreName()} as {request.label} ({request.name}), and agents can then use it without
+            seeing it. This chat keeps the message you pasted it in.
           </p>
           {error && (
             <p role="alert" className="text-body text-danger">
@@ -122,8 +124,8 @@ export function SecretRequestCard({
               </p>
             )}
             <p className="break-words text-pretty text-caption text-muted">
-              Kept in your Keychain as {request.label} ({request.name}). The agent can use it but
-              never sees it.
+              Kept in your {keyStoreName()} as {request.label} ({request.name}). The agent can use
+              it but never sees it.
             </p>
           </div>
 
@@ -132,7 +134,7 @@ export function SecretRequestCard({
               <ChoiceRow
                 key={secret.id}
                 label={`Use ${secret.label}`}
-                description="Already in your Keychain."
+                description={`Already in your ${keyStoreName()}.`}
                 sending={busy === secret.id}
                 aria-disabled={busy !== null}
                 onClick={() =>
@@ -162,8 +164,8 @@ export function SecretRequestCard({
         </>
       ) : (
         <p className="break-words pb-1.5 text-pretty text-body text-secondary">
-          Open DROIDEX on your Mac to paste {request.label} ({request.name}). Secrets are only typed
-          where they are stored.
+          Open DROIDEX on your {hostNoun()} to paste {request.label} ({request.name}). Secrets are
+          only typed where they are stored.
         </p>
       )}
     </Approval>

@@ -9,6 +9,7 @@ import {
   type BotDecisionView,
   type BotHomeMessage,
   type BotReceiptState,
+  type BotSkills,
   type BotSnapshot,
   type ProviderKind,
   type SessionSummary,
@@ -16,9 +17,12 @@ import {
 } from '@droidex/protocol';
 import { appearanceOf } from '../components/bots/botView';
 import { CURATED_LOOKS } from '../components/bots/chat/curatedLooks';
-import { bot } from '../features/bot/bot';
+import { clientOf, setRoster } from '../features/bot/bots';
+import { BOT_CHAT, chooseBotChat } from '../components/bots/botChatOpen';
 import type { BotClient, BotClientState } from '../features/bot/client';
 import { SAMPLE_AGENTS } from './sampleBots';
+
+export const SAMPLE_BOT_ID = 'bot-1';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -178,9 +182,10 @@ const CUSTOMIZE: BotSnapshot['customize'] = SAMPLE_AGENTS.flatMap(({ provider, m
 });
 
 const SNAPSHOT: BotSnapshot = {
-  botId: 'bot-1',
+  botId: SAMPLE_BOT_ID,
   seq: 0,
   paused: false,
+  asksBots: false,
   profile: { appearance: appearanceOf(CURATED_LOOKS[0], 'blue'), revision: 0 },
   instructions: { text: '', limit: 4000, revision: 0 },
   memory: {
@@ -209,6 +214,7 @@ const SNAPSHOT: BotSnapshot = {
     revision: 0,
   },
   rules: { items: [], revision: 0 },
+  tidy: { everyDays: 3, nextAt: NOW + 3 * 86_400_000, lastAt: NOW },
   reminders: [
     { id: 'r1', at: NOW + 2 * HOUR, text: 'Check that both builds are signed.', repeat: 'daily' },
     { id: 'r2', at: NOW + 27 * HOUR, text: 'Ask about the pricing page.' },
@@ -399,6 +405,26 @@ function settled(decision: BotDecisionView, choice: BotDecisionChoice): BotDecis
   };
 }
 
+const SKILLS: BotSkills = {
+  pinned: [
+    {
+      name: 'code-review',
+      description: 'Reads a diff for what breaks',
+      folder: '~/.agents/skills/code-review',
+    },
+    {
+      name: 'release-notes',
+      description: '',
+      folder: '~/.agents/skills/release-notes',
+      problem: 'missing',
+    },
+  ],
+  available: [
+    { name: 'droidex-memory', description: 'Shared rules and workspace facts' },
+    { name: 'pstack', description: 'Plans, splits and verifies big jobs' },
+  ],
+};
+
 const sample: Partial<BotClient> = {
   getState: () => state,
   subscribe: (listener) => {
@@ -463,8 +489,46 @@ const sample: Partial<BotClient> = {
       },
     }),
   updateDelegation: ({ delegation }) => change({ delegation: { ...delegation, revision: 0 } }),
+  setTidy: (everyDays) =>
+    change({
+      tidy: everyDays ? { everyDays, nextAt: NOW + everyDays * 86_400_000, lastAt: NOW } : {},
+    }),
+  tidyNow: () => change({ tidy: { ...snapshotNow().tidy, lastAt: Date.now() } }),
+  undoTidy: () => change({ tidy: { ...snapshotNow().tidy, undo: undefined } }),
+  skills: (asked) => {
+    if (asked) {
+      const { pinned, available } = SKILLS;
+      const [from, to] = asked.on ? [available, pinned] : [pinned, available];
+      const at = from.findIndex(({ name }) => name === asked.name);
+      if (at >= 0) to.push({ folder: `~/.agents/skills/${asked.name}`, ...from.splice(at, 1)[0] });
+    }
+    return Promise.resolve({ ok: true, skills: structuredClone(SKILLS) });
+  },
   cancelReminder: (id) =>
     change({ reminders: snapshotNow().reminders.filter((reminder) => reminder.id !== id) }),
+  saveReminder: ({ reminderId, text, schedule }) => {
+    const { reminders } = snapshotNow();
+    const known = reminders.find(({ id }) => id === reminderId);
+    const at = new Date(known?.at ?? NOW);
+    if (schedule) at.setHours(0, schedule.minute, 0, 0);
+    const saved = {
+      id: reminderId ?? `r${String(reminders.length + 1)}`,
+      text,
+      at: at.getTime(),
+      repeat: schedule?.repeat ?? known?.repeat,
+    };
+    return change({
+      reminders: known
+        ? reminders.map((reminder) => (reminder === known ? saved : reminder))
+        : [...reminders, saved],
+    });
+  },
+  switchReminder: (id, on) =>
+    change({
+      reminders: snapshotNow().reminders.map((reminder) =>
+        reminder.id === id ? { ...reminder, off: on ? undefined : true } : reminder,
+      ),
+    }),
   pause: () => change({ paused: true }),
   resume: () => change({ paused: false }),
   readActivity: (id) => Promise.resolve({ ok: true, seq: 0, detail: state.activityDetails[id] }),
@@ -487,5 +551,9 @@ const sample: Partial<BotClient> = {
 };
 
 export function startSampleBot(): void {
-  Object.assign(bot, sample);
+  Object.assign(clientOf(SAMPLE_BOT_ID), sample);
+  setRoster([
+    { botId: SAMPLE_BOT_ID, isFirst: true, pinnedAt: null, notifies: true, createdAt: 0 },
+  ]);
+  chooseBotChat(`${BOT_CHAT}:${SAMPLE_BOT_ID}`);
 }

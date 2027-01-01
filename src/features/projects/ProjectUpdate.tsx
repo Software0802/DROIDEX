@@ -5,7 +5,7 @@ import { LibraryArtifactChip } from '../../components/composer/LibraryArtifactCh
 import { MessageBody } from '../../components/MessageBody';
 import { ProjectTranscript } from '../../components/transcript/projectTranscript';
 import { CurrentProject } from './currentProject';
-import { argsOf } from './leadConversation';
+import { argsOf, LeadThread } from './leadConversation';
 import { findTask } from './projectNames';
 import { ProjectUpdateOutputs } from './projectUpdateOutputs';
 
@@ -21,6 +21,7 @@ export function ProjectUpdate({
 }) {
   const project = useContext(CurrentProject);
   const transcript = useContext(ProjectTranscript);
+  const thread = useContext(LeadThread);
   const args = argsOf(call);
   const text = typeof args.text === 'string' ? args.text : '';
   const task = typeof args.task === 'string' ? args.task : undefined;
@@ -35,11 +36,18 @@ export function ProjectUpdate({
   const title = task && project ? findTask(project, task)?.title : undefined;
   return (
     <div data-testid="project-update" className="flex flex-col gap-1">
-      {title && (
-        <span className="flex min-w-0 items-center gap-2 text-caption text-muted">
+      {title && task && (
+        <button
+          type="button"
+          aria-label={`Open ${title}`}
+          onClick={() => {
+            thread?.openTask(task);
+          }}
+          className="flex min-w-0 items-center gap-2 self-start rounded-md text-caption text-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+        >
           <ListTodo aria-hidden="true" className="size-icon-sm shrink-0" />
           <span className="truncate">{title}</span>
-        </span>
+        </button>
       )}
       <div className="text-prose text-primary">
         <MessageBody text={text} live={false} />

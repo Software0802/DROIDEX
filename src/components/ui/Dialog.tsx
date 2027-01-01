@@ -49,6 +49,8 @@ interface DialogProps extends Omit<
   size?: DialogSize;
   /** False while work is in flight: Escape and a backdrop press then do nothing. */
   dismissible?: boolean;
+  /** False to ignore backdrop presses while Escape still closes. */
+  dismissOnBackdrop?: boolean;
   /** Takes focus on open; otherwise the first enabled control does, or on
    * touch the dialog itself. */
   initialFocusRef?: RefObject<HTMLElement | null>;
@@ -72,6 +74,8 @@ function DialogSheet({
   children,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the sheet portals itself; kept off its DOM element
   container,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- sheets keep their own dismissal; kept off DOM element
+  dismissOnBackdrop,
   ...rest
 }: Omit<DialogProps, 'size'>) {
   const titleId = useId();
@@ -87,6 +91,7 @@ function CenteredDialog({
   role = 'dialog',
   size = 'confirm',
   dismissible = true,
+  dismissOnBackdrop = true,
   initialFocusRef,
   container,
   className,
@@ -181,7 +186,7 @@ function CenteredDialog({
       animate={{ opacity: 1, transition: ENTER }}
       className="fixed inset-0 z-dialog flex items-center justify-center bg-bg/60 p-8"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && dismissible) onClose();
+        if (event.target === event.currentTarget && dismissible && dismissOnBackdrop) onClose();
       }}
     >
       <motion.div

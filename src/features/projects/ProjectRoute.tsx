@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { GitPullRequest, PanelRight, Project } from '@droidex/icons';
-import type { ArtifactRecord, ProjectView, ProjectWorkerView } from '@droidex/protocol';
+import {
+  PROJECT_PROTOCOL_VERSION,
+  type ArtifactRecord,
+  type ProjectView,
+  type ProjectWorkerView,
+} from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
 import { useWidth } from '../../hooks/useWidth';
+import { bridge } from '../../lib/bridge';
 import { getLocalStorage } from '../../lib/localStorage';
 import { autoFixedPrs, type PrWatches } from '../../lib/prWatches';
 import { StateDot } from '../../components/ActivityStatusGlyph';
@@ -20,8 +26,10 @@ import { Tabs, type Segment } from '../../components/ui/SegmentedControl';
 import { useProjects } from './client';
 import { readProjectPlan } from './projectCommands';
 import { LeadChat } from './LeadChat';
-import { PANEL_WIDTH, ProjectPanel, type PanelView } from './ProjectPanel';
+import { PANEL_WIDTH, ProjectPanel, type PanelTab, type PanelView } from './ProjectPanel';
+import { ProjectMarkBadge } from './ProjectMarkBadge';
 import { ProjectMenu } from './ProjectMenu';
+import { TellWorkers } from './TellWorkers';
 import { useProjectOutputs } from './projectOutputs';
 import { CurrentProject } from './currentProject';
 import { projectTranscriptFor, projectTranscriptKey } from './projectTranscript';
@@ -35,8 +43,10 @@ const PANEL_SHARE = 0.45;
 
 /** The Project view: the lead's conversation, with the Project's tasks docked beside it. */
 export function ProjectRoute({ projectId }: { projectId: string }) {
-  const { projects, loaded, error } = useProjects();
+  const { projects, unreadable, loaded, error } = useProjects();
+  const [retrying, setRetrying] = useState(false);
   const project = projects.find((entry) => entry.id === projectId);
+  const unread = unreadable.find((entry) => entry.id === projectId);
   const leadPx = useStoreSelector(viewRowLeadPx) ?? CONTENT_EDGE_PX;
   const transcriptKey = project && projectTranscriptKey(project);
   const transcript = useMemo(
@@ -44,6 +54,35 @@ export function ProjectRoute({ projectId }: { projectId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the key holds all the transcript reads of the Project
     [transcriptKey],
   );
+
+  useEffect(() => {
+    if (!retrying) return;
+    const timer = globalThis.setTimeout(() => {
+      setRetrying(false);
+    }, 15_000);
+    const unsubscribe = bridge.subscribe((event) => {
+      if (
+        event.type === 'projects.snapshot' ||
+        (event.type === 'error' && event.code === 'project.load_failed')
+      ) {
+        setRetrying(false);
+      }
+    });
+    return () => {
+      globalThis.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [retrying]);
+
+  const retryProjects = useCallback(() => {
+    if (retrying) return;
+    setRetrying(true);
+    const sent = bridge.send({
+      type: 'projects.list',
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    });
+    if (!sent) setRetrying(false);
+  }, [retrying]);
 
   if (project && transcript)
     return (
@@ -58,7 +97,18 @@ export function ProjectRoute({ projectId }: { projectId: string }) {
       <div data-electron-drag-region className="window-strip" />
       <div className="flex min-h-0 flex-1 items-center justify-center px-10">
         {error ? (
-          <EmptyState icon={Project} title="Couldn't load projects" description={error} />
+          <ProjectLoadErrorState error={error} retrying={retrying} onRetry={retryProjects} />
+        ) : unread ? (
+          <EmptyState
+            icon={Project}
+            title={`${unread.name} can’t be opened`}
+            description={
+              <>
+                {unread.reason} Nothing was deleted or changed. It is still saved in{' '}
+                <span className="select-text [overflow-wrap:anywhere]">{unread.path}</span>
+              </>
+            }
+          />
         ) : loaded ? (
           <EmptyState
             icon={Project}
@@ -73,6 +123,25 @@ export function ProjectRoute({ projectId }: { projectId: string }) {
   );
 }
 
+/** In-place retry state when the Projects snapshot failed to load. */
+export function ProjectLoadErrorState({
+  error,
+  retrying = false,
+  onRetry,
+}: {
+  error: string;
+  retrying?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <EmptyState icon={Project} title="Couldn't load projects" description={error}>
+      <Button variant="secondary" loading={retrying} busy={retrying} onClick={onRetry}>
+        Retry
+      </Button>
+    </EmptyState>
+  );
+}
+
 type ProjectPhonePane = 'lead' | 'tasks';
 const PROJECT_PHONE_PANEL_ID = 'project-phone-pane';
 const projectPhoneTabId = (pane: ProjectPhonePane) => `project-phone-tab-${pane}`;
@@ -84,8 +153,8 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   const [phonePane, setPhonePane] = useState<ProjectPhonePane>('lead');
   const [panelOpen, setPanelOpen] = useState(true);
   const [views, setViews] = useState<PanelView[]>([]);
+  const [panelTab, setPanelTab] = useState<PanelTab>('tasks');
   const [panelWidth, setPanelWidth] = useState(storedPanelWidth);
-  const [doneOpen, setDoneOpen] = useState(false);
   const room = useWidth(viewRef);
   // The panel never takes more than a share of the view, so the chat keeps room on a small screen.
   const maxWidth =
@@ -112,11 +181,12 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
     focusNext.current = null;
   }, [panelOpen]);
   const plan = useProjectRead(project.id, project.updatedAt, readProjectPlan);
-  const artifacts = useProjectOutputs(project);
+  const outputs = useProjectOutputs(project);
+  const artifacts = outputs.artifacts;
   const archived = project.archivedAt !== undefined;
   const entries = useWaitingEntries(project);
   const waiting = entries.length;
-  const answers = useWaitingAnswers(project, reduceMotion ?? false);
+  const answers = useWaitingAnswers(project, reduceMotion ?? false, setPhonePane);
   const autoFixed = useStoreSelector((state) => autoFixedWorker(project, state.prWatches));
 
   const showPanel = () => {
@@ -132,15 +202,18 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   const openWorker = (workerId: string) => {
     open({ kind: 'worker', workerId });
   };
+  const openTask = (taskId: string) => {
+    open({ kind: 'task', taskId });
+  };
   const showNeedsYou = () => {
     // What the lead asks for itself has no task row, so the bell goes to its card.
-    const [first] = entries;
-    if (first.kind === 'waiting' && !first.item.taskId) {
+    const first = entries.at(0);
+    if (first?.kind === 'waiting' && !first.item.taskId) {
       answers.reveal(first.key);
-      if (phone) setPhonePane('lead');
       return;
     }
     setViews([]);
+    setPanelTab('tasks');
     setPanelOpen(true);
     if (phone) setPhonePane('tasks');
     setNeedsYouAsked((count) => count + 1);
@@ -157,6 +230,12 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
   // A handoff the lead read opens beside its chat, as one opened from its task does.
   const toolActions = useMemo<ToolActions>(
     () => ({
+      openMemory: (section) => {
+        const id = section === 'rules' ? 'instructions' : 'memory';
+        setViews((stack) => pushView(stack, { kind: 'doc', id }));
+        setPanelOpen(true);
+        if (phone) setPhonePane('tasks');
+      },
       openHandoff: ({ task, path }) => {
         setViews((stack) => pushView(stack, { kind: 'handoff', taskId: task, path }));
         setPanelOpen(true);
@@ -196,6 +275,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
           </Chip>
         </Tooltip>
       )}
+      {!archived && <TellWorkers project={project} />}
       <ProjectMenu project={project} />
     </>
   );
@@ -206,6 +286,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
         artifacts={artifacts}
         waitingRef={waitingRef}
         onOpenWorker={openWorker}
+        onOpenTask={openTask}
         onOpenArtifact={openArtifact}
       />
     </ToolActionsContext.Provider>
@@ -215,14 +296,15 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       project={project}
       plan={plan}
       artifacts={artifacts}
+      outputsError={outputs.error}
+      tab={panelTab}
+      onTab={setPanelTab}
       views={views}
       width={shownWidth}
       minWidth={minWidth}
       maxWidth={maxWidth}
       headingRef={headingRef}
       needsYouRef={needsYouRef}
-      doneOpen={doneOpen}
-      onDoneOpen={setDoneOpen}
       onOpen={open}
       onBack={() => {
         setViews((stack) => stack.slice(0, -1));
@@ -235,6 +317,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       onResizeEnd={(width) => {
         getLocalStorage()?.setItem(PANEL_WIDTH_KEY, String(width));
       }}
+      onRetryOutputs={outputs.retry}
     />
   );
 
@@ -277,9 +360,17 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
             id={PROJECT_PHONE_PANEL_ID}
             role="tabpanel"
             aria-labelledby={projectPhoneTabId(phonePane)}
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
-            {phonePane === 'lead' ? leadChat : tasksPanel}
+            {/* The chat keeps its layout under Tasks, so a card in it can be scrolled to at once. */}
+            <div
+              className={`flex min-h-0 flex-1 flex-col ${phonePane === 'lead' ? '' : 'invisible'}`}
+            >
+              {leadChat}
+            </div>
+            {phonePane === 'tasks' && (
+              <div className="absolute inset-0 flex flex-col">{tasksPanel}</div>
+            )}
           </div>
         </div>
       </WaitingAnswersContext.Provider>
@@ -300,8 +391,9 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
             className="window-strip flex items-center gap-1 pr-2"
             style={{ paddingLeft: leadPx }}
           >
-            <h1 className="min-w-0 truncate text-body-strong text-primary">{project.name}</h1>
-            {archived && <Badge>Archived</Badge>}
+            <ProjectMarkBadge project={project} />
+            <h1 className="ml-1 min-w-0 truncate text-body-strong text-primary">{project.name}</h1>
+            {archived && <Badge>{project.paused ? 'Paused' : 'Archived'}</Badge>}
             <span className="flex-1" />
             {headerControls}
             {!panelOpen && (
@@ -342,11 +434,15 @@ function pushView(stack: PanelView[], view: PanelView): PanelView[] {
 }
 
 function viewKey(view: PanelView): string {
+  if (view.kind === 'task' || view.kind === 'brief') return `${view.kind}:${view.taskId}`;
   if (view.kind === 'worker') return `worker:${view.workerId}`;
   if (view.kind === 'handoff') return `handoff:${view.path}`;
   if (view.kind === 'diff') return `diff:${view.workerId}:${view.path}`;
   if (view.kind === 'outputs') return 'outputs';
-  return `artifact:${view.artifactId}`;
+  if (view.kind === 'doc') return `doc:${view.id}`;
+  if (view.kind === 'file') return `file:${view.path}`;
+  if (view.kind === 'detail') return `detail:${view.section}`;
+  return `artifact:${view.artifactId}:${view.version === undefined ? 'latest' : String(view.version)}`;
 }
 
 function storedPanelWidth(): number {

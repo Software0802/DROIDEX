@@ -52,6 +52,7 @@ export interface FileDiffOptions {
   ignoreWhitespace?: boolean;
   appSessionId?: string;
   since?: string;
+  range?: { base: string; head?: string };
 }
 
 /** What a scope is read against: the session whose last turn it covers, or for the
@@ -249,6 +250,7 @@ export interface PullRequestDiffResult {
   reason?: string;
   message?: string;
   diff: string;
+  headSha?: string;
 }
 
 // `ok: false` means the lookup itself failed (gh missing, network, auth), not

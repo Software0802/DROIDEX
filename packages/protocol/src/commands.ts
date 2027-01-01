@@ -32,6 +32,25 @@ import type {
 import type { QuestionAnswer, TranscriptTurnRange } from './transcript.js';
 import type { ChatOrganizationChange, ChatOrganizationMap, NeedsYouAnswer } from './sidebar.js';
 
+/** The @file list a message appended. Count from the end so instructions can be prepended. */
+export interface PromptFileBlock {
+  paths: string[];
+  after: number;
+}
+
+export function fileMentions(paths: readonly string[]): string {
+  return paths.map((path) => `@${path}`).join(' ');
+}
+
+/** An exact match only. Identical words elsewhere in the prompt are ordinary text. */
+export function promptFileRange(text: string, { paths, after }: PromptFileBlock) {
+  const mentions = fileMentions(paths);
+  const end = text.length - after;
+  const start = end - mentions.length;
+  if (!mentions || start < 0 || text.slice(start, end) !== mentions) return;
+  return { start, end };
+}
+
 // ── Frontend -> Sidecar ──────────────────────────────────────────────
 export type ClientCommand =
   | CanvasCommand
@@ -49,7 +68,7 @@ export type ClientCommand =
   | { type: 'cli.update'; channel?: InstallChannel }
   | { type: 'harness.cli.check' }
   | { type: 'harness.cli.install'; provider: HarnessCliProvider; channel: InstallChannel }
-  | { type: 'harness.cli.update'; provider: HarnessCliProvider }
+  | { type: 'harness.cli.update'; provider: HarnessCliProvider; requestId?: string }
   | { type: 'droidproxy.status' }
   | { type: 'droidproxy.launch' }
   | { type: 'droidproxy.login'; provider: DroidProxyProviderKey }
@@ -64,7 +83,7 @@ export type ClientCommand =
   | { type: 'droidproxy.install.cancel' }
   | { type: 'droidproxy.factoryModels.apply' }
   | { type: 'catalog.models'; passive?: boolean }
-  | { type: 'provider.refresh' }
+  | { type: 'provider.refresh'; requestId?: string }
   // Asks for a harness's account usage, answered by `usage.updated`. With
   // `panelOpen`, /usage shows it: the read may start a short-lived harness
   // process when no session of the harness is live. `immediate` skips the
@@ -89,6 +108,7 @@ export type ClientCommand =
       typed?: true;
       // Exact versioned Library files attached to this first turn only.
       libraryAttachments?: LibraryAttachmentRef[];
+      fileBlock?: PromptFileBlock;
       sessionPurpose: SessionPurpose;
       // Omitted means the default provider.
       provider?: ProviderKind;
@@ -109,6 +129,8 @@ export type ClientCommand =
       type: 'session.send';
       appSessionId: string;
       text: string;
+      // Identifies the composer echo if this prompt cannot reach a runtime.
+      requestId?: string;
       mentions?: ProviderMention[];
       responseFormat?: ResponseFormat;
       // The user typed every word: nothing pasted, dictated or filled in for
@@ -124,6 +146,7 @@ export type ClientCommand =
       canvasContext?: CanvasTurnContext;
       // Exact versioned Library files attached to this turn only.
       libraryAttachments?: LibraryAttachmentRef[];
+      fileBlock?: PromptFileBlock;
       // The user took the simulator's picture out of this prompt. Otherwise one
       // goes along while the chat's simulator is showing.
       withoutSimulator?: true;
@@ -180,6 +203,8 @@ export type ClientCommand =
       title: string;
       forkPointId?: string;
       prompt?: string;
+      // A continuation confirms the displayed account, or null if the CLI supplies no label.
+      expectedAccountLabel?: string | null;
       provider?: ProviderKind;
       modelId?: string;
       reasoningEffort?: ReasoningEffort;
@@ -357,6 +382,7 @@ export type ClientCommand =
       // What the prompt pinned, as `session.send` carries it.
       canvasContext?: CanvasTurnContext;
       libraryAttachments?: LibraryAttachmentRef[];
+      fileBlock?: PromptFileBlock;
       withoutSimulator?: true;
     }
   | { type: 'chats.organize'; appSessionId: string; change: ChatOrganizationChange }

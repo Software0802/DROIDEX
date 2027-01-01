@@ -1,7 +1,7 @@
-import { createContext, type ComponentType } from 'react';
+import { createContext, type ComponentType, type ReactNode } from 'react';
 import type { TranscriptEvent } from '@droidex/protocol';
 import type { ProjectToolLabel } from '../../lib/tools';
-import type { FeedItem } from '../chatFeed';
+import type { FeedItem, ProjectActivityEntry } from '../chatFeed';
 import type { ProjectNotices } from './chatNoticeText';
 
 /** What a Project step says on its row ("Couldn't start Schema"), and why it failed. */
@@ -12,6 +12,8 @@ export interface QuietStep {
 
 /** How a Project chat tells its steps apart from an ordinary chat's. */
 export interface ProjectSteps {
+  /** A member's conversation shows only its results and these notices. */
+  workerNotice?: (item: FeedItem) => boolean;
   /** The events left after omitting recovered failures and successful Project tool loads. */
   visibleEvents: (events: TranscriptEvent[], live: boolean) => TranscriptEvent[];
   /** Whether a tool run is only the lead's steps with its workers, each with its result. */
@@ -28,6 +30,9 @@ export const ProjectTranscript = createContext<
   | (ProjectSteps & {
       labelTool: ProjectToolLabel;
       notices: ProjectNotices;
+      foldActivity: (items: FeedItem[]) => FeedItem[];
+      Activity: ComponentType<{ entries: ProjectActivityEntry[] }>;
+      DocumentLink: ComponentType<{ path: string; cwd?: string; children: ReactNode }>;
       Update: ComponentType<{ call: TranscriptEvent; result: TranscriptEvent | undefined }>;
       /** A lead's steps with its workers, said as one agent speaking to another. */
       AgentSteps: ComponentType<{ events: TranscriptEvent[]; live: boolean }>;

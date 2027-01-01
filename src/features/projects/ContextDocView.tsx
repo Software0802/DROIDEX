@@ -1,0 +1,268 @@
+import { useState } from 'react';
+import type { ProjectContext, ProjectContextChange, ProjectView } from '@droidex/protocol';
+import { Button } from '../../components/ui/Button';
+import { Field, Input } from '../../components/ui/Field';
+import { useBusyAction } from '../../hooks/useBusyAction';
+import { formatRelativeTime } from '../../lib/time';
+import { NoteDetail } from './NoteDetail';
+import { changeProjectContext } from './projectCommands';
+import { tokenCount, type ContextRead } from './projectContext';
+
+const BODY = 'min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-1 text-body';
+export const TEXTAREA =
+  'w-full resize-y rounded-md bg-field px-3 py-2 text-body text-primary placeholder:text-muted';
+
+/** The name of a document view: `instructions`, `memory`, `index`, `new` or a file's path. */
+export function contextDocTitle(id: string): string {
+  if (id === 'instructions') return 'Instructions';
+  if (id === 'memory') return 'Memory';
+  if (id === 'index') return 'What it can open';
+  if (id === 'new') return 'New note';
+  return id === 'PLAN.md' ? 'Plan' : 'Note';
+}
+
+/** One document of the Project's context, and who reads it. */
+export function ContextDocView({
+  project,
+  context,
+  id,
+  onDone,
+}: {
+  project: ProjectView;
+  context: ContextRead;
+  id: string;
+  /** Leaves the view, once a new note is saved. */
+  onDone: () => void;
+}) {
+  const { busy, run } = useBusyAction();
+  const [error, setError] = useState<string>();
+  const save = async (change: ProjectContextChange, saved?: () => void) => {
+    await run(async () => {
+      setError(undefined);
+      try {
+        await changeProjectContext(project.id, change);
+        context.retry();
+        saved?.();
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
+    });
+  };
+  const failure = error ?? context.error;
+  const value = context.value;
+  return (
+    <div data-testid="project-context-doc" className={BODY}>
+      {failure && (
+        <p role="alert" className="pb-2 text-danger">
+          {failure}
+        </p>
+      )}
+      {id === 'new' ? (
+        <NoteEditor
+          title=""
+          body=""
+          busy={busy}
+          onCancel={onDone}
+          onSave={(title, body) => save({ kind: 'note', title, body }, onDone)}
+        />
+      ) : !value ? (
+        <p className="text-muted">{context.error ? '' : 'Reading…'}</p>
+      ) : (
+        <Doc project={project} context={value} id={id} busy={busy} save={save} />
+      )}
+    </div>
+  );
+}
+
+function Doc({
+  project,
+  context,
+  id,
+  busy,
+  save,
+}: {
+  project: ProjectView;
+  context: ProjectContext;
+  id: string;
+  busy: boolean;
+  save: (change: ProjectContextChange, saved?: () => void) => Promise<void>;
+}) {
+  const note = context.notes.find((entry) => entry.path === id);
+  if (note)
+    return (
+      <NoteDetail
+        project={project}
+        note={note}
+        editor={(done) => (
+          <NoteEditor
+            title={note.title}
+            body={note.body ?? ''}
+            busy={busy}
+            onCancel={done}
+            onSave={(title, body) =>
+              save({ kind: 'note', path: id, title, body, baseVersion: note.version }, done)
+            }
+          />
+        )}
+      />
+    );
+  const item = context.every.find((entry) => (entry.path ?? entry.kind) === id);
+  if (!item) return <p className="text-muted">This is no longer in the Project.</p>;
+  const from = [
+    item.by,
+    item.updatedAt !== undefined && formatRelativeTime(item.updatedAt),
+    item.tokens > 0 && `about ${tokenCount(item.tokens)} tokens`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <>
+      <p className="text-caption text-muted">{from}</p>
+      <p className="pb-3 text-caption text-muted">Every task reads this first.</p>
+      {id === 'instructions' && context.teamVersion !== undefined ? (
+        <Instructions
+          text={context.instructions}
+          version={context.teamVersion}
+          busy={busy}
+          save={save}
+        />
+      ) : (
+        <p className="whitespace-pre-wrap break-words text-primary">{item.text}</p>
+      )}
+    </>
+  );
+}
+
+export function Instructions({
+  text,
+  version,
+  busy,
+  save,
+}: {
+  text: string;
+  version: string;
+  busy: boolean;
+  save: (change: ProjectContextChange, saved?: () => void) => Promise<void>;
+}) {
+  // The version the words were read at, so a newer TEAM.md refuses the save.
+  const [draft, setDraft] = useState<{ text: string; version: string }>();
+  if (!draft)
+    return (
+      <>
+        <p
+          className={`whitespace-pre-wrap break-words pb-3 ${text ? 'text-primary' : 'text-muted'}`}
+        >
+          {text || 'Nothing written yet.'}
+        </p>
+        <Button
+          size="sm"
+          onClick={() => {
+            setDraft({ text, version });
+          }}
+        >
+          Edit
+        </Button>
+      </>
+    );
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save({ kind: 'instructions', text: draft.text, baseVersion: draft.version }, () => {
+          setDraft(undefined);
+        });
+      }}
+    >
+      <textarea
+        aria-label="Instructions, one a line"
+        autoFocus
+        rows={10}
+        className={TEXTAREA}
+        placeholder="What should every task know? One a line."
+        value={draft.text}
+        onChange={(event) => {
+          setDraft({ ...draft, text: event.target.value });
+        }}
+      />
+      <Actions
+        busy={busy}
+        onCancel={() => {
+          setDraft(undefined);
+        }}
+      />
+    </form>
+  );
+}
+
+function NoteEditor({
+  title: startTitle,
+  body: startBody,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  title: string;
+  body: string;
+  busy: boolean;
+  onSave: (title: string, body: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState(startTitle);
+  const [body, setBody] = useState(startBody);
+  const ready = !!title.trim() && !!body.trim();
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready && !busy) void onSave(title.trim(), body.trim());
+      }}
+    >
+      <Field label="Title">
+        <Input
+          autoFocus
+          variant="compact"
+          maxLength={120}
+          value={title}
+          onChange={(event) => {
+            setTitle(event.target.value);
+          }}
+        />
+      </Field>
+      <textarea
+        aria-label="Note"
+        rows={12}
+        className={TEXTAREA}
+        placeholder="What should the team know?"
+        value={body}
+        onChange={(event) => {
+          setBody(event.target.value);
+        }}
+      />
+      <Actions busy={busy} disabled={!ready} onCancel={onCancel} />
+    </form>
+  );
+}
+
+function Actions({
+  busy,
+  disabled = false,
+  onCancel,
+}: {
+  busy: boolean;
+  disabled?: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex justify-end gap-2">
+      <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button type="submit" variant="primary" size="sm" loading={busy} disabled={disabled}>
+        Save
+      </Button>
+    </div>
+  );
+}

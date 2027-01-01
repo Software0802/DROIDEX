@@ -22,7 +22,13 @@ export function useReviewFileDiffs(
   scope: DiffScope,
   ignoreWhitespace: boolean,
   fileVersions: ReadonlyMap<string, ReviewFileVersion>,
-  { appSessionId, since }: DiffBasis = {},
+  {
+    appSessionId,
+    since,
+    readFile = getGitFileDiff,
+  }: DiffBasis & {
+    readFile?: typeof getGitFileDiff;
+  } = {},
 ): ReviewFileDiffs {
   const [entries, setEntries] = useState<ReviewFileDiffs['entries']>({});
   // A Map avoids the Object.prototype lookup collision that lets a file path
@@ -95,7 +101,7 @@ export function useReviewFileDiffs(
           },
         };
       });
-      getGitFileDiff(cwd, {
+      readFile(cwd, {
         mode: scope,
         path,
         oldPath: fileVersions.get(path)?.oldPath ?? null,
@@ -123,7 +129,7 @@ export function useReviewFileDiffs(
         })
         .catch(fail);
     },
-    [cwd, scope, ignoreWhitespace, appSessionId, since, fileVersions],
+    [cwd, scope, ignoreWhitespace, appSessionId, since, fileVersions, readFile],
   );
 
   return { entries, ensure };

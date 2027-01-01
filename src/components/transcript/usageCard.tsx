@@ -103,7 +103,9 @@ interface Harness {
   harness?: ProviderKind;
   name: string;
   login?: string;
-  signedIn: boolean;
+  /** Null when the harness could not say. */
+  signedIn: boolean | null;
+  unavailable?: string;
   meters: UsageMeter[];
   notes: string[];
 }
@@ -113,7 +115,7 @@ function harnessOf(row: Fields, readAt: number): Harness {
   const name = harness
     ? PROVIDER_LABELS[harness]
     : (typeof row.harness === 'string' && row.harness) || 'Harness';
-  const signedIn = row.signed_in !== false;
+  const signedIn = row.signed_in === null ? null : row.signed_in !== false;
   const extra = isExtra(row.extra) ? extraLabel(row.extra) : undefined;
   return {
     harness,
@@ -121,6 +123,7 @@ function harnessOf(row: Fields, readAt: number): Harness {
     // Droid names each login it reads; the other harnesses have one account.
     ...(Boolean(row.profile) && typeof row.label === 'string' && { login: row.label }),
     signedIn,
+    ...(typeof row.unavailable === 'string' && { unavailable: row.unavailable }),
     meters: signedIn
       ? windowsOf(row).flatMap((entry, index) => {
           const meter = meterOf(entry, index, readAt);
@@ -178,11 +181,20 @@ function quietLine(quiet: Harness[]): string {
   const named = (list: Harness[]) =>
     names.format(list.map((usage) => [usage.name, usage.login].filter(Boolean).join(' ')));
   const unlimited = quiet.filter((usage) => usage.signedIn);
-  const signedOut = quiet.filter((usage) => !usage.signedIn);
+  const signedOut = quiet.filter((usage) => usage.signedIn === false);
+  const unknown = quiet.filter((usage) => usage.signedIn === null);
+  const timedOut = unknown.filter((usage) => usage.unavailable === 'timeout');
+  const missing = unknown.filter((usage) => usage.unavailable === 'missing');
+  const unchecked = unknown.filter(
+    (usage) => usage.unavailable !== 'timeout' && usage.unavailable !== 'missing',
+  );
   return [
     unlimited.length > 0 && `No limits reported for ${named(unlimited)}`,
     signedOut.length > 0 &&
       `${named(signedOut)} ${signedOut.length === 1 ? 'is' : 'are'} not signed in`,
+    timedOut.length > 0 && `${named(timedOut)} timed out`,
+    missing.length > 0 && `${named(missing)} ${missing.length === 1 ? 'is' : 'are'} not installed`,
+    unchecked.length > 0 && `Could not check ${named(unchecked)}`,
   ]
     .filter(Boolean)
     .join(' · ');

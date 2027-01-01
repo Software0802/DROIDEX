@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import { mapHarnesses, type ProviderKind } from '@droidex/protocol';
+import { PROJECT_HARNESSES, type ProviderKind } from '@droidex/protocol';
 
 import type { WorkerToolPort } from '../projects/workerTools.js';
 import { LibraryService } from '../library/LibraryService.js';
@@ -24,13 +24,18 @@ export const tasks = ['T1', 'T2', 'T3', 'T4'].map((id) => ({
   id,
   title: `Build ${id}`,
   owner: 'builder',
-  harness: 'codex',
   order: 1,
+  depends_on: [] as string[],
   done_when: 'Tests pass',
   assumptions: [],
 }));
 export const plan = { tasks, reason: 'Split the work' };
-export const start = { task: 'T1', task_text: 'Implement the change', may_touch: ['docs/**'] };
+export const start = {
+  task: 'T1',
+  kind: 'implement',
+  task_text: 'Implement the change',
+  may_touch: ['docs/**'],
+};
 export const end = { task: 'T1', mode: 'end', reason: 'Review' };
 
 export async function enableAlt(t: TestContext, root: string) {
@@ -49,7 +54,7 @@ export function testLimits(
 ) {
   return new HarnessLimits(
     { limits: (provider) => Promise.resolve(usage(provider)) },
-    ready,
+    (provider) => ({ readiness: ready(provider) ? 'ready' : 'unauthenticated' }),
     () => true,
     storedDroidLogin,
   );
@@ -89,18 +94,29 @@ export async function project(t: TestContext, initialTasks: ProjectTask[] = []) 
   const updates: string[] = [];
   const pullRequests: PullRequestPort = { view: () => Promise.resolve({ status: 'no-pr' }) };
   const limits = testLimits();
-  const available = { readiness: 'ready' as const, defaultModel: 'test' };
+  const model = { id: 'test', displayName: 'Test', alias: 'family', isCustom: false };
   const port: LeadToolPort = {
     isCurrent: () => true,
+    leadSaid: () => Promise.resolve(''),
     userMessages: () => [{ id: 'm1', text: user }],
     limits: (provider) => limits.read(provider),
-    availability: () => Promise.resolve(mapHarnesses(() => available)),
+    userTurn: () => true,
+    // Codex comes first, so it takes work nothing else decides.
+    offerings: () =>
+      Promise.resolve(
+        [...new Set<ProviderKind>(['codex', ...PROJECT_HARNESSES])].map((harness) => ({
+          harness,
+          model,
+          isDefault: true,
+          allowance: { band: 'unknown', spent: false, priority: 0 },
+        })),
+      ),
     limit: () => Promise.resolve({ overLimit: false }),
     harness: () =>
       Promise.resolve({
         available: true,
         overLimit: false,
-        models: [{ id: 'test', displayName: 'Test', alias: 'family', isCustom: false }],
+        models: [model],
         defaultModel: 'test',
       }),
     worker: (workerId) => workers.get(workerId),

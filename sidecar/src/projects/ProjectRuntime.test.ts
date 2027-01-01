@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import type { ProviderStatus } from '@droidex/protocol';
 
 import type { HarnessLimits } from '../providers/harnessLimits.js';
 import { PROJECT_WORKER_GUIDE, WORKER_REPORT_GUIDE } from '../sessionGuidance.js';
@@ -21,8 +20,9 @@ import {
   runningWorker,
 } from '../testing/projectRuntimeFixture.js';
 import { errorEvents } from '../testing/sessionManagerTestContext.js';
+import { createProjectCommandHandler } from './bridge.js';
+import { packText, readProjectContext } from './projectStartPack.js';
 import { PortRanges } from './portRanges.js';
-import type { routeTask } from './routing.js';
 
 test('a worker finishing silently after a rejected interrupt still wakes the lead', async (t) => {
   const { call, h, projects, id } = await leadWithLimits(t);
@@ -66,7 +66,8 @@ test('start_agent and limit-reset use the exhausted window, not an earlier reset
       ],
     })),
   );
-  const refusal = await call('start_agent', start, /Droid is past its usage limit until/);
+  const refusal = await call('start_agent', start);
+  assert.match(refusal, /"state":"waiting for allowance".*Droid allowance.*spent until/);
   const time = new Date(reset).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   assert.ok(refusal.includes(time), refusal);
   const wake: { wake_id: string } = JSON.parse(
@@ -114,7 +115,7 @@ test('an exhausted window without a reset cannot borrow another window’s reset
     })),
   );
   for (weekly of [50, 100]) {
-    await call('start_agent', start, /past its usage limit\. Ask route/);
+    assert.match(await call('start_agent', start), /Droid allowance for hard work is spent\./);
     await call(
       'set_wake',
       { kind: 'limit-reset', harness: 'droid', note: 'Retry' },
@@ -126,7 +127,7 @@ test('an exhausted window without a reset cannot borrow another window’s reset
 
 test('a ready Droid can renew an enabled Alt login even when usage is unknown', async (t) => {
   const limits = testLimits();
-  const { call, h, projects, id } = await leadWithLimits(t, limits);
+  const { call, h, runtime, projects, id } = await leadWithLimits(t, limits);
   await initWorktreeRepo(h.home);
   const altStart = { ...start, profile: 'alt' };
   await call('start_agent', altStart, /enabled Droid profile/);
@@ -157,25 +158,18 @@ test('a ready Droid can renew an enabled Alt login even when usage is unknown', 
   assert.equal(h.runtime.createCalls.at(-1)?.droidProfile, 'alt');
   assert.equal(h.runtime.createCalls.at(-1)?.modelId, 'alt-only');
 
-  const before: ReturnType<typeof routeTask> = JSON.parse(await call('route', { task: 'T2' }));
-  assert.ok(before.skipped.some(({ reason }) => reason === 'Droid Alt (not signed in)'));
+  const logins = async () =>
+    (await runtime['desk'].offerings()).map(({ profile, model }) => [profile ?? 'main', model.id]);
+  assert.ok(!(await logins()).some(([profile]) => profile === 'alt'));
   await writeFile(join(h.home, '.droid-alt-home', '.factory', 'auth.v2.file'), '');
-  const route: ReturnType<typeof routeTask> = JSON.parse(await call('route', { task: 'T2' }));
-  assert.deepEqual(
-    route.options.map(({ profile, model, usage }) => [profile, model, usage]),
-    [
-      ['main', 'model-default', 'unknown'],
-      ['alt', 'alt-only', 'unknown'],
-    ],
-  );
-  await call('start_agent', { ...start, task: 'T2', model: 'alt-only' }, /not a Droid model/);
+  assert.ok((await logins()).some(([profile, model]) => profile === 'alt' && model === 'alt-only'));
   h.runtime.createQueue.push(altWorker('next-alt-worker', h.calls));
   await call('start_agent', { ...altStart, task: 'T2', model: 'alt-only', effort: 'low' });
   assert.equal(h.runtime.createCalls.at(-1)?.modelId, 'alt-only');
   assert.equal(h.runtime.createCalls.at(-1)?.reasoningEffort, 'low');
 });
 
-test('route and start_agent run the Alt default Droid reports, not one only Main has', async (t) => {
+test('start_agent runs the Alt default Droid reports, not one only Main has', async (t) => {
   const { call, h } = await leadWithLimits(t);
   await initWorktreeRepo(h.home);
   await enableAlt(t, h.home);
@@ -191,14 +185,7 @@ test('route and start_agent run the Alt default Droid reports, not one only Main
   const { availableModels: models = [] } = altWorker('list', []).initResult;
   const listed = async () => ({ models, defaultModelId: 'z-configured' });
   const read = t.mock.method(h.runtime, 'readLoginModels', listed);
-  const route = async (): Promise<ReturnType<typeof routeTask>> =>
-    JSON.parse(await call('route', { task: 'T1' }));
-  const { options } = await route();
-  assert.equal(options.find(({ profile }) => profile === 'alt')?.model, 'z-configured');
-
   read.mock.mockImplementation(() => Promise.reject(new Error('The login has expired.')));
-  const { skipped } = await route();
-  assert.ok(skipped.some(({ reason }) => reason === 'Droid Alt (no models available)'));
   await call('start_agent', { ...start, profile: 'alt' }, /unavailable: The login has expired/);
 
   read.mock.mockImplementation(listed);
@@ -207,55 +194,17 @@ test('route and start_agent run the Alt default Droid reports, not one only Main
   assert.equal(h.runtime.createCalls.at(-1)?.modelId, 'z-configured');
 });
 
-test('route keeps a sealed Main login eligible when its usage probe cannot sign in', async (t) => {
+test('dispatch keeps a sealed Main login eligible when its usage probe cannot sign in', async (t) => {
   const limits = testLimits();
-  const { call, h } = await leadWithLimits(t, limits);
+  const { h, runtime } = await leadWithLimits(t, limits);
   const { harnesses } = await limits.read('droid');
   t.mock.method(limits, 'read', async () => ({
     harnesses: harnesses.map((row) => ({ ...row, signed_in: false })),
   }));
   await writeFile(join(h.home, '.factory', 'auth.v2.loginkeychain'), '');
-  const route: ReturnType<typeof routeTask> = JSON.parse(await call('route', { task: 'T1' }));
-  assert.equal(route.options[0]?.profile, 'main');
-  assert.equal(route.options[0]?.usage, 'unknown');
-});
-
-test('route distinguishes loading, missing and signed-out harnesses and prices the default', async (t) => {
-  const first = { id: 'first', displayName: 'First', isCustom: false };
-  const preferred = { ...first, id: 'preferred', isDefault: true };
-  const catalog: ProviderStatus[] = [
-    { provider: 'claude', readiness: 'unauthenticated', models: [] },
-    { provider: 'opencode', readiness: 'missing', models: [] },
-    { provider: 'codex', readiness: 'ready', defaultModelId: 'gone', models: [first, preferred] },
-    { provider: 'droid', readiness: 'ready', models: [first] },
-    {
-      provider: 'devin',
-      readiness: 'ready',
-      defaultModelId: 'included',
-      models: [preferred, { ...first, id: 'included', costTier: 'Free' }],
-    },
-  ];
-  const limits = testLimits(undefined, (provider) =>
-    catalog.some((entry) => entry.provider === provider && entry.readiness === 'ready'),
-  );
-  const { call, h } = await leadWithLimits(t, limits);
-  t.mock.method(h.manager.chatLaunches, 'catalog', async () => catalog);
-  const result: ReturnType<typeof routeTask> = JSON.parse(await call('route', { task: 'T1' }));
-  assert.deepEqual(
-    result.options.map(({ harness, model, cost }) => [harness, model, cost]),
-    [
-      ['devin', 'included', 'free'],
-      ['droid', 'first', 'unknown'],
-      ['codex', 'preferred', 'unknown'],
-    ],
-  );
-  assert.deepEqual(result.skipped, [
-    { harness: 'claude', reason: 'Claude Code (not signed in)' },
-    { harness: 'opencode', reason: 'OpenCode (not installed)' },
-    { harness: 'copilot', reason: 'GitHub Copilot CLI (status still loading)' },
-    { harness: 'grok', reason: 'Grok Build (status still loading)' },
-    { harness: 'antigravity', reason: 'Antigravity (status still loading)' },
-  ]);
+  const [main] = await runtime['desk'].offerings();
+  assert.equal(main?.profile, undefined);
+  assert.equal(main?.allowance.band, 'unknown');
 });
 
 test("a closed lead's tools stop working, even once the chat reopens", async (t) => {
@@ -320,7 +269,7 @@ test(
     const callLead = toolCaller(leadServer);
     await callLead('update_plan', {
       ...plan,
-      tasks: plan.tasks.slice(0, 2).map((task) => ({ ...task, harness: 'droid' })),
+      tasks: plan.tasks.slice(0, 2),
     });
     const {
       app_session_id: workerId,
@@ -343,7 +292,18 @@ test(
     assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, env);
     assert.equal(h.runtime.createCalls.at(-1)?.systemPrompt, PROJECT_WORKER_GUIDE);
     await worker.waitForPrompts(1);
-    assert.equal(worker.prompts[0], brief);
+    // The brief, then the only thing this Project's tasks start with: what they can open.
+    assert.equal(
+      worker.prompts[0],
+      [
+        brief,
+        '',
+        '## Open only when your task needs it',
+        '',
+        'Use read_team with file "plan", or file "note" and the path as name.',
+        '- PLAN.md, about 55 tokens',
+      ].join('\n'),
+    );
     // The fake stream is empty. Let the lead receive its wake before reading the handoff.
     await fastForward(t, lead.waitForPrompts(2));
     assert.match(
@@ -449,23 +409,15 @@ test('OpenCode and Devin briefs, lead messages and forwarded user captions stay 
         provider === 'devin' ? [] : [{ id: 'test-model', displayName: 'Test', isCustom: false }],
     })),
   );
-  await callLead('update_plan', {
-    ...plan,
-    tasks: providers.map((harness, index) => ({ ...plan.tasks[index], harness })),
-  });
+  await callLead('update_plan', { ...plan, tasks: plan.tasks.slice(0, providers.length) });
   for (const [index, provider] of providers.entries()) {
     const task = `T${index + 1}`;
     const appSessionId = `worker-${provider}`;
-    const route: ReturnType<typeof routeTask> = JSON.parse(await callLead('route', { task }));
-    assert.equal(route.options.find((option) => option.harness === provider)?.model, 'test-model');
-    assert.match(
-      route.skipped.find((row) => row.harness === 'codex')?.reason ?? '',
-      /status still loading/,
-    );
-    await callLead('start_agent', { ...start, task });
+    await callLead('start_agent', { ...start, task, harness: provider });
     assert.equal(summaries.get(appSessionId)?.modelId, 'test-model');
     const brief = (await projects.readFile(id, `tasks/${task}/BRIEF.md`)).content;
-    assert.equal(firstPrompts.get(appSessionId), brief);
+    const { every } = await readProjectContext(projects, id);
+    assert.equal(firstPrompts.get(appSessionId), `${brief}\n\n${packText(every)}`);
     await callLead('message_agent', { task, sender: 'lead', text: 'Run the check.' });
     assert.equal(followUps.get(appSessionId), 'From the lead:\n\nRun the check.');
     await callLead('message_agent', { task, sender: 'user', text: 'Keep the examples.' });
@@ -504,7 +456,7 @@ test(
       ...plan,
       tasks: [...plan.tasks, { ...plan.tasks[0], id: 'T5' }].map((task) => ({
         ...task,
-        harness: 'droid',
+        depends_on: task.id === 'T4' ? ['T1'] : task.id === 'T5' ? ['T2'] : [],
       })),
     });
     await callLead('start_agent', start);
@@ -551,6 +503,8 @@ test(
     } finally {
       stop.resolve();
     }
+    await h.manager['lifecycle'].waitForPendingClose('T1');
+    await callLead('resolve_task', { task: 'T1', summary: 'Verified' });
     await fourth;
     assert.match(workers[3].prompts[0] ?? '', /^ports: 4100-4109$/m);
     assert.equal(h.runtime.createCalls.at(-1)?.extraEnv?.DROIDEX_PORT_RANGE, '4100-4109');
@@ -568,6 +522,8 @@ test(
         : killSession(appSessionId),
     );
     await toolCaller(secondServer.server)('report', { status: 'stopped' });
+    await t.waitFor(() => assert.equal(problems.length, 1));
+    await callLead('resolve_task', { task: 'T2', summary: 'Verified' });
     await fifth;
     survives.mock.restore();
     assert.equal(h.runtime.createCalls.at(-1)?.extraEnv?.DROIDEX_PORT_RANGE, '4130-4139');
@@ -586,8 +542,8 @@ test(
 );
 
 test('a queued task without launch settings does not reserve a slot or prevent a fresh start', async (t) => {
-  const { h, projects, id, task, call, worker } = await queuedWorker(t, true);
-  await projects.releaseWorker(id, 'W1', 'done');
+  const { h, projects, id, task, call, worker, finishDependency } = await queuedWorker(t, true);
+  await finishDependency();
   await t.waitFor(() => assert.equal(task('T5')?.state, 'working'), { timeout: 1500 });
   await worker.waitForPrompts(1);
   assert.equal(task('T4')?.state, 'queued');
@@ -599,54 +555,100 @@ test('a queued task without launch settings does not reserve a slot or prevent a
   await restarted.waitForPrompts(1);
 });
 
-test('promotion refuses a newly exhausted harness once without opening a worker', async (t) => {
+test('a queued worker whose allowance ran out while it waited joins the stopped starts', async (t) => {
   let usedPercent = 50;
   const limits = testLimits(() => ({ meters: [{ id: 'five', window: 'five_hour', usedPercent }] }));
-  const { h, runtime, projects, id, problems, task, call } = await queuedWorker(t, false, limits);
+  const { h, runtime, projects, id, problems, task, call, finishDependency } = await queuedWorker(
+    t,
+    false,
+    limits,
+  );
   const opened = h.runtime.createCalls.length;
   usedPercent = 100;
-  await projects.releaseWorker(id, 'W1', 'done');
+  await finishDependency();
   await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 1500 });
-  assert.equal(problems.length, 1);
-  assert.match(problems[0], /Could not start queued worker T5: .*Droid is past its usage limit/);
+  assert.deepEqual(problems, []);
   assert.equal(h.runtime.createCalls.length, opened);
-  assert.equal(task('T5')?.state, 'queued');
-  await call('interrupt_agent', { ...end, task: 'T5' });
   assert.equal(task('T5')?.state, 'stopped');
-  assert.equal(projects.find(id)?.tasks.find((entry) => entry.id === 'T5')?.state, 'paused');
+  assert.deepEqual(projects.leadRecord(id).dispatch?.stops[0].tasks, ['T5']);
+  assert.equal(projects.find(id)?.tasks.find((entry) => entry.id === 'T5')?.state, 'planned');
   await call('resolve_task', { task: 'T5', summary: 'Verified' }, /No worker has worked/);
 });
 
-test('one free slot promotes T6 past an exhausted T5 without retrying T5', async (t) => {
+test('a ready worker starts past an exhausted harness without retrying it', async (t) => {
   let usedPercent = 50;
   const limits = testLimits(() => ({ meters: [{ id: 'five', window: 'five_hour', usedPercent }] }));
-  const { h, runtime, projects, id, problems, task, call } = await queuedWorker(t, false, limits);
+  const { h, runtime, id, problems, task, call, finishDependency } = await queuedWorker(
+    t,
+    false,
+    limits,
+  );
   const chats = h.manager.chatLaunches;
   const catalog = await chats.catalog();
   t.mock.method(chats, 'catalog', async () => [
     { provider: 'devin', readiness: 'ready', defaultModelId: 'auto', models: [] },
     ...catalog,
   ]);
-  assert.match(await call('start_agent', { ...start, task: 'T6' }), /"queue_position":2/);
+  assert.match(
+    await call('start_agent', { ...start, task: 'T6', harness: 'devin' }),
+    /"queue_position":2/,
+  );
   mockWorkerChats(t, chats);
   usedPercent = 100;
-  await projects.releaseWorker(id, 'W1', 'done');
+  await finishDependency();
   await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 1500 });
   assert.equal(task('T6')?.state, 'working');
   assert.equal(task('T6')?.appSessionId, 'worker-devin');
-  assert.equal(task('T5')?.state, 'queued');
-  assert.equal(problems.length, 1);
-  assert.match(problems[0], /Could not start queued worker T5: .*Droid is past its usage limit/);
+  assert.equal(task('T5')?.state, 'stopped');
+  assert.deepEqual(problems, []);
+});
+
+test('a failed queued start exposes its reason and can be continued as the same worker', async (t) => {
+  const { h, runtime, projects, id, problems, task, lead, worker, finishDependency } =
+    await queuedWorker(t, false);
+  const unavailable = t.mock.method(h.manager.chatLaunches, 'open', () =>
+    Promise.reject(new Error('Harness unavailable')),
+  );
+  await finishDependency();
+  await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 1500 });
+  assert.match(problems[0], /Harness unavailable/);
+  assert.equal(task('T5')?.state, 'paused');
+  await lead.waitForPrompts(2);
+  assert.match(lead.prompts[1], /T5.*could not start: Harness unavailable/);
+  const paused = projects.read(id).tasks.find((entry) => entry.id === 'T5')?.workers[0];
+  assert.ok(paused);
+  assert.match(paused.pauseReason ?? '', /Harness unavailable/);
+  assert.equal(paused.canContinue, true);
+
+  unavailable.mock.restore();
+  const replies: unknown[] = [];
+  const handle = createProjectCommandHandler(
+    () => Promise.resolve({ projects, runtime }),
+    (reply) => replies.push(reply),
+  );
+  await handle({
+    type: 'project.worker.continue',
+    projectId: id,
+    workerId: paused.id,
+    requestId: 'continue-worker',
+  });
+  assert.deepEqual(replies, [{ type: 'project.result', requestId: 'continue-worker', ok: true }]);
+  await worker.waitForPrompts(1);
+  await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false));
+  assert.equal(task('T5')?.id, paused.id);
+  assert.equal(task('T5')?.state, 'working');
+  assert.equal(task('T5')?.pauseReason, undefined);
 });
 
 test('a queued worker skips a port block another owner takes before promotion', async (t) => {
-  const { h, projects, id, task, worker } = await queuedWorker(t, false);
+  const { h, task, worker, finishDependency } = await queuedWorker(t, false);
   assert.equal(task('T5')?.ports, undefined);
+  assert.equal(task('T5')?.worktree, undefined);
   const contender = new PortRanges(join(h.home, 'port-leases'));
   t.after(() => contender.release('other'));
   assert.equal(await contender.reserve('other', { start: 4100, end: 4109 }), true);
 
-  await projects.releaseWorker(id, 'W1', 'done');
+  await finishDependency();
   await t.waitFor(() => assert.equal(task('T5')?.state, 'working'), { timeout: 1500 });
   await worker.waitForPrompts(1);
   assert.equal(task('T5')?.ports, '4110-4119');

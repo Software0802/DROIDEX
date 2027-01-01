@@ -1,6 +1,6 @@
 import type { AppState } from '../../hooks/useStore';
 import { saveImageUnlessStale } from '../../hooks/attachmentStaging';
-import { draftTileIds } from '../../features/tabs/tabNavigation';
+import { draftTiles } from '../../features/tabs/tabNavigation';
 import type {
   ComposerDraft,
   ComposerDraftImage,
@@ -13,7 +13,6 @@ import {
   type ComposerDraftStagingEntry,
 } from '../../features/composer-drafts/composerDraftStaging';
 import {
-  desktopApi,
   isDesktop,
   isRemoteClient,
   discardAttachment,
@@ -21,7 +20,6 @@ import {
   saveAttachment,
   saveImage,
 } from '../../lib/desktop';
-import { localImageUrl } from '../../lib/localImage';
 import type { CropRect, ImagePasteQuality } from '../../lib/images';
 import { toast } from '../../lib/toast';
 
@@ -49,7 +47,11 @@ function composerDraftKeyActive(state: AppState, key: ComposerDraftKey): boolean
     return state.chatMetadata[sessionId].deletedAt === undefined;
   }
   const tileId = composerDraftKeyTileId(key);
-  return tileId !== null && draftTileIds(state).includes(tileId);
+  return (
+    tileId !== null &&
+    (state.composerDrafts[key]?.scope !== undefined ||
+      draftTiles(state).some(({ id }) => id === tileId))
+  );
 }
 
 function insertOrdered<T extends { sequence: number }>(items: readonly T[], item: T): T[] {
@@ -60,14 +62,6 @@ function insertOrdered<T extends { sequence: number }>(items: readonly T[], item
 
 function draftFrom(state: AppState, key: ComposerDraftKey): ComposerDraft | undefined {
   return state.composerDrafts[key];
-}
-
-async function readAttachmentDataUrl(path: string): Promise<string> {
-  const api = desktopApi();
-  if (!api?.readLocalImage) throw new Error('Reading attachments needs the desktop app');
-  const image = await api.readLocalImage(localImageUrl(path));
-  const { blobToDataUrl } = await import('../../lib/imageFiles');
-  return blobToDataUrl(new Blob([new Uint8Array(image.data)], { type: image.mime }));
 }
 
 function staleOrInactive(
@@ -298,8 +292,8 @@ export async function cropDraftImage({
   const stamp = entry.additions.stamp();
   entry.cropOwners.set(id, owner);
   const task = (async () => {
-    const { cropImage } = await import('../../lib/imageFiles');
-    const cropped = await cropImage(await readAttachmentDataUrl(target.path), rect, quality);
+    const { cropImage, readImageDataUrl } = await import('../../lib/imageFiles');
+    const cropped = await cropImage(await readImageDataUrl(target.path), rect, quality);
     const path = await saveImageUnlessStale(
       entry.additions,
       stamp,

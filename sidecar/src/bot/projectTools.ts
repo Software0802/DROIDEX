@@ -1,6 +1,7 @@
 import { canonicalPath } from '../filesystemPaths.js';
 import type { BotLogin, ProjectView, ProviderKind } from '@droidex/protocol';
 import { errMsg } from '../errors.js';
+import type { Visitor } from '../projects/projectAccess.js';
 import type { ProjectRuntime } from '../projects/ProjectRuntime.js';
 import { gateAsk, type ProjectService } from '../projects/ProjectService.js';
 import type { BotToolHandler } from './botMcpServer.js';
@@ -65,18 +66,40 @@ function openProjects({ host, requireCurrent }: HomeToolContext): OpenProjects {
   return open;
 }
 
+const visitorOf = ({ service }: HomeToolContext): Visitor => ({
+  by: 'bot',
+  botId: service.peek(({ botId }) => botId),
+});
+
+/** Asked again after every wait. A Project the user keeps from this Bot answers like one that is gone. */
+function requireReach(context: HomeToolContext, projectId: string, needs: 'read' | 'message') {
+  const reach = openProjects(context).projects.reach(projectId, visitorOf(context));
+  if (reach === 'none') throw new Error('That Project no longer exists.');
+  if (needs === 'message' && reach !== 'message')
+    throw new Error(
+      'The user lets you read this Project, not message or change it. Ask them to allow it in its settings, under Access.',
+    );
+}
+
 async function readProjects(context: HomeToolContext, projectId: string | undefined) {
   const { projects } = openProjects(context);
-  if (projectId === undefined) return { projects: projects.list().map(summary) };
-  const project = projects.read(projectId);
+  if (projectId === undefined) {
+    const seen = projects
+      .list()
+      .filter(({ id }) => projects.reach(id, visitorOf(context)) !== 'none');
+    return { projects: seen.map(summary) };
+  }
+  requireReach(context, projectId, 'read');
+  // Who else may reach it is the user's to know.
+  const project = { ...projects.read(projectId) };
+  delete project.access;
   const lead = project.lead.appSessionId;
-  return {
-    project: { ...project, waiting: waitsForUser(project) },
-    plan: await projects
-      .plan(projectId)
-      .catch((error: unknown) => `It could not be read: ${errMsg(error)}`),
-    leadSaid: lead === undefined ? '' : await context.host?.leadSaid(lead),
-  };
+  const plan = await projects
+    .plan(projectId)
+    .catch((error: unknown) => `It could not be read: ${errMsg(error)}`);
+  const leadSaid = lead === undefined ? '' : await context.host?.leadSaid(lead);
+  requireReach(context, projectId, 'read');
+  return { project: { ...project, waiting: waitsForUser(project) }, plan, leadSaid };
 }
 
 async function startProject(
@@ -90,7 +113,7 @@ async function startProject(
   requireLogin(context, { provider: lead.harness });
   const cwd = await enterFolder(context, folder, requireTurn);
   const { id } = await projects.create(
-    { name, goal, cwd, lead: chosenLead(context, lead) },
+    { name, goal, cwd, lead: chosenLead(context, lead), openToBots: true },
     requireTurn,
   );
   // The goal is what starts the lead.
@@ -100,7 +123,7 @@ async function startProject(
 }
 
 const STARTED =
-  'Its lead plans it and starts the workers. You hear when it stops or asks, so do not poll it.';
+  'Its lead plans it and starts the workers. You hear when it stops or asks, so do not poll it. You and the user’s other Bots can read and message it until the user turns that off in its settings, under Access.';
 
 /** What Bot starts for the user works where its own agents may. */
 export async function enterFolder(
@@ -142,14 +165,18 @@ async function sendToProject(
   requireTurn: () => void,
 ) {
   requireTurn();
+  requireReach(context, projectId, 'message');
   const { projects, runtime } = openProjects(context);
   const { waiting } = projects.leadRecord(projectId);
   const item = waiting.find(({ id }) => id === waitingId);
-  if (waitingId === undefined) await projects.queueWake(projectId, { kind: 'bot', text });
+  if (waitingId === undefined)
+    await projects.queueWake(projectId, { kind: 'bot', text }, () => {
+      requireReach(context, projectId, 'message');
+    });
   else if (!item) throw new Error('That is no longer waiting. Read the Project again.');
   else if (item.kind === 'gate')
     throw new Error('Only the user approves this, in the Project. Tell them it waits for them.');
-  else if (item.kind === 'failure' && item.choices) {
+  else if (item.kind === 'failure' && (item.choices || item.options.includes(text))) {
     await runtime.answerFailure(projectId, item.id, text, 'bot');
     if (item.options.includes(text)) runtime.recordAnswer(projectId, item.text, `${text} (Bot)`);
   } else await projects.answer(projectId, item.id, text, 'bot');
@@ -162,14 +189,19 @@ async function updateProject(
   { projectId, name, lead, archived }: ProjectUpdateInput,
   requireTurn: () => void,
 ) {
-  requireTurn();
+  const requireChange = () => {
+    requireTurn();
+    requireReach(context, projectId, 'message');
+  };
+  requireChange();
   const { projects, runtime } = openProjects(context);
   if (lead) requireLogin(context, { provider: lead.harness });
   if (name !== undefined) await projects.rename(projectId, name);
-  requireTurn();
+  requireChange();
   if (lead) await runtime.setLead(projectId, chosenLead(context, lead));
-  requireTurn();
+  requireChange();
   if (archived !== undefined) await runtime.archive(projectId, archived);
+  requireChange();
   return { project: summary(projects.read(projectId)) };
 }
 

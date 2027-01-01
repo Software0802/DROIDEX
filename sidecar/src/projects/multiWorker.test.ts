@@ -9,6 +9,7 @@ import {
   initWorktreeRepo,
   mockWorkerChats,
   projectRuntime,
+  queuedWorker,
 } from '../testing/projectRuntimeFixture.js';
 import { sessionSummary } from '../testing/sessionSummaryFixture.js';
 import { PortRanges } from './portRanges.js';
@@ -27,7 +28,10 @@ const resolve = { task: 'T1', summary: 'Verified the tests and reviewed the diff
 
 async function lead(t: TestContext) {
   const p = await project(t);
-  await p.call('update_plan', { ...plan, tasks: [tasks[0], { ...tasks[1], order: 2 }] });
+  await p.call('update_plan', {
+    ...plan,
+    tasks: [tasks[0], { ...tasks[1], order: 2, depends_on: ['T1'] }],
+  });
   const record = () => p.service.leadRecord(p.id);
   const worker = (index: number) => {
     const { id: workerId, appSessionId, assignmentId, harness } = record().tasks[0].workers[index];
@@ -58,7 +62,7 @@ test('a refused new checkout survives failed rollback and is removed after commi
   const call = toolCaller(served.server);
   await call('update_plan', {
     ...plan,
-    tasks: plan.tasks.map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks,
   });
   t.mock.method(h.manager.chatLaunches, 'catalog', async () => [
     { provider: 'droid', readiness: 'ready', defaultModelId: 'test', models: [] },
@@ -89,6 +93,39 @@ test('a refused new checkout survives failed rollback and is removed after commi
   }
 });
 
+test('a refused promotion releases its first checkout and leaves no branch to review', async (t) => {
+  const { h, runtime, id, call, task, finishDependency } = await queuedWorker(t, false);
+  const chats = h.manager.chatLaunches;
+  const attempts: { worktree: string; branch: string }[] = [];
+  t.mock.method(chats, 'open', async (...[, bind]: Parameters<typeof chats.open>) => {
+    const session = sessionSummary({ appSessionId: 'refused' });
+    await bind(session);
+    const bound = task('T5');
+    assert.ok(bound?.worktree && bound.branch);
+    attempts.push({ worktree: bound.worktree, branch: bound.branch });
+    return { session, receipt: { status: 'unavailable', error: 'Not admitted' } };
+  });
+  await finishDependency();
+  await t.waitFor(() => assert.equal(runtime['promoting'].has(id), false), { timeout: 10_000 });
+  assert.equal(attempts.length, 2);
+  const queued = task('T5');
+  assert.equal(queued?.state, 'queued');
+  assert.equal(queued.worktree, undefined);
+  assert.equal(queued.branch, undefined);
+  assert.equal(queued.baseCommit, undefined);
+  await call(
+    'start_agent',
+    { ...reviewer, task: 'T5', review_of: queued.id },
+    /no available branch/,
+  );
+  await call('interrupt_agent', { ...end, task: 'T5' });
+  assert.equal(task('T5')?.state, 'stopped');
+  for (const { worktree, branch } of attempts) {
+    await assert.rejects(stat(worktree), { code: 'ENOENT' });
+    assert.equal(await git(h.home, ['branch', '--list', branch]), '');
+  }
+});
+
 test('review_of starts a read-only review in a fresh worktree at the builder branch head', async (t) => {
   const { h, runtime, projects, id, served, historyLoaded } = await projectRuntime();
   t.after(async () => {
@@ -115,7 +152,7 @@ test('review_of starts a read-only review in a fresh worktree at the builder bra
   );
   t.mock.method(PortRanges.prototype, 'allocate', async () => ({ start: 4100, end: 4109 }));
   await call('update_plan', plan);
-  await call('start_agent', start);
+  await call('start_agent', { ...start, harness: 'codex' });
   const [builder] = projects.leadRecord(id).tasks[0].workers;
   assert.ok(builder.worktree && builder.appSessionId);
   const tree = await git(builder.worktree, ['rev-parse', 'HEAD^{tree}']);
@@ -181,7 +218,7 @@ test('a done builder restarts in its own worktree and survives a refused restart
   assert.match(await worker(0)('read_team', { file: 'handoff' }), /Implemented the change/);
 });
 
-test('only lead verification resolves the task, unblocks later orders and persists without a wake', async (t) => {
+test('only lead verification resolves the task, unblocks dependent work and persists without a wake', async (t) => {
   const { call, worker, record, service, id, open, read } = await lead(t);
   await call('resolve_task', { ...resolve, task: 'T9' }, /not in PLAN/);
   await call('resolve_task', resolve, /No worker has worked on T1/);
@@ -196,7 +233,8 @@ test('only lead verification resolves the task, unblocks later orders and persis
   assert.equal(task.workers[0].ports, undefined);
   assert.match(record().inbox[0].text, /^T1 \(W1, builder, Codex\) reported done: T1 done/);
   const later = { ...start, task: 'T2' };
-  await call('start_agent', later, /T1 .*not done yet/);
+  assert.match(await call('start_agent', later), /"state":"queued"/);
+  assert.deepEqual(service.readyQueuedWorkers(id), []);
   await call('ask_user', { task: 'T1', question: 'Proceed?', options: ['Yes', 'No'] });
   await call('resolve_task', resolve, /waiting on you/);
   await service.answer(id, record().waiting[0].id, 'Yes');
@@ -210,7 +248,7 @@ test('only lead verification resolves the task, unblocks later orders and persis
   assert.equal(resolved.resolvedSummary, resolve.summary);
   assert.ok(resolved.resolvedAt);
   assert.ok((await read('LEAD.md')).content.includes(resolve.summary));
-  assert.match(await call('start_agent', later), /"worker":"W2"/);
+  assert.deepEqual((await open()).readyQueuedWorkers(id), ['W2']);
 });
 
 test('a long PLAN.md owner produces a bounded Unicode label that reloads', async (t) => {
@@ -432,7 +470,6 @@ test('concurrent workers keep questions, gates and grants isolated across reload
     review,
     { requestId: 'native', detail: '' },
     'unreadable',
-    'Unrecognized action',
   );
   assert.match(
     restored.leadRecord(id).waiting[0]?.text ?? '',

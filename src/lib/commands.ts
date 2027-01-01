@@ -14,6 +14,7 @@ import type {
   NeedsYouAnswer,
   PermissionOutcome,
   QuestionAnswer,
+  PromptFileBlock,
   ProviderMention,
   ResponseFormat,
   ServerEvent,
@@ -52,6 +53,13 @@ export const createSession = (input: CommandInput<'session.create'>) => {
 
 export const forkSession = (input: CommandInput<'session.fork'>) => {
   requireAgentWorkAvailable();
+  // A continuation shares history with the account the user just chose.
+  // Never queue it for a later connection, which may have a different login.
+  if (input.lineage === 'fork' && input.provider) {
+    if (!bridge.sendIfConnected({ type: 'session.fork', ...input }))
+      throw new Error('Reconnect to DROIDEX and choose the agent again.');
+    return;
+  }
   bridge.send({ type: 'session.fork', ...input });
 };
 
@@ -74,8 +82,8 @@ export const checkHarnessClis = () => {
 export const installHarnessCli = (provider: HarnessCliProvider, channel: InstallChannel) => {
   bridge.send({ type: 'harness.cli.install', provider, channel });
 };
-export const updateHarnessCli = (provider: HarnessCliProvider) => {
-  bridge.send({ type: 'harness.cli.update', provider });
+export const updateHarnessCli = (provider: HarnessCliProvider, requestId?: string) => {
+  bridge.send({ type: 'harness.cli.update', provider, requestId });
 };
 export const requestDroidProxyStatus = () => {
   bridge.send({ type: 'droidproxy.status' });
@@ -131,21 +139,25 @@ export const sendToSession = (
   text: string,
   options: {
     typed?: true;
+    requestId?: string;
     responseFormat?: ResponseFormat;
     mentions?: ProviderMention[];
     steerId?: string;
     canvasContext?: CanvasTurnContext;
     libraryAttachments?: LibraryAttachmentRef[];
+    fileBlock?: PromptFileBlock;
     withoutSimulator?: true;
   } = {},
 ) => {
   const {
     typed,
+    requestId,
     responseFormat,
     mentions,
     steerId,
     canvasContext,
     libraryAttachments,
+    fileBlock,
     withoutSimulator,
   } = options;
   requireAgentWorkAvailable();
@@ -153,12 +165,14 @@ export const sendToSession = (
     type: 'session.send',
     appSessionId,
     text,
+    ...(requestId ? { requestId } : {}),
     ...(typed ? { typed } : {}),
     ...(mentions?.length ? { mentions } : {}),
     ...(responseFormat ? { responseFormat } : {}),
     ...(steerId ? { steerId } : {}),
     ...(canvasContext ? { canvasContext } : {}),
     ...(libraryAttachments?.length ? { libraryAttachments } : {}),
+    ...(fileBlock ? { fileBlock } : {}),
     ...(withoutSimulator ? { withoutSimulator } : {}),
   });
 };
@@ -180,7 +194,13 @@ export const sendSteerNow = (appSessionId: string, steerId: string) => {
 export const withdrawSteer = (
   appSessionId: string,
   steerId: string,
-): Promise<{ withdrawn: boolean; lost?: true; text?: string; mentions?: ProviderMention[] }> => {
+): Promise<{
+  withdrawn: boolean;
+  lost?: true;
+  text?: string;
+  mentions?: ProviderMention[];
+  fileBlock?: PromptFileBlock;
+}> => {
   const requestId = newClientRef();
   return new Promise((resolve) => {
     let stopWatchingHealth: () => void = () => undefined;
@@ -198,6 +218,7 @@ export const withdrawSteer = (
         withdrawn: event.withdrawn,
         ...(event.text !== undefined ? { text: event.text } : {}),
         ...(event.mentions ? { mentions: event.mentions } : {}),
+        ...(event.fileBlock ? { fileBlock: event.fileBlock } : {}),
       });
     });
     // A lost answer must be requested again once the bridge reconnects.
@@ -474,10 +495,18 @@ export const sendDesignPrompt = (
     mentions?: ProviderMention[];
     canvasContext?: CanvasTurnContext;
     libraryAttachments?: LibraryAttachmentRef[];
+    fileBlock?: PromptFileBlock;
     withoutSimulator?: true;
   } = {},
 ) => {
-  const { responseFormat, mentions, canvasContext, libraryAttachments, withoutSimulator } = options;
+  const {
+    responseFormat,
+    mentions,
+    canvasContext,
+    libraryAttachments,
+    fileBlock,
+    withoutSimulator,
+  } = options;
   requireAgentWorkAvailable();
   bridge.send({
     type: 'design.sendPrompt',
@@ -488,6 +517,7 @@ export const sendDesignPrompt = (
     ...(responseFormat ? { responseFormat } : {}),
     ...(canvasContext ? { canvasContext } : {}),
     ...(libraryAttachments?.length ? { libraryAttachments } : {}),
+    ...(fileBlock ? { fileBlock } : {}),
     ...(withoutSimulator ? { withoutSimulator } : {}),
   });
 };

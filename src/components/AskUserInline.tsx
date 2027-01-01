@@ -115,6 +115,8 @@ export default function AskUserInline({
   );
 }
 
+const TYPING_PAUSE_MS = 1000;
+
 // Inside the composer the surrounding field is already in place; only the
 // question's content fades in. Other hosts use the shared card entry motion.
 function composerFieldMotion(reduceMotion: boolean | null): InlineCardMotion {
@@ -179,6 +181,7 @@ export function QuestionCard({
   };
   const [folded, setFolded] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
+  const typingUntil = useRef(0);
 
   const step = stepper.current;
   const q = question.questions[step];
@@ -203,8 +206,9 @@ export function QuestionCard({
     if (!card || whileWorking || card.contains(focused)) return;
     if (!focused || focused === document.body || card.parentElement?.contains(focused)) {
       card.focus({ preventScroll: true });
+      if (inComposer) typingUntil.current = performance.now() + TYPING_PAUSE_MS;
     }
-  }, [requestId, whileWorking]);
+  }, [requestId, whileWorking, inComposer]);
 
   const pick = (option: string) => {
     dispatchStep({ type: 'pickOption', questionIndex: q.index, option, multiSelect });
@@ -212,6 +216,7 @@ export function QuestionCard({
 
   const next = () => {
     if (!advanceEnabled || busy) return;
+    typingUntil.current = 0;
     if (unanswered < 0) onAnswer(submissionAnswers(question.questions, stepper));
     else dispatchStep({ type: 'show', step: unanswered });
     // The next question starts on its options, where the letter keys pick.
@@ -224,36 +229,50 @@ export function QuestionCard({
     else {
       // Coming back enters a request at its last question, going on at its first.
       const entered = others.onMove(by);
-      if (entered)
-        dispatchStep(
-          { type: 'show', step: by < 0 ? entered.questions.length - 1 : 0 },
-          entered.requestId,
-        );
+      if (!entered) return;
+      dispatchStep(
+        { type: 'show', step: by < 0 ? entered.questions.length - 1 : 0 },
+        entered.requestId,
+      );
     }
+    typingUntil.current = 0;
     // The arrow turns off at either end, and a disabled button would swallow the keys.
     if (position + by === 1 || position + by === count)
       cardRef.current?.focus({ preventScroll: true });
   };
 
+  // A question can take focus mid-sentence. Leave its shortcuts idle until
+  // typing pauses or the user navigates to an answer.
+  const stillTyping = ({ key, timeStamp }: KeyboardEvent) => {
+    if (key.startsWith('Arrow') || key === 'Tab') typingUntil.current = 0;
+    if (timeStamp >= typingUntil.current || (key.length !== 1 && key !== 'Enter')) return false;
+    typingUntil.current = timeStamp + TYPING_PAUSE_MS;
+    return true;
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape' && onCancel) {
       // The hosts close their own surface on Escape; here it only backs out of the question.
       event.stopPropagation();
+      if (event.target instanceof HTMLInputElement && event.target.value) return;
       onCancel();
       return;
     }
     if (event.target instanceof HTMLInputElement && event.key === 'Enter') {
-      if (!event.shiftKey && !event.nativeEvent.isComposing) {
+      if (!event.shiftKey) {
         event.preventDefault();
         next();
       }
       return;
     }
     if (folded || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target === event.currentTarget && stillTyping(event)) return;
     // A focused row or button takes Enter as its own click.
     if (event.key === 'Enter' && event.target === event.currentTarget) {
       event.preventDefault();
-      next();
+      // Enter held on a pager arrow repeats here once the arrow turns off; only a new press answers.
+      if (!event.repeat) next();
       return;
     }
     handleChoiceKeys(event);
@@ -264,6 +283,9 @@ export function QuestionCard({
       ref={cardRef}
       tabIndex={-1}
       onKeyDown={onKeyDown}
+      onPointerDown={() => {
+        typingUntil.current = 0;
+      }}
       {...(inComposer ? composerFieldMotion(reduceMotion) : inlineCardMotion(reduceMotion))}
       className={cn('outline-none', inComposer ? '' : 'rounded-lg bg-surface shadow-sm', className)}
     >

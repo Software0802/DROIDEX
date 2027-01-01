@@ -15,8 +15,12 @@ test('Bot starts a Project in a folder the user opened, and its words reach the 
   const directory = await mkdtemp(join(tmpdir(), 'droidex-bot-projects-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const watched: string[] = [];
+  const service = await BotService.open(directory, () => undefined);
+  const botId = service.peek((record) => record.botId);
+  const reaches = (projectId: string, id: string) =>
+    projects.reach(projectId, { by: 'bot', botId: id });
   const tools = homeToolHandlers({
-    service: await BotService.open(directory, () => undefined),
+    service,
     requireCurrent: () => undefined,
     turn: () => ({ deliveryId: 'delivery', memoryRevision: 0 }),
     host: { projects: () => ({ projects, runtime }), leadSaid: () => Promise.resolve('Planned.') },
@@ -41,7 +45,20 @@ test('Bot starts a Project in a folder the user opened, and its words reach the 
   const { projectId } = (await tools.project_start({ ...start, folder: h.home })) as {
     projectId: string;
   };
+  // Every Bot reaches what a Bot started, a later one too; chats and Projects do not.
   assert.deepEqual(watched, [projectId]);
+  for (const id of [botId, 'another-bot', 'a-later-bot'])
+    assert.equal(reaches(projectId, id), 'message', id);
+  assert.equal(projects.reach(projectId, { by: 'chat' }), 'none');
+  assert.equal(projects.reach(projectId, { by: 'project', projectId: running }), 'none');
+  await projects.setAccess(projectId, { kind: 'bot', botId, reach: 'none' });
+  await assert.rejects(tools.project_read({ projectId }), /no longer exists/);
+  assert.deepEqual(
+    [botId, 'another-bot', 'a-later-bot'].map((id) => reaches(projectId, id)),
+    ['none', 'message', 'message'],
+  );
+  await projects.setAccess(projectId, { kind: 'bot', botId, reach: 'message' });
+  assert.equal(reaches(projectId, botId), 'message');
   const inbox = () => projects.leadRecord(projectId).inbox;
   assert.deepEqual(
     inbox().map(({ kind, text }) => ({ kind, text })),
@@ -70,7 +87,13 @@ test('Bot starts a Project in a folder the user opened, and its words reach the 
     /no longer waiting/,
   );
 
+  // One the user made is closed to every Bot until they open it.
+  assert.deepEqual(
+    [botId, 'a-later-bot'].map((id) => reaches(running, id)),
+    ['none', 'none'],
+  );
   // A step only the user approves stays theirs.
+  await projects.setAccess(running, { kind: 'bot', botId, reach: 'message' });
   const step = { kind: 'deploy', what: 'ship it', command: 'deploy --prod', why: 'Release day' };
   await toolCaller(server)('request_gate', step);
   const [gate] = projects.leadRecord(running).waiting;

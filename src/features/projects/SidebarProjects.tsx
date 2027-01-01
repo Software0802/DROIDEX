@@ -19,17 +19,17 @@ import {
   hoverInset,
 } from '../../components/SidebarSessionRow';
 import { closeBotChat, useBotChatOpen } from '../../components/bots/botChatOpen';
-import { SidebarSectionHeading } from '../../components/SidebarSectionHeading';
+import { SECTION_GAP, SidebarSectionHeading } from '../../components/SidebarSectionHeading';
 import { Expand } from '../../components/SidebarWorkspaceList';
-import { CountBadge } from '../../components/ui/Badge';
 import { LazyBoundary } from '../../components/ui/LazyBoundary';
 import { Row, RowCaret } from '../../components/ui/Row';
 import { Spinner } from '../../components/ui/Spinner';
 import { Tooltip } from '../../components/ui/Tooltip';
 import type { AnchorPoint } from '../../components/ui/usePopoverPosition';
-import { lastSidebarProjectRows, useProjects } from './client';
+import { isPutAway, lastSidebarProjectRows, useProjects } from './client';
 import type { ProjectDialogKind } from './ProjectMenu';
 import { projectIsBusy, projectIsWatching, projectSessionIds } from './projectActivity';
+import { ProjectMarkBadge } from './ProjectMarkBadge';
 import { gatedRequests, workerPermissions } from './workerPermissions';
 
 const NewProjectDialog = lazy(async () => ({
@@ -87,13 +87,57 @@ function NewProject({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
+/** The one thing a row says at its end. */
+function Standing({
+  waiting,
+  unread,
+  busy,
+  paused,
+  watching,
+}: {
+  waiting: number;
+  unread: boolean;
+  busy: boolean;
+  paused: boolean;
+  watching: boolean;
+}) {
+  // A paused one takes nothing else until the user continues it.
+  if (paused) return 'Paused';
+  if (waiting > 0)
+    return (
+      <span aria-hidden data-testid="sidebar-project-waiting" className="text-warning">
+        {waiting}
+      </span>
+    );
+  if (unread) return <span aria-hidden className="size-1.5 rounded-full bg-link" />;
+  if (busy)
+    return (
+      <Spinner
+        size={14}
+        aria-label="Working"
+        className="text-muted motion-safe:animate-spin-slow"
+      />
+    );
+  if (!watching) return null;
+  return (
+    <Tooltip label="Auto-fix is watching this pull request" className="flex">
+      <GitPullRequest
+        data-testid="sidebar-project-watching"
+        aria-hidden="true"
+        className="size-icon-sm"
+      />
+    </Tooltip>
+  );
+}
+
 // With no Projects yet, starting one is a row among the sidebar's own
 // destinations; a heading over nothing would hold a band of empty space.
 export function SidebarNewProject({ onNavigate }: { onNavigate?: () => void }) {
-  const { projects, loaded, error } = useProjects();
+  const { projects, unreadable, loaded, error } = useProjects();
   const [creating, setCreating] = useState(false);
   const [expected] = useState(lastSidebarProjectRows);
-  if (isEmbedded() || projects.length > 0 || error || (!loaded && expected > 0)) return null;
+  if (isEmbedded() || projects.length + unreadable.length > 0 || error || (!loaded && expected > 0))
+    return null;
   return (
     <>
       <Row
@@ -116,16 +160,20 @@ export function SidebarNewProject({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-// The sidebar's Projects: the live ones, then the archived ones folded away.
+// The sidebar's Projects: the pinned ones, the other live ones, then the
+// archived ones folded away.
 export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
   const dispatch = useStoreDispatch();
-  const { projects, loaded, error } = useProjects();
+  const { projects, unreadable, loaded, error } = useProjects();
   const [lastRows] = useState(lastSidebarProjectRows);
   const expected = loaded || error ? 0 : lastRows;
   const state = useStoreSelector(selectSidebarState, shallowEqual);
   const activeProjectId = useBotChatOpen() ? null : state.activeProjectId;
   const [creating, setCreating] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(true);
+  // The row that pinning is about to move to the other group.
+  const moving = useRef<{ projectId: string; pinned: boolean } | null>(null);
   const [menu, setMenu] = useState<RowMenu | null>(null);
   const [dialog, setDialog] = useState<RowDialog | null>(null);
   // Where focus goes once the Project leaves its row: the next row, else the
@@ -140,11 +188,25 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
     focusAfter.current = null;
   }, [dialog]);
 
+  // Its row moves once the sidecar says so, taking the focus the menu gave it.
+  useEffect(() => {
+    const move = moving.current;
+    if (!move) return;
+    const project = projects.find(({ id }) => id === move.projectId);
+    if (project && (project.pinned === true) !== move.pinned) return;
+    moving.current = null;
+    if (project && document.activeElement === document.body) focusAfterRemoval([project.id]);
+  }, [projects]);
+
   const open = !state.collapsed;
-  const hidden = isEmbedded() || (projects.length === 0 && !error && expected === 0);
-  const live = projects.filter((project) => project.archivedAt === undefined);
-  const archived = projects.filter((project) => project.archivedAt !== undefined);
-  const listed = showArchived ? [...live, ...archived] : live;
+  const hidden =
+    isEmbedded() || (projects.length + unreadable.length === 0 && !error && expected === 0);
+  const live = projects.filter((project) => !isPutAway(project));
+  const pinned = live.filter((project) => project.pinned);
+  const unpinned = live.filter((project) => !project.pinned);
+  const archived = projects.filter(isPutAway);
+  // In the order the rows stand on screen.
+  const listed = [...pinned, ...unpinned, ...(showArchived ? archived : [])];
   const menuProject = menu && listed.find((project) => project.id === menu.projectId);
   // Archived or deleted meanwhile, maybe in another window: the menu goes with its row.
   if (menu && !menuProject) setMenu(null);
@@ -198,8 +260,6 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
 
   const row = (project: ProjectView) => {
     const { waiting, unread, busy, watching } = standing(project);
-    // What is new for the user: each request, and the lead's unread reply.
-    const count = waiting + (unread ? 1 : 0);
     const click = (event: MouseEvent) => {
       openProject(event, project.id);
     };
@@ -209,26 +269,7 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
           data-testid="sidebar-project"
           data-project-id={project.id}
           aria-current={activeProjectId === project.id ? 'page' : undefined}
-          // Needing the user outranks working, as on a chat's row.
-          icon={
-            waiting > 0 ? (
-              <span className="relative flex" data-testid="sidebar-project-waiting">
-                <Project className="size-icon-md" />
-                <span
-                  aria-hidden
-                  className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-asking"
-                />
-              </span>
-            ) : busy ? (
-              <Spinner
-                size={14}
-                aria-label="Working"
-                className="text-muted motion-safe:animate-spin-slow"
-              />
-            ) : (
-              <Project className="size-icon-md" />
-            )
-          }
+          icon={<ProjectMarkBadge project={project} />}
           label={
             <>
               {unread && <span className="sr-only">Unread: </span>}
@@ -240,21 +281,14 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
           labelClassName={unread ? 'font-semibold' : undefined}
           // The "..." button takes this slot on hover, so it is always kept.
           meta={
-            <span className={`flex min-w-icon-md items-center justify-end gap-2 ${HIDE_ON_HOVER}`}>
-              {watching && (
-                <Tooltip label="Auto-fix is watching this pull request" className="flex">
-                  <GitPullRequest
-                    data-testid="sidebar-project-watching"
-                    aria-hidden="true"
-                    className="size-icon-sm"
-                  />
-                </Tooltip>
-              )}
-              {count > 0 && (
-                <CountBadge size="sm" tone="new" aria-hidden="true">
-                  {count}
-                </CountBadge>
-              )}
+            <span className={`flex min-w-icon-md items-center justify-end ${HIDE_ON_HOVER}`}>
+              <Standing
+                waiting={waiting}
+                unread={unread}
+                busy={busy}
+                paused={project.paused === true}
+                watching={watching}
+              />
             </span>
           }
           active={activeProjectId === project.id}
@@ -288,8 +322,14 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
     );
   };
 
-  // What the folded heading still says for the rows it hides.
-  const folded = open ? [] : live.map(standing);
+  // What a folded heading still says for the rows it hides.
+  const hides = (rows: ProjectView[], shown: boolean) => {
+    const folded = shown ? [] : rows.map(standing);
+    return {
+      working: folded.some(({ busy }) => busy),
+      unread: folded.some(({ waiting, unread }) => waiting > 0 || unread),
+    };
+  };
 
   const preloadMenu = () => {
     void loadProjectMenu().catch(() => undefined);
@@ -298,61 +338,93 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <>
       {!hidden && (
-        <section aria-label="Projects" onPointerEnter={preloadMenu} onFocus={preloadMenu}>
-          <SidebarSectionHeading
-            label="Projects"
-            open={open}
-            onToggle={() => {
-              dispatch({ type: 'TOGGLE_SIDEBAR_PROJECTS' });
-            }}
-            working={folded.some(({ busy }) => busy)}
-            unread={folded.some(({ waiting, unread }) => waiting > 0 || unread)}
-            action={
-              <Tooltip label="New project">
-                <button
-                  type="button"
-                  data-new-project
-                  aria-label="New project"
-                  onClick={() => {
-                    setCreating(true);
-                    onNavigate?.();
-                  }}
-                  className="touch-target -m-1.5 flex size-control-sm shrink-0 cursor-pointer items-center justify-center rounded-md text-muted -outline-offset-2 transition-colors hover:text-primary"
-                >
-                  <Plus className="size-icon-md" />
-                </button>
-              </Tooltip>
-            }
-          />
-          {error && <p className="px-3 py-1 text-caption text-danger">{error}</p>}
-          <Expand open={open}>
-            {/* Each row scans its workers, so none is built while folded. */}
-            {open &&
-              Array.from({ length: expected }, (_, index) => (
-                <Row
-                  key={index}
-                  aria-hidden
-                  icon={<Project className="size-icon-md" />}
-                  label={<span className="skeleton-block inline-block h-3 w-28" />}
-                />
-              ))}
-            {open && live.map(row)}
-            {open && archived.length > 0 && (
-              <>
-                <Row
-                  icon={<Archive className="size-icon-md" />}
-                  label={<span className="text-muted">Archived</span>}
-                  aria-expanded={showArchived}
-                  meta={archived.length}
-                  trailing={<RowCaret open={showArchived} />}
-                  onClick={() => {
-                    setShowArchived((shown) => !shown);
-                  }}
-                />
-                {showArchived && archived.map(row)}
-              </>
-            )}
-          </Expand>
+        <div className={SECTION_GAP} onPointerEnter={preloadMenu} onFocus={preloadMenu}>
+          {pinned.length > 0 && (
+            <section aria-label="Pinned">
+              <SidebarSectionHeading
+                label="Pinned"
+                open={pinnedOpen}
+                onToggle={() => {
+                  setPinnedOpen((shown) => !shown);
+                }}
+                {...hides(pinned, pinnedOpen)}
+              />
+              <Expand open={pinnedOpen}>{pinnedOpen && pinned.map(row)}</Expand>
+            </section>
+          )}
+          <section aria-label="Projects">
+            <SidebarSectionHeading
+              label="Projects"
+              open={open}
+              onToggle={() => {
+                dispatch({ type: 'TOGGLE_SIDEBAR_PROJECTS' });
+              }}
+              {...hides(unpinned, open)}
+              action={
+                <Tooltip label="New project">
+                  <button
+                    type="button"
+                    data-new-project
+                    aria-label="New project"
+                    onClick={() => {
+                      setCreating(true);
+                      onNavigate?.();
+                    }}
+                    className="touch-target -m-1.5 flex size-control-sm shrink-0 cursor-pointer items-center justify-center rounded-md text-muted -outline-offset-2 transition-colors hover:text-primary"
+                  >
+                    <Plus className="size-icon-md" />
+                  </button>
+                </Tooltip>
+              }
+            />
+            {error && <p className="px-3 py-1 text-caption text-danger">{error}</p>}
+            <Expand open={open}>
+              {/* Each row scans its workers, so none is built while folded. */}
+              {open &&
+                Array.from({ length: expected }, (_, index) => (
+                  <Row
+                    key={index}
+                    aria-hidden
+                    icon={<Project className="size-icon-md" />}
+                    label={<span className="skeleton-block inline-block h-3 w-28" />}
+                  />
+                ))}
+              {open && unpinned.map(row)}
+              {open &&
+                unreadable.map(({ id, name }) => {
+                  const click = (event: MouseEvent) => {
+                    openProject(event, id);
+                  };
+                  return (
+                    <Row
+                      key={id}
+                      icon={<Project className="size-icon-md" />}
+                      label={name}
+                      meta="Can’t open"
+                      aria-current={activeProjectId === id ? 'page' : undefined}
+                      active={activeProjectId === id}
+                      onClick={click}
+                      onAuxClick={click}
+                    />
+                  );
+                })}
+              {open && archived.length > 0 && (
+                <>
+                  <Row
+                    icon={<Archive className="size-icon-md" />}
+                    label={<span className="text-muted">Archived</span>}
+                    aria-expanded={showArchived}
+                    meta={archived.length}
+                    trailing={<RowCaret open={showArchived} />}
+                    onClick={() => {
+                      setShowArchived((shown) => !shown);
+                    }}
+                  />
+                  {showArchived && archived.map(row)}
+                </>
+              )}
+            </Expand>
+          </section>
           {menu && menuProject && (
             <LazyBoundary
               onError={() => {
@@ -374,6 +446,10 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
                 onChoose={(kind) => {
                   choose(menuProject, kind);
                 }}
+                onPin={(next) => {
+                  moving.current = { projectId: menuProject.id, pinned: next };
+                  if (next) setPinnedOpen(true);
+                }}
               />
             </LazyBoundary>
           )}
@@ -383,7 +459,7 @@ export function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
               setCreating(false);
             }}
           />
-        </section>
+        </div>
       )}
       {/* Outside the section, and up even with no Projects left: the snapshot
           takes the row away before the reply to its archive or delete arrives. */}

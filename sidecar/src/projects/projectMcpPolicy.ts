@@ -12,7 +12,9 @@ export const LEAD_TOOL_NAMES = [
   'library_search',
   'start_agent',
   'resolve_task',
-  'route',
+  'record_condition_evidence',
+  'verify_merge_proof',
+  'record_task_commit',
   'check_limits',
   'message_agent',
   'answer_agent',
@@ -21,6 +23,7 @@ export const LEAD_TOOL_NAMES = [
   'read_handoff',
   'update_plan',
   'remember',
+  'tidy_memory',
   'pr_status',
   'pr_watch_set',
   'pr_watch_status',
@@ -30,10 +33,13 @@ export const LEAD_TOOL_NAMES = [
   'notify_user',
   'rescue',
   'move_task',
+  'read_project',
+  'message_project',
 ] as const;
 
 export const WORKER_TOOL_NAMES = [
   'library_add',
+  'remember',
   'pr_watch_set',
   'pr_watch_status',
   'report',
@@ -44,6 +50,9 @@ export const WORKER_TOOL_NAMES = [
 ] as const;
 
 export const RESCUE_TOOL_NAMES = ['read_transcript', 'report'] as const;
+
+/** The Library tools a lead and a worker also get: reading only, within the Project's reach. */
+export const PROJECT_LIBRARY_TOOL_NAMES = ['artifact_search', 'artifact_read'] as const;
 
 /** What a role other than the lead reads about its own Project tools. */
 export const PROJECT_ROLE_DESCRIPTIONS: Partial<Record<ProjectRole['role'], string>> = {

@@ -9,10 +9,10 @@ import { PrWatchService } from '../pullRequests/PrWatchService.js';
 import { PrWatchStore } from '../pullRequests/prWatchStore.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { writeProviderConversation } from '../testing/historyCharacterizationSupport.js';
-import { end, plan, start, testLimits, toolCaller } from '../testing/leadToolFixture.js';
+import { end, plan, start, toolCaller } from '../testing/leadToolFixture.js';
 import { projectRuntime, runningWorker } from '../testing/projectRuntimeFixture.js';
 import { errorEvents } from '../testing/sessionManagerTestContext.js';
-import { classifyModelCost } from './routing.js';
+import { classifyModelCost } from './leadModel.js';
 
 test('a refused or failed Auto-fix leaves the slot and range available for retry', async (t) => {
   const { h, runtime, projects, id } = await projectRuntime([
@@ -36,7 +36,7 @@ test('a refused or failed Auto-fix leaves the slot and range available for retry
   assert.deepEqual(await wake(), { status: 'busy', retryOn: 'target' });
   deliver.mock.mockImplementation(() => Promise.reject(new Error('delivery failed')));
   await assert.rejects(wake(), /delivery failed/);
-  assert.equal(projects.workerSlots(id, projects.leadRecord(id).tasks).running, 0);
+  assert.equal(projects.workerCounts(id, projects.leadRecord(id).tasks).running, 0);
   assert.deepEqual([...runtime['portRanges'].keys()], []);
 });
 
@@ -81,7 +81,7 @@ test('done Auto-fix refuses an in-flight history resume and retries with ports',
   assert.equal(h.manager.isSessionLive(appSessionId), false);
 });
 
-test('done Auto-fix and start_agent share three slots and release ports to the queue', async (t) => {
+test('done Auto-fix and independent starts run together on distinct ports', async (t) => {
   const { h, worker, runtime, server, call, appSessionId } = await runningWorker(t);
   writeProviderConversation(h.home, worker.sessionId, 'Ship it');
   const closing = worker.deferNextClose();
@@ -120,7 +120,16 @@ test('done Auto-fix and start_agent share three slots and release ports to the q
     assert.match(listing, /"running":3/);
     assert.ok(listing.includes(env.DROIDEX_PORT_RANGE));
     h.runtime.createQueue.push(next);
-    assert.match(await call('start_agent', start), /"state":"queued"/);
+    assert.match(await call('start_agent', start), /"state":"working"/);
+    await next.waitForPrompts(1);
+    assert.match(await call('list_agents', {}), /"running":4/);
+    assert.notEqual(
+      h.runtime.createCalls.at(-1)?.extraEnv?.DROIDEX_PORT_RANGE,
+      env.DROIDEX_PORT_RANGE,
+    );
+    const loads = h.runtime.loadCalls.length;
+    assert.deepEqual(await wake(), { status: 'busy', retryOn: 'capacity' });
+    assert.equal(h.runtime.loadCalls.length, loads);
   } finally {
     turn.resolve();
   }
@@ -128,11 +137,7 @@ test('done Auto-fix and start_agent share three slots and release ports to the q
   assert.equal(receipt.status, 'accepted');
   await receipt.settled;
   assert.equal(h.manager.isSessionLive(appSessionId), false);
-  await next.waitForPrompts(1);
-  assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, env);
-  const loads = h.runtime.loadCalls.length;
-  assert.deepEqual(await wake(), { status: 'busy', retryOn: 'capacity' });
-  assert.equal(h.runtime.loadCalls.length, loads);
+  assert.match(await call('list_agents', {}), /"running":3/);
   assert.equal(resumed.prompts.length, 1);
 });
 
@@ -281,7 +286,7 @@ test('a replacement worker leaves the old chat readable but unable to reopen', a
   await flush();
 });
 
-test('paused and queued workers cannot bypass three occupied slots with a manual turn', async (t) => {
+test('paused and queued workers cannot bypass dependencies with a manual turn', async (t) => {
   const { h, runtime, call, projects, id, appSessionId } = await runningWorker(t);
   await call('interrupt_agent', end);
   writeProviderConversation(h.home, appSessionId, 'Implement the change');
@@ -290,7 +295,10 @@ test('paused and queued workers cannot bypass three occupied slots with a manual
   await call('update_plan', {
     ...plan,
     base_version: (await projects.readPlan(id))?.version,
-    tasks: plan.tasks.map((task) => ({ ...task, harness: 'droid' })),
+    tasks: plan.tasks.map((task) => ({
+      ...task,
+      depends_on: task.id === 'T1' ? ['T2'] : [],
+    })),
   });
   const workers = ['T2', 'T3', 'T4'].map((task) => new FakeFactorySession(task, {}, h.calls));
   h.runtime.createQueue.push(...workers);
@@ -373,7 +381,15 @@ async function watchedWorker(t: Parameters<typeof runningWorker>[0]) {
   const watches = new PrWatchService(
     new PrWatchStore(h.home),
     {
-      cwd: (target) => (runtime.autoFixTarget(target) ? h.manager.projectFolder(target) : null),
+      cwd: (target) => {
+        const summary = h.manager.sessionSummary(target);
+        if (
+          (fixture.projects.hasSession(target) || summary?.projectTools) &&
+          !runtime.autoFixTarget(target)
+        )
+          return null;
+        return summary ? h.manager.projectFolder(target) : undefined;
+      },
       canRunOutsideWatch: () => true,
       isAutoFixTurn: (target) => h.manager.isAutoFixTurn(target),
       emit: () => undefined,
@@ -394,6 +410,54 @@ async function watchedWorker(t: Parameters<typeof runningWorker>[0]) {
   assert.equal(watches.status(appSessionId)[0]?.prState, 'OPEN');
   return { ...fixture, watches, github, view, enable };
 }
+
+test('a replaced lead leaves a shared watch even when its chat is missing from history', async (t) => {
+  const { h, projects, watches, view, id, appSessionId, record } = await watchedWorker(t);
+  const { lead } = record();
+  assert.ok(lead.appSessionId);
+  await watches.set({ mode: 'notify', appSessionId: lead.appSessionId, prUrl: view.url });
+  const summary = h.manager.sessionSummary.bind(h.manager);
+  t.mock.method(h.manager, 'sessionSummary', (target: string) =>
+    target === lead.appSessionId ? undefined : summary(target),
+  );
+  projects.onChange(() => watches.reconcile());
+  await projects.bindLead(id, 'replacement-lead', lead);
+  assert.deepEqual(watches.status(lead.appSessionId), []);
+  assert.ok(watches.autoFixes(appSessionId));
+});
+
+test('the PR switch lets a finished worker restart even while its chat is missing from history', async (t) => {
+  const { h, runtime, projects, watches, view, appSessionId } = await watchedWorker(t);
+  const lead = await runtime.serve({ id: 'lead', isCurrent: () => true });
+  assert.ok(lead);
+  const call = toolCaller(lead.server);
+  const restart = { ...start, worker: 'W1' };
+  const next = new FakeFactorySession('replacement', {}, h.calls);
+  projects.onChange(() => watches.reconcile());
+  await call('interrupt_agent', end);
+  h.runtime.createQueue.push(next);
+  await call('start_agent', restart);
+  await next.waitForPrompts(1);
+  await h.waitForIdle();
+  assert.deepEqual(watches.status(appSessionId), []);
+  const target = { appSessionId: next.sessionId, prUrl: view.url };
+  await h.handle({ type: 'pr_watch.set', mode: 'fix', ...target });
+  const worker = await runtime.serve({ id: next.sessionId, isCurrent: () => true });
+  assert.ok(worker);
+  const closing = next.deferNextClose();
+  await toolCaller(worker.server)('report', { status: 'done', message: 'Ready' });
+  await closing.entered;
+  closing.resolve();
+  await h.manager['lifecycle'].waitForPendingClose(next.sessionId);
+  assert.equal(h.manager.projectFolder(next.sessionId), null);
+  await call('start_agent', restart, /Auto-fix is on/);
+  await h.handle({ type: 'pr_watch.set', mode: 'notify', ...target });
+  assert.deepEqual(errorEvents(h.events), []);
+  assert.equal(watches.status(next.sessionId)[0]?.autoFix, undefined);
+  h.runtime.createQueue.push(new FakeFactorySession('restarted', {}, h.calls));
+  assert.match(await call('start_agent', restart), /"state":"working"/);
+  assert.deepEqual(watches.status(next.sessionId), []);
+});
 
 test('a working worker keeps its PR watch but cannot receive Auto-fix while awaiting approval', async (t) => {
   const { h, id, appSessionId, runtime, record, flush, watches } = await watchedWorker(t);
@@ -657,47 +721,14 @@ test('Codex worker escalations reach a gate and MCP questions reach the lead', a
   await flush();
 });
 
-test('rescue prefers Haiku over a pricier low-cost Mini with an earlier reset', async (t) => {
-  const limits = testLimits((provider) => ({
-    meters: [
-      {
-        id: 'five',
-        window: 'five_hour',
-        usedPercent: 20,
-        resetsAt: Date.now() + (provider === 'codex' ? 60_000 : 600_000),
-      },
-    ],
-  }));
-  const { h, runtime } = await projectRuntime([], limits);
-  t.after(async () => {
-    runtime.close();
-    await h.dispose();
-  });
-  let model = 'claude-haiku-5-5';
-  let rival = 'gpt-5.4-mini';
-  t.mock.method(h.manager.chatLaunches, 'catalog', async () => [
-    { provider: 'codex', readiness: 'ready', defaultModelId: rival, models: [] },
-    { provider: 'claude', readiness: 'ready', defaultModelId: model, models: [] },
-    {
-      provider: 'devin',
-      readiness: 'ready',
-      defaultModelId: 'auto',
-      models: [{ id: 'auto', costTier: 'free' }],
-    },
-  ]);
-  const choice = await runtime['rescueHarness']();
-  assert.equal(choice?.model, 'claude-haiku-5-5');
-  assert.equal(choice.cost, 'low');
-  rival = 'gpt-5.4';
+test('model prices place aliases, dated names and later releases', () => {
   for (const [alias, rate] of [
     ['haiku', 100_000],
     ['claude-haiku-4-5', 1_000_000],
   ] as const) {
-    model = alias;
     const price = classifyModelCost(alias);
     assert.equal(price.cost, 'low');
     assert.equal(price.inputMicrousdPerMtok, rate);
-    assert.equal((await runtime['rescueHarness']())?.model, alias);
   }
   assert.equal(classifyModelCost('claude-sonnet-5-6').cost, 'medium');
   assert.equal(classifyModelCost('claude-opus-5-6').cost, 'high');

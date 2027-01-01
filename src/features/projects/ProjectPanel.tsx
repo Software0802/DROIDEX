@@ -1,59 +1,95 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { Maximize, PanelRight } from '@droidex/icons';
+import { lazy, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Maximize, PanelRight, Pin, PinOff } from '@droidex/icons';
 import type { ArtifactRecord, ProjectPlan, ProjectView } from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
+import { BackButton } from '../../components/ui/BackButton';
 import { Button } from '../../components/ui/Button';
+import { LazyBoundary } from '../../components/ui/LazyBoundary';
 import { Tooltip } from '../../components/ui/Tooltip';
+import { useEscapeLayer } from '../../components/ui/useEscapeLayer';
 import { PaneResizeHandle } from '../../components/utility/PaneResizeHandle';
+import { Tabs, type Segment } from '../../components/ui/SegmentedControl';
 import { composerDraftKey } from '../composer-drafts/composerDrafts';
 import { openArtifact } from '../library/openedArtifact';
-import { OutputsPage } from './OutputsShelf';
-import { ArtifactView, HandoffView } from './PanelPreviews';
+import { ContextDocView, contextDocTitle } from './ContextDocView';
+import { ContextTab } from './ContextTab';
+import type { NoteListView } from './NoteList';
+import { OutputsPage } from './OutputsPage';
+import { pinNote, useProjectContext } from './projectContext';
+import { ArtifactView, EvidenceArtifactView, HandoffView } from './PanelPreviews';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
+import { ProjectDetailView, type ProjectDetailSection } from './ProjectDetailView';
 import { handoffPath } from './handoffFile';
-import { findWorker, taskName, workerAgent } from './projectNames';
-import { outputSource } from './projectOutputs';
-import { TasksHome } from './TasksHome';
+import { findTask, findWorker, taskName, workerAgent } from './projectNames';
+import { outputSource, outputsBySource, withTaskOutputTitles } from './projectOutputs';
+import { TasksHome, type FoldedGroups } from './TasksHome';
+import { BriefView, TaskView } from './TaskView';
 import type { ProjectRead } from './useProjectRead';
 import { ownCheckout } from './useWorkerCheckout';
 import { WorkerFileDiff } from './WorkerChanges';
 import { WorkerDetail } from './WorkerDetail';
-import { BackButton } from '../../components/ui/BackButton';
+
+const ProjectMemory = lazy(() => import('./ProjectMemory'));
 
 /** What the panel shows over its Tasks home; each leads back to the one under it. */
 export type PanelView =
+  | { kind: 'task'; taskId: string }
+  | { kind: 'brief'; taskId: string }
   | { kind: 'worker'; workerId: string }
   | { kind: 'handoff'; taskId: string; path: string }
   | { kind: 'diff'; workerId: string; path: string }
   | { kind: 'outputs' }
-  | { kind: 'artifact'; artifactId: string };
+  | { kind: 'doc'; id: string }
+  | { kind: 'file'; path: string; title: string }
+  | { kind: 'artifact'; artifactId: string; version?: number }
+  | { kind: 'detail'; section: ProjectDetailSection };
+
+export interface PanelReturnFocus {
+  element: HTMLElement | null;
+  triggerId: string | null;
+}
+
+export type PanelTab = 'tasks' | 'context';
+
+const PANEL_TABS: Segment<PanelTab>[] = [
+  { value: 'tasks', label: 'Tasks' },
+  { value: 'context', label: 'Context' },
+];
+const PANEL_BODY_ID = 'project-panel-body';
+const panelTabId = (tab: PanelTab) => `project-panel-tab-${tab}`;
 
 export const PANEL_WIDTH = { initial: 480, min: 280, max: 560 };
 
 /* The panel beside the lead's chat: the Project's tasks, and one thing opened
-   from them at a time, such as a worker's chat, a handoff or an output. */
+   from them at a time, such as a worker's chat, a handoff, detail view or an output. */
 export function ProjectPanel({
   project,
   plan,
   artifacts,
+  outputsError,
+  tab,
+  onTab,
   views,
   width,
   minWidth,
   maxWidth,
   headingRef,
   needsYouRef,
-  doneOpen,
-  onDoneOpen,
   onOpen,
   onBack,
   onClose,
   onResize,
   onResizeEnd,
+  onRetryOutputs,
 }: {
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
   artifacts: readonly ArtifactRecord[];
+  outputsError?: string | null;
+  /** Which of the two homes the panel is on. */
+  tab: PanelTab;
+  onTab: (tab: PanelTab) => void;
   views: readonly PanelView[];
   /** As shown, within the room the window leaves. */
   width: number;
@@ -61,67 +97,266 @@ export function ProjectPanel({
   maxWidth: number;
   headingRef: RefObject<HTMLHeadingElement | null>;
   needsYouRef: RefObject<HTMLElement | null>;
-  doneOpen: boolean;
-  onDoneOpen: (open: boolean) => void;
   onOpen: (view: PanelView) => void;
   onBack: () => void;
   onClose: () => void;
   onResize: (width: number) => void;
   onResizeEnd: (width: number) => void;
+  onRetryOutputs?: () => void;
 }) {
   const { phone } = useViewportLayout();
+  const panelRef = useRef<HTMLElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const returnFocusStack = useRef<PanelReturnFocus[]>([]);
   const view = views.at(-1);
+  const memory = view?.kind === 'doc' && view.id === 'memory';
+  const depth = views.length;
+  const [unfolded, setUnfolded] = useState<string>();
+  const [openScreens, setOpenScreens] = useState<Record<string, boolean>>({});
+  const context = useProjectContext(
+    project,
+    view ? view.kind === 'doc' || view.kind === 'task' : tab === 'context',
+  );
+  const [notesView, setNotesView] = useState<NoteListView>({ query: '', open: {} });
+  const contextOffset = useRef(0);
+  // Kept here, so the home comes back as it was left.
+  const [folded, setFolded] = useState<FoldedGroups>({});
+  const homeOffset = useRef(0);
+
+  useEscapeLayer(depth > 0 && !memory, onBack);
+
+  const openWithReturnFocus = (nextView: PanelView, fallbackTriggerId?: string) => {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const withinPanel =
+      active instanceof HTMLElement && panelRef.current?.contains(active) ? active : null;
+    const activeTrigger =
+      withinPanel?.closest('[data-panel-trigger]')?.getAttribute('data-panel-trigger') ?? null;
+    returnFocusStack.current.push({
+      element: withinPanel,
+      triggerId: activeTrigger ?? fallbackTriggerId ?? null,
+    });
+    onOpen(nextView);
+  };
+
   const openWorker = (workerId: string) => {
-    onOpen({ kind: 'worker', workerId });
+    openWithReturnFocus({ kind: 'worker', workerId });
+  };
+  const openTask = (taskId: string) => {
+    openWithReturnFocus({ kind: 'task', taskId }, `task:${taskId}`);
   };
   const previewArtifact = ({ id }: ArtifactRecord) => {
-    onOpen({ kind: 'artifact', artifactId: id });
+    openWithReturnFocus({ kind: 'artifact', artifactId: id }, `artifact:${id}`);
   };
-  const depth = views.length;
-  // Pull requests are on their tasks.
-  const outputs = artifacts.filter(({ kind }) => kind !== 'change');
+  // Pull requests are on their tasks. A change a worker saved itself is an output.
+  const outputs = withTaskOutputTitles(
+    project,
+    artifacts.filter(({ changeLink }) => !changeLink),
+  );
   const shown = shownWorker(project, view);
   // Its chat as it runs now: the harness the worker view's header names, and its checkout.
   const shownSession = useStoreSelector((state) => {
     const id = shown?.worker.appSessionId;
     return id && id in state.sessions ? state.sessions[id] : undefined;
   });
-  const checkout = ownCheckout(shownSession, shown?.worker);
+  const checkout = ownCheckout(project, shownSession, shown?.worker);
   const openFile = (path: string) => {
-    if (shown) onOpen({ kind: 'diff', workerId: shown.worker.id, path });
+    if (shown) openWithReturnFocus({ kind: 'diff', workerId: shown.worker.id, path });
   };
 
-  // Opening a view puts focus on the way back; coming home puts it on the heading.
+  // Opening a view puts focus on the way back; coming back restores the trigger
+  // that opened it, falling back to the panel heading.
   const shownDepth = useRef(depth);
   useEffect(() => {
-    if (depth > 0) backRef.current?.focus({ preventScroll: true });
-    else if (shownDepth.current > 0) headingRef.current?.focus({ preventScroll: true });
+    if (depth > shownDepth.current) {
+      // A task that waits on the user opens beside its card, which keeps the focus.
+      if (!document.activeElement?.closest('[data-testid="project-waiting"]'))
+        backRef.current?.focus({ preventScroll: true });
+    } else if (depth < shownDepth.current) {
+      restorePanelFocus(returnFocusStack.current, depth, {
+        container: panelRef.current,
+        back: backRef.current,
+        heading: headingRef.current,
+      });
+    }
     shownDepth.current = depth;
   }, [depth, headingRef]);
 
+  const hidePanel = !phone && (
+    <Tooltip label="Hide tasks">
+      <Button
+        variant="ghost"
+        size="md"
+        icon={PanelRight}
+        aria-label="Hide tasks"
+        aria-pressed
+        onClick={onClose}
+      />
+    </Tooltip>
+  );
   let title: string;
   let body: ReactNode;
   let action: ReactNode = null;
   let face: ReactNode = null;
-  if (!view) {
+  /** A note's view gives the header to its own action. */
+  let hides = true;
+  if (!view && tab === 'context') {
+    title = 'Context';
+    body = (
+      <ContextTab
+        project={project}
+        context={context}
+        unfolded={unfolded}
+        onUnfold={setUnfolded}
+        notesView={notesView}
+        onNotesView={setNotesView}
+        offsetRef={contextOffset}
+        onOpenDoc={(id) => {
+          openWithReturnFocus({ kind: 'doc', id }, `doc:${id}`);
+        }}
+        onOpenFile={(path, title) => {
+          openWithReturnFocus({ kind: 'file', path, title }, `file:${path}`);
+        }}
+      />
+    );
+  } else if (!view) {
     title = 'Tasks';
     body = (
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <TasksHome
+      <TasksHome
+        project={project}
+        plan={plan}
+        artifacts={outputs}
+        outputsError={outputsError}
+        folded={folded}
+        onFolded={setFolded}
+        offsetRef={homeOffset}
+        needsYouRef={needsYouRef}
+        onOpenTask={openTask}
+        onOpenWorker={openWorker}
+        onOpenArtifact={previewArtifact}
+        onShowOutputs={() => {
+          openWithReturnFocus({ kind: 'outputs' }, 'outputs');
+        }}
+        onRetryOutputs={onRetryOutputs}
+        onOpenRestrictions={() => {
+          openWithReturnFocus({ kind: 'detail', section: 'restrictions' }, 'restrictions');
+        }}
+      />
+    );
+  } else if (memory) {
+    title = 'Memory';
+    body = (
+      <LazyBoundary
+        loading={<BackButton ref={backRef} to="Context" onClick={onBack} />}
+        error={
+          <>
+            <BackButton to="Context" onClick={onBack} />
+            <p role="alert" className="px-5 text-body text-danger">
+              Memory could not load. Reload the window to try again.
+            </p>
+          </>
+        }
+      >
+        <ProjectMemory
           project={project}
-          plan={plan}
-          artifacts={outputs}
-          doneOpen={doneOpen}
-          needsYouRef={needsYouRef}
-          onDoneOpen={onDoneOpen}
-          onOpenWorker={openWorker}
-          onOpenArtifact={previewArtifact}
-          onShowOutputs={() => {
-            onOpen({ kind: 'outputs' });
-          }}
+          context={context}
+          onClose={onBack}
+          hidePanel={hidePanel}
+          backRef={backRef}
         />
-      </div>
+      </LazyBoundary>
+    );
+  } else if (view.kind === 'doc') {
+    title = contextDocTitle(view.id);
+    const note = context.value?.notes.find(({ path }) => path === view.id);
+    if (note) hides = false;
+    if (note && note.path !== 'PLAN.md')
+      action = (
+        <Tooltip label={note.pinned ? 'Stop giving it to every task' : 'Give it to every task'}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={note.pinned ? PinOff : Pin}
+            aria-label={note.pinned ? 'Stop giving it to every task' : 'Give it to every task'}
+            onClick={() => {
+              pinNote(project.id, context, note.path, !note.pinned);
+            }}
+          />
+        </Tooltip>
+      );
+    body = (
+      <ContextDocView
+        key={view.id}
+        project={project}
+        context={context}
+        id={view.id}
+        onDone={onBack}
+      />
+    );
+  } else if (view.kind === 'file') {
+    title = view.title;
+    body = (
+      <HandoffView
+        key={view.path}
+        projectId={project.id}
+        version={project.updatedAt}
+        path={view.path}
+        checkout={undefined}
+        onOpenFile={openFile}
+      />
+    );
+  } else if (view.kind === 'task') {
+    const task = findTask(project, view.taskId);
+    title = task?.title ?? 'Task';
+    body = task ? (
+      <TaskView
+        key={task.id}
+        project={project}
+        plan={plan}
+        task={task}
+        context={context}
+        artifacts={
+          outputsBySource(project, outputs).find(({ key }) => key === task.id)?.artifacts ?? []
+        }
+        screensOpen={openScreens[task.id] ?? false}
+        onToggleScreens={() => {
+          setOpenScreens((open) => ({ ...open, [task.id]: !open[task.id] }));
+        }}
+        onOpenWorker={openWorker}
+        onOpenTask={openTask}
+        onOpenBrief={() => {
+          openWithReturnFocus({ kind: 'brief', taskId: task.id }, 'brief');
+        }}
+        onOpenHandoff={(path) => {
+          openWithReturnFocus({ kind: 'handoff', taskId: task.id, path });
+        }}
+        onOpenArtifact={previewArtifact}
+        onOpenDoc={(id) => {
+          openWithReturnFocus({ kind: 'doc', id }, `doc:${id}`);
+        }}
+        onOpenConditions={
+          project.overview
+            ? () => {
+                openWithReturnFocus({ kind: 'detail', section: 'conditions' }, 'conditions');
+              }
+            : undefined
+        }
+      />
+    ) : (
+      <Gone>This task is no longer in the plan.</Gone>
+    );
+  } else if (view.kind === 'brief') {
+    title = `Brief for ${taskName(project, view.taskId)}`;
+    body = <BriefView key={view.taskId} project={project} taskId={view.taskId} />;
+  } else if (view.kind === 'detail') {
+    title = 'Project details';
+    body = (
+      <ProjectDetailView
+        project={project}
+        initialSection={view.section}
+        onOpenArtifactVersion={(artifactId, version) => {
+          openWithReturnFocus({ kind: 'artifact', artifactId, version });
+        }}
+      />
     );
   } else if (view.kind === 'worker') {
     const found = shown;
@@ -140,7 +375,7 @@ export function ProjectPanel({
         taskId={found.task.id}
         worker={found.worker}
         onOpenHandoff={() => {
-          onOpen({
+          openWithReturnFocus({
             kind: 'handoff',
             taskId: found.task.id,
             path: handoffPath(found.task.id, found.worker.id),
@@ -172,19 +407,41 @@ export function ProjectPanel({
     );
   } else if (view.kind === 'outputs') {
     title = 'Outputs';
-    body = <OutputsPage project={project} artifacts={outputs} onOpenArtifact={previewArtifact} />;
+    body = (
+      <OutputsPage
+        project={project}
+        artifacts={outputs}
+        error={outputsError}
+        onRetry={onRetryOutputs}
+        onOpenArtifact={previewArtifact}
+      />
+    );
   } else {
     const artifact = artifacts.find(({ id }) => id === view.artifactId);
-    title = artifact?.title ?? 'Output';
-    body = artifact ? (
-      <ArtifactView
-        key={artifact.id}
-        artifact={artifact}
-        source={outputSource(project, artifact)}
-      />
-    ) : (
-      <Gone>This output was archived or deleted.</Gone>
-    );
+    const output = outputs.find(({ id }) => id === view.artifactId) ?? artifact;
+    title =
+      output?.title ??
+      (view.version !== undefined ? `Evidence v${String(view.version)}` : 'Output');
+    if (output) {
+      body = (
+        <ArtifactView
+          key={`${output.id}:${String(view.version ?? 'latest')}`}
+          artifact={output}
+          source={outputSource(project, output)}
+          version={view.version}
+        />
+      );
+    } else if (view.version !== undefined) {
+      body = (
+        <EvidenceArtifactView
+          key={`${view.artifactId}:${String(view.version)}`}
+          artifactId={view.artifactId}
+          version={view.version}
+        />
+      );
+    } else {
+      body = <Gone>This output was archived or deleted.</Gone>;
+    }
     action = artifact && (
       <Tooltip label="Open full size">
         <Button
@@ -205,6 +462,7 @@ export function ProjectPanel({
 
   return (
     <aside
+      ref={panelRef}
       aria-label="Tasks"
       data-testid="project-panel"
       className={`relative isolate flex min-h-0 flex-col overflow-hidden ${phone ? 'flex-1' : 'shrink-0 bg-sidebar'}`}
@@ -222,36 +480,92 @@ export function ProjectPanel({
           onResizeEnd={onResizeEnd}
         />
       )}
-      <header
-        data-electron-drag-region
-        className={`window-strip flex items-center gap-1 pr-2 ${view ? 'pl-2' : 'pl-5'}`}
-      >
-        {view && <BackButton ref={backRef} onClick={onBack} />}
-        {face}
-        <h2
-          ref={headingRef}
-          tabIndex={-1}
-          className="min-w-0 flex-1 truncate text-body-strong text-primary focus:outline-none"
+      {!memory && (
+        <header
+          data-electron-drag-region
+          className={`window-strip flex items-center gap-1 pr-2 ${view ? 'pl-2' : 'pl-5'}`}
         >
-          {title}
-        </h2>
-        {action}
-        {!phone && (
-          <Tooltip label="Hide tasks">
-            <Button
-              variant="ghost"
-              size="md"
-              icon={PanelRight}
-              aria-label="Hide tasks"
-              aria-pressed
-              onClick={onClose}
-            />
-          </Tooltip>
-        )}
-      </header>
-      {body}
+          {view && <BackButton ref={backRef} keys="Esc" onClick={onBack} />}
+          {face}
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            className={
+              view
+                ? 'min-w-0 flex-1 truncate text-body-strong text-primary focus:outline-none'
+                : 'sr-only'
+            }
+          >
+            {title}
+          </h2>
+          {!view && (
+            <div className="min-w-0 flex-1">
+              <Tabs
+                label="Project panel"
+                options={PANEL_TABS}
+                value={tab}
+                onChange={onTab}
+                tabId={panelTabId}
+                panelId={PANEL_BODY_ID}
+              />
+            </div>
+          )}
+          {action}
+          {hides && hidePanel}
+        </header>
+      )}
+      {view ? (
+        body
+      ) : (
+        <div
+          id={PANEL_BODY_ID}
+          role="tabpanel"
+          aria-labelledby={panelTabId(tab)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {body}
+        </div>
+      )}
     </aside>
   );
+}
+
+/** Restores focus to the triggering panel control on Back, re-querying after remount before falling back. */
+export function restorePanelFocus(
+  returnStack: PanelReturnFocus[],
+  depth: number,
+  fallback: {
+    container?: Pick<ParentNode, 'querySelectorAll'> | null;
+    back: HTMLElement | null;
+    heading: HTMLElement | null;
+  },
+): HTMLElement | null {
+  let entry: PanelReturnFocus | undefined;
+  while (returnStack.length > depth) {
+    entry = returnStack.pop();
+  }
+  let next: HTMLElement | null = null;
+  if (entry?.element?.isConnected) {
+    next = entry.element;
+  } else if (entry?.triggerId && fallback.container) {
+    next = findPanelTrigger(fallback.container, entry.triggerId);
+  }
+  next ??= depth > 0 ? fallback.back : fallback.heading;
+  next?.focus({ preventScroll: true });
+  return next;
+}
+
+function findPanelTrigger(
+  container: Pick<ParentNode, 'querySelectorAll'>,
+  triggerId: string,
+): HTMLElement | null {
+  const candidates = container.querySelectorAll('[data-panel-trigger]');
+  for (const node of candidates) {
+    if (node.getAttribute('data-panel-trigger') === triggerId) {
+      return node as HTMLElement;
+    }
+  }
+  return null;
 }
 
 /** The worker a view is about: the one opened, or the one whose handoff or file it shows. */

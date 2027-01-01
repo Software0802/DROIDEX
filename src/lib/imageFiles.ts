@@ -2,6 +2,7 @@
 // canvas re-encoding for the fidelity tiers, and crop extraction. The pure
 // geometry/policy lives in images.ts; this module needs the DOM.
 
+import { desktopApi } from './desktop';
 import {
   IMAGE_QUALITY_TIERS,
   clampCropRect,
@@ -12,6 +13,7 @@ import {
   type CropRect,
   type ImagePasteQuality,
 } from './images';
+import { localImageUrl } from './localImage';
 
 export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -24,6 +26,14 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
     };
     reader.readAsDataURL(blob);
   });
+}
+
+/** The bytes of a picture on this computer, by its path. */
+export async function readImageDataUrl(path: string): Promise<string> {
+  const api = desktopApi();
+  if (!api?.readLocalImage) throw new Error('Reading attachments needs the desktop app');
+  const image = await api.readLocalImage(localImageUrl(path));
+  return blobToDataUrl(new Blob([new Uint8Array(image.data)], { type: image.mime }));
 }
 
 function loadImage(dataUrl: string): Promise<HTMLImageElement> {

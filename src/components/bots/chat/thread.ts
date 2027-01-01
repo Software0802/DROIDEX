@@ -15,7 +15,7 @@ import { composePrompt } from '../../../lib/composePrompt';
 import { isImagePath } from '../../../lib/localImage';
 import { markdownToPlainText } from '../../../lib/markdownText';
 import { splitPastedTexts, withPastedTexts } from '../../../lib/pastedText';
-import { userMessageAttachments } from '../../../lib/promptMentions';
+import { separatePromptFiles, userMessageAttachments } from '../../../lib/promptMentions';
 import { loginKey } from '../accounts';
 import { isOpen, type Doing } from './doing';
 import type { Said } from './draft';
@@ -25,11 +25,13 @@ export type YourMessage = MessageOf<'user'>;
 export type BotsMessage = MessageOf<'bot'>;
 /** Said by nobody: a notice, a move to another model, a text you took back. */
 export type AsideMessage = MessageOf<'notice' | 'divider' | 'user'>;
+export type HelpMessage = MessageOf<'help'>;
 
 export type ThreadEntry =
   | { kind: 'yours'; id: string; at: number; message: YourMessage }
   | { kind: 'bots'; id: string; at: number; message: BotsMessage }
   | { kind: 'aside'; id: string; at: number; message: AsideMessage }
+  | { kind: 'help'; id: string; at: number; message: HelpMessage }
   | { kind: 'job'; id: string; at: number; job: BotActivityRow }
   | { kind: 'decision'; id: string; at: number; decision: BotDecisionView }
   /** The page it went to, for as long as it is open. */
@@ -41,6 +43,7 @@ export type ThreadEntry =
 function messageEntry(message: BotHomeMessage): ThreadEntry {
   const { id, at } = message;
   if (message.kind === 'bot') return { kind: 'bots', id, at, message };
+  if (message.kind === 'help') return { kind: 'help', id, at, message };
   if (message.kind === 'user' && message.delivery !== 'cancelled')
     return { kind: 'yours', id, at, message };
   return { kind: 'aside', id, at, message };
@@ -148,7 +151,7 @@ export function wordsOf(message: string): string {
 }
 
 /**
- * Home's messages are text alone: a reply quotes what it answers first, and
+ * A reply quotes what it answers first, and
  * what comes along goes last: what you pasted, library items as tags and then
  * files by path.
  */
@@ -164,7 +167,10 @@ const QUOTED = /^> (.+)\n\n([\s\S]+)$/;
 /** How Home words what you said about one job. */
 const ABOUT_A_JOB = /^About "(.+?)" \(c_[\w-]+\): ([\s\S]+)$/;
 
-export function readMessage(message: string): {
+export function readMessage(
+  message: string,
+  paths?: string[],
+): {
   quote: string | null;
   text: string;
   pasted: string[];
@@ -173,8 +179,10 @@ export function readMessage(message: string): {
 } {
   const [, quote, said] = QUOTED.exec(message) ?? ABOUT_A_JOB.exec(message) ?? [];
   const quoted = quote && said;
-  const { text: words, pastedTexts } = splitPastedTexts(quoted ? said : message);
-  const { text, files } = userMessageAttachments(words, undefined);
+  const body = quoted ? said : message;
+  const attached = paths && separatePromptFiles(body, { paths, after: 0 });
+  const { text: words, pastedTexts } = splitPastedTexts(attached?.text ?? body);
+  const { text, files } = userMessageAttachments(words, attached?.files);
   const { artifacts, cleanText } = extractLibraryArtifactTags(text);
   return {
     quote: quoted ? markdownToPlainText(quote) : null,

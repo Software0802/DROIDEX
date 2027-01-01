@@ -193,7 +193,20 @@ SQLite runs in WAL mode with foreign keys, `synchronous=NORMAL`, and a bounded
 busy timeout. The write transaction uses `BEGIN IMMEDIATE`. The raw event log
 is never capped or pruned silently; derived rollups can be dropped and rebuilt.
 
-## Cost
+## Project usage
+
+A Project's Settings shows the tokens its own chats used: the lead and earlier
+leads, every worker and reviewer including the chats a restart replaced, rescue
+agents, and their subagents. The sidecar maps each chat's provider session ids,
+current and replaced, to ledger sessions and sums `usage_event` for them when the
+page is read. Each ledger session belongs to one chat, so nothing counts twice,
+and no other Project's chat, Bot or ordinary chat is included.
+
+Claude Code is `claude-code` in the ledger, Codex usage is filed under the
+thread id DROIDEX keeps as the resume handle, and Droid's under an id derived
+from its settings file. A harness or task with
+chats and no record reads "Not measured", never zero. Devin is not imported.
+
 
 Provider-reported cost and calculated cost are distinct. Both use integer
 micro-USD amounts so aggregation does not accumulate floating-point error.

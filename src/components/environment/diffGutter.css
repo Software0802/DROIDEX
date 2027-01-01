@@ -150,3 +150,89 @@
     padding-left: 72px;
   }
 }
+
+/* The Review pane's own layout. Only chunks that draw a diff need it. */
+.review-file-sidebar {
+  width: 38%;
+  min-width: 200px;
+  max-width: 260px;
+}
+
+.review-diff-scroll {
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+}
+
+.review-diff-code {
+  white-space: pre;
+}
+
+.review-diff-code-wrap {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.review-diff-hunk {
+  background: var(--diff-hunk-bg);
+  color: var(--diff-hunk-fg);
+}
+
+/* Content anchored below a diff line: inset past the gutters so cards align
+   with the code, and full-width so the row tone reads as part of the file. */
+.review-diff-review-row {
+  padding: 4px 8px 6px 88px;
+  /* Injected rows carry review UI — notes, comments, editors — which is
+     prose, not code; the design system reserves mono for the diff itself. */
+}
+
+.review-diff-review-row:empty {
+  display: none;
+}
+
+.review-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+}
+
+@container (max-width: 700px) {
+  .review-file-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 30;
+    width: min(82%, 280px);
+    min-width: 0;
+    max-width: none;
+    background: var(--surface);
+    box-shadow: 18px 0 44px color-mix(in srgb, var(--text) 22%, transparent);
+  }
+
+  /* Narrow panes wrap instead of scrolling, so the rows are viewport-width
+     again and an intrinsic width would only defeat the wrapping. Only code
+     that can wrap gives up its width; inline hunks stay scrollable. */
+  .review-diff-content:has(.review-diff-code) {
+    width: auto;
+  }
+
+  .review-diff-code {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .review-diff-meta-gutter {
+    flex-basis: 4rem;
+  }
+}
+
+@container (max-width: 540px) {
+  .review-split-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-split-divider {
+    display: none;
+  }
+
+  .review-split-left {
+    border-bottom: 1px solid var(--divider);
+  }
+}

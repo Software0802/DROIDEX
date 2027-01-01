@@ -1,3 +1,4 @@
+import { fileMentions } from '@droidex/protocol';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import {
@@ -164,7 +165,7 @@ export class AutomationAttachments {
 
 /** Lists the files as the composer does, which is how the chat finds them again to show as cards. */
 export function automationExecutionPrompt(prompt: string, files: readonly string[]): string {
-  return files.length === 0 ? prompt : `${prompt}\n\n${files.map((path) => `@${path}`).join(' ')}`;
+  return files.length === 0 ? prompt : `${prompt}\n\n${fileMentions(files)}`;
 }
 
 async function copySnapshot(

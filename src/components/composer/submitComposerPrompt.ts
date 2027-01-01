@@ -3,6 +3,7 @@ import { isAppTool, promptTextWithTools } from '../../lib/appTools';
 import { pathsInSequence } from '../../hooks/attachmentStaging';
 import { commitOwnedAttachments } from './commitOwnedAttachments';
 import type {
+  ComposerDraft,
   ComposerDraftImage,
   ComposerDraftPastedFile,
   ComposerDraftPastedText,
@@ -50,11 +51,7 @@ import {
   type StagedLibraryArtifact,
 } from '../../features/library/stagedLibraryArtifacts';
 import { catalogRowKey, mentionsForRows } from './composerCatalog';
-import {
-  submitDraftPrompt,
-  type DraftPromptTarget,
-  type TurnStartingFeedback,
-} from './submitDraftPrompt';
+import type { DraftPromptTarget, TurnStartingFeedback } from './submitDraftPrompt';
 import type { useComposerReferences } from './useComposerReferences';
 import type { useCanvasImageReferences } from './useCanvasImageReferences';
 
@@ -70,11 +67,14 @@ type PromptDestination =
   | {
       appSessionId: null;
       options: DraftPromptTarget;
+      tileId: string | null;
+      snapshot: ComposerDraft;
       originHoldId: string | null;
     };
 
 interface ComposerPromptSubmission {
   mode: SubmitMode;
+  signal: AbortSignal | undefined;
   runtimeReady: boolean;
   provider: ProviderKind;
   harnessCommands: readonly Pick<SkillInfo, 'name' | 'aliases'>[];
@@ -134,6 +134,7 @@ interface ComposerPromptSubmission {
 
 export async function submitComposerPrompt({
   mode,
+  signal,
   runtimeReady,
   provider,
   harnessCommands,
@@ -171,7 +172,7 @@ export async function submitComposerPrompt({
     }
     return false;
   };
-  if (updateInterruptedSubmit()) return;
+  if (signal?.aborted || updateInterruptedSubmit()) return;
   // The app owns fast mode, so a typed /fast runs here instead of reaching
   // the harness, whose own switch the app would never see.
   if (commands.runFastCommand(text)) {
@@ -202,9 +203,10 @@ export async function submitComposerPrompt({
     readyFilesPromise,
     marksPromise,
   ]);
+  if (signal?.aborted) return;
   const sentImageSequences = readyImages.map((image) => image.sequence);
   const imageAssetIds = await canvasImages.assetIdsFor(sentImageSequences);
-  if (updateInterruptedSubmit()) return;
+  if (signal?.aborted || updateInterruptedSubmit()) return;
   const ownedAttachmentPaths = pathsInSequence([...readyFiles, ...readyImages]);
   const stagedArtifacts = attachments.libraryArtifacts?.items ?? [];
   const allFiles = pathsInSequence([...attachments.stagedFiles(), ...readyFiles, ...readyImages]);
@@ -284,7 +286,9 @@ export async function submitComposerPrompt({
     try {
       const { verifyLibraryAttachmentsForSubmit } =
         await import('../../features/library/libraryClient');
+      if (signal?.aborted) return;
       const verification = await verifyLibraryAttachmentsForSubmit(libraryAttachments);
+      if (signal?.aborted) return;
       attachments.libraryArtifacts?.markMissing(
         verification.ok ? new Map() : verification.missingById,
       );
@@ -292,6 +296,7 @@ export async function submitComposerPrompt({
     } catch (cause) {
       problem = cause instanceof Error ? cause.message : 'Could not verify attached Library files.';
     }
+    if (signal?.aborted) return;
     if (problem !== undefined) {
       toast.error(problem);
       return;
@@ -324,23 +329,43 @@ export async function submitComposerPrompt({
   // it must not also be written into the prompt's words.
   const mentions = mentionsForRows(provider, harnessRows);
   const mentioned = new Set(mentions.map((mention) => mention.name));
-  const composed = references.compose(
-    composePrompt(
-      displayText,
-      skillNames.filter((name) => !mentioned.has(name)),
-      allFiles,
-    ),
+  const body = composePrompt(
+    displayText,
+    skillNames.filter((name) => !mentioned.has(name)),
+    allFiles,
   );
+  const composed = references.compose(body);
+  const fileBlock = allFiles.length
+    ? { paths: allFiles, after: composed.length - body.length }
+    : undefined;
   // Nothing the prompt carries beside the user's own words came from them.
   const typed = draft.isTyped && composed === text ? ({ typed: true } as const) : {};
   const canvasContext = references.canvasContext(imageAssetIds);
   if (appSessionId === null) {
-    await submitDraftPrompt({
+    const creation = await import('./submitDraftPrompt').catch(() => {
+      toast.error('Could not load chat creation. Your draft is still here.');
+      return null;
+    });
+    if (!creation || updateInterruptedSubmit()) return;
+    await creation.submitDraftPrompt({
+      recovery: destination.tileId
+        ? {
+            tileId: destination.tileId,
+            draft: {
+              ...destination.snapshot,
+              images: readyImages,
+              pastedFiles: readyFiles,
+              nextSequence: intakeCutoff,
+            },
+            artifacts: stagedArtifacts,
+          }
+        : undefined,
       prompt: {
         displayText,
         skillNames,
         allFiles,
         composed,
+        fileBlock,
         ...typed,
         mentions,
         ...(libraryAttachments.length > 0 ? { libraryAttachments } : {}),
@@ -367,6 +392,10 @@ export async function submitComposerPrompt({
   const notSent = () => {
     if (isWithoutSimulator) leaveSimulatorOut(appSessionId);
   };
+  signal?.addEventListener('abort', () => {
+    notSent();
+    if (!isLive) turnStarting.stop();
+  });
   const localPrompt = () => ({
     text: displayText,
     skills: skillNames,
@@ -377,10 +406,12 @@ export async function submitComposerPrompt({
     ...simulator,
   });
   const pinOwnedAttachments = () => commitOwnedAttachments(ownedAttachmentPaths);
-  const queuePrompt = async (design?: QueuedPrompt['design']) => {
-    if (!(await pinOwnedAttachments())) {
+  const queuePrompt = async (clear: () => void, design?: QueuedPrompt['design']) => {
+    const pinned = await pinOwnedAttachments();
+    if (signal?.aborted) return;
+    if (!pinned) {
       notSent();
-      return false;
+      return;
     }
     dispatch({
       type: 'QUEUE_PROMPT',
@@ -395,7 +426,7 @@ export async function submitComposerPrompt({
       },
     });
     references.detach();
-    return true;
+    clear();
   };
 
   // A design prompt goes with its marks' reference pack, built by the sidecar
@@ -415,14 +446,14 @@ export async function submitComposerPrompt({
       dispatch({ type: 'SET_DESIGN_MODE', appSessionId, open: false });
     };
     if (isLive) {
-      if (await queuePrompt(design)) clearDesign();
+      await queuePrompt(clearDesign, design);
       return;
     }
     turnStarting.start();
     const committed = await commitPrimaryPromptAfterBaseline({
       waitForBaseline: () =>
         workingDirectory ? markGitTurnStart(workingDirectory, appSessionId) : Promise.resolve(),
-      canCommit: () => !updateInterruptedSubmit(),
+      canCommit: () => !signal?.aborted && !updateInterruptedSubmit(),
       pin: pinOwnedAttachments,
       appendTranscript: () => {
         dispatch({
@@ -447,6 +478,7 @@ export async function submitComposerPrompt({
       sendCommand: () => {
         try {
           sendDesignPrompt(appSessionId, composed, design.references, {
+            fileBlock,
             responseFormat,
             mentions,
             canvasContext,
@@ -460,7 +492,7 @@ export async function submitComposerPrompt({
         }
       },
     });
-    if (!committed) {
+    if (!committed && !signal?.aborted) {
       turnStarting.stop();
       notSent();
     }
@@ -470,13 +502,14 @@ export async function submitComposerPrompt({
   // Model is working and the user chose to queue: stage the prompt locally.
   // It is held client-side and delivered automatically when the turn finishes.
   if (isLive && mode === 'queue') {
-    if (await queuePrompt()) clearAfterSubmit();
+    await queuePrompt(clearAfterSubmit);
     return;
   }
 
   // A steer into the chat's own turn is pending under this id until the model
   // takes it in.
   const steerId = isLive && mode === 'steer' ? crypto.randomUUID() : undefined;
+  const promptId = `local-${crypto.randomUUID()}`;
   const appendTranscript = () => {
     // A steer shows as pending at once, until the sidecar's own list of
     // pending steers takes over.
@@ -494,7 +527,7 @@ export async function submitComposerPrompt({
       dispatch({
         type: 'SESSION_TRANSCRIPT',
         event: {
-          id: `local-${String(Date.now())}`,
+          id: promptId,
           appSessionId,
           sourceSessionId: 'user',
           role: 'primary',
@@ -512,6 +545,8 @@ export async function submitComposerPrompt({
   const sendCommand = () => {
     try {
       sendToSession(appSessionId, composed, {
+        ...(steerId ? {} : { requestId: promptId }),
+        fileBlock,
         ...typed,
         responseFormat,
         mentions,
@@ -524,6 +559,7 @@ export async function submitComposerPrompt({
     } catch (err) {
       turnStarting.stop();
       if (steerId) dropLocalSteers(appSessionId, new Set([steerId]));
+      else dispatch({ type: 'SESSION_SEND_FAILED', appSessionId, requestId: promptId });
       console.error('[PromptInput] sendToSession failed:', err);
     }
   };
@@ -536,13 +572,13 @@ export async function submitComposerPrompt({
     // baseline; the pending bubble is appended only after that baseline commits.
     waitForBaseline: () =>
       workingDirectory ? markGitTurnStart(workingDirectory, appSessionId) : Promise.resolve(),
-    canCommit: () => !updateInterruptedSubmit(),
+    canCommit: () => !signal?.aborted && !updateInterruptedSubmit(),
     pin: pinOwnedAttachments,
     appendTranscript,
     resetComposer: clearAfterSubmit,
     sendCommand,
   });
-  if (committed) return;
+  if (committed || signal?.aborted) return;
   notSent();
   if (steerId) dropLocalSteers(appSessionId, new Set([steerId]));
   if (showTurnStarting) turnStarting.stop();

@@ -42,7 +42,6 @@ import type {
   ModelInfo,
   ModelSwitch,
   ReasoningEffort,
-  ResponseFormat,
   ServerEvent,
   SessionInteractionMode,
   TranscriptEvent,
@@ -93,10 +92,15 @@ import { SidebarSessions } from './sidebar/SidebarSessions.js';
 import type { OutsideCaller } from './sidebar/sessionCaller.js';
 import { SpawnedChats } from './sidebar/spawnedChats.js';
 import { ProjectSessions } from './projects/sessions.js';
-import { projectToolRole, type ProjectSessionTools } from './projects/projectSessionTools.js';
+import {
+  noteTimelineCompaction,
+  projectToolRole,
+  projectUserTurn,
+  type ProjectSessionTools,
+} from './projects/projectSessionTools.js';
 import type { ProjectService } from './projects/ProjectService.js';
 import type { LibraryService } from './library/LibraryService.js';
-import { captureTurnFiles, SessionFiles } from './library/libraryCapture.js';
+import { captureTurnFiles, SessionFiles, type OwnerOf } from './library/libraryCapture.js';
 import { resolveTurnAttachments } from './library/libraryTurnAttachments.js';
 import { SessionHistoryQueries } from './SessionHistoryQueries.js';
 import {
@@ -162,9 +166,8 @@ import { DroidMcpConfiguration, type McpConfiguration } from './DroidMcpConfigur
 import { openChats } from './chatMcpServers.js';
 import { McpSettings } from './McpSettings.js';
 import { loadFactoryMcpServers } from './FactoryMcpConfig.js';
-import { assertValidResponseFormat, formatAppPrompt, formatAppRepairPrompt } from './appPrompt.js';
-import { formatSideChatPrompt } from './sideChatPrompt.js';
-import { harnessCommand } from './providers/codex/codexTurn.js';
+import { formatAppRepairPrompt } from './appPrompt.js';
+import { sessionPrompt, unsentPromptReporter, type FramedPrompt } from './sessionPrompt.js';
 import { AccountUsage } from './providers/accountUsage.js';
 import { HarnessLimits } from './providers/harnessLimits.js';
 import { droidCatalogItems, droidCommandItems, isSlashCommand } from './providers/catalog.js';
@@ -193,12 +196,6 @@ import { modelToRun, providerStatuses } from './providers/providerStatus.js';
 import type { Provider } from './providers/session.js';
 
 type Emit = (event: ServerEvent) => void;
-
-function formatResponsePrompt(text: string, responseFormat?: ResponseFormat): string {
-  assertValidResponseFormat(responseFormat);
-  if (!responseFormat) return text;
-  return formatAppPrompt(text);
-}
 
 type SessionHistoryBase = Pick<
   HistoryIndex,
@@ -270,7 +267,7 @@ export interface SessionManagerOptions extends CanvasHostOptions {
   onSessionAvailable?: (appSessionId: string) => void;
   onScheduledCapacityChanged?: () => void;
   library?: LibraryService;
-  projectForSession?: ProjectService['projectForSession'];
+  ownerOf?: OwnerOf;
   dependencies?: SessionManagerDependencies;
   initialModels?: ModelInfo[];
   // Injectable because a real probe starts the provider's CLI, which keeps
@@ -392,9 +389,9 @@ export class SessionManager {
     );
   }
 
-  /** A Project session, including one still being bound to its Project. */
+  /** A Project session, including one still being bound to its Project and one it had. */
   private isProjectSession(id: string): boolean {
-    if (this.projects?.hasSession(id)) return true;
+    if (this.projects?.projectIdOfChat(id) !== undefined) return true;
     const live = this.registry.getLive(id);
     return !!live?.createAdmission && live.summary.projectTools !== undefined;
   }
@@ -570,10 +567,17 @@ export class SessionManager {
           .listSummaries()
           .sessions.flatMap(({ appSessionId }) => (shown.has(appSessionId) ? [] : [appSessionId])),
       ]),
-    steerRunningTurn: (appSessionId, prompt, isCurrent) =>
-      this.lifecycle.steerRunningTurn(appSessionId, prompt, isCurrent),
-    deliver: (appSessionId, prompt, isCurrent) =>
-      this.lifecycle.deliverScheduled(appSessionId, prompt, isCurrent),
+    steerRunningTurn: (appSessionId, prompt, isCurrent, fileBlocks) =>
+      this.lifecycle.steerRunningTurn(
+        appSessionId,
+        prompt,
+        isCurrent,
+        false,
+        undefined,
+        fileBlocks,
+      ),
+    deliver: (appSessionId, prompt, isCurrent, fileBlocks) =>
+      this.lifecycle.deliverScheduled(appSessionId, prompt, isCurrent, { fileBlocks }),
     answerQuestion: (appSessionId, requestId, answers) =>
       this.answerQuestion(appSessionId, requestId, answers),
     note: (appSessionId, text) => {
@@ -584,8 +588,6 @@ export class SessionManager {
     respondToApproval: (appSessionId, requestId, decision) => {
       const request = this.interactions.pendingApproval(appSessionId, requestId);
       let approve: PermissionOutcome = 'proceed_once';
-      // A plan runs at the autonomy its own card's Implement starts on.
-      if (request?.kind === 'spec') approve = 'proceed_auto_run_high';
       // Access to an app or a project's simulator is for good, as its own card's Allow gives it.
       if (request?.access || request?.simulatorFolder) approve = 'proceed_always';
       const outcome = decision === 'approve' ? approve : 'refuse';
@@ -614,7 +616,7 @@ export class SessionManager {
   private readonly autonomyMutationTails = new Map<string, Promise<boolean>>();
   private readonly onSessionAvailable: SessionManagerOptions['onSessionAvailable'];
   private readonly library?: LibraryService;
-  private readonly projectForSession: SessionManagerOptions['projectForSession'];
+  private readonly ownerOf: OwnerOf;
   private readonly turnFiles = new WeakMap<LiveSession, SessionFiles>();
   private readonly canvasTurns: CanvasTurns;
   private readonly projectExports = new ProjectExports();
@@ -652,7 +654,8 @@ export class SessionManager {
   });
   readonly harnessLimits = new HarnessLimits(
     this.accountUsage,
-    (provider) => this.providerProbes.status(provider)?.readiness === 'ready',
+    (provider, immediate) =>
+      immediate ? this.providerProbes.firstStatus(provider) : this.providerProbes.status(provider),
     () => !!this.runtime.factoryApiKey(),
     (profile) => this.runtime.readLogin(profile),
   );
@@ -769,7 +772,7 @@ export class SessionManager {
       this.sidebarSessions.reports.available(id);
     };
     this.library = options.library;
-    this.projectForSession = options.projectForSession;
+    this.ownerOf = options.ownerOf ?? (() => ({}));
     this.projectTools = options.projectTools;
     this.prWatch = options.prWatch;
     const canvasHost = resolveCanvasHost(options);
@@ -901,6 +904,7 @@ export class SessionManager {
       readAgentTranscript: async (provider, source) =>
         this.providers[provider].readAgentTranscript?.(source),
       emit: (event) => {
+        noteTimelineCompaction(this.projectTools, event, (id) => this.registry.resolveSummary(id));
         if (
           this.library &&
           event.type === 'event.appended' &&
@@ -958,6 +962,11 @@ export class SessionManager {
       },
     });
     this.compaction = new SessionCompaction({
+      refreshMemoryHeader: ({ appSessionId, provider }, previous) => {
+        const cwd = this.projectFolder(appSessionId) ?? undefined;
+        if (!this.library || this.library.memory.sharesGlobal({ cwd })) return previous;
+        return this.library.restoreLaunch({ appSessionId, provider, cwd }).systemPromptAppend ?? '';
+      },
       registry: this.registry,
       context: this.context,
       timeline: this.timeline,
@@ -1196,8 +1205,7 @@ export class SessionManager {
       beforeFirstTurn: options.beforeFirstTurn,
       provider: (kind) => this.providers[kind],
       providerStatus: (kind) => this.providerProbes.status(kind),
-      prepareSessionLaunch: (launch) => this.library?.prepareLaunch(launch) ?? {},
-      restoreSessionLaunch: (launch) => this.library?.restoreLaunch(launch) ?? {},
+      library: this.library,
       registry: this.registry,
       ensureConnected: () => {
         if (!this.ready) this.connect();
@@ -1242,6 +1250,7 @@ export class SessionManager {
         this.modelSettings.hasActiveMutations(appSessionId) ||
         this.autonomyMutationTails.has(appSessionId),
       onSessionAvailable: this.onSessionAvailable,
+      onSessionCompacted: (id) => this.projectTools?.onSessionCompacted?.(id),
       onScheduledCapacityChanged: () => {
         this.spawnedChats.capacityChanged();
         options.onScheduledCapacityChanged?.();
@@ -1385,6 +1394,7 @@ export class SessionManager {
     });
     this.forks = new SessionForks({
       provider: (kind) => this.providers[kind],
+      providerProbes: this.providerProbes,
       registry: this.registry,
       lineage: this.lineage,
       indexSessionFiles: (change) => this.sessionFiles.indexNow(change),
@@ -1409,8 +1419,8 @@ export class SessionManager {
       browsers: this.browsers,
       references: this.designReferences,
       emit,
-      framePrompt: (appSessionId, text, responseFormat) =>
-        this.sessionPrompt(appSessionId, text, responseFormat),
+      framePrompt: (cmd) =>
+        sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.instruction.trim(), cmd),
       sendPrompt: async (cmd, prompt) => {
         const resolved = resolveTurnAttachments(this.library, cmd.libraryAttachments);
         if (!resolved.ok) throw new Error(resolved.message);
@@ -1482,6 +1492,7 @@ export class SessionManager {
       create: resolved.createMcpResource,
       loadConfiguredMcpServers: (cwd) => this.loadConfiguredMcpServers(cwd),
       projectsKnown: () => this.projectsKnown(),
+      projects: () => this.projects,
       taskSuggester: (cwd) => this.suggestions.taskSuggester(cwd),
       suggestedTasks: this.suggestions.tasks,
       worktrees: {
@@ -1695,6 +1706,10 @@ export class SessionManager {
     }
   }
 
+  removeProjectWorktree(cwd: string, root: string) {
+    return this.worktreeCleanup.remove(randomUUID(), cwd, root, 10_000, 'finished');
+  }
+
   private async removeWorktree(
     root: string,
     cwd: string,
@@ -1796,10 +1811,8 @@ export class SessionManager {
   /** Starts a chat. DROIDEX's own, such as an automation's, come straight here: nobody typed their prompt. */
   async startChat(command: SessionCreateCommand): Promise<void> {
     if (this.shutdownStarted) throw new Error('Session manager is shutting down.');
-    await this.lifecycle.create({
-      ...command,
-      goal: this.sessionPrompt('', command.goal, command.responseFormat),
-    });
+    const { text: goal, fileBlock } = sessionPrompt(undefined, command.goal, command);
+    await this.lifecycle.create({ ...command, goal, fileBlock });
   }
 
   async handle(cmd: ClientCommand): Promise<void> {
@@ -1915,18 +1928,21 @@ export class SessionManager {
           this.timeline.appendError(cmd.appSessionId, resolved.message);
           return;
         }
+        const project = projectUserTurn(this.projectTools, cmd.appSessionId, cmd.text);
         return this.sendFromUser(
           cmd,
-          this.sessionPrompt(cmd.appSessionId, cmd.text, cmd.responseFormat),
+          sessionPrompt(this.registry.resolveSummary(cmd.appSessionId), cmd.text, cmd),
           {
             onUserDelivery: (appSessionId) => {
-              this.projectTools?.heardUser(appSessionId, cmd.text);
+              project.delivered(appSessionId);
               this.computerUse.followUser(appSessionId, cmd.text);
             },
             isCurrent: this.stillOrdinary(cmd.appSessionId),
+            ...unsentPromptReporter(cmd, this.emit),
           },
           resolved.attachments,
-        );
+          project,
+        ).then(project.settled);
       },
       'session.repairApp': (cmd) =>
         this.lifecycle.send(
@@ -1951,6 +1967,7 @@ export class SessionManager {
           requestId: cmd.requestId,
           withdrawn: prompt !== undefined,
           ...(prompt ? { text: prompt.text } : {}),
+          ...(prompt?.fileBlocks?.[0] ? { fileBlock: prompt.fileBlocks[0] } : {}),
           ...(prompt?.mentions ? { mentions: prompt.mentions } : {}),
         });
       },
@@ -1991,8 +2008,8 @@ export class SessionManager {
       'session.find': async (cmd) => {
         await this.sessionFiles.whenBootReconciled();
         const [session = null] = cmd.appSessionIds
-          .flatMap((id) => this.sessionSummary(id) ?? [])
-          .filter(({ appSessionId }) => !this.isOwnedSession(appSessionId))
+          .flatMap((id) => (this.projects?.hasSession(id) ? [] : (this.sessionSummary(id) ?? [])))
+          .filter(({ appSessionId }) => !this.isBotSession(appSessionId))
           .sort((left, right) => right.updatedAt - left.updatedAt);
         this.emit({ type: 'session.found', requestId: cmd.requestId, session });
       },
@@ -2013,7 +2030,7 @@ export class SessionManager {
       'child.send': (cmd) =>
         this.childSessions.send(
           cmd,
-          this.sessionPrompt(cmd.parentAppSessionId, cmd.text, cmd.responseFormat),
+          sessionPrompt(this.registry.resolveSummary(cmd.parentAppSessionId), cmd.text, cmd).text,
         ),
       'child.interrupt': (cmd) => this.childSessions.interrupt(cmd),
       'child.loadHistory': async (cmd) => {
@@ -2090,9 +2107,9 @@ export class SessionManager {
         await this.emitProviderStatus();
         this.requestModelCatalogRefresh(cmd.passive === true);
       },
-      'provider.refresh': async () => {
-        await this.emitProviderStatus();
-        await this.providerProbes.refresh();
+      'provider.refresh': async (cmd) => {
+        await this.emitProviderStatus(cmd.requestId);
+        if (cmd.requestId === undefined) await this.providerProbes.refresh();
       },
       'usage.refresh': (cmd) => this.accountUsage.refresh(cmd.provider, cmd),
       'catalog.skills': (cmd) => this.emitSkillCatalog(cmd.providerSessionId),
@@ -2271,27 +2288,30 @@ export class SessionManager {
   /** Sends what the user wrote with what their command carries, and the simulator they look at. */
   private sendFromUser(
     cmd: Extract<ClientCommand, { type: 'session.send' | 'design.sendPrompt' }>,
-    prompt: string,
+    { text: prompt, fileBlock }: FramedPrompt,
     sender: Parameters<SessionLifecycle['send']>[5],
     files: readonly TurnAttachment[] = [],
+    project?: ReturnType<typeof projectUserTurn>,
   ): Promise<void> {
     const { appSessionId, mentions, canvasContext, withoutSimulator } = cmd;
     const stops = this.lifecycle.stopCount(appSessionId);
     // A harness takes a slash command by itself: a picture would only get in its way.
     const takesPicture = !withoutSimulator && !isSlashCommand(prompt);
-    return this.simulator.sendWithPicture(appSessionId, takesPicture, async (picture) => {
+    const send = async (picture?: TurnAttachment) => {
+      if (project?.ready) await project.ready;
       // A Stop takes back whatever was about to be sent.
       if (this.lifecycle.stopCount(appSessionId) !== stops) return;
       await this.lifecycle.send(
         appSessionId,
-        prompt,
+        project ? project.frame(prompt) : prompt,
         mentions,
         'steerId' in cmd ? cmd.steerId : undefined,
         canvasContext,
-        sender,
+        { ...sender, fileBlocks: fileBlock && [fileBlock] },
         picture ? [...files, picture] : files,
       );
-    });
+    };
+    return this.simulator.sendWithPicture(appSessionId, takesPicture, send, project?.ready);
   }
 
   /** The chat's project folder, or null for a chat started outside a project. */
@@ -2457,23 +2477,6 @@ export class SessionManager {
     );
   }
 
-  // Every path that turns composer text into a provider prompt — top-level
-  // sends, child sends, and the creation goal — shares the same formatting.
-  private sessionPrompt(
-    appSessionId: string,
-    text: string,
-    responseFormat?: ResponseFormat,
-  ): string {
-    const summary = this.registry.resolveSummary(appSessionId);
-    // Codex owns these operations in the sidecar, so they never depend on the
-    // renderer catalog or tolerate formatting prefixes.
-    if (summary?.provider === 'codex' && harnessCommand(text)) return text;
-    if (!responseFormat && summary?.lineage?.kind === 'side') {
-      return formatSideChatPrompt(text);
-    }
-    return formatResponsePrompt(text, responseFormat);
-  }
-
   async getModels(): Promise<ModelInfo[]> {
     const known = this.droidModels.known();
     if (known.length > 0) return known;
@@ -2574,8 +2577,8 @@ export class SessionManager {
   // manager already caches; every other provider's comes from its last probe.
   // The default model is the one a new chat would open with, resolved through
   // the very defaults the lifecycle uses, so the two can never disagree.
-  private async emitProviderStatus(): Promise<void> {
-    // Status publication must never wait for a catalog probe or scratch session;
+  private async emitProviderStatus(requestId?: string): Promise<void> {
+    // Ordinary broadcasts must never wait for a catalog probe or scratch session;
     // it validates defaults against only what the catalog already knows.
     let modelId: string | undefined;
     try {
@@ -2586,9 +2589,13 @@ export class SessionManager {
     } catch (error) {
       this.emitError({ message: `Could not read the Droid defaults: ${errMsg(error)}` });
     }
+    // A continuation needs the result of its own round. Read it before
+    // another await can let the next round replace the checked account.
+    if (requestId !== undefined) await this.providerProbes.refresh();
     if (this.shutdownStarted) return;
     this.emit({
       type: 'provider.status',
+      ...(requestId !== undefined ? { requestId } : {}),
       statuses: providerStatuses(
         this.runtime.status().droidPath,
         this.droidModels.known(),
@@ -2817,10 +2824,9 @@ export class SessionManager {
     ) {
       try {
         const { summary } = liveSession;
-        const project = this.projectForSession?.(summary.appSessionId);
         captureTurnFiles(this.library, summary, {
           files: this.turnFiles.get(liveSession),
-          project,
+          owner: this.ownerOf(summary.appSessionId),
           since: turnStarted - 60_000,
         });
       } catch (error) {

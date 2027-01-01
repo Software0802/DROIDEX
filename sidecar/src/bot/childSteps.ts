@@ -1,4 +1,4 @@
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import type { Autonomy } from '@droidex/protocol';
 import {
@@ -10,37 +10,46 @@ import {
   type ApprovalGate,
   type GateApproval,
 } from '../projects/gateApproval.js';
-import type { GateContext, PullRequestMerge } from '../projects/gateNet.js';
+import type { GateContext, PassableGate, PullRequestMerge } from '../projects/gateNet.js';
 import { mergesElsewhere } from '../projects/mergeBases.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
+import { isReadOnlyCommand } from '../providers/acp/readOnlyCommand.js';
 import type { GhRunner } from '../pullRequests/prSnapshot.js';
 import { canonicalPath } from '../filesystemPaths.js';
 import { isPathInside } from '../usage/isPathInside.js';
 import { isScratchFolder } from './childFolder.js';
 
-/**
- * What is a Bot chat's own: the folder it works in and, for a writer in a
- * worktree, its branch and the pull request DROIDEX watches.
- */
+/** What Bot's agents do by themselves. A merge waits for the user, and a delete of what may not be theirs for Home. */
+export const AGENT_PASSES: readonly PassableGate[] = ['deploy', 'spend', 'send-outside'];
+/** Home also deletes what others left behind, so it may allow an agent to. */
+export const HOME_PASSES: readonly PassableGate[] = [...AGENT_PASSES, 'delete'];
+
+/** What is a chat's own: the folder it works in and, for a writer in a worktree, its branch. */
 interface Own {
   cwd: string;
   branch?: string;
-  pr?: string;
+  /** What Bot lets it do by itself. A chat of the user's own passes nothing. */
+  passes?: readonly PassableGate[];
   /** The user said yes to this very step, so what it deletes in the folder is theirs to lose. */
   isAgreed?: true;
+  /** The folder of the Bot the chat belongs to, which holds none of the user's files. */
+  botHome?: string;
+  /** The user's folder grants; omitted for older unrestricted callers. */
+  folders?: readonly string[];
+  /** A handed-over user chat's current folder is not a grant. */
+  noCwdGrant?: boolean;
 }
 
 /** A worktree is in a folder made for it alone, any other folder has neighbours, and the tools use the temporary ones. */
 const ownFolders = ({ cwd, branch }: Own) => [branch ? dirname(cwd) : cwd, tmpdir(), '/tmp'];
 
-/** What is its own, a Bot chat may rewrite and answer on. */
 function gateContext(own: Own): GateContext {
   return {
     ...worktreeGateContext(own.cwd),
     ownBranch: own.branch,
-    ownPr: own.pr,
+    passes: own.passes,
     ownFolders: ownFolders(own),
-    inPlace: !own.branch && !own.isAgreed && !isScratchFolder(own.cwd),
+    inPlace: !own.branch && !own.isAgreed && !isScratchFolder(own.cwd, own.botHome),
   };
 }
 
@@ -61,7 +70,7 @@ export function botMerges(approval: GateApproval, own: Own): PullRequestMerge[] 
  * What a writer's or Home's native step merges, when it runs without waiting for
  * the user but for that. Its autonomy decides (Section 4.3): edits in its own
  * folder from `low`, any command at `medium`, Git and what leaves a sandbox
- * included, and all of it at `high`. A gated or unreadable step always waits. A
+ * included, and all of it at `high`. A merge into a default branch, or a step nobody can read, never runs so. A
  * command is read, never confined, so this keeps an honest agent on its task and
  * is no boundary.
  */
@@ -70,20 +79,50 @@ export function allowedMerges(
   own: Own,
   autonomy: Autonomy,
 ): PullRequestMerge[] | undefined {
+  const prompts = gatePrompts(approval);
+  if (prompts.length > 0 && prompts.every(isReadOnly)) return [];
   if (autonomy === 'off' || watchesCi(approval)) return;
+  if (own.folders && !withinFolders(approval, own)) return;
   const merges = botMerges(approval, own);
   if (!merges || autonomy === 'high' || autonomy === 'bypass') return merges;
-  const folders = ownFolders(own).map(canonicalPath);
+  const folders = [...ownFolders(own), ...(own.folders ?? [])].map(canonicalPath);
   const isAllowed = gatePrompts(approval).every(({ toolKind, filePaths = [], cwd }) => {
     if (toolKind !== 'edit' && toolKind !== 'delete') return autonomy === 'medium';
     const isOwn = (path: string) => {
       // A link in its folder can lead out of it.
-      const file = canonicalPath(resolve(cwd ?? own.cwd, path));
+      const named = path.replace(/^~(?=\/|$)/, () => homedir());
+      const file = canonicalPath(resolve(own.cwd, cwd ?? '.', named));
       return folders.some((folder) => isPathInside(folder, file));
     };
     return filePaths.length > 0 && filePaths.every(isOwn);
   });
   return isAllowed ? merges : undefined;
+}
+
+/** Unrecognised commands may write elsewhere, so they need the user's decision. */
+export function withinFolders(approval: ProviderApprovalRequest, own: Own): boolean {
+  if (!own.folders) return true;
+  const roots = [...(own.noCwdGrant ? [] : [own.cwd]), ...(own.folders ?? [])].map(canonicalPath);
+  return gatePrompts(approval).every(({ toolKind, filePaths = [], command, cwd }) => {
+    if (isReadOnly({ toolKind, command })) return true;
+    if (toolKind !== 'edit' && toolKind !== 'delete') return false;
+    return (
+      filePaths.length > 0 &&
+      filePaths.every((path) => {
+        const named = path.replace(/^~(?=\/|$)/, () => homedir());
+        const file = canonicalPath(resolve(own.cwd, cwd ?? '.', named));
+        return roots.some((root) => isPathInside(root, file));
+      })
+    );
+  });
+}
+
+function isReadOnly({ toolKind, command }: { toolKind?: string; command?: string }): boolean {
+  if (toolKind === 'read') return true;
+  // Git can run programs from repository configuration; this path does not set READ_ONLY_ENV.
+  return (
+    toolKind === 'shell' && !!command && !/\bgit\b/.test(command) && isReadOnlyCommand(command)
+  );
 }
 
 /**

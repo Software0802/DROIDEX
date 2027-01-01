@@ -1,4 +1,4 @@
-import type { ResponseFormat, SkillInfo } from '@droidex/protocol';
+import { fileMentions, type ResponseFormat, type SkillInfo } from '@droidex/protocol';
 import { promptTools } from './appTools';
 import { promptContents, promptWords } from './promptContents';
 
@@ -79,7 +79,7 @@ export function composePrompt(text: string, skillNames: string[], files: string[
   if (text && leading.length !== 1) parts.push(text);
   let composed = parts.join('\n\n');
   if (files.length) {
-    const mentions = files.map((f) => `@${f}`).join(' ');
+    const mentions = fileMentions(files);
     composed = composed ? `${composed}\n\n${mentions}` : mentions;
   }
   return composed;

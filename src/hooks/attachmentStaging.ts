@@ -2,6 +2,7 @@ export function createPendingAdditions() {
   let generation = 0;
   const pending = new Set<Promise<unknown>>();
   return {
+    pending: () => pending.size > 0,
     stamp: () => generation,
     isStale: (stamped: number) => stamped !== generation,
     invalidate: () => {

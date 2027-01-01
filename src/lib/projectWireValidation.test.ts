@@ -108,4 +108,43 @@ test('project events accept the shapes the runtime sends and reject malformed on
   assertAccepted({ ...plan, plan: null });
   assertAccepted({ ...plan, plan: { goal: 'Fast search', tasks: [task] } });
   assertRejected({ ...plan, plan: { goal: 'Fast search', tasks: [{ ...task, harness: 'x' }] } });
+
+  const detail = {
+    type: 'project.detail.result',
+    requestId: 'request-5',
+    ok: true,
+    detail: {
+      projectId: 'project-1',
+      protocolVersion: 2,
+      ruleRevision: 1,
+      conditionRevision: 1,
+      hasGit: true,
+      conditions: [],
+      deliveryStages: { check: null, merge: null, package: null, release: null },
+      decisions: [],
+      restrictions: [],
+      actionOutcomes: [],
+      leadDelivery: null,
+      routingRationale: { summary: 'Lead on Droid', limitReadAt: null, limitState: 'unknown' },
+      cleanupPreview: [],
+      diagnostics: { quarantinedCount: 0, downgradeProtected: false },
+    },
+  };
+  assertAccepted(detail);
+  assertRejected({ ...detail, detail: { ...detail.detail, protocolVersion: -1 } });
+
+  const cleanup = {
+    type: 'project.cleanup.preview.result',
+    requestId: 'request-6',
+    ok: true,
+    projectId: 'project-1',
+    readOnly: true,
+    sideEffects: { moved: 0, deleted: 0, unregistered: 0, killedProcesses: 0, pruned: 0 },
+    previews: [],
+  };
+  assertAccepted(cleanup);
+  assertRejected({
+    ...cleanup,
+    sideEffects: { moved: 0, deleted: 1, unregistered: 0, killedProcesses: 0, pruned: 0 },
+  });
 });

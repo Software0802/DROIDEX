@@ -18,6 +18,7 @@ export const meanings = {
   ChatText: 'A written message: a prompt, a note or a comment',
   ChatPlus: 'A quick chat with no workspace',
   SideChat: 'A side chat',
+  Megaphone: 'One message to everyone at work',
 
   // Knowledge
   Book: 'Documentation',

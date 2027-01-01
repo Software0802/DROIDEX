@@ -16,7 +16,6 @@ import { ChatDraftContext } from '../features/composer-drafts/chatDraft';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import type { TranscriptEvent } from '@droidex/protocol';
-import { SpecRenderer } from './SpecRenderer';
 import type { FileChange } from '../lib/diff';
 import type { OpenReviewFileHandler } from '../lib/reviewFocus';
 import { ProseFileLinks } from './transcript/ProseFileLink';
@@ -64,6 +63,11 @@ import {
 } from './transcript/primitives';
 import { CardHeader } from './transcript/CardHeader';
 import { TimeDivider, turnBreakTime } from './transcript/TimeDivider';
+import { LazyBoundary } from './ui/LazyBoundary';
+
+const SpecRenderer = lazy(() =>
+  import('./SpecRenderer').then((module) => ({ default: module.SpecRenderer })),
+);
 
 const QuoteSelection = lazy(() => import('./transcript/QuoteSelection'));
 
@@ -101,7 +105,20 @@ const InlineSpecCard = memo(function InlineSpecCard({
       />
       <Expand open={expanded}>
         <div className="px-4 pb-4 pt-2">
-          <SpecRenderer content={content} />
+          <LazyBoundary
+            loading={
+              <p role="status" className="text-body text-muted">
+                Loading specification…
+              </p>
+            }
+            error={
+              <p role="alert" className="text-body text-secondary">
+                The specification could not load. Reload to retry.
+              </p>
+            }
+          >
+            <SpecRenderer content={content} />
+          </LazyBoundary>
         </div>
       </Expand>
     </Card>
@@ -165,7 +182,7 @@ export function MessageFeed({
   onFork?: (forkPointId?: string) => void;
   forking?: boolean;
   // Set on a forked chat: a divider marks where its inherited history ends.
-  forkedFrom?: { forkedAt: number; onOpenSource: () => void };
+  forkedFrom?: { forkedAt: number; atStart: boolean; onOpenSource: () => void };
   // Set on a chat opened with unread replies: a divider marks where they start.
   unreadMark?: { lastSeenAt: number; openedAt: number };
   specContent?: string;
@@ -245,13 +262,19 @@ export function MessageFeed({
     const feed =
       providedItems ??
       groupTurns(
-        buildFeed(events, { childSessionCards: rich, groupChildSessions: dockEnabled }),
+        buildFeed(events, {
+          childSessionCards: rich,
+          groupChildSessions: dockEnabled,
+          showStopNotice: project?.workerNotice !== undefined,
+        }),
         pending,
         specContent,
         changes,
         { foldLiveTurn: density === 'compact', project: project ?? undefined },
       );
-    return asChunkedSequence(project ? feed.filter((item) => !project.hidesItem(item)) : feed);
+    if (!project) return asChunkedSequence(feed);
+    const shown = feed.filter((item) => !project.hidesItem(item));
+    return asChunkedSequence(project.workerNotice ? shown : project.foldActivity(shown));
   }, [providedItems, events, pending, rich, changes, specContent, dockEnabled, density, project]);
   // Rows before the live turn are settled: interrupted calls never receive
   // results, so only the live turn may treat them as in flight.
@@ -390,6 +413,13 @@ export function MessageFeed({
           </div>
         )}
 
+        {/* A cross-harness fork starts with the new request. Its history is
+            prompt context, so there is no inherited row to put the link after. */}
+        {forkedFrom?.atStart && forkDividerAfter === -1 && (
+          <div className="mx-auto min-w-0 max-w-transcript">
+            <ForkedFromDivider onOpenSource={forkedFrom.onOpenSource} />
+          </div>
+        )}
         <ConversationList
           items={items}
           conversationKey={conversationKey}
@@ -441,7 +471,9 @@ export function MessageFeed({
                   onOpenChildSession={rich ? callbacks.onOpenChildSession : undefined}
                   liveTiming={rich}
                   specContent={specContent}
-                  density={density}
+                  density={
+                    item.type === 'tools' && project?.workerNotice?.(item) ? 'balanced' : density
+                  }
                   inlineDiffs={inlineDiffs}
                   inProject={inProject}
                   isFinalResponse={isCopyableFinalResponse(item.key, finalResponseState, pending)}

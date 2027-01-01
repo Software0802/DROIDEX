@@ -23,6 +23,7 @@ const {
   session,
   shell,
   systemPreferences,
+  Tray,
   webContents,
 } = require('electron');
 
@@ -36,11 +37,13 @@ if (
   app.exit(1);
   return;
 }
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const githubVcs = require('./github.cjs');
+const { useProfileDirectory } = require('./instanceIdentity.cjs');
 const { createTerminalManager } = require('./terminal.cjs');
 const { createTerminalSubscriptionRegistry } = require('./terminalPort.cjs');
 const { createPerformanceMetricsCollector } = require('./performanceMetrics.cjs');
@@ -52,6 +55,7 @@ const { createRootAccessRegistry } = require('./filesPathSecurity.cjs');
 const localImages = require('./localImages.cjs');
 const favicons = require('./favicons.cjs');
 const { createKeepAwake } = require('./keepAwake.cjs');
+const { createBackgroundTray } = require('./tray.cjs');
 const { createLinkPreviews } = require('./linkPreviews.cjs');
 const canvasPreview = require('./canvasPreview.cjs');
 const { createCanvasPreviewHosts } = require('./canvasPreviewHosts.cjs');
@@ -67,6 +71,7 @@ const { installAppQuit } = require('./appQuit.cjs');
 const { installApplicationMenu } = require('./applicationMenu.cjs');
 const { createAppUpdater } = require('./appUpdater.cjs');
 const { createDiagnostics } = require('./diagnostics.cjs');
+const { createPrivacyMode } = require('./privacyMode.cjs');
 const { createUsageAnalytics } = require('./usageAnalytics.cjs');
 const { createRemoteAccess } = require('./remoteAccess.cjs');
 const { createAgentSecrets } = require('./agentSecrets.cjs');
@@ -110,6 +115,7 @@ const {
 const { getAppIconMode, applyAppIcon } = require('./appIcon.cjs');
 const { createNotificationActivation } = require('./notificationActivation.cjs');
 const { registerNotificationIpc } = require('./notificationIpc.cjs');
+const profileImport = require('./profileImport.cjs');
 const { registerRendererStorageIpc } = require('./rendererStorageIpc.cjs');
 const { registerDiagnosticsIpc } = require('./diagnosticsIpc.cjs');
 const { registerAppPreferencesIpc } = require('./appPreferencesIpc.cjs');
@@ -134,6 +140,7 @@ const devInstance = app.isPackaged ? null : describeDevInstance();
 // Set only by quit paths that know their cause; a Dock, menu or signal quit leaves it null.
 let quitReason = null;
 const buildMetadata = readBuildMetadata();
+const appName = buildMetadata.appName || APP_NAME;
 const terminalManager = createTerminalManager({
   acquireAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
   defaultCwd: async () => {
@@ -164,13 +171,9 @@ const diagnostics = createDiagnostics({
   dsn: buildMetadata.sentryDsn,
   logError: (message, error) => console.error('[diagnostics] %s:', message, error),
 });
-const usageAnalytics = createUsageAnalytics({
-  app,
-  ...buildMetadata.posthog,
-  logError: (message, error) => console.error('[usage-analytics] %s:', message, error),
-});
 const agentSecrets = createAgentSecrets({
   app,
+  isPrivacyModeEnabled: () => privacyMode.isEnabled(),
   safeStorage,
   notifyChanged: () => {
     if (isWindowUsable(getMainWindow())) getMainWindow().webContents.send('secrets-changed');
@@ -186,6 +189,7 @@ const macPermissions = createMacPermissions({
   logError: (message, error) => console.error('[permissions] %s:', message, error),
 });
 let simulators = null;
+let dictation = null;
 function loadSimulators() {
   simulators ??= require('./simulators.cjs').createSimulators({
     onChange: (state) => {
@@ -219,6 +223,7 @@ async function closeSimulators() {
   }
 }
 const keepAwakeForBot = createKeepAwake(powerSaveBlocker);
+const keepAwakeForProject = createKeepAwake(powerSaveBlocker);
 const sidecarSupervisor = createSidecarSupervisor({
   initialEnvReady: loadLoginPath(),
   entryPath: sidecarEntry,
@@ -234,6 +239,10 @@ const sidecarSupervisor = createSidecarSupervisor({
       keepAwakeForBot(message.isOn === true && !runEnded());
       return;
     }
+    if (message?.type === 'project.keepAwake') {
+      keepAwakeForProject(message.isOn === true && !runEnded());
+      return;
+    }
     if (agentSecrets.handleSidecarMessage(message, reply, runEnded)) return;
     if (simulatorRequests.handle(message, reply, runEnded)) return;
     if (!projectImageRequests(message, reply, runEnded))
@@ -244,7 +253,10 @@ const importCanvasImage = createCanvasImageImporter(nativeImage, sidecarSupervis
 const projectImageRequests = createProjectImageRequests(importCanvasImage, sidecarSupervisor);
 sidecarSupervisor.subscribe((status) => {
   // Bot's work ends with its process, and the next one says when it starts again.
-  if (!status.processAlive) keepAwakeForBot(false);
+  if (!status.processAlive) {
+    keepAwakeForBot(false);
+    keepAwakeForProject(false);
+  }
   const mainWindow = getMainWindow();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('sidecar-status', status);
@@ -252,6 +264,7 @@ sidecarSupervisor.subscribe((status) => {
   remoteDesktop.broadcast('sidecar-status', status);
 });
 const appUpdater = createAppUpdater({
+  isPrivacyModeEnabled: () => privacyMode.isEnabled(),
   app,
   loadAutoUpdater: () => require('electron-updater').autoUpdater,
   installMode: buildMetadata.updateInstallMode,
@@ -280,7 +293,7 @@ const saveCanvasImage = createCanvasImageSave({
 const nativeBrowserShortcuts = createNativeBrowserShortcuts({ getMainWindow });
 const nativeBrowserManager = createNativeBrowserManager({
   app,
-  appName: APP_NAME,
+  appName,
   session,
   nativeImage,
   dialog,
@@ -312,7 +325,7 @@ const powerTier = createPowerTier({
   rssPressureBytes: MEMORY_PRESSURE_RSS_BYTES,
 });
 
-app.setName(APP_NAME);
+app.setName(appName);
 // Must run before the app is ready: the renderer loads transcript images through
 // this scheme, and Chromium only treats it as a normal, fetchable origin when it
 // is declared up front.
@@ -336,7 +349,13 @@ protocol.registerSchemesAsPrivileged([
 ]);
 // Overridable so a second dev instance (e.g. a feature worktree) can run beside
 // the main one without fighting over the Chromium profile lock.
-const userDataPath = userDataOverride || path.join(app.getPath('appData'), APP_NAME);
+const userDataPath = userDataOverride || path.join(app.getPath('appData'), appName);
+try {
+  profileImport.finish(userDataPath);
+} catch (error) {
+  // The profile is as it was before the import, which can be run again.
+  console.error('[import] could not finish:', error);
+}
 try {
   fs.mkdirSync(userDataPath, { recursive: true });
 } catch (cause) {
@@ -346,6 +365,8 @@ try {
   );
 }
 app.setPath('userData', userDataPath);
+useProfileDirectory(userDataPath);
+const privacyMode = createPrivacyMode({ userDataPath });
 if (!app.isPackaged) {
   // Electron turns SIGTERM, SIGINT and SIGHUP into the same clean exit 0 as a
   // Dock or menu Quit; this makes it log "Handling shutdown for signal N" first.
@@ -364,6 +385,8 @@ if (!app.requestSingleInstanceLock()) {
 // Startup makes the first window; one made here before it would be a second.
 app.on('second-instance', () => {
   if (getMainWindow()) focusMainWindow();
+  // Left running behind its top bar icon, so open the window that was closed.
+  else if (tray?.hasIcon()) reopenMainWindow();
 });
 const hardwareAccelerationPreferencePath = hardwareAccelerationPreferenceFilePath(
   app.getPath('userData'),
@@ -381,6 +404,7 @@ if (
 // Before diagnostics writes into userData, or a new install looks like an old one.
 const remoteAccess = createRemoteAccess({
   app,
+  isPrivacyModeEnabled: () => privacyMode.isEnabled(),
   safeStorage,
   powerSaveBlocker,
   hostModule: path.join(
@@ -397,6 +421,12 @@ const remoteAccess = createRemoteAccess({
 });
 const profileUsage = createProfileUsage({ bridgeInfo: () => sidecarSupervisor.getBridgeInfo() });
 
+const usageAnalytics = createUsageAnalytics({
+  app,
+  privacyMode,
+  ...buildMetadata.posthog,
+  logError: (message, error) => console.error('[usage-analytics] %s:', message, error),
+});
 usageAnalytics.notePriorInstall();
 app.on('browser-window-focus', () => void usageAnalytics.reportActive());
 const diagnosticsInitialization = diagnostics.initialize();
@@ -404,8 +434,25 @@ const { registerLocalImageProtocol, registerFaviconProtocol, registerCanvasPrevi
   createAppProtocols({ app, session, nativeImage, sidecarSupervisor, canvasPreviewHosts });
 const notificationActivation = createNotificationActivation({ openMainWindow });
 const { deliverPendingNotificationOpen } = notificationActivation;
+// Linux only: macOS has the Dock for this.
+const tray =
+  process.platform === 'linux'
+    ? createBackgroundTray({
+        appName,
+        iconPath: path.join(__dirname, 'assets', 'icon.png'),
+        Tray,
+        Menu,
+        nativeImage,
+        dialog,
+        execFile,
+        openWindow: () => reopenMainWindow(),
+        quit: () => app.quit(),
+        isExiting: () => appQuit.isExiting(),
+        logError: (message, error) => console.error('[tray] %s:', message, error),
+      })
+    : null;
 const { createMainWindow, reloadFromMenu } = createMainWindowController({
-  appName: APP_NAME,
+  appName,
   devInstance,
   installWebviewAttachment,
   deliverPendingNotificationOpen,
@@ -425,6 +472,7 @@ const { createMainWindow, reloadFromMenu } = createMainWindowController({
     forgetShownSimulators();
   },
   attachPowerTier: powerTier.attachWindow,
+  onClose: tray?.handleClose,
   getInitialWindowAppearance: () => updateWindowAppearance.getCurrent(),
 });
 // Startup and activation wait for the preview guest session's network to be off.
@@ -450,7 +498,7 @@ app.whenReady().then(async () => {
   installApplicationMenu({
     Menu,
     app,
-    appName: APP_NAME,
+    appName,
     appUpdater,
     reload: reloadFromMenu,
     shell,
@@ -474,8 +522,32 @@ app.whenReady().then(async () => {
   });
   if (process.platform === 'darwin') {
     registerMacPermissionsIpc({ ipcMain, assertRenderer: assertMainRenderer, macPermissions });
+    dictation = require('./dictation/ipc.cjs')({
+      ipcMain,
+      assertRenderer: assertMainRenderer,
+      userDataPath,
+      systemPreferences,
+      shell,
+      notify: (kind, value) => {
+        if (isWindowUsable(getMainWindow()))
+          getMainWindow().webContents.send(
+            kind === 'progress' ? 'dictation-model-progress' : 'dictation-model-changed',
+            value,
+          );
+      },
+    });
     void macPermissions.removeOutdatedEntries();
   }
+  profileImport.registerProfileImportIpc({
+    ipcMain,
+    assertRenderer: assertMainRenderer,
+    profile: userDataPath,
+    restart: async () => {
+      await sidecarSupervisor.stop();
+      relaunchApp();
+    },
+    logError: (message, error) => console.error('[import] %s:', message, error),
+  });
   profileUsage.registerIpc(desktopIpc);
   sidecarSupervisor.registerIpc(desktopIpc);
   registerNotificationIpc({ desktopIpc, remoteAccess, notificationActivation });
@@ -496,6 +568,11 @@ app.whenReady().then(async () => {
   registerRendererStorageIpc({ desktopIpc, remoteDesktop });
   appUpdater.registerIpc(desktopIpc);
   registerDiagnosticsIpc({ desktopIpc, diagnostics });
+  privacyMode.registerIpc(desktopIpc);
+  privacyMode.subscribe((enabled) => {
+    const window = getMainWindow();
+    if (isWindowUsable(window)) window.webContents.send('privacy-mode-changed', enabled);
+  });
   usageAnalytics.registerIpc(desktopIpc);
   registerAppPreferencesIpc({
     desktopIpc,
@@ -524,6 +601,7 @@ app.whenReady().then(async () => {
   registerFaviconProtocol();
   void sidecarSupervisor.start().catch((error) => console.error(error));
   await openMainWindow();
+  void tray?.ensureIcon();
   powerTier.start();
   sidecarSupervisor.setPowerTier(powerTier.current());
   const metricsTimer = setInterval(() => performanceMetrics.collect(), 30_000);
@@ -557,7 +635,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') quitReason = 'all windows closed';
+  if (process.platform !== 'darwin' && !tray?.hasIcon()) quitReason = 'all windows closed';
 });
 
 const DOCUMENT_SAVE_MS = 2000;
@@ -572,6 +650,7 @@ const appQuit = installAppQuit({
   getMainWindow: () => (isWindowUsable(getMainWindow()) ? getMainWindow() : null),
   openMainWindow,
   keepsSidecarWithoutWindows: () => remoteAccess.isEnabled(),
+  hasTrayIcon: () => Boolean(tray?.hasIcon()),
   hideWindows: () => {
     cancelMainWindowReveal();
     for (const window of BrowserWindow.getAllWindows()) {
@@ -590,12 +669,15 @@ const appQuit = installAppQuit({
     terminalManager.closeAll();
     terminalSubscriptions.clear();
     filesRootAccess.clear();
+    void dictation?.stop().catch((error) => console.error('[dictation] Could not stop:', error));
     void closeSimulators();
   },
   logError: (message, error) => console.error('[quit] %s:', message, error),
 });
 
-app.on('activate', () => {
+app.on('activate', reopenMainWindow);
+
+function reopenMainWindow() {
   void openMainWindow().then(() => {
     deliverPendingNotificationOpen();
   });
@@ -605,7 +687,7 @@ app.on('activate', () => {
     .catch(() =>
       console.error('[remote] Could not resume. Open Remote settings to review configuration.'),
     );
-});
+}
 
 app.on('child-process-gone', (_event, details) => {
   const error = new Error(

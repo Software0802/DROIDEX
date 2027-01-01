@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CornerDownLeft, X } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
-import { bot } from '../../../features/bot/bot';
-import { useBotTasks, useLookForBotTasks } from '../../../features/suggestions/useSuggestedTasks';
+import { useBotClient, useBotId } from '../../../features/bot/bot';
+import { useLookForBotTasks } from '../../../features/suggestions/useSuggestedTasks';
+import { useOwnTasks } from './useOwnTasks';
 import { markdownToPlainText } from '../../../lib/markdownText';
 import { workspaceName } from '../../../lib/workspaces';
 import { EASE_SMOOTH_OUT, SPRING, TRANSITION, prefersReducedMotion } from '../../../lib/motion';
@@ -15,8 +16,8 @@ import { isTextEntry } from '../../ui/openingFocus';
 import { reactBot } from '../botReactions';
 import { nameOf } from '../botView';
 import { attempt, handOver, settle } from './act';
-import { BOT_ID, cancelReply, read, setBotUi, useBotUi } from './botUi';
-import { CHAT_DRAFT, isBlank, useDraft, type Said } from './draft';
+import { cancelReply, read, setBotUi, useBotUi } from './botUi';
+import { chatDraft, isBlank, useDraft, type Said } from './draft';
 import { Held, isHeld } from './Held';
 import { useHoldsPage } from './pageControl';
 import { MessageField } from './MessageField';
@@ -51,7 +52,10 @@ export function BotComposer({
   met: boolean;
   besidePanel: boolean;
 }) {
-  const draft = useDraft(CHAT_DRAFT);
+  const bot = useBotClient();
+  const botId = useBotId();
+  const draftId = chatDraft(botId);
+  const draft = useDraft(draftId);
   const field = useRef<ComposerHandle>(null);
   const [ready, setReady] = useState(false);
   const { replyTo, panel, pageWindow } = useBotUi();
@@ -69,7 +73,7 @@ export function BotComposer({
   const free = met && !answering;
   const predictions = usePromptPredictions(ownChat ?? null, { drafting, free }, 'botPredictions');
   useLookForBotTasks();
-  const { tasks } = useBotTasks();
+  const { tasks } = useOwnTasks();
   const bubbles = free && !drafting ? bubblesFor(snapshot, entries, predictions, tasks) : [];
 
   // You open a chat to write in it, and the welcome hands the keyboard over here.
@@ -88,11 +92,13 @@ export function BotComposer({
     cancelReply();
     const sent =
       answering?.kind === 'decision'
-        ? await settle(answering.decision, { kind: 'answer', text: said.text })
-        : await attempt(bot.sendHomeMessage(writeMessage(said, answering?.message.text)));
+        ? await settle(bot, answering.decision, { kind: 'answer', text: said.text })
+        : await attempt(
+            bot.sendHomeMessage(writeMessage(said, answering?.message.text), undefined, said.files),
+          );
     // What you were answering comes back with the words.
     if (!sent) setBotUi({ replyTo });
-    else reactBot(BOT_ID, { kind: 'attend' });
+    else reactBot(botId, { kind: 'attend' });
     return Boolean(sent);
   };
 
@@ -110,7 +116,7 @@ export function BotComposer({
         <Bubbles bubbles={bubbles} />
       )}
       <MessageField
-        draftId={CHAT_DRAFT}
+        draftId={draftId}
         label={`Message ${name}`}
         placeholder={asked ? 'Your answer' : `Message ${name}`}
         // An answer to a question is words alone.
@@ -130,7 +136,7 @@ export function BotComposer({
         onSend={send}
       />
       <p className="mt-2 select-none text-center text-caption text-muted">
-        {name} can make mistakes. It asks you before anything risky.
+        {name} can make mistakes. It asks you before it merges into your main branch.
       </p>
     </motion.div>
   );
@@ -138,6 +144,7 @@ export function BotComposer({
 
 /** What you might say next, sent with a press. */
 function Bubbles({ bubbles }: { bubbles: Bubble[] }) {
+  const bot = useBotClient();
   const still = prefersReducedMotion();
   return (
     <div className="mb-2.5 flex min-h-control-sm flex-wrap justify-end gap-2">
@@ -162,7 +169,7 @@ function Bubbles({ bubbles }: { bubbles: Bubble[] }) {
               className="max-w-full"
               onClick={(event) => {
                 if (event.detail > 1) return;
-                void (task ? handOver(task) : attempt(bot.sendHomeMessage(text)));
+                void (task ? handOver(bot, task) : attempt(bot.sendHomeMessage(text)));
               }}
             >
               {text}

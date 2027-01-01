@@ -9,6 +9,7 @@ import type { PrWatchPort } from '../pullRequests/prWatchTools.js';
 import { plan, project, start, toolCaller } from '../testing/leadToolFixture.js';
 
 const watchTools = ['pr_watch_set', 'pr_watch_status'];
+const sharedTools = [...watchTools, 'remember'];
 
 test('the Project server exposes and auto-approves only the tools of its role', async (t) => {
   const { server, id, service } = await project(t);
@@ -21,25 +22,30 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     'library_search',
     'list_agents',
     'message_agent',
+    'message_project',
     'move_task',
     'notify_user',
     'pr_status',
     ...watchTools,
     'read_handoff',
+    'read_project',
+    'record_condition_evidence',
+    'record_task_commit',
     'remember',
     'rescue',
     'resolve_task',
-    'route',
     'set_wake',
     'start_agent',
+    'tidy_memory',
     'update_plan',
+    'verify_merge_proof',
   ]);
   for (const { name } of server.tools) {
     assert.ok(shouldAutoApproveProjectTool('droidex-project', name, 'lead'));
     assert.ok(shouldAutoApproveProjectTool('', `mcp__droidex_project__${name}`, 'lead'));
     assert.equal(
       shouldAutoApproveProjectTool(server.name, name, 'worker'),
-      watchTools.includes(name),
+      sharedTools.includes(name),
     );
     for (const role of ['rescue', undefined] as const)
       assert.ok(!shouldAutoApproveProjectTool(server.name, name, role));
@@ -61,6 +67,7 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     'library_add',
     ...watchTools,
     'read_team',
+    'remember',
     'report',
     'request_gate',
     'write_note',
@@ -70,7 +77,7 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     assert.ok(shouldAutoApproveProjectTool('', `mcp__droidex_project__${name}`, 'worker'));
     assert.equal(
       shouldAutoApproveProjectTool(worker.name, name, 'lead'),
-      watchTools.includes(name),
+      sharedTools.includes(name),
     );
     assert.ok(!shouldAutoApproveProjectTool(worker.name, name, undefined));
     // The rescue agent has its own report, served only on its own server.
@@ -184,8 +191,8 @@ test('HTTP exposes flat Codex-safe schemas and refuses bad inputs in one plain t
   const { server } = await project(t);
   const client = await connect(t, server);
   const { tools } = await client.listTools();
-  assert.equal(projectToolSet('lead'), 'lead-6');
-  assert.equal(tools.length, 21);
+  assert.equal(projectToolSet('lead'), 'lead-11');
+  assert.equal(tools.length, 26);
   for (const { inputSchema } of tools) {
     assert.doesNotMatch(
       JSON.stringify(inputSchema),

@@ -9,6 +9,7 @@ import type { AutomationDeliveryReceipt } from '../automations/types.js';
 import { droidexUserDataDir } from '../droidexPaths.js';
 import { HistoryIndex } from '../history.js';
 import type { HarnessLimitRow } from '../providers/harnessLimits.js';
+import { claudeUserContent } from '../providers/claude/claudeFileMentions.js';
 import type { ProviderProbe } from '../providers/providerProbes.js';
 import type { ProviderResumeInput } from '../providers/session.js';
 import type { DeliveryReconciliation } from '../sessionAutomationDelivery.js';
@@ -659,7 +660,6 @@ test('a Home moved to another harness opens idle and takes the next message as i
     ...real,
     canRunHome: () => Promise.resolve(true),
     homeFolder: () => Promise.resolve('/tmp'),
-    knownFolders: () => Promise.resolve([]),
     deliver: async (...delivery) => {
       const receipt = await real.deliver(...delivery);
       receipts.push(receipt);
@@ -713,7 +713,9 @@ test('bot.open right after launch waits for the sign-in checks and passes over a
           ...catalog.find((item) => item.provider === provider),
           provider,
           readiness,
-          ...(readiness === 'ready' && { accountLabel: 'you@example.com' }),
+          ...(readiness === 'ready'
+            ? { accountLabel: 'you@example.com' }
+            : { message: 'Private CLI diagnostics' }),
         };
       },
     ] as [ProviderKind, ProviderProbe];
@@ -731,8 +733,10 @@ test('bot.open right after launch waits for the sign-in checks and passes over a
   const runtime = botRuntime(t, service, host);
   const opened = runtime.open();
   setImmediate(answered.resolve);
-  const { home } = await opened;
+  const { home, customize } = await opened;
   assert.equal(home.settings?.login.provider, 'claude');
+  const codex = customize.find(({ provider }) => provider === 'codex');
+  assert.equal(codex?.logins[0]?.reason, 'Not signed in.');
 });
 
 test('a tracked first prompt withdrawn before its turn leaves the chat ready for the next delivery', async (t) => {
@@ -850,4 +854,30 @@ test('Home stays closed while its account is signed out, and keeps the message u
   t.mock.timers.runAll();
   await until(() => turns.length === 2);
   assert.equal(turns[1]?.prompt, 'Status?');
+});
+
+test('Home keeps separate attachments across a restart and a combined Claude turn', async (t) => {
+  const { path, service } = await openService(t);
+  const { host, turns } = fakeHost(new Set([await withSegment(service)]));
+  const file = join(path, 'icon @2x.png');
+  writeFileSync(file, Buffer.from('iVBORw0KGgo=', 'base64'));
+  const line = `@${file}`;
+  await service.queueHomeMessage(line, 'one', undefined, [file]);
+  await service.queueHomeMessage(line, 'old');
+  await service.queueHomeMessage(line, 'two', undefined, [file]);
+  await service.queueHomeMessage(line, 'prose', undefined, []);
+
+  const restarted = await openService(t, path);
+  const deliver = host.deliver;
+  const sent: unknown[] = [];
+  host.deliver = (id, prompt, current, deliveryId, prepare, blocks) => {
+    sent.push(claudeUserContent(withoutContext(prompt), path, undefined, blocks).content);
+    return deliver(id, prompt, current, deliveryId, prepare, blocks);
+  };
+  await botRuntime(t, restarted.service, host).start();
+  await until(() => restarted.service.readRecord().home.queued.length === 0);
+  turns[0].end();
+  await until(() => !restarted.service.snapshot().home.busy);
+  // The two messages that attached the file carry its picture; the typed lines do not.
+  assert.equal(JSON.stringify(sent).split('iVBORw0KGgo=').length, 3);
 });

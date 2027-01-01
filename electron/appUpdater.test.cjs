@@ -10,7 +10,12 @@ const {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ latest = '1.3.0', packaged = true, confirms = true } = {}) {
+function harness({
+  latest = '1.3.0',
+  packaged = true,
+  confirms = true,
+  isPrivacyModeEnabled = () => false,
+} = {}) {
   const calls = [];
   const feed = { latest };
   const sparkle = {
@@ -22,6 +27,7 @@ function harness({ latest = '1.3.0', packaged = true, confirms = true } = {}) {
   };
   const updater = createAppUpdater({
     app: { getVersion: () => '1.2.3', getName: () => 'DROIDEX', isPackaged: packaged },
+    isPrivacyModeEnabled,
     platform: 'darwin',
     installMode: 'sparkle',
     sparkleFeedUrl: 'https://updates.example/appcast.xml',
@@ -106,6 +112,23 @@ test('automatic updates download a release by themselves, and give up on one tha
   feed.latest = '1.3.1';
   await updater.checkAndDownload();
   assert.equal(status(), 'downloading');
+});
+
+test('Privacy Mode blocks automatic checks and late downloads but allows manual updates', async () => {
+  let privacy = true;
+  const { updater, calls } = harness({ isPrivacyModeEnabled: () => privacy });
+  await updater.checkAndDownload();
+  assert.deepEqual(calls, []);
+
+  privacy = false;
+  const pending = updater.checkAndDownload();
+  privacy = true;
+  await pending;
+  assert.deepEqual(calls, ['fetch']);
+
+  assert.equal(await updater.check(), 'found');
+  updater.download();
+  assert.deepEqual(calls, ['fetch', 'fetch', 'download']);
 });
 
 test('checks asked for together share one answer', async () => {

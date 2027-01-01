@@ -37,13 +37,17 @@ export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function projectTool<Name extends string, Context>(current: () => Context) {
+export function projectTool<Name extends string, Context>(
+  current: () => Context,
+  currentTurn?: () => symbol | undefined,
+) {
   let pending = Promise.resolve();
+  const starts = new Map<string, Promise<void>>();
   return function define<S extends z.ZodRawShape>(
     name: Name,
     description: string,
     schema: z.ZodObject<S>,
-    run: (input: z.infer<z.ZodObject<S>>, context: Context) => Promise<object>,
+    run: (input: z.infer<z.ZodObject<S>>, context: Context, turn?: symbol) => Promise<object>,
   ): DroidTool & { name: Name } {
     // SDK tool() parses and strips fields before the handler can return a refusal.
     return {
@@ -51,11 +55,20 @@ export function projectTool<Name extends string, Context>(current: () => Context
       description,
       inputSchema: schema.shape,
       handler(raw) {
-        const call = pending.then(async () => {
+        // The calling turn can end while another tool holds the queue.
+        const turn = currentTurn?.();
+        // Start independent tasks together. Other commands still observe all earlier starts.
+        const task = name === 'start_agent' && typeof raw.task === 'string' ? raw.task : undefined;
+        if (!task && starts.size) {
+          pending = Promise.all(starts.values()).then(() => undefined);
+          starts.clear();
+        }
+        const before = task ? (starts.get(task) ?? pending) : pending;
+        const call = before.then(async () => {
           try {
             const context = current();
             const input = schema.strict().parse(raw);
-            const result = await run(input, context);
+            const result = await run(input, context, turn);
             return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
           } catch (error) {
             const message =
@@ -65,7 +78,9 @@ export function projectTool<Name extends string, Context>(current: () => Context
             return { isError: true, content: [{ type: 'text' as const, text: message }] };
           }
         });
-        pending = call.then(() => undefined);
+        const settled = call.then(() => undefined);
+        if (task) starts.set(task, settled);
+        else pending = settled;
         return call;
       },
     };
@@ -82,14 +97,4 @@ export function cut(content: string, limit: number) {
   if (characters.length <= limit) return content;
   const ending = '\n[Content cut to fit the limit.]';
   return characters.slice(0, Math.max(0, limit - ending.length)).join('') + ending;
-}
-
-export function localTime(at: number) {
-  const date = new Date(at);
-  const today = date.toDateString() === new Date().toDateString();
-  return date.toLocaleString('en-US', {
-    ...(!today && { month: 'short', day: 'numeric' }),
-    hour: 'numeric',
-    minute: '2-digit',
-  });
 }

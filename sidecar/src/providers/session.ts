@@ -17,6 +17,7 @@ import type {
   TranscriptEvent,
   UsageMeter,
   VoiceNarration,
+  PromptFileBlock,
   ProviderMention,
   SkillInfo,
   DroidProfile,
@@ -195,12 +196,12 @@ export interface ProviderVoice {
 export type ReportedMeter = Omit<UsageMeter, 'updatedAt'>;
 
 // One read of a harness account's usage: every window it reports, replacing
-// what an earlier read said. A reading that `covers` only some windows leaves
-// every other one as it was.
+// what an earlier read said, unless it is partial: that one leaves the windows
+// it does not name as they were.
 export type UsageReading = Pick<ProviderUsage, 'extra' | 'unavailable'> & {
   afterStandard?: AfterStandard;
   meters: ReportedMeter[];
-  covers?: readonly string[];
+  isPartial?: true;
 };
 
 // Windows the harness pushes as they change, each replacing only its own row.
@@ -285,6 +286,7 @@ export interface ProviderSession {
     canSend?: CanSend,
     // Exact versioned Library files scoped to this single turn only.
     attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): AsyncGenerator<NormalizedEvent, void, undefined>;
   // Events delivered between turns, never duplicated by stream().
   onBackgroundEvent?(listener: (event: NormalizedEvent) => void): () => void;
@@ -308,6 +310,7 @@ export interface ProviderSession {
     mentions: ProviderMention[] | undefined,
     steerId: string,
     attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): Promise<SteerOutcome>;
   // True only after the harness confirms the model can no longer take it in.
   withdrawSteer?(steerId: string): Promise<boolean>;

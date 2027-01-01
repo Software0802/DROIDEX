@@ -3,6 +3,7 @@ import test from 'node:test';
 import { initialState, reducer, type Action, type AppState } from '../../hooks/useStore';
 import { chatsOnScreen, livePage, tabPage, type TabPage } from './tabStrip';
 import { gridTiles } from './tileGrid';
+import { activeDraftTileId } from './tabNavigation';
 import type { SessionSummary } from '@droidex/protocol';
 
 function session(appSessionId: string, cwd = '/workspace'): SessionSummary {
@@ -95,6 +96,32 @@ function tabIdShowing(state: AppState, label: string): string {
   const index = strip(state).findIndex((entry) => entry.replace(/[[\]]/g, '') === label);
   return state.tabStrip.tabs[index].id;
 }
+
+test('a cross-harness fork follows its own source only while it is still focused', () => {
+  const source = withChats('a', 'b');
+  const pending = reduce(source, {
+    type: 'FORK_REQUESTED',
+    clientRef: 'request',
+    fork: { kind: 'fork', sourceAppSessionId: 'a' },
+  });
+  const created: Action = {
+    type: 'SESSION_CREATED',
+    clientRef: 'request',
+    session: {
+      ...session('copy'),
+      provider: 'codex',
+      goal: 'Pick this up',
+      lineage: { kind: 'fork', sourceAppSessionId: 'a', forkedAt: 2 },
+    },
+  };
+  const opened = reduce(pending, created);
+  assert.deepEqual(strip(opened), ['[copy]']);
+  assert.equal(opened.transcripts.copy[0].text, 'Pick this up');
+  assert.ok(opened.sessions.a);
+  assert.deepEqual(opened.pendingForks, {});
+  assert.deepEqual(strip(reduce(source, created)), ['[a]']);
+  assert.deepEqual(strip(reduce(pending, splitWith('b'), created)), ['[a|b*]']);
+});
 
 test('a chat sent from a tab the user has left opens in that tab', () => {
   const sending = reduce(
@@ -234,6 +261,26 @@ test('a chat still preparing when its tile closes opens nowhere', () => {
 
   const narrowed = register(reduce(held, { type: 'CLOSE_TILE', tileId: tileIdShowing(held, 'a') }));
   assert.deepEqual(strip(narrowed), ['[n]']);
+});
+
+test('reopening a tab during preparation leaves the sending draft alone until release', () => {
+  const first = reduce(withChats('a', 'b'), { type: 'OPEN_NEW_TAB', product: 'chat' });
+  for (const state of [first, reduce(first, splitWith('b'), splitWith(null))]) {
+    const id = activeDraftTileId(state);
+    assert.ok(id);
+    const closed = reduce(
+      state,
+      { type: 'HOLD_COMPOSE_ORIGIN', holdId: 'send' },
+      { type: 'CLOSE_TAB', tabId: state.tabStrip.activeTabId },
+    );
+    const reopen = { type: 'REOPEN_CLOSED_TAB' } as const;
+    const during = reduce(closed, reopen);
+    assert.deepEqual(strip(during), strip(state));
+    assert.ok(activeDraftTileId(during));
+    assert.notEqual(activeDraftTileId(during), id);
+    const after = reduce(closed, { type: 'RELEASE_COMPOSE_ORIGIN', holdId: 'send' }, reopen);
+    assert.equal(activeDraftTileId(after), id);
+  }
 });
 
 test('leaving a split tab records every visible chat in inactive recency', () => {

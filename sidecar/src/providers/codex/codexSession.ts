@@ -12,6 +12,7 @@ import {
   type BotToolRole,
   type BotToolSet,
   type DesignSystemRef,
+  type PromptFileBlock,
   type SessionPurpose,
   type SessionSummary,
   type ProviderMention,
@@ -41,6 +42,8 @@ import {
   answerWhileWorking,
   askedWhileWorking,
   BOT_THREAD_CONFIG,
+  botProfile,
+  botProfileConfig,
   codexAutonomy,
   codexReviewer,
   codexSandboxPolicy,
@@ -53,6 +56,7 @@ import {
 import { normalizeMcpServerName } from '../../automations/permissionPolicy.js';
 import { botServers, botToolRole, botToolSetOf } from '../../bot/botMcpServer.js';
 import { CodexCatalog } from './codexCatalog.js';
+import { turnMedia, type TurnMedia } from './codexImages.js';
 import { isCodexHarnessProcess } from './codexHarnessProcesses.js';
 import { sessionGuidance } from '../../sessionGuidance.js';
 import type { ProjectRole } from '../../projects/projectMcpPolicy.js';
@@ -71,7 +75,7 @@ import { CodexChildThreads } from './codexChildThreads.js';
 import { threadItem } from './codexItems.js';
 import { isAutonomyHigher, SessionAutonomy } from '../sessionAutonomy.js';
 import { CodexVoice } from './codexVoice.js';
-import { buildCodexImageInputs, type TurnAttachment } from '../turnAttachments.js';
+import type { TurnAttachment } from '../turnAttachments.js';
 import {
   harnessCommand,
   reviewStartParams,
@@ -111,6 +115,7 @@ interface ThreadResponse {
   approvalsReviewer?: unknown;
   sandbox?: unknown;
   cwd?: unknown;
+  activePermissionProfile?: { id?: string } | null;
 }
 
 function isSameFolder(reported: unknown, admitted: string): boolean {
@@ -199,7 +204,10 @@ export class CodexSession implements ProviderSession {
   private readonly prompts: OpenPrompts;
   private readonly tools: CodexToolBridge;
   private readonly role?: LaunchRole;
+  private readonly projectAsksFirst?: () => boolean;
   private readonly botTools?: BotToolSet;
+  private readonly botSandboxPaths: ProviderInteractions['botSandboxPaths'];
+  private botProfiles = false;
   private readonly mcpServers: readonly McpServerConfig[];
   private readonly backgroundListeners = new Set<(event: NormalizedEvent) => void>();
   private readonly heldBackgroundEvents: NormalizedEvent[] = [];
@@ -208,7 +216,10 @@ export class CodexSession implements ProviderSession {
   >();
   // Steers waiting to send or held by the running turn, until Codex reports
   // delivery or the turn ends without them.
-  private readonly steers = new Map<string, (delivered: SteerOutcome) => void>();
+  private readonly steers = new Map<
+    string,
+    { resolve: (delivered: SteerOutcome) => void; notices: string[] }
+  >();
   // Echoes wait for queued output and acknowledge in send order, even after
   // turn completion releases this.turn.
   private readonly steerEchoes = new Map<
@@ -231,7 +242,9 @@ export class CodexSession implements ProviderSession {
     this.usage = new CodexRateLimits(this.client, input.onUsage);
     this.cwd = input.cwd;
     this.role = botToolRole(input.botTools) ?? input.projectRole;
+    this.projectAsksFirst = input.interactions.projectAsksFirst;
     this.botTools = input.botTools;
+    this.botSandboxPaths = () => input.interactions.botSandboxPaths?.();
     this.mcpServers = input.mcpServers ?? [];
     const trimmedTitle = input.title?.trim();
     this.initialTitle = trimmedTitle && trimmedTitle.length > 0 ? trimmedTitle : undefined;
@@ -360,8 +373,14 @@ export class CodexSession implements ProviderSession {
   // under the same identity would silently lose the conversation.
   // Typed turns carry settings on turn/start; voice applies them before
   // connecting, so opening needs no extra settings acknowledgement.
-  async open(resumeId?: string): Promise<void> {
+  async open(resumeId?: string, supportsBotProfiles = false): Promise<void> {
     const botRole = isBotRole(this.role) ? this.role : undefined;
+    this.botProfiles = !!botRole && supportsBotProfiles;
+    const paths = this.botProfiles ? this.botSandboxPaths?.() : undefined;
+    if (this.botProfiles && (!paths?.readable.length || !paths.denied.length))
+      throw new Error(
+        'Codex could not establish this Bot’s file isolation, so the chat was not started.',
+      );
     if (botRole) {
       this.requireBotTools(botRole);
       await this.requireNoExecutionRules();
@@ -372,19 +391,21 @@ export class CodexSession implements ProviderSession {
     if (!config && contained)
       throw new Error('Codex could not read its config here, so the session was not started.');
     const developerInstructions = this.developerInstructions(config, resumeId !== undefined);
-    const { approvalPolicy, sandbox } = codexAutonomy(this.autonomy, this.role);
+    const asksFirst = this.projectAsksFirst?.() === true;
+    const { approvalPolicy, sandbox } = codexAutonomy(this.autonomy, this.role, asksFirst);
     // Given again on resume too: Codex applies config overrides per load.
     const threadConfig = {
       ...outsideServersOff(config, contained, this.cwd).config,
       ...givenServers(config, this.mcpServers),
       ...skillsOff(this.cwd),
       ...(botRole ? BOT_THREAD_CONFIG : {}),
+      ...(paths ? botProfileConfig(paths) : {}),
     };
     const settings = {
       cwd: this.cwd,
       approvalPolicy,
-      ...codexReviewer(this.role),
-      sandbox,
+      ...codexReviewer(this.role, asksFirst),
+      ...(this.botProfiles ? { permissions: botProfile(sandbox) } : { sandbox }),
       ...(Object.keys(threadConfig).length ? { config: threadConfig } : {}),
       // Given again on resume: Codex keeps the tools with the thread but not
       // this override, so a resumed chat would lose it at compaction.
@@ -406,6 +427,10 @@ export class CodexSession implements ProviderSession {
         }));
     this.threadId = response.thread.id;
     this.threadModel = response.model;
+    if (this.botProfiles && response.activePermissionProfile?.id !== botProfile(sandbox))
+      throw new Error(
+        'Codex did not apply this Bot’s file isolation, so the chat was not started.',
+      );
     if (botRole)
       requireBotContainment(
         response,
@@ -468,6 +493,7 @@ export class CodexSession implements ProviderSession {
     autoFix = false,
     canSend?: CanSend,
     attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): AsyncGenerator<NormalizedEvent, void, undefined> {
     if (this.startingTurn || this.turn)
       throw new Error('This Codex session is already running a turn.');
@@ -502,14 +528,14 @@ export class CodexSession implements ProviderSession {
       this.turnStarted = new Promise<void>((resolve) => {
         this.resolveTurnStarted = resolve;
       });
-      const { notices: attachmentNotices } = buildCodexImageInputs(attachments);
-      for (const attNotice of attachmentNotices) yield this.mapper.statusEvent(attNotice);
+      const media = this.media(prompt, attachments, fileBlocks);
+      for (const notice of media.notices) turn.push([this.mapper.statusEvent(notice)]);
       const startedTurnId = await this.startTurn(
         threadId,
         prompt,
         mentions,
         this.turnAutonomy,
-        attachments,
+        media,
       );
       // Process death retains the stream's original failure and echoed deliveries.
       if (this.isClosed) yield* turn.drain();
@@ -537,6 +563,14 @@ export class CodexSession implements ProviderSession {
     }
   }
 
+  private media(
+    prompt: string,
+    attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
+  ) {
+    return turnMedia(prompt, this.cwd, attachments, this.role === 'lead' ? fileBlocks : undefined);
+  }
+
   // Codex resolves no slash text itself; the two commands with a real
   // app-server operation route there instead of reaching the model. A
   // compaction answers no turn of its own: its `turn/started` notification is
@@ -546,9 +580,10 @@ export class CodexSession implements ProviderSession {
     prompt: string,
     mentions: ProviderMention[] | undefined,
     autonomy: Autonomy,
-    attachments?: readonly TurnAttachment[],
+    media: TurnMedia,
   ): Promise<string | undefined> {
-    const command = attachments?.length ? undefined : harnessCommand(prompt);
+    const command =
+      media.attachments?.length || media.inputs.length ? undefined : harnessCommand(prompt);
     if (command?.kind === 'compact') {
       await this.client.request('thread/compact/start', { threadId });
       return undefined;
@@ -568,10 +603,12 @@ export class CodexSession implements ProviderSession {
               {
                 autonomy,
                 role: this.role,
+                botProfiles: this.botProfiles,
+                asksFirst: this.projectAsksFirst?.(),
                 model: this.model,
                 ...(this.threadModel ? { threadModel: this.threadModel } : {}),
               },
-              attachments,
+              media,
             ),
           );
     return started.turn.id;
@@ -661,7 +698,8 @@ export class CodexSession implements ProviderSession {
         // Not swallowed: a turn Codex starts for a spoken request runs on what
         // the thread has, so a rejected write means the selection the chat shows
         // is not the one that would run.
-        await this.applyThreadSettings();
+        // Before open() there is no thread yet; open() sends this.model with thread/start or thread/resume.
+        if (this.threadId) await this.applyThreadSettings();
       } catch (error) {
         this.model = previous;
         this.effortCleared = previousEffortCleared;
@@ -707,7 +745,8 @@ export class CodexSession implements ProviderSession {
     // leaving the field out keeps whatever it had.
     const effort = reasoningEffort ?? (this.effortCleared ? null : undefined);
     this.permissions.requireOpen();
-    const { approvalPolicy, sandbox } = codexAutonomy(autonomy, this.role);
+    const asksFirst = this.projectAsksFirst?.() === true;
+    const { approvalPolicy, sandbox } = codexAutonomy(autonomy, this.role, asksFirst);
     // A failed hang-up leaves Codex holding the conversation, so once voice has
     // started, every escalation can still reach a handoff.
     if (this.voice.isLive() || this.delegatedAutonomyCeiling !== undefined) {
@@ -718,8 +757,10 @@ export class CodexSession implements ProviderSession {
     await this.client.request('thread/settings/update', {
       threadId,
       approvalPolicy,
-      ...codexReviewer(this.role),
-      sandboxPolicy: codexSandboxPolicy(sandbox, this.role),
+      ...codexReviewer(this.role, asksFirst),
+      ...(this.botProfiles
+        ? { permissions: botProfile(sandbox) }
+        : { sandboxPolicy: codexSandboxPolicy(sandbox, this.role) }),
       ...(model ? { model } : {}),
       ...(effort !== undefined ? { effort } : {}),
     });
@@ -738,6 +779,7 @@ export class CodexSession implements ProviderSession {
     mentions: ProviderMention[] | undefined,
     steerId: string,
     attachments?: readonly TurnAttachment[],
+    fileBlocks?: readonly PromptFileBlock[],
   ): Promise<SteerOutcome> {
     // Harness commands steer nowhere: Codex would echo their text without
     // running them. Refusing queues them behind the turn, where stream()
@@ -757,10 +799,11 @@ export class CodexSession implements ProviderSession {
       return Promise.resolve(false);
     const clientUserMessageId = steerId;
     const delivered = new Promise<SteerOutcome>((resolve) => {
-      this.steers.set(clientUserMessageId, resolve);
+      this.steers.set(clientUserMessageId, { resolve, notices: [] });
     });
     this.steerTail = this.steerTail.then(async () => {
-      if (!this.steers.has(clientUserMessageId)) return;
+      const pending = this.steers.get(clientUserMessageId);
+      if (!pending) return;
       // A Stop can arrive while this steer waits. A sent steer can still be
       // delivered before the turn ends, but an unsent one stays withdrawn.
       if (turnId === this.interruption?.turnId) {
@@ -768,13 +811,15 @@ export class CodexSession implements ProviderSession {
         return;
       }
       try {
+        const media = this.media(text, attachments, fileBlocks);
+        pending.notices = media.notices;
         // Delivery can beat the reply. Report it at once, but wait for both
         // before sending the next steer, even if the turn ends meanwhile.
         await this.client.request('turn/steer', {
           threadId,
           expectedTurnId: turnId,
           clientUserMessageId,
-          input: turnInput(text, mentions, attachments),
+          input: turnInput(text, mentions, media),
         });
         await delivered;
       } catch {
@@ -785,7 +830,7 @@ export class CodexSession implements ProviderSession {
   }
 
   private settleSteer(clientUserMessageId: string, delivered: SteerOutcome): void {
-    this.steers.get(clientUserMessageId)?.(delivered);
+    this.steers.get(clientUserMessageId)?.resolve(delivered);
     this.steers.delete(clientUserMessageId);
   }
 
@@ -1112,8 +1157,9 @@ export class CodexSession implements ProviderSession {
     if (!isRecord(params) || !isRecord(params.item)) return;
     const { type, clientId } = params.item;
     if (type !== 'userMessage' || typeof clientId !== 'string') return;
-    const resolve = this.steers.get(clientId);
-    if (!resolve) return;
+    const pending = this.steers.get(clientId);
+    if (!pending) return;
+    const { resolve, notices } = pending;
     // The echo survives turn settlement, but its row must follow queued output.
     this.steers.delete(clientId);
     const settle = (delivered: SteerOutcome) => {
@@ -1128,6 +1174,7 @@ export class CodexSession implements ProviderSession {
     this.steerEchoes.set(resolve, undefined);
     if (this.turn) this.turn.push([settle]);
     else settle(true);
+    if (notices.length) this.deliver(notices.map((notice) => this.mapper.statusEvent(notice)));
   }
 
   private settle(turn: CodexTurn): void {

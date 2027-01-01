@@ -1,3 +1,4 @@
+import { useBotId } from '../../../features/bot/bot';
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { ComposerDraftPastedText } from '../../../features/composer-drafts/composerDrafts';
@@ -109,6 +110,7 @@ function LibraryCard({
   item: Pick<ParsedLibraryArtifactRef, 'id' | 'kind' | 'title' | 'canvasId'>;
   onRemove?: () => void;
 }) {
+  const botId = useBotId();
   const objectUrl = useLibraryObjectUrl();
   const { icon: Icon } = ARTIFACT_KIND_META[kind];
   const icon = <Icon className="size-icon-md text-muted" aria-hidden="true" />;
@@ -122,7 +124,7 @@ function LibraryCard({
       title={`Open ${title}`}
       removeTitle={`Remove ${title}`}
       onOpen={() => {
-        openFromLibrary(id).catch((error: unknown) => {
+        openFromLibrary(botId, id).catch((error: unknown) => {
           toast.error(whyNot(error));
         });
       }}

@@ -4,7 +4,7 @@ import { ComputerUse } from '@droidex/icons';
 import { bridge } from '../../lib/bridge';
 import { requestComputerUsePicture } from '../../lib/commands';
 import { imageSrc } from '../../lib/localImage';
-import { AgentCursor } from '../AgentCursor';
+import { AgentCursor, AgentCursorLayer } from '../AgentCursor';
 import { ImageLightbox } from '../media/ImageLightbox';
 import { useStoreDispatch } from '../../hooks/useStore';
 import { Button } from '../ui/Button';
@@ -104,17 +104,14 @@ export function ComputerScreen({
             className="h-full w-full select-none object-contain"
           />
           {picture?.cursor && (
-            <span
-              aria-hidden
-              className="agent-cursor-layer pointer-events-none absolute inset-0 overflow-hidden"
-            >
+            <AgentCursorLayer>
               <AgentCursor
                 x={`${String(picture.cursor.x * 100)}cqw`}
                 y={`${String(picture.cursor.y * 100)}cqh`}
                 look={picture.cursor.look}
                 name={latest?.agent ?? 'Agent'}
               />
-            </span>
+            </AgentCursorLayer>
           )}
         </span>
       </button>

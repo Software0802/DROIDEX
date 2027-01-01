@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useContext, useMemo } from 'react';
 import type { ProjectView, ProjectWorkerView, SessionSummary } from '@droidex/protocol';
 import { useStoreSelector, type AppState } from '../../hooks/useStore';
 import { sessionIsLive } from '../../lib/sessions';
 import PermissionInline from '../../components/PermissionInline';
 import PromptInput from '../../components/PromptInput';
+import { ProjectTranscript } from '../../components/transcript/projectTranscript';
 import { SectionHeader } from '../../components/ui/SectionHeader';
 import {
   handoffBody,
@@ -14,9 +15,12 @@ import {
   parseHandoff,
 } from './handoffFile';
 import { ChatDraftContext, useEditChatDraft } from '../composer-drafts/chatDraft';
+import { DesignSection } from './DesignSection';
 import { PanelSection, PanelText } from './PanelSection';
+import { PausedWorker } from './PausedWorker';
 import { workerIsRunning } from './projectActivity';
 import { readProjectFile } from './projectCommands';
+import { workerConversationSteps } from './projectSteps';
 import { SessionFeed } from './SessionFeed';
 import { workerStatus } from './statusWords';
 import { StatusWithHarness } from './TaskBadges';
@@ -25,6 +29,7 @@ import { unreadable } from './waitingEntries';
 import { ownCheckout, useWorkerCheckout } from './useWorkerCheckout';
 import { WorkerChanges } from './WorkerChanges';
 import { WorkerPullRequestCard } from './WorkerPullRequestCard';
+import { WorkerSteps } from './WorkerSteps';
 
 /* One worker in the panel: where it stands, then its handoff, what it changed
    and its pull request, then its conversation with its own composer, where
@@ -44,6 +49,13 @@ export function WorkerDetail({
   onOpenFile: (path: string) => void;
 }) {
   const { appSessionId } = worker;
+  const transcript = useContext(ProjectTranscript);
+  const workerTranscript = useMemo(
+    () => transcript && workerConversationSteps(transcript),
+    [transcript],
+  );
+  const task = project.tasks.find((item) => item.id === taskId);
+  const designTask = task?.design?.workerId === worker.id ? task : undefined;
   // An archived Project drops its PR watches.
   const archived = project.archivedAt !== undefined;
   const session = useStoreSelector((state): SessionSummary | undefined => {
@@ -52,9 +64,7 @@ export function WorkerDetail({
   });
   const takingTurn = useStoreSelector((state) => workerIsRunning(worker, state.sessions));
   // Only a running worker takes turns, a gated one included so its requests can
-  // be answered here: a paused or queued one waits for a slot under the worker
-  // cap, a finished one's checkout is the lead's to verify, and an archived
-  // Project's chats no longer carry its tools.
+  // be answered here. Archived Projects' chats no longer carry their tools.
   const running = !archived && (worker.state === 'working' || worker.state === 'waiting on you');
   // Auto-fix follows the sidecar's own targets: a running or done worker's PR.
   const watchable = running || (!archived && worker.state === 'done');
@@ -66,11 +76,26 @@ export function WorkerDetail({
     const request = appSessionId ? state.pendingPermissions[appSessionId]?.[0] : undefined;
     return !request || !unreadable(request);
   });
-  const checkout = useWorkerCheckout(ownCheckout(session, worker));
+  const checkout = useWorkerCheckout(ownCheckout(project, session, worker));
 
-  // Its handoff, changes and pull request, above its conversation in one scroll.
+  // Only a running worker shows a live cue, even while a last turn winds down.
+  const live = running && session !== undefined && sessionIsLive(session);
+
+  // Its to-do list, handoff, changes and pull request, above its conversation in one scroll.
   const head = (
     <div className="flex flex-col px-2">
+      {task && worker.state === 'paused' && (
+        <PausedWorker project={project} task={task} worker={worker} />
+      )}
+      {session && (
+        <WorkerSteps
+          key={session.appSessionId}
+          projectId={project.id}
+          appSessionId={session.appSessionId}
+          live={live}
+        />
+      )}
+      {designTask && <DesignSection project={project} task={designTask} />}
       <HandoffSummary
         project={project}
         path={handoffPath(taskId, worker.id)}
@@ -93,16 +118,17 @@ export function WorkerDetail({
       </div>
       {session ? (
         <ChatDraftContext.Provider value={running ? editDraft : null}>
-          <SessionFeed
-            parts={parts}
-            // Only a running worker shows a live cue, even while a last turn winds down.
-            live={running && sessionIsLive(session)}
-            cwd={session.cwd}
-            compact
-            className="min-w-0 px-5 pb-3"
-            empty="This worker hasn't started yet."
-            head={head}
-          />
+          <ProjectTranscript.Provider value={workerTranscript}>
+            <SessionFeed
+              parts={parts}
+              live={live}
+              cwd={session.cwd}
+              compact
+              className="min-w-0 px-5 pb-3"
+              empty="This worker hasn't started yet."
+              head={head}
+            />
+          </ProjectTranscript.Provider>
         </ChatDraftContext.Provider>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">

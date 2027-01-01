@@ -59,6 +59,11 @@ test('nothing builds on screens until the user approves the ones on the canvas',
   assert.deepEqual(waitsFor(), ['T1']);
 
   await designs.approve(id, 'T1');
+  const design = service.find(id)?.tasks.find((task) => task.id === 'T1')?.design;
+  assert.deepEqual(
+    design?.approval?.files.map(({ title }) => title),
+    ['Draw home — approved design', 'Home'],
+  );
   assert.deepEqual(waitsFor(), []);
   assert.deepEqual(waitsFor(await open()), []);
 

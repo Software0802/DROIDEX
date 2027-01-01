@@ -127,8 +127,9 @@ async function work(thread, text) {
 }
 
 async function lead(thread, text) {
-  // The goal reaches a new Project's lead as the user's own message.
-  if (/The user sent a message/.test(text)) {
+  // The goal reaches a new Project's lead as the user's own message. Every wake
+  // also explains that heading, in quotes, so only the heading itself counts.
+  if (/^The user sent a message \(wake /m.test(text)) {
     await call(thread, 'update_plan', {
       reason: 'walkthrough',
       tasks: [
@@ -149,7 +150,7 @@ async function lead(thread, text) {
       may_touch: [],
       kind: 'research',
     });
-  } else if (/\bT1\b.*\bdone\b/is.test(text)) {
+  } else if (/^T1 \(W\d+,[^\n]*reported done/m.test(text)) {
     await call(thread, 'resolve_task', { task: 'T1', summary: 'The worker reported done.' });
   }
 }

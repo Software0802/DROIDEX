@@ -1,0 +1,10 @@
+import { connect, sleep, SHOTS } from './lib.mjs';
+const c = await connect(); const p = c.page;
+const section = p.getByText('Voice input', { exact: true }).first();
+await section.scrollIntoViewIfNeeded(); await sleep(500);
+await p.screenshot({ path: `${SHOTS}/p9-voice-dark.png` });
+console.log((await p.locator('body').innerText()).split('Voice input').slice(1).join('Voice input').slice(0, 700));
+await p.getByRole('button', { name: /^Appearance/ }).first().click(); await sleep(1200);
+console.log((await p.locator('button:visible, [role=radio]').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') || x.innerText.trim().replace(/\n/g, ' ')).filter(Boolean))).join(' | ').slice(-700));
+await p.screenshot({ path: `${SHOTS}/p9-appearance.png` });
+await c.done();

@@ -1,0 +1,17 @@
+import { connect, sleep } from './lib.mjs';
+const c = await connect();
+const p = c.page;
+await p.keyboard.press('Escape');
+await p.getByRole('button', { name: 'New chat', exact: true }).first().click();
+await sleep(1500);
+const box = p.locator('[contenteditable=true], textarea').last();
+await box.click();
+await p.keyboard.press('Meta+a');
+await p.keyboard.type('Seed ordinary chat.');
+await p.keyboard.press('Enter');
+await sleep(6000);
+await box.click();
+await p.keyboard.type('unsent seed draft');
+await sleep(2500);
+console.log((await p.locator('body').innerText()).slice(-600));
+await c.done();

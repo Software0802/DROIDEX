@@ -1,0 +1,13 @@
+import { connect, sleep, until, threads, SHOTS } from './lib.mjs';
+const c = await connect();
+const p = c.page;
+await p.getByRole('button', { name: 'Skip setup' }).first().click().catch(() => {});
+await p.evaluate(() => localStorage.setItem('droid-draft-provider', 'codex'));
+await p.reload();
+await sleep(3000);
+await p.getByRole('button', { name: /^Bots?\b/ }).first().click();
+await sleep(3000);
+await p.screenshot({ path: `${SHOTS}/seed7-bot.png` });
+console.log((await p.locator('body').innerText()).slice(-700));
+console.log((await p.locator('button:visible').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') || x.innerText.trim()).filter(Boolean))).join(' | '));
+await c.done();

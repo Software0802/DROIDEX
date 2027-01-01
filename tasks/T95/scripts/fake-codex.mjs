@@ -103,6 +103,8 @@ async function turn(threadId, turnId, text) {
   if (/Time to tidy your memory/.test(text)) {
     const listed = await tool('memory_list', {});
     const id = /"id":"([^"]+)","text":"TIDY-ME/.exec(listed)?.[1];
+    const wordy = /"id":"([^"]+)","text":"TIDY-REWORD/.exec(listed)?.[1];
+    if (wordy) await tool('memory_save', { id: wordy, text: 'Likes short answers.' });
     if (id) await tool('memory_forget', { id });
     return say('<quiet/>');
   }

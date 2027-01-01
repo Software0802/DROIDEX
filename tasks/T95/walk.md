@@ -37,8 +37,6 @@ were walked instead.
 
 ## Known issues (none loses or mixes data)
 
-- At Supervised, Auto-accept and Auto, `memory_save` and `memory_forget` ask for
-  approval, so an unattended tidy-up waits on a card. Earlier than this change.
 - A tidy-up with fewer than 4 notes only updates "Last tidied". Intended.
 - The asked Bot's list row counts help cards as unread but previews its last
   chat message.
@@ -49,3 +47,16 @@ were walked instead.
 - Each question leaves a hidden chat transcript behind.
 - Harness transcript files stay readable; this is not a disk sandbox.
 - Claude folder memory is now off in every Bot chat.
+
+## Follow-up: a Bot's own memory at Supervised
+
+`scripts/tidy-walk.mjs`, the same isolated setup with the app's page open and
+untouched. The same script on the sidecar before and after the fix:
+
+- Before: a scheduled tidy-up stayed running behind a `memory_save` card, and a
+  note saved in a chat waited on one too.
+- After: the tidy-up finished with no card (one note rewritten, one forgotten,
+  both kept for Undo, next in 3 days), and the chat saved its note unasked.
+
+Seen on the way, not changed: after a restart with no chat open and no window,
+a background turn waits until something reads the account's usage.

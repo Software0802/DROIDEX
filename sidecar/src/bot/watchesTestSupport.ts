@@ -189,9 +189,9 @@ export function fakeHost(
       live.add(id);
       return Promise.resolve();
     },
-    stop: (id) => {
+    stop: async (id) => {
+      await host.interrupt(id);
       live.delete(id);
-      return Promise.resolve();
     },
     interrupt: () => Promise.resolve(),
     stopCount: () => 0,

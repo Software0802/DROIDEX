@@ -244,7 +244,7 @@ export class CodexSession implements ProviderSession {
     this.role = botToolRole(input.botTools) ?? input.projectRole;
     this.projectUnattended = input.interactions.projectUnattended;
     this.botTools = input.botTools;
-    this.botSandboxPaths = input.interactions.botSandboxPaths;
+    this.botSandboxPaths = () => input.interactions.botSandboxPaths?.();
     this.mcpServers = input.mcpServers ?? [];
     const trimmedTitle = input.title?.trim();
     this.initialTitle = trimmedTitle && trimmedTitle.length > 0 ? trimmedTitle : undefined;

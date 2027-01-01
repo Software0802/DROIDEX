@@ -91,11 +91,9 @@ export function botProfile(sandbox: SandboxMode): string {
 }
 
 export function botProfileConfig(paths: { denied: string[]; readable: string[] }) {
-  const files = Object.fromEntries([
-    ['/', 'read'],
-    ...paths.denied.map((path) => [path, 'deny']),
-    ...paths.readable.map((path) => [path, 'read']),
-  ]);
+  const files: Record<string, 'read' | 'deny'> = { '/': 'read' };
+  for (const path of paths.denied) files[path] = 'deny';
+  for (const path of paths.readable) files[path] = 'read';
   return {
     default_permissions: 'droidex-bot-read',
     'permissions.droidex-bot-read.filesystem': files,

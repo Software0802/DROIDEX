@@ -43,14 +43,18 @@ export function PermissionSettings({ snapshot }: { snapshot: BotSnapshot }) {
         aria-haspopup="menu"
         aria-expanded={menu === 'permissions'}
         trailing={<RowCaret open={menu === 'permissions'} />}
-        onClick={() => setMenu('permissions')}
+        onClick={() => {
+          setMenu('permissions');
+        }}
       />
       <Menu
         open={menu === 'permissions'}
         anchorRef={permissionRow}
         label="Permissions"
         width={320}
-        onClose={() => setMenu(null)}
+        onClose={() => {
+          setMenu(null);
+        }}
       >
         {LEVELS.map((level) => (
           <Menu.Item
@@ -75,14 +79,18 @@ export function PermissionSettings({ snapshot }: { snapshot: BotSnapshot }) {
         aria-haspopup="menu"
         aria-expanded={menu === 'folders'}
         trailing={<RowCaret open={menu === 'folders'} />}
-        onClick={() => setMenu('folders')}
+        onClick={() => {
+          setMenu('folders');
+        }}
       />
       <Menu
         open={menu === 'folders'}
         anchorRef={foldersRow}
         label="Folders"
         width={320}
-        onClose={() => setMenu(null)}
+        onClose={() => {
+          setMenu(null);
+        }}
       >
         <Menu.Item
           checked={!!anyFolder}

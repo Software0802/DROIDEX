@@ -664,9 +664,8 @@ output, and it is shown as what the child saved.
 `review`, `investigate` or `write`; `depth` is `deep`, `standard` or `light`,
 judged by the model from the task.
 
-1. **Eligible.** The autonomy asked for is one the harness has (4.3); login
-   not turned off in Delegation (one the user never set is on, for Home and
-   children alike); quota line not crossed for the login and pool (4.10).
+1. **Eligible.** The installed harness supports the requested autonomy (4.3),
+   its account is ready, and the login and pool have quota left (4.10).
 2. **User pins** win: a pinned harness, login, model or effort per kind.
 3. **Model and effort.** The catalog has no strongest or lightest flag, so
    depth maps to effort on the login's default model: `standard` uses its
@@ -1074,7 +1073,7 @@ interface BotRecord {
     deliveredProfileRevision: Record<string, number>;
     paused: boolean;
   };
-  delegation: { harnesses: HarnessGrant[]; pins: RoutePin[]; depthModels?: DepthModels; workspaces: string[]; anyFolder?: boolean;
+  delegation: { pins: RoutePin[]; depthModels?: DepthModels; workspaces: string[]; anyFolder?: boolean;
                 unmetered: boolean; spend: boolean; quotaShare: number; revision: number };
   rules: StandingRule[];                // user-written only
   commitments: Commitment[];

@@ -204,7 +204,6 @@ const SNAPSHOT: BotSnapshot = {
     queued: [],
   },
   delegation: {
-    logins: [],
     pins: [],
     depthModels: [],
     workspaces: [],

@@ -30,10 +30,6 @@ async function setup(t: TestContext) {
   });
   const f = await fixture(t);
   f.rows.push({ ...codexWithoutLimits, harness: 'claude', label: 'Claude Code' });
-  const { delegation } = f.service.readRecord();
-  const logins = [CODEX, CLAUDE].map(({ login }) => ({ login, enabled: true }));
-  await f.service.updateDelegation(delegation.revision, { ...delegation, logins });
-  await f.service.idle();
   f.host.catalog = () =>
     Promise.resolve(
       [CODEX, CLAUDE].map(({ login: { provider }, modelId: id }) => ({

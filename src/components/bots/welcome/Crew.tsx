@@ -4,7 +4,6 @@ import {
   HARNESSES,
   BOT_HARNESSES,
   BOT_HOME_HARNESSES,
-  type BotDelegation,
   type BotReaction,
   type BotSnapshot,
   type InstallChannel,
@@ -14,12 +13,11 @@ import {
 import { useBotClient } from '../../../features/bot/bot';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../../../features/providers/providerIdentity';
 import { ModelIcon } from '../../ModelIcon';
-import { Switch } from '../../Switch';
 import { canStartChats, installOptions, type AgentStatuses } from '../../onboarding/agents';
 import { recheckAgents } from '../../onboarding/useAgentSetup';
 import { Button } from '../../ui/Button';
 import { cn } from '../../ui/cn';
-import { allow, firstToThink, harnessOf, signedIn, whyNotThinking } from '../accounts';
+import { signedIn, whyNotThinking } from '../accounts';
 import { sideOf, spotAround, spotAway, spotListed, spotThinking, type Spot } from './crewSpots';
 import type { WelcomeStep } from './steps';
 import { statusWord } from './team';
@@ -44,12 +42,10 @@ export function Crew({
   team,
   thinksWith,
   layout,
-  logins,
   customize,
   statuses,
   channels,
   platform,
-  onLogins,
   onThinksWith,
   say,
 }: {
@@ -60,12 +56,10 @@ export function Crew({
   /** The one the bot itself runs on. */
   thinksWith: BotHomeHarness | null;
   layout: WelcomeLayout;
-  logins: BotDelegation['logins'];
   customize: BotSnapshot['customize'];
   statuses: AgentStatuses;
   channels: readonly InstallChannel[];
   platform: string | undefined;
-  onLogins: (logins: BotDelegation['logins']) => void;
   onThinksWith: (agent: BotHomeHarness) => void;
   say: (line: string, reaction?: BotReaction) => void;
 }) {
@@ -120,7 +114,9 @@ export function Crew({
     const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     if (!thinking || !thinksWith || move === undefined) return;
     event.preventDefault();
-    const ready = team.filter(canThink);
+    const ready = team
+      .filter(canThink)
+      .filter((agent) => whyNotThinking(customize, agent) === null);
     const next = ready[(ready.indexOf(thinksWith) + move + ready.length) % ready.length];
     thinkWith(next);
     radios.current[next]?.focus();
@@ -138,38 +134,22 @@ export function Crew({
     >
       {agents.map((agent, index) => {
         const { scale, ...place } = spot(index);
-        const accounts = signedIn(customize, agent);
-        const canJoin = accounts.length > 0;
+        const canJoin = signedIn(customize, agent).length > 0;
         const on = team.includes(agent);
         let details: ReactNode = null;
         if (gathering && index < arrived) {
           details = (
             <Joining
               agent={agent}
-              on={on}
-              canJoin={canJoin}
               word={statusWord(agent, customize, statuses)}
               command={canJoin ? undefined : setUpCommand(agent, statuses, channels, platform)}
-              onToggle={(enabled) => {
-                const next = allow(logins, accounts, enabled);
-                if (!firstToThink(customize, next) && firstToThink(customize, logins)) {
-                  say(`I need ${PROVIDER_LABELS[agent]} to think with. Add another one first.`);
-                  return;
-                }
-                onLogins(next);
-                say(
-                  enabled
-                    ? HARNESSES[agent].bot.welcome
-                    : `Okay, ${PROVIDER_LABELS[agent]} sits this one out.`,
-                  towards(index),
-                );
-              }}
               say={(line, reaction = towards(index)) => {
                 say(line, reaction);
               }}
             />
           );
         } else if (thinking && canThink(agent)) {
+          const reason = whyNotThinking(customize, agent);
           details = (
             <Brain
               ref={(radio) => {
@@ -177,23 +157,12 @@ export function Crew({
               }}
               name={PROVIDER_LABELS[agent]}
               chosen={agent === thinksWith}
-              unready={
-                whyNotThinking(customize, logins, agent) &&
-                (canJoin ? 'Not on the team' : statusWord(agent, customize, statuses))
-              }
+              unready={reason && (canJoin ? reason : statusWord(agent, customize, statuses))}
               // With nothing chosen the group still needs a way in.
               tabStop={agent === (thinksWith ?? BOT_HOME_HARNESSES[0])}
               onChoose={() => {
-                if (on) thinkWith(agent);
-                else if (canJoin)
-                  say(
-                    `${PROVIDER_LABELS[agent]} is sitting this one out. You can switch it on a step back.`,
-                  );
-                else
-                  say(
-                    harnessOf(customize, agent)?.logins.at(0)?.reason ??
-                      `I can’t think with ${PROVIDER_LABELS[agent]} until it’s set up.`,
-                  );
+                if (reason) say(reason);
+                else thinkWith(agent);
               }}
             />
           );
@@ -246,24 +215,18 @@ export function Crew({
   );
 }
 
-/** Under an agent while the team gathers: its name, where it stands and its switch. */
+/** Under an agent while the team gathers: its name, where it stands and a way to set it up. */
 function Joining({
   agent,
-  on,
-  canJoin,
   word,
   command,
-  onToggle,
   say,
 }: {
   agent: ProviderKind;
-  on: boolean;
-  canJoin: boolean;
   /** Where it stands, in a word or two. */
   word: string;
   /** What gets it ready, to run in a terminal. */
   command: string | undefined;
-  onToggle: (enabled: boolean) => void;
   say: (line: string, reaction?: BotReaction) => void;
 }) {
   const name = PROVIDER_LABELS[agent];
@@ -280,7 +243,6 @@ function Joining({
       <span className="mt-2.5 text-body-strong text-primary">{HARNESSES[agent].shortName}</span>
       <span className="text-body text-muted">{word}</span>
       <span className="mt-2 flex h-control-sm items-center">
-        {canJoin && <Switch label={name} checked={on} onChange={onToggle} />}
         {command && (
           <Button
             size="sm"

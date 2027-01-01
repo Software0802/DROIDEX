@@ -11,6 +11,7 @@ import {
   BOT_RECEIPT_STATES,
   BOT_REMINDER_REPEATS,
   BOT_TIMELINE_KINDS,
+  isRecord,
   type ProviderKind,
 } from '@droidex/protocol';
 import {
@@ -620,7 +621,6 @@ export function newBotRecord(): BotRecord {
     home: { generation: 0, settingsRevision: 0, busy: false, queued: [] },
     delegation: {
       revision: 0,
-      logins: [],
       pins: [],
       depthModels: [],
       workspaces: [],
@@ -675,6 +675,9 @@ export class BotStore {
       const data: unknown = JSON.parse(content);
       const { version } = versionSchema.parse(data);
       if (version !== VERSION) throw new Error(`Unsupported Bot store version ${String(version)}`);
+      // Older profiles stored per-account switches. Discard them before validating the current record.
+      if (isRecord(data) && isRecord(data.bot) && isRecord(data.bot.delegation))
+        delete data.bot.delegation.logins;
       const { bot } = documentSchema.parse(data);
       // Saved before that was the default, by a user who never said.
       bot.delegation.anyFolder ??= true;

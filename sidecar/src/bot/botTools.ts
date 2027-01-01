@@ -49,7 +49,7 @@ export interface HomeToolContext extends EvidenceSources {
   /** Where chat_message delivers and chat_read looks, and the decisions an answer must never settle. */
   host?: ChildMessageContext['host'] &
     ChildStatusHost &
-    Pick<BotHomeHost, 'projects' | 'leadSaid' | 'startUserChat'>;
+    Pick<BotHomeHost, 'projects' | 'leadSaid' | 'startUserChat' | 'loginStatus'>;
   decisions?: BotDecisions;
   userApprovals?: UserApprovals;
   /** The other Bots, and how far this one goes by itself, which an answer goes no further than. */

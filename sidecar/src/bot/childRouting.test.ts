@@ -3,13 +3,12 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import type { BotLogin } from '@droidex/protocol';
 import { STANDARD_POOL } from '../providers/droid/factoryUsage.js';
 import type { HarnessLimitRow } from '../providers/harnessLimits.js';
 import { initWorktreeRepo } from '../testing/projectRuntimeFixture.js';
 import { BotService, DROID_CORE_POOL, loginKey } from './BotService.js';
 import { BotChildLauncher, type ChildStartInput } from './childLaunch.js';
-import { noPrs, onlyLogins } from './childLaunchTestSupport.js';
+import { noPrs } from './childLaunchTestSupport.js';
 import { fakeHost } from './watchesTestSupport.js';
 
 async function fixture(t: TestContext) {
@@ -62,7 +61,6 @@ async function fixture(t: TestContext) {
   const service = await open();
   await service.updateDelegation(0, {
     ...service.readRecord().delegation,
-    logins: [claude, codex].map((login) => ({ login, enabled: true })),
     depthModels: [{ login: claude, depth: 'deep', modelId: 'opus' }],
     unmetered: true,
     workspaces: [workspace],
@@ -107,17 +105,9 @@ async function fixture(t: TestContext) {
       },
       { provider: 'droid', readiness: 'unauthenticated', models: [] },
     ]);
-  const allowOnly = async (...logins: BotLogin[]) => {
-    const { revision, ...delegation } = service.readRecord().delegation;
-    await service.updateDelegation(revision, {
-      ...delegation,
-      logins: onlyLogins(...logins),
-    });
-  };
   return {
     input,
     claude,
-    allowOnly,
     host,
     service,
     delivered,
@@ -147,7 +137,6 @@ test('chat_start refuses an explicit model that conflicts with Customize for tha
 test('a Droid Alt login runs every kind of child on its own models and quota', async (t) => {
   const f = await fixture(t);
   const login = { provider: 'droid', droidProfile: 'alt' } as const;
-  await f.allowOnly(login);
   f.host.readAltLogin = () =>
     Promise.resolve({
       readiness: 'ready',
@@ -168,9 +157,10 @@ test('a Droid Alt login runs every kind of child on its own models and quota', a
   };
   const requireCurrent = () => undefined;
   const launcher = f.launcher();
-  await launcher.start(f.input, requireCurrent);
+  const chosen = { ...f.input, route: { login, modelId: 'core' } };
+  await launcher.start(chosen, requireCurrent);
   await assert.rejects(
-    launcher.start({ ...f.input, kind: 'write', autonomy: 'high' }, requireCurrent),
+    launcher.start({ ...chosen, kind: 'write', autonomy: 'high' }, requireCurrent),
     /only reads/,
   );
   assert.deepEqual(
@@ -202,14 +192,10 @@ test('a Droid Alt login runs every kind of child on its own models and quota', a
 
 test('an Alt login Droid cannot open is skipped with its reason and leaves the others routable', async (t) => {
   const f = await fixture(t);
-  await f.allowOnly(f.claude, { provider: 'droid', droidProfile: 'alt' });
   const message = 'Its login could not be read.';
   f.host.readAltLogin = () => Promise.resolve({ readiness: 'error', models: [], message });
   const { candidates, skipped } = await f.launcher().route(f.input, () => undefined);
-  assert.deepEqual(
-    candidates.map(({ login }) => login),
-    [f.claude],
-  );
+  assert.deepEqual(candidates.map(({ login }) => login.provider).sort(), ['claude', 'codex']);
   assert.equal(
     skipped.find(({ login }) => login.droidProfile === 'alt')?.reason,
     `Droid Alt is unavailable: ${message}`,

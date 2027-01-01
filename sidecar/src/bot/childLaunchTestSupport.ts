@@ -3,29 +3,16 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import type { BotLogin } from '@droidex/protocol';
 import { git } from '../gitWorktrees.js';
 import type { HarnessLimitRow } from '../providers/harnessLimits.js';
 import type { BotHomeHost } from './BotRuntime.js';
-import { BotService, loginKey } from './BotService.js';
+import { BotService } from './BotService.js';
 import { BotChildLauncher, type ChildStartInput } from './childLaunch.js';
 import { fakeHost } from './watchesTestSupport.js';
 
 /** For a launcher whose children never start from a pull request. */
 const refuse = () => Promise.reject(new Error('This test reads no pull request.'));
 export const noPrs = { readPr: refuse, followPr: refuse, isProtected: refuse };
-
-/** Delegation accounts with every other one the fixtures use turned off. */
-export const onlyLogins = (...allowed: BotLogin[]) =>
-  [
-    { provider: 'codex' } as const,
-    { provider: 'claude' } as const,
-    { provider: 'droid' } as const,
-    { provider: 'droid', droidProfile: 'alt' } as const,
-  ].map((login) => ({
-    login,
-    enabled: allowed.some((item) => loginKey(item) === loginKey(login)),
-  }));
 
 /** Codex on an account that has no plan limits. */
 export const codexWithoutLimits: HarnessLimitRow = {
@@ -91,7 +78,6 @@ export async function fixture(t: TestContext) {
     quotaShare: 90,
     workspaces: [dir],
     unmetered: true,
-    logins: [{ login: { provider: 'codex' }, enabled: true }],
   });
   await service.saveCommitment(undefined, {
     commitmentId: input.commitmentId,

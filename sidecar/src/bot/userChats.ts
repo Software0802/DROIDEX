@@ -12,7 +12,7 @@ import { botName } from './botStore.js';
 import { branchBase } from './childBase.js';
 import type { HomeToolContext } from './botTools.js';
 import { userWords } from './homeConversation.js';
-import { enterFolder, requireLogin } from './projectTools.js';
+import { enterFolder } from './projectTools.js';
 
 // A chat or Design session Bot starts for the user. It is the user's own from
 // then on, in their sidebar, and Bot follows it like any chat.
@@ -145,8 +145,6 @@ async function startUserChat(
   const { host, news, service } = context;
   const homeChat = service.peek((bot) => bot.home.activeAppSessionId);
   if (!host || !news || !homeChat) throw new Error(`A ${kind} cannot be started here.`);
-  requireLogin(context, chat.login);
-  // Checked before the folder, since entering one lets Bot work there from then on.
   const prompt = service.peek((bot) =>
     botMessage(
       { name: botName(bot), chat: homeChat },

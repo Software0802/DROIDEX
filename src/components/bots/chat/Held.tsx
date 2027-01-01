@@ -12,7 +12,7 @@ import { nameOf } from '../botView';
 import { attempt } from './act';
 import { setPanel } from './botUi';
 import { handBackPage } from './pageControl';
-import { ShareControl } from './DelegationSettings';
+import { ShareControl } from './ShareSettings';
 
 /** No agent it can run on is signed in. */
 const isAlone = ({ customize }: BotSnapshot) =>

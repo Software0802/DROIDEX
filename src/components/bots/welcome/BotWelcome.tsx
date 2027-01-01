@@ -26,7 +26,7 @@ import { WINDOW_CONTROLS_LEAD_PX } from '../../../lib/windowChrome';
 import { SetupTitle } from '../../onboarding/SetupTitle';
 import { useAgentSetup } from '../../onboarding/useAgentSetup';
 import { Button } from '../../ui/Button';
-import { onTheTeam } from '../accounts';
+import { signedInAgents } from '../accounts';
 import { reactBot } from '../botReactions';
 import { lookOf, nameOf } from '../botView';
 import { whyNot } from '../chat/act';
@@ -104,15 +104,14 @@ export default function BotWelcome({
   const [at, setAt] = useState(0);
   const { picked, finishing } = useBotUi();
   const { name, look } = picked ?? { name: nameOf(snapshot), look: lookOf(snapshot) };
-  const [logins, setLogins] = useState(snapshot.delegation.logins);
   const [quotaShare, setQuotaShare] = useState(snapshot.delegation.quotaShare);
   /** The bot's answer to your last choice; each step opens with a line of its own. */
   const [answer, setAnswer] = useState<string | null>(null);
 
   const step = STEPS[at];
   const { customize } = snapshot;
-  const team = onTheTeam(customize, logins);
-  const { home, onAgent, onHome } = useHomeDraft(snapshot, logins);
+  const team = signedInAgents(customize);
+  const { home, onAgent, onHome } = useHomeDraft(snapshot);
   const { arrived, gathered, lean: leanToTeam } = useGathering(step === 'team');
   // On a phone nobody stands beside it to lean over to.
   let lean = 0;
@@ -134,7 +133,7 @@ export default function BotWelcome({
       await finishWelcome(bot, {
         name: name.trim() || BOT_DEFAULT_NAME,
         look,
-        delegation: { logins, quotaShare },
+        quotaShare,
         home: home && {
           login: home.login,
           modelId: home.model?.id,
@@ -223,8 +222,7 @@ export default function BotWelcome({
   }
 
   // Return is the button at the bottom wherever you are, except on a plain
-  // button you moved to with the keyboard, which it presses. Switches and
-  // choices keep Space for themselves.
+  // button you moved to with the keyboard, which it presses. Choices keep Space for themselves.
   const onKeyDown = (event: KeyboardEvent) => {
     // An open menu has its own keys, and React hands them on to here too.
     if (event.target instanceof Node && !root.current?.contains(event.target)) return;
@@ -252,12 +250,10 @@ export default function BotWelcome({
       team={team}
       thinksWith={BOT_HOME_HARNESSES.find((agent) => agent === home?.login.provider) ?? null}
       layout={layout}
-      logins={logins}
       customize={customize}
       statuses={statuses}
       channels={controller.env?.availableChannels ?? []}
       platform={controller.env?.platform}
-      onLogins={setLogins}
       onThinksWith={onAgent}
       say={say}
     />

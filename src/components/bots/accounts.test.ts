@@ -4,7 +4,6 @@ import type { BotHarnessOption, BotQuotaLine, ProviderKind } from '@droidex/prot
 import { makeSnapshot } from '../../features/bot/client.test-fixtures';
 import {
   accountUsage,
-  allow,
   firstToThink,
   shareReached,
   whyNotThinking,
@@ -34,10 +33,10 @@ const HARNESSES = [
   harness('devin', [{ login: { provider: 'devin' }, label: 'Devin', connected: true }], false),
 ];
 
-test('the bot thinks on the first account that is signed in and on', () => {
-  assert.equal(whyNotThinking(HARNESSES, [], 'codex'), 'Sign in first.');
-  assert.deepEqual(firstToThink(HARNESSES, allow([], [MAIN], false)), ALT);
-  assert.equal(firstToThink(HARNESSES, allow([], [MAIN, ALT], false)), undefined);
+test('the bot thinks on the first available signed-in account', () => {
+  assert.equal(whyNotThinking(HARNESSES, 'codex'), 'Sign in first.');
+  assert.deepEqual(firstToThink(HARNESSES), MAIN);
+  assert.equal(firstToThink(HARNESSES.filter(({ provider }) => provider !== 'droid')), undefined);
 });
 
 test('a plan that is slow to read keeps its last reading until that starts over', () => {

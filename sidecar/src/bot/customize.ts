@@ -18,7 +18,7 @@ import type { HarnessLimitRow } from '../providers/harnessLimits.js';
 import { STANDARD_POOL } from '../providers/droid/factoryUsage.js';
 import { harnessNames } from '../providers/harnessNames.js';
 import { bindingWindowOf, evaluateLoginQuota, labelForLogin, supportsEffort } from './botRouter.js';
-import { harnessRoles, isLoginEnabled, sameLogin } from './botRoles.js';
+import { harnessRoles, sameLogin } from './botRoles.js';
 import type { BotHomeHost } from './BotRuntime.js';
 import { folderKind } from './childFolder.js';
 import {
@@ -282,11 +282,7 @@ export async function checkDelegation(
   current: Readonly<BotDelegation>,
   host: Pick<BotHomeHost, 'catalog' | 'loginStatus' | 'canRunHome' | 'readAltLogin'>,
 ): Promise<BotDelegationUpdate> {
-  const { logins, pins, depthModels } = input;
-  requireDistinct(
-    logins.map(({ login }) => loginKey(login)),
-    'List each account once.',
-  );
+  const { pins, depthModels } = input;
   requireDistinct(
     pins.map(({ kind }) => kind),
     'Pin each kind of work once.',
@@ -295,16 +291,14 @@ export async function checkDelegation(
     depthModels.map(({ login, depth }) => `${loginKey(login)}:${depth}`),
     'Choose one model per account and depth.',
   );
-  const newPins = added(pins, current.pins);
-  const choices: ModelChoice[] = [...newPins, ...added(depthModels, current.depthModels)];
-  for (const { login } of newPins) {
-    if (login && !isLoginEnabled(login, input))
-      throw invalid(`Let Bot use ${labelForLogin(login, false)} before pinning work to it.`);
-  }
+  const choices: ModelChoice[] = [
+    ...added(pins, current.pins),
+    ...added(depthModels, current.depthModels),
+  ];
   if (choices.some(({ modelId }) => modelId !== undefined)) {
     const harnesses = await readHarnesses(host, await host.catalog());
     const accounts = harnesses.flatMap((harness) => harness.accounts);
-    await Promise.all(choices.map((choice) => requireOffered(accounts, choice, input, host)));
+    await Promise.all(choices.map((choice) => requireOffered(accounts, choice, host)));
   }
   const workspaces = await Promise.all(
     input.workspaces.map(async (path) =>
@@ -329,19 +323,18 @@ interface ModelChoice {
 }
 
 /**
- * Refuses a model unless an account this delegation may use offers it. An Alt
+ * Refuses a model unless an available account offers it. An Alt
  * account answers with the list routing reads, and only when no other settles
  * it. Any other account that lists none yet proves nothing.
  */
 async function requireOffered(
   accounts: readonly Account[],
   { login, modelId, reasoningEffort: effort }: ModelChoice,
-  delegation: BotDelegationUpdate,
   host: Pick<BotHomeHost, 'readAltLogin'>,
 ): Promise<void> {
   if (!modelId) return;
-  const matching = accounts.filter((item) =>
-    login ? sameLogin(item.login, login) : !item.reason && isLoginEnabled(item.login, delegation),
+  const matching = accounts.filter(
+    (item) => !item.reason && (!login || sameLogin(item.login, login)),
   );
   const others = matching.filter((item) => !item.login.droidProfile);
   if (others.some(({ models }) => models.length === 0)) return;

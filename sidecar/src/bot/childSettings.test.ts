@@ -39,14 +39,6 @@ async function runningChild(t: TestContext, start: Partial<ChildStartInput>) {
   const f = await fixture(t);
   const { host, service, quota } = f;
   f.setQuotaReader(() => [quota, droidQuota(quota)]);
-  const { revision, ...delegation } = service.readRecord().delegation;
-  await service.updateDelegation(revision, {
-    ...delegation,
-    logins: (['codex', 'droid'] as const).map((provider) => ({
-      login: { provider },
-      enabled: true,
-    })),
-  });
   host.catalog = () =>
     Promise.resolve([
       {
@@ -108,7 +100,7 @@ async function runningChild(t: TestContext, start: Partial<ChildStartInput>) {
         text: 'Go on.',
         ...(now && { when: 'now' }),
       }),
-    delegate: async (change: Partial<typeof delegation>) => {
+    delegate: async (change: Partial<ReturnType<typeof service.readRecord>['delegation']>) => {
       const { revision: expected, ...current } = service.readRecord().delegation;
       await service.updateDelegation(expected, { ...current, ...change });
     },

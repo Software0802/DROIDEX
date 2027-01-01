@@ -17,7 +17,6 @@ import {
 import { PROVIDER_LABELS } from '../../features/providers/providerIdentity';
 
 type Harnesses = BotSnapshot['customize'];
-type Logins = BotDelegation['logins'];
 export type BotModel = BotHarnessOption['models'][number];
 
 export const loginKey = ({ provider, droidProfile }: BotLogin) =>
@@ -40,52 +39,31 @@ export function accountName(harnesses: Harnesses, login: BotLogin): string {
 export const isFor = (pin: BotDelegation['pins'][number], login: BotLogin) =>
   pin.login !== undefined && sameLogin(pin.login, login);
 
-/** An account with no entry is on. */
-export function isOn(logins: Logins, login: BotLogin): boolean {
-  return logins.find((entry) => sameLogin(entry.login, login))?.enabled ?? true;
-}
-
-export function allow(logins: Logins, which: BotLogin[], enabled: boolean): Logins {
-  return [
-    ...logins.filter(({ login }) => !which.some((one) => sameLogin(one, login))),
-    ...which.map((login) => ({ login, enabled })),
-  ];
-}
-
 /** An agent's accounts that are signed in. */
 export function signedIn(harnesses: Harnesses, provider: ProviderKind): BotLogin[] {
   const accounts = harnessOf(harnesses, provider)?.logins ?? [];
   return accounts.filter(({ connected }) => connected).map(({ login }) => login);
 }
 
-/** The ones of them you let the bot use. */
-export function usable(harnesses: Harnesses, logins: Logins, provider: ProviderKind): BotLogin[] {
-  return signedIn(harnesses, provider).filter((login) => isOn(logins, login));
-}
-
-/** Everyone signed in and switched on. */
-export function onTheTeam(harnesses: Harnesses, logins: Logins): ProviderKind[] {
-  return BOT_HARNESSES.filter((agent) => usable(harnesses, logins, agent).length > 0);
+/** The agents that have a signed-in account. */
+export function signedInAgents(harnesses: Harnesses): ProviderKind[] {
+  return BOT_HARNESSES.filter((agent) => signedIn(harnesses, agent).length > 0);
 }
 
 /** Why the bot cannot think with this agent, or null when it can. */
-export function whyNotThinking(
-  harnesses: Harnesses,
-  logins: Logins,
-  agent: BotHomeHarness,
-): string | null {
+export function whyNotThinking(harnesses: Harnesses, agent: BotHomeHarness): string | null {
   const harness = harnessOf(harnesses, agent);
   if (!harness || signedIn(harnesses, agent).length === 0)
     return harness?.logins.at(0)?.reason ?? 'Not set up';
   const role = harness.roles.find((one) => one.role === 'home');
   if (role?.available === false) return role.reason ?? 'It cannot run the bot';
-  return usable(harnesses, logins, agent).length > 0 ? null : 'Not on the team';
+  return null;
 }
 
-/** The first agent that can do the bot's thinking, on an account that is on. */
-export function firstToThink(harnesses: Harnesses, logins: Logins): BotLogin | undefined {
-  const agent = BOT_HOME_HARNESSES.find((one) => whyNotThinking(harnesses, logins, one) === null);
-  return agent && usable(harnesses, logins, agent).at(0);
+/** The first signed-in agent that can do the bot's thinking. */
+export function firstToThink(harnesses: Harnesses): BotLogin | undefined {
+  const agent = BOT_HOME_HARNESSES.find((one) => whyNotThinking(harnesses, one) === null);
+  return agent && signedIn(harnesses, agent).at(0);
 }
 
 /** What the bot runs on, with what else that agent offers. */

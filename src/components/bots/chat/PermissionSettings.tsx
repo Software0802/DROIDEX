@@ -9,7 +9,6 @@ import { AUTONOMY_LABELS } from '../../../lib/autonomy';
 import { Menu } from '../../ui/Menu';
 import { Row, RowCaret } from '../../ui/Row';
 import { attempt, saveDelegation } from './act';
-import { SettingsGroup } from './SettingsGroup';
 
 const LEVELS: readonly Autonomy[] = ['off', 'low', 'medium', 'high'];
 const DETAILS: Record<(typeof LEVELS)[number], string> = {
@@ -34,7 +33,7 @@ export function PermissionSettings({ snapshot }: { snapshot: BotSnapshot }) {
       await attempt(saveDelegation(bot, { anyFolder: false, workspaces: [...workspaces, folder] }));
   };
   return (
-    <SettingsGroup>
+    <>
       <Row
         ref={permissionRow}
         icon={<ShieldCheck />}
@@ -130,12 +129,6 @@ export function PermissionSettings({ snapshot }: { snapshot: BotSnapshot }) {
           </Menu.Item>
         )}
       </Menu>
-      <p className="px-3 text-body text-muted">
-        Changing permissions or folders stops this Bot’s current work. It can continue afterward.
-      </p>
-      <p className="px-3 text-body text-muted">
-        On Windows or Codex versions older than 0.180, other Bots’ saved files may be readable.
-      </p>
-    </SettingsGroup>
+    </>
   );
 }

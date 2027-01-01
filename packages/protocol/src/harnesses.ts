@@ -37,8 +37,6 @@ export interface HarnessBot {
   routeOrder: number;
   /** What a user may call it besides its id and name. */
   aliases: readonly string[];
-  /** What Bot says as the harness joins during its welcome. */
-  welcome: string;
   /** Null when only Bot's children can run here. */
   home: { scope: string; welcome: string } | null;
   readerScope: string;
@@ -271,7 +269,6 @@ export const HARNESSES = {
     bot: {
       routeOrder: 3,
       aliases: [],
-      welcome: 'Droid’s in. This will be fun.',
       home: { scope: GATED_HOME, welcome: 'Droid it is. Plenty to choose from.' },
       readerScope:
         'Read/Grep/Glob/LS and web, autonomy off, Bot-only Factory home (droidex-bot reader)',
@@ -334,7 +331,6 @@ export const HARNESSES = {
     bot: {
       routeOrder: 2,
       aliases: ['claude-code'],
-      welcome: 'Claude Code’s in. Glad to have you.',
       home: { scope: GATED_HOME, welcome: 'Claude Code it is. Oh, that’s nice in here.' },
       readerScope: 'Read/Glob/Grep and web, strict MCP (droidex-bot reader)',
       writerScope: GATED_WRITER,
@@ -403,7 +399,6 @@ export const HARNESSES = {
     bot: {
       routeOrder: 1,
       aliases: [],
-      welcome: 'Codex is in. Good to see you.',
       home: { scope: SANDBOXED, welcome: 'Codex it is. I can work with this.' },
       readerScope:
         'Read-only sandbox and web search, approvals never, outside MCP servers off (droidex-bot reader)',
@@ -467,7 +462,6 @@ export const HARNESSES = {
     bot: {
       routeOrder: 5,
       aliases: [],
-      welcome: 'Devin’s in. Nice to have you.',
       home: null,
       readerScope: 'Ask mode, every command refused (droidex-bot reader)',
       writerScope: GATED_WRITER,
@@ -540,7 +534,6 @@ export const HARNESSES = {
     bot: {
       routeOrder: 4,
       aliases: ['open code', 'open-code'],
-      welcome: 'OpenCode’s in. Come on over.',
       home: null,
       readerScope: 'Read/glob/grep/list and web, all else denied (droidex-bot reader)',
       writerScope: GATED_WRITER,
@@ -596,7 +589,6 @@ export const HARNESSES = {
     bot: {
       routeOrder: 6,
       aliases: ['github copilot', 'copilot cli'],
-      welcome: 'Copilot’s in. Room for one more?',
       home: { scope: GATED_HOME, welcome: 'Copilot it is. Happy to fly this one.' },
       readerScope: GATED_READER,
       writerScope: GATED_WRITER,
@@ -695,7 +687,6 @@ export const HARNESSES = {
     bot: {
       routeOrder: 7,
       aliases: [],
-      welcome: 'Grok’s in. Hello there.',
       home: { scope: GATED_HOME, welcome: 'Grok it is. Let’s see what you’ve got.' },
       readerScope: GATED_READER,
       writerScope: GATED_WRITER,
@@ -784,7 +775,6 @@ export const HARNESSES = {
     bot: {
       routeOrder: 8,
       aliases: ['agy'],
-      welcome: 'Antigravity’s in. Things are looking up.',
       home: { scope: GATED_HOME, welcome: 'Antigravity it is. Light on my feet.' },
       readerScope: GATED_READER,
       writerScope: GATED_WRITER,

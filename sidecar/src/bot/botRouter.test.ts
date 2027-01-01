@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -28,6 +28,8 @@ import {
   type BotProviderAvailability,
   type BotRouteInput,
 } from './botRouter.js';
+
+import { BotStore, newBotRecord } from './botStore.js';
 
 const NOW = 1_000_000;
 const FRESH_AT = NOW - 5_000;
@@ -106,7 +108,6 @@ const DROID_LOOKALIKE_STANDARD = model(
 );
 
 const delegation = (overrides: Partial<BotDelegationPolicy> = {}): BotDelegationPolicy => ({
-  logins: [],
   pins: [],
   depthModels: [],
   unmetered: false,
@@ -252,7 +253,7 @@ test('effortForDepth maps standard, deep (below max), and light across advertise
   assert.equal(effortForDepth({ supportedReasoningEfforts: [] }, 'deep'), undefined);
 });
 
-test('user pins, depthModels, and disabled logins override routing without silent substitution', () => {
+test('user pins and depthModels override routing without silent substitution', () => {
   const limits = [
     limitRow({ harness: 'claude', observedAt: FRESH_AT, windows: [win(60, RESET_2H)] }),
     limitRow({ harness: 'codex', observedAt: FRESH_AT, windows: [win(10, RESET_1H)] }),
@@ -325,18 +326,6 @@ test('user pins, depthModels, and disabled logins override routing without silen
   assert.equal(
     depthConfigured.skipped.find((s) => s.login.provider === 'codex')?.blockReason,
     'model-unavailable',
-  );
-
-  // Disabled login is skipped with login-disabled.
-  const disabled = route({
-    kind: 'write',
-    delegation: delegation({ logins: [{ login: { provider: 'codex' }, enabled: false }] }),
-    limits,
-  });
-  assert.deepEqual(candidateProviders(disabled), ['claude']);
-  assert.equal(
-    disabled.skipped.find((s) => s.login.provider === 'codex')?.blockReason,
-    'login-disabled',
   );
 });
 
@@ -695,7 +684,25 @@ test('admitRouteCandidate integrates with BotService admission, rechecks policy,
     () => false,
     storedDroidLogin,
   );
+  // A profile saved before account switches were removed can still route to those accounts.
+  const stored = newBotRecord();
+  const store = new BotStore(directory);
+  await mkdir(join(directory, 'bot'));
+  await writeFile(
+    store.path,
+    JSON.stringify({
+      version: 2,
+      bot: {
+        ...stored,
+        delegation: {
+          ...stored.delegation,
+          logins: [{ login: { provider: 'codex' }, enabled: false }],
+        },
+      },
+    }),
+  );
   const service = await BotService.open(directory, () => {}, limits);
+  assert.equal(Object.hasOwn(service.readRecord().delegation, 'logins'), false);
   const avail = { codex: availability().codex, claude: availability().claude };
   const routeFromService = (
     rows: readonly HarnessLimitRow[],
@@ -723,17 +730,11 @@ test('admitRouteCandidate integrates with BotService admission, rechecks policy,
   ) => admitRouteCandidate({ service, kind, candidate });
 
   const firstRead = await limits.read(undefined, { immediate: true });
-  // Disabling a login or changing pins between route and admission refuses without consuming the sample.
+  // Changing pins between route and admission refuses without consuming the sample.
   const codexCandidate = routeFromService(firstRead.harnesses, 'review').candidates.find(
     (c) => c.login.provider === 'codex',
   );
   assert.ok(codexCandidate);
-
-  await updateDelegation({ logins: [{ login: { provider: 'codex' }, enabled: false }] });
-  const disabledResult = await admit('review', codexCandidate);
-  assert.equal(disabledResult.admitted, false);
-  assert.equal(disabledResult.blockReason, 'login-disabled');
-  assert.equal(service.readRecord().admission.admittedAt['codex'], undefined);
 
   for (const pins of [
     [{ kind: 'review' as const, login: { provider: 'claude' as const } }],
@@ -746,7 +747,7 @@ test('admitRouteCandidate integrates with BotService admission, rechecks policy,
       },
     ],
   ]) {
-    await updateDelegation({ logins: [], pins });
+    await updateDelegation({ pins });
     const pinRefused = await admit('review', codexCandidate);
     assert.equal(pinRefused.admitted, false);
     assert.equal(pinRefused.blockReason, 'not-pinned');
@@ -755,18 +756,19 @@ test('admitRouteCandidate integrates with BotService admission, rechecks policy,
 
   await updateDelegation({ pins: [] });
 
-  // Turning the account off while service.admit awaits a quota refresh still refuses the launch.
+  // A different pin while service.admit awaits a quota refresh still refuses the launch.
   const claudeReader = routeFromService(firstRead.harnesses, 'review').candidates.find(
     (c) => c.login.provider === 'claude',
   );
   assert.ok(claudeReader);
   claudeReadHook = async () => {
-    await updateDelegation({ logins: [{ login: { provider: 'claude' }, enabled: false }] });
+    await updateDelegation({ pins: [{ kind: 'review', login: { provider: 'codex' } }] });
   };
   t.mock.timers.tick(SAMPLE_FRESH_MS + 5_000);
   const midFlightRevoked = await admit('review', claudeReader);
   assert.equal(midFlightRevoked.admitted, false);
-  assert.equal(midFlightRevoked.blockReason, 'login-disabled');
+  assert.equal(midFlightRevoked.blockReason, 'not-pinned');
+  await updateDelegation({ pins: [] });
 
   // One reading admits several turns while there is room under the line.
   t.mock.timers.tick(5_000);

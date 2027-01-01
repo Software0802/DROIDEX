@@ -293,9 +293,9 @@ For a permission, `result` does not prove the action ran. Refusals carry display
 
 | Part | Rules |
 |---|---|
-| Accounts | `customize[]` lists each harness with its `logins`, `roles` and `models`. The switch is `delegation.logins[] { login, enabled }`; no entry means on, for Home and children alike. The account Home runs on cannot be turned off: `refused`, with the reason. For Droid, `models` is the main account's list. An Alt account's own list is checked on save, which can take 10 s and be refused. |
+| Accounts | `customize[]` lists each harness with its `logins`, `roles` and `models`. Bot uses installed agents with a ready account. Older profiles can still be opened and any saved account switches are ignored. For Droid, `models` is the main account's list. An Alt account's own list is checked on save, which can take 10 s and be refused. |
 | Roles | `home`, `reader`, `writer`. `scope` is a technical note, not display text. When `available` is false, show `reason`. Every harness runs readers and writers. Bot itself runs on Codex, Claude Code and Droid. |
-| Pins | One per kind of work (`implement`, `review`, `investigate`, `write`): `{ kind, login?, modelId?, reasoningEffort? }`. Without one, Bot chooses. With one, that work waits for that account, so take its pins along when the user turns an account off. |
+| Pins | One per kind of work (`implement`, `review`, `investigate`, `write`): `{ kind, login?, modelId?, reasoningEffort? }`. Without one, Bot chooses. With one, that work waits for that account to be available. |
 | Depth models | `{ login, depth: 'deep' or 'standard' or 'light', modelId }` |
 | Folders | `workspaces`: absolute paths, each the root of a Git checkout or a folder outside Git. Pick with `pickDirectory()` (`src/lib/desktop.ts`). Bot adds the folders of the sidebar, temporary ones and its own when it first works there, so the list grows by itself. Do not present it as something to set up. One the user removes comes back only when they say so. |
 | Any folder | `anyFolder`, on by default: Bot may work in every folder without asking first, except those the user took from it. Save `anyFolder: false` to go back to asking. DROIDEX's own data and the home folder itself stay closed, so do not promise every folder. |

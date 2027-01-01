@@ -23,7 +23,12 @@ test('Bot starts a Project in a folder the user opened, and its words reach the 
     service,
     requireCurrent: () => undefined,
     turn: () => ({ deliveryId: 'delivery', memoryRevision: 0 }),
-    host: { projects: () => ({ projects, runtime }), leadSaid: () => Promise.resolve('Planned.') },
+    host: {
+      projects: () => ({ projects, runtime }),
+      leadSaid: () => Promise.resolve('Planned.'),
+      loginStatus: ({ provider }: { provider: string }) =>
+        Promise.resolve({ readiness: provider === 'droid' ? 'ready' : 'missing', models: [] }),
+    },
     children: {
       enterFolder: (folder: string) =>
         folder.endsWith('private')
@@ -38,6 +43,10 @@ test('Bot starts a Project in a folder the user opened, and its words reach the 
     },
   } as unknown as HomeToolContext);
   const start = { name: 'Site', goal: 'Ship the site', lead: { harness: 'droid' } };
+  await assert.rejects(
+    tools.project_start({ ...start, lead: { harness: 'codex' }, folder: join(h.home, 'private') }),
+    /Codex is not ready/,
+  );
   await assert.rejects(
     tools.project_start({ ...start, folder: join(h.home, 'private') }),
     /has not let you work in/,

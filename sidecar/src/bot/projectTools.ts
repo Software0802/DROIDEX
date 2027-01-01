@@ -1,11 +1,10 @@
 import { canonicalPath } from '../filesystemPaths.js';
-import type { BotLogin, ProjectView, ProviderKind } from '@droidex/protocol';
+import type { ProjectView, ProviderKind } from '@droidex/protocol';
 import { errMsg } from '../errors.js';
 import type { Visitor } from '../projects/projectAccess.js';
 import type { ProjectRuntime } from '../projects/ProjectRuntime.js';
 import { gateAsk, type ProjectService } from '../projects/ProjectService.js';
 import type { BotToolHandler } from './botMcpServer.js';
-import { isLoginEnabled } from './botRoles.js';
 import { labelForLogin } from './botRouter.js';
 import type { HomeToolContext } from './botTools.js';
 import { FolderGrantError } from './childFolder.js';
@@ -110,10 +109,11 @@ async function startProject(
   requireTurn();
   const { projects } = openProjects(context);
   // Checked before the folder is opened to Bot, so a refusal leaves nothing changed.
-  requireLogin(context, { provider: lead.harness });
+  const selectedLead = await chosenLead(context, lead);
+  requireTurn();
   const cwd = await enterFolder(context, folder, requireTurn);
   const { id } = await projects.create(
-    { name, goal, cwd, lead: chosenLead(context, lead), openToBots: true },
+    { name, goal, cwd, lead: selectedLead, openToBots: true },
     requireTurn,
   );
   // The goal is what starts the lead.
@@ -144,17 +144,13 @@ export async function enterFolder(
   return cwd;
 }
 
-/** And on what the user lets Bot use. */
-export function requireLogin({ service }: HomeToolContext, login: BotLogin): void {
-  if (service.peek(({ delegation }) => isLoginEnabled(login, delegation))) return;
-  throw new Error(
-    `The user does not let you use ${labelForLogin(login, true)}. Choose another account, or ask them to turn it on for you.`,
-  );
-}
-
-/** Which harnesses the workers of this lead take is the Project's. */
-function chosenLead(context: HomeToolContext, { harness: provider, model }: LeadInput) {
-  requireLogin(context, { provider });
+/** The lead must be ready before opening a folder or changing a Project. */
+async function chosenLead({ host }: HomeToolContext, { harness: provider, model }: LeadInput) {
+  const status = await host?.loginStatus({ provider });
+  if (status?.readiness !== 'ready')
+    throw new Error(
+      status?.message ?? `${labelForLogin({ provider }, false)} is not ready or not signed in.`,
+    );
   return { provider, ...(model !== undefined && { modelId: model }) };
 }
 
@@ -195,10 +191,11 @@ async function updateProject(
   };
   requireChange();
   const { projects, runtime } = openProjects(context);
-  if (lead) requireLogin(context, { provider: lead.harness });
+  const selectedLead = lead && (await chosenLead(context, lead));
+  requireChange();
   if (name !== undefined) await projects.rename(projectId, name);
   requireChange();
-  if (lead) await runtime.setLead(projectId, chosenLead(context, lead));
+  if (selectedLead) await runtime.setLead(projectId, selectedLead);
   requireChange();
   if (archived !== undefined) await runtime.archive(projectId, archived);
   requireChange();

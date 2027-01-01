@@ -22,7 +22,7 @@ if ($LASTEXITCODE -ge 8) { throw "Could not copy source for the standard account
 $nodePath = Split-Path (Get-Command node.exe).Source
 $gitPath = Split-Path (Get-Command git.exe).Source
 $hostSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$protectedRoot = Join-Path $env:LOCALAPPDATA 'DROIDEX host credential probe'
+$protectedRoot = Join-Path $env:RUNNER_TEMP 'DROIDEX host credential probe'
 New-Item -ItemType Directory -Force -Path $protectedRoot | Out-Null
 icacls.exe $protectedRoot /inheritance:r /grant:r "*${hostSid}:(OI)(CI)F" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the synthetic host credential.' }
@@ -46,6 +46,9 @@ $run = {
   New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
   $env:npm_config_cache = Join-Path $env:LOCALAPPDATA 'droidex-test-npm'
   $env:DROIDEX_USER_DATA_DIR = Join-Path $env:LOCALAPPDATA 'droidex-test-profile'
+  $env:DROIDEX_DISABLE_USAGE_ANALYTICS = '1'
+  $env:GIT_TERMINAL_PROMPT = '0'
+  $env:GIT_CONFIG_NOSYSTEM = '1'
   $env:ELECTRON_START_URL = 'http://127.0.0.1:4163'
   try {
     $null = [IO.File]::ReadAllText($config.canary)

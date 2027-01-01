@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+env:
+  CI: true
+  HUSKY: '0'
+  PLAYWRIGHT_SKIP_BROWSER_GC: '1'
+
 jobs:
   credential-isolation:
     runs-on: windows-2025
@@ -53,10 +58,6 @@ jobs:
     concurrency:
       group: windows-development-walkthrough-${{ github.ref }}
       cancel-in-progress: false
-    env:
-      CI: true
-      HUSKY: '0'
-      PLAYWRIGHT_SKIP_BROWSER_GC: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -139,13 +140,30 @@ jobs:
           npm run build:renderer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm exec -- playwright test --config tools/windows/playwright.config.mjs
-      - name: Install and start as a standard user
-        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
-        timeout-minutes: 10
-        run: ./tools/windows/check-standard-user.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: windows-development-evidence
           path: windows-evidence/
           retention-days: 7
+
+  standard-user:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    concurrency:
+      group: windows-standard-user-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/sidecar/regression/
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install and start as a standard user
+        run: ./tools/windows/check-standard-user.ps1

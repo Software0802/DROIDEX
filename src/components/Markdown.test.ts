@@ -5,6 +5,7 @@ import { createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { prerenderToNodeStream } from 'react-dom/static';
 import { Markdown, MarkdownTree, markdownFenceOptions } from './Markdown';
+import { StreamingMarkdown } from './StreamingMarkdown';
 import { SpecRenderer } from './SpecRenderer';
 import { resetMarkdownOutputCacheForTest } from '../lib/markdownOutputCache';
 
@@ -151,4 +152,38 @@ test('fences in a language the highlighter knows render as tokens', async () => 
   // Selecting the card copies its text: blank lines must not double.
   const codeText = /<code[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1].replace(/<[^>]+>/g, '');
   assert.equal(codeText, 'const answer = &quot;droid&quot;;\n\nexport { answer };');
+});
+
+test('bold text closes before Chinese prose and punctuation', () => {
+  const html = renderToStaticMarkup(
+    createElement(Markdown, null, '2. **做摘要被拒：**程序让模型压缩历史'),
+  );
+
+  assert.match(html, /<strong[^>]*>做摘要被拒：<\/strong>程序让模型压缩历史/);
+  assert.doesNotMatch(html, /\*\*/);
+});
+
+test('CJK emphasis leaves English, inline code, and links intact', () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      Markdown,
+      null,
+      '**English bold** `**literal**` [**链接**](https://example.test) **标题：**正文',
+    ),
+  );
+
+  assert.match(html, /<strong[^>]*>English bold<\/strong>/);
+  assert.match(html, /<code[^>]*>\*\*literal\*\*<\/code>/);
+  assert.match(html, /<a[^>]*href="https:\/\/example\.test"/);
+  assert.match(html, /<strong[^>]*>链接<\/strong>/);
+  assert.match(html, /<strong[^>]*>标题：<\/strong>正文/);
+});
+
+test('a settled streaming response renders CJK emphasis through the shared parser', () => {
+  const html = renderToStaticMarkup(
+    createElement(StreamingMarkdown, { source: '**标题：**正文', live: false }),
+  );
+
+  assert.match(html, /<strong[^>]*>标题：<\/strong>正文/);
+  assert.doesNotMatch(html, /\*\*/);
 });

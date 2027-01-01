@@ -1,5 +1,6 @@
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
+import { cjkFriendlyExtension } from 'micromark-extension-cjk-friendly';
 
 /** Where the Markdown parser looks for extra syntax. */
 interface ParserData {
@@ -15,5 +16,6 @@ interface ParserData {
 export function remarkGfmParse(this: { data(): object }) {
   const data: ParserData = this.data();
   (data.micromarkExtensions ??= []).push(gfm());
+  (data.micromarkExtensions ??= []).push(cjkFriendlyExtension());
   (data.fromMarkdownExtensions ??= []).push(gfmFromMarkdown());
 }

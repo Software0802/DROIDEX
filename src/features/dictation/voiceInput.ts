@@ -1,10 +1,6 @@
 export const VOICE_SAMPLE_RATE = 16000;
 
-function resampleLinear(
-  input: Float32Array,
-  inputRate: number,
-  outputRate: number,
-): Float32Array {
+function resampleLinear(input: Float32Array, inputRate: number, outputRate: number): Float32Array {
   if (inputRate === outputRate) return input;
   const ratio = inputRate / outputRate;
   const outLength = Math.round(input.length / ratio);

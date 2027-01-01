@@ -458,8 +458,15 @@ export interface BridgeSocket {
   close: (code?: number, reason?: string) => void;
 }
 export type DictationKey = 'AltRight' | 'MetaRight' | 'ControlRight';
-export type DictationSettings = { enabled: boolean; key: DictationKey };
-export type DictationResult = { text: string; tokens: string[]; timestamps: number[] };
+export interface DictationSettings {
+  enabled: boolean;
+  key: DictationKey;
+}
+export interface DictationResult {
+  text: string;
+  tokens: string[];
+  timestamps: number[];
+}
 export interface DictationApi {
   getSettings(): Promise<DictationSettings>;
   setSettings(settings: DictationSettings): Promise<void>;

@@ -121,6 +121,7 @@ async function wakeQueue(
   }
   return {
     id,
+    root,
     prompts,
     problems,
     lead,
@@ -313,21 +314,94 @@ test('a native request retired during dispatch preparation is dropped and the re
   assert.doesNotMatch(p.prompts[0], /Which format/);
 });
 
-test('a lead that cannot be reached is reported once and not retried until kicked', async (t) => {
+/** A queue whose unbound lead has failed to start with `T1 done` waiting. */
+async function failedLaunch(t: TestContext) {
   const p = await wakeQueue(t);
   p.lead.receipt = () => {
-    // As a launch that fails frees its room, which kicks every queue.
-    p.queue.kick(p.id);
-    return Promise.resolve({ status: 'unavailable', error: 'The lead chat is gone.' });
+    // As a launch that fails frees its room, which every queue hears about.
+    p.queue.roomFreed(p.id);
+    return Promise.resolve({ status: 'unavailable', error: 'The lead did not start.' });
   };
   await p.report('T1 done');
   p.advance(COALESCE_MS);
   await p.until(() => p.problems.length === 1);
+  return p;
+}
+
+const accepted = () => Promise.resolve({ status: 'accepted' as const, settled: Promise.resolve() });
+
+test('a lead that did not start is tried again when something new arrives, and takes the backlog once, in order', async (t) => {
+  const p = await failedLaunch(t);
+  p.advance(HOUR);
+  await new Promise((resolve) => realSetTimeout(resolve, 20));
+  assert.equal(p.prompts.length, 1);
+
+  p.lead.receipt = accepted;
+  await p.service.setWake(p.id, {
+    id: 'w1',
+    kind: 'time',
+    at: Date.now() + HOUR,
+    note: 'check CI',
+  });
+  p.advance(HOUR);
+  await p.until(() => p.service.find(p.id)?.wakes.length === 0);
+  await p.until(() => (p.advance(COALESCE_MS), p.service.find(p.id)?.inbox.length === 0));
+  assert.equal(p.prompts.length, 2);
+  assert.match(p.prompts[1] ?? '', /T1 done[\s\S]*check CI/);
+  assert.equal(p.prompts[1]?.match(/T1 done/g)?.length, 1);
+});
+
+test('a lead that keeps failing to start is tried once per new wake and reported once', async (t) => {
+  const p = await failedLaunch(t);
+  for (const [text, attempts] of [
+    ['T2 done', 2],
+    ['T3 done', 3],
+  ] as const) {
+    await p.report(text);
+    await p.until(() => (p.advance(COALESCE_MS), p.prompts.length === attempts));
+    // Another Project's chat starting, or failing to, frees room.
+    p.queue.roomFreed(p.id);
+    p.advance(HOUR);
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+    assert.equal(p.prompts.length, attempts);
+  }
+  assert.deepEqual(p.problems, ['The lead did not start.']);
+  assert.equal(p.service.find(p.id)?.inbox.length, 3);
+});
+
+test('a wake that arrives while the lead is failing to start is tried after it fails', async (t) => {
+  const p = await wakeQueue(t);
+  const receipt = deferred<AutomationDeliveryReceipt>();
+  p.lead.receipt = () => receipt.promise;
+  await p.report('T1 done');
+  p.advance(COALESCE_MS);
+  await p.until(() => p.prompts.length === 1);
+
   await p.report('T2 done');
   p.advance(10 * COALESCE_MS);
-  await p.until(() => p.service.find(p.id)?.inbox.length === 2);
-  assert.deepEqual(p.problems, ['The lead chat is gone.']);
+  p.lead.receipt = accepted;
+  receipt.resolve({ status: 'unavailable', error: 'The lead did not start.' });
+  await p.until(() => (p.advance(COALESCE_MS), p.service.find(p.id)?.inbox.length === 0));
+  assert.equal(p.prompts.length, 2);
+  assert.match(p.prompts[1] ?? '', /T1 done[\s\S]*T2 done/);
+});
+
+test('a restart sends the backlog of a lead that did not start, but not while its Project is paused', async (t) => {
+  const p = await failedLaunch(t);
+  p.queue.close();
+  const store = new ProjectStore(join(p.root, 'projects', 'records.json'));
+  const [record] = await store.load();
+  await store.save([{ ...record, archivedAt: Date.now(), paused: true }]);
+  p.lead.receipt = accepted;
+  await p.restart();
+  p.advance(HOUR);
+  await new Promise((resolve) => realSetTimeout(resolve, 20));
   assert.equal(p.prompts.length, 1);
+
+  await p.service.archive(p.id, false);
+  await p.until(() => (p.advance(COALESCE_MS), p.service.find(p.id)?.inbox.length === 0));
+  assert.equal(p.prompts.length, 2);
+  assert.match(p.prompts[1] ?? '', /T1 done/);
 });
 
 test('a wake the lead may have taken is not sent again when its removal fails to save', async (t) => {

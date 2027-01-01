@@ -1256,7 +1256,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   capacityChanged(): void {
     if (this.closed) return;
     for (const { id } of this.projects.list()) {
-      this.queue.kick(id);
+      this.queue.roomFreed(id);
       this.promoteQueuedWorkers(id, true);
     }
   }

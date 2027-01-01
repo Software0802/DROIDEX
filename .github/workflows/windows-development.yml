@@ -79,6 +79,9 @@ jobs:
       - name: Check worktree paths and process ownership
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
         run: node tools/run-tests.mjs sidecar/src/projects/threadWorkspace.test.ts sidecar/src/processes/windowsProcessLifecycle.test.ts
+      - name: Check ConPTY interruption
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        run: node tools/run-tests.mjs electron/windowsTerminal.test.cjs
       - name: Check Windows Codex credential isolation
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
         run: node tools/windows/check-codex-isolation.mjs

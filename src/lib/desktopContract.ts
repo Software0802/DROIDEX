@@ -604,7 +604,7 @@ export interface DroidexApi {
   gitBranches: (dir: string) => Promise<GitBranchList>;
   gitWorktrees: (dir: string, options?: { live?: boolean }) => Promise<GitWorktree[]>;
   gitWorktreeCleanupSafety: (dir: string) => Promise<GitWorktreeCleanupSafety>;
-  gitWorktreeRemovalLosses: (
+  gitWorktreeRemovalLosses?: (
     dir: string,
   ) => Promise<{ commits: string[]; ignoredFiles: string[] } | null>;
   gitDiffStat: (dir: string, options: { mode: DiffStatMode }) => Promise<GitDiffStat>;

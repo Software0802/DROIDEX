@@ -84,7 +84,7 @@ export async function getGitWorktreeLosses(
   let result: { commits: string[]; ignoredFiles: string[] } | null = null;
   try {
     if (isDesktop() && worktree.path)
-      result = await bridge().gitWorktreeRemovalLosses(worktree.path);
+      result = (await bridge().gitWorktreeRemovalLosses?.(worktree.path)) ?? null;
   } catch {
     // An unavailable check must be visible before the user decides.
   }

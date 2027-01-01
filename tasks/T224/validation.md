@@ -10,6 +10,9 @@
 
 ## 结果
 
+- 本轮确认工作树是 `fix/project-gate-notice-test-t224`，并 fetch 到 fork 的 `integration/droiedx` 最新提交 `57f6fcefd13e383c62aa48140ffc9795b1051d04`。复现脚本的夹具锚点曾因测试格式调整而失效，已同步为当前换行结构。
+- 使用同一隔离 race 时序重新验证：修复前一次以 `waitFor() timed out` 失败；按 `prepare-fixed-repro.mjs` 放行补报保存后连续 5 次通过，断言保持原样。
+- 当前目标测试未提取 race hook 时单次通过。首次沙箱运行因 loopback listener 权限失败，允许后在隔离临时副本和本机测试隔离环境完成复验。
 - 修复前：按 T221 的 `race` 时序运行一次，失败在原 `assert.deepEqual(record().inbox, beforeCommand)`；实际 inbox 中正好有一条合法的 `kind: 'report'` 漏报通知。
 - 修复后：按同一补报状态先落盘、通知送达并从收件箱取走，再记录基准的顺序连续运行 5 次，5/5 通过。原命令、卡片、等待、二次审批、组合命令和取消后的授权断言均未放宽。
 - 将存储状态检查收窄为 `state === 'failed'` 后，最终代码又按修复时序连续 5/5 通过。
@@ -29,6 +32,7 @@
 - `droidex-project-gates-PCQJ65`：第一次修复后 race 时序 5/5 通过的副本。
 - `droidex-project-gates-w46LxA`：类型缩窄后的 race 时序 5/5 通过副本。
 - `droidex-project-gates-4D07ny`：最终紧凑等待断言的 race 时序 5/5 通过副本与源码。
+- `droidex-project-gates-BYYe7P`：本轮修复复现脚本锚点后，未修复时序失败、固定时序连续 5/5 通过的副本。
 - `droidex-project-gates-N6ZMky`、`droidex-project-gates-ODRQz0`、`droidex-project-gates-5jftV5`、`droidex-project-gates-HQzCqr`、`droidex-project-gates-7B4Syx`：早期校正插入位置或复现钩子的失败尝试。
 
 九份临时副本共约 270 MiB，包含可重建的最小源码、编译测试产物和依赖链接；目前保留失败与通过的复验证据。按任务清理规则，待复核与下游使用结束后再逐项申请清理。工作树依赖在 `node_modules/` 和 `sidecar/node_modules/`，使用 `cp -cR` 从 t149 克隆，lockfile 均逐字匹配；它们仍供本任务检查使用。

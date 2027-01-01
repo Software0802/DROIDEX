@@ -33,7 +33,7 @@ const insert = (original, replacement) => {
   source = source.replace(original, () => replacement);
 };
 const originalSetup =
-  '  const { h, requestGate, ask, flush, record, answer, interactions } = await gateWorker(t);';
+  '  const { h, requestGate, ask, flush, record, answer, interactions, projects } =\n    await gateWorker(t);';
 insert(
   originalSetup,
   String.raw`  const order = process.env.PROJECT_FLAKE_ORDER;

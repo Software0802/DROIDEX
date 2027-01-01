@@ -284,5 +284,5 @@ export async function queuedWorker(t: TestContext, missingLaunch: boolean, limit
     assert.equal(task('T5')?.state, 'queued');
     await call('resolve_task', { task: 'T1', summary: 'Verified' });
   }
-  return { ...fixture, call, task, worker, finishDependency };
+  return { ...fixture, call, task, lead, worker, finishDependency };
 }

@@ -58,7 +58,7 @@ function parsePolicy(text: string): {
     !/^[^\s<>@]+@users\.noreply\.github\.com$/i.test(policy.email) ||
     !('baseline' in policy) ||
     typeof policy.baseline !== 'string' ||
-    !/^refs\/heads\//.test(policy.baseline)
+    !policy.baseline.startsWith('refs/heads/')
   )
     throw new Error();
   return {
@@ -102,9 +102,10 @@ export async function configureMemberGit(
     const remotes = await guarded(git(cwd, ['remote', '-v']));
     const selected = remotes.split('\n').some((line) => {
       const url = line.split(/\s+/)[1] ?? '';
-      const match = url.match(
-        /^(?:https:\/\/(?:[^/@]+@)?github\.com(?::443)?\/|ssh:\/\/(?:git@)?(?:github\.com(?::22)?|ssh\.github\.com:443)\/|(?:git@)?github\.com:)([^/]+\/[^/]+?)(?:\.git)?\/?$/i,
-      );
+      const match =
+        /^(?:https:\/\/(?:[^/@]+@)?github\.com(?::443)?\/|ssh:\/\/(?:git@)?(?:github\.com(?::22)?|ssh\.github\.com:443)\/|(?:git@)?github\.com:)([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(
+          url,
+        );
       return match?.[1].toLowerCase() === repository.toLowerCase();
     });
     if (!selected) return;

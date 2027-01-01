@@ -51,11 +51,7 @@ import {
   type StagedLibraryArtifact,
 } from '../../features/library/stagedLibraryArtifacts';
 import { catalogRowKey, mentionsForRows } from './composerCatalog';
-import {
-  submitDraftPrompt,
-  type DraftPromptTarget,
-  type TurnStartingFeedback,
-} from './submitDraftPrompt';
+import type { DraftPromptTarget, TurnStartingFeedback } from './submitDraftPrompt';
 import type { useComposerReferences } from './useComposerReferences';
 import type { useCanvasImageReferences } from './useCanvasImageReferences';
 
@@ -346,7 +342,12 @@ export async function submitComposerPrompt({
   const typed = draft.isTyped && composed === text ? ({ typed: true } as const) : {};
   const canvasContext = references.canvasContext(imageAssetIds);
   if (appSessionId === null) {
-    await submitDraftPrompt({
+    const creation = await import('./submitDraftPrompt').catch(() => {
+      toast.error('Could not load chat creation. Your draft is still here.');
+      return null;
+    });
+    if (!creation || updateInterruptedSubmit()) return;
+    await creation.submitDraftPrompt({
       recovery: destination.tileId
         ? {
             tileId: destination.tileId,
@@ -508,6 +509,7 @@ export async function submitComposerPrompt({
   // A steer into the chat's own turn is pending under this id until the model
   // takes it in.
   const steerId = isLive && mode === 'steer' ? crypto.randomUUID() : undefined;
+  const promptId = `local-${crypto.randomUUID()}`;
   const appendTranscript = () => {
     // A steer shows as pending at once, until the sidecar's own list of
     // pending steers takes over.
@@ -525,7 +527,7 @@ export async function submitComposerPrompt({
       dispatch({
         type: 'SESSION_TRANSCRIPT',
         event: {
-          id: `local-${String(Date.now())}`,
+          id: promptId,
           appSessionId,
           sourceSessionId: 'user',
           role: 'primary',
@@ -543,6 +545,7 @@ export async function submitComposerPrompt({
   const sendCommand = () => {
     try {
       sendToSession(appSessionId, composed, {
+        ...(steerId ? {} : { requestId: promptId }),
         fileBlock,
         ...typed,
         responseFormat,
@@ -556,6 +559,7 @@ export async function submitComposerPrompt({
     } catch (err) {
       turnStarting.stop();
       if (steerId) dropLocalSteers(appSessionId, new Set([steerId]));
+      else dispatch({ type: 'SESSION_SEND_FAILED', appSessionId, requestId: promptId });
       console.error('[PromptInput] sendToSession failed:', err);
     }
   };

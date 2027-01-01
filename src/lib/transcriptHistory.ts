@@ -218,6 +218,7 @@ export function reconcilePrependedTranscript(
   const olderUserText = userPromptTexts(olderPage);
   const olderLastTs = olderPage.at(-1)?.ts ?? 0;
   const supersededEcho = (event: TranscriptEvent) =>
+    !event.unsent &&
     isOptimisticEcho(event) &&
     event.author === 'user' &&
     event.ts <= olderLastTs &&
@@ -315,6 +316,7 @@ export function reconcileRestoredTranscript(
   const firstTs = authoritativePage[0]?.ts ?? 0;
   const lastTs = authoritativePage.at(-1)?.ts ?? 0;
   const supersededEcho = (event: TranscriptEvent) =>
+    !event.unsent &&
     isOptimisticEcho(event) &&
     event.author === 'user' &&
     event.ts <= lastTs &&

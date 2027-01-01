@@ -1,4 +1,4 @@
-import type { PromptFileBlock, ResponseFormat, SessionSummary } from '@droidex/protocol';
+import type { PromptFileBlock, ResponseFormat, ServerEvent, SessionSummary } from '@droidex/protocol';
 import { APP_PROMPT_SUFFIX, assertValidResponseFormat, formatAppPrompt } from './appPrompt.js';
 import { SIDE_CHAT_SUFFIX, formatSideChatPrompt } from './sideChatPrompt.js';
 import { harnessCommand } from './providers/codex/codexTurn.js';
@@ -6,6 +6,25 @@ import { harnessCommand } from './providers/codex/codexTurn.js';
 export interface FramedPrompt {
   text: string;
   fileBlock?: PromptFileBlock;
+}
+
+export function unsentPromptReporter(
+  { appSessionId, requestId }: { appSessionId: string; requestId?: string },
+  emit: (event: ServerEvent) => void,
+) {
+  if (!requestId) return undefined;
+  return {
+    onUnsent: () => {
+      emit({
+        type: 'error',
+        code: 'session.send_failed',
+        appSessionId,
+        requestId,
+        message: 'The message was not sent.',
+        recoverable: true,
+      });
+    },
+  };
 }
 
 /** Frame the request and shift its file list by exactly the guidance appended to it. */

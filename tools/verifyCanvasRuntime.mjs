@@ -26,11 +26,33 @@ import process from 'node:process';
 /** Also read by sidecar/src/canvas/canvasRuntime.ts, which owns its contract. */
 export const CANVAS_RUNTIME_MANIFEST = 'manifest.json';
 
-/** What `file` calls each architecture, in a Mach-O and an ELF binary. */
+/** Native executable architecture labels. */
 export const EXECUTABLE_ARCH = {
   darwin: { arm64: 'arm64', x64: 'x86_64' },
   linux: { arm64: 'ARM aarch64', x64: 'x86-64' },
+  win32: { x64: 'PE x64' },
 };
+
+function verifyExecutable(binary, platform, arch) {
+  const expected = EXECUTABLE_ARCH[platform][arch];
+  if (platform === 'win32') {
+    const bytes = readFileSync(binary);
+    const header =
+      bytes.length >= 64 && bytes.readUInt16LE(0) === 0x5a4d
+        ? bytes.readUInt32LE(0x3c)
+        : bytes.length;
+    if (
+      header + 6 > bytes.length ||
+      bytes.readUInt32LE(header) !== 0x4550 ||
+      bytes.readUInt16LE(header + 4) !== 0x8664
+    )
+      fail(`${binary} is not ${expected}`);
+    return;
+  }
+  if ((statSync(binary).mode & 0o111) === 0) fail(`${binary} is not executable`);
+  const described = execFileSync('/usr/bin/file', [binary], { encoding: 'utf8' });
+  if (!described.includes(expected)) fail(`${binary} is not ${expected}`);
+}
 // victory-vendor embeds these distributions without their package manifests.
 // Keep their reviewed notice inventory when pruning its browser module graph.
 const VICTORY_VENDOR_LICENSES = [
@@ -107,8 +129,7 @@ const FILE_ENTRY = /\.m?js$/;
  * other architecture's.
  */
 export function verifyCanvasRuntime(runtimePath, arch, platform = 'darwin') {
-  const executableArch = EXECUTABLE_ARCH[platform]?.[arch];
-  if (!executableArch) fail(`${arch} is not a packaged architecture`);
+  if (!EXECUTABLE_ARCH[platform]?.[arch]) fail(`${arch} is not a packaged architecture`);
   const root = realpathSync(runtimePath);
   // Its type before its contents: reading a FIFO named manifest.json blocks for
   // as long as nobody writes to it, and the gate would hang rather than refuse.
@@ -144,9 +165,7 @@ export function verifyCanvasRuntime(runtimePath, arch, platform = 'darwin') {
   // no size for it; being there, executable and this architecture's is the
   // contract.
   const binaryPath = join(root, manifest.binary);
-  if ((statSync(binaryPath).mode & 0o111) === 0) fail(`${manifest.binary} is not executable`);
-  const described = execFileSync('/usr/bin/file', [binaryPath], { encoding: 'utf8' });
-  if (!described.includes(executableArch)) fail(`${manifest.binary} is not ${executableArch}`);
+  verifyExecutable(binaryPath, platform, arch);
 
   const foreign = arch === 'arm64' ? 'x64' : 'arm64';
   if (existsSync(join(modulesPath, '@esbuild', `${platform}-${foreign}`)))
@@ -176,7 +195,7 @@ function verifyNotices(manifest) {
   const licenses = expected.filter((path) => isLicense(path) || README_LICENSES.has(path));
   for (const packagePath of packages) {
     let directory = packagePath.slice(0, -'/package.json'.length);
-    if (/^node_modules\/@esbuild\/(?:darwin|linux)-/.test(directory)) {
+    if (/^node_modules\/@esbuild\/(?:darwin|linux|win32)-/.test(directory)) {
       if (!files.has('node_modules/esbuild/LICENSE.md')) fail(`${directory} has no esbuild license`);
       continue;
     }
@@ -225,7 +244,12 @@ function proveLoadable(root, binary) {
     // hold the gate open for as long as it liked. This child is disposable.
     killSignal: 'SIGKILL',
     // Nothing ambient may add a module path or a loader to this child.
-    env: { PATH: '/usr/bin:/bin', ESBUILD_BINARY_PATH: join(root, binary) },
+    env: {
+      ...(process.platform === 'win32'
+        ? { SystemRoot: process.env.SystemRoot }
+        : { PATH: '/usr/bin:/bin' }),
+      ESBUILD_BINARY_PATH: join(root, binary),
+    },
   });
   if (probe.status === 0) return JSON.parse(probe.stdout);
   if (probe.error?.code === 'ETIMEDOUT')
@@ -238,9 +262,10 @@ function proveLoadable(root, binary) {
 const LOAD_PROBE = `
 import { existsSync } from 'node:fs';
 import Module, { createRequire } from 'node:module';
+import { isAbsolute, join, sep } from 'node:path';
 
 const root = process.argv[1];
-const inside = root + '/node_modules/';
+const inside = join(root, 'node_modules') + sep;
 const refuse = (reason) => {
   process.stderr.write(reason + '\\n');
   process.exit(1);
@@ -253,12 +278,12 @@ const refuse = (reason) => {
 const resolveFilename = Module._resolveFilename;
 Module._resolveFilename = function (specifier, ...rest) {
   const resolved = resolveFilename.call(this, specifier, ...rest);
-  if (resolved.startsWith('/') && !resolved.startsWith(inside))
+  if (isAbsolute(resolved) && !resolved.startsWith(inside))
     refuse(specifier + ' resolves outside the runtime, to ' + resolved);
   return resolved;
 };
 
-const runtimeRequire = createRequire(root + '/' + ${JSON.stringify(ANCHOR_FILE)});
+const runtimeRequire = createRequire(join(root, ${JSON.stringify(ANCHOR_FILE)}));
 const fileEntry = ${String(FILE_ENTRY)};
 // resolveEntry in canvasRuntime.ts: a file entry is read inside the directory
 // of the package.json \`require\` would find for its package.
@@ -267,14 +292,14 @@ const packageName = (specifier) =>
 const packageDirectory = (name) => {
   const modules = runtimeRequire.resolve
     .paths(name)
-    ?.find((directory) => existsSync(directory + '/' + name + '/package.json'));
-  return modules === undefined ? null : modules + '/' + name;
+    ?.find((directory) => existsSync(join(directory, name, 'package.json')));
+  return modules === undefined ? null : join(modules, name);
 };
 const resolveEntry = (specifier) => {
   if (fileEntry.test(specifier)) {
     const name = packageName(specifier);
     const directory = packageDirectory(name);
-    const file = directory === null ? null : directory + specifier.slice(name.length);
+    const file = directory === null ? null : join(directory, specifier.slice(name.length + 1));
     if (file === null || !existsSync(file)) refuse(specifier + ' does not resolve');
     if (!file.startsWith(inside)) refuse(specifier + ' resolves outside the runtime, to ' + file);
     return file;

@@ -67,6 +67,7 @@ function readBuildMetadata() {
       posthog: metadata.posthog || {},
       // Set by a package that ships under its own name, such as the Linux one.
       appName: typeof metadata.appName === 'string' ? metadata.appName : '',
+      appUserModelId: typeof metadata.appUserModelId === 'string' ? metadata.appUserModelId : '',
     };
   } catch {
     return {

@@ -1,4 +1,5 @@
 import type { z } from 'zod/v3';
+import type { ProjectMemoryFields } from './projectMemory.js';
 import type {
   projectWorkerViewSchema,
   projectTaskViewSchema,
@@ -210,8 +211,14 @@ export type ProjectContextChange =
   | { kind: 'note'; path?: string; title: string; body: string; baseVersion?: string }
   /** One entry a line, replacing TEAM.md's rules. */
   | { kind: 'instructions'; text: string; baseVersion: string }
-  | { kind: 'remember'; text: string }
-  | { kind: 'forget'; text: string }
+  | {
+      kind: 'remember';
+      text: string;
+      format?: ProjectMemoryFields;
+      replaces?: string;
+      baseVersion?: string;
+    }
+  | { kind: 'forget'; text: string; baseVersion?: string }
   /** How often memory is tidied; null is never. */
   | { kind: 'tidy-every'; days: ProjectTidyDays | null }
   | { kind: 'tidy-now' }

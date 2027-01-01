@@ -146,11 +146,22 @@ export type FeedItem =
       step?: string;
       /** What the fold holds when it is not one turn's work. */
       label?: string;
+      /** A run of consecutive Project worker reports and failed steps. */
+      activity?: ProjectActivityEntry[];
     }
   | CanvasArtifactItem
   | TurnChangesItem
   | TurnPullRequestItem
   | { type: 'turn_skeleton'; key: string; outline: TranscriptTurnOutline };
+
+export interface ProjectActivityEntry {
+  id: string;
+  kind: 'report' | 'failure';
+  title: string;
+  body: string;
+  ts: number;
+  workerId?: string;
+}
 
 // Extraction is cached per tool-args object, so unchanged edits compare equal
 // by identity before any diff line is read.

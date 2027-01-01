@@ -10,8 +10,15 @@ import type {
 } from '@droidex/protocol';
 
 import { approxTokens } from '../library/approxTokens.js';
-import { editTeamLine, parseTeam, setTeamSection } from './formats.js';
+import { parseTeam, setTeamSection } from './formats.js';
 import { localTime } from './localTime.js';
+import {
+  makeMemory,
+  memoryFits,
+  memoryLines,
+  readMemoryEntry,
+  writeMemoryEntry,
+} from './projectMemory.js';
 import { changeTidy, tidyView, userChanged } from './projectTidy.js';
 import type { ProjectService } from './ProjectService.js';
 
@@ -75,7 +82,11 @@ export async function readProjectContext(
   const team = teamFile?.content ?? '';
   const parsed = team ? parseTeam(team) : undefined;
   const instructions = parsed?.ok ? parsed.value.rules : [];
-  const memory = parsed?.ok ? parsed.value.decisions : [];
+  const entries = parsed?.ok ? parsed.value.decisions.map(readMemoryEntry) : [];
+  const memory = entries.map(({ text }) => text);
+  const memoryDetails = Object.fromEntries(
+    entries.flatMap(({ text, details }) => (details ? [[text, details]] : [])),
+  );
   const teamItem = (kind: 'instructions' | 'memory', title: string, text: string) =>
     item({ kind, title, text, ...(teamTime !== undefined && { updatedAt: teamTime }) });
   const fromTeam =
@@ -122,6 +133,7 @@ export async function readProjectContext(
     ...(teamFile && parsed?.ok && { teamVersion: teamFile.version }),
     instructions: instructions.map((rule) => rule.replaceAll('\n', '\n  ')).join('\n'),
     memory,
+    memoryDetails,
     tidy: tidyView(projects.find(projectId) ?? {}, memory),
     every,
     notes: [
@@ -202,14 +214,46 @@ export async function changeProjectContext(
     case 'restore':
       await changeTidy(projects, projectId, change);
       return;
-    default: {
+    case 'instructions': {
+      const { content } = await projects.readFile(projectId, 'TEAM.md');
+      const next = setTeamSection(content, 'rules', entriesOf(change.text));
+      if (next !== content)
+        await projects.writeFile(projectId, 'TEAM.md', next, change.baseVersion);
+      return;
+    }
+    case 'remember':
+    case 'forget': {
       const { content, version } = await projects.readFile(projectId, 'TEAM.md');
-      const next = editedTeam(content, change);
-      const base = change.kind === 'instructions' ? change.baseVersion : version;
-      if (next !== content) await projects.writeFile(projectId, 'TEAM.md', next, base);
-      // A line the user writes again is theirs, even when memory already held it.
-      if (change.kind !== 'instructions')
-        await userChanged(projects, projectId, change.text.trim());
+      if (change.baseVersion !== undefined && change.baseVersion !== version)
+        throw new Error('Memory changed. Reopen the entry and try again.');
+      const lines = memoryLines(content);
+      if (change.kind === 'forget') {
+        if (!lines.delete(change.text)) return;
+        await projects.writeFile(
+          projectId,
+          'TEAM.md',
+          setTeamSection(content, 'decisions', [...lines.values()]),
+          version,
+        );
+        await userChanged(projects, projectId, change.text);
+        return;
+      }
+      const previous = change.replaces === undefined ? undefined : lines.get(change.replaces);
+      const old = previous === undefined ? undefined : readMemoryEntry(previous);
+      const original = old?.details?.original ?? old?.text ?? change.text;
+      const entry = makeMemory(
+        original,
+        old?.details?.source ?? (old ? 'Project memory' : USER),
+        old?.details?.at ?? Date.now(),
+        { format: change.format },
+      );
+      if (old && !old.details && !memoryFits(entry.text, old.text))
+        throw new Error(
+          'Shorten the title or summary so the formatted memory takes no more space.',
+        );
+      const next = writeMemoryEntry(content, entry, change.replaces);
+      if (next !== content) await projects.writeFile(projectId, 'TEAM.md', next, version);
+      await userChanged(projects, projectId, change.replaces ?? entry.text);
     }
   }
 }
@@ -229,26 +273,6 @@ async function changeGoal(
     as: 'message',
   }));
   if (!saved) throw new Error('Restore the Project to change its goal.');
-}
-
-function editedTeam(
-  content: string,
-  change: Extract<ProjectContextChange, { kind: 'instructions' | 'remember' | 'forget' }>,
-): string {
-  if (change.kind === 'instructions')
-    return setTeamSection(content, 'rules', entriesOf(change.text));
-  const line = change.text.trim();
-  if (change.kind === 'remember') {
-    if (line.includes('\n')) throw new Error('Write one line.');
-    return editTeamLine(content, 'decisions', line);
-  }
-  const team = parseTeam(content);
-  if (!team.ok) throw new Error(team.problems.join('\n'));
-  return setTeamSection(
-    content,
-    'decisions',
-    team.value.decisions.filter((entry) => entry !== change.text),
-  );
 }
 
 /** One entry a line; an indented line carries on the one above. */

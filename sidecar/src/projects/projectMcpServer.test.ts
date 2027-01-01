@@ -9,6 +9,7 @@ import type { PrWatchPort } from '../pullRequests/prWatchTools.js';
 import { plan, project, start, toolCaller } from '../testing/leadToolFixture.js';
 
 const watchTools = ['pr_watch_set', 'pr_watch_status'];
+const sharedTools = [...watchTools, 'remember'];
 
 test('the Project server exposes and auto-approves only the tools of its role', async (t) => {
   const { server, id, service } = await project(t);
@@ -44,7 +45,7 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     assert.ok(shouldAutoApproveProjectTool('', `mcp__droidex_project__${name}`, 'lead'));
     assert.equal(
       shouldAutoApproveProjectTool(server.name, name, 'worker'),
-      watchTools.includes(name),
+      sharedTools.includes(name),
     );
     for (const role of ['rescue', undefined] as const)
       assert.ok(!shouldAutoApproveProjectTool(server.name, name, role));
@@ -66,6 +67,7 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     'library_add',
     ...watchTools,
     'read_team',
+    'remember',
     'report',
     'request_gate',
     'write_note',
@@ -75,7 +77,7 @@ test('the Project server exposes and auto-approves only the tools of its role', 
     assert.ok(shouldAutoApproveProjectTool('', `mcp__droidex_project__${name}`, 'worker'));
     assert.equal(
       shouldAutoApproveProjectTool(worker.name, name, 'lead'),
-      watchTools.includes(name),
+      sharedTools.includes(name),
     );
     assert.ok(!shouldAutoApproveProjectTool(worker.name, name, undefined));
     // The rescue agent has its own report, served only on its own server.

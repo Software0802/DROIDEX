@@ -25,7 +25,6 @@ import { projectMark } from './ProjectMarkBadge';
 import { ProjectMarkPicker } from './ProjectMarkPicker';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
 import { ProjectInstructions } from './ProjectInstructions';
-import { ProjectMemoryPage } from './ProjectMemoryPage';
 import { ProjectModels } from './ProjectModels';
 import { ProjectNotificationsPage } from './ProjectNotificationsPage';
 
@@ -55,6 +54,10 @@ const ProjectEnvironmentPage = lazy(async () => ({
 
 const ProjectUsagePage = lazy(async () => ({
   default: (await import('./ProjectUsagePage')).ProjectUsagePage,
+}));
+
+const ProjectMemoryPage = lazy(async () => ({
+  default: (await import('./ProjectMemoryPage')).ProjectMemoryPage,
 }));
 
 const PAGES = {

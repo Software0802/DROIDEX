@@ -1,6 +1,7 @@
 import { z } from 'zod/v3';
 import {
   PROJECT_HARNESSES,
+  PROJECT_MEMORY_CATEGORIES,
   PROJECT_PROTOCOL_VERSION,
   type ProjectEvent,
   type ServerEvent,
@@ -72,6 +73,7 @@ const accessChange = z.discriminatedUnion('kind', [
 ]);
 
 const notePath = z.string().regex(/^notes\/[a-z0-9-]{1,64}\.md$/);
+const memoryText = z.string().min(1).max(100_000);
 const contextChange = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('goal'), text: z.string().trim().min(1).max(20_000) }).strict(),
   z.object({ kind: z.literal('pin'), path: notePath, pinned: z.boolean() }).strict(),
@@ -87,8 +89,23 @@ const contextChange = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('instructions'), text: z.string().max(20_000), baseVersion: id })
     .strict(),
-  z.object({ kind: z.literal('remember'), text: message }).strict(),
-  z.object({ kind: z.literal('forget'), text: message }).strict(),
+  z
+    .object({
+      kind: z.literal('remember'),
+      text: memoryText,
+      format: z
+        .object({
+          title: z.string().max(90),
+          body: z.string().max(300),
+          category: z.enum(PROJECT_MEMORY_CATEGORIES),
+        })
+        .strict()
+        .optional(),
+      replaces: memoryText.optional(),
+      baseVersion: id.optional(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('forget'), text: memoryText, baseVersion: id.optional() }).strict(),
   z
     .object({
       kind: z.literal('tidy-every'),
@@ -97,7 +114,7 @@ const contextChange = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ kind: z.literal('tidy-now') }).strict(),
   z.object({ kind: z.literal('tidy-undo') }).strict(),
-  z.object({ kind: z.literal('restore'), text: message }).strict(),
+  z.object({ kind: z.literal('restore'), text: memoryText }).strict(),
 ]);
 
 const narrowedKind = z.enum([

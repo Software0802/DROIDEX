@@ -539,7 +539,7 @@ const recordShape = {
       lastAt: time.optional(),
       team: z.array(text).optional(),
       seen: z.array(text).optional(),
-      removed: z.array(z.object({ text, at: time }).strict()).optional(),
+      removed: z.array(z.object({ text, at: time, stored: text.optional() }).strict()).optional(),
       undo: z
         .object({ removed: z.array(text), added: z.array(text) })
         .strict()

@@ -24,6 +24,7 @@ export * from './automations.js';
 export { parseCronExpression, type CronField } from './cron.js';
 export { commandLineContains } from './command-line-match.js';
 export * from './projects.js';
+export * from './projectMemory.js';
 export * from './bot.js';
 export * from './pullRequests.js';
 export * from './canvas.js';

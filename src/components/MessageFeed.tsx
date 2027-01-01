@@ -272,7 +272,9 @@ export function MessageFeed({
         changes,
         { foldLiveTurn: density === 'compact', project: project ?? undefined },
       );
-    return asChunkedSequence(project ? feed.filter((item) => !project.hidesItem(item)) : feed);
+    if (!project) return asChunkedSequence(feed);
+    const shown = feed.filter((item) => !project.hidesItem(item));
+    return asChunkedSequence(project.workerNotice ? shown : project.foldActivity(shown));
   }, [providedItems, events, pending, rich, changes, specContent, dockEnabled, density, project]);
   // Rows before the live turn are settled: interrupted calls never receive
   // results, so only the live turn may treat them as in flight.

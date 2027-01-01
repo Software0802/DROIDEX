@@ -728,7 +728,8 @@ Open **Project details → Cleanup → Run preview** to see task branches, workt
 and known task resources. The preview shows why an item is eligible or retained.
 In **Project settings → General**, **Automatically clean up merged tasks** is
 off by default. Confirm once to authorize eligible resources in that Project.
-Turn it off to revoke permission for future actions.
+Turn it off to revoke permission for future cleanup. If you authorized cleanup
+before it included remote branches, turn it off and confirm again to include them.
 
 DROIDEX uses the integration branch's configured remote, a remote named `fork`,
 or the sole configured remote. It checks the merged PR's repository, source
@@ -740,9 +741,14 @@ read-only preview. Authorized sweeps fetch missing target commits.
 Automatic cleanup covers worktrees made for a recorded assignment and temporary
 resources created in its dedicated cleanup directory. Existing dependencies and
 output outside that directory appear as retained where recognized. Test launchers
-can stop instances they still own through their launch handle. GitHub remote
-branches remain available for manual review because the forge's branch deletion
-and open-PR check cannot be committed together.
+can stop instances they still own through their launch handle.
+
+For a merged GitHub task branch, DROIDEX checks open pull requests that use it as
+their source or target and tells Git to delete only the verified tip. It checks
+pull requests again after the push and tries to restore the original commit if
+it finds an affected pull request or cannot verify the result. Restoration only
+creates an absent branch. The task records the repository, branch, original
+commit, and cleanup outcome.
 
 ## The Projects beta
 

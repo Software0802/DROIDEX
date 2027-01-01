@@ -3,10 +3,16 @@ import { statfs } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { worktrees } from '../../../electron/gitWorktrees.cjs';
 import { git } from '../gitWorktrees.js';
-import { cleanupTarget, refreshCleanupTarget } from './cleanupLanding.js';
+import { cleanupTarget, refreshCleanupTarget, type CleanupTarget } from './cleanupLanding.js';
 import { cleanupWorkers } from './projectCleanupPlan.js';
 import { removeCleanupResource, requestTestExit } from './projectCleanupResources.js';
+import {
+  deleteMergedRemoteBranch,
+  restoreRemoteBranch,
+  type RemoteCleanup,
+} from './remoteBranchCleanup.js';
 import type { ProjectService } from './ProjectService.js';
+import type { ProjectRecord, ProjectWorker } from './types.js';
 
 export function restrictsNetwork(
   projects: Pick<ProjectService, 'activeRestrictions'>,
@@ -57,11 +63,54 @@ export class MergedWorktreeCleanup {
     await this.running.get(projectId);
   }
 
+  private async recoverRemoteBranches(
+    record: Readonly<ProjectRecord>,
+    target: CleanupTarget,
+    requireNetwork: () => void,
+  ) {
+    for (const { worker } of cleanupWorkers(record)) {
+      const attempt = worker.remoteCleanup;
+      if (attempt?.state !== 'checking' || attempt.repository !== target.repository) continue;
+      const release = this.host.claimWorker(record.id, worker.id);
+      if (!release) continue;
+      try {
+        requireNetwork();
+        const outcome = await restoreRemoteBranch(
+          record.cwd,
+          target,
+          attempt,
+          attempt.reason ?? 'An interrupted remote cleanup was rolled back.',
+          requireNetwork,
+        );
+        await this.host.projects.setWorkerCleanup(record.id, worker, { remoteCleanup: outcome });
+      } finally {
+        release();
+      }
+    }
+  }
+
   private async reclaimFinished(projectId: string, again: boolean): Promise<void> {
     const { projects } = this.host;
     const record = projects.find(projectId);
-    if (!record || !record.cleanupAuthorization || this.host.isClosed()) return;
+    if (!record || record.archivedAt !== undefined || this.host.isClosed()) return;
+    const members = cleanupWorkers(record);
+    const requireNetwork = () => {
+      const live = projects.find(projectId);
+      if (
+        !live ||
+        live.cwd !== record.cwd ||
+        projects.unsavedRestrictionHold(projectId) ||
+        restrictsNetwork(projects, projectId)
+      )
+        throw new Error('Project restrictions or repository changed during remote cleanup.');
+    };
+    if (members.some(({ worker }) => worker.remoteCleanup?.state === 'checking')) {
+      requireNetwork();
+      const target = await cleanupTarget(record);
+      if (target) await this.recoverRemoteBranches(record, target, requireNetwork);
+    }
     const authorization = record.cleanupAuthorization;
+    if (!authorization) return;
     const current = () => {
       const live = projects.find(projectId);
       return (
@@ -76,13 +125,17 @@ export class MergedWorktreeCleanup {
       );
     };
     if (!current()) return;
-    const workers = cleanupWorkers(record).filter(
+    const remoteEligible = (worker: ProjectWorker) =>
+      authorization.remote === true &&
+      (!worker.remoteCleanup || (again && worker.remoteCleanup.state === 'kept'));
+    const workers = members.filter(
       ({ task, worker }) =>
         task.state === 'done' &&
+        !task.cancelled &&
         worker.state === 'done' &&
         worker.worktree &&
-        worker.cleanup?.state !== 'removed' &&
-        (again || worker.cleanup?.state !== 'kept'),
+        (remoteEligible(worker) ||
+          (worker.cleanup?.state !== 'removed' && (again || worker.cleanup?.state !== 'kept'))),
     );
     if (!workers.length) return;
     await this.host.checkoutSettled(record.cwd);
@@ -106,7 +159,10 @@ export class MergedWorktreeCleanup {
         if (
           !current() ||
           latest?.state !== 'done' ||
+          latest.cancelled ||
           member?.state !== 'done' ||
+          member.pendingStart ||
+          member.queuedLaunch ||
           member.assignmentId !== worker.assignmentId ||
           member.worktree !== worktree ||
           member.branch !== branch ||
@@ -118,42 +174,73 @@ export class MergedWorktreeCleanup {
         const plan = await projects.planWorkerCleanup(projectId, worker.id);
         requireCurrent();
         if (!plan.landing || !plan.registration) {
-          if (worker.cleanup?.state !== 'removing') {
+          if (worker.cleanup?.state !== 'removing' && worker.cleanup?.state !== 'removed') {
             const reason = plan.entries.find((entry) => entry.resourceKind === 'worktree')
               ?.retainReasons[0];
             if (reason)
-              await projects.setWorkerCleanup(projectId, worker, { state: 'kept', reason });
+              await projects.setWorkerCleanup(projectId, worker, {
+                cleanup: { state: 'kept', reason },
+              });
           }
           continue;
         }
-        const worktreeEligible = plan.entries.some(
-          (entry) => entry.resourceKind === 'worktree' && entry.verdict === 'eligible-candidate',
-        );
-        if (
-          !worktreeEligible &&
-          !plan.worktreeGone &&
-          !plan.resources?.length &&
-          !plan.tests?.length
-        )
-          continue;
         const { head, base } = plan.landing;
-        const before = await freeBytes(record.cwd);
-        requireCurrent();
-        if (!plan.worktreeGone) {
-          // Keep the objects reachable after a squash or rebase and subsequent Git GC.
+        const deleteRemote =
+          remoteEligible(worker) &&
+          plan.entries.some(
+            (entry) =>
+              entry.resourceKind === 'remote-branch' && entry.verdict === 'eligible-candidate',
+          );
+        const cleanLocal =
+          worker.cleanup?.state !== 'removed' &&
+          worker.remoteCleanup?.state !== 'checking' &&
+          (plan.worktreeGone === true ||
+            Boolean(plan.resources?.length) ||
+            Boolean(plan.tests?.length) ||
+            plan.entries.some(
+              (entry) =>
+                entry.resourceKind === 'worktree' && entry.verdict === 'eligible-candidate',
+            ));
+        if (!deleteRemote && !cleanLocal) continue;
+        if (deleteRemote || !plan.worktreeGone) {
+          // Keep the source commit reachable for recovery and the task diff after squash or rebase.
           await git(record.cwd, [
             'update-ref',
             `refs/droidex/project-cleanup/${plan.registration.id}`,
             head,
           ]);
           requireCurrent();
+        }
+        if (deleteRemote) {
+          const attempt: RemoteCleanup = {
+            state: 'checking',
+            repository: target.repository,
+            branch,
+            head,
+          };
+          if (!(await projects.setWorkerCleanup(projectId, worker, { remoteCleanup: attempt })))
+            continue;
+          const outcome = await deleteMergedRemoteBranch(
+            record.cwd,
+            target,
+            plan.landing,
+            attempt,
+            requireCurrent,
+            requireNetwork,
+          );
+          await projects.setWorkerCleanup(projectId, worker, { remoteCleanup: outcome });
+          requireCurrent();
+          if (outcome.state === 'restored' || outcome.state === 'checking') continue;
+        }
+        if (!cleanLocal) continue;
+        const before = await freeBytes(record.cwd);
+        requireCurrent();
+        if (!plan.worktreeGone) {
           if (
-            !(await projects.setWorkerCleanup(
-              projectId,
-              worker,
-              { state: 'removing', head, bytes: 0 },
-              { base, head },
-            ))
+            !(await projects.setWorkerCleanup(projectId, worker, {
+              cleanup: { state: 'removing', head, bytes: 0 },
+              changeCommits: { base, head },
+            }))
           )
             continue;
           let checked = await projects.planWorkerCleanup(projectId, worker.id);
@@ -216,10 +303,7 @@ export class MergedWorktreeCleanup {
         const after = await freeBytes(record.cwd);
         const bytes = before !== undefined && after !== undefined ? Math.max(0, after - before) : 0;
         await projects.setWorkerCleanup(projectId, worker, {
-          state: 'removed',
-          head,
-          bytes,
-          at: Date.now(),
+          cleanup: { state: 'removed', head, bytes, at: Date.now() },
         });
       } catch (error) {
         if (current()) console.warn('Could not finish cleanup of a Project worktree:', error);

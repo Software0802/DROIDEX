@@ -245,7 +245,9 @@ test('a merged worker keeps its last observed commit range after reopening and c
   const member = f.service.leadRecord(f.id).tasks[0].workers[0];
   await git(f.repo, ['worktree', 'remove', worker.cwd]);
   assert.equal(
-    await f.service.setWorkerCleanup(f.id, member, { state: 'removed', head, bytes: 0, at: 1 }),
+    await f.service.setWorkerCleanup(f.id, member, {
+      cleanup: { state: 'removed', head, bytes: 0, at: 1 },
+    }),
     true,
   );
   assert.equal((await f.changes()).files.length, 1);

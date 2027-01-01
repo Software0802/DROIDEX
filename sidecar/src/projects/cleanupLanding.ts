@@ -10,7 +10,7 @@ export interface CleanupTarget {
   repository: string;
   branch: string;
 }
-const headRef = (branch: string) => `refs/heads/${branch}`;
+export const headRef = (branch: string) => `refs/heads/${branch}`;
 const oid = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 export const CLEANUP_PATHSPEC = [':(top)**', ':(top,exclude)sidecar/regression'];
 
@@ -47,7 +47,7 @@ async function api(run: GhRunner, cwd: string, endpoint: string): Promise<unknow
   return JSON.parse(await run(['api', '--hostname', 'github.com', endpoint], cwd));
 }
 
-async function remoteHeads(cwd: string, remote: string, branches: string[]) {
+export async function remoteHeads(cwd: string, remote: string, branches: string[]) {
   const output = await git(
     cwd,
     ['ls-remote', '--symref', '--', remote, 'HEAD', ...branches.map(headRef)],
@@ -93,6 +93,7 @@ export async function refreshCleanupTarget(record: Readonly<ProjectRecord>) {
 interface Landing {
   head: string;
   base: string;
+  targetBranch: string;
   targetHead: string;
   remotePath: string;
   remoteExists: boolean;
@@ -145,33 +146,137 @@ export async function cleanupLanding(
     if (remoteHead && remoteHead !== head)
       return keep('The remote task branch has a different tip.');
     const latest = oid.parse(refs.get(headRef(pr.base.ref)));
-    const query = `${endpoint}?state=open&per_page=1`;
-    const globalQuery = encodeURIComponent(`is:open is:pr head:${branch}`);
-    const [asHead, asBase, acrossRepositories] = await Promise.all([
-      api(run, cwd, `${query}&${filter}`),
-      api(run, cwd, `${query}&base=${encodeURIComponent(branch)}`),
-      api(run, cwd, `search/issues?q=${globalQuery}&per_page=1`),
-    ]);
-    const crossRepo = z
-      .object({ incomplete_results: z.boolean(), total_count: z.number().int().nonnegative() })
-      .parse(acrossRepositories);
-    if (crossRepo.incomplete_results)
-      return keep('The search for open pull requests across repositories was incomplete.');
-    if (
-      crossRepo.total_count ||
-      z.array(z.unknown()).parse(asHead).length ||
-      z.array(z.unknown()).parse(asBase).length
-    )
+    if (await branchHasPullRequest(cwd, target, branch, run))
       return keep('An open pull request uses this branch as its head or base.');
     const base = await preservedChange(cwd, head, pr.merge_commit_sha, latest);
     if (!base)
       return keep(
         'The current remote target does not prove that the merged changes are still present.',
       );
-    return { head, base, targetHead: latest, remotePath, remoteExists: remoteHead !== undefined };
+    return {
+      head,
+      base,
+      targetBranch: pr.base.ref,
+      targetHead: latest,
+      remotePath,
+      remoteExists: remoteHead !== undefined,
+    };
   } catch {
     return keep('The remote, open pull requests, or current target commit could not be verified.');
   }
+}
+
+export async function branchHasPullRequest(
+  cwd: string,
+  target: CleanupTarget,
+  branch: string,
+  run = ghRunner(),
+  deletedSince?: string,
+): Promise<boolean> {
+  const repo = target.repository.slice('github.com/'.length);
+  const owner = repo.split('/')[0];
+  const query = `repos/${repo}/pulls?state=open&per_page=1`;
+  const search = async (qualifiers: string) => {
+    const result = z
+      .object({ incomplete_results: z.boolean(), total_count: z.number().int().nonnegative() })
+      .parse(await api(run, cwd, `search/issues?q=${encodeURIComponent(qualifiers)}&per_page=1`));
+    if (result.incomplete_results) throw new Error('GitHub pull request search was incomplete.');
+    return result.total_count > 0;
+  };
+  const list = async (filter: string) => z.array(z.unknown()).parse(await api(run, cwd, filter));
+  const [asHead, asBase, acrossRepositories, closedDuringDelete, baseChanged] = await Promise.all([
+    list(`${query}&head=${encodeURIComponent(`${owner}:${branch}`)}`),
+    list(`${query}&base=${encodeURIComponent(branch)}`),
+    search(`is:open is:pr head:${branch}`),
+    // GitHub can close a PR when its head disappears before the second open-PR check.
+    deletedSince && search(`is:closed is:unmerged is:pr head:${branch} closed:>=${deletedSince}`),
+    deletedSince && pullRequestBaseChanged(run, cwd, repo, branch, deletedSince),
+  ]);
+  return (
+    asHead.length > 0 ||
+    asBase.length > 0 ||
+    acrossRepositories ||
+    closedDuringDelete === true ||
+    baseChanged === true
+  );
+}
+
+async function pullRequestBaseChanged(
+  run: GhRunner,
+  cwd: string,
+  repo: string,
+  branch: string,
+  since: string,
+) {
+  const [owner, name] = repo.split('/');
+  // A PR that GitHub retargeted no longer appears under the original base filter.
+  const query = `query($owner: String!, $name: String!, $since: DateTime!) {
+    repository(owner: $owner, name: $name) {
+      pullRequests(first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
+        pageInfo { hasNextPage }
+        nodes {
+          updatedAt
+          timelineItems(first: 10, since: $since, itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT]) {
+            pageInfo { hasNextPage }
+            nodes {
+              ... on BaseRefChangedEvent { previousRefName }
+              ... on BaseRefDeletedEvent { baseRefName }
+            }
+          }
+        }
+      }
+    }
+  }`;
+  const raw = await run(
+    [
+      'api',
+      '--hostname',
+      'github.com',
+      'graphql',
+      '-f',
+      `query=${query}`,
+      '-f',
+      `owner=${owner}`,
+      '-f',
+      `name=${name}`,
+      '-f',
+      `since=${since}`,
+    ],
+    cwd,
+  );
+  const pageInfo = z.object({ hasNextPage: z.boolean() });
+  const timelineItems = z.object({
+    pageInfo,
+    nodes: z.array(
+      z.union([
+        z.object({ previousRefName: z.string() }),
+        z.object({ baseRefName: z.string().nullable() }),
+      ]),
+    ),
+  });
+  const pulls = z.object({
+    pageInfo,
+    nodes: z.array(z.object({ updatedAt: z.string().datetime(), timelineItems })),
+  });
+  const { data } = z
+    .object({
+      data: z.object({ repository: z.object({ pullRequests: pulls }) }),
+      errors: z.never().optional(),
+    })
+    .parse(JSON.parse(raw));
+  const { nodes, pageInfo: page } = data.repository.pullRequests;
+  const recent = nodes.filter((pr) => Date.parse(pr.updatedAt) >= Date.parse(since));
+  if (
+    (page.hasNextPage && recent.length === nodes.length) ||
+    recent.some((pr) => pr.timelineItems.pageInfo.hasNextPage)
+  )
+    throw new Error('GitHub pull request timeline was incomplete.');
+  return recent.some((pr) =>
+    pr.timelineItems.nodes.some(
+      (event) =>
+        ('previousRefName' in event ? event.previousRefName : event.baseRefName) === branch,
+    ),
+  );
 }
 
 async function mergedPullNumber(run: GhRunner, cwd: string, endpoint: string, head: string) {

@@ -74,8 +74,8 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
   const shot = (name) => page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
   const prompt = async (text) => {
     await page.getByRole('textbox', { name: 'Prompt' }).click();
-    await page.keyboard.insertText(text);
-    await page.keyboard.press('Enter');
+    await page.keyboard.type(text);
+    await click('button', 'Send prompt');
   };
   try {
     await test.step('open the desktop and chat in Chinese through an npm-style CMD launcher', async () => {
@@ -87,9 +87,11 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
           localStorage.setItem(`droid-sidebar-card-seen:${card}`, '1');
       }, repo);
       await page.reload();
+      await click('button', 'New chat in 开发仓库');
       await prompt('你好，Windows');
       await expect(page.getByText('Fake Codex received your message.')).toBeVisible({ timeout: 30_000 });
       await expect.poll(() => recorded(home).some(({ text }) => text?.includes('你好，Windows'))).toBe(true);
+      await expect(page.getByRole('button', { name: 'Start voice mode' })).toBeVisible();
       await shot('1-chat');
     });
 
@@ -106,10 +108,12 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await click('menuitem', 'Terminal');
       const { input, screen } = terminal(page);
       await expect(screen).toHaveText(/\S/);
-      await input.pressSequentially('node -e "console.log(\'waiting-for-cancel\'); setTimeout(()=>{}, 120000)"\n');
+      await input.pressSequentially('node -e "console.log(\'waiting-for-cancel\'); setTimeout(()=>{}, 120000)"');
+      await input.press('Enter');
       await expect(screen.locator('> div').filter({ hasText: /^waiting-for-cancel\s*$/ })).toHaveCount(1);
       await input.press('Control+C');
-      await input.pressSequentially('echo after-cancel\n');
+      await input.pressSequentially('echo after-cancel');
+      await input.press('Enter');
       await expect(screen.locator('> div').filter({ hasText: /^after-cancel\s*$/ })).toHaveCount(1);
       await shot('3-terminal-interrupt');
     });
@@ -144,7 +148,8 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
         ({ input, screen } = terminal(page));
       }
       await expect(screen).toHaveText(/\S/);
-      await input.pressSequentially('git add walkthrough.mjs && git commit -m "Windows walkthrough"\n');
+      await input.pressSequentially('git add walkthrough.mjs && git commit -m "Windows walkthrough"');
+      await input.press('Enter');
       await expect.poll(() => git(worker, 'log', '-1', '--format=%s').trim()).toBe('Windows walkthrough');
       expect(git(worker, 'status', '--porcelain')).toBe('');
       await shot('5-commit');

@@ -160,7 +160,7 @@ test('the Bot and an unattended Project carry on with the window closed', async 
     await page.getByTestId('sidebar-project').filter({ hasText: 'Walk project' }).click();
     await expect(page.getByText('Write the walkthrough note').first()).toBeVisible();
     await inBothThemes(page, 'bg-5-project-done');
-    await page.getByText('Write the walkthrough note', { exact: true }).last().click();
+    await page.getByRole('button', { name: /^Open Write the walkthrough note/ }).last().click();
     await inBothThemes(page, 'bg-6-project-task');
     await dialogInBothThemes(page, 'bg-6-project-after-unattended', async () => {
       await click('button', 'Project options');

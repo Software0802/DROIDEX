@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceScope } from '../../lib/workspaces';
 import { useDocumentVisible } from '../../hooks/useDocumentVisible';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
-import { toast } from '../../lib/toast';
+import { pushToast, toast } from '../../lib/toast';
 import { promptAsDraft } from '../composer-drafts/composerDrafts';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -89,6 +89,7 @@ export function AutomationsView({
   const [query, setQuery] = useState('');
   const dispatch = useStoreDispatch();
   const editor = useStoreSelector((state) => state.automationEditor);
+  const editing = editor !== null;
   const updateEditor = useCallback(
     (update: (current: AutomationEditorState | null) => AutomationEditorState | null) => {
       dispatch({ type: 'UPDATE_AUTOMATION_EDITOR', update });
@@ -180,16 +181,26 @@ export function AutomationsView({
     if (!followManualRunId) return;
     const run = snapshot.runs.find((candidate) => candidate.id === followManualRunId);
     if (!run) return;
-    if (run.appSessionId) {
+    const { appSessionId } = run;
+    if (appSessionId) {
       setFollowManualRunId(null);
-      onOpenSession(run.appSessionId);
+      if (editing) {
+        pushToast(`Started “${run.automation.title}”.`, 'success', 7000, {
+          label: 'Open chat',
+          run: () => {
+            onOpenSession(appSessionId);
+          },
+        });
+      } else {
+        onOpenSession(appSessionId);
+      }
       return;
     }
     if (run.status === 'failed') {
       setFollowManualRunId(null);
       toast.error(run.error ?? 'The automation could not start.');
     }
-  }, [followManualRunId, onOpenSession, snapshot.runs]);
+  }, [editing, followManualRunId, onOpenSession, snapshot.runs]);
 
   const visible = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -259,9 +270,10 @@ export function AutomationsView({
     }
     try {
       await deleteAutomation(automation.id);
-      setPendingDeleteId(null);
-      if (editor?.mode === 'edit' && editor.automation.id === automation.id)
-        updateEditor(() => null);
+      setPendingDeleteId((current) => (current === automation.id ? null : current));
+      updateEditor((current) =>
+        current?.mode === 'edit' && current.automation.id === automation.id ? null : current,
+      );
       toast.success('Automation deleted.');
     } catch (error) {
       showError(error);

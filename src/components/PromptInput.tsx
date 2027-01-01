@@ -2203,7 +2203,7 @@ export default function PromptInput({
               : 'bg-elevated dark:focus-within:bg-gradient-to-b dark:focus-within:from-text/5 dark:focus-within:to-text/5'
           }`}
           // Notices rest above it (ui/Toaster).
-          style={centered ? undefined : { anchorName: '--docked-composer' }}
+          style={centered ? undefined : { anchorName: '--docked-actions' }}
         >
           <InlineInteractions
             appSessionId={appSessionId}

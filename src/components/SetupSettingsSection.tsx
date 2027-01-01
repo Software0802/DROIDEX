@@ -48,6 +48,7 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
   const cliAuto = onboarding?.cliAutoUpdate ?? true;
   const appAuto = onboarding?.localAppAutoUpdate ?? false;
   const signedIn = Boolean(env?.auth.loginPresent) || Boolean(env?.auth.apiKeyConfigured);
+  const cliUpdateFailed = onboard.lastResult?.phase === 'update' && !onboard.lastResult.ok;
 
   const runCheck = async () => {
     setChecking(true);
@@ -80,7 +81,16 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
       <Card className="mb-8">
         <SettingRow
           label="CLI status"
-          description={env?.cli.present ? env.cli.path : 'Not detected on this machine.'}
+          description={
+            <>
+              {env?.cli.present ? env.cli.path : 'Not detected on this machine.'}
+              {cliUpdateFailed && (
+                <span role="status" className="block text-danger">
+                  Droid CLI update failed. Try again.
+                </span>
+              )}
+            </>
+          }
         >
           <div className="flex items-center gap-2">
             <span className="text-body tabular-nums text-muted">

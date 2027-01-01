@@ -18,6 +18,7 @@ import {
   autonomySchema,
   botActivityRowSchema,
   botDecisionViewSchema,
+  decisionIdSchema,
   botFileRefSchema,
   botHomeMessageSchema,
   botHomeSettingsSchema,
@@ -68,7 +69,9 @@ const decisionSchema = botDecisionViewSchema
       // Home's own chat has no binding, and what it asks there is for no commitment.
       subject.kind === 'app-use' || subject.kind === 'native-permission'
         ? (commitmentId === undefined) === (bindingEpoch === undefined)
-        : commitmentId !== undefined && 'chat' in subject === (bindingEpoch !== undefined),
+        : subject.kind === 'delete-bot'
+          ? commitmentId === undefined && bindingEpoch === undefined
+          : commitmentId !== undefined && 'chat' in subject === (bindingEpoch !== undefined),
     'Only child decisions bind to an epoch, and only what Home itself asks to do needs no commitment',
   )
   .refine(
@@ -535,6 +538,7 @@ const recordSchema = botSnapshotSchema
     reminders: true,
     tidy: true,
     createsBots: true,
+    deletesBots: true,
     asksBots: true,
   })
   .extend({
@@ -586,6 +590,9 @@ const recordSchema = botSnapshotSchema
     pinnedAt: counter.nullable().optional(),
     /** Older Bots start with creation enabled. */
     createsBots: z.literal(false).optional(),
+    deletesBots: z.literal(false).optional(),
+    /** Changes when a deletion preview stops describing an idle target. */
+    removalRevision: counter.optional(),
     /** Whether the user lets it put a question to another Bot. */
     asksBots: z.literal(true).optional(),
     sentAsks: z
@@ -602,7 +609,7 @@ const recordSchema = botSnapshotSchema
     /** Absent, the user is told when it writes. */
     notifies: z.literal(false).optional(),
     /** Set before anything of a removed Bot is stopped, so a restart finishes the removal. */
-    removing: z.literal(true).optional(),
+    removing: z.union([z.literal(true), decisionIdSchema]).optional(),
   })
   .strict();
 

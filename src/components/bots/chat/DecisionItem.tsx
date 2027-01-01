@@ -1,6 +1,6 @@
 import type { BotClient } from '../../../features/bot/client';
 import { useBotClient } from '../../../features/bot/bot';
-import { ExternalLink, Monitor } from '@droidex/icons';
+import { ExternalLink, Monitor, Trash } from '@droidex/icons';
 import type { BotDecisionChoice, BotDecisionView, BotSnapshot } from '@droidex/protocol';
 import { PR_STATE_BADGE } from '../../../features/pull-requests/lib/prStateBadge';
 import { shortSha } from '../../../features/pull-requests/lib/prTimeline';
@@ -55,6 +55,30 @@ export function DecisionItem({
       <ChoiceBlock decision={decision} subject={subject} answering={answering} {...placement} />
     );
   if (subject.kind === 'merge') return <MergeCard decision={decision} subject={subject} />;
+  if (subject.kind === 'delete-bot')
+    return (
+      <ApprovalCard
+        icon={Trash}
+        request={{
+          title:
+            decision.state === 'approved' ? `${subject.name} deleted` : `Delete ${subject.name}?`,
+          action:
+            'Its chat and memory will be deleted, and its scheduled work will be turned off. Files and branches will stay where they are.',
+          reason: `Bot ID ${subject.botId}`,
+          state: decision.state,
+        }}
+        from={<Asker snapshot={snapshot} />}
+        closedNote={decision.state === 'expired' ? decision.unavailableReason : undefined}
+        answers={
+          canAnswer(decision)
+            ? [
+                answer(bot, decision, 'Delete Bot', 'danger', 'approve'),
+                answer(bot, decision, 'Keep Bot', 'ghost', 'deny'),
+              ]
+            : []
+        }
+      />
+    );
 
   const from = <Asker chat={subject.chat} jobId={decision.commitmentId} snapshot={snapshot} />;
   // Your yes came too late to be used.
@@ -114,8 +138,8 @@ function Asker({
   jobId,
   snapshot,
 }: {
-  chat: string;
-  jobId: string | undefined;
+  chat?: string;
+  jobId?: string;
   snapshot: BotSnapshot;
 }) {
   const detail = useJobDetail(jobId ?? '', jobId !== undefined);

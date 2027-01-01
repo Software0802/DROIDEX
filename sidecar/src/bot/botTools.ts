@@ -8,6 +8,7 @@ import {
 } from '@droidex/protocol';
 import { canonicalPrRepo } from '../pullRequests/prRepo.js';
 import type { BotCreation } from './botCreation.js';
+import { DELETION_DISABLED } from './botRemoval.js';
 import { SENDING_REFUSED, type BotDesk } from './botHelp.js';
 import type { BotToolHandler } from './botMcpServer.js';
 import type { BotRouteInput } from './botRouter.js';
@@ -203,6 +204,8 @@ export function homeToolHandlers(context: HomeToolContext): Record<string, BotTo
     ask_user: (input) => askUser(context, input as unknown as AskUserInput),
     create_bot: (input, requireRuntime) =>
       createBot(context, input as unknown as BotCreation, itemTurn(context, requireRuntime)),
+    delete_bot: (input, requireRuntime) =>
+      deleteBot(context, input, itemTurn(context, requireRuntime)),
     ask_bot: (input, requireRuntime) => askBot(context, input, itemTurn(context, requireRuntime)),
     ask_bot_cancel: (input) => cancelAsk(context, input as { requestId: string }),
     close_question: async (input) => {
@@ -767,6 +770,21 @@ async function createBot(
   if (!desk || !creating?.messageIds?.length)
     throw new Error('Create a Bot during a Home turn with a message from the user.');
   return desk.create(input, creating.deliveryId, requireTurn);
+}
+
+async function deleteBot(
+  { desk, service, turn }: HomeToolContext,
+  { bot }: { bot?: string },
+  requireTurn: () => void,
+) {
+  requireTurn();
+  const asking = turn();
+  if (!desk || !asking?.messageIds?.length)
+    throw new Error('Request deletion during a Home turn with a message from the user.');
+  if (service.peek(({ deletesBots }) => deletesBots === false)) throw new Error(DELETION_DISABLED);
+  if (bot === undefined) return { bots: desk.others() };
+  const decision = await desk.requestRemoval(bot, asking.deliveryId, requireTurn);
+  return { decisionId: decision.id, state: decision.state, reason: decision.unavailableReason };
 }
 
 /** Without a request it lists who can be asked. The answer comes later, as an update. */

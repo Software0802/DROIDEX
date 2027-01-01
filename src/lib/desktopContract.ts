@@ -55,7 +55,6 @@ import type {
   CreateWorktreeOptions,
   DetectPrResult,
   DiffFileList,
-  DiffScope,
   DiffStatMode,
   FileDiffOptions,
   FileDiffResult,
@@ -610,7 +609,7 @@ export interface DroidexApi {
   gitDiffStat: (dir: string, options: { mode: DiffStatMode }) => Promise<GitDiffStat>;
   gitDiffFiles: (
     dir: string,
-    options: { mode: DiffScope; appSessionId?: string; since?: string },
+    options: Pick<FileDiffOptions, 'mode' | 'appSessionId' | 'since' | 'range'>,
   ) => Promise<DiffFileList>;
   gitFileDiff: (dir: string, options: FileDiffOptions) => Promise<FileDiffResult>;
   gitMarkTurnStart: (

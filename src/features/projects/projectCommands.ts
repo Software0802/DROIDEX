@@ -252,6 +252,16 @@ export function readProjectFile(projectId: string, path: string) {
   }));
 }
 
+export async function readProjectWorkerDiff(projectId: string, workerId: string) {
+  const { diff } = await requestProject('project.worker.diff.result', (requestId) => ({
+    type: 'project.worker.diff.read',
+    requestId,
+    projectId,
+    workerId,
+  }));
+  return diff;
+}
+
 export async function readProjectContext(projectId: string): Promise<ProjectContext> {
   return (
     await requestProject('project.context.result', (requestId) => ({

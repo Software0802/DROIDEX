@@ -126,6 +126,7 @@ export interface ProjectWorker extends Omit<ProjectWorkerView, 'title' | 'cleanu
   worktree?: string;
   branch?: string;
   baseCommit?: string;
+  changeCommits?: { base: string; head: string };
   queuedAt?: number;
   /** A restart may reuse the same session. */
   assignmentId?: string;

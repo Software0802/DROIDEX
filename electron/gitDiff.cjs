@@ -242,7 +242,16 @@ async function hasCommit(root, ref) {
 // A checkout that has since taken in newer default-branch commits counts from
 // where it meets that branch, so the commits it took in are not its changes.
 // Once its own work is merged there too, that point is its tip and shows nothing.
-async function scopeRange(root, scope, appSessionId, since) {
+async function scopeRange(root, scope, { appSessionId, since, range }) {
+  if (scope === 'worktree' && range) {
+    const { base, head } = range;
+    const refs = head === undefined ? [base] : [base, head];
+    if (
+      !refs.every((ref) => typeof ref === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(ref))
+    )
+      throw new Error('Invalid Project change range.');
+    return { args: refs, base, includeUntracked: head === undefined };
+  }
   if (scope === 'worktree' && since) {
     const commit = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(since)
       ? await tryRun(root, ['rev-parse', '--verify', '--quiet', `${since}^{commit}`])
@@ -305,7 +314,10 @@ async function scopeRange(root, scope, appSessionId, since) {
 
 async function diffFiles(dir, options = {}) {
   const scope = normalizeScope(options.mode);
-  const root = await repoRootOf(dir, { requireRoot: options.since !== undefined });
+  const root = await repoRootOf(dir, {
+    requireRoot: options.since !== undefined || options.range !== undefined,
+  });
+  if (!root && options.range) throw new Error('The Project checkout is no longer available.');
   if (!root) return { mode: scope, base: null, files: [] };
   const {
     args,
@@ -314,7 +326,7 @@ async function diffFiles(dir, options = {}) {
     priorUntracked,
     priorUntrackedTruncated,
     priorUntrackedNames,
-  } = await scopeRange(root, scope, options.appSessionId, options.since);
+  } = await scopeRange(root, scope, options);
   if (!args) return { mode: scope, base: null, files: [] };
   const [numstat, raw] = await Promise.all([
     runSoft(root, ['diff', ...args, '--numstat', '-z']),
@@ -354,7 +366,7 @@ async function diffFiles(dir, options = {}) {
       }
     }
   }
-  const readsWorktree = !['staged', 'branch', 'commit'].includes(scope);
+  const readsWorktree = !options.range?.head && !['staged', 'branch', 'commit'].includes(scope);
   await Promise.all(
     files.map(async (file) => {
       // Raw metadata supplies both scoped blob IDs, modes and rename source.
@@ -382,7 +394,10 @@ async function fileDiff(dir, options = {}) {
   const scope = normalizeScope(options.mode);
   const file = options.path;
   const oldPath = options.oldPath || null;
-  const root = await repoRootOf(dir, { requireRoot: options.since !== undefined });
+  const root = await repoRootOf(dir, {
+    requireRoot: options.since !== undefined || options.range !== undefined,
+  });
+  if (!root && options.range) throw new Error('The Project checkout is no longer available.');
   if (!root || !file) return { path: file || null, diff: '', binary: false };
   // Diff paths are repo-relative; anything resolving outside the root (absolute
   // path, ../ escape) would let the --no-index fallback read arbitrary files.
@@ -390,12 +405,7 @@ async function fileDiff(dir, options = {}) {
   if (!isRepoPath(file) || (oldPath && !isRepoPath(oldPath))) {
     return { path: file, diff: '', binary: false };
   }
-  const { args, includeUntracked } = await scopeRange(
-    root,
-    scope,
-    options.appSessionId,
-    options.since,
-  );
+  const { args, includeUntracked } = await scopeRange(root, scope, options);
   if (!args) return { path: file, diff: '', binary: false };
   const ws = options.ignoreWhitespace ? ['-w'] : [];
   // A rename restricted to just the new path can't be paired with its deleted

@@ -426,6 +426,18 @@ export const projectWorkerPlanResultSchema = z.discriminatedUnion('ok', [
   }),
   failure.extend({ type: z.literal('project.worker.plan.result') }),
 ]);
+const gitCommit = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+export const projectWorkerDiffSchema = z.union([
+  z.object({ cwd: nonEmptyStr, since: gitCommit }),
+  z.object({ cwd: nonEmptyStr, range: z.object({ base: gitCommit, head: gitCommit.optional() }) }),
+]);
+export const projectWorkerDiffResultSchema = z.discriminatedUnion('ok', [
+  success.extend({
+    type: z.literal('project.worker.diff.result'),
+    diff: projectWorkerDiffSchema.nullable(),
+  }),
+  failure.extend({ type: z.literal('project.worker.diff.result') }),
+]);
 export const projectFileResultSchema = z.discriminatedUnion('ok', [
   success.extend({
     type: z.literal('project.file.result'),
@@ -855,6 +867,7 @@ export const projectEventSchema = z.union([
   projectFilesResultSchema,
   projectPlanResultSchema,
   projectWorkerPlanResultSchema,
+  projectWorkerDiffResultSchema,
   projectFileResultSchema,
   projectContextResultSchema,
   projectEnvironmentResultSchema,

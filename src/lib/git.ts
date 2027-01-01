@@ -109,9 +109,10 @@ export async function getGitDiffFiles(
   mode: DiffScope,
   appSessionId?: string,
   since?: string,
+  range?: FileDiffOptions['range'],
 ): Promise<DiffFileList> {
   if (!isDesktop() || !dir) return { mode, base: null, files: [] };
-  return bridge().gitDiffFiles(dir, { mode, appSessionId, since });
+  return bridge().gitDiffFiles(dir, { mode, appSessionId, since, ...(range && { range }) });
 }
 
 export async function getGitFileDiff(

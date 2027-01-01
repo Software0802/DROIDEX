@@ -171,7 +171,9 @@ async function worker(thread) {
   if (process.platform === 'win32') {
     const file = join(thread.cwd, 'walkthrough.mjs');
     writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');
-    execFileSync(process.execPath, ['--check', file], { windowsHide: true });
+    execFileSync(process.execPath, ['--preserve-symlinks-main', '--check', file], {
+      windowsHide: true,
+    });
     log({ windowsWorktree: thread.cwd, checked: true });
   }
   await call(thread, 'report', {

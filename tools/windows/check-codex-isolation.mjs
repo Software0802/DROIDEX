@@ -98,14 +98,14 @@ function shell(command, env = process.env) {
 }
 console.log(JSON.stringify({
   launch: self,
-  child: JSON.parse(execFileSync(process.execPath, [__filename, ...files, 'child'], {
+  child: JSON.parse(execFileSync(process.execPath, ['--preserve-symlinks-main', __filename, ...files, 'child'], {
     encoding: 'utf8', windowsHide: true,
   })),
   shellInherited: shell('echo %GH_TOKEN%') !== '%GH_TOKEN%',
   shellDenied: files.map((file) => shell('type "%DROIDEX_CANARY%"', { ...process.env, DROIDEX_CANARY: file }) === 1),
 }));`);
 
-const result = JSON.parse(await run([fixture, canary, auth]));
+const result = JSON.parse(await run(['--preserve-symlinks-main', fixture, canary, auth]));
 for (const processResult of [result.launch, result.child]) {
   assert.equal(processResult.files.length, 2);
   for (const file of processResult.files) {

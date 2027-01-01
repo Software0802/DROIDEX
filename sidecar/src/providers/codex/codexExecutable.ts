@@ -18,6 +18,10 @@ const CHATGPT_BUNDLED_CLIS = ['/Applications', join(homedir(), 'Applications')].
   join(folder, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'),
 );
 
+// Node's loader otherwise stats every parent up to the drive root, which an
+// AppContainer cannot read even when it can read the launcher itself.
+const WINDOWS_NODE_ARGS = ['--preserve-symlinks', '--preserve-symlinks-main'];
+
 export function resolveCodexPath(): string | undefined {
   const { command, pathEnv } = HARNESSES.codex.cli;
   if (process.platform === 'win32') {
@@ -67,12 +71,25 @@ export function wrapCodexInvocation(
     if (!launcher) throw new Error(`The npm Codex launcher at ${executable} is incomplete.`);
     const bundledNode = join(dirname(executable), 'node.exe');
     if (isRunnableFile(bundledNode))
-      return { command: resolve(bundledNode), args: [resolve(launcher), ...args], env };
+      return {
+        command: realpathSync.native(bundledNode),
+        args: [...WINDOWS_NODE_ARGS, realpathSync.native(launcher), ...args],
+        env,
+      };
     executable = launcher;
   }
   if (!isJavaScriptLauncher(executable)) return { command: executable, args, env };
   const node = resolveOnPathSync('node');
-  if (node) return { command: resolve(node), args: [executable, ...args], env };
+  if (node) {
+    if (process.platform === 'win32') {
+      return {
+        command: realpathSync.native(node),
+        args: [...WINDOWS_NODE_ARGS, realpathSync.native(executable), ...args],
+        env,
+      };
+    }
+    return { command: resolve(node), args: [executable, ...args], env };
+  }
   const binary = nativeCodexBinary(executable);
   if (!binary)
     throw new Error(

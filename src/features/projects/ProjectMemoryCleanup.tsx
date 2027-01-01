@@ -35,7 +35,9 @@ export function ProjectMemoryCleanup({
   const [draft, setDraft] = useState<ProjectMemoryDraft>();
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState<string>();
-  const [base, setBase] = useState<Pick<Cleanup, 'version' | 'libraryVersion'>>();
+  const [base, setBase] = useState<
+    Pick<Cleanup, 'version' | 'libraryVersion'> & { proposalId?: string }
+  >();
   const trigger = useRef<HTMLButtonElement>(null);
   const review = useBusyAction();
 
@@ -77,29 +79,60 @@ export function ProjectMemoryCleanup({
         </Button>
       </section>
     );
-  if (!cleanup.entries.length) return null;
+  const proposal = cleanup.proposal;
+  if (!cleanup.entries.length && !proposal) return null;
 
   return (
     <section aria-label="One-time memory cleanup" className="space-y-3">
       <h3 className="text-body font-medium text-primary">One-time cleanup</h3>
       {!draft ? (
-        <Button
-          ref={trigger}
-          size="sm"
-          disabled={busy}
-          onClick={() => {
-            setBase({ version: cleanup.version, libraryVersion: cleanup.libraryVersion });
-            setDraft({
-              rules: context.instructions,
-              leadRules: context.leadInstructions ?? '',
-              decisions: context.memory.join('\n'),
-              privateEntries: cleanup.entries.map(({ id }) => id),
-              discardEntries: [],
-            });
-          }}
-        >
-          Review cleanup
-        </Button>
+        <>
+          {proposal && (
+            <p role="status" className="text-caption text-muted">
+              {proposal.draft
+                ? 'The lead submitted a cleanup draft.'
+                : 'Memory changed after the lead submitted this draft. Ask for an updated draft.'}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              ref={trigger}
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setBase({
+                  version: cleanup.version,
+                  libraryVersion: cleanup.libraryVersion,
+                  proposalId: proposal?.draft ? proposal.id : undefined,
+                });
+                setPreview(proposal?.draft ? context.memoryCleanupPreview : undefined);
+                setDraft(
+                  proposal?.draft ?? {
+                    rules: context.instructions,
+                    leadRules: context.leadInstructions ?? '',
+                    decisions: context.memory.join('\n'),
+                    privateEntries: cleanup.entries.map(({ id }) => id),
+                    discardEntries: [],
+                  },
+                );
+              }}
+            >
+              Review cleanup
+            </Button>
+            {proposal && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  void save({ kind: 'memory-proposal', id: proposal.id, approve: false }, close);
+                }}
+              >
+                Dismiss draft
+              </Button>
+            )}
+          </div>
+        </>
       ) : (
         <>
           <p className="text-caption text-muted">
@@ -230,7 +263,9 @@ export function ProjectMemoryCleanup({
                     const result = await readProjectContext(projectId, draft);
                     if (
                       result.memoryCleanup?.version !== base?.version ||
-                      result.memoryCleanup?.libraryVersion !== base?.libraryVersion
+                      result.memoryCleanup?.libraryVersion !== base?.libraryVersion ||
+                      (base?.proposalId !== undefined &&
+                        result.memoryCleanup?.proposal?.id !== base.proposalId)
                     )
                       throw new Error(
                         'Memory changed. Reopen the review to include the latest entries.',
@@ -258,6 +293,7 @@ export function ProjectMemoryCleanup({
                       baseVersion: base.version,
                       libraryVersion: base.libraryVersion,
                       draft,
+                      proposalId: base.proposalId,
                     },
                     close,
                   );

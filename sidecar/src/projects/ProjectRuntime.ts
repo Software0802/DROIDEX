@@ -2237,7 +2237,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       });
     }
     if (autoFix) return { status: 'cancelled' };
-    const memory = await readProjectStart(this.projects, projectId, 'lead');
+    const { text: memory } = await readProjectStart(this.projects, projectId, 'lead');
     if (!ownsWake()) return { status: 'cancelled' };
     // A replacement can open the plan and lead state when it needs them.
     const restarting = !owner && this.restartedLeads.has(projectId);

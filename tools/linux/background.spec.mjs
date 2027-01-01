@@ -23,7 +23,9 @@ const entries = () =>
         .map((line) => JSON.parse(line))
     : [];
 const resolved = () => entries().find((e) => e.tool === 'resolve_task' && e.result.success);
-const reminded = () => entries().find((e) => e.turn && e.text.includes('walk-reminder'));
+// The turn that delivers it: Bot is also told of the reminder as it is set.
+const reminded = () =>
+  entries().find((e) => e.turn && /Your reminder \S+ was due [^\n]*walk-reminder/.test(e.text));
 const workerStarted = () => entries().find((e) => e.turn && e.text.startsWith('# T1:'));
 
 const visibleWindows = () => {

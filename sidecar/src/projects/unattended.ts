@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { HarnessFailure } from './harnessFailures.js';
-import type { ProjectRecord } from './types.js';
+import type { ProjectRecord, ProjectWaiting, ProjectWake } from './types.js';
 
 const MINUTE = 60_000;
 const MAX_WAIT = 24 * 60 * MINUTE;
@@ -53,16 +53,9 @@ export function changeUnattended(record: ProjectRecord, enabled: boolean, now: n
   const wakes = [...record.wakes];
   const waiting = record.waiting.filter((item) => {
     if (item.kind !== 'failure') return true;
-    const wait = item.choices?.find((choice) => choice.kind === 'wait');
-    const resumes = item.workerId ? item.workerAppSessionId : record.heldLead;
-    if (!wait || !resumes || wait.at > now + MAX_WAIT + MINUTE) return true;
-    wakes.push({
-      kind: 'time',
-      id: randomUUID(),
-      at: Math.min(wait.at, now + MAX_WAIT),
-      note: `Unattended mode will continue after the usage limit resets. ${item.text}`,
-      resumes,
-    });
+    const wake = waitForReset(record, item, now);
+    if (!wake) return true;
+    wakes.push(wake);
     return false;
   });
   return {
@@ -73,5 +66,22 @@ export function changeUnattended(record: ProjectRecord, enabled: boolean, now: n
       unattended: { startedAt: now, approved: [], approvalCount: 0 },
     },
     tell: 'The user turned on Unattended mode. Keep independent work moving. Make routine choices within the goal, favor reversible choices, and record them. Review worker permissions one at a time. Ask once for anything only the user can give, then continue other work.',
+  };
+}
+
+export function waitForReset(
+  record: Readonly<ProjectRecord>,
+  item: Extract<ProjectWaiting, { kind: 'failure' }>,
+  now: number,
+): Extract<ProjectWake, { kind: 'time' }> | undefined {
+  const wait = item.choices?.find((choice) => choice.kind === 'wait');
+  const resumes = item.workerId ? item.workerAppSessionId : record.heldLead;
+  if (!wait || !resumes || wait.at > now + MAX_WAIT + MINUTE) return;
+  return {
+    kind: 'time',
+    id: randomUUID(),
+    at: Math.min(wait.at, now + MAX_WAIT),
+    note: `Unattended mode will continue after the usage limit resets. ${item.text}`,
+    resumes,
   };
 }

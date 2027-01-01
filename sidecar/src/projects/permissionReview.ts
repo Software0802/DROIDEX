@@ -13,7 +13,7 @@ export interface LeadPermission {
   appSessionId: string;
   leadId: string;
   current(): boolean;
-  cancel(): void;
+  cancel: () => void;
   action?: () => string;
   pending?: NonNullable<ReturnType<LeadToolPort['worker']>>['pending'][number];
   decide(decision: 'allow' | 'deny', isCurrent: () => boolean): Promise<void>;
@@ -45,16 +45,16 @@ export function reviewPermission({
   leadId: string;
   approval: ProviderApprovalRequest;
   signal: AbortSignal;
-  ownsRequest(): boolean;
+  ownsRequest: () => boolean;
   reviews: Map<string, LeadPermission>;
   projects: ProjectService;
   manager: Pick<SessionManager, 'chatGeneration' | 'appendStoredStatus' | 'chatLaunches'>;
-  failed(projectId: string, message: string): void;
-  gate(): MemberGate;
+  failed: (projectId: string, message: string) => void;
+  gate: () => MemberGate;
   checkMerge?: () => Promise<boolean> | undefined;
-  restrictionBlocked(): boolean;
-  answered(requestId: string): void;
-  kick(): void;
+  restrictionBlocked: () => boolean;
+  answered: (requestId: string) => void;
+  kick: () => void;
 }): ReturnType<ProjectReview> {
   const {
     projectId,
@@ -79,7 +79,9 @@ export function reviewPermission({
         appSessionId,
         'Permission denied because the full request is too long to review. Ask again with one smaller step.',
       )
-      .catch((error: unknown) => failed(projectId, errMsg(error)));
+      .catch((error: unknown) => {
+        failed(projectId, errMsg(error));
+      });
     return Promise.resolve('refuse');
   }
   const generation = manager.chatGeneration(appSessionId);
@@ -169,7 +171,9 @@ export function reviewPermission({
                 },
               };
             })
-            .catch((error: unknown) => failed(projectId, errMsg(error)));
+            .catch((error: unknown) => {
+              failed(projectId, errMsg(error));
+            });
         }
         answered(requestId);
         finish(decision === 'allow' ? 'proceed_once' : 'refuse');

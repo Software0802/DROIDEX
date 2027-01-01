@@ -572,6 +572,15 @@ test('unattended saves reset wakes for the same lead and worker without a choice
   await t.waitFor(() =>
     assert.ok(record().wakes.some((wake) => wake.kind === 'time' && wake.resumes === leadId)),
   );
+  const at = Date.parse(time) + 120_000;
+  await projects.offerFailure(id, {
+    text: 'Reset time from the model catalog.',
+    options: ['Wait'],
+    choices: [{ kind: 'wait', at }],
+  });
+  const waits = record().wakes.filter((wake) => wake.kind === 'time' && wake.resumes === leadId);
+  assert.equal(waits.length, 1);
+  assert.ok(waits[0].kind === 'time' && waits[0].at === at);
   assert.equal(record().waiting.length, 0);
 });
 

@@ -76,7 +76,7 @@ export function classifyGatePrompt(request: GatePrompt, context: GateContext): G
   }
   const deletes =
     request.toolKind === 'delete' &&
-    (context.unattended || paths.some((path) => losesFiles(path, context)));
+    (context.unattended === true || paths.some((path) => losesFiles(path, context)));
   const kind =
     (context.unattended &&
     request.mcpTool &&

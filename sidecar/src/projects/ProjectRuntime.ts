@@ -860,7 +860,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         chat?.appSessionId === leadId &&
         projectToolRole(chat) === 'lead' &&
         (away
-          ? record?.unattended?.startedAt === away.startedAt && isUnattended(record)
+          ? record.unattended?.startedAt === away.startedAt && isUnattended(record)
           : chat.autonomy === 'bypass') &&
         chat.modelId === model &&
         owner === this.manager.chatGeneration(leadId) &&
@@ -888,8 +888,12 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         gate: () => this.gateOf(worker, approval),
         checkMerge: merges?.length ? () => this.mergesIntoOtherBranch(approval) : undefined,
         restrictionBlocked: () => this.evaluateWorkerApprovalRestriction(worker, approval).blocked,
-        answered: (requestId) => this.noteAnswer(appSessionId, requestId, 'lead'),
-        kick: () => this.queue.kick(projectId),
+        answered: (requestId) => {
+          this.noteAnswer(appSessionId, requestId, 'lead');
+        },
+        kick: () => {
+          this.queue.kick(projectId);
+        },
       });
     return review;
   }

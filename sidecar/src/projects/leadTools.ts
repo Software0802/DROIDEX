@@ -1547,10 +1547,12 @@ export function leadTools(
             const task = record.tasks.find((t) => t.id === id);
             const workers = await Promise.all(
               (task?.workers ?? [])
-                .filter(
-                  (worker, index, all) =>
-                    index >= all.length - 2 || canMessage(worker) || worker.state === 'queued',
-                )
+                .filter((worker, index, all) => {
+                  if (index >= all.length - 2 || canMessage(worker) || worker.state === 'queued')
+                    return true;
+                  const live = port.worker(worker.id, worker.appSessionId);
+                  return live?.activity === 'busy' || !!live?.pending.length;
+                })
                 .map(async (worker) => {
                   const updatedAt = await projects.handoffTime(projectId, id, worker.id);
                   current(record);

@@ -268,7 +268,7 @@ function UnattendedActivity({
         {period.approvalCount} approved by the lead · {project.waiting.length} waiting for you
       </p>
       {reports.map(({ title, text, at }, index) => (
-        <p key={`${at}-${index}`} className="line-clamp-2">
+        <p key={`${String(at)}-${String(index)}`} className="line-clamp-2">
           {title} · {text}
         </p>
       ))}

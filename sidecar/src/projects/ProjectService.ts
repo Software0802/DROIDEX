@@ -101,7 +101,7 @@ import {
   areTaskBoundConditionsSatisfied,
   buildFinishedWorkerStartTasks,
   buildNextWakesList,
-  buildOfferFailureWaiting,
+  buildFailureOffer,
   buildPendingWorkerStart,
   buildProjectDetail,
   buildProjectOverview,
@@ -3308,8 +3308,8 @@ export class ProjectService {
       checkCurrent?.();
       const record = this.leadRecord(projectId);
       const id = randomUUID();
-      const waiting = buildOfferFailureWaiting(record, offer, id, this.now());
-      await this.writeLeadAfter(await this.replace({ ...record, waiting }, checkCurrent));
+      const next = buildFailureOffer(record, offer, id, this.now());
+      await this.writeLeadAfter(await this.replace(next, checkCurrent));
       return id;
     });
   }

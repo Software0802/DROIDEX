@@ -46,6 +46,7 @@ import type {
   WakeRequest,
   WorktreeRegistration,
 } from './types.js';
+import { isUnattended, waitForReset } from './unattended.js';
 
 const COMMAND_GRANT_LIMIT = 8;
 
@@ -1537,21 +1538,27 @@ export function buildNextWakesList(params: {
   return { wakes: [...kept, stored], stored };
 }
 
-export function buildOfferFailureWaiting(
+export function buildFailureOffer(
   record: Readonly<ProjectRecord>,
   offer: Omit<Extract<ProjectWaiting, { kind: 'failure' }>, 'id' | 'kind' | 'createdAt'>,
   id: string,
   now: number,
-): ProjectWaiting[] {
+): ProjectRecord {
   const prior = record.waiting.find(
     (item) =>
       item.kind === 'failure' && item.taskId === offer.taskId && item.workerId === offer.workerId,
   );
-  const item: ProjectWaiting = {
+  const item = {
     ...offer,
     id,
-    kind: 'failure',
+    kind: 'failure' as const,
     createdAt: prior?.createdAt ?? now,
   };
-  return [...record.waiting.filter((entry) => entry !== prior), item];
+  const waiting = record.waiting.filter((entry) => entry !== prior);
+  const wake = isUnattended(record) ? waitForReset(record, item, now) : undefined;
+  if (!wake) return { ...record, waiting: [...waiting, item] };
+  const wakes = record.wakes.filter(
+    (known) => known.kind !== 'time' || known.resumes !== wake.resumes,
+  );
+  return { ...record, waiting, wakes: [...wakes, wake] };
 }

@@ -101,6 +101,15 @@ export class ProviderProbes {
   }
 
   /**
+   * `status`, checking first when there is no answer yet. A new sidecar checks
+   * only when asked, and with no window a Bot's due work is what asks.
+   */
+  async firstStatus(provider: ProviderKind): Promise<ProbeStatus | undefined> {
+    if (!this.latest.has(provider)) await this.whenChecked(provider);
+    return this.latest.get(provider);
+  }
+
+  /**
    * Resolves once this provider is known to be signed in, or a check has ended
    * without that. The user may have signed in since the last answer, so any
    * other answer is asked for again.

@@ -656,12 +656,8 @@ export class SessionManager {
   });
   readonly harnessLimits = new HarnessLimits(
     this.accountUsage,
-    async (provider, immediate) => {
-      // A new sidecar checks a harness only when asked, and with no window the Bot is what asks.
-      if (immediate && !this.providerProbes.status(provider))
-        await this.providerProbes.whenChecked(provider);
-      return this.providerProbes.status(provider);
-    },
+    (provider, immediate) =>
+      immediate ? this.providerProbes.firstStatus(provider) : this.providerProbes.status(provider),
     () => !!this.runtime.factoryApiKey(),
     (profile) => this.runtime.readLogin(profile),
   );

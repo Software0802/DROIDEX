@@ -18,6 +18,7 @@ import {
   subscribeGitDrafts,
 } from './gitDrafts';
 import type { GitBranchList, GitEnvironment } from '../../types/vcs';
+import { useGitDraftEnvironment } from './useGitDraftEnvironment';
 
 // Inline "open pull request" form. Pushes the branch (setting upstream when
 // needed) before asking gh to create the PR.
@@ -37,6 +38,33 @@ export function CreatePrSheet({
   // "Open PR" affordance visible and allow a duplicate attempt).
   onCreated?: () => void;
 }) {
+  const current = useGitDraftEnvironment(cwd, gitDraftBranch(env));
+  if (!current) return <p role="status">Loading repository…</p>;
+  if (!current.isRepo) return <p role="alert">Could not load the repository.</p>;
+  return (
+    <CreatePrDraftForm
+      cwd={cwd}
+      env={current}
+      branches={branches}
+      onDone={onDone}
+      onCreated={onCreated}
+    />
+  );
+}
+
+function CreatePrDraftForm({
+  cwd,
+  env,
+  branches,
+  onDone,
+  onCreated,
+}: {
+  cwd: string;
+  env: GitEnvironment;
+  branches: GitBranchList | null;
+  onDone: () => void;
+  onCreated?: () => void;
+}) {
   // Default the PR base to the branch's recorded base (e.g. a branch cut from
   // `develop` targets develop), falling back to the repo's default branch.
   const recordedBase = baseDescriptor(env)?.shortName;
@@ -44,9 +72,9 @@ export function CreatePrSheet({
   const currentKeyRef = useRef(key);
   currentKeyRef.current = key;
   const stored = useSyncExternalStore(subscribeGitDrafts, () => getCreatePrDraft(key));
-  const title = stored.title ?? env?.branch ?? '';
+  const title = stored.title ?? env.branch ?? '';
   const body = stored.body;
-  const base = stored.base ?? recordedBase ?? env?.defaultBranch ?? 'main';
+  const base = stored.base ?? recordedBase ?? env.defaultBranch ?? 'main';
   const draft = stored.draft;
   const [pickingBase, setPickingBase] = useState(false);
   const baseRef = useRef<HTMLButtonElement>(null);
@@ -59,11 +87,11 @@ export function CreatePrSheet({
   // The PR's own head branch can never be its base, so keep it out of the list.
   const baseOptions = [
     recordedBase,
-    env?.defaultBranch ?? 'main',
-    ...(branches?.remote ?? []).map((b) => stripRemotePrefix(b.name, env?.remotes)),
+    env.defaultBranch ?? 'main',
+    ...(branches?.remote ?? []).map((b) => stripRemotePrefix(b.name, env.remotes)),
   ].filter(
     (value, index, all): value is string =>
-      !!value && value !== env?.branch && all.indexOf(value) === index,
+      !!value && value !== env.branch && all.indexOf(value) === index,
   );
   // The base state can initialize to the head branch (single-branch repo, or
   // a branch whose recorded base is itself); gh would reject that with "no
@@ -83,8 +111,8 @@ export function CreatePrSheet({
       try {
         // Push when there is no upstream yet, or when the local branch is ahead, so
         // gh opens the PR from the latest commits instead of a stale remote tip.
-        if (!env?.upstream || (env.ahead ?? 0) > 0) {
-          const pushed = await gitPush(cwd, { setUpstream: !env?.upstream });
+        if (!env.upstream || (env.ahead ?? 0) > 0) {
+          const pushed = await gitPush(cwd, { setUpstream: !env.upstream });
           if (!pushed.ok) {
             toast.error(pushed.message?.length ? pushed.message : 'Could not push branch');
             return;

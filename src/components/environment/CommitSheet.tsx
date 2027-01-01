@@ -6,13 +6,30 @@ import { useBusyAction } from '../../hooks/useBusyAction';
 import {
   clearCommitDraft,
   getCommitDraft,
+  gitDraftBranch,
   gitDraftKey,
   setCommitDraft,
   subscribeGitDrafts,
 } from './gitDrafts';
+import { useGitDraftEnvironment } from './useGitDraftEnvironment';
 
 // Inline commit form shown beneath the git actions row.
 export function CommitSheet({
+  cwd,
+  branch,
+  onDone,
+}: {
+  cwd: string;
+  branch: string | null;
+  onDone: () => void;
+}) {
+  const env = useGitDraftEnvironment(cwd, branch);
+  if (!env) return <p role="status">Loading repository…</p>;
+  if (!env.isRepo) return <p role="alert">Could not load the repository.</p>;
+  return <CommitDraftForm cwd={cwd} branch={gitDraftBranch(env)} onDone={onDone} />;
+}
+
+function CommitDraftForm({
   cwd,
   branch,
   onDone,

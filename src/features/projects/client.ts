@@ -117,6 +117,7 @@ function handleEvent(event: ServerEvent): void {
     case 'project.plan.result':
     case 'project.file.result':
     case 'project.context.result':
+    case 'project.notes.result':
     case 'project.environment.result':
     case 'project.usage.result':
     case 'project.worker.plan.result':

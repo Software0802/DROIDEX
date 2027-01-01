@@ -119,13 +119,16 @@ test(`the installed Windows app at ${percent}% scale`, async () => {
       await expect
         .poll(async () => {
           const log = await readFile(path.join(process.env.HOME, 'walk-codex.jsonl'), 'utf8');
-          const row = log
+          const calls = log
             .trimEnd()
             .split('\n')
             .map((line) => JSON.parse(line))
-            .find(({ tool }) => tool === 'canvas_write');
-          if (!row) return null;
-          const answer = JSON.parse(row.result.contentItems[0].text);
+            .filter(({ tool }) => tool?.startsWith('canvas_'));
+          const failed = calls.find(({ result }) => !result.success);
+          if (failed) return `${failed.tool}: ${failed.result.contentItems[0].text}`;
+          const write = calls.find(({ tool }) => tool === 'canvas_write');
+          if (!write) return null;
+          const answer = JSON.parse(write.result.contentItems[0].text);
           return answer.build?.status ?? answer;
         })
         .toBe('ready');

@@ -31,7 +31,7 @@ foreach ($percent in @(125, 150)) {
     $app = Start-Process -FilePath $exe -ArgumentList "--force-device-scale-factor=$scale", '--lang=zh-CN' `
         -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     try {
-        npx --no-install playwright test -c tools/windows/playwright.config.mjs
+        & ./node_modules/.bin/playwright.cmd test --config tools/windows/playwright.config.mjs
         if ($LASTEXITCODE -ne 0) { $failed += "$percent% walkthrough" }
     } finally {
         $codexLog = Join-Path $env:HOME 'walk-codex.jsonl'

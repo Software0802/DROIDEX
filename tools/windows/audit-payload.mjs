@@ -20,8 +20,13 @@ const credentialPatterns = [
   /\b(?:sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}|fk-[A-Za-z0-9_-]{32,}|xox[baprs]-[A-Za-z0-9-]{24,})\b/,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
 ];
-const homePaths = /(?:\b[A-Za-z]:[/\\]+Users[/\\]+|\/(?:Users|home)\/)[^\\/\s'"<>\x00]+[/\\]+/gi;
-const normalized = (path) => path.replace(/[/\\]+/g, '/').toLowerCase();
+const homePaths =
+  /(?:\b[A-Za-z]:[/\\]+Users[/\\]+|(?<![\w./:-])(?:file:\/\/)?\/(?:Users|home)\/)[^\\/\r\n'"<>\x00]+[/\\]+/gi;
+const normalized = (path) =>
+  path
+    .replace(/^file:\/\//i, '')
+    .replace(/[/\\]+/g, '/')
+    .toLowerCase();
 const buildHome = process.env.USERPROFILE ? `${normalized(process.env.USERPROFILE)}/` : null;
 const examples = ['/Users/me/shot.png', '/Users/me/notes.md'];
 let checked = 0;

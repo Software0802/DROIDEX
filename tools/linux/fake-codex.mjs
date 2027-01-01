@@ -129,10 +129,14 @@ async function work(thread, text) {
 }
 
 async function compileCanvas(thread) {
-  await call(thread, 'canvas_read', {});
+  const board = await call(thread, 'canvas_read', {});
+  if (!board.success) return;
+  const { pinned } = JSON.parse(board.contentItems[0].text);
   const response = await call(thread, 'canvas_create', {
     mutationId: 'windows-create',
-    frames: [{ name: 'Windows Canvas check', width: 440, height: 280 }],
+    frames: [
+      { name: 'Windows Canvas check', width: 440, height: 280, designSystem: pinned.designSystem },
+    ],
   });
   if (!response.success) return;
   const { created } = JSON.parse(response.contentItems[0].text);

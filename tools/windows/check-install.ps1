@@ -12,8 +12,8 @@ function Write-Evidence($Message) {
     $Message | Tee-Object -FilePath $evidence -Append
 }
 
-function Invoke-Installer($Path) {
-    $process = Start-Process -FilePath $Path -ArgumentList '/S' -Wait -PassThru
+function Invoke-Nsis($Path, $Arguments = '/S') {
+    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -Wait -PassThru
     Write-Evidence "NSIS $([IO.Path]::GetFileName($Path)) exited with code $($process.ExitCode)."
     if ($process.ExitCode -ne 0) { throw "NSIS exited with $($process.ExitCode): $Path" }
 }
@@ -46,6 +46,7 @@ function Get-UninstallEntries {
                 DisplayVersion = $entry.DisplayVersion
                 InstallLocation = $location
                 UninstallString = $entry.UninstallString
+                QuietUninstallString = $entry.QuietUninstallString
             }
         }
     }
@@ -75,10 +76,29 @@ function Assert-InstalledFile($Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Missing installed file: $Path" }
 }
 
+$testHome = Join-Path $env:RUNNER_TEMP 'droidex-install-home'
+$testProfile = Join-Path $testHome 'profile'
+
+function Start-WithIsolatedProfile([scriptblock] $Launch) {
+    # NSIS uses the runner's real known folders for registry and shortcut work.
+    # ShellExecute starts shortcuts, so let just that launch inherit the app's test profile.
+    $saved = @($env:HOME, $env:USERPROFILE, $env:DROIDEX_USER_DATA_DIR)
+    try {
+        $env:HOME = $testHome
+        $env:USERPROFILE = $testHome
+        $env:DROIDEX_USER_DATA_DIR = $testProfile
+        & $Launch
+    } finally {
+        $env:HOME, $env:USERPROFILE, $env:DROIDEX_USER_DATA_DIR = $saved
+    }
+}
+
 function Start-InstalledApp($Exe, $Logs) {
     $stdout = Join-Path $env:EVIDENCE_DIR "$Logs.stdout.log"
     $stderr = Join-Path $env:EVIDENCE_DIR "$Logs.stderr.log"
-    Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    Start-WithIsolatedProfile {
+        Start-Process -FilePath $Exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    }
 }
 
 function Wait-ForApp($App, $Logs) {
@@ -101,12 +121,35 @@ function Close-App($App) {
     }
 }
 
+function Wait-ForRemoval($InstalledFiles) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $first = $true
+    do {
+        $leftovers = @($InstalledFiles | Where-Object { Test-Path -LiteralPath $_ })
+        $entries = @(Get-UninstallEntries)
+        if ($first) {
+            Write-Evidence "First post-exit check: $($leftovers.Count) installed files and $($entries.Count) registry entries remain. $($leftovers -join ', ')"
+            $first = $false
+        }
+        if ($leftovers.Count -eq 0 -and $entries.Count -eq 0) {
+            Write-Evidence "Removal confirmed $($timer.ElapsedMilliseconds) ms after NSIS returned."
+            return
+        }
+        if ($timer.ElapsedMilliseconds -ge 10000) {
+            throw "Uninstall still has $($leftovers.Count) installed files and $($entries.Count) registry entries after $($timer.ElapsedMilliseconds) ms. $($leftovers -join ', ')"
+        }
+        Start-Sleep -Milliseconds 250
+    } while ($true)
+}
+
 $app = $null
 try {
     Write-Evidence "Source: $(git rev-parse HEAD)"
     Write-Evidence "Windows: $([Environment]::OSVersion.Version)"
     $identity = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-    Write-Evidence "Installer check has an administrative token: $($identity.IsInRole('Administrator'))"
+    $isAdmin = $identity.IsInRole('Administrator')
+    Write-Evidence "Installer check has an administrative token: $isAdmin"
+    if ($isAdmin) { throw 'The per-user install must be tested without an administrative token.' }
     $signature = (Get-AuthenticodeSignature -FilePath $Installer).Status
     if ($signature -ne 'NotSigned') { throw "Unexpected installer signature status: $signature" }
     $installerHash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -120,7 +163,7 @@ try {
     $sentinel = Join-Path $defaultProfile 'synthetic-profile-marker.txt'
     'kept' | Set-Content -LiteralPath $sentinel
 
-    Invoke-Installer $Previous
+    Invoke-Nsis $Previous
     $previousInstall = Read-Registration
     $exe = (Find-Shortcut $programs).Target
     if (-not $exe.StartsWith($env:LOCALAPPDATA + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -130,18 +173,15 @@ try {
     $asar = Join-Path $resources 'app.asar'
     $previousHash = (Get-FileHash -LiteralPath $asar).Hash
 
-    $env:HOME = Join-Path $env:RUNNER_TEMP 'droidex-install-home'
-    $env:USERPROFILE = $env:HOME
-    $env:DROIDEX_USER_DATA_DIR = Join-Path $env:HOME 'profile'
-    New-Item -ItemType Directory -Path $env:HOME | Out-Null
+    New-Item -ItemType Directory -Path $testHome | Out-Null
     $app = Start-InstalledApp $exe 'previous'
     Wait-ForApp $app 'previous'
     Close-App $app
-    $isolatedSentinel = Join-Path $env:DROIDEX_USER_DATA_DIR 'synthetic-profile-marker.txt'
+    $isolatedSentinel = Join-Path $testProfile 'synthetic-profile-marker.txt'
     'kept' | Set-Content -LiteralPath $isolatedSentinel
     Write-Evidence "Opened the preceding preview $($previousInstall.DisplayVersion)."
 
-    Invoke-Installer $Installer
+    Invoke-Nsis $Installer
     $registered = Read-Registration
     $startLink = Find-Shortcut $programs
     $desktopLink = Find-Shortcut $desktop
@@ -180,7 +220,7 @@ try {
     Wait-ForApp $app 'app'
     Write-Evidence 'Opened the upgraded app window and the sidecar reported ready.'
     foreach ($shortcut in @($startLink.Link, $desktopLink.Link)) {
-        $second = Start-Process -FilePath $shortcut -PassThru
+        $second = Start-WithIsolatedProfile { Start-Process -FilePath $shortcut -PassThru }
         if (-not $second.WaitForExit(15000) -or $second.ExitCode -ne 0) {
             throw "Shortcut did not reuse the same app instance: $shortcut"
         }
@@ -191,18 +231,19 @@ try {
     Close-App $app
 
     foreach ($switch in @('--remote-debugging-port=4140', '--remote-debugging-pipe')) {
-        $app = Start-Process -FilePath $exe -ArgumentList $switch -PassThru
+        $app = Start-WithIsolatedProfile { Start-Process -FilePath $exe -ArgumentList $switch -PassThru }
         if (-not $app.WaitForExit(15000) -or $app.ExitCode -ne 1) {
             throw "The delivery app did not reject $switch."
         }
         Write-Evidence "Rejected $switch."
     }
 
-    Invoke-Installer (Join-Path (Split-Path $exe) "Uninstall $product.exe")
-    foreach ($path in @($exe, $startLink.Link, $desktopLink.Link)) {
-        if (Test-Path -LiteralPath $path) { throw "Uninstall left $path behind." }
+    $uninstaller = Join-Path (Split-Path $exe) "Uninstall $product.exe"
+    if ($registered.QuietUninstallString -ne ('"{0}" /currentuser /S' -f $uninstaller)) {
+        throw 'The registered silent uninstall command does not target the per-user installation.'
     }
-    if (@(Get-UninstallEntries).Count -ne 0) { throw 'Uninstall left its registry entry behind.' }
+    Invoke-Nsis $uninstaller '/currentuser /S'
+    Wait-ForRemoval @($exe, $uninstaller, $startLink.Link, $desktopLink.Link)
     foreach ($marker in @($sentinel, $isolatedSentinel)) {
         if ((Get-Content -LiteralPath $marker) -ne 'kept') { throw "Uninstall lost $marker." }
     }

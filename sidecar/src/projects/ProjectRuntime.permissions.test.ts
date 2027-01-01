@@ -87,7 +87,8 @@ test('with auto-approve off the lead is asked once per request, with no approval
   await flush();
   assert.notEqual(ticket(), id);
   await decide(ticket(), 'allow', /list_agents/);
-  await call('list_agents', {});
+  const action = await call('list_agents', { request_id: ticket() });
+  assert.ok(action.includes('allow every command'));
   await decide(ticket(), 'allow');
   assert.equal(await second, 'proceed_once');
   await flush();

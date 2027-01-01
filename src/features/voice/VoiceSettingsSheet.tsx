@@ -61,30 +61,34 @@ export function VoiceSettingsSheet({
         }}
         className="w-96 max-w-full overflow-hidden rounded-lg bg-elevated shadow-lg"
       >
-        <div className="px-4 pt-3.5 pb-2 text-label text-secondary">Voice</div>
-        <div
-          role="radiogroup"
-          aria-label="Voice"
-          className="max-h-64 overflow-y-auto pb-1.5 pl-1.5"
-        >
-          <VoiceRow
-            label={defaultVoice ? `Default · ${capitalize(defaultVoice)}` : 'Harness default'}
-            selected={selectedVoice === HARNESS_DEFAULT}
-            onSelect={() => {
-              chooseVoice(HARNESS_DEFAULT);
-            }}
-          />
-          {voices.map((voice) => (
-            <VoiceRow
-              key={voice}
-              label={capitalize(voice)}
-              selected={selectedVoice === voice}
-              onSelect={() => {
-                chooseVoice(voice);
-              }}
-            />
-          ))}
-        </div>
+        {voices.length > 0 && (
+          <>
+            <div className="px-4 pt-3.5 pb-2 text-label text-secondary">Voice</div>
+            <div
+              role="radiogroup"
+              aria-label="Voice"
+              className="max-h-64 overflow-y-auto pb-1.5 pl-1.5"
+            >
+              <VoiceRow
+                label={defaultVoice ? `Default · ${capitalize(defaultVoice)}` : 'Harness default'}
+                selected={selectedVoice === HARNESS_DEFAULT}
+                onSelect={() => {
+                  chooseVoice(HARNESS_DEFAULT);
+                }}
+              />
+              {voices.map((voice) => (
+                <VoiceRow
+                  key={voice}
+                  label={capitalize(voice)}
+                  selected={selectedVoice === voice}
+                  onSelect={() => {
+                    chooseVoice(voice);
+                  }}
+                />
+              ))}
+            </div>
+          </>
+        )}
 
         <div className="px-4 py-3">
           <div className="mb-2 text-label text-secondary">While it works</div>
@@ -112,7 +116,9 @@ export function VoiceSettingsSheet({
             })}
           </div>
           <p className="mt-3 text-caption text-muted">
-            A new voice, or a new way of narrating, takes over after a short reconnect.
+            {voices.length > 0
+              ? 'Voice and narration changes take effect after a short reconnect.'
+              : 'Narration changes take effect after a short reconnect.'}
           </p>
         </div>
       </motion.div>

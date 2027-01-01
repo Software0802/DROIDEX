@@ -1,59 +1,55 @@
 import { useEffect, useState } from 'react';
+import {
+  microphoneProblem,
+  microphoneStatus,
+  trackMicrophoneRelease,
+  type MicrophoneProblem,
+} from '../dictation/microphone';
 
-/**
- * Owns the microphone while voice mode wants it. Tracks stop on mute, close,
- * or unmount, so the OS mic indicator never outlives the feature. Denial is a
- * state, not an error: the user can refuse at the OS prompt, or the machine
- * can have no microphone, and the app says so rather than failing.
- */
-// The DOM lib types mediaDevices as always present, but it is undefined in
-// non-secure contexts.
-function mediaDevices(): MediaDevices | undefined {
-  return navigator.mediaDevices;
-}
+type Capture = { attempt: symbol } & (
+  | { stream: MediaStream; problem?: never; waiting?: never }
+  | { stream?: never; problem: MicrophoneProblem; waiting?: never }
+  | { stream?: never; problem?: never; waiting: true }
+);
 
-export function useMicStream(active: boolean): { stream: MediaStream | null; denied: boolean } {
-  const [stream, setStream] = useState<MediaStream | null>(null);
-  const [denied, setDenied] = useState(false);
-
+/** A pending permission prompt can outlive the call that opened it. */
+export function useMicStream(attempt: symbol | null): Capture | undefined {
+  const [capture, setCapture] = useState<Capture>();
   useEffect(() => {
-    if (!active) return;
-    // Every attempt asks again from nothing known: a refusal, or a machine with
-    // no microphone at the time, must not decide the next conversation.
-    setDenied(false);
-    setStream(null);
-    const devices = mediaDevices();
-    if (!devices) {
-      setDenied(true);
-      return;
-    }
+    if (!attempt) return;
     let cancelled = false;
-    let acquired: MediaStream | null = null;
-    devices
-      .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
-      .then((next) => {
-        if (cancelled) {
-          for (const track of next.getTracks()) track.stop();
-          return;
-        }
-        acquired = next;
-        // A device can be unplugged or taken by another app while the call is
-        // up. The conversation stops hearing anything, and saying so is the
-        // difference between a silent microphone and one that looks fine.
-        for (const track of next.getAudioTracks())
-          track.addEventListener('ended', () => {
-            if (!cancelled) setDenied(true);
-          });
-        setStream(next);
-      })
-      .catch(() => {
-        if (!cancelled) setDenied(true);
+    let acquired: MediaStream | undefined;
+    const release = () => {
+      for (const track of acquired?.getTracks() ?? []) track.stop();
+    };
+    const fail = (problem: MicrophoneProblem) => {
+      if (!cancelled) setCapture({ attempt, problem });
+    };
+    const open = async () => {
+      const devices = navigator.mediaDevices;
+      if (!devices) return fail('unavailable');
+      const status = await microphoneStatus();
+      if (cancelled) return;
+      if (status === 'denied' || status === 'restricted') return fail(status);
+      if (status === 'not-determined') setCapture({ attempt, waiting: true });
+      acquired = await devices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
       });
+      if (cancelled) return release();
+      for (const track of acquired.getAudioTracks()) {
+        track.addEventListener('ended', () => fail('unavailable'));
+      }
+      setCapture({ attempt, stream: acquired });
+    };
+    const pending = open().catch(async (error: unknown) => {
+      if (!cancelled) fail(await microphoneProblem(error));
+    });
     return () => {
       cancelled = true;
-      if (acquired) for (const track of acquired.getTracks()) track.stop();
+      release();
+      if (!acquired) trackMicrophoneRelease(pending);
     };
-  }, [active]);
+  }, [attempt]);
 
-  return { stream: active ? stream : null, denied: active && denied };
+  return capture?.attempt === attempt ? capture : undefined;
 }

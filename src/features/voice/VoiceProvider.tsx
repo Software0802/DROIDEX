@@ -200,6 +200,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const onEnded = useCallback(() => {
     ended(generation);
   }, [ended, generation]);
+  const onRetry = useCallback(() => {
+    if (owner && generation === callGeneration.current && ownerRef.current === null) openOn(owner);
+  }, [generation, openOn, owner]);
   const onCallChange = useCallback(
     (next: Voice | null) => {
       if (generation === callGeneration.current) setCall(next);
@@ -238,6 +241,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
               onScreen={onScreen}
               onOpened={onOpened}
               onEnded={onEnded}
+              onRetry={onRetry}
+              isCallActive={isCallActive}
               onChange={onCallChange}
             />
           </Suspense>

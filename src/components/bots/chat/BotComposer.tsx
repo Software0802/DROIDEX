@@ -109,6 +109,8 @@ export function BotComposer({
       transition={SPRING.panel}
       data-keyboard-motion="avoid"
       className="bot-measure relative z-20 col-start-1 row-start-2 pb-4"
+      // Notices in the corner rest above the composer, as they do in a chat.
+      style={{ anchorName: '--docked-actions' }}
     >
       {isHeld(snapshot) || holdsPage ? (
         <Held snapshot={snapshot} holdsPage={holdsPage} />

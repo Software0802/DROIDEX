@@ -108,7 +108,24 @@ async function fixture(t: TestContext, method: 'merge' | 'squash' | 'rebase', in
   const ssh = join(root, 'git-ssh');
   await writeFile(
     ssh,
-    '#!/bin/sh\ncase "$1" in git@github.com) ;; *) exit 1 ;; esac\ncase "$2" in *fixture/fork.git*) exec git upload-pack "$CLEANUP_TEST_REMOTE" ;; *) exit 1 ;; esac\n',
+    `#!/bin/sh
+case "$1" in git@github.com) ;; *) exit 1 ;; esac
+case "$2" in
+  git-upload-pack*fixture/fork.git*) exec git upload-pack "$CLEANUP_TEST_REMOTE" ;;
+  git-receive-pack*fixture/fork.git*)
+    mode=$(cat "$CLEANUP_TEST_OPEN" 2>/dev/null)
+    case "$mode" in
+      deny-push) exit 1 ;;
+      advance-tip) git -C "$CLEANUP_TEST_REMOTE" update-ref "$CLEANUP_TEST_REF" "$CLEANUP_TEST_NEXT" || exit 1 ;;
+      race-restore)
+        if ! git -C "$CLEANUP_TEST_REMOTE" show-ref --verify --quiet "$CLEANUP_TEST_REF"; then
+          git -C "$CLEANUP_TEST_REMOTE" update-ref "$CLEANUP_TEST_REF" "$CLEANUP_TEST_NEXT" || exit 1
+        fi ;;
+    esac
+    exec git receive-pack "$CLEANUP_TEST_REMOTE" ;;
+  *) exit 1 ;;
+esac
+`,
     { mode: 0o700 },
   );
   await run(['config', 'core.sshCommand', ssh]);
@@ -121,15 +138,29 @@ async function fixture(t: TestContext, method: 'merge' | 'squash' | 'rebase', in
     join(bin, 'gh'),
     `#!/usr/bin/env node
 const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
 const endpoint = process.argv[5] || '';
+let mode = fs.existsSync(process.env.CLEANUP_TEST_OPEN) ? fs.readFileSync(process.env.CLEANUP_TEST_OPEN, 'utf8') : '';
+if (mode.startsWith('race-')) {
+  const present = spawnSync('git', ['-C', process.env.CLEANUP_TEST_REMOTE, 'show-ref', '--verify', '--quiet', process.env.CLEANUP_TEST_REF]).status === 0;
+  mode = present ? '' : mode.slice(5);
+}
 if (endpoint === 'repos/fixture/fork/pulls/1') process.stdout.write(fs.readFileSync(process.env.CLEANUP_TEST_PR));
+else if (mode === 'api-failure') process.exit(1);
+else if (endpoint === 'graphql') {
+  const pageInfo = { hasNextPage: false };
+  const nodes = mode === 'base-changed' ? [{
+    updatedAt: new Date().toISOString(),
+    timelineItems: { pageInfo, nodes: [{ previousRefName: process.env.CLEANUP_TEST_REF.slice('refs/heads/'.length) }] },
+  }] : [];
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequests: { pageInfo, nodes } } } }));
+}
 else if (endpoint.startsWith('search/issues?q=')) {
-  const mode = fs.existsSync(process.env.CLEANUP_TEST_OPEN) ? fs.readFileSync(process.env.CLEANUP_TEST_OPEN, 'utf8') : '';
-  process.stdout.write(JSON.stringify({ incomplete_results: false, total_count: mode === 'cross-repo' ? 1 : 0 }));
+  const closed = decodeURIComponent(endpoint).includes('is:closed');
+  process.stdout.write(JSON.stringify({ incomplete_results: false, total_count: (closed ? mode === 'closed' : mode === 'cross-repo') ? 1 : 0 }));
 }
 else if (endpoint.startsWith('repos/fixture/fork/pulls?state=open')) {
-  const mode = fs.existsSync(process.env.CLEANUP_TEST_OPEN) ? fs.readFileSync(process.env.CLEANUP_TEST_OPEN, 'utf8') : '';
-  process.stdout.write(endpoint.includes('&' + mode + '=') ? '[{}]' : '[]');
+  process.stdout.write(mode === 'restore' || endpoint.includes('&' + mode + '=') ? '[{}]' : '[]');
 } else process.exit(1);
 `,
     { mode: 0o700 },
@@ -140,6 +171,8 @@ else if (endpoint.startsWith('repos/fixture/fork/pulls?state=open')) {
     CLEANUP_TEST_REMOTE: remote,
     CLEANUP_TEST_PR: response,
     CLEANUP_TEST_OPEN: open,
+    CLEANUP_TEST_REF: `refs/heads/${branch}`,
+    CLEANUP_TEST_NEXT: merge,
   };
   const old = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
@@ -171,6 +204,9 @@ else if (endpoint.startsWith('repos/fixture/fork/pulls?state=open')) {
     response,
     pull,
     resourceRoot,
+    projectsRoot,
+    remoteTip: () =>
+      run(['for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`], remote),
   };
 }
 
@@ -197,7 +233,8 @@ function sweeper(
 
 test('fork cleanup defaults to preview and keeps the task report and Git range after authorization', async (t) => {
   const setup = await fixture(t, 'squash');
-  const { projects, id, worktree, branch, base, head, targetCwd, run } = setup;
+  const { projects, id, worktree, branch, base, head, targetCwd, run, remoteTip, projectsRoot } =
+    setup;
   const sweep = sweeper(setup);
   await projects.setAutoCleanup(id, true);
   await sweep();
@@ -211,11 +248,11 @@ test('fork cleanup defaults to preview and keeps the task report and Git range a
     preview.find((entry) => entry.resourceKind === 'local-branch')?.missingPermission,
     'separate-delete-authorization',
   );
-  assert.match(
-    preview.find((entry) => entry.resourceKind === 'remote-branch')?.retainReasons[0] ?? '',
-    /new pull request/,
-  );
+  const remoteEntry = preview.find((entry) => entry.resourceKind === 'remote-branch');
+  assert.equal(remoteEntry?.verdict, 'eligible-candidate');
+  assert.equal(remoteEntry.missingPermission, 'separate-delete-authorization');
   assert.equal(existsSync(worktree), true);
+  assert.equal(await remoteTip(), head);
 
   await projects.setAutoCleanup(id, true, 'merged-task-resources-v1');
   await sweep();
@@ -228,6 +265,132 @@ test('fork cleanup defaults to preview and keeps the task report and Git range a
   assert.ok(await run(['cat-file', '-p', head]));
   await sweep();
   assert.equal(projects.find(id)?.tasks[0].workers[0].cleanup?.state, 'removed');
+  assert.equal(await remoteTip(), head);
+
+  await projects.setAutoCleanup(id, true, 'merged-task-resources-v2');
+  await sweep();
+  assert.equal(await remoteTip(), '');
+  const reopened = await ProjectService.open(projectsRoot, () => {});
+  assert.deepEqual(reopened.find(id)?.tasks[0].workers[0].remoteCleanup, {
+    state: 'deleted',
+    repository: `github.com/${repoName}`,
+    branch,
+    head,
+  });
+});
+
+test('remote cleanup restores the exact task tip after a new PR or a failed post-delete check', async (t) => {
+  for (const mode of [
+    'race-head',
+    'race-base',
+    'race-cross-repo',
+    'race-closed',
+    'race-base-changed',
+    'race-api-failure',
+  ]) {
+    await t.test(mode, async (t) => {
+      const setup = await fixture(t, 'squash');
+      const { projects, id, open, head, remoteTip } = setup;
+      await projects.setAutoCleanup(id, true, 'merged-task-resources-v2');
+      await writeFile(open, mode);
+      const sweep = sweeper(setup);
+      await sweep();
+      assert.equal(await remoteTip(), head);
+      const result = projects.find(id)?.tasks[0].workers[0].remoteCleanup;
+      assert.equal(result?.state, 'restored');
+      assert.match(result.reason ?? '', /pull request/i);
+      await sweep();
+      assert.equal(await remoteTip(), head);
+    });
+  }
+});
+
+test('remote cleanup honors a revocation while the final checks are running', async (t) => {
+  const setup = await fixture(t, 'merge');
+  const { projects, id, head, remoteTip } = setup;
+  await projects.setAutoCleanup(id, true, 'merged-task-resources-v2');
+  let revoked: Promise<unknown> | undefined;
+  const unsubscribe = projects.onChange(() => {
+    if (projects.find(id)?.tasks[0].workers[0].remoteCleanup?.state === 'checking')
+      revoked ??= projects.setAutoCleanup(id, false);
+  });
+  t.after(unsubscribe);
+  await sweeper(setup)();
+  assert.ok(revoked);
+  await revoked;
+  assert.equal(await remoteTip(), head);
+  assert.equal(projects.find(id)?.cleanupAuthorization, undefined);
+});
+
+test('a saved interrupted deletion can restore the original tip after restart and revocation', async (t) => {
+  const setup = await fixture(t, 'squash');
+  const { projects, id, head, branch, run, remote, remoteTip, projectsRoot } = setup;
+  const worker = projects.find(id)!.tasks[0].workers[0];
+  await projects.setWorkerCleanup(id, worker, {
+    remoteCleanup: { state: 'checking', repository: `github.com/${repoName}`, branch, head },
+  });
+  await run(['update-ref', '-d', `refs/heads/${branch}`, head], remote);
+  const reopened = await ProjectService.open(projectsRoot, () => {});
+  await sweeper({ ...setup, projects: reopened })();
+  assert.equal(await remoteTip(), head);
+  assert.equal(reopened.find(id)?.tasks[0].workers[0].remoteCleanup?.state, 'restored');
+  assert.equal(reopened.find(id)?.cleanupAuthorization, undefined);
+});
+
+test('remote cleanup does not overwrite a ref advanced during deletion or recreated during restoration', async (t) => {
+  for (const mode of ['advance-tip', 'race-restore']) {
+    await t.test(mode, async (t) => {
+      const setup = await fixture(t, 'squash');
+      const { projects, id, open, pull, remoteTip } = setup;
+      await projects.setAutoCleanup(id, true, 'merged-task-resources-v2');
+      await writeFile(open, mode);
+      const sweep = sweeper(setup);
+      await sweep();
+      assert.equal(await remoteTip(), pull.merge_commit_sha);
+      await sweep();
+      assert.equal(await remoteTip(), pull.merge_commit_sha);
+      assert.equal(projects.find(id)?.tasks[0].workers[0].remoteCleanup?.state, 'kept');
+    });
+  }
+});
+
+test('remote cleanup retains unchecked, unmerged, foreign and protected branches', async (t) => {
+  const setup = await fixture(t, 'merge');
+  const { projects, id, branch, open, response, pull, remoteTip, remote, run, head, target } =
+    setup;
+  const sweep = sweeper(setup);
+  await projects.setAutoCleanup(id, true, 'merged-task-resources-v2');
+  await run(['update-ref', 'refs/heads/someone-elses-branch', head], remote);
+  for (const mode of ['base', 'head', 'cross-repo', 'api-failure', 'deny-push']) {
+    await writeFile(open, mode);
+    await sweep();
+    assert.equal(await remoteTip(), head, mode);
+  }
+  await rm(open);
+  for (const changedPull of [
+    { ...pull, merged: false },
+    { ...pull, head: { ...pull.head, repo: { full_name: 'other/fork' } } },
+  ]) {
+    await writeFile(response, JSON.stringify(changedPull));
+    await sweep();
+    assert.equal(await remoteTip(), head);
+  }
+  await writeFile(response, JSON.stringify(pull));
+  await run(['symbolic-ref', 'HEAD', `refs/heads/${branch}`], remote);
+  await sweep();
+  assert.equal(await remoteTip(), head);
+  await run(['symbolic-ref', 'HEAD', 'refs/heads/main'], remote);
+  await sweep();
+  assert.equal(await remoteTip(), '');
+  assert.ok(await run(['rev-parse', '--verify', 'refs/heads/main'], remote));
+  assert.equal(
+    await run(['rev-parse', '--verify', `refs/heads/${target}`], remote),
+    pull.merge_commit_sha,
+  );
+  assert.equal(
+    await run(['rev-parse', '--verify', 'refs/heads/someone-elses-branch'], remote),
+    head,
+  );
 });
 
 test('main cleanup rechecks open pull requests, local changes, borrowed dependencies and revoked authorization', async (t) => {

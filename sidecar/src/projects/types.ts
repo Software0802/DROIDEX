@@ -113,7 +113,7 @@ export type FailureChoice =
   | { kind: 'keep-paused' };
 
 /** Where the automatic removal of a finished worker's checkout stands. */
-export type WorkerCleanup =
+type WorkerCleanup =
   | { state: 'kept'; reason: string }
   /** Saved before anything is deleted, so an interrupted removal finishes later. */
   | { state: 'removing'; head: string; bytes: number }
@@ -594,7 +594,7 @@ export interface ProjectRecord {
   /** The branch `cwd` has checked out, which the Project's pull requests merge into. */
   integrationBranch?: string;
   autoCleanup?: false;
-  cleanupAuthorization?: { id: string; repository: string; branch: string };
+  cleanupAuthorization?: { id: string; repository: string; branch: string; remote?: true };
   /** Set only when the user turned it off: the lead then answers what its members ask to do. */
   autoApprove?: false;
   unattended?: ProjectView['unattended'];

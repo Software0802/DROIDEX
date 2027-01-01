@@ -1,5 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import {
+  gitExcludePathspecs,
+  isLocalCheck,
+  LOCAL_CHECK_EXCLUDES,
+} from './local-check-exclusions.mjs';
 
 const TRACKED_TEXT_EXTENSIONS = new Set(['.cjs', '.css', '.html', '.js', '.json', '.mjs', '.ts', '.tsx', '.yml', '.yaml']);
 const EXCLUDED_PATHS = [
@@ -11,7 +16,17 @@ const EXCLUDED_PATHS = [
 ];
 const MARKER_PATTERN = /\b(TODO|FIXME|HACK)\b(?!\([A-Z]+-\d+\)|\s*https?:\/\/)/;
 
-const files = execFileSync('git', ['ls-files'], { encoding: 'utf8' })
+if (isLocalCheck()) {
+  console.log(
+    `Local check excludes ${LOCAL_CHECK_EXCLUDES.join(', ')}; CI checks the full configured scope.`,
+  );
+}
+
+const files = execFileSync(
+  'git',
+  ['ls-files', ...(isLocalCheck() ? ['--', '.', ...gitExcludePathspecs()] : [])],
+  { encoding: 'utf8' },
+)
   .split('\n')
   .filter(Boolean)
   .filter((file) => TRACKED_TEXT_EXTENSIONS.has(file.slice(file.lastIndexOf('.'))))

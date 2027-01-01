@@ -13,6 +13,7 @@
 // Usage: node tools/check-test-edits.mjs <base-ref> (or set TEST_EDITS_BASE)
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import { gitExcludePathspecs, isLocalCheck } from './local-check-exclusions.mjs';
 
 const args = process.argv.slice(2);
 const base = args[0] ?? process.env.TEST_EDITS_BASE;
@@ -56,7 +57,15 @@ try {
 }
 // Renames count as edits of an existing file, so a moved-and-rewritten test is
 // still compared against its old content.
-const fields = git('diff', '--name-status', '-z', '-M', mergeBase, 'HEAD').split('\0');
+const fields = git(
+  'diff',
+  '--name-status',
+  '-z',
+  '-M',
+  mergeBase,
+  'HEAD',
+  ...(isLocalCheck() ? ['--', '.', ...gitExcludePathspecs()] : []),
+).split('\0');
 const changes = [];
 for (let index = 0; index < fields.length - 1; ) {
   const status = fields[index++];

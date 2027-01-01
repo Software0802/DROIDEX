@@ -1,8 +1,19 @@
 // The pre-commit hook. CI runs all of these checks on every pull request, so a
 // check is left out here only when no staged file can change its result.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { gitExcludePathspecs, isLocalCheck } from './local-check-exclusions.mjs';
 
-const staged = execFileSync('git', ['diff', '--cached', '--name-only', '-z'], { encoding: 'utf8' })
+const staged = execFileSync(
+  'git',
+  [
+    'diff',
+    '--cached',
+    '--name-only',
+    '-z',
+    ...(isLocalCheck() ? ['--', '.', ...gitExcludePathspecs()] : []),
+  ],
+  { encoding: 'utf8' },
+)
   .split('\0')
   .filter(Boolean);
 // Started by hand with nothing staged, it runs everything.

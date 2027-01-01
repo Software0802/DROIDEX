@@ -12,7 +12,7 @@ reproduced: yes
 | --- | --- | --- | --- |
 | 1. 起标题 | 模型 | 调用 `write_note` 时自己写 `title`，最多 80 字 | `sidecar/src/projects/workerTools.ts:358` |
 | 2. 变成文件名 | 程序 | 转小写；`a-z0-9` 以外的连续字符换成一个 `-`；最多留 64 位，再去掉首尾的 `-`；什么都不剩就叫 `note` | `workerTools.ts:361-366` |
-| 3. 避免重名 | 程序 | 已有同名文件就加 `-2`、`-3`，依次往后 | `sidecar/src/projects/ProjectService.ts:2667-2671` |
+| 3. 避免重名 | 程序 | 已有同名文件就从 `-2` 往后，取第一个没被占用的编号 | `sidecar/src/projects/ProjectService.ts:2667-2671` |
 | 4. 显示 | 程序 | 正文第一行是 `# 标题` 就用它；没有就把文件名的 `-` 换成空格、首字母大写 | `sidecar/src/projects/projectStartPack.ts:292-297` |
 | 5. 画到页面 | 程序 | 原样显示第 4 步的结果 | `src/features/projects/ContextTab.tsx:144`、`ContextRow.tsx:52` |
 
@@ -28,16 +28,17 @@ reproduced: yes
 | --- | --- | --- |
 | 升级后先看替换日志 | `note-82.md` | Note 82 |
 | 替换前先等窗口退出 | `note-81.md` | Note 81 |
-| PR 冲突先合目标分支（第 5 个只剩 `pr` 的标题） | `pr-5.md` | Pr 5 |
+| PR 冲突先合目标分支（`pr` 到 `pr-4` 已被占用） | `pr-5.md` | Pr 5 |
 | PR #5 已合入（标题自带 5） | `pr-5.md` | Pr 5 |
-| Ubuntu：先别跑重活（第 4 个只剩 `ubuntu` 的标题） | `ubuntu-4.md` | Ubuntu 4 |
+| Ubuntu：先别跑重活（`ubuntu` 到 `ubuntu-3` 已被占用） | `ubuntu-4.md` | Ubuntu 4 |
 | 给 Ubuntu 限制并发 | `ubuntu-3.md` | Ubuntu 3 |
 | Ubuntu 上给 DROIDEX 装 Codex | `ubuntu-droidex-codex.md` | Ubuntu droidex codex |
 | PR 的 quality:deps 要在开 PR 前补跑 | `pr-quality-deps-pr.md` | Pr quality deps pr |
 | Fix PR #51: Keep Notes | `fix-pr-51-keep-notes.md` | Fix pr 51 keep notes |
 
-- “Note 82”的意思是：第 82 个不含任何英文字母和数字的标题。
-- “Pr 5”有两种来历，只看名字分不出来：第 5 个重名，或标题里本来就有 5。
+- “Note 82”说明标题里没有任何英文字母和数字，而且 `note` 到 `note-81` 都被占用了。
+- “Pr 5”有两种来历，只看名字分不出来：重名后补的编号，或标题里本来就有 5。
+- 编号不等于“第几条”。先写“PR #3 已合入”，再写三条只剩 `pr` 的标题，得到的是 `pr-3`、`pr`、`pr-2`、`pr-4`。
 - 英文标题也会丢大小写和标点，只是还看得懂。
 
 **没通过的检查**（当前代码，`noteNames.test.ts` 的 `WANTED` 一项）：
@@ -59,11 +60,12 @@ reproduced: yes
 
 推断：
 - 用户看到的那 7 条都是换新版之前写的。依据是它们的名字全是文件名的样子；按要求没有打开真实笔记。核对方法：看 `notes/note-82.md` 第三行是不是以 `# ` 开头，不是就符合推断。
-- “Pr 5”“Ubuntu 4”更像重名编号，因为任务开头的笔记清单里 `pr` 到 `pr-5`、`ubuntu` 到 `ubuntu-4` 都是连号。
+- “Ubuntu 4”更像重名编号：任务开头的笔记清单按时间排，`ubuntu` 到 `ubuntu-4` 依次出现。
+- “Pr 5”也更像重名编号，但把握小一些：清单里 `pr-3` 比 `pr` 更早，应是标题自带的 3，`pr-5` 不能完全排除同样的情况。
 
 ## 最小改法
 
-只改 `sidecar/src/projects/projectStartPack.ts` 一个文件，加一个 6 行的小函数、改 1 行：没有标题时，先取正文第一行（去掉 `#`、`-`、`1.`、`**` 和反引号，最多 40 字），第一行为空才退回文件名。补丁见同目录 `proposed-fix.patch`，没有应用到产品代码。
+只改 `sidecar/src/projects/projectStartPack.ts` 一个文件，加一个 6 行的小函数、改 1 行：没有标题时，先取正文第一行（去掉 `#`、`-`、`1.`、`**` 和反引号，最多 24 字，再长就加“…”），第一行为空才退回文件名。补丁见同目录 `proposed-fix.patch`，没有应用到产品代码。
 
 ```diff
 -    title: heading?.[1].trim() ?? slug.charAt(0).toUpperCase() + slug.slice(1),
@@ -80,12 +82,14 @@ reproduced: yes
 
 改之前要知道的两个代价：
 
-1. **每个任务开头会变长。** 同一个标题也写进每个任务开头的笔记清单。300 条合成旧笔记、第一行都超过 40 字时，清单从约 4.6k 涨到约 16.1k tokens（应用自己的估算公式），而页面的提醒线是 20k。这是偏坏的情况，真实第一行多长没有查。嫌多就把 40 调小；截到 24 字按同一公式推算约 11.3k，没有实跑。
-2. **旧的英文标题也会换成正文第一行。** 例如“Fix pr 51 keep notes”会变成那条笔记的第一句话。
+1. **每个任务开头会变长。** 同一个标题也写进每个任务开头的笔记清单。300 条合成旧笔记、第一行都超长时，清单现在约 4.6k tokens，截到 24 字约 11.3k，截到 40 字约 16.1k（应用自己的估算公式，三个数都实跑过）。这个 Project 的清单就有三百多条，几乎都是旧笔记，所以建议截到 24 字。页面的提醒线是 20k，指令、记忆和清单共用。
+2. **旧的英文标题也会换成正文第一行。** 例如“Fix pr 51 keep notes”会变成那条笔记第一行的前 24 个字符。
+
+第一行是分隔线、表格或代码块时，名字仍然不好看，例如“---”或“sh”。真实笔记里有多少是这样没有查，补丁没有为此加规则。
 
 ## 怎么验证的
 
-- `oldBuildNotes.test.ts`（preview.7 代码）：2 项通过，并导出合成笔记 `old-notes.json`。
+- `oldBuildNotes.test.ts`（preview.7 代码）：3 项通过，并导出合成笔记 `old-notes.json`。
 - `noteNames.test.ts`（当前代码）：4 项里 3 项通过，`WANTED` 失败，就是上面那条。
 - 打上补丁的副本：连同现有的 `projectStartPack`、`workerTools`、`projectTidy` 测试共 38 项，37 项通过。唯一失败的是 `REPRODUCED`，它断言旧名字“Note 82”，改好后本来就该失败。
 - 补丁文件通过 Prettier，能直接应用到 `6378f525b`。类型检查没有报到这个文件；副本只导出了部分目录，其他文件因缺模块报错，所以完整类型检查和 lint 留给实装时跑。
@@ -101,4 +105,4 @@ reproduced: yes
 
 ## 临时文件
 
-`/private/tmp/t147.OMmEpS`，约 71 MB，另有 `/private/tmp/t147-path.txt`。内容是三份代码副本和日志，可以整个重建；依赖用的是指向另一个工作树的只读链接，删除时只删链接。没有安装依赖，没有推送，没有改产品代码，没有读取 `sidecar/regression`。
+`/private/tmp/t147.OMmEpS`，约 71 MB，另有 `/private/tmp/t147-path.txt`。内容是三份代码副本和日志，可以整个重建；依赖是链接，指向修复 Bot 选图那个任务的工作树（`thread-project-6ae201b6-t139-w312`）里的 `sidecar/node_modules`，只读使用。那个工作树先被清理的话，重跑前要重新链接一份；清理本目录时只删链接，不动它指向的内容。等用户批准后再清理。没有安装依赖，没有推送，没有改产品代码，没有读取 `sidecar/regression`。

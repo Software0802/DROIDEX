@@ -78,3 +78,14 @@ test('a number in the title and a collision number look the same', async (t) => 
   const { write } = await writer(t);
   assert.equal(await write('PR #5 已合入', '已合入。'), '{"path":"notes/pr-5.md"}');
 });
+
+test('a collision takes the first free number, so it is not a count', async (t) => {
+  const { write } = await writer(t);
+  const paths: string[] = [];
+  for (const title of ['PR #3 已合入', 'PR 先补跑检查', 'PR 说明怎么写', 'PR 冲突怎么合'])
+    paths.push(await write(title, '正文。'));
+  assert.deepEqual(
+    paths,
+    ['pr-3', 'pr', 'pr-2', 'pr-4'].map((name) => `{"path":"notes/${name}.md"}`),
+  );
+});

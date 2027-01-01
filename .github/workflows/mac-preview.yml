@@ -1,0 +1,81 @@
+name: Mac preview rehearsal
+
+on:
+  pull_request:
+    branches: [integration/droiedx]
+    paths:
+      - .github/workflows/mac-preview.yml
+      - tools/preview/**
+  push:
+    branches: [preview/macos-arm64]
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  PLAYWRIGHT_SKIP_BROWSER_GC: '1'
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
+jobs:
+  rehearsal:
+    if: github.repository == 'Software0802/DROIDEX' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    # macos-26 arm64 repeatedly failed to acquire a runner.
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source identity
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          if [ "$EVENT_NAME" = push ]; then
+            git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/integration/droiedx
+          fi
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install locked dependencies and Chromium headless shell
+        run: |
+          npm ci
+          npm ci --prefix sidecar
+          npx playwright install --only-shell chromium
+      - name: Build prerequisites
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          npm run electron:rebuild
+          npm run sparkle:prepare
+          npm run assets:build
+          npm run build
+          npm run simulator:build
+          npm run canvas:runtime -- arm64
+          test -f native/sparkle-updater/build/Release/sparkle_updater.node
+          test -f electron/dist/simulator-trace/simulator-trace
+          test -f electron/dist/simulator-trace/listener.dylib
+      - name: Build candidate and hidden test copy
+        run: |
+          node tools/preview/build.cjs "$SOURCE_SHA" 0
+          node tools/preview/build.cjs "$SOURCE_SHA" 0 --probe
+      - name: Verify and rehearse without a checkout
+        run: bash tools/preview/cloud-rehearsal.sh "$SOURCE_SHA" 0
+      - name: Upload verified preview
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: droidex-dev-macos-arm64-preview
+          path: |
+            release/cloud-delivery/candidate.zip
+            release/cloud-delivery/SHA256SUMS
+            release/cloud-delivery/BUILD-INFO.txt
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error

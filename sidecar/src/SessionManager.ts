@@ -654,7 +654,8 @@ export class SessionManager {
   });
   readonly harnessLimits = new HarnessLimits(
     this.accountUsage,
-    (provider) => this.providerProbes.status(provider),
+    (provider, immediate) =>
+      immediate ? this.providerProbes.firstStatus(provider) : this.providerProbes.status(provider),
     () => !!this.runtime.factoryApiKey(),
     (profile) => this.runtime.readLogin(profile),
   );

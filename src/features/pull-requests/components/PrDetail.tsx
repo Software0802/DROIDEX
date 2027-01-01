@@ -14,6 +14,7 @@ import { EASE_SMOOTH_OUT } from '../../../lib/motion';
 import { openExternal } from '../../../lib/onboarding';
 import type { PrComment, PullRequest } from '../../../types/vcs';
 import type { PrLineAnnotation } from '../lib/prAnnotations';
+import { usePrReviewDraft } from '../hooks/usePrReviewDraft';
 import { usePullRequestDetail } from '../hooks/usePullRequestDetail';
 import { isCubicRemembered, rememberCubic } from '../lib/cubicMemory';
 import { CUBIC_REVIEW_MENTION, hasCubicActivity, repoKeyFromPrUrl } from '../lib/prReview';
@@ -21,15 +22,6 @@ import { PR_DETAIL_TABS, prDetailTabId, prDetailTabPanelId, type PrDetailTab } f
 import { PrDiff } from './PrDiff';
 import { PrSummary } from './PrSummary';
 import { PrToolbar, type PrToolbarQueueNav } from './PrToolbar';
-
-export function applyCommentPostSettlement(
-  submitted: { cwd: string; number: number },
-  current: { cwd: string; number: number },
-  resultOk: boolean,
-): { clearDraft: boolean; posting: false } | null {
-  if (submitted.cwd !== current.cwd || submitted.number !== current.number) return null;
-  return { clearDraft: resultOk, posting: false };
-}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -195,7 +187,7 @@ export function PrDetail({
 }) {
   const reduceMotion = useReducedMotion() === true;
   const [tab, setTab] = useState<PrDetailTab>('summary');
-  const [draft, setDraft] = useState('');
+  const { draft: review, writeComment, clearPostedComment } = usePrReviewDraft(cwd, number);
   const [posting, setPosting] = useState(false);
   const [requestingReview, setRequestingReview] = useState(false);
   const identityRef = useRef({ cwd, number });
@@ -211,7 +203,6 @@ export function PrDetail({
 
   useEffect(() => {
     setTab('summary');
-    setDraft('');
     setPosting(false);
     setRequestingReview(false);
   }, [cwd, number]);
@@ -233,25 +224,20 @@ export function PrDetail({
   }, [compact, onBack, queueNav]);
 
   const submit = () => {
-    const body = draft.trim();
+    const submitted = review.comment;
+    const body = submitted.trim();
     if (!body) return;
     const submittedCwd = cwd;
     const submittedNumber = number;
-    const submittedDraft = draft;
     setPosting(true);
     void detail.submitComment(body).then((result) => {
-      const settlement = applyCommentPostSettlement(
-        { cwd: submittedCwd, number: submittedNumber },
-        identityRef.current,
-        result.ok,
-      );
-      if (!settlement) return;
-      // Text typed while the post was in flight is the next comment, not the
-      // posted one, so only the submitted draft is cleared.
-      if (settlement.clearDraft) {
-        setDraft((current) => (current === submittedDraft ? '' : current));
-      }
-      setPosting(settlement.posting);
+      if (result.ok) clearPostedComment(submitted);
+      if (
+        identityRef.current.cwd !== submittedCwd ||
+        identityRef.current.number !== submittedNumber
+      )
+        return;
+      setPosting(false);
     });
   };
 
@@ -270,9 +256,9 @@ export function PrDetail({
   };
 
   const composer = {
-    draft,
+    draft: review.comment,
     posting,
-    onDraftChange: setDraft,
+    onDraftChange: writeComment,
     onSubmit: submit,
   };
 

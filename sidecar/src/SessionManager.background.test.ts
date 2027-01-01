@@ -84,6 +84,34 @@ function useFakeDroid(h: SessionManagerTestContext): void {
   h.runtime.status = () => ({ mode: 'cli_auth', droidPath, apiKeyConfigured: false });
 }
 
+// With no window nothing else asks, so a Bot's due work would wait on this reading forever.
+test('an immediate limits read checks a harness nothing has asked about, once', async (t) => {
+  let probed = 0;
+  const context = await createSessionManagerTestContext({
+    providerProbes: new Map([
+      [
+        'devin',
+        () => {
+          probed += 1;
+          return Promise.resolve({ provider: 'devin', readiness: 'ready', models: [] });
+        },
+      ],
+    ]),
+  });
+  t.after(() => context.dispose());
+  const read = async (immediate: boolean) =>
+    (await context.manager.harnessLimits.read('devin', { immediate })).harnesses[0];
+
+  assert.equal((await read(false)).unavailable, 'loading');
+  assert.equal(probed, 0);
+  const rows = await Promise.all([read(true), read(true)]);
+  assert.deepEqual(
+    rows.map((row) => row.signed_in),
+    [true, true],
+  );
+  assert.equal(probed, 1);
+});
+
 test('shutdown during the deferred help probe does not start a scratch catalog session', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = createSessionManagerTestContext({ initialModels: [] });

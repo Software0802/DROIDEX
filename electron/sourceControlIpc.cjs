@@ -70,6 +70,9 @@ function registerSourceControlIpc({ desktopIpc }) {
   desktopIpc.handle('git-worktree-cleanup-safety', ({ dir }) => {
     return gitEnvironment.worktreeCleanupSafety(dir);
   });
+  desktopIpc.handle('git-worktree-removal-losses', ({ dir }) => {
+    return gitEnvironment.worktreeRemovalLosses(dir);
+  });
   desktopIpc.handle('git-diff-stat', ({ dir, options }) => {
     return gitDiff.diffStat(dir, options);
   });

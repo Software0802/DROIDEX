@@ -289,7 +289,8 @@ export class ProjectWakeQueue {
         // A kick during a busy delivery says the lead can take it now. A launch
         // that failed kicks as it frees its room, and that is no reason to retry.
         if (retryNow) this.react(projectId);
-        else watch.stalled = notStarted ? new Set(claimed.map((wake) => wake.id)) : true;
+        // All it held then, one already sent included: only a later wake is new.
+        else watch.stalled = notStarted ? new Set(record?.inbox.map((wake) => wake.id)) : true;
       }
     } else if (
       receipt.status === 'accepted' &&

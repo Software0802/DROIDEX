@@ -369,6 +369,30 @@ test('a lead that keeps failing to start is tried once per new wake and reported
   assert.equal(p.service.find(p.id)?.inbox.length, 3);
 });
 
+test('a wake left behind by a failed save does not make a lead that cannot start loop', async (t) => {
+  const p = await wakeQueue(t);
+  p.lead.receipt = () => {
+    const failing = t.mock.method(ProjectStore.prototype, 'save', () => {
+      failing.mock.restore();
+      return Promise.reject(new Error('Disk full'));
+    });
+    return Promise.resolve({ status: 'unknown', error: 'Delivery was not acknowledged.' });
+  };
+  await p.report('T1 done');
+  p.advance(COALESCE_MS);
+  await p.until(() => p.problems.length === 2);
+
+  p.lead.receipt = () =>
+    Promise.resolve({ status: 'unavailable', error: 'The lead did not start.' });
+  await p.report('T2 done');
+  await p.until(() => (p.advance(COALESCE_MS), p.prompts.length === 2));
+  for (let minute = 0; minute < 5; minute += 1) {
+    p.advance(HOUR);
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+  }
+  assert.equal(p.prompts.length, 2);
+});
+
 test('a wake that arrives while the lead is failing to start is tried after it fails', async (t) => {
   const p = await wakeQueue(t);
   const receipt = deferred<AutomationDeliveryReceipt>();

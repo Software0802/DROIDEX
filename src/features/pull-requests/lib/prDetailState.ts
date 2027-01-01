@@ -12,6 +12,7 @@ export interface PrDetailState {
   commentsError: string | null;
   metaError: string | null;
   diff: string | null;
+  diffHeadSha: string | null;
   diffError: string | null;
   diffRequested: boolean;
   loading: boolean;
@@ -30,6 +31,7 @@ export const initialPrDetailState: PrDetailState = {
   commentsError: null,
   metaError: null,
   diff: null,
+  diffHeadSha: null,
   diffError: null,
   diffRequested: false,
   loading: false,
@@ -52,7 +54,7 @@ export type PrDetailEvent =
   | { type: 'meta-start'; generation: number }
   | ({ type: 'meta-success' } & MetaSuccessFields)
   | { type: 'diff-request'; generation: number }
-  | { type: 'diff-success'; generation: number; diff: string }
+  | { type: 'diff-success'; generation: number; diff: string; headSha?: string | null }
   | { type: 'diff-failure'; generation: number; message: string };
 
 // Poll ticks rebuild every list from scratch even when nothing changed, and
@@ -99,7 +101,13 @@ export function reducePrDetail(state: PrDetailState, event: PrDetailEvent): PrDe
     if (event.generation < state.generation) return state;
     return event.type === 'meta-start'
       ? { ...state, generation: event.generation, loading: true }
-      : { ...state, generation: event.generation, diffRequested: true, diffError: null };
+      : {
+          ...state,
+          generation: event.generation,
+          diffRequested: true,
+          diffHeadSha: null,
+          diffError: null,
+        };
   }
   if (event.generation !== state.generation) return state;
   if (event.type === 'meta-success') {
@@ -118,7 +126,7 @@ export function reducePrDetail(state: PrDetailState, event: PrDetailEvent): PrDe
   }
   if (!state.diffRequested) return state;
   if (event.type === 'diff-success') {
-    return { ...state, diff: event.diff, diffError: null };
+    return { ...state, diff: event.diff, diffHeadSha: event.headSha ?? null, diffError: null };
   }
   return { ...state, diffError: event.message };
 }

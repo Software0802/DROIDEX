@@ -173,7 +173,7 @@ test('writes refuse an empty directory instead of acting on the host process cwd
     },
   });
 
-  assert.equal((await mergePullRequest('', 12, 'squash')).ok, false);
+  assert.equal((await mergePullRequest('', 12, 'squash', 'a'.repeat(40))).ok, false);
   assert.equal((await postPrComment('', 12, 'hello')).ok, false);
   assert.equal((await createPullRequest('', { title: 't' })).ok, false);
   assert.equal(merged, false);

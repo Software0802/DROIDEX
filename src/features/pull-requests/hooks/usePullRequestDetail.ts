@@ -120,6 +120,7 @@ export function usePullRequestDetail(
   // may settle: the generation alone cannot tell them apart.
   const metaRequestRef = useRef(0);
   const diffRequestRef = useRef(0);
+  const diffHeadRef = useRef<string | null>(null);
   // A gh child can outlive the poll interval on a slow network. Timed ticks
   // skip while one is in flight rather than stacking another five-process fan-out,
   // and consecutive failures back the cadence off exponentially.
@@ -128,6 +129,9 @@ export function usePullRequestDetail(
   const metaBackoffUntilRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
+  useLayoutEffect(() => {
+    diffHeadRef.current = state.diffHeadSha;
+  }, [state.diff, state.diffHeadSha]);
 
   const loadMeta = useCallback(
     (userInitiated: boolean) => {
@@ -181,11 +185,12 @@ export function usePullRequestDetail(
     const generation = generationRef.current;
     diffRequestRef.current += 1;
     const request = diffRequestRef.current;
+    diffHeadRef.current = null;
     dispatch({ type: 'diff-request', generation });
     void getPullRequestDiff(cwd, number).then((result) => {
       if (generation !== generationRef.current || request !== diffRequestRef.current) return;
       if (result.ok) {
-        dispatch({ type: 'diff-success', generation, diff: result.diff });
+        dispatch({ type: 'diff-success', generation, diff: result.diff, headSha: result.headSha });
         return;
       }
       dispatch({
@@ -199,6 +204,7 @@ export function usePullRequestDetail(
   useLayoutEffect(() => {
     dispatch({ type: 'bind', cwd, number });
     generationRef.current += 1;
+    diffHeadRef.current = null;
     setPr(null);
     setMerging(false);
   }, [cwd, number]);
@@ -260,12 +266,18 @@ export function usePullRequestDetail(
       if (!cwd || number == null) {
         return { ok: false, reason: 'error', message: 'Could not merge pull request' };
       }
+      if (!diffHeadRef.current) {
+        const message = 'Review the changes before merging.';
+        toast.error(message);
+        return { ok: false, reason: 'missing_head', message };
+      }
       const generation = generationRef.current;
       setMerging(true);
-      const result = await mergePullRequest(cwd, number, method);
+      const result = await mergePullRequest(cwd, number, method, diffHeadRef.current);
       if (result.ok) toast.success(`Pull request #${String(number)} merged`);
       else toast.error(prActionError(result.message, 'Could not merge pull request'));
       if (generation === generationRef.current) {
+        if (result.reason === 'stale_head') diffHeadRef.current = null;
         setMerging(false);
         if (result.ok) loadMeta(true);
       }

@@ -651,7 +651,7 @@ export interface DroidexApi {
   ) => Promise<PostCommentResult>;
   githubMergePr: (
     dir: string,
-    options: { prNumber: number; method: PrMergeMethod },
+    options: { prNumber: number; method: PrMergeMethod; expectedHeadSha: string },
   ) => Promise<PrMergeResult>;
   getOnboarding: () => Promise<OnboardingState>;
   setOnboarding: (patch: Partial<OnboardingState>) => Promise<OnboardingState>;

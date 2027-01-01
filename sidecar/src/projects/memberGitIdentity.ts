@@ -89,11 +89,7 @@ const localMerge =
 
 export const hostedMergeRefusal = `This Project protects commit identities. GitHub can expose the account email when it makes the merge commit. ${localMerge}`;
 
-export function memberMergeGuidance(cwd: string): string {
-  return memberGitIdentityConfigured(cwd)
-    ? `To merge into the Project's integration branch, merge locally after the pull request checks pass. ${localMerge} GitHub creates commits with its own author selection when it merges via the website or an API, which can also expose the account email on main. Merging to main still requires the user's approval.`
-    : `To merge a pull request into the Project's integration branch, run gh pr merge with its number or URL and without request_gate. Leave out --admin, --auto and --delete-branch. Other steps that need no gate may stand in the same command. It goes through without the user.`;
-}
+export const protectedMergeGuidance = `To merge into the Project's integration branch, merge locally after the pull request checks pass. ${localMerge} GitHub creates commits with its own author selection when it merges via the website or an API, which can also expose the account email on main. Merging to main still requires the user's approval.`;
 
 /** Apply an opted-in repository policy only to the new member checkout. */
 export async function configureMemberGit(

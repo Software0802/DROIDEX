@@ -2,6 +2,10 @@ import { DESIGN_SESSION_GUIDANCE } from './canvas/designSessionGuidance.js';
 import type { DesignSystemRef, SessionPurpose } from '@droidex/protocol';
 import type { ProjectRole } from './projects/projectMcpPolicy.js';
 import { PROJECT_PROSE_GUIDE } from './projects/formats.js';
+import {
+  memberGitIdentityConfigured,
+  protectedMergeGuidance,
+} from './projects/memberGitIdentity.js';
 import { SPLITTING_GUIDE } from './projects/workSteps.js';
 
 /** What a session's harness appends to its system prompt, when its job needs saying. */
@@ -10,8 +14,12 @@ export function sessionGuidance(
   appDesignSystem: DesignSystemRef | undefined,
   projectRole?: ProjectRole['role'],
   extraAppend?: string,
+  cwd?: string,
 ): string | undefined {
-  const parts = [baseGuidance(sessionPurpose, appDesignSystem, projectRole), extraAppend?.trim()];
+  const parts = [
+    baseGuidance(sessionPurpose, appDesignSystem, projectRole, cwd),
+    extraAppend?.trim(),
+  ];
   return parts.filter(Boolean).join('\n\n') || undefined;
 }
 
@@ -19,11 +27,15 @@ function baseGuidance(
   sessionPurpose: SessionPurpose | undefined,
   appDesignSystem: DesignSystemRef | undefined,
   projectRole: ProjectRole['role'] | undefined,
+  cwd: string | undefined,
 ): string | undefined {
-  // A worker drawing screens is both: a Project member and a Design chat.
-  if (projectRole === 'worker' && sessionPurpose === 'design')
-    return [PROJECT_GUIDES.worker, DESIGN_SESSION_GUIDANCE, DRAWING_WORKER_GUIDE].join('\n\n');
-  if (projectRole) return PROJECT_GUIDES[projectRole];
+  if (projectRole) {
+    const roleGuide = projectGuidance(projectRole, cwd);
+    // A worker drawing screens is both: a Project member and a Design chat.
+    if (projectRole === 'worker' && sessionPurpose === 'design')
+      return [roleGuide, DESIGN_SESSION_GUIDANCE, DRAWING_WORKER_GUIDE].join('\n\n');
+    return roleGuide;
+  }
   if (sessionPurpose === 'design') return DESIGN_SESSION_GUIDANCE;
   // Bot's texts are words: a block meant to be drawn would show there as raw code.
   if (sessionPurpose === 'bot') return undefined;
@@ -85,7 +97,7 @@ const DRAWING_WORKER_GUIDE = `You are both. Where the two differ: your deliverab
 
 export const WORKER_REPORT_GUIDE = `At each commit, update HANDOFF.md with report using status: "working" without a message. If you changed files, commit them before reporting done so a reviewer can start from your branch. When blocked, needing input, or done, call report with status: "blocked", "needs input", or "done" and a short plain-English message. ${PROJECT_PROSE_GUIDE}`;
 
-export const PROJECT_WORKER_GUIDE = `You are a worker in a DROIDEX Project. Own your assignment through its done-when check. Other workers on this task have their own checkouts. Reporting done ends only your run; the lead verifies and resolves the task.
+const workerGuide = `You are a worker in a DROIDEX Project. Own your assignment through its done-when check. Other workers on this task have their own checkouts. Reporting done ends only your run; the lead verifies and resolves the task.
 - Your first message holds your brief and what every task starts with. Open PLAN.md or a listed note with read_team only when your task needs it. Record reusable findings with write_note.
 - If you have a to-do list tool, list your steps with it before you start and mark each one done as you go; the user follows that list.
 - Save deliverables with library_add using content or a worktree-relative file path. artifact_search without a query lists the Library files this Project may read, and artifact_read opens one.
@@ -94,17 +106,26 @@ export const PROJECT_WORKER_GUIDE = `You are a worker in a DROIDEX Project. Own 
 - Before merging to main, deploying, deleting outside your worktree, spending money, messaging outside the team, or changing the goal, call request_gate with the exact command if applicable. Stop and wait for the user's decision.
 - If an edit is refused because it reaches outside your allowed folders, move the edit into your own worktree or an allowed folder.`;
 
+export const PROJECT_WORKER_GUIDE = `${workerGuide}
+- To merge a pull request into the Project's integration branch, run gh pr merge with its number or URL and without request_gate. Leave out --admin, --auto and --delete-branch. Other steps that need no gate may stand in the same command. It goes through without the user.`;
+
 const PROJECT_RESCUE_GUIDE = `You are the rescue agent of a DROIDEX Project. A worker stopped before its HANDOFF.md caught up with its work; you write a fresh one so another agent can continue. You are read-only: never change a file, and never run a command that would.
 - Page through the stopped worker's transcript with read_transcript, from offset 0 until next_offset is null.
 - Look at the worktree you were started in to see what was committed and what is still uncommitted.
 - Call report once, with HANDOFF.md's fields as they stand now, its status, and a short plain-English message. Say what is verified and what is only claimed. Then stop.
 - ${PROJECT_PROSE_GUIDE}`;
 
-export const PROJECT_GUIDES: Record<ProjectRole['role'], string> = {
+const PROJECT_GUIDES: Record<ProjectRole['role'], string> = {
   lead: PROJECT_LEAD_GUIDE,
   worker: PROJECT_WORKER_GUIDE,
   rescue: PROJECT_RESCUE_GUIDE,
 };
+
+export function projectGuidance(role: ProjectRole['role'], cwd?: string): string {
+  if (role === 'worker' && cwd && memberGitIdentityConfigured(cwd))
+    return `${workerGuide}\n- ${protectedMergeGuidance}`;
+  return PROJECT_GUIDES[role];
+}
 
 // Not every harness reads AGENTS.md (Claude Code does not), so each is told where the rules are.
 export function designSystemAppGuidance({ id, version }: DesignSystemRef): string {

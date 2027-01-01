@@ -26,7 +26,6 @@ import type { ComputerUse } from './computerUse/ComputerUse.js';
 import { isChatServer } from './connectors/sharedServers.js';
 import type { LibraryReach } from './library/libraryReach.js';
 import type { LibraryService } from './library/LibraryService.js';
-import { memberMergeGuidance } from './projects/memberGitIdentity.js';
 import type { ProjectService } from './projects/ProjectService.js';
 import type { ProjectRole } from './projects/projectMcpPolicy.js';
 import type {
@@ -140,11 +139,7 @@ export class SessionToolServers {
         ref,
         cwd,
       );
-      return {
-        ...mcp,
-        ...(role === 'worker' && cwd && { guidance: memberMergeGuidance(cwd) }),
-        retainWorkerPorts: project.retainWorkerPorts,
-      };
+      return { ...mcp, retainWorkerPorts: project.retainWorkerPorts };
     }
     // Asked now, since the app takes a moment to look the first time.
     const simulatorTools = this.d.simulatorFor(ref.id);

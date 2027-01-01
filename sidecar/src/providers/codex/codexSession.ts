@@ -254,6 +254,7 @@ export class CodexSession implements ProviderSession {
       input.appDesignSystem,
       input.projectRole,
       input.systemPromptAppend,
+      input.cwd,
     );
     this.declaresCanvasTools = (input.inAppMcpServers ?? []).some(
       (server) => server.name === CANVAS_MCP_SERVER_NAME,

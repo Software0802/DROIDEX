@@ -58,6 +58,7 @@ export function sessionOptions(
     input.appDesignSystem,
     input.projectRole,
     input.systemPromptAppend,
+    input.cwd,
   );
   return {
     abortController,

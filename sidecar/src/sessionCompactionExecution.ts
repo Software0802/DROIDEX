@@ -32,6 +32,7 @@ function chatGuidance(
     told?.appDesignSystem,
     projectToolRole(chat),
     header && refresh ? append?.replace(header, () => refresh(chat, header)) : append,
+    chat.cwd,
   );
 }
 

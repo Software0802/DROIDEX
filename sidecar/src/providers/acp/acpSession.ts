@@ -25,7 +25,7 @@ import type {
 } from '../session.js';
 import {
   designSystemAppGuidance,
-  PROJECT_GUIDES,
+  projectGuidance,
   VISUALS_GUIDANCE,
 } from '../../sessionGuidance.js';
 import { isSlashCommand } from '../catalog.js';
@@ -629,7 +629,8 @@ export abstract class AcpSession implements ProviderSession {
     const seed = slashCommand ? undefined : this.pendingSeed;
     const guidance = isCommand ? undefined : this.pendingGuidance;
     const { projectRole } = this.input;
-    const roleGuide = projectRole && !slashCommand ? PROJECT_GUIDES[projectRole] : undefined;
+    const roleGuide =
+      projectRole && !slashCommand ? projectGuidance(projectRole, this.input.cwd) : undefined;
     const context: AcpPromptContext = {};
     if (seed !== undefined) context.fork = { sessionId: this.providerSessionId, seed };
     const isLast = Boolean(this.config.guidanceAfterPrompt);

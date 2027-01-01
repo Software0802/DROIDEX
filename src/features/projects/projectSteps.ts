@@ -102,7 +102,7 @@ export function projectSteps(project: ProjectView): ProjectSteps {
   };
   return {
     visibleEvents,
-    isStepRun: (events) => isStepRun(events) || isFailureRun(events),
+    isStepRun,
     splitSteps: (turn) => {
       const toolEvents = turn.flatMap((item) => (item.type === 'tools' ? item.events : []));
       // A retry often comes after a thought, so in another tool run than the failure.
@@ -203,11 +203,7 @@ export function isFailureRun(events: readonly TranscriptEvent[]): boolean {
 }
 
 function projectFailure(call: TranscriptEvent, result?: TranscriptEvent): boolean {
-  return (
-    result?.isError === true &&
-    !result.interrupted &&
-    droidexTool(call.toolName)?.family === 'project'
-  );
+  return result?.isError === true && !result.interrupted && isAgentStep(call);
 }
 
 // A lead's steps with its workers are its conversation with them, so they

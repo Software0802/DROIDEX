@@ -16,6 +16,7 @@ export function botCreationKey(turn: string, { name, role }: BotCreation) {
 
 export function configureCreatedBot(record: BotRecord, creator: Readonly<BotRecord>): void {
   record.profile.appearance = JSON.stringify(lookFromId(record.botId));
+  if (creator.deletesBots === false) record.deletesBots = false;
   if (!creator.asksBots) delete record.asksBots;
   record.delegation.pins = [];
   record.delegation.depthModels = [];

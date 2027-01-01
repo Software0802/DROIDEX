@@ -860,8 +860,15 @@ export class BotRuntime {
     choice: BotDecisionChoice,
     eventId: string,
   ) {
-    if (!this.decisions) throw new Error('Bot decisions are unavailable.');
     await this.start();
+    if (
+      this.desk &&
+      this.service.peek(({ decisions }) =>
+        decisions.some(({ id, subject }) => id === decisionId && subject.kind === 'delete-bot'),
+      )
+    )
+      return this.desk.settleRemoval(decisionId, revision, choice, eventId);
+    if (!this.decisions) throw new Error('Bot decisions are unavailable.');
     return this.decisions.settle(decisionId, revision, choice, eventId);
   }
 
@@ -1275,19 +1282,23 @@ export class BotRuntime {
     });
   }
 
-  private noteWorking(): void {
+  isWorking(): boolean {
     const { isWorking } = this.host;
-    this.awake.note(
+    return (
       this.help.working ||
-        this.service.peek(
-          ({ home, intents }) =>
-            (home.activeAppSessionId !== undefined && isWorking(home.activeAppSessionId)) ||
-            intents.some(
-              (intent) =>
-                intent.child && isActiveChildIntent(intent) && isWorking(intent.child.appSessionId),
-            ),
-        ),
+      this.service.peek(
+        ({ home, intents }) =>
+          (home.activeAppSessionId !== undefined && isWorking(home.activeAppSessionId)) ||
+          intents.some(
+            (intent) =>
+              intent.child && isActiveChildIntent(intent) && isWorking(intent.child.appSessionId),
+          ),
+      )
     );
+  }
+
+  private noteWorking(): void {
+    this.awake.note(this.isWorking());
   }
 
   /** At shutdown: no timer fires and nothing more is delivered. */

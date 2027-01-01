@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>跨电脑续聊 · 连接探针</title>
+  <h1>跨电脑续聊 · 连接探针</h1>
+  <p id="status">连接中</p>
+  <button id="pair">请求 A 配对</button>
+  <button id="list">列出分享会话</button>
+  <button id="reconnect">重连</button>
+  <ul id="sessions"></ul>
+  <form id="compose">
+    <label for="text">合成消息</label>
+    <input id="text" maxlength="500" value="probe approval" required />
+    <button>发送到 A</button>
+  </form>
+  <pre id="events"></pre>
+  <script type="module" src="/cross-pc-probe/client.js"></script>
+</html>

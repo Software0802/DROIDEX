@@ -697,7 +697,8 @@ async function handleCanvasCommand(
       : undefined;
   const rejection = canvasShutdownReply(command, canvasAdmission.signal);
   if (rejection) {
-    (respond ?? server.broadcast)(rejection);
+    if (respond) respond(rejection);
+    else server.broadcast(rejection);
     return true;
   }
   const { bridge } = await loadCanvasSubsystem();

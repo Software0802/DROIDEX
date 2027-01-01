@@ -361,7 +361,7 @@ export class CanvasClient {
       return Promise.resolve(null);
     if ('elements' in build) return Promise.resolve(frame);
     const { generation, artifactId } = build;
-    const key = `${designId}:${revisionId}:${generation}`;
+    const key = `${designId}:${revisionId}:${String(generation)}`;
     const requested = board.details.get(key);
     if (requested) return requested;
     const boardGeneration = board.generation;

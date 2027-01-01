@@ -275,7 +275,9 @@ export function useElementEditor({
           }
           asked.sequence = held.run.pick(at, STYLE_PROPERTIES);
         },
-        (error: unknown) => failed(canvasMessage(error)),
+        (error: unknown) => {
+          failed(canvasMessage(error));
+        },
       );
       return true;
     };

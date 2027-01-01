@@ -158,9 +158,12 @@ export function CanvasWorkspace({
     if (watched === null) return undefined;
     return canvas.subscribeCanvas(
       watched,
-      (snapshot, details) => dispatch({ type: 'snapshot', snapshot, details }),
-      (error) =>
-        dispatch({ type: 'load-failed', canvasId: watched, message: canvasMessage(error) }),
+      (snapshot, details) => {
+        dispatch({ type: 'snapshot', snapshot, details });
+      },
+      (error) => {
+        dispatch({ type: 'load-failed', canvasId: watched, message: canvasMessage(error) });
+      },
     );
   }, [watched]);
 

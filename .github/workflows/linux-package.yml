@@ -1,0 +1,160 @@
+name: Linux package
+
+# Packages the fork's Ubuntu preview and proves the package on real machines.
+# Start it by hand with: gh workflow run linux-package.yml --ref <branch>
+on:
+  pull_request:
+    branches: ['integration/**']
+    paths:
+      - .github/workflows/linux-package.yml
+      - electron-builder*.cjs
+      - electron/appPaths.cjs
+      - electron/instanceIdentity.cjs
+      - electron/main.cjs
+      - package.json
+      - package-lock.json
+      - sidecar/package-lock.json
+      - tools/linux/**
+      - tools/stage-canvas-runtime.mjs
+      - tools/verifyCanvasRuntime.mjs
+  workflow_dispatch:
+
+concurrency:
+  group: linux-package-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI: true
+
+jobs:
+  build:
+    name: Build the deb
+    # The oldest supported release: the terminal module is compiled here, and a
+    # newer system's build may not load on an older one.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # Not the shared setup action: its cache may hold modules built on a newer system.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm ci --prefix sidecar
+      - run: npm run dist:linux
+      - name: Build the walkthrough package
+        run: npx electron-builder --linux --publish never --config electron-builder.linux.config.cjs
+        env:
+          DROIDEX_LINUX_WALK: '1'
+      - name: Check the packaged Canvas runtime
+        run: |
+          node --input-type=module --eval "
+            import { verifyCanvasRuntime } from './tools/verifyCanvasRuntime.mjs';
+            verifyCanvasRuntime('release/linux-unpacked/resources/sidecar/canvas-runtime', 'x64', 'linux');
+          "
+      - name: Compare the two packages
+        run: bash tools/linux/compare-packages.sh release/droidex-dev_*.deb release/walk/*.deb
+      - name: Report the package
+        run: |
+          {
+            echo '| package | bytes | sha256 |'
+            echo '| --- | --- | --- |'
+            for deb in release/droidex-dev_*.deb; do
+              echo "| $(basename "$deb") | $(stat -c %s "$deb") | $(sha256sum "$deb" | cut -d' ' -f1) |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: droidex-dev-ubuntu-x64-fork-preview
+          path: release/droidex-dev_*.deb
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: walkthrough-package-TEST-ONLY
+          path: release/walk/*.deb
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  install:
+    name: Install and start (${{ matrix.ubuntu }})
+    needs: build
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['24.04', '26.04']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: droidex-dev-ubuntu-x64-fork-preview
+          path: package
+      - name: Install into a bare container
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          docker run --rm -v "$PWD/package:/package:ro" -v "$PWD/tools/linux:/tools:ro" \
+            ubuntu:${{ matrix.ubuntu }} bash -c 'bash /tools/check-container.sh /package/*.deb' \
+            2>&1 | tee evidence/container.log
+      - name: Install the desktop tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus xvfb xdotool x11-utils imagemagick weston gnome-keyring
+      - name: Install, start, upgrade and remove
+        run: bash tools/linux/check-install.sh package/*.deb
+        env:
+          EVIDENCE_DIR: ${{ github.workspace }}/evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: install-evidence-ubuntu-${{ matrix.ubuntu }}
+          path: evidence/
+          retention-days: 7
+
+  walk:
+    name: Walkthrough (${{ matrix.ubuntu }})
+    needs: build
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['24.04', '26.04']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      # Only the Playwright library is used; the app under test is the installed one.
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: walkthrough-package-TEST-ONLY
+          path: package
+      - name: Install the desktop tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus xvfb xdotool x11-utils gnome-keyring
+      - name: Walk through the installed app
+        run: bash tools/linux/walk.sh package/*.deb
+        env:
+          EVIDENCE_DIR: ${{ github.workspace }}/evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: walkthrough-evidence-ubuntu-${{ matrix.ubuntu }}
+          path: evidence/
+          retention-days: 7

@@ -107,6 +107,7 @@ import { Announcements } from './features/announcements/Announcements';
 import { OnboardingLazyHost } from './components/onboarding/OnboardingLazyHost';
 import { PhoneNavControls, PhoneNavProvider, usePhoneNav } from './components/PhoneNavControls';
 import { SettingsLazyHost } from './components/SettingsLazyHost';
+import { DesignCaptures } from './features/projects/DesignCaptures';
 import {
   PanelSkeleton,
   PullRequestsSkeleton,
@@ -1436,6 +1437,7 @@ function AppShell() {
               <LazyCanvasChatBootstrap clientRef={clientRef} appSessionId={request.appSessionId} />
             </Suspense>
           ))}
+        {!embedded && <DesignCaptures />}
         {!embedded && <OutsideSecrets />}
         <ArtifactViewer />
         <OpenedFilesHost />

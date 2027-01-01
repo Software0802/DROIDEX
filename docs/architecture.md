@@ -79,6 +79,21 @@ flowchart LR
 - `session.withdrawSteer` carries `appSessionId`, `steerId`, and a `requestId`; `session.steerWithdrawn` echoes those identities with `withdrawn` and, on success, the full prompt text and mentions. True means the model cannot see the prompt: app-owned queued prompts are removed immediately; Claude harness-held steers require `cancelAsyncMessage` confirmation or a matching cancelled lifecycle frame. That confirmation survives provider shutdown. Codex and Droid harness-held steers return false. Lifecycle retains the latest 64 withdrawn or delivered outcomes per live session so repeated requests replay the receipt. The renderer keeps a lost withdrawal marked and retries once per bridge reconnect; it never infers withdrawal from the pending list. Pending summary rows publish `canWithdraw`; only listed steers offer Send now or take-back. Send now retains harness ownership until settlement even while the prompt also waits in `pendingSends`. Confirmed withdrawal settles the original steer without delivery or fallback requeue.
 - Workspace sessions pass their selected folder to Factory unchanged. Folder-less sessions remain `workspaceKind: none` in navigation, while their Factory runtime uses the app-owned `chats/` directory under `DROIDEX_USER_DATA_DIR`; DROIDEX creates it before opening the session, resumes the session from it (Claude Code files sessions under the directory they ran from), and never uses the user's home directory as an implicit workspace.
 
+### Voice input
+
+The desktop composer owns the focused dictation target. The renderer captures
+microphone audio only while recording, prepares 16 kHz PCM in a worker, and sends
+ordered pieces to a separate Electron utility process for local X-ASR recognition.
+Text is inserted at the captured caret without sending. Changing drafts,
+starting a voice call, cancelling, or closing the composer invalidates in-flight
+results. Long recordings cut at pauses or use overlapping bounded pieces; an
+uncertain boundary or failed piece is marked in the draft for review.
+
+The model is not bundled. A user starts its download from Settings; the main
+process retains resumable partial files and verifies each file's size and hash
+before use. After installation, recognition requires no network. The paired Remote
+client does not expose the desktop dictation API.
+
 ### Chat preferences
 
 `fastMode` and `contextWindowTokens` are per-chat preferences, independent of
@@ -124,6 +139,10 @@ validates commands and replays the first reply to a resent request ID. The
 renderer validates snapshots and replies with the shared Projects wire schemas.
 `ProjectWakeQueue` delivers messages, reports, timers and pull request updates
 one lead turn at a time. See [Projects](projects.md#waking-the-lead).
+`projects/designTasks` owns design tasks and their approval, reading canvases
+through `canvas/designStudio`; the renderer's `DesignCaptureHost` pictures their
+frames while no board shows them. See
+[Projects](projects.md#screens-before-code).
 
 `PrWatchService` keeps one durable watch per pull request in
 `pr-watches.sqlite`, with the chats that follow it. All watches share one timer

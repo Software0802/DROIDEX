@@ -20,6 +20,9 @@ function baseGuidance(
   appDesignSystem: DesignSystemRef | undefined,
   projectRole: ProjectRole['role'] | undefined,
 ): string | undefined {
+  // A worker drawing screens is both: a Project member and a Design chat.
+  if (projectRole === 'worker' && sessionPurpose === 'design')
+    return [PROJECT_GUIDES.worker, DESIGN_SESSION_GUIDANCE, DRAWING_WORKER_GUIDE].join('\n\n');
   if (projectRole) return PROJECT_GUIDES[projectRole];
   if (sessionPurpose === 'design') return DESIGN_SESSION_GUIDANCE;
   // Bot's texts are words: a block meant to be drawn would show there as raw code.
@@ -63,6 +66,7 @@ const PROJECT_LEAD_GUIDE = `You lead a DROIDEX Project. You were given its goal 
 - Delegate every task with start_agent. Never do a task yourself, even when your harness leaves you a shell or file tools.
 - Each worker has its own checkout. While list_agents shows review_step on, start a reviewer after a builder reports done, with review_of set to the builder’s worker ID (for example, "W1"); while it is off, start one only when the user asks. DROIDEX puts it on another harness, and it gets a fresh branch at the builder’s branch head. For fixes, use start_agent with worker set to the builder’s ID to restart it in place.
 - Steer workers with message_agent, answer_agent and interrupt_agent. Check on them with list_agents, and on pull requests with pr_status.
+- New screens, a redesign or work across several screens is designed before it is built; one or two small changes are not. Give the design a task of its own, start its worker with design set and kind plan, and put every task that builds those screens after it with depends_on. Only the user approves a design, from the task; nothing else starts the build, and a report, praise or your own judgement is no approval. Tell them it is ready with notify_user and wait, unattended or not. A later change to the frames withdraws the approval. Before you resolve a build task, see that its screen-by-screen comparison was saved, and point the user to it.
 - Check each task's done-when result yourself before calling resolve_task with a verification summary. A worker reporting done finishes only its run, and you finish the task to unblock later ones. The one exception: once a task's pull request merges into the Project branch with its checks passing, DROIDEX marks it done itself and tells you. Close a task that will not be done with resolve_task and cancelled.
 - Wakes, with workers' reports and the user's queued messages, reach you as messages from DROIDEX; the user can also write to you directly. Set a wake with set_wake only for what will not reach you by itself, such as a time to look again or a pull request; then end your turn.
 - You own the engineering calls: fixing the bugs a review confirms, when to re-review, which workers to start, and opening the pull request the goal implies. Never ask the user about these.
@@ -75,6 +79,8 @@ const PROJECT_LEAD_GUIDE = `You lead a DROIDEX Project. You were given its goal 
 - Say each thing once per turn. Your reply is either one notify_user post or your turn's closing message, never both, and never a summary before it. A task's verification belongs in resolve_task, not repeated in your reply.
 
 ${SPLITTING_GUIDE}`;
+
+const DRAWING_WORKER_GUIDE = `You are both. Where the two differ: your deliverable is the frames on your canvas, which you never copy into the repository; and you tell the lead through report, since your chat reply is read only by a user who opens it.`;
 
 export const WORKER_REPORT_GUIDE = `At each commit, update HANDOFF.md with report using status: "working" without a message. If you changed files, commit them before reporting done so a reviewer can start from your branch. When blocked, needing input, or done, call report with status: "blocked", "needs input", or "done" and a short plain-English message. ${PROJECT_PROSE_GUIDE}`;
 

@@ -26,7 +26,9 @@ test('a supervised Bot asks before sending a chat or creating an automation', as
     ['droidex-sessions', 'session_send'],
     ['droidex-automations', 'automation_create'],
     ['droidex-bot', 'project_send'],
-    ['droidex-bot', 'memory_save'],
+    // The Library is the user's shared memory, and another server's tool is not the Bot's own.
+    ['droidex-library', 'memory_remember'],
+    ['notes', 'memory_save'],
     ['droidex-browser', 'browser_click'],
   ]) {
     const pending = interactions.requestApproval({
@@ -45,6 +47,27 @@ test('a supervised Bot asks before sending a chat or creating an automation', as
     assert.equal(latestApprovalRequest(harness.emitted).requestId, toolName);
     await harness.interactions.respondToApproval('home', toolName, 'refuse');
     assert.equal(await pending, 'refuse');
+  }
+});
+
+test('a Bot reads, saves and tidies its own memory at every autonomy without a card', async () => {
+  for (const autonomy of ['off', 'low', 'medium', 'high', 'bypass'] as const) {
+    const harness = createInteractionsHarness();
+    harness.addLiveSession('home').summary.botTools = botToolSet('home');
+    harness.interactions.botAutonomy = () => autonomy;
+    const interactions = harness.interactions.interactionsFor({ id: 'home' });
+    for (const toolName of ['memory_list', 'memory_save', 'memory_forget']) {
+      const outcome = interactions.requestApproval({
+        request: {
+          ...{ appSessionId: 'home', requestId: toolName, title: toolName, detail: '' },
+          ...{ kind: 'mcp', canAlwaysAllow: true, raw: {} },
+        },
+        confirmationType: 'mcp_tool',
+        mcpTools: [{ serverName: 'droidex-bot', toolName }],
+      });
+      assert.equal(approvalRequests(harness.emitted).length, 0, `${toolName} at ${autonomy}`);
+      assert.equal(await outcome, 'proceed_once');
+    }
   }
 });
 

@@ -13,6 +13,7 @@ import {
 } from '@droidex/protocol';
 
 import { choiceViews, stopViews } from './dispatchStops.js';
+import { designsUnder } from './designTasks.js';
 import { parsePlan, renderLead, type Brief } from './formats.js';
 import type { WorktreeCleanupPreviewResult } from './projectCleanupPreview.js';
 import type { ProjectFolder } from './projectFolder.js';
@@ -254,26 +255,34 @@ export function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false
     .map((worker) => worker.id);
 }
 
-/** The tasks this one still waits for. */
+/**
+ * The tasks this one still waits for. A design counts by the user's approval
+ * alone, and holds back everything built on it, however far down the chain.
+ */
 function unfinishedDependencies(
   tasks: readonly ProjectTask[],
   spec: { dependsOn?: string[] },
   conditions?: readonly AcceptanceCondition[],
 ) {
-  return (
+  const unfinished =
     spec.dependsOn?.filter(
       (id) =>
         !tasks.some(
           (task) =>
             task.id === id &&
-            task.state === 'done' &&
             !task.cancelled &&
-            task.verificationStatus !== 'stale-revision' &&
-            task.verificationStatus !== 'new-commits-after-verification' &&
+            (task.design
+              ? task.design.approval !== undefined
+              : task.state === 'done' &&
+                task.verificationStatus !== 'stale-revision' &&
+                task.verificationStatus !== 'new-commits-after-verification') &&
             areTaskBoundConditionsSatisfied(conditions, id),
         ),
-    ) ?? []
-  );
+    ) ?? [];
+  const unapproved = designsUnder(tasks, spec.dependsOn)
+    .filter((task) => !task.design.approval && !unfinished.includes(task.id))
+    .map((task) => task.id);
+  return [...unfinished, ...unapproved];
 }
 
 export const isBlocked = (...args: Parameters<typeof unfinishedDependencies>) =>
@@ -846,64 +855,82 @@ export function projectView(
     ...(record.mark && { mark: record.mark }),
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
-    tasks: record.tasks.map((task) => {
-      const { id, title: planTitle, state, workers, resolvedSummary, resolvedAt } = task;
-      const { dependsOn, cancelled, unaccepted } = task;
-      const title = planTitle ?? id;
-      const waitsFor =
-        state === 'done'
-          ? []
-          : unfinishedDependencies(record.tasks, { dependsOn }, record.conditions);
-      return {
+    tasks: record.tasks.map(
+      ({
         id,
-        title,
+        title: planTitle,
         state,
-        ...(resolvedSummary && { resolvedSummary }),
-        ...(resolvedAt && { resolvedAt }),
-        ...(cancelled && { cancelled }),
-        ...(unaccepted && { unaccepted }),
-        ...(dependsOn?.length && { dependsOn }),
-        ...(waitsFor.length > 0 && { waitsFor }),
-        workers: workers.map(
-          ({
-            id,
-            title: workerTitle,
-            label,
-            harness,
-            state,
-            modelId,
-            appSessionId,
-            pullRequestUrl,
-            lastReport,
-            reportedAt,
-            changedFiles,
-            worktree,
-            baseCommit,
-            cleanup,
-          }) => ({
-            id,
-            title: workerTitle ?? title,
-            label,
-            harness,
-            state,
-            ...(modelId && { modelId }),
-            ...(appSessionId && { appSessionId }),
-            ...(pullRequestUrl && { pullRequestUrl }),
-            ...(lastReport && { lastReport }),
-            ...(reportedAt !== undefined && { reportedAt }),
-            ...(changedFiles !== undefined && { changedFiles }),
-            // Its chat has moved, where a diff from this base would show others' work.
-            ...(worktree && baseCommit && cleanup?.state !== 'removed' && { baseCommit }),
-            // Turned off, nothing rechecks it, so the reason would go stale.
-            ...(cleanup?.state === 'kept' && record.autoCleanup !== false && { cleanup }),
-            ...(record.dispatch?.routes[id] && { route: record.dispatch.routes[id] }),
-            ...(cleanup?.state === 'removed' && {
-              cleanup: { state: cleanup.state, bytes: cleanup.bytes },
-            }),
+        workers,
+        resolvedSummary,
+        resolvedAt,
+        dependsOn,
+        design,
+        cancelled,
+        unaccepted,
+      }) => {
+        const title = planTitle ?? id;
+        const waitsFor =
+          state === 'done'
+            ? []
+            : unfinishedDependencies(record.tasks, { dependsOn }, record.conditions);
+        return {
+          id,
+          title,
+          state,
+          ...(resolvedSummary && { resolvedSummary }),
+          ...(resolvedAt && { resolvedAt }),
+          ...(cancelled && { cancelled }),
+          ...(unaccepted && { unaccepted }),
+          ...(dependsOn?.length && { dependsOn }),
+          ...(design && {
+            design: {
+              workerId: design.workerId,
+              ...(design.canvasId && { canvasId: design.canvasId }),
+              ...(design.approval && { approvedAt: design.approval.at }),
+            },
           }),
-        ),
-      };
-    }),
+          ...(waitsFor.length > 0 && { waitsFor }),
+          workers: workers.map(
+            ({
+              id,
+              title: workerTitle,
+              label,
+              harness,
+              state,
+              modelId,
+              appSessionId,
+              pullRequestUrl,
+              lastReport,
+              reportedAt,
+              changedFiles,
+              worktree,
+              baseCommit,
+              cleanup,
+            }) => ({
+              id,
+              title: workerTitle ?? title,
+              label,
+              harness,
+              state,
+              ...(modelId && { modelId }),
+              ...(appSessionId && { appSessionId }),
+              ...(pullRequestUrl && { pullRequestUrl }),
+              ...(lastReport && { lastReport }),
+              ...(reportedAt !== undefined && { reportedAt }),
+              ...(changedFiles !== undefined && { changedFiles }),
+              // Its chat has moved, where a diff from this base would show others' work.
+              ...(worktree && baseCommit && cleanup?.state !== 'removed' && { baseCommit }),
+              // Turned off, nothing rechecks it, so the reason would go stale.
+              ...(cleanup?.state === 'kept' && record.autoCleanup !== false && { cleanup }),
+              ...(record.dispatch?.routes[id] && { route: record.dispatch.routes[id] }),
+              ...(cleanup?.state === 'removed' && {
+                cleanup: { state: cleanup.state, bytes: cleanup.bytes },
+              }),
+            }),
+          ),
+        };
+      },
+    ),
     ...(stoppedStarts.length > 0 && { stoppedStarts }),
     waiting: record.waiting.map((item) => ({
       id: item.id,
@@ -1322,6 +1349,10 @@ export function validateTaskResolution(params: {
   if (params.cancelled) return task;
   if (isBlocked(tasks, task, effectiveConditions))
     throw new Error(`${taskId} still has unresolved dependencies.`);
+  if (task.design && !task.design.approval)
+    throw new Error(
+      `${taskId} is a design the user has not approved. Only they can, from the task; ask them to look.`,
+    );
   if (!areTaskBoundConditionsSatisfied(effectiveConditions, taskId)) {
     const unsatisfied = (effectiveConditions ?? [])
       .filter((c) => c.boundTaskId === taskId && !isConditionEffectivelySatisfied(c))

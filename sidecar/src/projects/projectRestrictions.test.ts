@@ -37,6 +37,7 @@ test('all 4 trusted user entry points persist restrictions with verbatim origin 
     answerGate: () => Promise.reject(new Error('unused')),
     answerFailure: () => Promise.reject(new Error('unused')),
     recordAnswer: () => undefined,
+    designs: { approve: () => Promise.reject(new Error('No designs in these tests.')) },
     messageWorker: async () => 'now' as const,
     currentAssignment: () => false,
     keepInLeadChat: () => undefined,

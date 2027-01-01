@@ -17,6 +17,8 @@ export function deliveredTasks(record: ProjectRecord): ProjectTask[] {
   return record.tasks.filter(
     (task) =>
       task.state !== 'done' &&
+      // A design waits for the user's approval, which only the lead's resolve rechecks.
+      !task.design &&
       task.workers.some(isFinished) &&
       task.workers.every(
         (worker) =>

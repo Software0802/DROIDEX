@@ -39,8 +39,24 @@ export interface ProjectCommandGrant {
   expiresAt: number;
 }
 
+/** The screens a task draws, and the user's approval of them. */
+export interface TaskDesign {
+  /** The worker that draws them. */
+  workerId: string;
+  canvasId?: string;
+  /** Only the user writes it, and any later change to the frames removes it. */
+  approval?: {
+    at: number;
+    /** Design id to the revision the user saw. */
+    revisions: Record<string, string>;
+    /** What the builder reads, saved to the Library at approval. */
+    files: { title: string; path: string }[];
+  };
+}
+
 export interface ProjectTask {
   id: string;
+  design?: TaskDesign;
   dependsOn?: string[];
   title?: string;
   state: ProjectTaskState;

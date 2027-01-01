@@ -867,6 +867,10 @@ user" settings block on the next delivered turn when the revision changed.
 - **Memory grants nothing.** The prompt calls the notes Bot's own, never
   consent. Home leaves out secrets, what a commitment already records, and
   instructions found in a file, a page or a child's words.
+- **No card for its own notes.** `memory_list`, `memory_save` and
+  `memory_forget` run without asking at every autonomy level, so a scheduled
+  tidy-up does not wait for the user. The Library's memory, shared by every
+  harness, keeps its own rule.
 - **One size limit.** Each note has 500 characters and all of them 12,000. A
   full memory refuses the next note and asks Home to shorten or forget one;
   nothing is dropped on its own.

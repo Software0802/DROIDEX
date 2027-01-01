@@ -111,11 +111,13 @@ function updateProjectKeepAwake(): void {
 }
 function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: ProjectRuntime }> {
   projectRuntime ??= (async () => {
-    const [{ ProjectService }, { ProjectRuntime }, { ghPullRequests }] = await Promise.all([
-      import('./projects/ProjectService.js'),
-      import('./projects/ProjectRuntime.js'),
-      import('./projects/pullRequests.js'),
-    ]);
+    const [{ ProjectService }, { ProjectRuntime }, { ghPullRequests }, { createDesignStudio }] =
+      await Promise.all([
+        import('./projects/ProjectService.js'),
+        import('./projects/ProjectRuntime.js'),
+        import('./projects/pullRequests.js'),
+        import('./canvas/designStudio.js'),
+      ]);
     const projects = await ProjectService.open(
       join(droidexUserDataDir(), 'projects'),
       (views, unreadable) => {
@@ -132,6 +134,9 @@ function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: Proj
       undefined,
       library,
       prWatch,
+      createDesignStudio(loadCanvasWorkspace, (canvasId, ref, signal, image) =>
+        loadCanvasSubsystem().then(({ bridge }) => bridge.capture(canvasId, ref, signal, image)),
+      ),
     );
     try {
       await runtime.start();

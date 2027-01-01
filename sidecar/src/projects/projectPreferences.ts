@@ -9,8 +9,15 @@ import { dropProjectStops } from './dispatchStops.js';
 import type { ProjectRecord } from './types.js';
 import { changeUnattended } from './unattended.js';
 
-const roleOf = (shape: Pick<WorkShape, 'kind'>): ProjectRole =>
-  shape.kind === 'review' ? 'reviewers' : 'workers';
+/** The setting that places this work. Screens with no model of their own go where other workers do. */
+function settingFor(
+  record: Pick<ProjectRecord, 'models'> | undefined,
+  { kind, design }: Pick<WorkShape, 'kind' | 'design'>,
+) {
+  let role: ProjectRole = kind === 'review' ? 'reviewers' : 'workers';
+  if (design && record?.models?.design) role = 'design';
+  return { role, choice: record?.models?.[role] };
+}
 
 /**
  * The model the Project's settings put a new worker on. Nothing when the start
@@ -22,8 +29,7 @@ export function projectModel(
   start: Named,
 ) {
   if (start.model || start.harness || start.profile || shape.asked || shape.redo) return undefined;
-  const role = roleOf(shape);
-  const choice = record.models?.[role];
+  const { role, choice } = settingFor(record, shape);
   if (!choice) return undefined;
   const { provider, modelId, effort } = choice;
   return {
@@ -44,11 +50,11 @@ export function projectModel(
 /** Marks a saved run as the Project's own setting, when it is still the one set. */
 export function fromProject(
   record: Pick<ProjectRecord, 'models'> | undefined,
-  kind: WorkShape['kind'],
+  shape: Pick<WorkShape, 'kind' | 'design'>,
   harness: string,
   modelId: string | undefined,
 ): { project?: true } {
-  const choice = record?.models?.[roleOf({ kind })];
+  const { choice } = settingFor(record, shape);
   return choice?.provider === harness && choice.modelId === modelId ? { project: true } : {};
 }
 
@@ -65,8 +71,12 @@ export function changedPreferences(
     ...record.models,
     [change.role]: change.model ?? undefined,
   };
-  const { workers, reviewers } = saved;
-  const models = { ...(workers && { workers }), ...(reviewers && { reviewers }) };
+  const { workers, reviewers, design } = saved;
+  const models = {
+    ...(workers && { workers }),
+    ...(reviewers && { reviewers }),
+    ...(design && { design }),
+  };
   return dropProjectStops({
     ...record,
     models: Object.keys(models).length ? models : undefined,

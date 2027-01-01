@@ -181,7 +181,8 @@ attempt keeps its branch.
 ### A Project's own models and notifications
 
 Under General in its settings the user can name a model, with or without a
-reasoning level, for a Project's workers and for its reviewers. The lead's is
+reasoning level, for a Project's workers, for its reviewers and for its design
+workers. The lead's is
 its chat's own. `models` in the record holds them; a role that names none is
 placed as above.
 
@@ -213,6 +214,7 @@ them. The current screens read only `waiting`.
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tasks[].dependsOn`                | Ids of the tasks this one builds on.                                                                                                                              |
 | `tasks[].waitsFor`                 | Those of them that are not finished. Absent when nothing holds the task.                                                                                          |
+| `tasks[].design`                   | A design task: `workerId` draws it, `canvasId` once it has a canvas, `approvedAt` while the user's approval holds.                                                |
 | `workers[].harness`, `.modelId`    | Who does the work.                                                                                                                                                |
 | `workers[].route`                  | Why, saved when the worker was placed. Absent on workers from an earlier version.                                                                                 |
 | `route.kind`                       | `plan`, `research`, `reproduce`, `review`, `implement`, `fix`, `chore`, `operation` or `retrieval`.                                                               |
@@ -355,10 +357,36 @@ A task is done in one of three ways, and each can unblock or hold later tasks.
   none failing or running, and nothing the workers committed left outside it.
   The same dependency, condition and open-item checks apply. It reads GitHub when
   the last worker reports, when DROIDEX starts and every three minutes. The task
-  shows as not accepted until the user chooses **Mark accepted**.
+  shows as not accepted until the user chooses **Mark accepted**. A design task
+  is left to the lead, because its approval is rechecked only there.
 - The lead closes a task that will not be made with `resolve_task` and
   `cancelled`. It needs no worker. It leaves Up next for Done as Cancelled, and
   tasks that depend on it do not start until the lead changes their dependencies.
+
+## Screens before code
+
+For new, redesigned or multi-screen UI the lead starts a task with `design:
+true` and `kind: plan`, and names it in `depends_on` of the tasks that build on
+it. A change of a line or two needs no design.
+
+The design worker's chat opens on a canvas, with the Design chat's brief and
+tools. The user opens the design from the task, edits it or writes to the worker
+beside it, and presses **Approve design**. Only that command,
+`project.design.approve`, writes an approval: no lead or worker tool does, at any
+autonomy. Approving needs every frame built, and saves a picture of each one and
+a document of their sizes and source to the Library.
+
+Until then every task that depends on the design task, directly or through other
+tasks, stays queued, and the design task cannot be resolved. A later change to
+any frame removes the approval. Builders already running are not stopped; the
+lead is told. A builder starts with the saved files' paths and is asked to report
+a screen-by-screen comparison.
+
+The gate follows `depends_on`, so a build task that does not name the design task
+is not held.
+
+The app pictures a frame for `canvas_view` only while a window is open. With no
+board on screen, the window draws the asked-for frame off screen.
 
 ## Waking the lead
 
@@ -592,7 +620,7 @@ its row, focus moves to the next row, else the previous one, else New project.
 `project.read`, `project.rename`, `project.look.set` (pin, icon and colour),
 `project.lead.set`, `project.access.set`, `project.preferences.set` (a role's
 model, when it notifies, the branch new tasks start from, or an added folder),
-`project.archive` and `project.delete`
+`project.design.approve`, `project.archive` and `project.delete`
 answer
 with `project.result`; `project.files.list` with `project.files.result`;
 `project.dispatch.read` and `project.dispatch.set` with the work levels in

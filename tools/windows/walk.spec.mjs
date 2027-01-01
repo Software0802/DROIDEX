@@ -120,7 +120,7 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       const request = page.getByRole('group', { name: 'Codex wants to run a command' });
       await expect(request.getByText('Windows walkthrough approval', { exact: true })).toBeVisible();
       await shot('2-approval');
-      await request.getByRole('button', { name: 'Deny', exact: true }).click();
+      await request.getByRole('button', { name: /^Deny\b/ }).click();
       await expect.poll(() => recorded(home).find(({ tool }) => tool === 'windows-approval')?.result?.decision).toBe('decline');
     });
 

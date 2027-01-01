@@ -33,10 +33,23 @@ test('local enumeration skips the substitute regression fixture', () => {
       ['-C', fixture, 'ls-files', '--', '.', ...gitExcludePathspecs()],
       { encoding: 'utf8' },
     );
+    const stagedBefore = execFileSync(
+      'git',
+      ['-C', fixture, 'diff', '--cached', '--name-only', '-z'],
+      { encoding: 'utf8' },
+    );
+    const stagedAfter = execFileSync(
+      'git',
+      ['-C', fixture, 'diff', '--cached', '--name-only', '-z', '--', '.', ...gitExcludePathspecs()],
+      { encoding: 'utf8' },
+    );
 
     assert.match(before, /sidecar\/regression\/decoy\.ts/);
     assert.match(after, /sidecar\/src\/included\.ts/);
     assert.doesNotMatch(after, /sidecar\/regression\//);
+    assert.match(stagedBefore, /sidecar\/regression\/decoy\.ts/);
+    assert.match(stagedAfter, /sidecar\/src\/included\.ts/);
+    assert.doesNotMatch(stagedAfter, /sidecar\/regression\//);
     assert.deepEqual(LOCAL_CHECK_EXCLUDES, ['sidecar/regression/**']);
     assert.deepEqual(pathsRelativeTo('sidecar'), ['regression/**']);
     const beforeTypecheck = {

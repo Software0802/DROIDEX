@@ -423,6 +423,8 @@ test('a Project lists the files of no Project, never another Project’s or a Bo
   const listed = async () => (await libraryOf('other-lead'))('artifact_search', {});
   const titles = await listed();
   assert.match(titles, /A loose plan/);
+  // A member's keyword search leaves team files out; that once broke the query.
+  assert.equal(library.searchArtifacts({ query: 'loose', teamFiles: false }).length, 1);
   assert.doesNotMatch(titles, new RegExp(`Bot diary|${SECRET}`));
   await projects.setAccess(other, { kind: 'use', use: 'library', enabled: false });
   assert.doesNotMatch(await listed(), /A loose plan/);

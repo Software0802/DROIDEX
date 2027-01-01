@@ -272,6 +272,11 @@ test('a gate approves one exact command before any card or wake and never an ent
     await requestGate('Approve'),
     'From DROIDEX, not the user:\n\nApproved by the user: release v2. Run it once.',
   );
+  await t.waitFor(() => {
+    const worker = record().tasks[0].workers[0];
+    assert.match(record().reportFollowUps?.[worker.id]?.note ?? '', /ended the follow-up/);
+    assert.deepEqual(record().inbox, []);
+  });
   const cards = () => h.events.filter((event) => event.type === 'approval.requested');
   // The fake worker's brief and gate reply both ended silently before this command.
   await flush();

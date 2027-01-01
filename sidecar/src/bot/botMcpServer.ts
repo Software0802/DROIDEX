@@ -765,7 +765,10 @@ export function shouldAutoApproveBotTool(
         'models',
         'pr_status',
         'project_read',
+        // Its own notes, at every level: a scheduled tidy-up has nobody to answer a card.
         'memory_list',
+        'memory_save',
+        'memory_forget',
         // What the other Bot then does is held to the lower of the two levels.
         'ask_bot',
         'ask_bot_cancel',

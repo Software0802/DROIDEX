@@ -3,7 +3,11 @@
 // what a frame's build says under them. The sidecar applies the rule; a frame
 // only ever shows what its own build carried.
 
-import type { CanvasBuildState, CanvasDiagnostic, DesignSystemAdherence } from '@droidex/protocol';
+import type {
+  CanvasBuildSummary,
+  CanvasDiagnostic,
+  DesignSystemAdherence,
+} from '@droidex/protocol';
 
 export const DESIGN_SYSTEM_RULES: readonly {
   rule: DesignSystemAdherence;
@@ -30,7 +34,7 @@ export function isAdherenceDiagnostic(diagnostic: CanvasDiagnostic): boolean {
  * carries none, a failed one shows its failure instead, and one still queued or
  * building has no findings yet.
  */
-export function kitNotes(build: CanvasBuildState): readonly CanvasDiagnostic[] {
+export function kitNotes(build: CanvasBuildSummary): readonly CanvasDiagnostic[] {
   return build.status === 'ready' ? build.diagnostics.filter(isAdherenceDiagnostic) : [];
 }
 

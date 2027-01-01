@@ -30,7 +30,7 @@ export function DesignSection({ project, task }: { project: ProjectView; task: P
 
   return (
     <PanelSection title="Design">
-      <PanelText muted>{statusLine(canvasId, approvedAt)}</PanelText>
+      <PanelText muted>{statusLine(canvasId, approvedAt, task.cancelled)}</PanelText>
       <div className="flex flex-wrap gap-2 px-3 py-1">
         <Button
           size="sm"
@@ -41,7 +41,7 @@ export function DesignSection({ project, task }: { project: ProjectView; task: P
         >
           Open design
         </Button>
-        {!approvedAt && project.archivedAt === undefined && (
+        {!task.cancelled && approvedAt === undefined && project.archivedAt === undefined && (
           <Button
             size="sm"
             variant="primary"
@@ -52,7 +52,7 @@ export function DesignSection({ project, task }: { project: ProjectView; task: P
           </Button>
         )}
       </div>
-      {error && (
+      {error && !task.cancelled && (
         <p role="alert" className="break-words px-3 text-caption text-danger">
           {error}
         </p>
@@ -61,7 +61,12 @@ export function DesignSection({ project, task }: { project: ProjectView; task: P
   );
 }
 
-function statusLine(canvasId: string | undefined, approvedAt: number | undefined) {
+function statusLine(
+  canvasId: string | undefined,
+  approvedAt: number | undefined,
+  cancelled: boolean | undefined,
+) {
+  if (cancelled) return 'This task was cancelled.';
   if (!canvasId) return 'Nothing is drawn yet.';
   if (approvedAt === undefined)
     return 'Open it to change or comment. What builds on it waits for your approval.';

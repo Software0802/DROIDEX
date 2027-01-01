@@ -5,7 +5,7 @@
 
 import type { CanvasActivityStage } from './canvasMotion';
 import { blockedByStrictRule } from './designSystemRule';
-import type { CanvasBuildState, CanvasDiagnostic, CanvasFrame } from '@droidex/protocol';
+import type { CanvasBuildSummary, CanvasDiagnostic, CanvasFrame } from '@droidex/protocol';
 
 /** The board's stage for a frame, and the revision whose picture it can show. */
 export interface FrameStatus {
@@ -40,7 +40,7 @@ export function frameStatus(frame: CanvasFrame, agentWorking: boolean): FrameSta
  */
 export function missingLabel(
   state: 'loading' | 'missing' | 'unreadable',
-  build: CanvasBuildState,
+  build: CanvasBuildSummary,
 ): string {
   if (state === 'loading') return 'Loading this preview…';
   if (state === 'unreadable') return 'This preview could not be read.';
@@ -50,7 +50,7 @@ export function missingLabel(
 }
 
 /** The revision whose artifact this frame shows, if any is worth asking for. */
-function previewRevisionId(build: CanvasBuildState): string | null {
+function previewRevisionId(build: CanvasBuildSummary): string | null {
   if (build.status === 'ready') return build.revisionId;
   if (build.status === 'failed') return build.lastWorkingRevisionId;
   return null;
@@ -85,7 +85,7 @@ export function shownRevisions(
 }
 
 /** A newer revision that has not finished building yet. */
-export function isPending(build: CanvasBuildState): boolean {
+export function isPending(build: CanvasBuildSummary): boolean {
   return build.status === 'pending' || build.status === 'building' || build.status === 'cancelled';
 }
 

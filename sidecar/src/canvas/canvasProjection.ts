@@ -21,8 +21,14 @@ export function toFrame(
   canvasId: string,
   design: PersistedDesign,
   builds: BuildStates,
-): CanvasFrame {
+): CanvasFrame & { build: CanvasBuildState } {
   return { ...changedFrame(design), build: builds.stateOf(canvasId, design.designId) };
+}
+
+function buildSummary(build: CanvasBuildState): CanvasFrame['build'] {
+  if (build.status !== 'ready') return build;
+  const { status, revisionId, artifactId, diagnostics, generation } = build;
+  return { status, revisionId, artifactId, diagnostics, generation };
 }
 
 /** A frame without its build, as a change reports it. */
@@ -41,13 +47,23 @@ function changedFrame(design: PersistedDesign): ChangedFrame {
   };
 }
 
-export function canvasSnapshot(manifest: CanvasManifest, builds: BuildStates): CanvasSnapshot {
+export function canvasSnapshot(manifest: CanvasManifest, builds: BuildStates) {
   return {
     canvasId: manifest.canvasId,
     sequence: manifest.sequence,
     frames: manifest.designs.map((design) => toFrame(manifest.canvasId, design, builds)),
     annotationsVersion: manifest.annotationsVersion,
     annotations: [...manifest.annotations],
+  };
+}
+
+export function canvasSnapshotForPane(snapshot: CanvasSnapshot): CanvasSnapshot {
+  return {
+    ...snapshot,
+    frames: snapshot.frames.map(({ build, ...frame }) => ({
+      ...frame,
+      build: 'elements' in build ? buildSummary(build) : build,
+    })),
   };
 }
 
@@ -72,7 +88,7 @@ export function canvasChange(
     ...frameChange(manifest, designs),
     builds: designs.map(({ designId }) => ({
       designId,
-      build: builds.stateOf(manifest.canvasId, designId),
+      build: buildSummary(builds.stateOf(manifest.canvasId, designId)),
     })),
   };
 }

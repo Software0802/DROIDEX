@@ -416,12 +416,20 @@ const libraryEventTable = {
 
 // Library and Bot replies go straight to the client that asked, outside events.batch.
 const directReplySchemas = new Map<string, z.ZodTypeAny>(
-  Object.entries({ ...libraryEventTable, ...botReplyTable }),
+  Object.entries({
+    ...libraryEventTable,
+    ...botReplyTable,
+    'canvas.snapshot': canvasEventSchema,
+    'canvas.result': canvasEventSchema,
+  }),
 );
 
 function isDirectReply(
   value: unknown,
-): value is Extract<ServerWireMessage, { type: `library.${string}` | `bot.${string}` }> {
+): value is Extract<
+  ServerWireMessage,
+  { type: `library.${string}` | `bot.${string}` | 'canvas.snapshot' | 'canvas.result' }
+> {
   if (!isRecord(value) || typeof value['type'] !== 'string') return false;
   return directReplySchemas.get(value['type'])?.safeParse(value).success === true;
 }

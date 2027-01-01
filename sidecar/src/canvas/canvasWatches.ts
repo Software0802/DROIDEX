@@ -40,6 +40,10 @@ export class CanvasWatches {
     return true;
   }
 
+  fail(watch: CanvasWatch): void {
+    if (this.isCurrent(watch)) this.unwatch(watch.pageId, watch.canvasId);
+  }
+
   /** By page ID, because unsubscribing awaits nothing and needs no token. */
   unwatch(pageId: string, canvasId: string): void {
     if (this.byPage.get(pageId)?.delete(canvasId)) this.cancelUnowned(canvasId);

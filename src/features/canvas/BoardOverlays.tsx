@@ -21,6 +21,7 @@ import type { OverlayStore } from './overlayStore';
 import type { HoveredElement } from './useElementHover';
 
 export function BoardOverlays({
+  canvasId,
   frames,
   drawn,
   visible,
@@ -39,6 +40,7 @@ export function BoardOverlays({
   marks,
   pointerTaken,
 }: {
+  canvasId: string;
   frames: readonly CanvasFrame[];
   /** Where the board draws each frame. */
   drawn: PlacedFrame[];
@@ -65,6 +67,7 @@ export function BoardOverlays({
   return (
     <>
       <CanvasPresenceLayer
+        canvasId={canvasId}
         presence={presence}
         writes={writes}
         frames={frames}

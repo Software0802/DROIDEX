@@ -24,6 +24,7 @@ import { CanvasBoardMount, DocumentMount, type ShownDocument } from './CanvasBoa
 import {
   CanvasAction,
   CanvasEmptyState,
+  CanvasFailure,
   CanvasNote,
   CanvasPlate,
   CanvasStatus,
@@ -155,9 +156,12 @@ export function CanvasWorkspace({
   const watched = watchedCanvasId(state);
   useEffect(() => {
     if (watched === null) return undefined;
-    return canvas.subscribeCanvas(watched, (snapshot) => {
-      dispatch({ type: 'snapshot', snapshot });
-    });
+    return canvas.subscribeCanvas(
+      watched,
+      (snapshot, details) => dispatch({ type: 'snapshot', snapshot, details }),
+      (error) =>
+        dispatch({ type: 'load-failed', canvasId: watched, message: canvasMessage(error) }),
+    );
   }, [watched]);
 
   // A deleted canvas's last change only empties its board; the summaries
@@ -362,7 +366,7 @@ function CanvasBody({
     case 'failed':
       return (
         <CanvasPlate title="Canvas is not available">
-          <CanvasNote>{state.message}</CanvasNote>
+          <CanvasFailure>{state.message}</CanvasFailure>
           <CanvasAction label="Try again" onClick={onRetry} />
         </CanvasPlate>
       );

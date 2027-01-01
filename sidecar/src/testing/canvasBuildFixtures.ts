@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { CanvasFiles } from '../canvas/canvasFiles.js';
 import type { CanvasManifest } from '../canvas/canvasManifest.js';
-import type { CanvasBuildState, CanvasDiagnostic } from '@droidex/protocol';
+import type { CanvasBuildState, CanvasBuildSummary, CanvasDiagnostic } from '@droidex/protocol';
 import { instrumentSource } from '../canvas/sourceElements.js';
 import { board, type Board, type BoardOptions } from './canvasBuildSupport.js';
 
@@ -26,7 +26,7 @@ export function diagnosticCodes(canvas: Board, designId: string): string[] {
 }
 
 /** Every build state a published change reported for one frame, in order. */
-export function reportedStates(canvas: Board, designId: string): CanvasBuildState[] {
+export function reportedStates(canvas: Board, designId: string): CanvasBuildSummary[] {
   return canvas.changes.flatMap((change) =>
     change.builds.filter((entry) => entry.designId === designId).map((entry) => entry.build),
   );
@@ -59,7 +59,7 @@ export function readyState(
   revisionId: string,
   artifactId: string,
   generation: number,
-): CanvasBuildState {
+): Extract<CanvasBuildState, { status: 'ready' }> {
   return {
     status: 'ready',
     revisionId,

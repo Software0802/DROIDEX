@@ -3,13 +3,13 @@
 // lists, so placing them is its own small job: the drawer marks what it can
 // show the user, and states the rest plainly instead of guessing a line.
 
-import type { CanvasBuildState, CanvasDiagnostic } from '@droidex/protocol';
+import type { CanvasBuildSummary, CanvasDiagnostic } from '@droidex/protocol';
 
 /**
  * The diagnostics a build left behind. A build that has not produced any yet
  * has none; that never means the last ones still stand.
  */
-export function buildDiagnostics(build: CanvasBuildState): readonly CanvasDiagnostic[] {
+export function buildDiagnostics(build: CanvasBuildSummary): readonly CanvasDiagnostic[] {
   return build.status === 'ready' || build.status === 'failed' ? build.diagnostics : [];
 }
 

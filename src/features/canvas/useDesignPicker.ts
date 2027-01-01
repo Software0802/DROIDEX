@@ -15,7 +15,10 @@ import type { PreviewFinding, PreviewProbe, PreviewTextRange } from './previewDo
 import type { PreviewRuns } from './previewRuns';
 import type { CanvasFrame } from '@droidex/protocol';
 import type { HoveredElement } from './useElementHover';
+import type { OverlayStore } from './overlayStore';
 import { useTextDrag, type DraggedText } from './useTextDrag';
+import { canvasClient } from './canvasClient';
+import { canvasMessage } from './client';
 
 const NOT_RUNNING = 'This design’s preview isn’t running, so nothing in it can be picked.';
 const STILL_BUILDING = 'This design is still building. Pick the element again once it has.';
@@ -49,14 +52,23 @@ interface QuickPromptDraft {
 }
 
 interface DesignPickerInputs {
+  canvasId: string;
   frames: CanvasFrame[];
   runs: PreviewRuns;
   /** The board is in Design. */
   active: boolean;
   design: DesignPins | undefined;
+  hovered: OverlayStore<HoveredElement | null>;
 }
 
-export function useDesignPicker({ frames, runs, active, design }: DesignPickerInputs) {
+export function useDesignPicker({
+  canvasId,
+  frames,
+  runs,
+  active,
+  design,
+  hovered,
+}: DesignPickerInputs) {
   const [error, setError] = useState('');
   /** The quick prompt while it is open beside the latest pick. */
   const [prompt, setPrompt] = useState<QuickPromptDraft | null>(null);
@@ -100,6 +112,25 @@ export function useDesignPicker({ frames, runs, active, design }: DesignPickerIn
     generation.current += 1;
     textDrag.clear();
   }, [active, design?.chatId, textDrag.clear]);
+  useEffect(() => {
+    if (!active) return;
+    let last = '';
+    return hovered.subscribe(() => {
+      const designId = hovered.read()?.designId;
+      const held = designId && runs.get(designId);
+      if (!designId || !held) {
+        last = '';
+        return;
+      }
+      const key = `${designId}:${held.revisionId}`;
+      if (last === key) return;
+      last = key;
+      // The hover label can show its tag first, and adds the component after the read.
+      void canvasClient
+        .loadBuildDetails(canvasId, designId, held.revisionId)
+        .catch(() => undefined);
+    });
+  }, [active, canvasId, hovered, runs]);
   // Leaving Design, the board or its chat, or losing the pick it sat beside, closes it.
   const stale = prompt !== null && (anchor === undefined || prompt.chatId !== design?.chatId);
   useEffect(() => {
@@ -109,14 +140,13 @@ export function useDesignPicker({ frames, runs, active, design }: DesignPickerIn
 
   const answer = (
     chatId: string,
-    designId: string,
+    frame: CanvasFrame,
     revisionId: string,
     finding: PreviewFinding | null,
     additive: boolean,
   ) => {
-    const frame = latest.current.frames.find((each) => each.designId === designId);
     const pins = latest.current.design;
-    if (!frame || pins?.chatId !== chatId) return;
+    if (pins?.chatId !== chatId) return;
     // A press on nothing picked clears the picks, as a click on empty board does a
     // selection; but not one on a revision the frame has moved past, which the
     // board keeps showing while the next one builds.
@@ -158,15 +188,22 @@ export function useDesignPicker({ frames, runs, active, design }: DesignPickerIn
     const asked = generation.current;
     asking.current = asking.current
       .then(async () => {
-        const finding = await held.run.probe(probe);
+        const [finding, detailed] = await Promise.all([
+          held.run.probe(probe),
+          canvasClient.loadBuildDetails(canvasId, frame.designId, held.revisionId),
+        ]);
         // A run that stopped answers null too, which must not read as a press on nothing.
         const current = runs.get(frame.designId);
         const sameRun = current?.run === held.run && current.revisionId === held.revisionId;
-        if (asked === generation.current && sameRun)
-          answer(chatId, frame.designId, held.revisionId, finding, additive);
+        if (asked !== generation.current || !sameRun) return;
+        if (finding && !detailed) {
+          setError(STILL_BUILDING);
+          return;
+        }
+        answer(chatId, detailed ?? frame, held.revisionId, finding, additive);
       })
       .catch((failure: unknown) => {
-        console.error('A Design pick could not be answered:', failure);
+        if (asked === generation.current) setError(canvasMessage(failure));
       })
       .finally(() => {
         if (pressNo === presses.current) textDrag.clear();

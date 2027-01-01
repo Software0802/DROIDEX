@@ -83,11 +83,13 @@ export function layerEntries(
   layersOf: (designId: string) => FrameLayers | null,
   open: ReadonlySet<string>,
   closed: ReadonlySet<string>,
+  pendingText?: (frame: CanvasFrame) => string,
 ): LayerEntry[] {
   const entries: LayerEntry[] = [];
   frames.forEach((frame, index) => {
     const layers = layersOf(frame.designId);
-    const shown = layers !== null && open.has(frame.designId);
+    const pending = layers === null && frame.build.status === 'ready' && pendingText;
+    const shown = open.has(frame.designId);
     entries.push({
       kind: 'frame',
       key: frame.designId,
@@ -96,9 +98,18 @@ export function layerEntries(
       level: 1,
       position: index + 1,
       count: frames.length,
-      open: layers && shown,
+      open: layers || pending ? shown : null,
     });
     if (layers && shown) entries.push(...elementEntries(frame, layers, closed));
+    if (pending && shown)
+      entries.push({
+        kind: 'note',
+        key: `${frame.designId}#loading`,
+        frame,
+        name: pending(frame),
+        level: 2,
+        parentKey: frame.designId,
+      });
   });
   return entries;
 }

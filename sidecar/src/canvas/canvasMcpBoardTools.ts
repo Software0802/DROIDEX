@@ -56,14 +56,15 @@ export function canvasMcpBoardTools(context: CanvasToolContext): DroidTool[] {
               next: 'Write its main.tsx with canvas_write, expectedRevisionId null.',
             });
           const { designId } = frame;
-          const files = await (
-            await context.workspace()
-          ).readFiles(canvasId, {
+          const workspace = await context.workspace();
+          const files = await workspace.readFiles(canvasId, {
             designId,
             revisionId,
           });
           if (input.elementId) {
-            const element = agentElement(frame.build, files, revisionId, input.elementId);
+            const current = workspace.buildTarget(canvasId, designId);
+            const element =
+              current && agentElement(current.frame.build, files, revisionId, input.elementId);
             if (!element)
               throw canvasError(
                 'invalid_input',

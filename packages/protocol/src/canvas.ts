@@ -36,6 +36,14 @@ export type CanvasCommand =
   | { type: 'canvas.subscribe'; requestId: string; canvasId: string }
   | { type: 'canvas.unsubscribe'; requestId: string; canvasId: string }
   | {
+      type: 'canvas.readBuildDetails';
+      requestId: string;
+      canvasId: string;
+      designId: string;
+      revisionId: string;
+      generation: number;
+    }
+  | {
       type: 'canvas.listRevisions';
       requestId: string;
       canvasId: string;

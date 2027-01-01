@@ -197,10 +197,12 @@ export function CanvasBoard({
   });
 
   const picker = useDesignPicker({
+    canvasId: snapshot.canvasId,
     frames,
     runs,
     active: interaction.mode === 'design',
     design,
+    hovered: editor.hover.hovered,
   });
 
   const gestures = useBoardGestures({
@@ -444,6 +446,7 @@ export function CanvasBoard({
           onFocusLabel={onFocusLabel}
         >
           <BoardOverlays
+            canvasId={snapshot.canvasId}
             frames={frames}
             drawn={drawn}
             visible={visible}

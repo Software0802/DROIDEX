@@ -27,7 +27,7 @@ interface Harness {
 /** A bridge server on a free port, closed when the test ends. */
 async function bridgeServer(
   t: TestContext,
-  onCommand: (command: ClientCommand) => Promise<void> = async () => undefined,
+  onCommand: Parameters<typeof startBridgeServer>[0]['onCommand'] = async () => undefined,
   getSnapshot?: Parameters<typeof startBridgeServer>[0]['getSnapshot'],
   getProfileUsage?: () => Promise<unknown> | unknown,
   childHistory?: Pick<
@@ -375,6 +375,49 @@ test('an oversized batch resets a reconnect cursor instead of replaying the payl
   const next = JSON.parse(resumed[1] ?? '') as ServerEventBatch;
   assert.equal(next.firstSeq, 3);
   assert.equal(next.lastSeq, 3);
+});
+
+test('an oversized canvas read only fails its own request', async (t) => {
+  const harness = await bridgeServer(t, async (command, _, reply) => {
+    if (command.type !== 'canvas.readArtifact') return;
+    reply?.({
+      type: 'canvas.result',
+      requestId: command.requestId,
+      ok: true,
+      reply: {
+        kind: 'artifact',
+        artifact: {
+          artifactId: 'preview',
+          html: command.canvasId === 'large' ? 'x'.repeat(8 * 1024 * 1024) : '<p>OK</p>',
+        },
+      },
+    });
+  });
+  const { socket, received } = await connect(t, harness);
+  const read = (canvasId: string) =>
+    socket.send(
+      JSON.stringify({
+        type: 'canvas.readArtifact',
+        canvasId,
+        requestId: canvasId,
+        designId: 'frame',
+        revisionId: 'rev',
+      }),
+    );
+  read('large');
+  await waitFor(() => received.length === 1);
+  const failed = JSON.parse(received[0] ?? '');
+  assert.equal(failed.requestId, 'large');
+  assert.equal(failed.ok, false);
+  read('other');
+  await waitFor(() => received.length === 2);
+  assert.deepEqual(JSON.parse(received[1] ?? ''), {
+    type: 'canvas.result',
+    requestId: 'other',
+    ok: true,
+    reply: { kind: 'artifact', artifact: { artifactId: 'preview', html: '<p>OK</p>' } },
+  });
+  assert.equal(socket.readyState, socket.OPEN);
 });
 
 test('a generation change sends a snapshot, delivered before later broadcasts and commands', async (t) => {

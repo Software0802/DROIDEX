@@ -100,6 +100,15 @@ export const canvasCommandSchema = z.discriminatedUnion('type', [
     .strict(),
   z
     .object({
+      type: z.literal('canvas.readBuildDetails'),
+      ...request,
+      canvasId: canvasIdentifierSchema,
+      ...revisionRefSchema.shape,
+      generation: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal('canvas.readArtifact'),
       ...request,
       canvasId: canvasIdentifierSchema,

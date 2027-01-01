@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { canvasClient } from '../canvasClient';
 import type { PreviewNode } from '../previewDocument';
 import type { PreviewTree } from '../previewDocumentTree';
 import type { PreviewRuns } from '../previewRuns';
@@ -27,10 +28,29 @@ const WAITING: RowSearch = { state: 'waiting' };
  * opens or closes a row's children, and where a drawn element's row is.
  * Frames start closed and their layers open.
  */
-export function useLayerRows(frames: readonly CanvasFrame[], runs: PreviewRuns) {
+export function useLayerRows(canvasId: string, frames: readonly CanvasFrame[], runs: PreviewRuns) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const readyOf = useReadyBuilds(frames);
+  const [failed, setFailed] = useState<ReadonlySet<CanvasFrame['build']>>(() => new Set());
+  useEffect(() => {
+    let active = true;
+    for (const { designId, build } of frames) {
+      if (
+        !open.has(designId) ||
+        build.status !== 'ready' ||
+        'outline' in build ||
+        failed.has(build)
+      )
+        continue;
+      void canvasClient.loadBuildDetails(canvasId, designId, build.revisionId).catch(() => {
+        if (active) setFailed((previous) => withMember(previous, build, true));
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [canvasId, frames, open, failed]);
   const reads = usePreviewReads(runs, frames, open);
   const layersOf = (designId: string): FrameLayers | null => {
     const build = readyOf(designId);
@@ -45,10 +65,17 @@ export function useLayerRows(frames: readonly CanvasFrame[], runs: PreviewRuns) 
   const nodeIdOf = (designId: string, node: PreviewNode) =>
     open.has(designId) ? layersOf(designId)?.drawn?.rowAt.get(node.instancePath) : undefined;
   return {
-    rows: layerEntries([...frames].reverse(), layersOf, open, closed),
+    rows: layerEntries([...frames].reverse(), layersOf, open, closed, (frame) =>
+      failed.has(frame.build)
+        ? 'Couldn’t load layers. Reopen this row to try again.'
+        : 'Loading layers…',
+    ),
     fold: (row: LayerEntry, shown: boolean) => {
-      if (row.kind === 'frame') setOpen(withMember(open, row.key, shown));
-      else setClosed(withMember(closed, row.key, !shown));
+      if (row.kind === 'frame') {
+        setOpen(withMember(open, row.key, shown));
+        if (!shown && failed.has(row.frame.build))
+          setFailed(withMember(failed, row.frame.build, false));
+      } else setClosed(withMember(closed, row.key, !shown));
     },
     /** The key of the row a drawn element is on in its open frame's layers; null where none is. */
     rowOf: (designId: string, node: PreviewNode): string | null => {
@@ -60,7 +87,16 @@ export function useLayerRows(frames: readonly CanvasFrame[], runs: PreviewRuns) 
      * of a row of the frame's outline, and says which row that is.
      */
     reveal: (designId: string, row: PreviewNode | { nodeId: string }): RowSearch => {
-      if (!readyOf(designId)) return MISSING;
+      if (
+        !readyOf(designId) &&
+        !frames.some(
+          (frame) =>
+            frame.designId === designId &&
+            frame.build.status === 'ready' &&
+            !failed.has(frame.build),
+        )
+      )
+        return MISSING;
       if (!open.has(designId)) {
         setOpen(withMember(open, designId, true));
         return WAITING;
@@ -69,7 +105,7 @@ export function useLayerRows(frames: readonly CanvasFrame[], runs: PreviewRuns) 
       const nodeId = 'nodeId' in row ? row.nodeId : layers?.drawn?.rowAt.get(row.instancePath);
       if (!layers || nodeId === undefined) {
         // Past the pages read so far, it may still be drawn; the rest is read to find it.
-        if (layers?.reading || reads.readRest(designId)) return WAITING;
+        if (!layers || layers.reading || reads.readRest(designId)) return WAITING;
         return MISSING;
       }
       const nodes = layerNodes(layers);
@@ -92,7 +128,7 @@ function useReadyBuilds(frames: readonly CanvasFrame[]) {
   const [kept, setKept] = useState<ReadonlyMap<string, ReadyBuild>>(() => new Map());
   const ready = new Map<string, ReadyBuild>();
   for (const { designId, build } of frames) {
-    const latest = build.status === 'ready' ? build : kept.get(designId);
+    const latest = build.status === 'ready' && 'outline' in build ? build : kept.get(designId);
     if (latest) ready.set(designId, latest);
   }
   const changed =
@@ -115,7 +151,7 @@ function drawnLayersOf(outline: SourceOutline, tree: PreviewTree): DrawnLayers {
   return layers;
 }
 
-function withMember(set: ReadonlySet<string>, key: string, member: boolean): ReadonlySet<string> {
+function withMember<T>(set: ReadonlySet<T>, key: T, member: boolean): ReadonlySet<T> {
   const next = new Set(set);
   if (member) next.add(key);
   else next.delete(key);

@@ -445,6 +445,7 @@ export interface BridgeSnapshotMessage {
 
 export type ServerWireMessage =
   | Extract<ServerEvent, { type: 'error' }>
+  | Extract<CanvasEvent, { type: 'canvas.snapshot' | 'canvas.result' }>
   | ComputerUsePictureEvent
   | LibraryEvent
   | BotReply

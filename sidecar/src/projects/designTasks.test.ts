@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { plan, project, projectLibrary, start, tasks } from '../testing/leadToolFixture.js';
 import { ProjectDesigns, type DesignStudio } from './designTasks.js';
+import { deferred } from '../testing/deferred.js';
 
 test('nothing builds on screens until the user approves the ones on the canvas', async (t) => {
   const { root, id, service, open, port, call } = await project(t);
@@ -77,4 +78,47 @@ test('nothing builds on screens until the user approves the ones on the canvas',
   deleted = true;
   await designs.revalidate(id);
   assert.deepEqual(waitsFor(), ['T1']);
+});
+
+test('a cancelled design cannot be approved even when cancellation happens during a capture', async (t) => {
+  const { root, id, service, port, call } = await project(t);
+  const capturing = deferred();
+  const captured = deferred();
+  const studio: DesignStudio = {
+    canvasOf: async () => 'canvas-1',
+    frames: async () => [
+      {
+        designId: 'd1',
+        name: 'Home',
+        width: 720,
+        height: 480,
+        revisionId: 'rev',
+        ready: true,
+      },
+    ],
+    source: async () => ({ 'main.tsx': 'export default () => null;' }),
+    picture: async () => {
+      capturing.resolve();
+      await captured.promise;
+      return Buffer.from('png');
+    },
+    watch: () => undefined,
+  };
+  const designs = new ProjectDesigns(service, studio, projectLibrary(t, root, port));
+  port.designs = designs;
+  await call('update_plan', plan);
+  await call('start_agent', { ...start, design: true, kind: 'plan' });
+  await call('interrupt_agent', { task: 'T1', mode: 'end', reason: 'Drawn' });
+
+  const approval = designs.approve(id, 'T1');
+  const rejection = assert.rejects(approval, /design task was cancelled/);
+  await capturing.promise;
+  try {
+    await call('resolve_task', { task: 'T1', summary: 'Cancelled', cancelled: true });
+  } finally {
+    captured.resolve();
+  }
+  await rejection;
+  assert.equal(service.find(id)?.tasks[0].design?.approval, undefined);
+  await assert.rejects(designs.approve(id, 'T1'), /design task was cancelled/);
 });

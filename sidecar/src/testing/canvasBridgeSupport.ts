@@ -149,7 +149,7 @@ export async function captureRequest(events: ServerEvent[], index: number) {
 }
 
 /** The event answering one request, which every command produces exactly one of. */
-export function answer(harnessed: Harness, requestId: string): CanvasEvent {
+export function answer(harnessed: Pick<Harness, 'events'>, requestId: string): CanvasEvent {
   const matched = harnessed.events.filter(
     (event): event is CanvasEvent =>
       (event.type === 'canvas.result' || event.type === 'canvas.snapshot') &&
@@ -161,13 +161,13 @@ export function answer(harnessed: Harness, requestId: string): CanvasEvent {
   return only;
 }
 
-export function okReply(harnessed: Harness, requestId: string): CanvasReply {
+export function okReply(harnessed: Pick<Harness, 'events'>, requestId: string): CanvasReply {
   const event = answer(harnessed, requestId);
   assert.ok(event.type === 'canvas.result' && event.ok, `expected ${requestId} to succeed`);
   return event.reply;
 }
 
-export function errorOf(harnessed: Harness, requestId: string): CanvasError {
+export function errorOf(harnessed: Pick<Harness, 'events'>, requestId: string): CanvasError {
   const event = answer(harnessed, requestId);
   assert.ok(event.type === 'canvas.result' && !event.ok, `expected ${requestId} to fail`);
   return event.error;

@@ -57,9 +57,10 @@ test('an older build that finishes under a newer one publishes nothing', async (
   const ready = readyState(second.revisionId, 'artifact-newer', 2);
   assert.deepEqual(canvas.frame(designId).build, ready);
   // One settlement for this design, and never the revision that was replaced.
+  const { status, revisionId, artifactId, generation, diagnostics } = ready;
   assert.deepEqual(
     reportedStates(canvas, designId).filter((build) => build.status === 'ready'),
-    [ready],
+    [{ status, revisionId, artifactId, generation, diagnostics }],
   );
   assert.equal(canvas.deadlines.live(), 0, 'every slot was released once');
 });
@@ -127,7 +128,10 @@ test('a restart serves a cached artifact and rebuilds one that is gone', async (
   const { canvas, designId, receipt, elements } = await readyElementMap(t);
   const published = reportedStates(canvas, designId).find((state) => state.status === 'ready');
   assert.ok(published?.status === 'ready');
-  assert.deepEqual(published.elements, elements);
+  assert.ok(!Object.hasOwn(published, 'elements'));
+  const build = canvas.frame(designId).build;
+  assert.ok(build.status === 'ready');
+  assert.deepEqual(build.elements, elements);
 
   const cached = await new CanvasFiles(canvas.store.root).readBuildOutput(
     canvas.canvasId,

@@ -38,7 +38,7 @@ export function NoteDetail({
           {note.body === '' ? (
             <p className="text-body text-muted">This note has no text.</p>
           ) : (
-            <div className="rounded-lg bg-raised p-4 [&_.md-shell]:text-body [&_.md-shell]:text-secondary">
+            <div className="rounded-lg bg-surface p-4 [&_.md-shell]:text-body [&_.md-shell]:text-secondary">
               {note.body === undefined ? (
                 <FileText project={project} path={note.path} />
               ) : (

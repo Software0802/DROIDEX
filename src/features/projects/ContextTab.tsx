@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Lock, Plus } from '@droidex/icons';
 import type { ProjectContext, ProjectView } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
-import { Row, RowCaret } from '../../components/ui/Row';
+import { FoldChevron } from '../../components/ui/Collapse';
+import { Row } from '../../components/ui/Row';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { CONTEXT_ICONS, ContextRow } from './ContextRow';
 import { PanelSection, PanelText } from './PanelSection';
@@ -146,7 +147,7 @@ export function ContextTab({
                   <Row
                     label={title}
                     meta={files.length === 1 ? '1 file' : `${String(files.length)} files`}
-                    trailing={<RowCaret open={open} />}
+                    trailing={<FoldChevron open={open} />}
                     aria-expanded={open}
                     onClick={() => {
                       onUnfold(open ? undefined : taskId);

@@ -140,7 +140,7 @@ async function fileSha256(path: string) {
 }
 
 /** The Library version must exist, belong to this Project and task, and match the digest. */
-export async function verifyArtifact(
+async function verifyArtifact(
   library: ArtifactSource | undefined,
   record: ProjectRecord,
   taskId: string | undefined,
@@ -178,7 +178,7 @@ export async function verifyArtifact(
  * The reviewer is a member of this Project who finished a review of this work.
  * Its model family comes from the model it really ran, never from the claim.
  */
-export async function verifyReviewer(
+async function verifyReviewer(
   record: ProjectRecord,
   taskId: string | undefined,
   actorId: string,

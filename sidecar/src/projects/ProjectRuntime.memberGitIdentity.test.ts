@@ -95,8 +95,9 @@ test('Project starts a member with its own configured Git identity and signoff',
     assert.equal(await ask(command), 'refuse', command);
     assert.match(errorEvents(h.events).at(-1)?.message ?? '', /git merge --no-ff/);
   }
-  assert.match(worker.prompts[0], /git merge --no-ff/);
-  assert.doesNotMatch(worker.prompts[0], /gh pr merge/);
+  const launched = h.runtime.createCalls.at(-1);
+  assert.match(launched?.systemPromptAppend ?? '', /git merge --no-ff/);
+  assert.doesNotMatch(`${launched?.systemPrompt}\n${launched?.systemPromptAppend}`, /gh pr merge/);
   assert.equal(await ask('gh api repos/Software0802/DROIDEX/pulls/7'), 'proceed_once');
   assert.equal(await ask('git merge --no-ff --signoff checked-head'), 'proceed_once');
   assert.equal(await ask('git push fork HEAD:integration/droiedx'), 'proceed_once');

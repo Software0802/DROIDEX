@@ -53,7 +53,7 @@ function gitBranch(dir: string, ref: 'HEAD' | 'refs/remotes/origin/HEAD'): strin
   }
 }
 
-export function checkedOutBranch(dir: string) {
+function checkedOutBranch(dir: string) {
   return gitBranch(dir, 'HEAD');
 }
 

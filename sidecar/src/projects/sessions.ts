@@ -8,7 +8,6 @@ import { randomUUID } from 'node:crypto';
 import { appPromptDisplayFromText } from '../appPrompt.js';
 import type { SessionManager } from '../SessionManager.js';
 import type { ScheduledTurnOptions } from '../SessionLifecycle.js';
-import { memberMergeGuidance } from './memberGitIdentity.js';
 import type { ProjectRole } from './projectMcpPolicy.js';
 import { withoutProjectState } from './projectMessages.js';
 import {
@@ -153,8 +152,6 @@ export class ProjectSessions implements ProjectPort {
     const launch: Launch = {
       bind: async (session) => {
         prompt = await bind(session);
-        if (project.role === 'worker' && settings.cwd)
-          prompt = `${prompt}\n\n${memberMergeGuidance(settings.cwd)}`;
       },
       project,
       ...(cleanupRoot && { cleanupRoot }),

@@ -13,6 +13,8 @@ import {
   type IconComponent,
 } from '@droidex/icons';
 import type { UtilityTool } from '../../lib/utilityPanel';
+import { formatChord } from '../../lib/shortcuts';
+import { isLinuxHost } from '../../lib/hostComputer';
 
 interface UtilityToolOption {
   label: string;
@@ -27,26 +29,26 @@ export const UTILITY_TOOL_OPTIONS: Record<UtilityTool, UtilityToolOption> = {
   review: {
     label: 'Review',
     icon: Changes,
-    shortcut: '⌘⇧R',
+    shortcut: formatChord('Meta+Shift+R'),
     description: 'See what changed in the workspace',
   },
   terminal: {
     label: 'Terminal',
     icon: SquareTerminal,
-    shortcut: '⌃`',
+    shortcut: formatChord('Ctrl+`'),
     description: 'Run commands in the workspace',
   },
   browser: {
     label: 'Browser',
     icon: Browser,
-    shortcut: '⌘⇧B',
+    shortcut: formatChord('Meta+Shift+B'),
     description: 'Preview a page beside the chat',
   },
   simulator: { label: 'Simulator', icon: Phone, description: 'Run your iOS app beside the chat' },
   files: {
     label: 'Files',
     icon: Files,
-    shortcut: '⌘⇧E',
+    shortcut: formatChord('Meta+Shift+E'),
     description: 'Browse and read the workspace files',
   },
   // A blank one from the picker; a doc in a chat opens its own tab.
@@ -99,6 +101,7 @@ const NOT_ON_PHONE: ReadonlySet<UtilityTool> = new Set([
 /** Whether the tool can open, or show an open tab, on this host. */
 export function toolAvailable(tool: UtilityTool, host: ToolHost): boolean {
   if (host.phone && NOT_ON_PHONE.has(tool)) return false;
+  if (tool === 'simulator' && isLinuxHost()) return false;
   return !(host.remote && (tool === 'browser' || tool === 'simulator'));
 }
 

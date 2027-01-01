@@ -20,6 +20,7 @@ import {
 } from './SecretDialogs';
 import { OutsideAgentsSettings } from './OutsideAgentsSettings';
 import { useVaultAction } from './useVaultAction';
+import { keyStoreName } from '../../lib/hostComputer';
 
 // Services DROIDEX can ask whether a token still works; the rest stay "Not checked".
 // Keep in step with ENDPOINTS in electron/agentSecretChecks.cjs.
@@ -101,7 +102,7 @@ export function SecretsSettings() {
       <EmptyState
         icon={KeyRound}
         title="No keys yet"
-        description="Add one, or wait until an agent asks for it in the chat. Either way it is kept here, encrypted with your Keychain."
+        description={`Add one, or wait until an agent asks for it in the chat. Either way it is kept here, encrypted with your ${keyStoreName()}.`}
       />
     );
   } else {

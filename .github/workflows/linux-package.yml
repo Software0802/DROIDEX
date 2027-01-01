@@ -142,7 +142,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      # Only the Playwright library is used; the app under test is the installed one.
+      # Playwright and the Remote web client's build; the app under test is the installed one.
       - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -152,7 +152,8 @@ jobs:
         run: |
           sudo apt-get update
           # Every Ubuntu desktop has the Chinese fonts; these machines do not.
-          sudo apt-get install -y dbus xvfb xdotool x11-utils gnome-keyring fonts-noto-cjk
+          sudo apt-get install -y dbus xvfb xdotool x11-utils imagemagick gnome-keyring \
+            fonts-noto-cjk
       - name: Walk through the installed app
         run: bash tools/linux/walk.sh package/*.deb
         env:

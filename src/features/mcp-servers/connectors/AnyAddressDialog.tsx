@@ -6,6 +6,7 @@ import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { parseMcpVariables } from '../../../lib/mcpConfig';
 import { ConnectorDialog } from './ConnectorDialog';
 import type { ConnectorRequests } from './useConnectorRequests';
+import { hostNoun } from '../../../lib/hostComputer';
 
 type Access = 'browser' | 'token' | 'headers';
 
@@ -46,7 +47,7 @@ export function AnyAddressDialog({
   return (
     <ConnectorDialog
       title="Connect an MCP address"
-      description="Any service with a remote MCP server. DROIDEX keeps its access encrypted on this Mac."
+      description={`Any service with a remote MCP server. DROIDEX keeps its access encrypted on this ${hostNoun()}.`}
       requestKey="new-address"
       submitLabel="Connect"
       requests={requests}

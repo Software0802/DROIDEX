@@ -25,6 +25,7 @@ import {
 } from '@droidex/icons';
 import type { DraftFormatAction } from '../../lib/composerFormatting';
 import { Menu } from '../ui/Menu';
+import { formatChord } from '../../lib/shortcuts';
 
 /* The composer's right-click menu. On a link it leads with opening or copying
    that link; then the editing actions every desktop app has — the draft cancels
@@ -50,10 +51,10 @@ export interface SelectionMenuState {
 
 // [icon, label, action, shortcut, needsSelection]
 const EDIT_ROWS: [IconComponent, string, DraftEditAction, string, boolean][] = [
-  [Scissors, 'Cut', 'cut', '⌘X', true],
-  [Copy, 'Copy', 'copy', '⌘C', true],
-  [ClipboardPaste, 'Paste', 'paste', '⌘V', false],
-  [TextSelect, 'Select All', 'selectAll', '⌘A', false],
+  [Scissors, 'Cut', 'cut', formatChord('Meta+X'), true],
+  [Copy, 'Copy', 'copy', formatChord('Meta+C'), true],
+  [ClipboardPaste, 'Paste', 'paste', formatChord('Meta+V'), false],
+  [TextSelect, 'Select All', 'selectAll', formatChord('Meta+A'), false],
 ];
 
 // [icon, name, action, shortcut] — inline marks, then line structure, then blocks.
@@ -61,9 +62,9 @@ type FormatButton = [IconComponent, string, DraftFormatAction, string?];
 
 const FORMAT_GROUPS: FormatButton[][] = [
   [
-    [Bold, 'Bold', 'bold', '⌘B'],
-    [Italic, 'Italic', 'italic', '⌘I'],
-    [Code, 'Inline code', 'inlineCode', '⌘E'],
+    [Bold, 'Bold', 'bold', formatChord('Meta+B')],
+    [Italic, 'Italic', 'italic', formatChord('Meta+I')],
+    [Code, 'Inline code', 'inlineCode', formatChord('Meta+E')],
     [Link, 'Link', 'link'],
   ],
   [

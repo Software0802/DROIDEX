@@ -10,6 +10,22 @@ start_desktop
 export CODEX_PATH="$here/fake-codex.mjs"
 export DROIDEX_WALK_PORT=4110
 
+# Remote's two halves, on this machine: the relay, and the page a phone opens.
+export DROIDEX_WALK_RELAY_URL=ws://127.0.0.1:4111
+export DROIDEX_WALK_CLIENT_URL=http://localhost:4112
+VITE_REMOTE_RELAY_URL="$DROIDEX_WALK_RELAY_URL" \
+  npx vite build --config remote-web/vite.config.ts >"$EVIDENCE_DIR/web-client.log" 2>&1
+npx vite preview --config remote-web/vite.config.ts --port 4112 \
+  >>"$EVIDENCE_DIR/web-client.log" 2>&1 &
+servers=($!)
+WRANGLER_SEND_METRICS=false npx --yes wrangler@4 dev --config relay/wrangler.jsonc \
+  --ip 127.0.0.1 --port 4111 --var "WEB_ORIGIN:$DROIDEX_WALK_CLIENT_URL" \
+  >"$EVIDENCE_DIR/relay.log" 2>&1 &
+servers+=($!)
+trap 'kill "${servers[@]}" 2>/dev/null || true' EXIT
+until_ok 60 curl -fs "$DROIDEX_WALK_CLIENT_URL"
+until_ok 120 curl -s http://127.0.0.1:4111
+
 # A config folder of its own: the app has to follow XDG_CONFIG_HOME.
 new_profile() {
   export XDG_CONFIG_HOME

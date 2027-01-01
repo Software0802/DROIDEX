@@ -20,6 +20,7 @@ import { Card } from './ui/Card';
 import { PickedMark } from './ui/PickedMark';
 import { SectionHeader } from './ui/SectionHeader';
 import { ITEM_HIGHLIGHT, ITEM_ROW } from './ui/Menu';
+import { keysLabel } from '../lib/shortcuts';
 
 const DictationSettings = lazy(() => import('../features/dictation/DictationSettings'));
 
@@ -361,7 +362,9 @@ export function GeneralSettingsSection() {
         <SettingRow
           label="Enter while working"
           description={`What Enter does while the agent works. Steer hands the message to the agent at its next step; Queue sends it after the turn. ${
-            touch ? 'Press and hold Send for the other.' : 'Cmd/Ctrl+Enter does the other.'
+            touch
+              ? 'Press and hold Send for the other.'
+              : `${keysLabel('Cmd/Ctrl', 'Ctrl')}+Enter does the other.`
           }`}
         >
           <Select

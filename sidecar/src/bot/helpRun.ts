@@ -146,12 +146,8 @@ export class HelpRunner {
   }
 
   private async settingsFor(catalog: readonly ProviderStatus[]) {
-    const bot = this.service.peek(({ home, delegation }) => ({
-      settings: home.settings,
-      delegation,
-    }));
-    const settings =
-      bot.settings ?? (await defaultHomeSettings(this.host, catalog, bot.delegation));
+    const current = this.service.peek(({ home }) => home.settings);
+    const settings = current ?? (await defaultHomeSettings(this.host, catalog));
     if (!settings) throw new Error('It has no agent to think with.');
     return settings;
   }

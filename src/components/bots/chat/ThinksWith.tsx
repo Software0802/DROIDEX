@@ -10,7 +10,7 @@ import {
   accountName,
   homeOf,
   loginKey,
-  usable,
+  signedIn,
   whyNotThinking,
   type HomeSettings,
 } from '../accounts';
@@ -40,7 +40,7 @@ function wantedSettings({ home }: BotSnapshot): { wanted?: HomeSettings; moving:
 /** What the bot itself runs on: the agent, its account, its model and how hard it thinks. */
 export function ThinksWith({ snapshot }: { snapshot: BotSnapshot }) {
   const bot = useBotClient();
-  const { customize, delegation, home: current } = snapshot;
+  const { customize, home: current } = snapshot;
   const modelRow = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   /** The last change asked for here; an older one's refusal is old news. */
@@ -55,7 +55,7 @@ export function ThinksWith({ snapshot }: { snapshot: BotSnapshot }) {
   const modelName = wanted?.modelId
     ? modelNameOf(snapshot, wanted.login, wanted.modelId)
     : 'Its usual model';
-  const accounts = provider ? usable(customize, delegation.logins, provider) : [];
+  const accounts = provider ? signedIn(customize, provider) : [];
 
   const change = async (changes: HomeChanges) => {
     const receipt = await attempt(saveHome(bot, changes));
@@ -80,11 +80,11 @@ export function ThinksWith({ snapshot }: { snapshot: BotSnapshot }) {
         disabled={moving}
         value={BOT_HOME_HARNESSES.find((agent) => agent === provider) ?? ''}
         onChange={(agent) => {
-          const login = usable(customize, delegation.logins, agent).at(0);
+          const login = signedIn(customize, agent).at(0);
           if (login) setMoveTo(login);
         }}
         options={BOT_HOME_HARNESSES.map((agent) => {
-          const reason = whyNotThinking(customize, delegation.logins, agent);
+          const reason = whyNotThinking(customize, agent);
           const label = PROVIDER_LABELS[agent];
           return {
             value: agent,

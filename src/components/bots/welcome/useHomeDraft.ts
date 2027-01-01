@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { BotDelegation, BotLogin, BotSnapshot, BotHomeHarness } from '@droidex/protocol';
+import type { BotLogin, BotSnapshot, BotHomeHarness } from '@droidex/protocol';
 import {
   providerDefaultModel,
   providerModelCatalog,
@@ -9,22 +9,18 @@ import {
   firstToThink,
   harnessOf,
   homeOf,
-  isOn,
+  loginKey,
   signedIn,
-  usable,
   whyNotThinking,
   type Home,
   type HomeSettings,
 } from '../accounts';
 
 /**
- * What the bot will run on: your pick for as long as its account is on the
- * team, else what it runs on now, else the first that can. Null when none can.
+ * What the bot will run on: your pick while it is available, else what it runs on now,
+ * else the first that can. Null when none can.
  */
-export function useHomeDraft(
-  { customize, home }: BotSnapshot,
-  logins: BotDelegation['logins'],
-): {
+export function useHomeDraft({ customize, home }: BotSnapshot): {
   home: Home | null;
   onAgent: (agent: BotHomeHarness) => void;
   onHome: (next: HomeSettings) => void;
@@ -44,16 +40,18 @@ export function useHomeDraft(
   };
 
   const canUse = (settings: HomeSettings) =>
-    signedIn(customize, settings.login.provider).length > 0 && isOn(logins, settings.login);
-  const first = firstToThink(customize, logins);
+    signedIn(customize, settings.login.provider).some(
+      (login) => loginKey(login) === loginKey(settings.login),
+    );
+  const first = firstToThink(customize);
   const settings =
     [picked, home.settings].find((one) => one && canUse(one)) ?? (first && usual(first));
 
   return {
     home: settings ? homeOf(customize, settings) : null,
     onAgent: (agent) => {
-      if (whyNotThinking(customize, logins, agent)) return;
-      const login = usable(customize, logins, agent).at(0);
+      if (whyNotThinking(customize, agent)) return;
+      const login = signedIn(customize, agent).at(0);
       if (login) setPicked(usual(login));
     },
     onHome: setPicked,

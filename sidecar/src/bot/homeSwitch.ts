@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
   BOT_HOME_HARNESSES,
-  type BotDelegation,
   type ProviderStatus,
   type BotHomeSettings,
   type BotHomeSettingsRequest,
@@ -13,7 +12,7 @@ import { errMsg } from '../errors.js';
 import { pathWithin } from '../filesystemPaths.js';
 import type { SessionCreateCommand } from '../SessionLifecycle.js';
 import { botToolSet } from './botMcpServer.js';
-import { HOME_AUTONOMY, isLoginEnabled, NO_HOME_HERE, runsHome, sameLogin } from './botRoles.js';
+import { HOME_AUTONOMY, NO_HOME_HERE, runsHome, sameLogin } from './botRoles.js';
 import {
   defaultModelOf,
   droidModelPool,
@@ -75,15 +74,14 @@ interface HomeSettingsResult {
   confirmed?: BotHomeSettings;
 }
 
-/** Home's first settings: the first harness Bot is signed in to and may use, on its default model and effort. */
+/** Home's first settings: the first harness Bot is signed in to, on its default model and effort. */
 export async function defaultHomeSettings(
   host: BotHomeHost,
   catalog: readonly ProviderStatus[],
-  delegation: Pick<BotDelegation, 'logins'>,
 ): Promise<BotHomeSettings | undefined> {
   for (const provider of BOT_HOME_HARNESSES) {
     const status = catalog.find((item) => item.provider === provider);
-    if (status?.readiness !== 'ready' || !isLoginEnabled({ provider }, delegation)) continue;
+    if (status?.readiness !== 'ready') continue;
     const model =
       status.models.find((item) => item.id === status.defaultModelId) ?? status.models.at(0);
     if (!model || !(await host.canRunHome(provider))) continue;
@@ -384,7 +382,7 @@ export class BotHomeSwitch {
     }
     const resolved = resolveTarget(bot.home.settings, login, changes, status);
     if (!this.staysOn(bot, login)) {
-      this.requireAllowed(login);
+      if (!runsHome(login.provider)) throw new Error(NO_HOME_HERE);
       if (!(await this.host.canRunHome(login.provider))) {
         throw new Error(`${label} cannot run Bot yet. Check its sign-in and version.`);
       }
@@ -407,16 +405,6 @@ export class BotHomeSwitch {
     return login.droidProfile
       ? this.host.readAltLogin(login.droidProfile)
       : this.host.loginStatus(login);
-  }
-
-  /** Bot itself runs on the harness, and the user has not turned this account off for Bot. */
-  private requireAllowed(login: BotLogin): void {
-    this.service.peek(({ delegation }) => {
-      if (!runsHome(login.provider)) throw new Error(NO_HOME_HERE);
-      if (!isLoginEnabled(login, delegation)) {
-        throw new Error(`${labelForLogin(login, false)} is turned off in Delegation.`);
-      }
-    });
   }
 
   /** Applies a recorded request in the background. One that fails is settled as rejected. */
@@ -523,7 +511,6 @@ export class BotHomeSwitch {
         if (this.turns.isStopped()) throw new Error('Bot is shutting down.');
         if (!this.host.isLive(segment.appSessionId))
           throw new Error('It closed before it was ready. Try again.');
-        this.requireAllowed(settings.login);
       };
       if (interrupt && previous !== undefined) {
         // Nothing is taken from the old Home for a candidate that already cannot replace it.

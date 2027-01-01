@@ -382,7 +382,6 @@ export async function setupWatchHarness(
   await service.updateDelegation(revision, {
     ...delegation,
     workspaces: [repo],
-    logins: [{ login: { provider: 'codex' }, enabled: true }],
   });
   let deliverSettleFn: (() => Promise<void>) | undefined;
   const f = fakeHost(progressed, {

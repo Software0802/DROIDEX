@@ -4,7 +4,6 @@ import {
   BOT_TOOL_ROLES,
   type Autonomy,
   type BotChildKind,
-  type BotDelegation,
   type BotHarnessOption,
   type BotLogin,
   type BotToolRole,
@@ -13,8 +12,7 @@ import {
 
 type ChildRole = Exclude<BotToolRole, 'home'>;
 
-// What each harness gives each role, and which accounts the user turned off in
-// Delegation.
+// What each harness gives each Bot role.
 
 /** How far Bot itself goes without the user, as far as a writer does unless told otherwise. */
 export const HOME_AUTONOMY: Autonomy = 'high';
@@ -81,12 +79,4 @@ export function harnessRoles(provider: ProviderKind): BotHarnessOption['roles'] 
 
 export function sameLogin(left: BotLogin, right: BotLogin): boolean {
   return left.provider === right.provider && left.droidProfile === right.droidProfile;
-}
-
-/** An account is on for Home and children until the user turns it off. */
-export function isLoginEnabled(
-  login: BotLogin,
-  { logins }: Pick<BotDelegation, 'logins'>,
-): boolean {
-  return logins.find((item) => sameLogin(item.login, login))?.enabled ?? true;
 }

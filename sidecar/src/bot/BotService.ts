@@ -134,7 +134,6 @@ import {
 } from './botStore.js';
 import { pushBranch } from './childBase.js';
 import { isFree, newsBeingTold, newsIn } from './childDeliveries.js';
-import { isLoginEnabled } from './botRoles.js';
 import { hasCurrentTools, lowerHelpers } from './childScope.js';
 import { holdHome, releaseHome, shownHold } from './homeHolds.js';
 
@@ -224,18 +223,6 @@ export function admitHomeRequest(
     throw new BotMutationError('refused', 'It is still moving to the settings you chose last.');
   }
   return key;
-}
-
-/** Home always runs on an account the user lets Bot use. */
-function requireHomeAccount(
-  settings: BotRecord['home']['settings'],
-  delegation: Pick<BotDelegationUpdate, 'logins'>,
-): void {
-  if (settings && !isLoginEnabled(settings.login, delegation))
-    throw new BotMutationError(
-      'refused',
-      'It thinks with this account. Move it to another one before you turn this one off.',
-    );
 }
 
 function settleHomeFields(
@@ -1265,7 +1252,6 @@ export class BotService {
     const input = structuredClone(delegation);
     const { seq } = await this.mutate((draft) => {
       checkRevision(expectedRevision, { revision: draft.delegation.revision });
-      requireHomeAccount(draft.home.settings, input);
       draft.removedWorkspaces = [
         ...new Set([...draft.removedWorkspaces, ...draft.delegation.workspaces]),
       ].filter((folder) => !input.workspaces.includes(folder));
@@ -2073,7 +2059,6 @@ export class BotService {
       if (draft.home.activeAppSessionId !== undefined) {
         throw new BotMutationError('refused', 'Home already has an active segment.');
       }
-      requireHomeAccount(input.settings, draft.delegation);
       draft.segments.push(input.segment);
       draft.home.activeAppSessionId = input.segment.appSessionId;
       draft.home.settings = input.settings;

@@ -15,7 +15,6 @@ import { botCommandSchema, isServerEvent, serverWireMessage } from '@droidex/pro
 import { BotClient, type BotClientOptions, type BotTransport } from './client';
 
 const CODEX_LOGIN = { provider: 'codex' } as const;
-const DROID_ALT_LOGIN = { provider: 'droid', droidProfile: 'alt' } as const;
 
 const HOME_SETTINGS: BotHomeSettings = {
   login: CODEX_LOGIN,
@@ -131,10 +130,6 @@ export const makeSnapshot = (patch: Partial<BotSnapshot> = {}): BotSnapshot => (
     queued: [],
   },
   delegation: {
-    logins: [
-      { login: CODEX_LOGIN, enabled: true },
-      { login: DROID_ALT_LOGIN, enabled: true },
-    ],
     pins: [{ kind: 'review', login: { provider: 'claude' } }],
     depthModels: [{ login: CODEX_LOGIN, depth: 'deep', modelId: 'gpt-6.2-sol' }],
     workspaces: ['/repo'],

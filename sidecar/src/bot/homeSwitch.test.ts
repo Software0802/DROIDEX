@@ -316,17 +316,6 @@ test('a switch that fails leaves the old Home, its turn and queued messages as t
           : Promise.reject(new Error('initialization failed')),
       );
     },
-    'the user turns the account off meanwhile': ({ host, service }) => {
-      const create = host.create;
-      t.mock.method(host, 'create', async (...args: Parameters<BotHomeHost['create']>) => {
-        const { revision, ...delegation } = service.readRecord().delegation;
-        await service.updateDelegation(revision, {
-          ...delegation,
-          logins: [{ ...toCodex, enabled: false }],
-        });
-        return create(...args);
-      });
-    },
     'the store cannot save it': ({ host }) => {
       const create = host.create;
       const save = BotStore.prototype.save;
@@ -376,15 +365,7 @@ test('a requested interrupt spares the old Home when the candidate already canno
   const { service, runtime, host, turns, calls, update, settled } = await home(t);
   await runtime.send('Review PR 904');
   await until(() => turns.length === 1 && wasHeard(service));
-  const { create } = host;
-  t.mock.method(host, 'create', async (...args: Parameters<BotHomeHost['create']>) => {
-    const { revision, ...delegation } = service.readRecord().delegation;
-    await service.updateDelegation(revision, {
-      ...delegation,
-      logins: [{ ...toCodex, enabled: false }],
-    });
-    return create(...args);
-  });
+  t.mock.method(host, 'create', () => Promise.resolve(false));
   await update(toCodex, true);
   await settled();
   assert.deepEqual(calls.interrupted, []);

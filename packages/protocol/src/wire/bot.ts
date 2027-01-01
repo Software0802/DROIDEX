@@ -208,7 +208,6 @@ const childKindSchema = z.enum(BOT_CHILD_KINDS);
 
 const botDelegationInputSchema = z
   .object({
-    logins: z.array(z.object({ login: botLoginSchema, enabled: z.boolean() }).strict()),
     /** The user's choice per kind of work; it wins over routing. */
     pins: z.array(
       z

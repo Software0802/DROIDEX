@@ -1,6 +1,6 @@
 import { isAutonomyHigher } from '../providers/sessionAutonomy.js';
 import { botToolSet } from './botMcpServer.js';
-import { autonomyRefusal, childRole, isLoginEnabled } from './botRoles.js';
+import { autonomyRefusal, childRole } from './botRoles.js';
 import {
   isOpenCommitment,
   ownerOf,
@@ -43,7 +43,7 @@ export function lowerHelpers(draft: BotRecord, owner: BotChildLaunch): void {
 }
 
 /**
- * Whether the user's delegation still covers this child: its open commitment, workspace, login and
+ * Whether the user's delegation still covers this child: its open commitment, workspace and
  * tools, and those of the agent it helps.
  */
 export function childInScope(bot: Readonly<BotRecord>, child: BotChildLaunch): boolean {
@@ -53,7 +53,6 @@ export function childInScope(bot: Readonly<BotRecord>, child: BotChildLaunch): b
     commitment !== undefined &&
     isOpenCommitment(commitment) &&
     bot.delegation.workspaces.includes(child.workspaceGrant) &&
-    isLoginEnabled(child.settings.login, bot.delegation) &&
     hasCurrentTools(child) &&
     (owner === undefined || childInScope(bot, owner))
   );

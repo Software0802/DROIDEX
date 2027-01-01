@@ -12,13 +12,14 @@ import { OpensMark } from '../kit/BotCard';
 import { AccentPicker } from './AccentPicker';
 import { attempt, whyNot } from './act';
 import { openDialog } from './botUi';
-import { DelegationSettings } from './DelegationSettings';
 import { Notes } from './Notes';
 import { Reminders } from './Reminders';
 import { SkillSettings } from './SkillSettings';
 import { SettingsGroup } from './SettingsGroup';
 import { ThinksWith } from './ThinksWith';
 import { PermissionSettings } from './PermissionSettings';
+import { ShareSettings } from './ShareSettings';
+import { WhoDoesWhat } from './WhoDoesWhat';
 
 /** How the bot works for you: who it is, what it thinks with, and what it may use. */
 export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
@@ -51,8 +52,11 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
       <AccentPicker snapshot={snapshot} />
       <ThinksWith snapshot={snapshot} />
       <SkillSettings key={botId} />
-      <PermissionSettings snapshot={snapshot} />
-      <DelegationSettings snapshot={snapshot} />
+      <SettingsGroup>
+        <PermissionSettings snapshot={snapshot} />
+        <WhoDoesWhat snapshot={snapshot} />
+      </SettingsGroup>
+      <ShareSettings snapshot={snapshot} />
       <Notes snapshot={snapshot} />
       <Reminders snapshot={snapshot} />
       <SettingsGroup>

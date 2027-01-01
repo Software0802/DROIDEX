@@ -36,7 +36,7 @@ import {
   type BotRouteInput,
 } from './botRouter.js';
 import { loginKey, UserStopError, writerOnFilesOf, type BotService } from './BotService.js';
-import { autonomyRefusal, childRole, isLoginEnabled, sameLogin } from './botRoles.js';
+import { autonomyRefusal, childRole, sameLogin } from './botRoles.js';
 import {
   activeChild,
   hasWorked,
@@ -244,15 +244,16 @@ export class BotChildLauncher {
       {};
     const pinned =
       input.requested?.login ?? delegation.pins.find(({ kind }) => kind === input.kind)?.login;
-    const permitted = (login: BotLogin) =>
-      (!pinned || isDeepStrictEqual(pinned, login)) && isLoginEnabled(login, delegation);
+    const matchesPinnedLogin = (login: BotLogin) => !pinned || sameLogin(pinned, login);
     const limits = await Promise.all(
       catalog.map(async (status) => {
         const { provider } = status;
-        const ready = status.readiness === 'ready' && permitted({ provider });
+        const ready = status.readiness === 'ready' && matchesPinnedLogin({ provider });
         const [signedIn, profileCatalogs] = await Promise.all([
           !ready || this.host.canRunHome(provider),
-          provider === 'droid' ? this.readAltLogins(status.readiness, permitted) : undefined,
+          provider === 'droid'
+            ? this.readAltLogins(status.readiness, matchesPinnedLogin)
+            : undefined,
         ]);
         availability[provider] = {
           ...status,
@@ -306,8 +307,6 @@ export class BotChildLauncher {
 
   /** Home tool: what `login` offers a child, by the ids and efforts chat_start takes. */
   async models(login: BotLogin, search = '') {
-    if (!this.service.peek(({ delegation }) => isLoginEnabled(login, delegation)))
-      throw new Error('The user keeps Bot off this account.');
     const offered = login.droidProfile
       ? await this.host.readAltLogin(login.droidProfile)
       : (await this.host.catalog()).find(({ provider }) => provider === login.provider);

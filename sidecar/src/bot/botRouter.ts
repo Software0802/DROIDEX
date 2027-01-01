@@ -31,7 +31,7 @@ import {
   type BotService,
   unreadUsage,
 } from './BotService.js';
-import { childRole, isLoginEnabled, sameLogin } from './botRoles.js';
+import { childRole, sameLogin } from './botRoles.js';
 import type { BotChildLaunch, BotRecord } from './botStore.js';
 import { localTime } from './reminders.js';
 
@@ -59,7 +59,6 @@ const DROID_CORE_COST_TIERS = new Set(['overage', 'droid_core', 'droid core']);
 
 type BotRouteBlockReason =
   | 'paused'
-  | 'login-disabled'
   | 'provider-unavailable'
   | 'not-signed-in'
   | 'not-pinned'
@@ -80,7 +79,6 @@ const BLOCK_PRIORITY: readonly BotRouteBlockReason[] = [
   'effort-unsupported',
   'model-unavailable',
   'quota-unavailable',
-  'login-disabled',
   'not-signed-in',
   'provider-unavailable',
   'not-pinned',
@@ -105,7 +103,7 @@ export interface BotProviderAvailability extends BotLoginAvailability {
 
 export type BotDelegationPolicy = Pick<
   BotDelegation,
-  'logins' | 'pins' | 'depthModels' | 'unmetered' | 'extraUsage' | 'quotaShare'
+  'pins' | 'depthModels' | 'unmetered' | 'extraUsage' | 'quotaShare'
 >;
 
 export interface BotRouteInput {
@@ -209,7 +207,6 @@ export type BotAdmitCandidateResult =
       readonly admitted: false;
       readonly blockReason:
         | 'paused'
-        | 'login-disabled'
         | 'not-pinned'
         | 'stale-quota'
         | 'at-line'
@@ -651,7 +648,6 @@ function collectLogins(input: BotRouteInput): {
   const pin = input.delegation.pins.find((entry) => entry.kind === input.kind);
   if (pin?.login) addLogin(pin.login);
   if (input.requested) addLogin(input.requested.login);
-  for (const { login } of input.delegation.logins) addLogin(login);
   return { logins: [...loginsByKey.values()], rowsByKey };
 }
 
@@ -720,12 +716,6 @@ function checkLoginEligibility(params: {
         'not-pinned',
         `${input.kind} work is pinned to ${pinnedLabel}.`,
       ),
-    };
-  }
-  if (!isLoginEnabled(login, input.delegation)) {
-    return {
-      ok: false,
-      skipped: skipEntry(login, label, 'login-disabled', `${label} is disabled in Delegation.`),
     };
   }
   const status = availabilityForLogin(login, input.availability[login.provider]);
@@ -1265,14 +1255,6 @@ export function checkCandidatePolicy(
       admitted: false,
       blockReason: 'not-pinned',
       reason: `${kind} work is pinned to ${pinnedLabel}.`,
-    };
-  }
-  if (!isLoginEnabled(candidate.login, record.delegation)) {
-    const label = labelForLogin(candidate.login, candidate.login.droidProfile !== undefined);
-    return {
-      admitted: false,
-      blockReason: 'login-disabled',
-      reason: `${label} is disabled in Delegation.`,
     };
   }
   if (pin?.modelId !== undefined && candidate.modelId !== pin.modelId) {

@@ -805,19 +805,9 @@ test('with nothing signed in, bot.open keeps no login and shows none connected, 
   assert.equal(signedOut.home.activeAppSessionId, undefined);
   assert.deepEqual(connected(signedOut), []);
 
-  // An account the user turned off is passed over, and Home's own cannot be turned off under it.
-  const turnOff = (provider: ProviderKind) => {
-    const { revision, ...rest } = service.snapshot().delegation;
-    const logins = [{ login: { provider }, enabled: false }];
-    return service.updateDelegation(revision, { ...rest, logins });
-  };
   signedIn.add('claude');
-  await turnOff('claude');
-  assert.equal((await runtime.open()).home.settings, undefined);
-  await turnOff('codex');
   const { home } = await runtime.open();
   assert.equal(home.settings?.login.provider, 'claude');
-  await assert.rejects(turnOff('claude'), /Move it to another one/);
 
   // Home has its harness now, and one signed in to later still becomes available to Bot.
   signedIn.add('codex');

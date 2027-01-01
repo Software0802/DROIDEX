@@ -1603,8 +1603,7 @@ export class BotRuntime {
 
   private async startSegment(catalog: readonly ProviderStatus[]): Promise<string | undefined> {
     // With no signed-in harness Home has no segment yet; Customize says why.
-    const { delegation } = this.service.readRecord();
-    const settings = await defaultHomeSettings(this.host, catalog, delegation);
+    const settings = await defaultHomeSettings(this.host, catalog);
     if (!settings) return undefined;
     const segment = newHomeSegment(settings.login);
     await this.service.startHomeSegment(segment, settings);

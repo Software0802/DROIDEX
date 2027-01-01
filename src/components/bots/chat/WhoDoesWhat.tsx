@@ -11,7 +11,7 @@ import { PROVIDER_MARKS } from '../../../features/providers/providerIdentity';
 import { ModelIcon } from '../../ModelIcon';
 import { Menu } from '../../ui/Menu';
 import { Row, RowCaret } from '../../ui/Row';
-import { accountName, isFor, loginKey, usable } from '../accounts';
+import { accountName, isFor, loginKey, signedIn } from '../accounts';
 import { BotGlyph } from '../BotGlyph';
 import { lookOf, nameOf } from '../botView';
 import { attempt, saveDelegation } from './act';
@@ -28,7 +28,7 @@ const WORK: { kind: BotChildKind; label: string }[] = [
 export function WhoDoesWhat({ snapshot }: { snapshot: BotSnapshot }) {
   const { customize, delegation } = snapshot;
   const chosen = delegation.pins.length;
-  const team = BOT_HARNESSES.flatMap((agent) => usable(customize, delegation.logins, agent));
+  const team = BOT_HARNESSES.flatMap((agent) => signedIn(customize, agent));
   if (team.length < 2 && chosen === 0) return null;
   const name = nameOf(snapshot);
   return (

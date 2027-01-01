@@ -29,9 +29,9 @@ test('taking a grant away waits on no harness or usage read', async (t) => {
   await runtime.updateDelegation(revision, { ...delegation, pins: [pin] });
   host.host.catalog = () => Promise.reject(new Error('The catalog is unavailable.'));
   setOnLimitsRead(() => new Promise(() => undefined));
-  await runtime.updateDelegation(revision + 1, { ...delegation, logins: [], workspaces: [] });
+  await runtime.updateDelegation(revision + 1, { ...delegation, workspaces: [] });
   const saved = service.snapshot().delegation;
-  assert.deepEqual([saved.logins, saved.pins, saved.workspaces], [[], [], []]);
+  assert.deepEqual([saved.pins, saved.workspaces], [[], []]);
 });
 
 test('a delegation is refused whole, and an accepted one is saved with real folders, in Git or not', async (t) => {
@@ -42,7 +42,7 @@ test('a delegation is refused whole, and an accepted one is saved with real fold
     [{ workspaces: [repo, '/'] }, /holds DROIDEX's own data/],
     [{ workspaces: [repo, join(repo, 'src')] }, /inside the Git repository/],
     [{ workspaces: [join(repo, 'missing')] }, /no folder/],
-    [{ logins: [...delegation.logins, ...delegation.logins] }, /each account once/],
+    [{ pins: [{ kind: 'review' }, { kind: 'review' }] }, /Pin each kind of work once/],
     [{ pins: [{ kind: 'review', modelId: 'gpt-none' }] }, /not offered/],
     [
       { pins: [{ kind: 'review', login: codex, modelId: 'gpt-5', reasoningEffort: 'max' }] },

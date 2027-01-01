@@ -1,13 +1,13 @@
-import type { BotDelegation, BotLook } from '@droidex/protocol';
+import type { BotLook } from '@droidex/protocol';
 import type { BotClient, BotClientState, BotCommandOutcome } from '../../../features/bot/client';
-import { allow, isOn, loginKey, type HomeSettings } from '../accounts';
+import { loginKey, type HomeSettings } from '../accounts';
 import { accentOf, appearanceOf, nameOf } from '../botView';
 import { attempt, run, saveDelegation, saveHome, type HomeChanges } from '../chat/act';
 
 export interface WelcomeChoices {
   name: string;
   look: BotLook;
-  delegation: Pick<BotDelegation, 'logins' | 'quotaShare'>;
+  quotaShare: number;
   /** Null when nothing can do its thinking yet. */
   home: HomeSettings | null;
   /** Says hello for you, so the first thing it does is introduce itself. */
@@ -87,18 +87,8 @@ async function moveHome(bot: BotClient, settings: HomeSettings): Promise<void> {
 export async function finishWelcome(bot: BotClient, choices: WelcomeChoices): Promise<void> {
   const { snapshot, homeMessages } = bot.getState();
   if (!snapshot) throw new Error('Bot has not loaded yet.');
-  const { logins, quotaShare } = choices.delegation;
-  // It cannot give up the account it runs on until it has moved to another.
-  const from = snapshot.home.settings?.login;
-  const leaving = from !== undefined && !isOn(logins, from);
-  await change(
-    bot,
-    saveDelegation(bot, { logins: leaving ? allow(logins, [from], true) : logins, quotaShare }),
-  );
-  if (choices.home) {
-    await moveHome(bot, choices.home);
-    if (leaving) await change(bot, saveDelegation(bot, { logins }));
-  }
+  await change(bot, saveDelegation(bot, { quotaShare: choices.quotaShare }));
+  if (choices.home) await moveHome(bot, choices.home);
   await change(
     bot,
     bot.updateProfile({

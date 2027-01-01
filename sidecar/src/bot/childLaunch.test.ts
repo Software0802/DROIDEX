@@ -15,7 +15,7 @@ import { homeToolHandlers } from './botTools.js';
 import { BotRuntime } from './BotRuntime.js';
 import { DROID_CORE_POOL } from './BotService.js';
 import { BotChildLauncher, type ChildStartInput } from './childLaunch.js';
-import { fixture, noPrs, onlyLogins } from './childLaunchTestSupport.js';
+import { fixture, noPrs } from './childLaunchTestSupport.js';
 
 async function routingFixture(t: TestContext) {
   const f = await fixture(t);
@@ -74,10 +74,8 @@ async function droidRoutingFixture(t: TestContext) {
   t.mock.timers.enable({ apis: ['Date'] });
   t.mock.timers.setTime(Date.now());
   const droid = { provider: 'droid' } as const;
-  const catalog = await f.host.catalog();
   f.host.catalog = () =>
     Promise.resolve([
-      ...catalog,
       {
         ...droid,
         readiness: 'ready',
@@ -88,7 +86,6 @@ async function droidRoutingFixture(t: TestContext) {
         ],
       },
     ]);
-  await f.delegation({ logins: onlyLogins(droid) });
   const reset = new Date(Date.now() + 60_000).toISOString();
   const quota: HarnessLimitRow = {
     ...f.quota,

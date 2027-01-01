@@ -113,7 +113,6 @@ export async function seeded(
   const record = service.readRecord();
   record.delegation.workspaces = ['/repo'];
   record.delegation.unmetered = true;
-  record.delegation.logins = [{ login: { provider: 'codex' }, enabled: true }];
   record.intents.push({ actionId: 'launch', fingerprint: 'f', state: 'delivered', child });
   extra(record.intents);
   await new BotStore(directory).save(record);

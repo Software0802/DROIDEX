@@ -385,7 +385,7 @@ const HOME_TOOLS = [
   ),
   declare(
     'project_start',
-    'Start a Project for the user: a lead that plans a large goal, runs its own workers and brings back a pull request. For one task start a child instead. Its lead takes workers from every harness the user has, beyond the accounts you were given, so start one only when the user asked for it or agreed to it.',
+    'Start a Project for the user: a lead that plans a large goal, runs its own workers and brings back a pull request. For one task start a child instead. Its lead takes workers from the harnesses the user has. Start one only when the user asked for it or agreed to it.',
     {
       name: text(200),
       goal: text(20_000).describe(

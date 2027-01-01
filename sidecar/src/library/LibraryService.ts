@@ -3073,9 +3073,7 @@ export class LibraryService {
   standingProjectMemory(target: MemoryTarget): string {
     if (!this.memory.sharesGlobal(target)) return '';
     const { preferredName, howToAddress, timezone } = this.getProfile();
-    const rules = this.memory
-      .list('active')
-      .filter((entry) => entry.scope === 'preference' && entry.kind === 'rule' && !entry.personal);
+    const rules = this.memory.standingGlobalRules();
     return memorySection('Global memory', [
       ...(preferredName.trim() ? [`Preferred name: ${preferredName.trim()}`] : []),
       ...(howToAddress.trim() ? [`Address the user as: ${howToAddress.trim()}`] : []),

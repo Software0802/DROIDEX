@@ -22,6 +22,7 @@ import {
   projectMemoryUsage,
   readMemoryEntry,
   requireMemoryTeam,
+  teamForAgent,
   writeMemoryEntry,
   type makeMemory,
 } from './projectMemory.js';
@@ -246,7 +247,9 @@ export class ProjectMemoryStore {
       const { usage, library, global, problems } = this.memoryState(record, file?.content);
       const journal = file && (await this.memoryJournal(projectId, file.content));
       const preview =
-        file && draft && !journal ? planMemoryCleanup(file.content, draft, library) : undefined;
+        file && draft && !journal
+          ? planMemoryCleanup(file.content, draft, library, this.port.now())
+          : undefined;
       const proposal = record.memoryProposal;
       return {
         file,
@@ -287,9 +290,10 @@ export class ProjectMemoryStore {
       const library = this.libraryMemoryBudget(projectId);
       if (file.version !== baseVersion || library.libraryVersion !== libraryVersion)
         throw new Error('Memory changed since the preview. Review the cleanup again.');
-      const plan = planMemoryCleanup(file.content, draft, library);
+      const now = this.port.now();
+      const plan = planMemoryCleanup(file.content, draft, library, now);
       if (plan.problems.length) throw new Error(plan.problems.join('\n'));
-      const { id, next, journal } = memoryCleanupRevision(file.content, plan, this.port.now());
+      const { id, next, journal } = memoryCleanupRevision(file.content, plan, now);
       await this.folder.putMemoryCleanup(projectId, id, JSON.stringify(journal));
       await this.folder.write(projectId, 'TEAM.md', next, baseVersion, () => {
         if (this.libraryMemoryBudget(projectId).libraryVersion !== libraryVersion)
@@ -355,43 +359,15 @@ export class ProjectMemoryStore {
         content: `${heading}\n\n${result || 'No matching shared entry.'}`,
       };
     }
+    if (file === 'team')
+      return { path: 'TEAM.md', version, content: teamForAgent(content, role === 'lead') };
     const team = parseTeam(content);
-    if (!team.ok)
-      return {
-        path: 'TEAM.md',
-        version,
-        content: 'The user needs to review TEAM.md in Project Memory.',
-      };
-    const decisions = team.value.decisions;
-    if (file === 'decision') {
-      const matches = decisions
-        .map(readMemoryEntry)
-        .filter((entry) => memoryTitle(entry.text).toLowerCase() === name?.trim().toLowerCase());
-      if (matches.length !== 1)
-        throw new Error('Choose a unique feature decision title from read_team (file: team).');
-      return { path: 'Feature decision', version, content: matches[0].text };
-    }
-    return {
-      path: 'TEAM.md',
-      version,
-      content: [
-        memorySection(
-          'Instructions',
-          team.value.rules.map((entry) => readMemoryEntry(entry).text),
-        ),
-        role === 'lead' &&
-          memorySection(
-            'Lead instructions',
-            (team.value.leadRules ?? []).map((entry) => readMemoryEntry(entry).text),
-          ),
-        memorySection(
-          'Feature decisions',
-          decisions.map((entry) => memoryTitle(readMemoryEntry(entry).text)),
-        ),
-      ]
-        .filter(Boolean)
-        .join('\n')
-        .trimEnd(),
-    };
+    if (!team.ok) throw new Error('The user needs to review TEAM.md in Project Memory.');
+    const matches = team.value.decisions
+      .map(readMemoryEntry)
+      .filter((entry) => memoryTitle(entry.text).toLowerCase() === name?.trim().toLowerCase());
+    if (matches.length !== 1)
+      throw new Error('Choose a unique feature decision title from read_team (file: team).');
+    return { path: 'Feature decision', version, content: matches[0].text };
   }
 }

@@ -24,7 +24,7 @@ import { approxTokens } from '../library/approxTokens.js';
 import { parseTeam, parseTeamRouting, renderTeam, setTeamSection, type Team } from './formats.js';
 import { fileVersion } from './projectFolder.js';
 
-type Details = NonNullable<ProjectContext['memoryDetails']>[string];
+type Details = NonNullable<ProjectContext['memoryDetails']>[string] & { inferredCategory?: true };
 const detailsSchema = z.object({
   category: z.enum(PROJECT_MEMORY_CATEGORIES),
   source: z.string(),
@@ -33,6 +33,7 @@ const detailsSchema = z.object({
   authorship: z.enum(['user', 'lead']).optional(),
   lifetime: z.enum(['lasting', '30-days', '7-days']).optional(),
   lastUsedAt: z.number().finite().optional(),
+  inferredCategory: z.literal(true).optional(),
 });
 const MARK = '\n<!-- droidex-memory ';
 
@@ -62,7 +63,10 @@ const layers = PROJECT_MEMORY_LAYER_KEYS;
 
 function entryText(stored: string) {
   const entry = readMemoryEntry(stored);
-  return entry.text + (entry.details ? ` [${entry.details.category}]` : '');
+  return (
+    entry.text +
+    (entry.details && !entry.details.inferredCategory ? ` [${entry.details.category}]` : '')
+  );
 }
 
 export function memoryTitle(text: string): string {
@@ -73,6 +77,23 @@ export function memoryTitle(text: string): string {
     short += char;
   }
   return short.trimEnd();
+}
+
+export function teamForAgent(content: string, lead = false): string {
+  const team = parseTeam(content);
+  if (!team.ok) return 'The user needs to review TEAM.md in Project Memory.';
+  const text = (entry: string) => readMemoryEntry(entry).text;
+  return [
+    memorySection('Instructions', team.value.rules.map(text)),
+    lead && memorySection('Lead instructions', (team.value.leadRules ?? []).map(text)),
+    memorySection(
+      'Feature decisions',
+      team.value.decisions.map((entry) => memoryTitle(text(entry))),
+    ),
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .trimEnd();
 }
 
 export function projectMemoryUsage(
@@ -107,26 +128,17 @@ export function projectMemoryUsage(
 
 type Usage = ReturnType<typeof projectMemoryUsage>;
 
-export function projectMemoryProblems(after: Usage, before?: Usage): string[] {
+export function projectMemoryProblems(after: Usage): string[] {
   const problems: string[] = [];
-  const bytes = (label: string, next: number, max: number, previous = 0) => {
-    if (next > max && (!before || next > previous))
-      problems.push(memoryBudgetError(label, previous, next, max));
+  const bytes = (label: string, used: number, limit: number) => {
+    if (used > limit)
+      problems.push(`${label} uses ${used} B of ${limit} B (${used - limit} B over).`);
   };
-  bytes('Project memory', after.project, MEMORY_BUDGET.project, before?.project);
-  if (
-    before &&
-    after.project >= before.project &&
-    after.project > MEMORY_BUDGET.project &&
-    !problems.length
-  )
-    problems.push(
-      memoryBudgetError('Project memory', before.project, after.project, MEMORY_BUDGET.project),
-    );
+  bytes('Project memory', after.project, MEMORY_BUDGET.project);
   for (const key of layers) {
     const limit = PROJECT_MEMORY_LAYERS[key];
-    bytes(limit.label, after[key].bytes, limit.bytes, before?.[key].bytes);
-    if (after[key].entries > limit.entries && (!before || after[key].entries > before[key].entries))
+    bytes(limit.label, after[key].bytes, limit.bytes);
+    if (after[key].entries > limit.entries)
       problems.push(
         `${limit.label} has ${after[key].entries} entries. Keep ${limit.entries} or fewer.`,
       );
@@ -255,8 +267,12 @@ export function makeMemory(
     ...(options.lifetime && { lifetime: options.lifetime }),
     ...(options.lastUsedAt !== undefined && { lastUsedAt: options.lastUsedAt }),
   };
+  return { text, stored: storedEntry(text, details) };
+}
+
+function storedEntry(text: string, details: Details) {
   const json = JSON.stringify(details).replaceAll('--', '\\u002d\\u002d');
-  return { text, stored: text + MARK + json + ' -->' };
+  return text + MARK + json + ' -->';
 }
 
 export function memoryCleanupEntries(content: string) {
@@ -288,6 +304,7 @@ export function planMemoryCleanup(
   content: string,
   draft: ProjectMemoryDraft,
   library: Parameters<typeof projectMemoryUsage>[1],
+  at: number,
 ) {
   const canShare = parseTeam(content).ok;
   const original = memoryCleanupEntries(content);
@@ -298,7 +315,14 @@ export function planMemoryCleanup(
       .filter(Boolean)
       .map(
         (line) =>
-          original.find((entry) => entry.layer === layer && entry.text === line)?.stored ?? line,
+          original.find((entry) => entry.layer === layer && entry.text === line)?.stored ??
+          storedEntry(line, {
+            source: 'You',
+            authorship: 'user',
+            at,
+            inferredCategory: true,
+            category: layer === 'decisions' ? prepareProjectMemory(line).category : 'rule',
+          }),
       );
   const team: Team = {
     rules: entries('rules'),
@@ -345,7 +369,7 @@ export function planMemoryCleanup(
         !privateEntries.has(entry.id),
     } as const;
   });
-  return { next, usage, problems, changes };
+  return { next, usage, problems, changes, kept };
 }
 
 export function memoryCleanupRevision(
@@ -359,7 +383,7 @@ export function memoryCleanupRevision(
   const id = fileVersion(
     JSON.stringify([
       content,
-      plan.next,
+      plan.kept,
       plan.changes.map(({ id, action, shared }) => [id, action, shared]),
     ]),
   );

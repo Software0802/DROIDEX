@@ -734,6 +734,15 @@ export class LibraryMemory {
     return rows.map(rowToMemory);
   }
 
+  standingGlobalRules(): MemoryEntry[] {
+    const rows = this.store
+      .stmt(
+        "SELECT * FROM memories WHERE status = 'active' AND scope = 'preference' AND kind = 'rule' AND personal = 0 ORDER BY updated_at DESC",
+      )
+      .all() as MemoryRow[];
+    return rows.map(rowToMemory);
+  }
+
   /**
    * Lists memories for the bounded UI snapshot, prioritizing active profile,
    * preference, and standing rule entries ahead of bulk workspace/team facts so

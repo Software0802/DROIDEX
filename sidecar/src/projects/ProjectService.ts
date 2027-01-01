@@ -100,6 +100,7 @@ import {
 import { environmentChanged, isEnvironmentChange, readEnvironment } from './projectEnvironment.js';
 import { changedPreferences } from './projectPreferences.js';
 import { newTidy } from './projectTidy.js';
+import { teamForAgent } from './projectMemory.js';
 import { ProjectMemoryStore, type ProjectMemoryLibrary } from './ProjectMemoryStore.js';
 import {
   applyGateAnswerToRecord,
@@ -939,6 +940,7 @@ export class ProjectService {
         target,
         targetSlug,
         explicitlySelectedByUser: options.explicitlySelectedByUser,
+        projectSharedTeam: teamForAgent,
         now: this.now(),
         replace: (next) => this.replace(next),
       });
@@ -1396,7 +1398,7 @@ export class ProjectService {
       if (record.lead.appSessionId && record.archivedAt === undefined)
         next = this.takenOver(
           next,
-          `${NEW_LEAD}: the user moved the lead to you from another chat, which has stopped. Carry on from LEAD.md, TEAM.md and PLAN.md above.`,
+          `${NEW_LEAD}: the user moved the lead to you from another chat, which has stopped. Use read_team to open the current lead state, rules and plan.`,
         );
       const saved = await this.replace(next);
       this.recoveryCoordinator.clearOverlay(projectId);

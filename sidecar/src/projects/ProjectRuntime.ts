@@ -3150,7 +3150,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           projectId,
           item.id,
           { provider: choice.harness, modelId: choice.model },
-          `${NEW_LEAD}, in place of a lead that stopped. ${item.text} Carry on from LEAD.md, TEAM.md and PLAN.md above.`,
+          `${NEW_LEAD}, in place of a lead that stopped. ${item.text} Use read_team to open the current lead state, rules and plan.`,
         );
         this.queue.kick(projectId);
         return;

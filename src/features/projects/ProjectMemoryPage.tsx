@@ -65,6 +65,15 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
               {value.memoryProblems?.join(' ')}
             </p>
           )}
+          {value.memoryCleanup && (
+            <ProjectMemoryCleanup
+              projectId={project.id}
+              context={value}
+              cleanup={value.memoryCleanup}
+              busy={busy}
+              save={save}
+            />
+          )}
           {value.teamVersion && (
             <div className="space-y-4">
               <section aria-label="Project rules">
@@ -137,20 +146,8 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
             </section>
           )}
           <section aria-label="Feature decisions" className="-mx-5">
-            <p className="px-5 text-caption text-muted">
-              New tasks receive titles. Open decisions here for the full text.
-            </p>
             <ProjectMemory project={project} context={context} />
           </section>
-          {value.memoryCleanup && (
-            <ProjectMemoryCleanup
-              projectId={project.id}
-              context={value}
-              cleanup={value.memoryCleanup}
-              busy={busy}
-              save={save}
-            />
-          )}
           <Tidying tidy={value.tidy} busy={busy} save={save} />
           <Removed removed={value.tidy.removed} busy={busy} save={save} />
         </>

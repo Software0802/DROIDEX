@@ -640,7 +640,7 @@ test('unattended saves reset wakes for the same lead and worker without a choice
 });
 
 test('a failed lead leaves its workers running, queues their reports, and one tap restarts it from the files', async (t) => {
-  const { h, id, projects, runtime, lead, record, worker, workerTools, tap, failureItem } =
+  const { h, id, projects, runtime, lead, record, worker, workerTools, tap, failureItem, served } =
     await twoHarnessProject(t);
   lead.nextStreamError = new Error('401 Unauthorized: sign in again');
   await runtime.deliver(id, 'How is it going?', () => true);
@@ -672,20 +672,17 @@ test('a failed lead leaves its workers running, queues their reports, and one ta
   assert.equal(record().inbox.length, 1);
   const next = new FakeFactorySession('next-lead', {}, h.calls);
   h.runtime.createQueue.push(next);
-  // Settlement rewrites LEAD.md after the new lead has received its snapshot.
-  let restartFile: Promise<string> | undefined;
-  const unsubscribe = projects.onChange(() => {
-    if (!record().waiting.length)
-      restartFile ??= projects.readFile(id, 'LEAD.md').then(({ content }) => content);
-  });
   assert.equal(await tap(item.id, restartOn), 'ok');
-  unsubscribe();
   await next.waitForPrompts(1);
   await h.waitForIdle();
   const [prompt] = next.prompts;
-  assert.ok(restartFile && prompt.includes(await restartFile), 'LEAD.md');
-  assert.ok(prompt.includes((await projects.readFile(id, 'TEAM.md')).content), 'TEAM.md');
-  assert.ok(prompt.includes((await projects.readPlan(id))?.content ?? 'PLAN.md'), 'PLAN.md');
+  assert.match(prompt, /Use read_team to open the current lead state/);
+  assert.doesNotMatch(prompt, /^(?:LEAD|TEAM|PLAN)\.md$/m);
+  const server = served.get('lead')?.server;
+  assert.ok(server);
+  const read = toolCaller(server);
+  assert.match(await read('read_team', { file: 'plan' }), /CHANGELOG/);
+  assert.match(await read('read_team', { file: 'lead' }), /Add the CHANGELOG entry/);
   assert.match(prompt, /You are the Project's lead now, in place of a lead that stopped\./);
   assert.match(prompt, /T2 done\nThe test for the entry passes\./);
   const restarted = record().lead.appSessionId;

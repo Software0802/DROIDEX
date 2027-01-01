@@ -273,12 +273,12 @@ export function ProjectPanel({
     if (note) hides = false;
     if (note && note.path !== 'PLAN.md')
       action = (
-        <Tooltip label={note.pinned ? 'Stop giving it to every task' : 'Give it to every task'}>
+        <Tooltip label={note.pinned ? 'Unpin note' : 'Pin note'}>
           <Button
             variant="ghost"
             size="sm"
             icon={note.pinned ? PinOff : Pin}
-            aria-label={note.pinned ? 'Stop giving it to every task' : 'Give it to every task'}
+            aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
             onClick={() => {
               pinNote(project.id, context, note.path, !note.pinned);
             }}

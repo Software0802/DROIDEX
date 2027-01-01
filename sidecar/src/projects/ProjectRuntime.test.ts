@@ -303,18 +303,9 @@ test(
     assert.deepEqual(h.runtime.createCalls.at(-1)?.extraEnv, workerEnv);
     assert.equal(h.runtime.createCalls.at(-1)?.systemPrompt, PROJECT_WORKER_GUIDE);
     await worker.waitForPrompts(1);
-    // The brief, then the only thing this Project's tasks start with: what they can open.
-    assert.equal(
-      worker.prompts[0],
-      [
-        brief,
-        '',
-        '## Open only when your task needs it',
-        '',
-        'Use read_team with file "plan", or file "note" and the path as name.',
-        '- PLAN.md, about 55 tokens',
-      ].join('\n'),
-    );
+    // The worker gets the same start view as Context, including the lookup hint.
+    const { every } = await readProjectContext(projects, id);
+    assert.equal(worker.prompts[0], `${brief}\n\n${packText(every)}`);
     // The fake ignores the follow-up. Let its notice reach the lead before asking a question.
     await fastForward(t, lead.waitForPrompts(2));
     assert.match(

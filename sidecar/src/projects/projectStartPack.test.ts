@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import { approxTokens } from '../library/approxTokens.js';
 import { project, start, tasks, toolCaller } from '../testing/leadToolFixture.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
+import { briefForStart, parseBrief } from './formats.js';
 import {
   changeProjectContext,
   packText,
@@ -126,6 +127,37 @@ test('the first message includes only the assigned brief and authorized start pr
     (await service.memory.readForAgent(id, 'visitor', 'team')).content,
     /Dispatch|private lead roster/,
   );
+  const copy = await service.copyReadOnlyFromProject(id, 'TEAM.md', other.id, 'shared-memory', {
+    explicitlySelectedByUser: true,
+  });
+  const copied = (await service.readFile(other.id, copy.targetPath)).content;
+  assert.match(copied, /Review：Keep it small/);
+  assert.doesNotMatch(copied, /Dispatch|private lead roster/);
+});
+
+test('temporary brief rules end only on accepted delivery and stay in the saved brief', async (t) => {
+  const { call, brief, sent } = await launches(t);
+  const temporary = 'Keep the demo read-only until the migration check is accepted.';
+  await call('start_agent', {
+    ...start,
+    task: 'T2',
+    temporary_rule: { until_task: 'T1', text: temporary },
+  });
+  const stored = await brief('T2');
+  assert.ok(stored.includes(temporary));
+  assert.ok(sent.get('T2')?.includes(temporary));
+  const parsed = parseBrief(stored, 'T2');
+  assert.ok(parsed.ok);
+  assert.ok(
+    briefForStart(parsed.value, [{ id: 'T1', state: 'done', unaccepted: true }]).includes(
+      temporary,
+    ),
+  );
+  assert.ok(
+    briefForStart(parsed.value, [{ id: 'T1', state: 'done', cancelled: true }]).includes(temporary),
+  );
+  assert.ok(!briefForStart(parsed.value, [{ id: 'T1', state: 'done' }]).includes(temporary));
+  assert.equal(await brief('T2'), stored);
 });
 
 test('an empty Project adds only the on-demand lookup hint', async (t) => {

@@ -1,0 +1,25 @@
+--- a/sidecar/src/projects/projectStartPack.ts
++++ b/sidecar/src/projects/projectStartPack.ts
+@@ -285,6 +285,13 @@
+   return `${header}\n\n# ${title.trim()}\n\n${body.trim()}\n`;
+ }
+ 
++/** Names a note saved without its title, whose file name kept only the title's ASCII. */
++function opening(text: string): string {
++  const line = text.split('\n', 1)[0].replace(/^(?:[#>*-]+|\d+\.)\s+|\*\*|`/g, '');
++  const characters = Array.from(line.trim());
++  return characters.length > 40 ? `${characters.slice(0, 40).join('')}…` : characters.join('');
++}
++
+ /** A note as `write_note` or the user wrote it; older ones have no title of their own. */
+ function parseNote(path: string, content: string) {
+   const [, header = '', by] = /^(by (.+?), [^\n]*)\n/.exec(content) ?? [];
+@@ -294,7 +301,7 @@
+   return {
+     header,
+     by,
+-    title: heading?.[1].trim() ?? slug.charAt(0).toUpperCase() + slug.slice(1),
++    title: heading?.[1].trim() ?? (opening(rest) || slug.charAt(0).toUpperCase() + slug.slice(1)),
+     body: (heading ? rest.slice(heading[0].length) : rest).trim(),
+   };
+ }

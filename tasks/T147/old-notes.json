@@ -1,0 +1,92 @@
+[
+  {
+    "title": "替换前先等窗口退出",
+    "text": "替换应用前要等窗口和后台进程都退出。",
+    "path": "notes/note-81.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n替换应用前要等窗口和后台进程都退出。"
+  },
+  {
+    "title": "升级后先看替换日志",
+    "text": "升级后先看替换日志，再打开项目。",
+    "path": "notes/note-82.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n升级后先看替换日志，再打开项目。"
+  },
+  {
+    "title": "PR 合并前先补跑检查",
+    "text": "合并前在本机补跑依赖检查。",
+    "path": "notes/pr.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n合并前在本机补跑依赖检查。"
+  },
+  {
+    "title": "PR 的说明怎么写",
+    "text": "说明先写结论。",
+    "path": "notes/pr-2.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n说明先写结论。"
+  },
+  {
+    "title": "PR 只从 fork 开",
+    "text": "从自己的仓库开。",
+    "path": "notes/pr-fork.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n从自己的仓库开。"
+  },
+  {
+    "title": "PR 检查会跑两遍",
+    "text": "检查会跑两遍，看第二遍。",
+    "path": "notes/pr-3.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n检查会跑两遍，看第二遍。"
+  },
+  {
+    "title": "PR 合并后清理分支",
+    "text": "- 合并后清理分支和工作树。",
+    "path": "notes/pr-4.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n- 合并后清理分支和工作树。"
+  },
+  {
+    "title": "PR 冲突先合目标分支",
+    "text": "**冲突**：先合目标分支再测。",
+    "path": "notes/pr-5.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n**冲突**：先合目标分支再测。"
+  },
+  {
+    "title": "Ubuntu 服务器会重启",
+    "text": "服务器满载会重启。",
+    "path": "notes/ubuntu.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n服务器满载会重启。"
+  },
+  {
+    "title": "Ubuntu 上没有桌面",
+    "text": "界面测试要用虚拟屏幕。",
+    "path": "notes/ubuntu-2.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n界面测试要用虚拟屏幕。"
+  },
+  {
+    "title": "给 Ubuntu 限制并发",
+    "text": "## 限制并发\n\n最多八个线程。",
+    "path": "notes/ubuntu-3.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n## 限制并发\n\n最多八个线程。"
+  },
+  {
+    "title": "Ubuntu：先别跑重活",
+    "text": "1. 先别跑重活。",
+    "path": "notes/ubuntu-4.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n1. 先别跑重活。"
+  },
+  {
+    "title": "Ubuntu 上给 DROIDEX 装 Codex",
+    "text": "安装后要重开终端。",
+    "path": "notes/ubuntu-droidex-codex.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n安装后要重开终端。"
+  },
+  {
+    "title": "PR 的 quality:deps 要在开 PR 前补跑",
+    "text": "漏跑会在线上失败。",
+    "path": "notes/pr-quality-deps-pr.md",
+    "content": "by T1 (Codex), 5:13 PM\n\n漏跑会在线上失败。"
+  },
+  {
+    "title": "Fix PR #51: Keep Notes",
+    "text": "Plain English text.",
+    "path": "notes/fix-pr-51-keep-notes.md",
+    "content": "by T1 (Codex), 5:13 PM\n\nPlain English text."
+  }
+]

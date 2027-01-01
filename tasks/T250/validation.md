@@ -1,6 +1,8 @@
 reproduced: no
 
-# DROIDEX Dev preview.12 · 本机验收
+本定稿取代项目库条目 `a1116eb2-26f2-4ea8-bceb-ead0b2e42f41`，以本份记录为准。
+
+# DROIDEX Dev preview.12 · 本机验收（定稿）
 
 候选包通过大设计稿功能验收，可以进入换装审批。正在使用的 preview.11 继续运行，换装脚本等待用户同意。
 
@@ -30,7 +32,7 @@ reproduced: no
 ## 批准用例和云端核对
 
 - macOS、Node `22.23.4`。从候选提交的干净工作树复制源码，排除保留目录。比对根目录和 sidecar 的 `package.json`、`package-lock.json` 后克隆已安装依赖，以隔离 HOME 执行 `node tools/run-tests.mjs sidecar/src/projects/designTasks.test.ts`。用隔离临时目录 6 次、用本机默认临时目录 1 次，批准和取图期间取消两条每次均通过。源码、锁文件和断言均保留原样。
-- 此前一次尝试的 `MODULE_NOT_FOUND: esbuild` 发生在打包测试入口时，补齐依赖后消失。更早的失败记录称，批准用例重开 `ProjectService` 后列表为空。相关检查在 `sidecar/src/projects/designTasks.test.ts:69` 和 `:74`，从 `:42` 读取重开后的首个 Project。现有记录缺少当时的原始堆栈和存储诊断。此次未见该现象，根因未确定。
+- 此前一次尝试的 `MODULE_NOT_FOUND: esbuild` 发生在打包测试入口时，补齐依赖后消失。更早的失败记录称，批准用例重开 `ProjectService` 后列表为空。相关检查在 `sidecar/src/projects/designTasks.test.ts:69` 和 `:74`，从 `:42` 读取重开后的首个 Project。原始日志未留存。在 `f682351da` 上装好依赖后，7 次复跑均未复现。早先空列表的原因未确定。
 - GitHub 回读 PR #102 最终 head 为 `e8f00c7a6b88a45d67e3f9acbeba8e6e64af6254`，合入提交为 `f682351da47241873a20b6726c430639805589d4`。二者 Git 内容树都是 `60183e0d5710af7253b9481d5609d82a0df38e82`。[PR #102](https://github.com/Software0802/DROIDEX/pull/102)
 - 最终 head 的 GitHub Actions `53177594719` 中，Sidecar tests (1/3) 的日志逐条记录了批准与取消用例通过，该分片共 774 项通过。该结果对应相同内容树的 PR head。[Sidecar tests (1/3) 日志](https://github.com/Software0802/DROIDEX/actions/runs/53177594719/job/164673740134)
 

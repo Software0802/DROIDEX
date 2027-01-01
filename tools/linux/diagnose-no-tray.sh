@@ -24,7 +24,11 @@ if [ "$#" = 0 ]; then
       grep -E '^first close:|^key after restore:|^title hit:|^recovery:|^FAILED:' "$trial_dir/trial.log" || true
     done
   }
-  if [ "$VERSION_ID" = 26.04 ]; then
+  if [ "${PROBE_ORDER:-}" = 1 ]; then
+    run_trials late 2 1440x900x24
+    run_trials early 2 1440x900x24
+    run_trials early-key-delay 2 1440x900x24
+  elif [ "$VERSION_ID" = 26.04 ]; then
     run_trials original 8 1440x900x24
     run_trials wm-ready 4 1440x900x24
     run_trials larger-screen 4 1600x1000x24
@@ -49,6 +53,23 @@ if [ "$mode" = wm-ready ]; then
     original_open_app "$1"
   }
 fi
+if [[ "$mode" = early* ]]; then
+  openbox() {
+    exec openbox --debug --startup "touch $EVIDENCE_DIR/openbox-ready" "$@"
+  }
+  eval "$(declare -f open_app | sed '1s/open_app/original_open_app/')"
+  open_app() {
+    until_ok 20 test -f "$EVIDENCE_DIR/openbox-ready"
+    original_open_app "$1"
+  }
+elif [ "$mode" = late ]; then
+  openbox() {
+    until_ok 20 window
+    xprop -root _NET_SUPPORTING_WM_CHECK >"$EVIDENCE_DIR/before-openbox.x11"
+    xwininfo -id "$(window)" -stats -tree >>"$EVIDENCE_DIR/before-openbox.x11"
+    exec openbox --debug "$@"
+  }
+fi
 
 window_state() {
   local id
@@ -68,23 +89,33 @@ note_focus() {
   if [ "$1" = 'first close' ]; then
     window_state first-close
     shot first-close
+    if [[ "$mode" = early* || "$mode" = late ]]; then
+      stdbuf -oL xev -id "$main_window" -event keyboard -event focus >"$EVIDENCE_DIR/input.x11" 2>&1 &
+    fi
+  elif [ "$1" = 'key after restore' ] && [ "$mode" = early-key-delay ]; then
+    sleep 5
+    original_note_focus 'key after 5-second delay'
   fi
+}
+
+click_at_frame() {
+  local id left top right height info x y width
+  id=$(window)
+  info=$(xwininfo -id "$id" -stats)
+  x=$(awk '/Absolute upper-left X:/{print $NF}' <<<"$info")
+  y=$(awk '/Absolute upper-left Y:/{print $NF}' <<<"$info")
+  width=$(awk '/Width:/{print $NF}' <<<"$info")
+  read -r left right top height < <(xprop -id "$id" _NET_FRAME_EXTENTS | awk -F' = ' '{print $2}' | tr -d ',')
+  [ "${top:-0}" -gt 0 ] || fail 'no title bar to click'
+  echo "title hit: x=$((x + width + right - 11)) y=$((y - top / 2))"
+  xdotool mousemove "$((x + width + right - 11))" "$((y - top / 2))" click 1
 }
 
 click_title_close() {
   window_state before-title-click
   shot before-title-click
   if [ "$mode" = larger-screen ]; then
-    local id left top right height info x y width
-    id=$(window)
-    info=$(xwininfo -id "$id" -stats)
-    x=$(awk '/Absolute upper-left X:/{print $NF}' <<<"$info")
-    y=$(awk '/Absolute upper-left Y:/{print $NF}' <<<"$info")
-    width=$(awk '/Width:/{print $NF}' <<<"$info")
-    read -r left right top height < <(xprop -id "$id" _NET_FRAME_EXTENTS | awk -F' = ' '{print $2}' | tr -d ',')
-    [ "${top:-0}" -gt 0 ] || fail 'no title bar to click'
-    echo "title hit: x=$((x + width + right - 11)) y=$((y - top / 2))"
-    xdotool mousemove "$((x + width + right - 11))" "$((y - top / 2))" click 1
+    click_at_frame
   else
     xdotool mousemove 1428 9 click 1
   fi
@@ -97,6 +128,20 @@ fail() {
     shot failed-title-click
     xwininfo -root -tree >"$EVIDENCE_DIR/failed-root-tree.txt"
     sent=$(requests)
+    if [ "$mode" = late ]; then
+      wmctrl -ir "$(printf '0x%x' "$main_window")" -e 0,32,32,1300,800
+      sleep 1
+      window_state repositioned
+      shot repositioned
+      click_at_frame
+      sleep 4
+      if [ "$(requests)" -gt "$sent" ]; then
+        echo 'recovery: title click arrived after repositioning the same window'
+        answer 2 recovery-title
+        expect_clean_exit
+        exit 1
+      fi
+    fi
     timeout 5 xdotool windowfocus --sync "$main_window" && xdotool key --clearmodifiers ctrl+shift+w
     sleep 4
     if [ "$(requests)" -gt "$sent" ]; then

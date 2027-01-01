@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ubuntu: ['24.04', '26.04']
+        ubuntu: ['26.04']
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,10 +33,11 @@ jobs:
           sudo apt-get install -y dbus xvfb xdotool x11-utils imagemagick gnome-keyring openbox wmctrl
           echo '1973f7298ee74230d56672399c9c4330bdaa37da11769623336cf779f2cf6a9b  package/droidex-dev_1.8.4-preview.36_amd64.deb' | sha256sum -c
           sudo apt-get install -y "$PWD"/package/*.deb
-      - name: Reproduce the no-tray check
+      - name: Compare early and late Openbox startup
         run: bash tools/linux/diagnose-no-tray.sh
         env:
           EVIDENCE_DIR: ${{ github.workspace }}/evidence
+          PROBE_ORDER: '1'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

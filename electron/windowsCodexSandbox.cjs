@@ -4,7 +4,6 @@ const { powershellCommand } = require('./windowsPowerShell.cjs');
 // A native AppContainer owns the agent and every process it starts. The job
 // closes with the trusted launcher, including if Electron is stopped abruptly.
 const LAUNCHER = String.raw`
-Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -212,7 +211,6 @@ public static class DroidexCodex {
     }
   }
 }
-'@
 `;
 
 const SYSTEM_ENV = new Set([
@@ -245,7 +243,9 @@ const HOST_PROFILE_ENV = new Set([
 ]);
 
 function appContainerProfileCommand() {
-  return powershellCommand(`${LAUNCHER}\n[DroidexCodex]::ProfileSid()`);
+  return powershellCommand(
+    `Add-Type -TypeDefinition @'\n${LAUNCHER}\n'@\n[DroidexCodex]::ProfileSid()`,
+  );
 }
 
 /** @param {string} value */
@@ -283,9 +283,14 @@ function sandboxedCodexCommand(invocation, cwd) {
     'utf8',
   ).toString('base64');
   const internet = process.env.DROIDEX_WINDOWS_CODEX_OFFLINE === '1' ? '$false' : '$true';
-  const launcher = powershellCommand(`${LAUNCHER}
-$launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DROIDEX_CODEX_LAUNCH_ARGS)) | ConvertFrom-Json
-try { exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet}, $env:DROIDEX_CODEX_LAUNCH_DIAGNOSTICS -eq '1')) }
+  const launcher = powershellCommand(`
+try {
+  $inspect = $env:DROIDEX_CODEX_LAUNCH_DIAGNOSTICS -eq '1'
+  if ($inspect) { [Console]::Error.WriteLine('Compiling the AppContainer launcher.') }
+  Add-Type -TypeDefinition $env:DROIDEX_CODEX_NATIVE_SOURCE
+  $launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DROIDEX_CODEX_LAUNCH_ARGS)) | ConvertFrom-Json
+  exit ([DroidexCodex]::Run($launch.app, $launch.command, $launch.cwd, $launch.environment, ${internet}, $inspect))
+}
 catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exit 1 }`);
   return {
     command: launcher.file,
@@ -298,6 +303,7 @@ catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exi
         }),
       ),
       DROIDEX_CODEX_LAUNCH_ARGS: parameters,
+      DROIDEX_CODEX_NATIVE_SOURCE: LAUNCHER,
     },
   };
 }

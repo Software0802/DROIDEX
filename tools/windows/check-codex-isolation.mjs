@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import {
   appContainerProfileCommand,
   sandboxedCodexCommand,
@@ -41,23 +42,24 @@ process.env.GH_TOKEN = secret;
 process.env.OPENAI_API_KEY = secret;
 process.env.DROIDEX_USER_DATA_DIR = host;
 
-function run(args) {
+async function run(args) {
   const launch = sandboxedCodexCommand({ command: runtime, args }, home);
   try {
-    return execFileSync(launch.command, launch.args, {
+    const { stdout } = await promisify(execFile)(launch.command, launch.args, {
       cwd: home,
       env: launch.env,
       encoding: 'utf8',
       timeout: 20_000,
       windowsHide: true,
     });
+    return stdout;
   } catch (error) {
     const wrote = existsSync(join(home, 'workspace-write.txt'));
     throw new Error(`The isolated command failed (workspace write reached: ${wrote}): ${error.stderr?.trim() || error.code || error.status}`);
   }
 }
 
-assert.match(run(['--version']).trim(), /^v22\./);
+assert.match((await run(['--version'])).trim(), /^v22\./);
 console.log('The isolated Node runtime reported its version.');
 
 const fixture = join(home, 'probe.cjs');
@@ -89,7 +91,7 @@ console.log(JSON.stringify({
   shellInherited: shell !== '%GH_TOKEN%',
 }));`);
 
-const result = JSON.parse(run([fixture, canary]));
+const result = JSON.parse(await run([fixture, canary]));
 assert.match(result.launch.read, /^(EACCES|EPERM)$/);
 assert.match(result.launch.write, /^(EACCES|EPERM)$/);
 assert.match(result.child.read, /^(EACCES|EPERM)$/);

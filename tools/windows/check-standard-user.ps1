@@ -58,7 +58,10 @@ $run = {
   npm.cmd ci --prefix sidecar
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  $app = Start-Process -FilePath $env:ComSpec -ArgumentList '/d', '/c', 'npm run electron' -NoNewWindow -PassThru
+  $npm = Join-Path $config.nodePath 'node_modules\npm\bin\npm-cli.js'
+  $app = Start-Process -FilePath (Join-Path $config.nodePath 'node.exe') `
+    -ArgumentList ('"' + $npm + '"'), 'run', 'electron' -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput $config.appOut -RedirectStandardError $config.appErr
   try {
     $deadline = (Get-Date).AddMinutes(2)
     do {
@@ -79,7 +82,16 @@ $run = {
 }
 
 $transcript = Join-Path $homeRoot 'ordinary-user.log'
-$settings = @{ nodePath = $nodePath; source = $source; canary = $canary; transcript = $transcript } | ConvertTo-Json -Compress
+$appOut = Join-Path $homeRoot 'electron.log'
+$appErr = Join-Path $homeRoot 'electron-error.log'
+$settings = @{
+  nodePath = $nodePath
+  source = $source
+  canary = $canary
+  transcript = $transcript
+  appOut = $appOut
+  appErr = $appErr
+} | ConvertTo-Json -Compress
 $settingsBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($settings))
 $bootstrap = '$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $settingsBase64 + ''')) | ConvertFrom-Json'
 $script = Join-Path $homeRoot 'ordinary-user.ps1'
@@ -88,12 +100,14 @@ $body = @(
   'Start-Transcript -Path $config.transcript | Out-Null'
   'try {'
   $run.ToString()
-  '} finally { Stop-Transcript | Out-Null }'
+  '} catch { Write-Output $_.Exception.Message; exit 1 } finally { Stop-Transcript | Out-Null }'
 ) -join "`r`n"
 [IO.File]::WriteAllText($script, $body, [Text.UTF8Encoding]::new($true))
 $child = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
   -ArgumentList '-NoProfile', '-NonInteractive', '-File', ('"' + $script + '"') `
   -Credential $credential -LoadUserProfile -WorkingDirectory $source -Wait -PassThru
-if (Test-Path $transcript) { Get-Content $transcript }
+foreach ($log in @($transcript, $appOut, $appErr)) {
+  if (Test-Path $log) { Get-Content $log }
+}
 if ($child.ExitCode -ne 0) { throw "The ordinary-user source check exited with code $($child.ExitCode)." }
 exit 0

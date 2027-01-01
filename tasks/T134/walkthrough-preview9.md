@@ -18,8 +18,9 @@
 |---|---|
 | 多 Bot | 通过：新建 Support Bot，两个 Bot 各自收发 |
 | Bot 聊天“Photos and files”选图 | 通过（preview.8 的已知问题已修） |
-| 主聊选图、粘贴图 | 通过：agent 收到 |
-| 子会话选图 | 通过：agent 收到 |
+| 主聊选图、粘贴图 | 送达：agent 收到文件路径（按设计不带图片项，未验证模型看到图） |
+| 子会话选图 | 同上，以路径送达 |
+| Project 负责人聊天选图 | 通过：收到图片项和路径 |
 | Project 新界面 | 通过 |
 | 默认 yolo 开关 | 通过：新旧 Project 默认开，可关，重启保留 |
 | 无人值守 | 开关默认关、可开、重启保留。额度等待和防睡眠未验证 |
@@ -41,19 +42,24 @@
 - 替换脚本只在假目录里彩排过：`launchd` 下改 `/Applications` 是否被系统拦截没有试过。被拦时脚本写日志退出，旧版不动。
 
 ## 替换办法
-见 `tools/preview/README.md`。用户同意后由负责人或成员运行：
+见 `tools/preview/README.md`。用户同意后在任务工作树里运行（参数都写在脚本里）：
 
 ```
-tools/preview/start-replace.sh \
-  "/Applications/DROIDEX Dev.app" \
-  "<任务工作树>/release/stage-6378f525b-CIvZVJ/mac-arm64/DROIDEX Dev.app" \
-  1.8.4-preview.9 6378f525b32d8a89d0d02bbad0c653b5b717db63 \
-  "$HOME/Library/Application Support/DROIDEX Dev" \
-  "<任务工作树>/release/replace.log"
+bash release/replace-preview9.sh
 ```
+
+用完整沙箱资料目录彩排过：从应用退出到换好约 10 秒。日志在 `release/replace.log`。
+取消等待：`launchctl bootout gui/$(id -u)/<启动时打印的名称>`。
 
 然后用户退出应用，约半分钟后重新打开。
 
 ## 走查脚本的两个注意点
 - 不要点打开系统原生文件框的菜单项（Library 的 `Upload file…`），隐藏实例会直接退出；用 Playwright 给 `input[type=file]` 设文件。
 - 测试包要放在 `/private/tmp` 这类工作树之外的位置运行，否则沙箱读不到上层 `.git`，主聊会报 `This temporary worktree is being removed`。
+
+## 待清理（未删除）
+- `/private/tmp/t134-walk`（测试包克隆、截图、假安装目录）
+- `/private/tmp/droidex-preview-test-t134-*`、`/private/tmp/droidex-preview-test-RpkfYiWs`（沙箱资料）
+- `/private/tmp/t134-build.log`、`t134-stage.log`、`t134-probe.log`、`t134-check.log`
+- 任务工作树：`release/test-6378f525b-*`；候选包和依赖在替换完成、核对通过前保留
+- preview.7 测试包仍引用 `thread-project-6ae201b6-t127-w303-seed7`（已克隆到 `/private/tmp`，原树可清）

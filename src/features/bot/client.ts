@@ -251,6 +251,8 @@ function applyChangedFields(snapshot: BotSnapshot, changes: BotChangedFields): B
   if (changes.profile !== undefined) next.profile = changes.profile;
   if (changes.instructions !== undefined) next.instructions = changes.instructions;
   if (changes.memory !== undefined) next.memory = changes.memory;
+  if (changes.tidy !== undefined) next.tidy = changes.tidy;
+  if (changes.asksBots !== undefined) next.asksBots = changes.asksBots;
   if (changes.home !== undefined) next.home = changes.home;
   if (changes.delegation !== undefined) next.delegation = changes.delegation;
   if (changes.rules !== undefined) next.rules = changes.rules;

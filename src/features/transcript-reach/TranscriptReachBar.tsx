@@ -12,6 +12,7 @@ export function TranscriptReachBar({
   scopeNotice,
   onLoadOlder,
   onCopyRange,
+  onClose,
   copied,
 }: {
   state: TranscriptReachState;
@@ -20,6 +21,7 @@ export function TranscriptReachBar({
   scopeNotice: ReturnType<typeof transcriptFindScopeNotice>;
   onLoadOlder: () => void;
   onCopyRange: () => void;
+  onClose: () => void;
   copied: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -94,14 +96,7 @@ export function TranscriptReachBar({
             dispatch({ type: state.rangeSelecting ? 'cancelRange' : 'beginRange' });
           }}
         />
-        <IconButton
-          testId="transcript-find-close"
-          title="Close"
-          icon={X}
-          onClick={() => {
-            dispatch({ type: 'close' });
-          }}
-        />
+        <IconButton testId="transcript-find-close" title="Close" icon={X} onClick={onClose} />
       </form>
       {scopeNotice && (
         <div

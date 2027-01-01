@@ -346,14 +346,14 @@ interface TurnAnswer {
 function findTurnAnswer(
   run: FeedItem[],
   specContent: string | undefined,
-  running: boolean,
+  separate: boolean,
 ): TurnAnswer | undefined {
   const last = lastAnswerCandidate(run, specContent);
   if (last < 0) return undefined;
   const fragments = [last];
   const absorbed = new Set(fragments);
   let s = last;
-  while (!running && s > 0) {
+  while (!separate && s > 0) {
     let j = s - 1;
     while (
       j >= 0 &&
@@ -443,6 +443,13 @@ function staysTopLevel(
   // A failed tool/result must stay visible after the turn completes instead of
   // being buried in a collapsed "Worked for …" group (classifier intent).
   if (it.type === 'error') return true;
+  if (project?.workerNotice)
+    return (
+      project.workerNotice(it) ||
+      isChangeToSee(it) ||
+      (!turnIsLive &&
+        (it.type === 'generated_images' || it.type === 'canvas_artifact' || isSpokenLine(it)))
+    );
   // Proposals are review surfaces, a started chat is someone brought in, and a
   // Project lead's updates are its words to the user, not hidden execution detail.
   if (it.type === 'tools')
@@ -495,7 +502,21 @@ function collapseRun(
   const foldKey = `worked-${firstEventId(run[0])}`;
   if (project) run = project.splitSteps(run);
   const update = running ? undefined : findTurnReply(run, project);
-  const closing = findTurnAnswer(run, specContent, running);
+  const workerNotice = project?.workerNotice;
+  const workerResults = workerNotice !== undefined;
+  let closing =
+    running && workerResults
+      ? undefined
+      : findTurnAnswer(run, specContent, running || workerResults);
+  // If the member was interrupted, its last progress note is still a step.
+  if (
+    workerResults &&
+    closing &&
+    run
+      .slice(closing.index + 1)
+      .some((item) => item.type === 'error' || (item.type === 'status' && workerNotice(item)))
+  )
+    closing = undefined;
   const reply = update && !(closing && closing.index > update.index) ? update : undefined;
   const answer = reply ? undefined : closing;
   const final = reply?.reply ?? answer?.message;
@@ -525,7 +546,7 @@ function collapseRun(
       continue;
     } else if (!project && isReportNote(it)) {
       survivors.push({ ...it, clamped: true });
-    } else if (it.type === 'screen') {
+    } else if (it.type === 'screen' && !workerResults) {
       // The page or app the turn worked in stays in reach; its steps fold as usual.
       if (final) screenCards.push(it);
       else survivors.push(it);
@@ -542,7 +563,7 @@ function collapseRun(
   if (foldables.length === 0) return survivors;
   // A harness notice with no model work around it, such as Droid's MCP status
   // at session start, is a notice of its own, not a turn that worked.
-  if (foldables.every(({ item }) => item.type === 'status'))
+  if (!workerResults && foldables.every(({ item }) => item.type === 'status'))
     return [...foldables.map(({ item }) => item), ...survivors];
   // A running fold names its latest step only while that step is the turn's
   // tail: once a note or a card follows below it, the fold is just Working.
@@ -702,6 +723,8 @@ export function groupTurns(
       if (changes) out.push(...turnChangesSummary(run));
       for (const turn of pullRequestTurns)
         if (opener?.id === turn.turnId) out.push(pullRequestCard(run, opener, turn));
+    } else if (project?.workerNotice) {
+      out.push(...collapseRun(run, specContent, true, project));
     } else if (foldLiveTurn) {
       out.push(...foldLiveRun(run, specContent, project));
     } else {

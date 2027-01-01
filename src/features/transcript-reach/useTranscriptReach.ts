@@ -4,7 +4,6 @@ import type { FeedItem } from '../../components/chatFeed';
 import {
   isTranscriptFindNextShortcut,
   isTranscriptFindPreviousShortcut,
-  shouldOpenTranscriptFind,
 } from '../../lib/keyboardShortcuts';
 import { copyTextForFeedItemRange } from './transcriptCopy';
 import {
@@ -27,7 +26,6 @@ export interface UseTranscriptReachOptions {
   olderHistoryError?: boolean;
   onLoadOlder: () => void;
   onScrollToRow: (rowId: string) => void;
-  enabled: boolean;
   // Beside other tiles, only the focused one answers the find keys.
   takesShortcuts: boolean;
 }
@@ -41,38 +39,26 @@ export function useTranscriptReach({
   isLoadingOlder,
   olderHistoryError = false,
   onScrollToRow,
-  enabled,
   takesShortcuts,
 }: UseTranscriptReachOptions) {
   const [state, dispatch] = useReducer(transcriptReachReducer, INITIAL_TRANSCRIPT_REACH_STATE);
   const indexRef = useRef<TranscriptSearchIndex | null>(null);
 
-  useEffect(() => {
-    dispatch({ type: 'close' });
-  }, [conversationKey]);
-
   const identity = conversationKey ?? 'none';
   const index = useMemo(
     () =>
-      state.open
-        ? projectTranscriptSearchIndex(
-            indexRef.current,
-            identity,
-            items,
-            updateKind,
-            rebuiltFromItemIndex,
-          )
-        : null,
-    [identity, items, rebuiltFromItemIndex, state.open, updateKind],
+      projectTranscriptSearchIndex(
+        indexRef.current,
+        identity,
+        items,
+        updateKind,
+        rebuiltFromItemIndex,
+      ),
+    [identity, items, rebuiltFromItemIndex, updateKind],
   );
   indexRef.current = index;
 
   useEffect(() => {
-    if (!enabled && state.open) dispatch({ type: 'close' });
-  }, [enabled, state.open]);
-
-  useEffect(() => {
-    if (!index) return;
     const trimmed = state.query.trim();
     if (!trimmed) {
       dispatch({ type: 'setMatches', query: '', matches: [] });
@@ -93,32 +79,13 @@ export function useTranscriptReach({
   const activeMatch = state.matches.at(state.activeIndex);
   const activeRowId = activeMatch?.rowId ?? null;
   useEffect(() => {
-    if (!state.open || !activeRowId) return;
+    if (!activeRowId) return;
     onScrollToRow(activeRowId);
-  }, [activeRowId, onScrollToRow, state.jumps, state.open]);
+  }, [activeRowId, onScrollToRow, state.jumps]);
 
   useEffect(() => {
     if (!takesShortcuts) return;
     const onKey = (event: KeyboardEvent) => {
-      if (
-        shouldOpenTranscriptFind(
-          event,
-          event.target,
-          Boolean(document.querySelector('[data-spec-outline]')),
-        )
-      ) {
-        if (!enabled) return;
-        event.preventDefault();
-        if (event.repeat) return;
-        dispatch({ type: 'open' });
-        return;
-      }
-      if (!state.open) return;
-      if (event.key === 'Escape' && !event.isComposing) {
-        event.preventDefault();
-        dispatch({ type: 'close' });
-        return;
-      }
       if (isTranscriptFindNextShortcut(event)) {
         event.preventDefault();
         dispatch({ type: 'next' });
@@ -133,7 +100,7 @@ export function useTranscriptReach({
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [enabled, state.open, takesShortcuts]);
+  }, [takesShortcuts]);
 
   const copyRange = useCallback(async () => {
     if (!state.rangeStartKey || !state.rangeEndKey) return false;

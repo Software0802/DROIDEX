@@ -335,6 +335,7 @@ export function isCancellationArtifact(e: TranscriptEvent): boolean {
 }
 
 export interface BuildFeedOptions {
+  showStopNotice?: boolean;
   // Render child-session spawns as cards/lines instead of plain tool calls.
   childSessionCards?: boolean;
   // Group each contiguous run of spawns into one wave item for the dock card.
@@ -801,11 +802,24 @@ function withStepsAfterScripts(
 
 export function buildFeed(
   events: TranscriptEvent[],
-  { childSessionCards = false, groupChildSessions = false }: BuildFeedOptions = {},
+  {
+    childSessionCards = false,
+    groupChildSessions = false,
+    showStopNotice = false,
+  }: BuildFeedOptions = {},
 ): FeedItem[] {
   // Fold before cancellations go, so a cancelled call's result still closes it.
+  const visible = foldRepeatedToolCalls(events).filter(
+    (event) =>
+      !event.pullRequestUpdate &&
+      ((showStopNotice && event.kind !== 'tool_result') || !isCancellationArtifact(event)),
+  );
   const artifacts = canvasArtifactRows(
-    foldRepeatedToolCalls(events).filter((e) => !isCancellationArtifact(e) && !e.pullRequestUpdate),
+    showStopNotice
+      ? visible.map((event) =>
+          isCancellationArtifact(event) ? { ...event, kind: 'status' } : event,
+        )
+      : visible,
   );
   const state: FeedBuildState = {
     events: artifacts.events,

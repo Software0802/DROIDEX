@@ -200,3 +200,23 @@ test('the user edits their own words only, and from the version they read', asyn
   await change({ kind: 'instructions', text: '- First\n  carried on\nSecond', baseVersion: next });
   assert.equal((await context()).instructions, 'First\n  carried on\nSecond');
 });
+
+test('an older note reads by its first sentence on the page, and a task is told no more than before', async (t) => {
+  const { context, change, service, id } = await launches(t);
+  const write = (path: string, body: string) =>
+    service.writeFile(id, path, `by T1 (Codex), 5:00 PM\n\n${body}`);
+  await write('notes/note-82.md', '升级到 1.8.4 后先看替换日志。再打开项目。\n');
+  await write('notes/note.md', '');
+
+  const before = await context();
+  const titles = () => before.notes.map(({ title }) => title);
+  assert.ok(titles().includes('升级到 1.8.4 后先看替换日志'));
+  assert.ok(titles().includes('Untitled note'));
+  assert.match(packText(before.every), /notes\/note-82\.md: Note 82, by/);
+  assert.doesNotMatch(packText(before.every), /替换日志/);
+
+  await change({ kind: 'pin', path: 'notes/note-82.md', pinned: true });
+  const pinned = (await context()).every.find(({ path }) => path === 'notes/note-82.md');
+  assert.equal(pinned?.title, '升级到 1.8.4 后先看替换日志');
+  assert.ok(pinned.text.startsWith('## Note: Note 82 (notes/note-82.md)\n'));
+});

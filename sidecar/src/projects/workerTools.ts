@@ -22,7 +22,7 @@ import type { WORKER_TOOL_NAMES } from './projectMcpPolicy.js';
 import { type ProjectService } from './ProjectService.js';
 import { bounded, gateInput, savableArtifactKind, text } from './projectInputs.js';
 import { localTime } from './localTime.js';
-import { noteLine, readProjectContext } from './projectStartPack.js';
+import { noteLine, readNotes } from './projectStartPack.js';
 import { cut, minutesAgo, projectTool } from './projectTools.js';
 import type { ProjectWorker } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
@@ -379,11 +379,8 @@ async function openNote(projects: ProjectService, projectId: string, name = '') 
 
 /** Every note by title, so a task opens only what it needs. */
 async function noteList(projects: ProjectService, projectId: string) {
-  const { notes } = await readProjectContext(projects, projectId);
-  const content = notes
-    .filter(({ path }) => path !== 'PLAN.md')
-    .map(noteLine)
-    .join('\n');
+  const notes = await readNotes(projects, projectId, await projects.files(projectId));
+  const content = notes.map(({ note, name }) => noteLine({ ...note, title: name })).join('\n');
   return { path: 'notes/', content: content || 'No notes yet.', version: fileVersion(content) };
 }
 

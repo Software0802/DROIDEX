@@ -1,22 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
-import { Lock, Pin, PinOff, Plus } from '@droidex/icons';
+import { useRef, useState, type RefObject } from 'react';
+import { Lock, Plus } from '@droidex/icons';
 import type { ProjectContext, ProjectView } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
 import { Row, RowCaret } from '../../components/ui/Row';
 import { Tooltip } from '../../components/ui/Tooltip';
-import { toast } from '../../lib/toast';
 import { CONTEXT_ICONS, ContextRow } from './ContextRow';
 import { PanelSection, PanelText } from './PanelSection';
-import { changeProjectContext } from './projectCommands';
-import { CONTEXT_BUDGET, ESTIMATE_NOTE, tokenCount, type ContextRead } from './projectContext';
+import { NoteList, type NoteListView } from './NoteList';
+import {
+  CONTEXT_BUDGET,
+  ESTIMATE_NOTE,
+  pinNote,
+  tokenCount,
+  type ContextRead,
+} from './projectContext';
 import { useProjects } from './client';
 import { ProjectSettingsDialog } from './ProjectSettingsDialog';
 import { taskName } from './projectNames';
 
 /** Each part of the meter is a step fainter than the one before. */
-const swatch = (index: number) => Math.max(0.25, 1 - index * 0.2);
+const shade = (index: number) =>
+  `color-mix(in srgb, var(--text) ${String(Math.max(25, 85 - index * 20))}%, var(--elevated))`;
 
-/** Everything the Project knows, by who reads it: every task, a task that asks, or one task alone. */
 export function ContextTab({
   project,
   context,
@@ -24,7 +29,14 @@ export function ContextTab({
   onOpenFile,
   unfolded,
   onUnfold,
+  notesView,
+  onNotesView,
+  offsetRef,
 }: {
+  notesView: NoteListView;
+  onNotesView: (view: NoteListView) => void;
+  /** How far the page is scrolled, so coming back lands where it was left. */
+  offsetRef: RefObject<number>;
   /** The task whose files show, held by the panel so coming back finds them. */
   unfolded: string | undefined;
   onUnfold: (taskId: string | undefined) => void;
@@ -34,28 +46,10 @@ export function ContextTab({
   onOpenFile: (path: string, title: string) => void;
 }) {
   const [settings, setSettings] = useState(false);
-  // Pinning moves a row to another list; focus follows the button that did it.
-  const moved = useRef<{ path: string; pinned: boolean }>(undefined);
-  const list = useRef<HTMLDivElement>(null);
-  const notes = context.value?.notes;
-  useEffect(() => {
-    const want = moved.current;
-    if (!want || !notes?.some((n) => n.path === want.path && n.pinned === want.pinned)) return;
-    moved.current = undefined;
-    if (document.activeElement === document.body)
-      list.current?.querySelector<HTMLElement>(`[data-pin="${want.path}"]`)?.focus();
-  }, [notes]);
-
-  const setPinned = (path: string, pinned: boolean) => {
-    moved.current = { path, pinned };
-    changeProjectContext(project.id, { kind: 'pin', path, pinned }).then(
-      context.retry,
-      (error: unknown) => {
-        toast.error(
-          `Couldn't ${pinned ? 'pin' : 'unpin'} it: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      },
-    );
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const restore = (node: HTMLDivElement | null) => {
+    scrollRef.current = node;
+    if (node) node.scrollTop = offsetRef.current;
   };
   const value = context.value;
   if (!value)
@@ -71,60 +65,53 @@ export function ContextTab({
     ) : (
       <p className="px-5 text-body text-muted">Reading…</p>
     );
-  const asked = value.notes.filter((note) => !note.pinned);
+  // Pinned notes are listed with the notes; the card names the rest of what every task reads.
+  const parts = [
+    ...value.every.filter(({ kind }) => kind !== 'note'),
+    ...value.every.filter(({ kind }) => kind === 'note'),
+  ];
 
   return (
     <>
       <div
-        ref={list}
+        ref={restore}
         data-testid="project-context"
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-6"
+        onScroll={(event) => {
+          offsetRef.current = event.currentTarget.scrollTop;
+        }}
       >
         {context.error && (
           <PanelText muted>Couldn&apos;t refresh, so this may be out of date.</PanelText>
         )}
-        <section
-          aria-label="Every task starts with"
-          className="flex flex-col rounded-lg bg-raised py-1"
-        >
-          <Meter context={value} />
-          {value.every.map((item, index) => (
-            <ContextRow
-              key={item.path ?? item.kind}
-              icon={CONTEXT_ICONS[item.kind]}
-              title={item.title}
-              by={item.by}
-              updatedAt={item.updatedAt}
-              tokens={item.text ? item.tokens : undefined}
-              swatch={item.text ? swatch(index) : undefined}
-              trigger={`doc:${item.path ?? item.kind}`}
-              onOpen={() => {
-                onOpenDoc(item.path ?? item.kind);
-              }}
-              action={
-                item.path && (
-                  <Tooltip label="Stop giving it to every task">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={PinOff}
-                      aria-label={`Stop giving ${item.title} to every task`}
-                      data-pin={item.path}
-                      onClick={() => {
-                        setPinned(item.path ?? '', false);
-                      }}
-                    />
-                  </Tooltip>
-                )
-              }
-            />
-          ))}
+        <section aria-label="Every task starts with" className="rounded-lg bg-raised p-1">
+          <Meter tokens={value.tokens} parts={parts} />
+          <div className="mt-2">
+            {parts
+              .filter(({ kind }) => kind !== 'note')
+              .map((item) => {
+                const Icon = CONTEXT_ICONS[item.kind];
+                return (
+                  <Row
+                    key={item.kind}
+                    icon={<Icon className="size-icon-sm" />}
+                    label={item.title}
+                    meta={`${tokenCount(item.tokens)} tokens`}
+                    data-panel-trigger={`doc:${item.kind}`}
+                    onClick={() => {
+                      onOpenDoc(item.kind);
+                    }}
+                  />
+                );
+              })}
+          </div>
         </section>
-        <PanelSection
-          title="Opened when a task needs it"
-          action={
+        <section aria-label="Opened when a task needs it" className="pt-4">
+          <div className="flex items-center justify-between gap-2 px-3 pb-2">
+            <h3 className="min-w-0 truncate text-label text-muted">Opened when a task needs it</h3>
             <Tooltip label="Add a note">
               <Button
+                className="-mr-2"
                 variant="ghost"
                 size="sm"
                 icon={Plus}
@@ -135,42 +122,18 @@ export function ContextTab({
                 }}
               />
             </Tooltip>
-          }
-        >
-          {asked.map((note) => (
-            <ContextRow
-              key={note.path}
-              icon={CONTEXT_ICONS.note}
-              title={note.title}
-              by={note.by}
-              updatedAt={note.updatedAt}
-              tokens={note.tokens}
-              trigger={`doc:${note.path}`}
-              onOpen={() => {
-                onOpenDoc(note.path);
-              }}
-              action={
-                note.path !== 'PLAN.md' && (
-                  <Tooltip label="Give it to every task">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={Pin}
-                      aria-label={`Give ${note.title} to every task`}
-                      data-pin={note.path}
-                      onClick={() => {
-                        setPinned(note.path, true);
-                      }}
-                    />
-                  </Tooltip>
-                )
-              }
-            />
-          ))}
-          {asked.length === 0 && (
-            <PanelText muted>Nothing here. Add a note, or let the team write one.</PanelText>
-          )}
-        </PanelSection>
+          </div>
+          <NoteList
+            notes={value.notes}
+            view={notesView}
+            onView={onNotesView}
+            scrollRef={scrollRef}
+            onOpen={onOpenDoc}
+            onPin={(path, pinned) => {
+              pinNote(project.id, context, path, pinned);
+            }}
+          />
+        </section>
         {value.tasks.length > 0 && (
           <PanelSection title="Kept inside one task">
             {value.tasks.map(({ taskId, files }) => {
@@ -235,28 +198,28 @@ export function ContextTab({
 }
 
 /** How much every task has read before its first step, and what makes it up. */
-function Meter({ context }: { context: ProjectContext }) {
-  const over = context.tokens > CONTEXT_BUDGET;
-  const scale = Math.max(CONTEXT_BUDGET, context.tokens);
+function Meter({ tokens, parts }: { tokens: number; parts: ProjectContext['every'] }) {
+  const over = tokens > CONTEXT_BUDGET;
+  const scale = Math.max(CONTEXT_BUDGET, tokens);
   return (
-    <div className="px-3 pb-2 pt-1">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+    <div className="px-2 pt-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
         <h3 className="text-body-strong text-primary">Every task starts with</h3>
         <Tooltip label={ESTIMATE_NOTE}>
           <span
             tabIndex={0}
             className={`text-caption tabular-nums ${over ? 'text-warning' : 'text-muted'}`}
           >
-            About {tokenCount(context.tokens)} of {CONTEXT_BUDGET / 1000}k tokens
+            About {tokenCount(tokens)} of {tokenCount(CONTEXT_BUDGET)} tokens
           </span>
         </Tooltip>
       </div>
-      <div aria-hidden="true" className="mt-2 flex h-2 overflow-hidden rounded-full bg-active">
-        {context.every.map((item, index) => (
+      <div aria-hidden="true" className="mt-2 flex h-2 overflow-hidden rounded-full bg-elevated">
+        {parts.map((item, index) => (
           <span
             key={item.path ?? item.kind}
-            className="h-full bg-secondary"
-            style={{ width: `${String((item.tokens / scale) * 100)}%`, opacity: swatch(index) }}
+            className="h-full"
+            style={{ width: `${String((item.tokens / scale) * 100)}%`, background: shade(index) }}
           />
         ))}
       </div>

@@ -88,16 +88,19 @@ jobs:
           & ./tools/windows/walk.ps1 $installers[0].FullName
         env:
           EVIDENCE_DIR: ${{ github.workspace }}/evidence/windows
+      - name: Audit the verified installer and prepare the handoff
+        id: delivery
+        run: |
+          & ./tools/windows/prepare-delivery.ps1
+        env:
+          EVIDENCE_DIR: ${{ github.workspace }}/evidence/windows
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
         with:
-          name: windows-install-evidence
+          name: droidex-dev-windows-x64
           path: |
-            evidence/windows/install.txt
-            evidence/windows/app.stdout.log
-            evidence/windows/app.stderr.log
-            evidence/windows/previous.stdout.log
-            evidence/windows/previous.stderr.log
-            evidence/windows/walk/*.log
-            evidence/windows/walk/*.png
+            ${{ steps.delivery.outputs.installer }}
+            release/SHA256SUMS
+            release/build.json
+          compression-level: 0
           retention-days: 7
+          if-no-files-found: error

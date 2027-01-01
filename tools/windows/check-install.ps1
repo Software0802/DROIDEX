@@ -109,7 +109,8 @@ try {
     Write-Evidence "Installer check has an administrative token: $($identity.IsInRole('Administrator'))"
     $signature = (Get-AuthenticodeSignature -FilePath $Installer).Status
     if ($signature -ne 'NotSigned') { throw "Unexpected installer signature status: $signature" }
-    Write-Evidence "Installer $([IO.Path]::GetFileName($Installer)): $signature, SHA256 $((Get-FileHash -LiteralPath $Installer).Hash)"
+    $installerHash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Evidence "Installer $([IO.Path]::GetFileName($Installer)): $signature, SHA256 $installerHash"
 
     $desktop = [Environment]::GetFolderPath('DesktopDirectory')
     $programs = [Environment]::GetFolderPath('Programs')
@@ -206,6 +207,12 @@ try {
         if ((Get-Content -LiteralPath $marker) -ne 'kept') { throw "Uninstall lost $marker." }
     }
     Write-Evidence 'Uninstalled the app and shortcuts and kept the profile.'
+    @{
+        installer = [IO.Path]::GetFileName($Installer)
+        version = $registered.DisplayVersion
+        sha256 = $installerHash
+        signature = [string]$signature
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:EVIDENCE_DIR 'verified-installer.json')
 } catch {
     Write-Evidence "FAILED: $($_.Exception.Message)"
     Write-RegistrationEvidence @(Get-UninstallEntries)

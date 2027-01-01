@@ -1,0 +1,21 @@
+codex-cli 0.180.0, scratch /private/tmp/t109-w302/run-AdT0
+FAILED  chat, no model, before Codex was checked
+          codex status when sent: not checked yet, default none; {"type":"error","code":"session.create_failed","clientRef":"22d37c3e-565f-478d-a156-393e9e76301d","message":"This Codex session has no thread to apply settings to."}
+STARTED chat, model named, before Codex was checked
+          codex status when sent: not checked yet, default none; "ran on gpt-6.2-sol"
+STARTED lead, model named, before Codex was checked
+          codex status when sent: not checked yet, default none; "ran on gpt-6.2-sol"
+FAILED  chat, no model, the check of Codex failed
+          codex status when sent: error, default none; {"type":"error","code":"session.create_failed","clientRef":"e59d0b56-8392-46a1-b244-b10151f070e9","message":"This Codex session has no thread to apply settings to."}
+STARTED chat, no model, after Codex was checked
+          codex status when sent: ready, default gpt-6.3-astra; "ran on gpt-6.3-astra"
+STARTED chat, model named, the check of Codex failed
+          codex status when sent: error, default none; "ran on gpt-6.2-sol"
+STARTED lead, no model, after Codex was checked
+          codex status when sent: ready, default gpt-6.3-astra; "ran on gpt-6-luna"
+FAILED  lead, no model, before Codex was checked
+          codex status when sent: not checked yet, default none; {"type":"error","code":"session.create_failed","clientRef":"project:19f1347c-a41c-4e84-a596-6be0d8f6328b","message":"This Codex session has no thread to apply settings to."}; 12 s later: still not started, codex status ready; a second message: nothing in 8 s
+FAILED  lead, no model, the check of Codex failed
+          codex status when sent: error, default none; {"type":"error","code":"session.create_failed","clientRef":"project:1ad57284-7523-4fda-86ec-caf71e45c064","message":"This Codex session has no thread to apply settings to."}; 12 s later: still not started, codex status error; a second message: nothing in 8 s
+
+4 of 9 did not start

@@ -1,0 +1,21 @@
+codex-cli 0.180.0, scratch /private/tmp/t109-w302/run-cH8S
+STARTED chat, no model, before Codex was checked
+          codex status when sent: not checked yet, default none; "ran on gpt-6.3-astra"
+STARTED chat, model named, before Codex was checked
+          codex status when sent: not checked yet, default none; "ran on gpt-6.2-sol"
+STARTED lead, no model, before Codex was checked
+          codex status when sent: not checked yet, default none; "ran on gpt-6.3-astra"
+STARTED lead, model named, before Codex was checked
+          codex status when sent: not checked yet, default none; "ran on gpt-6.2-sol"
+STARTED chat, no model, after Codex was checked
+          codex status when sent: ready, default gpt-6.3-astra; "ran on gpt-6.3-astra"
+STARTED chat, no model, the check of Codex failed
+          codex status when sent: error, default none; "ran on gpt-6.3-astra"
+STARTED chat, model named, the check of Codex failed
+          codex status when sent: error, default none; "ran on gpt-6.2-sol"
+STARTED lead, no model, after Codex was checked
+          codex status when sent: ready, default gpt-6.3-astra; "ran on gpt-6-luna"
+STARTED lead, no model, the check of Codex failed
+          codex status when sent: error, default none; "ran on gpt-6.3-astra"
+
+all 9 started

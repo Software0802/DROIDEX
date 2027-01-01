@@ -1,0 +1,12 @@
+--- a/sidecar/src/providers/codex/codexSession.ts
++++ b/sidecar/src/providers/codex/codexSession.ts
+@@ -698,7 +698,8 @@
+         // Not swallowed: a turn Codex starts for a spoken request runs on what
+         // the thread has, so a rejected write means the selection the chat shows
+         // is not the one that would run.
+-        await this.applyThreadSettings();
++        // Before there is a thread, `open` gives it this model.
++        if (this.threadId) await this.applyThreadSettings();
+       } catch (error) {
+         this.model = previous;
+         this.effortCleared = previousEffortCleared;

@@ -22,6 +22,7 @@ ditto -x -k candidate.zip unpacked
 app="$work/unpacked/DROIDEX Dev.app"
 test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = app.software0802.droidex.dev
 test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version"
+test "$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")" = 13.0
 test "$(lipo -archs "$app/Contents/MacOS/DROIDEX Dev")" = arm64
 codesign --verify --deep --strict "$app"
 codesign -dv "$app" 2>&1 | grep -F 'Signature=adhoc'

@@ -3,9 +3,11 @@ import { copyFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { git } from '../gitWorktrees.js';
+import type { GhRunner } from '../pullRequests/prSnapshot.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { plan, start, toolCaller } from '../testing/leadToolFixture.js';
 import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
+import { errorEvents } from '../testing/sessionManagerTestContext.js';
 
 test('Project starts a member with its own configured Git identity and signoff', async (t) => {
   const { h, runtime, projects, id, historyLoaded, served } = await projectRuntime();
@@ -57,4 +59,49 @@ test('Project starts a member with its own configured Git identity and signoff',
     /Signed-off-by: Software0802 <211437964\+Software0802@users\.noreply\.github\.com>/,
   );
   await assert.rejects(git(h.home, ['config', '--local', '--get', 'user.email']));
+
+  const appSessionId = projects.leadRecord(id).tasks[0].workers[0].appSessionId;
+  assert.ok(appSessionId);
+  t.mock.method(runtime as unknown as { gh: GhRunner }, 'gh', (args: string[]) =>
+    Promise.resolve(
+      args[0] === 'pr'
+        ? 'https://github.com/Software0802/DROIDEX/pull/7'
+        : JSON.stringify(['integration/droiedx', 'trunk']),
+    ),
+  );
+  const interactions = h.manager['interactions'].interactionsFor({ id: appSessionId });
+  const ask = (command: string) =>
+    interactions.requestApproval({
+      request: {
+        appSessionId,
+        requestId: command,
+        kind: 'exec',
+        title: 'Run',
+        detail: command,
+        raw: { command },
+        canAlwaysAllow: false,
+      },
+      confirmationType: 'exec',
+    });
+  for (const command of [
+    'gh pr merge 7 --merge',
+    'gh-axi pr merge 7 --merge',
+    'gh api -X PUT repos/Software0802/DROIDEX/pulls/7/merge',
+    'curl -X PUT https://api.github.com/repos/Software0802/DROIDEX/pulls/7/merge',
+    `gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'`,
+    'git push fork HEAD:main && gh pr merge 7',
+  ]) {
+    assert.equal(interactions.requiresApprovalReview?.('exec', { command }), true, command);
+    assert.equal(await ask(command), 'refuse', command);
+    assert.match(errorEvents(h.events).at(-1)?.message ?? '', /git merge --no-ff/);
+  }
+  const launched = h.runtime.createCalls.at(-1);
+  assert.match(launched?.systemPrompt ?? '', /git merge --no-ff/);
+  assert.doesNotMatch(`${launched?.systemPrompt}\n${launched?.systemPromptAppend}`, /gh pr merge/);
+  assert.equal(await ask('gh api repos/Software0802/DROIDEX/pulls/7'), 'proceed_once');
+  assert.equal(await ask('git merge --no-ff --signoff checked-head'), 'proceed_once');
+  assert.equal(await ask('git push fork HEAD:integration/droiedx'), 'proceed_once');
+  await projects.setPreferences(id, { kind: 'auto-approve', enabled: false });
+  assert.equal(await ask('gh pr merge 7'), 'refuse');
+  assert.deepEqual(projects.leadRecord(id).waiting, []);
 });

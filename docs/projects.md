@@ -349,6 +349,20 @@ default branch and no other effect of the command needs a gate. With **Bypass
 permissions** off DROIDEX checks the base before asking the lead and again before
 allowing the merge. A failed lookup leaves the decision with the user.
 
+Member worktrees with the public push identity policy installed use local
+merges. After the PR checks pass, fetch the current integration tip and the
+checked PR head. Start at that integration tip in the member worktree, run
+`git merge --no-ff --signoff <checked-head>`, and verify the merge author's,
+committer's and signer's addresses use GitHub noreply. Push with
+`git push <remote> HEAD:<integration-branch>`. GitHub can mark the PR merged
+once its head is reachable from the integration branch.
+
+DROIDEX refuses GitHub merge commands and API calls it recognizes from these
+members, since commits created on GitHub can expose the account email. Merging
+into `main` still requires approval, and GitHub-created commits there carry
+the same risk. Direct access to GitHub outside the member command gate is
+controlled by the repository's rules.
+
 At most three workers run at once across the Project. Further workers queue
 in the order requested. Task order applies until a worker has started the task. Use
 `interrupt_agent` with `mode: "end"` to end a running worker or cancel a queued

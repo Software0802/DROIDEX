@@ -48,8 +48,9 @@ import {
   actionKindFromCategories,
   approvalMerges,
   approvalRestrictionCategories,
-  checkedOutBranch,
   classifyApproval,
+  hostedMergeGate,
+  memberGateContext,
   recordedPermissionPrompt,
   singleShellCommand,
   withoutOwnFolder,
@@ -794,7 +795,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       // Claude Code is only made to ask about what it is known not to be allowed.
       return (
         worker &&
-        (this.standingGate(worker, approval) !== 'none' ||
+        (hostedMergeGate(approval, this.gateContext(worker)) !== undefined ||
+          this.standingGate(worker, approval) !== 'none' ||
           this.evaluateWorkerApprovalRestriction(worker, approval).blocked)
       );
     },
@@ -815,6 +817,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private routeWorkerApproval(appSessionId: string, approval: ProviderApprovalRequest) {
     const worker = this.findWorker(appSessionId);
     if (!worker) return;
+    const refusal = hostedMergeGate(approval, this.gateContext(worker));
+    if (refusal) return refusal;
     const gate = this.gateOf(worker, approval);
     const record = this.projects.find(worker.projectId);
     if (isUnattended(record) && typeof gate === 'object' && gate.kind === 'outside-folders')
@@ -974,13 +978,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   }
 
   private gateContext({ worktree, branch, cwd }: FoundWorker) {
-    return {
-      worktree,
-      member: true,
-      currentBranch: branch,
-      branchForDir: checkedOutBranch,
-      defaultBranch: this.defaultBranches.get(cwd),
-    };
+    return memberGateContext(worktree, branch, this.defaultBranches.get(cwd));
   }
 
   private readonly permissionAnswered = (

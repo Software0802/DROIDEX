@@ -96,7 +96,8 @@ test('a worker step no gate holds runs once without waking the lead', async (t) 
 });
 
 test('a worker merges into a non-default branch on its own but a merge into the default branch waits', async (t) => {
-  const { record, ask, flush, worktree, gh } = await gateWorker(t);
+  const { record, ask, flush, worktree, gh, h } = await gateWorker(t);
+  assert.match(h.runtime.createCalls.at(-1)?.systemPrompt ?? '', /gh pr merge/);
   gh.mock.mockImplementation((args) => {
     const [pr] = /\d+$/.exec(args.at(-1) ?? '') ?? [];
     if (args[0] === 'pr') return Promise.resolve(`https://github.com/o/r/pull/${String(pr)}`);

@@ -9,7 +9,7 @@ import type { ProviderQuestionAnswers } from './providers/interactions.js';
 import { SessionCompaction } from './SessionCompaction.js';
 import type { LiveSession } from './SessionLifecycle.js';
 import type { SessionSummaryPatch } from './SessionRegistry.js';
-import { PROJECT_GUIDES } from './sessionGuidance.js';
+import { projectGuidance } from './sessionGuidance.js';
 import { createCompactionTestLiveSession } from './testing/compactionTestSupport.js';
 import {
   FakeFactoryRuntime,
@@ -265,7 +265,7 @@ test('a compacted Project lead keeps its guidance and still has no built-in tool
     ['Execute'],
   );
   const append = h.runtime.loadCalls.at(-1)?.handlers.systemPromptAppend ?? '';
-  assert.ok(append.startsWith(PROJECT_GUIDES.lead));
+  assert.ok(append.startsWith(projectGuidance('lead')));
   assert.ok(append.endsWith('The tools this chat has.'));
 });
 

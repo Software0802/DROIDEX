@@ -192,6 +192,7 @@ import type {
   WorktreeBorrowingRelation,
   WorktreeRegistration,
   WorkerCleanup,
+  StopsChange,
 } from './types.js';
 import { harnessNames } from '../providers/harnessNames.js';
 
@@ -1254,13 +1255,7 @@ export class ProjectService {
   }
 
   /** Saves a change to a Project not archived, to its stops or tidy-up; `tell` wakes the lead. */
-  changeStops(
-    projectId: string,
-    change: (
-      record: ProjectRecord,
-    ) => { record: ProjectRecord; tell?: string; as?: 'message' } | undefined,
-    checkCurrent?: () => void,
-  ): Promise<boolean> {
+  changeStops(projectId: string, change: StopsChange, checkCurrent?: () => void): Promise<boolean> {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.find(projectId);

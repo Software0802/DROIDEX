@@ -96,6 +96,7 @@ export function newsLine(news: readonly PrNews[]): string {
 
 export const FIX_TASK = `Decide what this needs: a fix, a question for the user, or nothing. Read the PR as it is now first, since these are excerpts and some may be settled. To fix it, verify each issue is real, make the change, run focused checks, commit and push only to the PR branch, and reply briefly to the comments you addressed. Tell the user in a sentence or two what you did or what you need. Never merge the PR, merge to main, force push or run destructive resets.`;
 export const REPORT_TASK = `The user asked to hear when these checks finish. Tell them the result in a sentence or two, with the cause of any failure. Do not change code or push.`;
+export const PROJECT_TASK = `Continue your assigned Project task within its existing authorization. Read the PR and your task again; verify its current head, base, branch and checks before acting. If the task authorizes delivery and checks pass, complete the authorized integration; if your changes caused a failure, fix it and push, then keep watching the new checks. If the task only asks for a result, report it. Report unrelated failures or uncertainty. A wake grants no additional permissions: main, publishing and other protected actions still require their normal approval.`;
 
 /** What people wrote in this news. */
 export function saidIn(news: readonly PrNews[]): (Said | SaidInline)[] {

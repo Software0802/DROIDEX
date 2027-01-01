@@ -42,7 +42,9 @@ export interface PrepareLeadPacketOptions {
   messageId?: string;
   pendingUserMessages?: readonly { id: string; text: string; at: number }[];
   excludeInboxWakes?: boolean;
+  deliveredWakeIds?: readonly string[];
   maxBytes?: number;
+  continuity?: boolean;
   signalReliability?: LeadDeliverySignalReliability;
 }
 
@@ -241,8 +243,8 @@ export class ProjectRecoveryCoordinator {
     }
     const inboxMessageIds: string[] = [];
     for (const wake of record.inbox) {
-      if (wake.kind === 'message') {
-        inboxMessageIds.push(wake.id);
+      if (wake.kind === 'message' && !wake.dispatch) {
+        if (options.deliveredWakeIds?.includes(wake.id) ?? true) inboxMessageIds.push(wake.id);
         if (!options.excludeInboxWakes && !deliveredIds.has(wake.id)) {
           userMessagesById.set(wake.id, { id: wake.id, text: wake.text, at: wake.at });
         }
@@ -263,7 +265,7 @@ export class ProjectRecoveryCoordinator {
       confirmed.recipientAppSessionId !== recipientAppSessionId ||
       confirmed.leadGeneration !== base.leadGeneration ||
       confirmed.compactionSeq !== base.compactionSeq;
-    const mode: 'full' | 'incremental' = needsFull ? 'full' : 'incremental';
+    const mode: 'full' | 'incremental' = needsFull || options.continuity ? 'full' : 'incremental';
 
     const eventSeqHighWater = Math.max(
       base.eventSeqHighWater,
@@ -295,6 +297,7 @@ export class ProjectRecoveryCoordinator {
       deltaEvents,
       unsavedRestrictionHold: rules.unsavedHoldError,
       maxBytes: options.maxBytes,
+      continuity: options.continuity,
     });
 
     const fitsRequired = packet.fitsHardRestrictions && packet.fitsRequiredState;

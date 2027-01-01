@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { CanvasTurns } from './canvas/canvasTurnContext.js';
 import { runCompaction } from './compaction.js';
 import { connectorInteractions } from './connectors/chatConnectors.js';
@@ -37,7 +38,7 @@ function chatGuidance(
 }
 
 export type CompactionExecutionResult =
-  | { kind: 'ready-to-settle' }
+  | { kind: 'ready-to-settle'; completionId?: string }
   | {
       kind: 'close-and-resume';
       appSessionId: string;
@@ -175,7 +176,10 @@ export class SessionCompactionExecution {
       );
       if (outcome === 'stale' && swapTarget && isCurrent())
         return await this.recoverStaleProvider(liveSession, swapTarget, carryover);
-      return { kind: 'ready-to-settle' };
+      return {
+        kind: 'ready-to-settle',
+        ...(outcome === 'completed' && isCurrent() && { completionId: randomUUID() }),
+      };
     } finally {
       liveSession.compacting = false;
     }

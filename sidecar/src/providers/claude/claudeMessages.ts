@@ -1,3 +1,4 @@
+import { ContextWindowExceededError } from '../contextWindowExceeded.js';
 import type {
   Query,
   SDKControlInterruptResponse,
@@ -47,6 +48,10 @@ export function resultFailure(
   message: Extract<SDKMessage, { type: 'result' }>,
   authFailure?: string,
 ): Error | undefined {
+  if (message.terminal_reason === 'prompt_too_long')
+    return new ContextWindowExceededError(
+      message.subtype === 'success' ? message.result : turnFailure(message.subtype, message.errors),
+    );
   if (message.subtype !== 'success') return new Error(turnFailure(message.subtype, message.errors));
   if (!message.is_error) return undefined;
   if (message.terminal_reason === 'completed' && !message.api_error_status && !authFailure)

@@ -63,6 +63,7 @@ export interface LeadStatePacketInput {
   deltaEvents?: readonly LeadStateEvent[];
   unsavedRestrictionHold?: string;
   maxBytes?: number;
+  continuity?: boolean;
 }
 
 export interface LeadStatePacket {
@@ -178,6 +179,7 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
     deltaEvents = [],
     unsavedRestrictionHold,
     maxBytes = DEFAULT_MAX_PACKET_BYTES,
+    continuity = false,
   } = input;
 
   const activeRestrictions = restrictions.filter(
@@ -403,10 +405,11 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
 
     // Conditions & task revision.
     const planSpecs = new Map((plan?.tasks ?? []).map((task) => [task.id, task]));
+    const tasks = continuity ? record.tasks.filter(({ state }) => state !== 'done') : record.tasks;
     const taskLines = [
       `## Conditions & Task Revision (taskRevision=${String(taskRevision)}, planVersion=${planVersion ?? 'none'}, ruleRevision=${String(confirmationKey.ruleRevision)})`,
-      ...(record.tasks.length
-        ? record.tasks.map((task) => {
+      ...(tasks.length
+        ? tasks.map((task) => {
             const spec = planSpecs.get(task.id);
             const doneWhen = spec?.doneWhen ? ` | doneWhen: ${spec.doneWhen}` : '';
             const deps = task.dependsOn?.length ? ` | dependsOn: ${task.dependsOn.join(',')}` : '';
@@ -422,7 +425,7 @@ export function buildLeadStatePacket(input: LeadStatePacketInput): LeadStatePack
     const gaps: string[] = [];
     for (const item of record.waiting) {
       gaps.push(
-        `- Waiting on user (${item.kind}${item.taskId ? `, ${item.taskId}` : ''}): ${item.text}`,
+        `- Waiting on user (${item.kind} ${item.id}${item.taskId ? `, ${item.taskId}` : ''}): ${item.text}`,
       );
     }
     for (const rule of activeRestrictions) {
@@ -499,6 +502,14 @@ export function privateState(packet: string): string {
 
 const PRIVATE_STATE =
   /\n*<droidex-project-state ([0-9a-f]{8})>\n\[DROIDEX PROJECT STATE [\s\S]*?\n<\/droidex-project-state \1>\n*/g;
+
+/** A new binding supersedes a previously prepared recovery packet. */
+export function withoutLeadRecovery(prompt: string): string {
+  return prompt.replace(
+    /(^|\n\n)<droidex-project-state ([0-9a-f]{8})>\n\[DROIDEX PROJECT STATE \((?:FULL|INCREMENTAL)\)\][\s\S]*?\n<\/droidex-project-state \2>(\n\n|$)/g,
+    (_, before: string, after: string) => before && after,
+  );
+}
 
 export function withoutProjectState(prompt: string): string {
   return prompt.replace(PRIVATE_STATE, '');

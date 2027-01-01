@@ -61,6 +61,7 @@ export interface NormalizedEvent {
   failedMcpServers?: string[];
   // Droid has taken up the prompt of this turn.
   promptTaken?: true;
+  completedCompaction?: { providerSessionId: string; id: string };
   done?: boolean;
 }
 

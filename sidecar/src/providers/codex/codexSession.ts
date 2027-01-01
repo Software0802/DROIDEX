@@ -1,6 +1,7 @@
 // One `codex app-server` process per DROIDEX session, holding one thread. Turns
 // run on that thread; model, effort and autonomy ride on each `turn/start`,
 // which Codex applies to that turn and the ones after it.
+import { ContextWindowExceededError } from '../contextWindowExceeded.js';
 import { realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { NormalizedEvent } from '../../normalize.js';
@@ -1051,17 +1052,26 @@ export class CodexSession implements ProviderSession {
         this.prompts.cancelThread(this.threadId);
         return;
       }
-      this.settle(turn);
+      if (this.turnId === undefined || this.turnId === turn.id) this.settle(turn);
     });
     this.onThreadNotification('error', (params) => {
       const failure = errorOf(params, this.usage);
       if (!failure) return;
+      const activeTurnId = this.turn ? this.turnId : this.delegatedTurnId;
+      const contextExceeded = failure.error instanceof ContextWindowExceededError;
+      if (
+        contextExceeded &&
+        (!isRecord(params) ||
+          params.willRetry !== false ||
+          !activeTurnId ||
+          params.turnId !== activeTurnId)
+      )
+        return;
       // Through deliver(), so a turn Codex started for a spoken request
       // reports its failures in the chat too rather than stopping silently.
-      this.deliver([this.mapper.errorEvent(failure.error)]);
+      if (!contextExceeded || !this.turn) this.deliver([this.mapper.errorEvent(failure.error)]);
       // A retrying error is a hiccup the turn recovers from on its own.
       if (failure.willRetry) return;
-      const activeTurnId = this.turn ? this.turnId : this.delegatedTurnId;
       if (isRecord(params) && typeof params.turnId === 'string' && params.turnId !== activeTurnId)
         return;
       // Resetting the queue must not let another steer reuse the failed turn.

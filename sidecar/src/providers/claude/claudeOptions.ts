@@ -78,7 +78,7 @@ export function sessionOptions(
     },
     ...(input.resumeId && !input.resumeUnsaved
       ? { resume: input.resumeId }
-      : { sessionId: input.resumeId ?? input.appSessionId }),
+      : { sessionId: input.resumeId ?? input.newSessionId ?? input.appSessionId }),
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',

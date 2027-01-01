@@ -694,7 +694,13 @@ export function renderLead(record: ProjectRecord, plan: ProjectPlan | undefined)
       const target = item.workerId ? `${item.taskId}/${item.workerId}` : item.taskId;
       return `  - ${target}: ${item.text}${asked}`;
     }),
-    `inbox: ${String(record.inbox.length)}`,
+    `inbox: ${String(record.inbox.filter(({ dispatch }) => !dispatch).length)}`,
+    ...record.inbox
+      .filter(({ dispatch }) => dispatch)
+      .map(
+        ({ id, text, dispatch }) =>
+          `  - ${id} ${dispatch?.state === 'accepted' ? 'taken; completion unconfirmed' : 'delivery unconfirmed'}: ${text}`,
+      ),
     `next wake: ${nextWake(record.wakes)}`,
     PROJECT_PROSE_GUIDE,
     '',

@@ -109,7 +109,7 @@ async function twoHarnessProject(t: TestContext) {
     while (!lead.prompts.some((prompt) => prompt.includes(notice)))
       await lead.waitForPrompts(lead.prompts.length + 1);
   }
-  await h.waitForIdle();
+  await h.manager.registry.getLive(lead.sessionId)?.turn.turnPromise;
   const record = () => projects.leadRecord(id);
   const worker = (taskId: string) => {
     const found = record()

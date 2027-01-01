@@ -81,7 +81,10 @@ export class ClaudeProvider implements Provider {
 
   create(input: ProviderOpenInput): Promise<ProviderSession> {
     // Claude pins the supplied id for a new conversation.
-    return this.open(claudeSessionInput(input.appSessionId ?? randomUUID(), input));
+    return this.open({
+      ...claudeSessionInput(input.appSessionId ?? randomUUID(), input),
+      ...(input.freshConversation ? { newSessionId: randomUUID() } : {}),
+    });
   }
 
   // Claude Code saves a conversation once it reads the first prompt. One closed
@@ -147,6 +150,7 @@ export class ClaudeProvider implements Provider {
     });
     try {
       await session.start();
+      if (input.newSessionId) await session.waitUntilInitialized();
     } catch (error) {
       await session.close();
       throw error;

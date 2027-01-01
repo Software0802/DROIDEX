@@ -91,14 +91,18 @@ function binned(
   entries: ReadonlyMap<string, string>,
 ): ProjectTidy['removed'] {
   const kept = (tidy.removed ?? []).filter(({ text }) => !lines.includes(text));
-  return [...kept, ...lines.map((text) => ({ text, at, stored: entries.get(text) }))].slice(
-    -KEPT_REMOVED,
-  );
+  return [
+    ...kept.filter(({ reason }) => reason !== undefined),
+    ...[
+      ...kept.filter(({ reason }) => reason === undefined),
+      ...lines.map((text) => ({ text, at, stored: entries.get(text) })),
+    ].slice(-KEPT_REMOVED),
+  ];
 }
 
 const isBusy = (record: ProjectRecord) =>
   record.heldLead !== undefined ||
-  record.inbox.length > 0 ||
+  record.inbox.some(({ dispatch }) => !dispatch) ||
   record.tasks.some((task) => task.workers.some(holdsSlot));
 
 function request(): string {
@@ -147,7 +151,9 @@ export async function askTidy(
     await wait(next);
     return;
   }
-  const asked = record.inbox.some(({ text }) => text.startsWith(TIDY_HEADING));
+  const asked = record.inbox.some(
+    ({ text, dispatch }) => !dispatch && text.startsWith(TIDY_HEADING),
+  );
   await save(
     projects,
     projectId,

@@ -12,6 +12,7 @@ import type { ProviderModelSettings } from '../session.js';
 import { reasoningValue } from '../../modelCatalog.js';
 import { errMsg } from '../../errors.js';
 import { objectValue, trimmedString } from '../../values.js';
+import { ContextWindowExceededError } from '../contextWindowExceeded.js';
 import { usageLimitDetails } from '../usageLimit.js';
 import { askedWhileWorking, type FileChangeDetail } from './codexApprovals.js';
 import { CANVAS_MCP_SERVER_NAME, CANVAS_TOOL_NAMES } from '../../canvas/canvasMcpNames.js';
@@ -81,6 +82,8 @@ export function mcpServerStatus(params: unknown): McpServerStatus | undefined {
 // a throughput limit that Codex often retries by itself.
 function turnError(value: unknown, rateLimits: CodexRateLimits): Error | undefined {
   if (!isRecord(value) || typeof value.message !== 'string') return undefined;
+  if (value.codexErrorInfo === 'contextWindowExceeded')
+    return new ContextWindowExceededError(value.message);
   return value.codexErrorInfo === 'usageLimitExceeded'
     ? rateLimits.usageLimitError(value.message)
     : new Error(value.message);
@@ -202,6 +205,14 @@ export class CodexEventMapper {
         return [...this.started(item), ...this.childEvents(item)];
       }
       case 'item/completed': {
+        const raw = params.item;
+        if (
+          isRecord(raw) &&
+          raw.type === 'contextCompaction' &&
+          typeof raw.id === 'string' &&
+          typeof params.threadId === 'string'
+        )
+          return [{ completedCompaction: { providerSessionId: params.threadId, id: raw.id } }];
         const item = threadItem(params);
         return [...this.completed(item, forkPointId), ...this.childEvents(item)];
       }

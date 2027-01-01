@@ -1,3 +1,4 @@
+import { ContextWindowExceededError } from './contextWindowExceeded.js';
 import { isDesignPrompt } from '../browser/designPromptPacks.js';
 import type {
   ServerEvent,
@@ -15,7 +16,7 @@ import { errMsg, isUserCancellation } from '../errors.js';
 import type { LiveSession } from '../SessionLifecycle.js';
 import type { ScheduledTurnDelivery } from '../sessionAutomationDelivery.js';
 import { isReportedStreamingTranscriptError, type SessionTimeline } from '../SessionTimeline.js';
-import { projectToolRole } from '../projects/projectSessionTools.js';
+import { projectToolRole, type LeadTurnInput } from '../projects/projectSessionTools.js';
 import { isToolLimited } from './droid/droidRoleTools.js';
 import { UsageLimitError, usageLimitDetails } from './usageLimit.js';
 
@@ -38,9 +39,15 @@ export interface PrimaryTurnDependencies {
 }
 
 export interface PrimaryTurnRequest {
+  leadInput?: LeadTurnInput;
   prompt: string;
   refuseTurn: () => boolean;
   onTurnStart?: (id: string) => void;
+  onDispatch?: () => Promise<void>;
+  onAccepted?: () => Promise<void>;
+  onCompaction?: (id: string) => void;
+  onSucceeded?: () => Promise<void> | undefined;
+  recoverContext?: () => Promise<boolean>;
   autoFix?: boolean;
   mentions?: ProviderMention[];
   attachments?: readonly TurnAttachment[];
@@ -188,6 +195,7 @@ export async function runPrimaryTurn(
         }
       }
     }
+    if (request.onAccepted && isCurrent()) await request.onAccepted();
     delivery?.accepted();
   };
   let turnError: unknown;
@@ -220,7 +228,16 @@ export async function runPrimaryTurn(
       if (!liveSession.turn.isCurrentDelegated(delegatedTurn))
         d.updateSummary(appSessionId, { phase: 'running' });
       delegatedTurn = liveSession.turn.delegatedTurn;
-      if (!started) request.onTurnStart?.(appSessionId);
+      if (!started) {
+        if (request.onDispatch) {
+          await request.onDispatch();
+          if (!canDispatch()) {
+            context.stopPolling();
+            return;
+          }
+        }
+        request.onTurnStart?.(appSessionId);
+      }
       started = true;
       if (ownership) ownership.autoFix = request.autoFix;
       // A provider-started turn can also arrive during native settings writes.
@@ -267,6 +284,13 @@ export async function runPrimaryTurn(
         // Once any turn has begun since this one, this turn's end is stale: the
         // source is that turn's, and whoever finishes last closes it.
         if (normalized.done && !liveSession.turn.isCurrentDelegated(delegatedTurn)) continue;
+        const compacted = normalized.completedCompaction;
+        if (
+          compacted &&
+          !normalized.childOwner &&
+          compacted.providerSessionId === providerSession.providerSessionId
+        )
+          request.onCompaction?.(compacted.id);
         liveSession.turn.recordReportEvent(ownership, normalized);
         const event = withMissingConnectors(normalized, liveSession.connectors);
         d.eventFlow.apply(appSessionId, appSessionId, 'primary', event);
@@ -301,6 +325,18 @@ export async function runPrimaryTurn(
   // A newer provider-started turn owns the outcome, but a refusal from either
   // turn must hold the chat, even when their replies overlapped.
   const superseded = !liveSession.turn.isCurrentDelegated(delegatedTurn);
+  if (
+    !superseded &&
+    !liveSession.turn.interrupting &&
+    !liveSession.turn.interruptingToSend &&
+    turnError instanceof ContextWindowExceededError &&
+    request.recoverContext
+  ) {
+    // The matching terminal result proves the native turn took the prompt.
+    await acceptDelivery();
+    if (await request.recoverContext()) return;
+  }
+  if (!isCurrent()) return;
   if (turnError) {
     if (!superseded || turnError instanceof UsageLimitError) {
       const error = settleTurnFailure(d, liveSession, turnError, reportedError, reportedUsageLimit);
@@ -316,6 +352,15 @@ export async function runPrimaryTurn(
     !liveSession.turn.interruptingToSend
   )
     d.updateSummary(appSessionId, { usageLimit: undefined });
+  if (
+    request.onSucceeded &&
+    !turnError &&
+    !reportedError &&
+    !superseded &&
+    !liveSession.turn.interrupting &&
+    !liveSession.turn.interruptingToSend
+  )
+    await request.onSucceeded();
   // Not awaited: Droid can take long to answer, and the chat would read as
   // busy meanwhile, holding back what is queued for it. A newer turn's
   // refresh supersedes this one (SessionContext).

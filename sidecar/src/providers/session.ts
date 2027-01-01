@@ -49,6 +49,8 @@ export interface ProviderOpenInput {
   droidProfile?: DroidProfile;
   // A queued thread already owns its application identity before the provider opens.
   appSessionId?: string;
+  /** A new native conversation for a chat that already has a stable app id. */
+  freshConversation?: boolean;
   cwd: string;
   /** Session-scoped environment additions: a Project worker's ports, or the Library's outputs folder and memory switches. */
   extraEnv?: Readonly<Record<string, string>>;

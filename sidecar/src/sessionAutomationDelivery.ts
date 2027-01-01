@@ -16,6 +16,7 @@ interface DeliveryContext {
   makeRoom: (appSessionId: string) => Promise<boolean>;
   resume: (appSessionId: string) => Promise<LiveSession | undefined>;
   release?: (appSessionId: string) => Promise<void>;
+  wakingProjectLead?: boolean;
   prepare?: ScheduledTurnOptions['prepare'];
   stopCount?: (appSessionId: string) => number;
   start: (
@@ -31,6 +32,7 @@ export interface ScheduledTurnDelivery {
   isCurrent: () => boolean;
   /** True once a Stop landed for the target chat after this delivery began. */
   wasStopped?: () => boolean;
+  rebind?: () => void;
   accepted: () => void;
   /** 'stale' and 'failed' decline dispatch; 'stopped' declines because a Stop
       landed before dispatch (cancels receipted deliveries, reports target busy
@@ -142,7 +144,7 @@ export async function deliverScheduledMessage(
       return deliveryId ? { status: 'cancelled' } : { status: 'busy', retryOn: 'target' };
   }
   const captured = live;
-  const provider = live.session;
+  let provider = live.session;
   const current = () =>
     available() &&
     d.registry.getLive(appSessionId) === captured &&
@@ -171,6 +173,11 @@ export async function deliverScheduledMessage(
       (captured.summary.provider === 'claude' || !d.hasActiveSettingsChanges(appSessionId)),
     deliveryId,
     wasStopped,
+    context.wakingProjectLead
+      ? () => {
+          provider = captured.session;
+        }
+      : undefined,
   );
 }
 
@@ -181,6 +188,7 @@ export async function dispatchTurn(
   turnIsCurrent: () => boolean,
   deliveryId?: string,
   wasStopped?: () => boolean,
+  rebind?: () => void,
 ): Promise<AutomationDeliveryReceipt> {
   type DispatchOutcome = 'accepted' | 'stale' | 'failed' | 'stopped' | 'unknown';
   let acknowledge: (outcome: DispatchOutcome) => void = () => undefined;
@@ -192,6 +200,7 @@ export async function dispatchTurn(
     ...(deliveryId ? { deliveryId } : {}),
     isCurrent: turnIsCurrent,
     ...(wasStopped ? { wasStopped } : {}),
+    ...(rebind ? { rebind } : {}),
     accepted: () => {
       acknowledge('accepted');
     },

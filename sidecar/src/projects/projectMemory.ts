@@ -24,7 +24,10 @@ import { approxTokens } from '../library/approxTokens.js';
 import { parseTeam, parseTeamRouting, renderTeam, setTeamSection, type Team } from './formats.js';
 import { fileVersion } from './projectFolder.js';
 
-type Details = NonNullable<ProjectContext['memoryDetails']>[string] & { inferredCategory?: true };
+type Details = NonNullable<ProjectContext['memoryDetails']>[string] & {
+  inferredCategory?: true;
+  expiresWhenTaskDone?: string;
+};
 const detailsSchema = z.object({
   category: z.enum(PROJECT_MEMORY_CATEGORIES),
   source: z.string(),
@@ -33,6 +36,7 @@ const detailsSchema = z.object({
   authorship: z.enum(['user', 'lead']).optional(),
   lifetime: z.enum(['lasting', '30-days', '7-days']).optional(),
   lastUsedAt: z.number().finite().optional(),
+  expiresWhenTaskDone: z.string().optional(),
   inferredCategory: z.literal(true).optional(),
 });
 const MARK = '\n<!-- droidex-memory ';

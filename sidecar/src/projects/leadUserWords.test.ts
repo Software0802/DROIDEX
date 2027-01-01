@@ -25,16 +25,17 @@ test("words the user types in the lead's chat can be forwarded whole as the user
     tasks: plan.tasks.slice(0, 2),
   });
   await call('start_agent', start);
-  await worker.waitForPrompts(1);
-  await h.waitForIdle();
+  // The silent first turn prompts the worker for its missing report.
+  await worker.waitForPrompts(2);
+  await h.manager.registry.getLive(worker.sessionId)?.turn.turnPromise;
 
   const words = { task: 'T1', sender: 'user', text: 'Keep the old flag name.' };
   await call('message_agent', words, /copied whole/);
   await h.handle({ type: 'session.send', appSessionId: 'lead', text: words.text });
   await call('message_agent', words);
-  await worker.waitForPrompts(2);
+  await worker.waitForPrompts(3);
   assert.match(
-    worker.prompts[1] ?? '',
+    worker.prompts[2] ?? '',
     /^Forwarded from project chat .+\n\nKeep the old flag name\.$/,
   );
 });

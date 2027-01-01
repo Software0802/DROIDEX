@@ -51,8 +51,20 @@ export async function projectRuntime(
       async prepareLeadUserTurn(appSessionId, text, messageId) {
         return observer.runtime?.prepareLeadUserTurn(appSessionId, text, messageId);
       },
-      onSessionCompacted(appSessionId) {
-        void observer.runtime?.notifyCompaction(appSessionId);
+      onSessionCompacted(appSessionId, completionId) {
+        void observer.runtime?.notifyCompaction(appSessionId, completionId);
+      },
+      async beforeLeadTurn(boundary, emergency) {
+        return observer.runtime?.leadContinuity.beforeLeadTurn(boundary, emergency);
+      },
+      async leadTurnSucceeded(summary, current) {
+        await observer.runtime?.leadContinuity.leadTurnSucceeded(summary, current);
+      },
+      async queueLeadInput(id, messageId, text, input) {
+        return (
+          (await observer.runtime?.leadContinuity.queueLeadInput(id, messageId, text, input)) ??
+          false
+        );
       },
       heardUser(appSessionId, text, messageId) {
         observer.runtime?.heardUser(appSessionId, text, messageId);

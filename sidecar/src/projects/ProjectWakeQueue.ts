@@ -152,7 +152,12 @@ export class ProjectWakeQueue {
       watch.stalled = false;
     this.armTimer(projectId, watch, record);
     this.armPoll(projectId, watch, record);
-    if (record.inbox.length && !watch.turn && !watch.stalled && !watch.coalescing)
+    if (
+      record.inbox.some(({ dispatch }) => !dispatch) &&
+      !watch.turn &&
+      !watch.stalled &&
+      !watch.coalescing
+    )
       watch.coalescing = setTimeout(
         () => {
           watch.coalescing = undefined;
@@ -332,7 +337,7 @@ export class ProjectWakeQueue {
       if (
         watch.turn ||
         watch.stalled ||
-        this.projects.find(projectId)?.inbox.length ||
+        this.projects.find(projectId)?.inbox.some(({ dispatch }) => !dispatch) ||
         !(await this.projects.admitAutoFix(projectId, id, valid))
       )
         return { status: 'busy', retryOn: 'target' };

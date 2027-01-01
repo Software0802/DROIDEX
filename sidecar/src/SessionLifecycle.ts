@@ -1,4 +1,26 @@
 import {
+  createLiveSession,
+  isWithdrawn,
+  sessionPrompt,
+  sessionRuntimeCwd,
+  type LocalMcpResource,
+  type AutomaticSessionLaunch,
+  type LiveSession,
+  type ScheduledTurnOptions,
+  type SessionPrompt,
+  type StartedLocalMcpResources,
+  type SteeredReportDelivery,
+} from './liveSession.js';
+export type {
+  AutomaticSessionLaunch,
+  LiveSession,
+  ScheduledTurnOptions,
+  SessionPrompt,
+  StartedLocalMcpResources,
+  SteeredReportDelivery,
+} from './liveSession.js';
+import type { LeadTurnBoundary, LeadTurnInput } from './projects/projectSessionTools.js';
+import {
   deliverScheduledMessage,
   dispatchTurn,
   type ScheduledTurnDelivery,
@@ -6,12 +28,10 @@ import {
 import { readFactoryDefaults } from './history.js';
 import { droidHome } from './droidProfiles.js';
 import type { AutomationDeliveryReceipt } from './automations/types.js';
-import { type McpServerConfig, type SdkMcpServer } from '@factory/droid-sdk/node';
+import { type McpServerConfig } from '@factory/droid-sdk/node';
 import { randomUUID } from 'node:crypto';
 import { temporaryWorktreeAdmissionBlocked } from '../../electron/gitWorktrees.cjs';
 import { accessSync, constants } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { canonicalPath, pathWithin } from './filesystemPaths.js';
 import {
   HARNESSES,
@@ -32,7 +52,6 @@ import {
 } from '@droidex/protocol';
 import type { CanvasTurnLeases, CanvasTurns } from './canvas/canvasTurnContext.js';
 import { readDesignSystemManifest } from './canvas/designSystemManifest.js';
-import type { ProjectRole } from './projects/projectMcpPolicy.js';
 import {
   projectToolRole,
   projectToolSet,
@@ -41,10 +60,8 @@ import {
 } from './projects/projectSessionTools.js';
 import type { ProjectExports } from './canvas/projectExports.js';
 import type { FactorySession } from './DroidRuntime.js';
-import { droidexUserDataDir } from './droidexPaths.js';
 import { isBotTranscriptFile, sessionFilePath } from './history.js';
 import { hasCanvas, withoutSwitchedOff, withoutUnusableMemory } from './chatMcpServers.js';
-import type { ChatConnectors } from './connectors/chatConnectors.js';
 import { connectorInteractions, withMissingConnectors } from './connectors/chatConnectors.js';
 import { mcpSwitches } from './mcpSwitches.js';
 import { isTurnPicture, type TurnAttachment } from './providers/turnAttachments.js';
@@ -86,16 +103,10 @@ import {
   requireDroidReasoningSupported,
 } from './providers/droid/droidLaunch.js';
 import { droidSessionOf } from './providers/droid/DroidProviderSession.js';
-import {
-  PrimaryTurnState,
-  type DelegatedTurn,
-  type SessionCloseMode,
-  type TypedTurn,
-} from './PrimaryTurnState.js';
+import { type DelegatedTurn, type SessionCloseMode, type TypedTurn } from './PrimaryTurnState.js';
 import type {
   DelegatedTurnEnd,
   Provider,
-  ProviderOpenInput,
   ProviderSession,
   SteerOutcome,
 } from './providers/session.js';
@@ -121,16 +132,6 @@ export interface SessionBranch {
   prompt: string;
 }
 
-async function sessionRuntimeCwd(appCwd: string): Promise<string> {
-  if (appCwd) return appCwd;
-  const chatCwd = join(droidexUserDataDir(), 'chats');
-  await mkdir(chatCwd, { recursive: true });
-  return chatCwd;
-}
-
-interface LocalMcpResource {
-  close(): Promise<void>;
-}
 interface AdmittedPrompt {
   liveSession: LiveSession;
   stops: number;
@@ -151,146 +152,11 @@ interface CloseOperation {
   deferred: DeferredClose;
   created: boolean;
 }
-export interface StartedLocalMcpResources {
-  servers: LocalMcpResource[];
-  configs: McpServerConfig[];
-  inAppServers?: SdkMcpServer[];
-  ownedMcpServerNames?: readonly string[];
-  /** What the agent is told of these tools: when to use them unasked, or its whole Bot role. */
-  guidance?: string;
-  /** Set for a Project session: the role its servers were chosen for. */
-  projectRole?: ProjectRole['role'];
-  /** Set for a Bot session: the role and tool set its one server was started for. */
-  botTools?: BotToolSet;
-  /** Bot child workspace and authority check, after MCP setup and before provider open. */
-  validateWorkspace?: (cwd: string) => Promise<void>;
-  retainWorkerPorts?: () => Promise<WorkerPortUse | undefined>;
-  mcpChange?: number;
-  connectors?: ChatConnectors;
-}
-
 function withGuidance(...parts: (string | undefined)[]): { systemPromptAppend?: string } {
   const systemPromptAppend = launchGuidance(...parts);
   return systemPromptAppend ? { systemPromptAppend } : {};
 }
 
-/** Read the opening prompt after beforeFirstTurn. Its receipt records runtime acceptance. */
-interface FirstTurn {
-  fileBlocks?: PromptFileBlock[];
-  prompt: () => string | undefined;
-  isCurrent: () => boolean;
-  dispatched: (receipt: Promise<AutomationDeliveryReceipt>) => void;
-  /** Written on the prompt's row, so a lost receipt reconciles by id. */
-  deliveryId?: string;
-}
-
-export type AutomaticSessionLaunch = (
-  | {
-      firstTurn: FirstTurn;
-      startedBy?: Extract<SessionSummary['startedBy'], { by: 'bot' }>;
-      checkStarter?: never;
-    }
-  | {
-      firstTurn?: never;
-      startedBy: NonNullable<SessionSummary['startedBy']>;
-      checkStarter?: () => void;
-    }
-  | {
-      /** A Bot Home opened idle, before it replaces the current one. */
-      firstTurn?: never;
-      startedBy?: never;
-      checkStarter?: never;
-      botTools: `home-${string}`;
-    }
-) & {
-  /** A Bot session's role and tool set, which decide its servers and harness scope. */
-  botTools?: BotToolSet;
-};
-export interface ScheduledTurnOptions {
-  fileBlocks?: PromptFileBlock[];
-  wakingProjectLead?: boolean;
-  permissionReview?: true;
-  autoFix?: boolean;
-  deliveryId?: string;
-  /** Runs once the chat is open and idle, before the prompt. Resolves to why nothing may be sent. */
-  prepare?: () => Promise<string | undefined>;
-}
-
-export interface SessionPrompt {
-  text: string;
-  onUserAdmission?: (id: string) => void;
-  // Set only on what the user sends from a composer.
-  onUserDelivery?: (id: string) => void;
-  onUnsent?: () => void;
-  mentions?: ProviderMention[];
-  fileBlocks?: readonly PromptFileBlock[];
-  // See PrimaryTurnRequest.appStarted: set for a turn the app owes the chat.
-  appStarted?: { notice?: string };
-  // A typed steer stays pending in the queue or harness until the model takes it.
-  steerId?: string;
-  // Written on the user prompt row before provider dispatch so receipts reconcile by id.
-  deliveryId?: string;
-  // When it was sent, relative to the chat's other prompts.
-  order: number;
-  // The turn draws scheduled and relayed prompts because the chat has yet to show them.
-  announce?: true;
-  permissionReview?: true;
-  autoFix?: boolean;
-  // Stop marks a withdrawn answer on its original question row.
-  onQuestionRow?: { unsent: () => void };
-  // The sending chat can withdraw its prompt wherever it waits.
-  isCurrent?: () => boolean;
-  // Keep the original Canvas selection so a queued prompt can only lease that target.
-  canvasContext?: CanvasTurnContext;
-  attachments?: readonly TurnAttachment[];
-  delivery?: SteeredReportDelivery;
-}
-
-/** Acceptance settles handoff; acknowledgement only clears the reply's unread flag. */
-export interface SteeredReportDelivery {
-  accepted: () => void;
-  declined: (reason: 'stale' | 'refused') => void;
-  acknowledged?: () => void;
-}
-
-export interface LiveSession {
-  readonly turn: PrimaryTurnState;
-  autoCompacting: boolean;
-  summary: SessionSummary;
-  session: ProviderSession;
-  readonly extraEnv?: Readonly<Record<string, string>>;
-  readonly releaseWorkerPorts?: () => void;
-  // The SDK session behind the provider session, for the subsystems only Droid
-  // has: context stats, compaction, spec mode, rewind and child sessions.
-  // Absent on every other provider, and each of those subsystems is skipped.
-  droid?: FactorySession;
-  closePromise?: Promise<void>;
-  // The Canvas leases the running turn holds (spec §6), revoked wherever that
-  // turn ends so a lease never outlives the turn that pinned it.
-  canvasTurn?: CanvasTurnLeases;
-  restartBeforeNextTurn?: boolean;
-  /** The runtime predates turns taken outside DROIDEX, so a scheduled prompt restarts it too. */
-  missesOutsideTurns?: boolean;
-  /** Which change to its harness's MCP switches it opened with. */
-  readonly mcpChange?: number;
-  readonly connectors?: ChatConnectors;
-  /** Codex keeps the tools a chat began with, whatever it is given when it is opened again. */
-  isResumed?: boolean;
-  providerClosePromise?: Promise<void>;
-  createAdmission?: SessionCreateAdmission;
-  mcpServers: LocalMcpResource[];
-  // Running MCP handles reused when compaction swaps the provider session.
-  mcpConfigs: McpServerConfig[];
-  /** What its harness was told when it opened, which a compaction's replacement needs again. */
-  readonly told?: Pick<
-    ProviderOpenInput,
-    'appDesignSystem' | 'systemPromptAppend' | 'memoryHeader'
-  >;
-  todoDisabled?: boolean;
-  compacting?: boolean; // Manual-compaction overlap guard; auto-compaction is separate.
-  unsubscribe?: () => void; // Primary provider notification subscription, replaced on swap.
-  catalogUnsubscribe?: () => void;
-}
 type LifecycleError = Omit<Extract<ServerEvent, { type: 'error' }>, 'type'>;
 
 export interface SessionLifecycleDependencies {
@@ -311,7 +177,7 @@ export interface SessionLifecycleDependencies {
       ) => Promise<void>)
     | undefined;
   onSessionAvailable?: ((appSessionId: string) => void) | undefined;
-  onSessionCompacted?: ((appSessionId: string) => void) | undefined;
+  onSessionCompacted?: ((appSessionId: string, completionId?: string) => void) | undefined;
   // A scheduled runtime slot was released without a session closing.
   onScheduledCapacityChanged?: (() => void) | undefined;
   provider: (kind: ProviderKind) => Provider;
@@ -774,7 +640,9 @@ export class SessionLifecycle {
       clientRef: command.clientRef,
       purpose: command.sessionPurpose,
       botTools,
-      isCurrent: () => this.isCurrentToolSession(ref.id, pendingLiveSession),
+      isCurrent: () =>
+        !pendingLiveSession?.toolGeneration &&
+        this.isCurrentToolSession(ref.id, pendingLiveSession),
     };
     let pendingMcpServers: LocalMcpResource[] = [];
     let pendingSession: ProviderSession | undefined;
@@ -1317,7 +1185,9 @@ export class SessionLifecycle {
       id: appSessionId,
       purpose: historical?.sessionPurpose,
       botTools: historical?.botTools,
-      isCurrent: () => this.isCurrentToolSession(appSessionId, pendingLiveSession),
+      isCurrent: () =>
+        !pendingLiveSession?.toolGeneration &&
+        this.isCurrentToolSession(appSessionId, pendingLiveSession),
     };
     try {
       this.assertResumableSession(requestedAppSessionId, providerSessionId, historical);
@@ -1432,6 +1302,170 @@ export class SessionLifecycle {
   // Droid reads its own resumed state back from the daemon and arms the
   // auto-compaction the summary then advertises. Every other provider keeps no
   // session file of its own, so the stored summary is its whole record.
+  /** The typed-turn reservation keeps new inputs queued throughout handoff. */
+  leadTurnBoundary(
+    live: LiveSession,
+    input?: LeadTurnInput,
+    delivery?: ScheduledTurnDelivery,
+  ): LeadTurnBoundary {
+    const d = this.dependencies;
+    const initial = live.summary;
+    const { appSessionId } = initial;
+    const stops = this.stopCount(appSessionId);
+    const ownership = live.turn.typedTurn;
+    const current = () =>
+      this.isLiveRuntimeCurrent(live, live.session) &&
+      live.turn.typedTurn === ownership &&
+      this.stopCount(appSessionId) === stops &&
+      !live.turn.interrupting;
+    const canRotate = () =>
+      current() &&
+      !live.compacting &&
+      !live.autoCompacting &&
+      !live.turn.delegatedTurnSettled &&
+      !d.hasPendingInteractions(appSessionId) &&
+      !d.hasActiveSettingsChanges(appSessionId) &&
+      initial.modelId === live.summary.modelId &&
+      initial.reasoningEffort === live.summary.reasoningEffort &&
+      initial.autonomy === live.summary.autonomy &&
+      initial.interactionMode === live.summary.interactionMode &&
+      initial.contextWindowTokens === live.summary.contextWindowTokens &&
+      initial.fastMode === live.summary.fastMode &&
+      initial.ultracode === live.summary.ultracode;
+    return {
+      input,
+      summary: () => live.summary,
+      current,
+      canRotate,
+      rotate: (prepareCommit, ownsLead) =>
+        this.rotateLeadProvider(
+          live,
+          () => canRotate() && ownsLead(),
+          prepareCommit,
+          delivery?.rebind,
+        ),
+    };
+  }
+
+  private async rotateLeadProvider(
+    live: LiveSession,
+    canRotate: () => boolean,
+    prepareCommit: (providerSessionId: string) => Promise<void>,
+    rebindDelivery?: () => void,
+  ): Promise<boolean> {
+    if (!canRotate()) return false;
+    const d = this.dependencies;
+    const historical = live.summary;
+    const { appSessionId, provider: kind } = historical;
+    const old = live.session;
+    const previousServers = live.mcpServers;
+    const generation = {};
+    let candidate: ProviderSession | undefined;
+    let mcp: StartedLocalMcpResources | undefined;
+    const ref = {
+      id: appSessionId,
+      purpose: historical.sessionPurpose,
+      isCurrent: () =>
+        live.toolGeneration === generation && this.isCurrentToolSession(appSessionId, live),
+    };
+    const current = () => live.session === old && canRotate();
+    try {
+      mcp = await this.startMcp(ref, kind, historical.cwd);
+      if (!current() || mcp.projectRole !== 'lead') return false;
+      const runtimeCwd = await sessionRuntimeCwd(historical.cwd);
+      if (!current()) return false;
+      // Reuse the same launch settings and tool declarations as resume, with
+      // a fresh conversation handle and a generation-scoped MCP endpoint.
+      const settings = this.buildProviderResumeOptions({
+        appSessionId,
+        historical,
+        kind,
+        ref,
+        runtimeCwd,
+        appDesignSystem: live.told?.appDesignSystem,
+        mcp,
+        extraEnv: live.extraEnv,
+      });
+      delete settings.resumeId;
+      const next = await d.provider(kind).create({
+        ...settings,
+        freshConversation: true,
+        title: historical.title,
+        autonomy: historical.autonomy,
+        interactionMode: historical.interactionMode,
+        mcpServers: mcp.configs,
+        ...(kind === 'droid' && {
+          droidLaunch: {
+            compactionModel: historical.compactionModel,
+            compactionTokenLimit: historical.compactionTokenLimit,
+            specModeModelId: historical.modelId,
+            specModeReasoningEffort: historical.reasoningEffort,
+          },
+        }),
+      });
+      candidate = next;
+      const candidateCurrent = () => current() && !next.isClosed;
+      if (!candidateCurrent() || next.providerSessionId === old.providerSessionId) return false;
+      const droid = droidSessionOf(next);
+      if (droid && historical.compactionTokenLimit)
+        await d.compaction.arm(
+          { session: droid, isCurrent: candidateCurrent },
+          historical.compactionTokenLimit,
+        );
+      if (!candidateCurrent()) return false;
+      await prepareCommit(next.providerSessionId);
+      if (!candidateCurrent()) return false;
+      const wasDroid = this.primaryAutomaticCompactionTarget(live);
+      const projectTools = projectToolSet('lead');
+      const committed = await d.registry.commitProviderReplacement(
+        live,
+        next.providerSessionId,
+        { resumeId: next.resumeId, projectTools, contextTokens: 0, contextAccuracy: undefined },
+        candidateCurrent,
+        () => {
+          live.unsubscribe?.();
+          live.catalogUnsubscribe?.();
+          if (wasDroid) d.compaction.cancel(wasDroid);
+          live.toolGeneration = generation;
+          live.session = next;
+          rebindDelivery?.();
+          live.droid = droid;
+          live.mcpServers = mcp?.servers ?? [];
+          live.mcpConfigs = mcp?.configs ?? [];
+          live.mcpChange = mcp?.mcpChange;
+          live.connectors = mcp?.connectors;
+          live.told = settings;
+          live.restartBeforeNextTurn = undefined;
+          live.missesOutsideTurns = undefined;
+          live.isResumed = false;
+          candidate = undefined;
+        },
+      );
+      if (!committed) return false;
+      const untrack = this.untrackProviderProcess(appSessionId, old);
+      if (this.isLiveRuntimeCurrent(live, next)) {
+        this.subscribeAutomaticCompaction(live);
+        this.subscribeCatalog(live);
+        this.observeProviderClosure(live);
+        this.trackProviderProcess(appSessionId, next, live.mcpConfigs);
+        this.subscribeBackgroundEvents(live);
+        this.dependencies.context.preserveUsage(appSessionId, historical);
+      }
+      await Promise.all([
+        runBestEffortAsync(() => old.close()).finally(() => untrack?.()),
+        ...previousServers.map((server) => runBestEffortAsync(() => server.close())),
+      ]);
+      return true;
+    } finally {
+      if (live.toolGeneration !== generation) {
+        if (candidate) await runBestEffortAsync(() => candidate?.close());
+        await Promise.all(
+          mcp?.servers.map((server) => runBestEffortAsync(() => server.close())) ?? [],
+        );
+      }
+    }
+  }
+
   private async resumedSummary(
     session: FactorySession | undefined,
     input: {
@@ -1508,6 +1542,12 @@ export class SessionLifecycle {
       deliveryId,
       prepare,
       fileBlocks,
+      attachments,
+      mentions,
+      steerId,
+      onDispatch,
+      onAccepted,
+      onSucceeded,
     }: ScheduledTurnOptions = {},
   ): Promise<AutomationDeliveryReceipt> {
     // Lead wakes bypass the soft cap so workers waiting on the lead cannot deadlock.
@@ -1521,13 +1561,18 @@ export class SessionLifecycle {
           resume: (id) => this.resume(id, automatic),
           release: (id) => this.close(id, 'preserve-pending'),
           prepare,
+          wakingProjectLead,
           stopCount: (id) => this.stopCount(id),
           start: (id, text, delivery, idForDelivery) =>
             this.driveInBackground(
               id,
               {
-                ...sessionPrompt(text),
+                ...sessionPrompt(text, mentions, steerId),
                 fileBlocks,
+                attachments,
+                onDispatch,
+                onAccepted,
+                onSucceeded,
                 announce: true,
                 permissionReview,
                 autoFix,
@@ -1624,7 +1669,10 @@ export class SessionLifecycle {
     mentions?: ProviderMention[],
     steerId?: string,
     canvasContext?: CanvasTurnContext,
-    sender?: Pick<SessionPrompt, 'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks'>,
+    sender?: Pick<
+      SessionPrompt,
+      'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks' | 'leadInput'
+    >,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {
     await this.sendPrompt(requestedAppSessionId, {
@@ -3016,7 +3064,11 @@ export class SessionLifecycle {
   ): Omit<PrimaryTurnRequest, 'refuseTurn'> {
     return {
       prompt: prompt.text,
+      leadInput: prompt.leadInput,
       onTurnStart: prompt.onUserDelivery,
+      onDispatch: prompt.onDispatch,
+      onAccepted: prompt.onAccepted,
+      onSucceeded: prompt.onSucceeded,
       autoFix: prompt.autoFix,
       ...(prompt.mentions ? { mentions: prompt.mentions } : {}),
       ...(prompt.attachments?.length ? { attachments: prompt.attachments } : {}),
@@ -3371,29 +3423,6 @@ function unsent(count: number): string {
   return count === 1 ? 'your message was' : `${String(count)} messages were`;
 }
 
-let promptOrder = 0;
-
-function sessionPrompt(
-  text: string,
-  mentions?: ProviderMention[],
-  steerId?: string,
-  canvasContext?: CanvasTurnContext,
-  attachments?: readonly TurnAttachment[],
-): SessionPrompt {
-  return {
-    text,
-    ...(mentions?.length ? { mentions } : {}),
-    ...(steerId ? { steerId } : {}),
-    ...(canvasContext ? { canvasContext } : {}),
-    ...(attachments?.length ? { attachments } : {}),
-    order: ++promptOrder,
-  };
-}
-
-function isWithdrawn(prompt: SessionPrompt): boolean {
-  return prompt.isCurrent?.() === false;
-}
-
 function passes(check: () => void): boolean {
   try {
     check();
@@ -3440,32 +3469,6 @@ function assertTranscriptReadable(transcriptPath: string | undefined): void {
       'This chat’s provider transcript is unavailable. Restore the transcript or reconnect the provider account, then try again.',
     );
   }
-}
-
-function createLiveSession(
-  summary: SessionSummary,
-  session: ProviderSession,
-  droid: FactorySession | undefined,
-  mcp: StartedLocalMcpResources,
-  { appDesignSystem, systemPromptAppend, memoryHeader }: NonNullable<LiveSession['told']>,
-  workerPorts?: WorkerPortUse,
-): LiveSession {
-  if (mcp.connectors?.missing.length) summary.failedMcpServers = [...mcp.connectors.missing];
-  return {
-    summary,
-    session,
-    ...(workerPorts
-      ? { extraEnv: workerPorts.extraEnv, releaseWorkerPorts: workerPorts.release }
-      : {}),
-    ...(droid ? { droid } : {}),
-    turn: new PrimaryTurnState(),
-    mcpServers: mcp.servers,
-    mcpConfigs: mcp.configs,
-    told: { appDesignSystem, systemPromptAppend, memoryHeader },
-    ...(mcp.mcpChange === undefined ? {} : { mcpChange: mcp.mcpChange }),
-    ...(mcp.connectors ? { connectors: mcp.connectors } : {}),
-    autoCompacting: false,
-  };
 }
 
 // The command line `droid` spawns for each stdio MCP server, in the shape a

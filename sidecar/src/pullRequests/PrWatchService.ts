@@ -16,6 +16,7 @@ import {
   isSettled,
   newsPrompt,
   prNews,
+  PROJECT_TASK,
   REPORT_TASK,
   saidIn,
   type PrNews,
@@ -56,6 +57,7 @@ interface Host {
 }
 
 type AutoFix = NonNullable<StoredPrWatch['autoFix']>;
+export type ProjectPrWatch = NonNullable<AutoFix['project']>;
 
 interface Watch {
   saved: StoredPrWatch;
@@ -91,6 +93,22 @@ interface Observed {
  * request; a PR is read in full only when that request shows it changed.
  */
 export class PrWatchService {
+  private projectCurrent?: (appSessionId: string, project: ProjectPrWatch) => boolean;
+  private projectHead?: (
+    appSessionId: string,
+    project: ProjectPrWatch,
+    head: string,
+  ) => Promise<boolean>;
+
+  setProjectCurrent(check: (appSessionId: string, project: ProjectPrWatch) => boolean): void {
+    this.projectCurrent = check;
+  }
+
+  setProjectHead(
+    check: (appSessionId: string, project: ProjectPrWatch, head: string) => Promise<boolean>,
+  ): void {
+    this.projectHead = check;
+  }
   private readonly watches = new Map<string, Watch>();
   /** PRs that Bot fixes, which no chat follows here. */
   private readonly observed = new Map<string, Observed>();
@@ -141,6 +159,20 @@ export class PrWatchService {
     );
   }
 
+  awaitingProject(appSessionId: string): boolean {
+    return this.followed(appSessionId).some(({ saved, wakeError }) => {
+      const fix = saved.autoFix;
+      return (
+        fix?.appSessionId === appSessionId &&
+        !!fix.project &&
+        !fix.pausedReason &&
+        !wakeError &&
+        this.mayWake(fix) === true &&
+        (!this.waking.has(saved.prUrl) || (saved.checks?.pending ?? 0) > 0)
+      );
+    });
+  }
+
   /** Whether a failing check on the PR will still wake a chat, or one is fixing it now. */
   watching(prUrl: string): boolean {
     const url = canonicalPrUrl(prUrl);
@@ -153,6 +185,7 @@ export class PrWatchService {
     input: Omit<PrWatchSet, 'type'>,
     caller?: SessionCaller,
     assertCurrent?: () => void,
+    project?: ProjectPrWatch,
   ): Promise<PrWatch[]> {
     this.assertOpen();
     assertCurrent?.();
@@ -174,7 +207,12 @@ export class PrWatchService {
     if (input.maxWakes !== undefined && !(input.maxWakes >= 1 && input.maxWakes <= 10))
       throw new Error('Choose 1 to 10 wakes.');
     // Asked before any wait: stopping the turn clears its mark, but not a call already made.
-    if (mode !== 'notify' && typeof caller === 'string' && this.host.isAutoFixTurn(caller))
+    if (
+      mode !== 'notify' &&
+      typeof caller === 'string' &&
+      this.host.isAutoFixTurn(caller) &&
+      !project
+    )
       throw new Error(`Auto-fix started this turn, so it cannot be turned on in it. ${BY_USER}`);
     const cwd = this.host.cwd(appSessionId);
     if (!cwd) throw new Error('Open the chat in its repository to watch a pull request.');
@@ -190,7 +228,7 @@ export class PrWatchService {
     if (mode !== 'notify' && caller !== undefined && holder && holder !== appSessionId)
       throw new Error(`Another chat has Auto-fix on for this PR. ${BY_USER}`);
     if (!saved.chats.includes(appSessionId)) saved.chats = [...saved.chats, appSessionId];
-    if (mode !== 'notify') arm(saved, input, caller);
+    if (mode !== 'notify') arm(saved, input, caller, project);
     else if (holder === appSessionId) saved.autoFix = undefined;
     this.store.save(saved);
     this.apply(saved);
@@ -405,12 +443,26 @@ export class PrWatchService {
       watch.settling = false;
       return;
     }
+    if (fix.project) {
+      const project = fix.project;
+      if (
+        !pr.baseRefName ||
+        !pr.headRepo ||
+        pr.headRefName !== project.branch ||
+        (project.base && (project.base !== pr.baseRefName || project.headRepo !== pr.headRepo))
+      ) {
+        watch.wakeError = 'The PR branch, repository or base changed; check it before continuing.';
+        return;
+      }
+      project.base ??= pr.baseRefName;
+      project.headRepo ??= pr.headRepo;
+    }
     if (fix.fresh) {
       saved.handled = startOver(saved.handled, news, pr, fix.once);
       fix.fresh = false;
     }
     // The report that ends a one-time watch covers every check, even one told of before.
-    const isFinal = fix.once && pr.counts.pending === 0;
+    const isFinal = fix.once && !fix.project && pr.counts.pending === 0;
     const due = news.filter(
       (item) => (isFinal || !saved.handled.includes(item.key)) && (!fix.once || isCiNews(item)),
     );
@@ -438,13 +490,23 @@ export class PrWatchService {
     const outsiders = await outsidersOf(this.run, saved.prUrl, saidIn(due), this.stop.signal);
     let receipt: AutomationDeliveryReceipt;
     try {
-      receipt = isCurrent()
-        ? await this.host.deliver(
-            appSessionId,
-            newsPrompt(pr, due, fix.once ? REPORT_TASK : FIX_TASK, outsiders),
-            isCurrent,
-          )
-        : { status: 'cancelled' };
+      const headMatches =
+        !fix.project ||
+        (await this.projectHead?.(appSessionId, fix.project, pr.headRefOid)) === true;
+      receipt = !isCurrent()
+        ? { status: 'cancelled' }
+        : !headMatches
+          ? { status: 'unavailable', error: 'The PR head does not match the assigned worktree.' }
+          : await this.host.deliver(
+              appSessionId,
+              newsPrompt(
+                pr,
+                due,
+                fix.project ? PROJECT_TASK : fix.once ? REPORT_TASK : FIX_TASK,
+                outsiders,
+              ),
+              isCurrent,
+            );
     } catch (error) {
       receipt = { status: 'unavailable', error: errMsg(error) };
     }
@@ -457,7 +519,7 @@ export class PrWatchService {
         countWake(fix, due, receipt);
         if (fix.pausedReason) saved.newsAt = this.now();
         // Hearing that checks are stuck is not yet hearing that they finished.
-        if (fix.once && pr.counts.pending === 0) saved.autoFix = undefined;
+        if (fix.once && !fix.project && pr.counts.pending === 0) saved.autoFix = undefined;
       }
     } else if (receipt.status !== 'cancelled') {
       watch.heldUntil = this.now() + RETRY_MS;
@@ -476,6 +538,10 @@ export class PrWatchService {
 
   /** False once the chat lost its right to be woken, undefined while that cannot be told. */
   private mayWake(fix: AutoFix): boolean | undefined {
+    if (fix.project) {
+      const current = this.projectCurrent?.(fix.appSessionId, fix.project);
+      if (current !== true) return current;
+    }
     const cwd = this.host.cwd(fix.appSessionId);
     if (!cwd) return cwd === null ? false : undefined;
     if (fix.userManaged && !fix.outsideClientId) return true;
@@ -567,12 +633,23 @@ function arm(
   saved: StoredPrWatch,
   { appSessionId, mode, maxWakes, resetCap }: Omit<PrWatchSet, 'type'>,
   caller: SessionCaller | undefined,
+  project?: ProjectPrWatch,
 ): void {
   const prior = saved.autoFix;
   const own = prior?.appSessionId === appSessionId ? prior : undefined;
   const byAgent = typeof caller === 'string';
   const kept = resetCap || (caller === undefined && !own) ? undefined : prior;
   const once = mode === 'once';
+  if (
+    project &&
+    own?.project &&
+    project.projectId === own.project.projectId &&
+    project.taskId === own.project.taskId &&
+    project.workerId === own.project.workerId &&
+    project.assignmentId === own.project.assignmentId &&
+    project.branch === own.project.branch
+  )
+    project = own.project;
   saved.autoFix = {
     appSessionId,
     once,
@@ -582,6 +659,7 @@ function arm(
     fresh: !own || own.fresh || !!resetCap || own.once !== once,
     outsideClientId: byAgent ? own?.outsideClientId : caller?.clientId,
     userManaged: caller === undefined || (byAgent && !!own?.userManaged),
+    ...(project ? { project } : {}),
   };
   // A PR that ended may have been reopened, which only a read can say.
   if (saved.prState !== 'OPEN') saved.prState = undefined;

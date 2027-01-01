@@ -27,6 +27,7 @@ import { isApprovalOutcome } from '../permissionOutcomes.js';
 import { git } from '../gitWorktrees.js';
 import type { LibraryService } from '../library/LibraryService.js';
 import { ghRunner, type GhRunner } from '../pullRequests/prSnapshot.js';
+import { projectPrContinuation } from './projectPrContinuation.js';
 import type { PrWatchPort } from '../pullRequests/prWatchTools.js';
 import type { PrWatchService } from '../pullRequests/PrWatchService.js';
 import { sessionFilePath } from '../history.js';
@@ -240,6 +241,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     studio?: DesignStudio,
   ) {
     if (library) projects.useLibrary(library);
+    const continuation = projectPrContinuation(projects, () => this.closed);
+    prWatch?.setProjectCurrent?.(continuation.current);
+    prWatch?.setProjectHead?.(continuation.head);
     this.designs = new ProjectDesigns(projects, studio, library);
     this.mergedWorktrees = new MergedWorktreeCleanup({
       projects,
@@ -670,7 +674,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       this.manager.chatGeneration(appSessionId) !== turn.generation ||
       found?.worker.assignmentId !== turn.assignmentId ||
       found.worker.state !== 'working' ||
-      found.worker.pendingQuestion
+      found.worker.pendingQuestion ||
+      this.prWatch?.awaitingProject?.(appSessionId)
     ) {
       this.workerTurns.delete(appSessionId);
       return;

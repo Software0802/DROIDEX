@@ -5,15 +5,18 @@ import type { SessionCaller } from '../sidebar/sessionCaller.js';
 import type { SidebarSessions } from '../sidebar/SidebarSessions.js';
 import type { PrWatchService } from './PrWatchService.js';
 
-export type PrWatchPort = Pick<PrWatchService, 'set' | 'check' | 'status' | 'autoFixes'>;
+export type PrWatchPort = Pick<PrWatchService, 'set' | 'check' | 'status' | 'autoFixes'> &
+  Partial<Pick<PrWatchService, 'setProjectCurrent' | 'setProjectHead' | 'awaitingProject'>>;
 
 const SET = `Watch a GitHub pull request for this chat. Modes: "notify" keeps its live card in the chat and never wakes you; "fix" (Auto-fix) also wakes you, once checks and reviewers are done, with failing or stuck checks, review comments, conflicts and passing checks; "once" wakes you one time when its checks finish; "off" stops watching. Use "fix" only when the user asked you to keep fixing or handling the PR, "once" when they asked to hear when CI finishes, and "notify" when they say to stop fixing it. The watch outlives your turn, so never start a CI watch, a polling loop, a scheduled check or another PR watcher of your own.`;
+const WORKER_SET = `Watch a GitHub pull request for this chat. When waiting for checks on your assigned branch to continue your task, use "once": it wakes you to continue under your existing task authorization and keeps watching later commits. Use "fix" only for Auto-fix review feedback, "notify" to follow without a wake, and "off" to stop. Stop the watch when you finish or cannot proceed. The watch outlives your turn, so never start a CI watch, a polling loop, a scheduled check or another PR watcher of your own.`;
 
 export function prWatchTools(
   caller: () => SessionCaller,
   sidebar: Pick<SidebarSessions, 'watchTarget'> | undefined,
   service: PrWatchPort | undefined,
   assertCurrent?: () => void,
+  projectWorker = false,
 ) {
   const sessionId = z.string().min(1).optional();
   const resolveTarget = (from: SessionCaller, id?: string) => {
@@ -29,7 +32,7 @@ export function prWatchTools(
   return [
     sessionTool(
       'pr_watch_set',
-      `${SET} Omit pr for the current branch's PR; "off" and "notify" without pr reach every PR the chat follows. A paused Auto-fix resumes with reset_cap.${sidebar ? ' Works on this chat or one you started outside DROIDEX.' : ''}`,
+      `${projectWorker ? WORKER_SET : SET} Omit pr for the current branch's PR; "off" and "notify" without pr reach every PR the chat follows. A paused Auto-fix resumes with reset_cap.${sidebar ? ' Works on this chat or one you started outside DROIDEX.' : ''}`,
       z.object({
         sessionId,
         mode: z.enum(PR_WATCH_MODES),

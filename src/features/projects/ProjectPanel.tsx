@@ -147,7 +147,7 @@ export function ProjectPanel({
     const id = shown?.worker.appSessionId;
     return id && id in state.sessions ? state.sessions[id] : undefined;
   });
-  const checkout = ownCheckout(shownSession, shown?.worker);
+  const checkout = ownCheckout(project, shownSession, shown?.worker);
   const openFile = (path: string) => {
     if (shown) openWithReturnFocus({ kind: 'diff', workerId: shown.worker.id, path });
   };

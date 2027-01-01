@@ -76,7 +76,7 @@ export function WorkerDetail({
     const request = appSessionId ? state.pendingPermissions[appSessionId]?.[0] : undefined;
     return !request || !unreadable(request);
   });
-  const checkout = useWorkerCheckout(ownCheckout(session, worker));
+  const checkout = useWorkerCheckout(ownCheckout(project, session, worker));
 
   // Only a running worker shows a live cue, even while a last turn winds down.
   const live = running && session !== undefined && sessionIsLive(session);

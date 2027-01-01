@@ -6,7 +6,7 @@ import { useReviewDiff } from '../../hooks/useReviewDiff';
 import { useReviewFileDiffs } from '../../hooks/useReviewFileDiffs';
 import type { DiffFile } from '../../types/vcs';
 import { PanelSection, PanelText } from './PanelSection';
-import type { OwnCheckout, WorkerCheckout } from './useWorkerCheckout';
+import { useWorkerDiffReaders, type OwnCheckout, type WorkerCheckout } from './useWorkerCheckout';
 
 const FIRST_FILES = 8;
 
@@ -19,11 +19,13 @@ export function WorkerChanges({
   onOpenFile: (path: string) => void;
 }) {
   const [all, setAll] = useState(false);
-  const { files, gone } = checkout;
-  if (gone)
+  const { files, gone, reportedCount } = checkout;
+  if (gone || reportedCount !== undefined)
     return (
-      <PanelSection title="Changes">
-        <PanelText muted>The checkout is no longer there</PanelText>
+      <PanelSection title="Changes" count={reportedCount}>
+        <PanelText muted>
+          {gone ? 'The checkout is no longer there' : 'Showing the last reported file count'}
+        </PanelText>
       </PanelSection>
     );
   if (files.length === 0) return null;
@@ -95,9 +97,15 @@ function FileName({ path }: { path: string }) {
 /** One changed file's diff in the worker's checkout, as Review draws it. */
 export function WorkerFileDiff({ checkout, path }: { checkout: OwnCheckout; path: string }) {
   const { cwd, baseCommit } = checkout;
-  const basis = { since: baseCommit };
-  const { files, fileVersions, loadingList, failed } = useReviewDiff(cwd, 'worktree', true, basis);
-  const { entries, ensure } = useReviewFileDiffs(cwd, 'worktree', false, fileVersions, basis);
+  const { readFiles, readFile } = useWorkerDiffReaders(checkout);
+  const { files, fileVersions, loadingList, failed } = useReviewDiff(cwd, 'worktree', true, {
+    since: baseCommit,
+    readFiles,
+  });
+  const { entries, ensure } = useReviewFileDiffs(cwd, 'worktree', false, fileVersions, {
+    since: baseCommit,
+    readFile,
+  });
   const file = files.find((candidate) => candidate.path === path);
   const listed = file !== undefined;
   const renamedFrom = file?.status === 'renamed' ? fileVersions.get(path)?.oldPath : undefined;

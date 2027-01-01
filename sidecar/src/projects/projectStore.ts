@@ -109,6 +109,13 @@ const worker = z
     worktree: text.optional(),
     branch: text.optional(),
     baseCommit: text.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
+    changeCommits: z
+      .object({
+        base: text.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+        head: text.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      })
+      .strict()
+      .optional(),
     cleanup: z
       .discriminatedUnion('state', [
         z.object({ state: z.literal('kept'), reason: text }).strict(),

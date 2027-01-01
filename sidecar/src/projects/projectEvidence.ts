@@ -8,11 +8,14 @@ import { createReadStream, existsSync } from 'node:fs';
 
 import type { LibraryService } from '../library/LibraryService.js';
 import {
+  applyConditionEvidenceToRecord,
   applyTaskCommitToRecord,
   normalizeModelFamily,
   safeGitReadOnly,
+  verifyMergeProofInRepo,
   type MergeProofInput,
 } from './projectProofs.js';
+import { parsePlan } from './formats.js';
 import type {
   AcceptanceCondition,
   ConditionEvidence,
@@ -430,4 +433,96 @@ export async function refreshAcceptance(
     };
   }
   return next;
+}
+
+/** Where a claim is checked beyond the record itself. */
+export interface EvidenceSources {
+  library: ArtifactSource | undefined;
+  folder: { readIfPresent(id: string, path: string): Promise<{ content: string } | undefined> };
+}
+
+/** Evidence as the repository, Library and member list support it, or a refusal. */
+export async function verifiedEvidence(
+  record: ProjectRecord,
+  conditionId: string,
+  claim: Parameters<typeof applyConditionEvidenceToRecord>[2],
+  sources: EvidenceSources,
+): Promise<Parameters<typeof applyConditionEvidenceToRecord>[2]> {
+  const condition = record.conditions?.find((entry) => entry.id === conditionId);
+  if (!condition) throw new Error(`Acceptance condition ${conditionId} does not exist.`);
+  const evidence = { ...claim };
+  delete evidence.heads;
+  delete evidence.reviewer;
+  delete evidence.merge;
+  delete evidence.precomputedMergeVerification;
+  const taskId = condition.boundTaskId;
+  if (evidence.mergeProofInput) {
+    const observed = await observedMergeInput(record, evidence.mergeProofInput);
+    const verification = await verifyMergeProofInRepo(record.cwd, observed);
+    evidence.mergeProofInput = observed;
+    evidence.precomputedMergeVerification = verification;
+    if (verification.allowed) {
+      evidence.sourceCommit = observed.expectedSourceCommit;
+      evidence.merge = {
+        commit: observed.mergeCommit ?? '',
+        parent: observed.expectedTargetParent,
+        targetRef: await mergeTargetRef(record),
+      };
+    }
+  }
+  const claimedCommit = evidence.sourceCommit ?? evidence.candidateTree;
+  if (evidence.candidateTree && !evidence.sourceCommit) {
+    throw new Error('EVIDENCE_ANCHOR_REQUIRED: Name the commit, not only its tree.');
+  }
+  if (claimedCommit) {
+    const { commit, heads } = await verifyCommit(
+      record,
+      condition,
+      claimedCommit,
+      evidence.merge !== undefined,
+    );
+    evidence.sourceCommit = commit;
+    evidence.heads = heads;
+  }
+  if (
+    evidence.libraryObjectId &&
+    evidence.libraryObjectVersion !== undefined &&
+    evidence.contentSha256
+  ) {
+    await verifyArtifact(sources.library, record, taskId, {
+      id: evidence.libraryObjectId,
+      version: evidence.libraryObjectVersion,
+      sha256: evidence.contentSha256,
+    });
+  }
+  if (condition.kind === 'independent-review' || evidence.kind === 'independent-review') {
+    const candidate = evidence.reviewerCandidate;
+    if (!candidate) {
+      throw new Error('REVIEW_IDENTITY_REQUIRED: Name the reviewer who checked this version.');
+    }
+    const file = await sources.folder.readIfPresent(record.id, 'PLAN.md');
+    const plan = file ? parsePlan(file.content) : undefined;
+    const reviewTasks = new Set(
+      plan?.ok
+        ? plan.value.tasks.filter((spec) => spec.reviews === taskId).map((spec) => spec.id)
+        : [],
+    );
+    const reviewer = await verifyReviewer(
+      record,
+      taskId,
+      candidate.actorId,
+      reviewTasks,
+      evidence.sourceCommit,
+    );
+    evidence.reviewer = reviewer;
+    evidence.reviewerCandidate = {
+      ...candidate,
+      actorId: reviewer.actorId,
+      tool: reviewer.tool,
+      vendor: undefined,
+      model: reviewer.model,
+      modelFamily: reviewer.modelFamily,
+    };
+  }
+  return evidence;
 }

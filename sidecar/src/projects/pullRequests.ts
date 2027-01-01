@@ -13,14 +13,14 @@ export type PullRequestReading =
   | (PrSnapshot & { status: 'ok'; review: string })
   | { status: 'no-gh' | 'signed-out' | 'no-pr' };
 export interface PullRequestPort {
-  view(target: string, cwd?: string, details?: boolean): Promise<PullRequestReading>;
+  view(target: string, cwd?: string, details?: boolean, repo?: string): Promise<PullRequestReading>;
 }
 export function ghPullRequests(gh = 'gh'): PullRequestPort {
   const run = ghRunner(gh);
   return {
-    async view(target, cwd, details) {
+    async view(target, cwd, details, repo) {
       try {
-        const json = await viewPr(run, target, cwd);
+        const json = await viewPr(run, target, cwd, undefined, repo);
         if (!details || !cwd) return readPullRequest(json);
         try {
           const snapshot = await enrichPr(run, cwd, json);

@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { GitPullRequest, Minus } from '@droidex/icons';
 import {
   canonicalPrUrl,
@@ -25,12 +25,12 @@ import { ARTIFACT_KIND_META } from '../library/libraryFormat';
 import { PanelSection, PanelText } from './PanelSection';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { leadIsRunning, workerIsRunning } from './projectActivity';
-import { readProjectFile } from './projectCommands';
+import { acceptProjectTask, readProjectFile } from './projectCommands';
 import { handoffPath } from './handoffFile';
 import { workerAgent } from './projectNames';
 import { workerStatus } from './statusWords';
 import { useModelName, useTaskPullRequest } from './TaskBadges';
-import { shownTaskState } from './taskGroups';
+import { shownTaskState, type ShownTaskState } from './taskGroups';
 import type { ContextRead } from './projectContext';
 import { StartsWith } from './StartsWith';
 import { reportLine, taskSteps } from './taskSteps';
@@ -79,8 +79,10 @@ export function TaskView({
   const waitsFor = task.waitsFor
     ?.map((id) => project.tasks.find((other) => other.id === id)?.title ?? 'another task')
     .join(', ');
-  const notStarted = waitsFor ? `Waits for ${waitsFor}` : 'Not started yet';
   const state = shownTaskState(task);
+  let notStarted = waitsFor ? `Waits for ${waitsFor}` : 'Not started yet';
+  if (task.cancelled) notStarted = 'Never started';
+  const check = checkStep(task, state, leadRunning);
   const reports = task.workers.filter((worker) => worker.reportedAt !== undefined);
   const cleanups = task.workers.flatMap((worker) => worker.cleanup ?? []);
 
@@ -154,25 +156,10 @@ export function TaskView({
           )}
           <PullRequestSteps project={project} workers={runs.map(({ worker }) => worker)} />
           <Step
-            mark={
-              <Mark
-                status={
-                  state === 'done'
-                    ? 'settled'
-                    : state === 'checking' && leadRunning
-                      ? 'working'
-                      : 'ready'
-                }
-              />
-            }
-            title="The lead checks"
-            says={
-              state === 'done'
-                ? `Accepted${task.resolvedAt ? ` ${formatRelativeTime(task.resolvedAt)}` : ''}`
-                : state === 'checking' && leadRunning
-                  ? 'The lead is checking the result'
-                  : 'Not checked yet'
-            }
+            mark={<Mark status={check.mark} />}
+            title={check.title}
+            says={check.says}
+            warm={task.unaccepted}
           >
             {task.resolvedSummary && (
               <p className="pt-1 text-body text-primary">{task.resolvedSummary}</p>
@@ -180,6 +167,7 @@ export function TaskView({
             {spec?.doneWhen && (
               <p className="pt-1 text-body text-muted">Done when: {spec.doneWhen}</p>
             )}
+            {task.unaccepted && <AcceptButton projectId={project.id} taskId={task.id} />}
             {onOpenConditions && (
               <Button
                 variant="ghost"
@@ -238,6 +226,56 @@ export function TaskView({
           {cleanup.state === 'kept' ? `Worktree kept: ${cleanup.reason}` : 'Worktree removed'}
         </PanelText>
       ))}
+    </div>
+  );
+}
+
+/* The last step: the lead's check, or how the task was closed without one. */
+function checkStep(
+  { cancelled, unaccepted, resolvedAt }: ProjectTaskView,
+  state: ShownTaskState,
+  leadRunning: boolean,
+): { title: string; says: string; mark: GlyphStatus } {
+  const when = resolvedAt ? ` ${formatRelativeTime(resolvedAt)}` : '';
+  if (cancelled) return { title: 'Outcome', says: `Cancelled${when}`, mark: 'interrupted' };
+  if (unaccepted)
+    return { title: 'Acceptance', says: `Done${when}, not accepted yet`, mark: 'settled' };
+  // The user may have been the one to accept it, so no one is named.
+  if (state === 'done') return { title: 'Acceptance', says: `Accepted${when}`, mark: 'settled' };
+  const title = 'The lead checks';
+  if (state === 'checking' && leadRunning)
+    return { title, says: 'The lead is checking the result', mark: 'working' };
+  return { title, says: 'Not checked yet', mark: 'ready' };
+}
+
+function AcceptButton({ projectId, taskId }: { projectId: string; taskId: string }) {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string>();
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1 pt-1">
+      <Button
+        size="sm"
+        busy={sending}
+        loading={sending}
+        onClick={() => {
+          setSending(true);
+          setError(undefined);
+          acceptProjectTask(projectId, taskId)
+            .catch((cause: unknown) => {
+              setError(cause instanceof Error ? cause.message : String(cause));
+            })
+            .finally(() => {
+              setSending(false);
+            });
+        }}
+      >
+        Mark accepted
+      </Button>
+      {error && (
+        <p role="alert" className="break-words text-caption text-danger">
+          Couldn&apos;t mark it accepted: {error}
+        </p>
+      )}
     </div>
   );
 }

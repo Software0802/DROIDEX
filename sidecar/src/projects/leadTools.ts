@@ -1130,19 +1130,27 @@ export function leadTools(
     ),
     define(
       'resolve_task',
-      'Finish a task after verifying its done-when check and ending all active workers.',
+      'Finish a task after verifying its done-when check and ending all active workers. With cancelled, close a task that will not be done.',
       z.object({
         task,
         summary: line(600).describe(`Keep it under 400 characters. ${PROJECT_PROSE_GUIDE}`),
+        cancelled: z
+          .boolean()
+          .optional()
+          .describe(
+            'The task is dropped, not done. It needs no worker, done-when or dependency; tasks that depend on it do not start.',
+          ),
       }),
-      async ({ task: id, summary }, record) => {
+      async ({ task: id, summary, cancelled }, record) => {
         projects.assertActionAllowed(projectId, {
           kind: 'resolve_task',
           taskId: id,
           text: summary,
         });
         const { plan } = await taskFor(record, id);
-        return projects.resolveTask(projectId, id, summary.trim(), plan.version, current);
+        return projects.resolveTask(projectId, id, summary.trim(), plan.version, current, {
+          cancelled,
+        });
       },
     ),
     define(

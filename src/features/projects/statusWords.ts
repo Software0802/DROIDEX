@@ -78,7 +78,7 @@ export function taskStatus(
   const state = shownTaskState(task);
   switch (state) {
     case 'done':
-      return quiet(task.resolvedSummary ?? 'Done', 'settled');
+      return closedStatus(task);
     case 'working': {
       const worker = runner ?? task.workers.findLast(({ state }) => state === 'working');
       const harness = worker ? ` on ${PROVIDER_LABELS[worker.harness]}` : '';
@@ -101,6 +101,14 @@ export function taskStatus(
     case 'paused':
       return quiet(stuckReport(task) ?? 'Paused', 'interrupted');
   }
+}
+
+/** A closed task says how it was closed when that was not the lead's or the user's yes. */
+function closedStatus({ cancelled, unaccepted, resolvedSummary }: ProjectTaskView): StatusWords {
+  const summary = resolvedSummary ?? 'Done';
+  if (cancelled) return quiet(`Cancelled · ${summary}`, 'interrupted');
+  if (unaccepted) return { ...quiet(`Not accepted · ${summary}`, 'settled'), tone: 'warning' };
+  return quiet(summary, 'settled');
 }
 
 // The worker view names the harness beside it, so a working worker's words need not.

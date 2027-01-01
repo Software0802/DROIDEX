@@ -267,6 +267,7 @@ function unfinishedDependencies(
           (task) =>
             task.id === id &&
             task.state === 'done' &&
+            !task.cancelled &&
             task.verificationStatus !== 'stale-revision' &&
             task.verificationStatus !== 'new-commits-after-verification' &&
             areTaskBoundConditionsSatisfied(conditions, id),
@@ -445,7 +446,7 @@ export function checkPlanEdits(
     if (old && state === 'done' && next.doneWhen !== old.doneWhen)
       throw new Error(`${task.id} is done; its done-when stays as it was.`);
     if (
-      (state === 'done' || task.workers.some(holdsSlot)) &&
+      ((state === 'done' && !task.cancelled) || task.workers.some(holdsSlot)) &&
       isBlocked(record.tasks, next, record.conditions)
     )
       throw new Error(`${task.id} has already started and cannot wait for unfinished work.`);
@@ -845,62 +846,64 @@ export function projectView(
     ...(record.mark && { mark: record.mark }),
     lead: record.lead,
     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
-    tasks: record.tasks.map(
-      ({ id, title: planTitle, state, workers, resolvedSummary, resolvedAt, dependsOn }) => {
-        const title = planTitle ?? id;
-        const waitsFor =
-          state === 'done'
-            ? []
-            : unfinishedDependencies(record.tasks, { dependsOn }, record.conditions);
-        return {
-          id,
-          title,
-          state,
-          ...(resolvedSummary && { resolvedSummary }),
-          ...(resolvedAt && { resolvedAt }),
-          ...(dependsOn?.length && { dependsOn }),
-          ...(waitsFor.length > 0 && { waitsFor }),
-          workers: workers.map(
-            ({
-              id,
-              title: workerTitle,
-              label,
-              harness,
-              state,
-              modelId,
-              appSessionId,
-              pullRequestUrl,
-              lastReport,
-              reportedAt,
-              changedFiles,
-              worktree,
-              baseCommit,
-              cleanup,
-            }) => ({
-              id,
-              title: workerTitle ?? title,
-              label,
-              harness,
-              state,
-              ...(modelId && { modelId }),
-              ...(appSessionId && { appSessionId }),
-              ...(pullRequestUrl && { pullRequestUrl }),
-              ...(lastReport && { lastReport }),
-              ...(reportedAt !== undefined && { reportedAt }),
-              ...(changedFiles !== undefined && { changedFiles }),
-              // Its chat has moved, where a diff from this base would show others' work.
-              ...(worktree && baseCommit && cleanup?.state !== 'removed' && { baseCommit }),
-              // Turned off, nothing rechecks it, so the reason would go stale.
-              ...(cleanup?.state === 'kept' && record.autoCleanup !== false && { cleanup }),
-              ...(record.dispatch?.routes[id] && { route: record.dispatch.routes[id] }),
-              ...(cleanup?.state === 'removed' && {
-                cleanup: { state: cleanup.state, bytes: cleanup.bytes },
-              }),
+    tasks: record.tasks.map((task) => {
+      const { id, title: planTitle, state, workers, resolvedSummary, resolvedAt } = task;
+      const { dependsOn, cancelled, unaccepted } = task;
+      const title = planTitle ?? id;
+      const waitsFor =
+        state === 'done'
+          ? []
+          : unfinishedDependencies(record.tasks, { dependsOn }, record.conditions);
+      return {
+        id,
+        title,
+        state,
+        ...(resolvedSummary && { resolvedSummary }),
+        ...(resolvedAt && { resolvedAt }),
+        ...(cancelled && { cancelled }),
+        ...(unaccepted && { unaccepted }),
+        ...(dependsOn?.length && { dependsOn }),
+        ...(waitsFor.length > 0 && { waitsFor }),
+        workers: workers.map(
+          ({
+            id,
+            title: workerTitle,
+            label,
+            harness,
+            state,
+            modelId,
+            appSessionId,
+            pullRequestUrl,
+            lastReport,
+            reportedAt,
+            changedFiles,
+            worktree,
+            baseCommit,
+            cleanup,
+          }) => ({
+            id,
+            title: workerTitle ?? title,
+            label,
+            harness,
+            state,
+            ...(modelId && { modelId }),
+            ...(appSessionId && { appSessionId }),
+            ...(pullRequestUrl && { pullRequestUrl }),
+            ...(lastReport && { lastReport }),
+            ...(reportedAt !== undefined && { reportedAt }),
+            ...(changedFiles !== undefined && { changedFiles }),
+            // Its chat has moved, where a diff from this base would show others' work.
+            ...(worktree && baseCommit && cleanup?.state !== 'removed' && { baseCommit }),
+            // Turned off, nothing rechecks it, so the reason would go stale.
+            ...(cleanup?.state === 'kept' && record.autoCleanup !== false && { cleanup }),
+            ...(record.dispatch?.routes[id] && { route: record.dispatch.routes[id] }),
+            ...(cleanup?.state === 'removed' && {
+              cleanup: { state: cleanup.state, bytes: cleanup.bytes },
             }),
-          ),
-        };
-      },
-    ),
+          }),
+        ),
+      };
+    }),
     ...(stoppedStarts.length > 0 && { stoppedStarts }),
     waiting: record.waiting.map((item) => ({
       id: item.id,
@@ -1298,6 +1301,8 @@ export function validateTaskResolution(params: {
   conditions?: readonly AcceptanceCondition[];
   leadSelfDeliverable?: boolean;
   hasVerifiedEvidence?: boolean;
+  /** Closing a task that will not be done asks only that nothing still runs on it. */
+  cancelled?: boolean;
 }): ProjectTask {
   const { record, tasks, taskId, leadSelfDeliverable, hasVerifiedEvidence } = params;
   const effectiveConditions = params.conditions ?? record.conditions;
@@ -1314,6 +1319,7 @@ export function validateTaskResolution(params: {
     throw new Error(
       `${taskId} still has active worker ${active.id} (${active.state}). Wait for it to report or end it with interrupt_agent first.`,
     );
+  if (params.cancelled) return task;
   if (isBlocked(tasks, task, effectiveConditions))
     throw new Error(`${taskId} still has unresolved dependencies.`);
   if (!areTaskBoundConditionsSatisfied(effectiveConditions, taskId)) {

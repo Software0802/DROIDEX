@@ -26,7 +26,7 @@ function newsOf(project: ProjectView): { key: string; body: string }[] {
     }));
   if (project.notify !== 'done') return waiting;
   const done = project.tasks
-    .filter((task) => task.state === 'done')
+    .filter((task) => task.state === 'done' && !task.cancelled)
     .map((task) => ({ key: task.id, body: `${task.title} is done.` }));
   return [...waiting, ...done];
 }

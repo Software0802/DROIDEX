@@ -50,6 +50,10 @@ export interface ProjectTask {
   handoffFrom?: string;
   resolvedSummary?: string;
   resolvedAt?: number;
+  /** Closed without being done, so nothing that depends on it may start. */
+  cancelled?: true;
+  /** DROIDEX marked it done on its merged pull request; the user has not accepted it. */
+  unaccepted?: true;
   pendingQuestion?: string;
   rescue?: ProjectRescue;
   /** Monotonic revision incremented when task specification (doneWhen/dependsOn/assumptions) changes. */

@@ -345,10 +345,20 @@ own worktree. If that checkout is removed, the list is empty. A handoff's
 `changed` items link to matching diffs, including paths with spaces and paths
 wrapped in backticks.
 
-Only the lead can mark a task done with `resolve_task`. After at least one
-worker has run, all active workers have finished or ended, and any open
-decisions are cleared, the lead verifies the plan's done-when check and
-records a one-line summary. That resolution can unblock later tasks.
+A task is done in one of three ways, and each can unblock or hold later tasks.
+
+- The lead marks it done with `resolve_task`. At least one worker has run, all
+  active workers have finished or ended, and any open decisions are cleared; the
+  lead verifies the plan's done-when check and records a one-line summary.
+- DROIDEX marks it done itself once its workers have all finished or stopped and
+  its pull request has merged into the Project branch with at least one check,
+  none failing or running, and nothing the workers committed left outside it.
+  The same dependency, condition and open-item checks apply. It reads GitHub when
+  the last worker reports, when DROIDEX starts and every three minutes. The task
+  shows as not accepted until the user chooses **Mark accepted**.
+- The lead closes a task that will not be made with `resolve_task` and
+  `cancelled`. It needs no worker. It leaves Up next for Done as Cancelled, and
+  tasks that depend on it do not start until the lead changes their dependencies.
 
 ## Waking the lead
 
@@ -368,6 +378,8 @@ what `ProjectService` has saved, so a restart picks up where it stopped.
   it sees. The wake then fires once, and clears, when checks that had not passed
   pass, when one fails, when the review decision changes, or when the pull
   request is merged or closed. A missing or signed-out `gh` is reported once instead of on every poll.
+- The same poll runs while a task whose workers have all finished is not yet
+  done, to notice its pull request merging.
 - A Project with nothing to wait for has no timer, no poll and makes no model
   call.
 

@@ -14,3 +14,10 @@ useradd --create-home --shell /bin/bash agents
 # The packaged program refuses to run as Node, so the caller mounts a bare node
 # binary to run the installed service with. It is not on PATH.
 runuser -l agents -c '/driver/node /tools/agents-check.mjs'
+# The welcome page then asks for each sign-in to be typed into a terminal, which
+# opens a login shell: every command has to be found there.
+for command in droid claude codex devin opencode copilot grok agy; do
+  runuser -l agents -c "bash -ic 'command -v $command'" ||
+    { echo "FAILED: a terminal does not find $command" >&2; exit 1; }
+done
+echo 'every agent command is on the terminal PATH'

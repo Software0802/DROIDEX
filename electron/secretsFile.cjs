@@ -14,7 +14,9 @@ function keychainProblem(safeStorage) {
     !safeStorage.isEncryptionAvailable() ||
     safeStorage.getSelectedStorageBackend?.() === 'basic_text'
   ) {
-    return 'Secrets need the system keychain. Unlock it and restart DROIDEX.';
+    return process.platform === 'linux'
+      ? 'Secrets need a system keyring. Install or unlock GNOME Keyring or KWallet, then restart DROIDEX.'
+      : 'Secrets need the system keychain. Unlock it and restart DROIDEX.';
   }
   return null;
 }

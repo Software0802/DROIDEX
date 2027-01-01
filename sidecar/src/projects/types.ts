@@ -579,6 +579,10 @@ export interface ProjectRecord {
   notify?: ProjectNotify;
   /** Absent on Projects from before memory was tidied, which never tidy by themselves. */
   tidy?: ProjectTidy;
+  /** The full ref new tasks start from. Unset, they start from the Project branch. */
+  baseBranch?: string;
+  /** Canonical folders besides their own checkout that members may change. */
+  extraFolders?: string[];
   lead: ProjectLead;
   /** Replaced leads that had a chat, oldest first. */
   earlierLeads?: StartedLead[];

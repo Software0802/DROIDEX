@@ -6,7 +6,7 @@ import {
   classifyApproval,
   requestsSandboxAccess,
   worktreeGateContext,
-  type ApprovalGate,
+  type MemberGate,
   type GateApproval,
 } from './projects/gateApproval.js';
 import type { PrimaryTurnState } from './PrimaryTurnState.js';
@@ -182,7 +182,9 @@ export class SessionInteractions {
     route(
       appSessionId: string,
       approval: ProviderApprovalRequest,
-    ): ApprovalGate | ProjectReview | undefined;
+    ): MemberGate | ProjectReview | undefined;
+    /** Whether a worker's step edits a file outside the folders it may change. */
+    outsideFolders(appSessionId: string, approval: GateApproval): boolean;
   };
   /** The user's answer to a request, from a window, as it settles. */
   onPermissionAnswered?: (request: PermissionRequest, outcome: PermissionOutcome) => void;
@@ -276,11 +278,10 @@ export class SessionInteractions {
         // PreToolUse observes every step. Only an actual request needs the lead's decision.
         if (source !== 'observation' && this.projectGate?.delegates(live.summary.appSessionId))
           return true;
+        const step = { request: { kind, raw }, confirmationType: kind };
         return (
-          classifyApproval(
-            { request: { kind, raw }, confirmationType: kind },
-            worktreeGateContext(live.summary.cwd),
-          ) !== 'none'
+          classifyApproval(step, worktreeGateContext(live.summary.cwd)) !== 'none' ||
+          !!this.projectGate?.outsideFolders(live.summary.appSessionId, step)
         );
       },
       sessionFolder: () => {

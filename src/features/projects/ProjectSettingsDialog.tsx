@@ -1,5 +1,5 @@
 import { lazy, useState } from 'react';
-import { Bell, Brain, Lock, Settings, X } from '@droidex/icons';
+import { Bell, Brain, GitBranch, Lock, Settings, X } from '@droidex/icons';
 import type { ProjectDetailView, ProjectView } from '@droidex/protocol';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
@@ -48,14 +48,19 @@ const ProjectAccessPage = lazy(async () => ({
   default: (await import('./ProjectAccessPage')).ProjectAccessPage,
 }));
 
+const ProjectEnvironmentPage = lazy(async () => ({
+  default: (await import('./ProjectEnvironmentPage')).ProjectEnvironmentPage,
+}));
+
 const PAGES = {
   general: { label: 'General', icon: Settings, Page: GeneralPage },
   memory: { label: 'Memory', icon: Brain, Page: ProjectMemoryPage },
   access: { label: 'Access', icon: Lock, Page: ProjectAccessPage },
+  environment: { label: 'Environment', icon: GitBranch, Page: ProjectEnvironmentPage },
   notifications: { label: 'Notifications', icon: Bell, Page: ProjectNotificationsPage },
 } as const;
 
-const PAGE_ORDER = ['general', 'memory', 'access', 'notifications'] as const;
+const PAGE_ORDER = ['general', 'memory', 'access', 'environment', 'notifications'] as const;
 
 /* The Project's own settings. The lead's harness and model remain the
    composer's to pick, and archiving and deleting live in the Project's menu. */

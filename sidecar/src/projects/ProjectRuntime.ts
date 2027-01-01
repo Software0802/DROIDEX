@@ -52,10 +52,12 @@ import {
   recordedPermissionPrompt,
   singleShellCommand,
   withoutOwnFolder,
-  type ApprovalGate,
+  type MemberGate,
+  type GateApproval,
 } from './gateApproval.js';
 import type { GateKind } from './gateNet.js';
-import type { ControlledActionKind } from './projectRestrictions.js';
+import { heldGateKind, type ControlledActionKind } from './projectRestrictions.js';
+import { MemberFolders, startingPoint } from './projectEnvironment.js';
 import { classifyHarnessFailure, type HarnessFailure } from './harnessFailures.js';
 import {
   launchWorker,
@@ -192,6 +194,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private readonly leftWorking = new Set<string>();
   private readonly startingWorkers = new Set<string>();
   private readonly updatingCheckouts = new Map<string, Promise<void>>();
+  private readonly memberFolders: MemberFolders;
   private readonly mergedWorktrees: MergedWorktreeCleanup;
   private readonly desk: DispatchDesk;
   private readonly doneAutoFixes = new Map<
@@ -231,7 +234,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     string,
     { appSessionId: string; providerSessionId?: string }
   >();
-
   private readonly gh: GhRunner = ghRunner();
 
   constructor(
@@ -268,6 +270,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       (url) => this.prWatch?.watching(url) ?? false,
     );
     manager.projectInteractions.consumeProjectGrant = this.consumeGrant;
+    this.memberFolders = new MemberFolders(projects);
     manager.projectInteractions.projectGate = this.projectGate;
     manager.projectInteractions.onPermissionAnswered = this.permissionAnswered;
     this.sessions.onWorkerStop = this.stopWorkerGates;
@@ -792,6 +795,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     },
     route: (appSessionId: string, approval: ProviderApprovalRequest) =>
       this.routeWorkerApproval(appSessionId, approval),
+    outsideFolders: (appSessionId: string, approval: GateApproval) =>
+      !!this.memberFolders.gate(this.findWorker(appSessionId), approval),
   };
 
   private permissionLead(projectId: string) {
@@ -990,19 +995,13 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         review.cancel();
   }
 
-  private gateOf(worker: FoundWorker, approval: ProviderApprovalRequest): ApprovalGate {
+  private gateOf(worker: FoundWorker, approval: ProviderApprovalRequest): MemberGate {
     const base = classifyApproval(approval, this.gateContext(worker));
     if (base !== 'none') return base;
+    const outside = this.memberFolders.gate(worker, approval);
+    if (outside) return outside;
     const restriction = this.evaluateWorkerApprovalRestriction(worker, approval);
     return restriction.blocked ? restriction.gate : (restriction.hold ?? 'none');
-  }
-
-  private heldGateKind(projectId: string): GateKind {
-    const kinds = new Set(this.projects.activeRestrictions(projectId).map((rule) => rule.kind));
-    if (kinds.has('no-delete')) return 'delete';
-    if (kinds.has('no-publish')) return 'deploy';
-    if (kinds.has('no-merge')) return 'merge-to-main';
-    return 'send-outside';
   }
 
   private evaluateWorkerApprovalRestriction(
@@ -1042,7 +1041,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             blocked: false,
             // The user decides: the command may reach past what was forbidden.
             hold: {
-              kind: this.heldGateKind(worker.projectId),
+              kind: heldGateKind(this.projects.activeRestrictions(worker.projectId)),
               detail: cats.detail ?? (approval.request.detail || approval.request.title),
             },
           }
@@ -1151,7 +1150,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     taskId: string,
     task: ProjectWorker,
     requestId: string,
-    gate: Exclude<ApprovalGate, 'none'>,
+    gate: Exclude<MemberGate, 'none'>,
   ): Promise<void> {
     const { appSessionId: appSessionId, assignmentId } = task;
     if (!appSessionId || !assignmentId) return;
@@ -2496,6 +2495,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       });
     this.startingWorkers.add(key);
     try {
+      this.memberFolders.start(projectId, input.workerId);
       let workspace;
       if (input.queue && !existing && !input.reviewBase) {
         // Cut the branch after its prerequisites land, from the updated integration checkout.
@@ -2530,7 +2530,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         created = await createThreadWorkspace({
           cwd: record.cwd,
           title: input.taskId,
-          base: input.reviewBase,
+          base: input.reviewBase ?? (await startingPoint(record, !skipRemoteFetch)),
           branch: `project-${projectId.slice(0, 8)}-${input.taskId}-${input.workerId}`,
         });
         workspace = { worktree: created.cwd, branch: created.branch };

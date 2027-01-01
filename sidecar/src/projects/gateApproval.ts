@@ -56,6 +56,8 @@ export function checkedOutBranch(dir: string) {
 }
 
 export type ApprovalGate = 'none' | 'unreadable' | { kind: GateKind; detail: string };
+/** A Project member is also held at a file edit beyond the folders it may change. */
+export type MemberGate = ApprovalGate | { kind: 'outside-folders'; detail: string };
 
 const userOnly = new Set([
   'spec',
@@ -78,7 +80,9 @@ function filePrompt(value: unknown): GatePrompt {
     file?.type,
     file?.action,
   ].includes('delete');
+  const movedTo = objectValue(file?.kind)?.move_path;
   const paths = [file?.path, file?.filePath, file?.fileName, file?.relativePath, file?.movePath];
+  paths.push(movedTo);
   return {
     toolKind: deleting ? 'delete' : 'edit',
     filePaths: uniqueStrings(paths.map(trimmedString)),

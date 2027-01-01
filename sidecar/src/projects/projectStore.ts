@@ -543,6 +543,8 @@ const recordShape = {
     })
     .strict()
     .optional(),
+  baseBranch: text.optional(),
+  extraFolders: z.array(text).optional(),
   lead: z
     .object({
       provider: z.enum(PROVIDER_KINDS),
@@ -1076,6 +1078,8 @@ const RECORD_FIELDS_LEGACY_DROPS = [
   'models',
   'notify',
   'tidy',
+  'baseBranch',
+  'extraFolders',
   'dispatch',
   'conditionRevision',
   'conditions',

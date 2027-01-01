@@ -39,7 +39,7 @@ import {
 } from './dispatchRouting.js';
 import { addStop, placeWork, stopFor } from './dispatchStops.js';
 import { shipsChange, stepLine } from './workSteps.js';
-import type { ApprovalGate } from './gateApproval.js';
+import type { MemberGate } from './gateApproval.js';
 import type { PullRequestPort } from './pullRequests.js';
 import { failureOffer, moveChoices, moveTargets } from './failureOffers.js';
 import { effortFor } from './sessions.js';
@@ -79,7 +79,7 @@ import type {
 import { harnessNames as names } from '../providers/harnessNames.js';
 
 type Pending = { requestId: string; summary: string } & (
-  | { kind: 'permission'; gate: Exclude<ApprovalGate, 'none'> }
+  | { kind: 'permission'; gate: Exclude<MemberGate, 'none'> }
   | { kind: 'permission'; gate: 'none'; inspect(): unknown }
   | { kind: 'question'; options: string[] }
 );
@@ -583,6 +583,9 @@ export function leadTools(
       record.integrationBranch &&
       (!placed || shipsChange(placed.shape.kind)) &&
       `Open pull requests against ${record.integrationBranch}, the Project's integration branch.`;
+    const foldersNote =
+      record.extraFolders &&
+      `The user also lets you change files in: ${record.extraFolders.join(', ')}.`;
     const provider = placed?.chosen.harness ?? previous?.harness;
     if (!provider) throw new Error(`${id} has no worker to restart.`);
     const login = placed ? placed.chosen.profile : profile;
@@ -661,6 +664,7 @@ export function leadTools(
                 reviewNote,
                 attemptNote(task, input.escalate_from),
                 pullRequestNote,
+                foldersNote,
                 input.context?.trim(),
                 placed?.shape.basis && (await basisNote(placed.shape.basis)),
               ]

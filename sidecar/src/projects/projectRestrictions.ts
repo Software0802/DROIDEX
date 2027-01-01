@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { GateKind } from '@droidex/protocol';
 
 import { PROJECT_STORAGE_FORMAT_VERSION } from './projectIsolation.js';
 import type {
@@ -917,4 +918,13 @@ export class ProjectRestrictionCoordinator {
     else delete next.downgradeProtection;
     return { next, ruleRevision };
   }
+}
+
+/** The gate that stands for a step held only because a restriction could not be checked. */
+export function heldGateKind(rules: readonly ProjectRestriction[]): GateKind {
+  const kinds = new Set(rules.map((rule) => rule.kind));
+  if (kinds.has('no-delete')) return 'delete';
+  if (kinds.has('no-publish')) return 'deploy';
+  if (kinds.has('no-merge')) return 'merge-to-main';
+  return 'send-outside';
 }

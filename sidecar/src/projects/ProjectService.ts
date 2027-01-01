@@ -39,7 +39,7 @@ import {
 } from './projectAccess.js';
 import type { LibraryReach } from '../library/libraryReach.js';
 import { fileVersion, ProjectFolder, workerFolder } from './projectFolder.js';
-import type { ApprovalGate } from './gateApproval.js';
+import type { MemberGate } from './gateApproval.js';
 import { copyProjectFileReadOnly, CrossProjectAccessError } from './projectIsolation.js';
 import {
   previewProjectWorktreesReadOnly,
@@ -93,6 +93,7 @@ import {
   type TrustedUserMessageInput,
   type TrustedUserMessageResult,
 } from './projectRestrictions.js';
+import { environmentChanged, readEnvironment } from './projectEnvironment.js';
 import { changedPreferences } from './projectPreferences.js';
 import { newTidy } from './projectTidy.js';
 import {
@@ -219,9 +220,15 @@ export function gateAsk(text: string): string {
 
 // A held step's first line is the wait line, which the Project and the Bot read, so
 // it says what and why in plain words. The command is for the approval card only.
-function heldStepText(who: string, gate: Exclude<ApprovalGate, 'none'>, detail: string): string {
+function heldStepText(who: string, gate: Exclude<MemberGate, 'none'>, detail: string): string {
   if (gate === 'unreadable')
     return `${who} needs your approval: DROIDEX could not tell what this step would do.`;
+  if (gate.kind === 'outside-folders')
+    return [
+      `${who} wants to change a file outside its folders, which only you can allow.`,
+      `File: ${gate.detail}`,
+      'Why: it is not in the folders this Project may change. Allowing it covers this one step.',
+    ].join('\n');
   // The whole request where it holds the command, so the card shows it once.
   const command = detail.includes(gate.detail) ? detail : gate.detail;
   return [
@@ -1061,8 +1068,22 @@ export class ProjectService {
     });
   }
 
+  async environment(projectId: string) {
+    return readEnvironment(this.record(projectId));
+  }
+
+  /** The Project's own files a member may edit: its task's and the shared notes. */
+  memberFiles(projectId: string, taskId: string): string[] {
+    const folder = this.folder.folder(projectId);
+    return [join(folder, 'tasks', taskId), join(folder, 'notes')];
+  }
+
   setPreferences(projectId: string, change: ProjectPreferenceChange): Promise<ProjectView> {
     return this.change(async () => {
+      if (change.kind !== 'model' && change.kind !== 'notify') {
+        const changed = await environmentChanged(this.record(projectId), change);
+        return this.view(await this.replace(changed));
+      }
       const { record, tell } = changedPreferences(this.record(projectId), change);
       // An archived Project takes no wake.
       const wake = tell && record.archivedAt === undefined && this.leadWake('report', tell);
@@ -2416,7 +2437,7 @@ export class ProjectService {
     taskId: string,
     worker: ProjectWorker,
     { requestId, detail, diff, access }: WorkerRequest,
-    gate: Exclude<ApprovalGate, 'none'>,
+    gate: Exclude<MemberGate, 'none'>,
   ) {
     return this.change(async () => {
       const record = this.find(projectId);

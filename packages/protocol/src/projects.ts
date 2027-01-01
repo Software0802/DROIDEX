@@ -16,6 +16,7 @@ import type {
   projectViewSchema,
   projectDetailViewSchema,
   projectContextSchema,
+  projectEnvironmentSchema,
   projectCleanupPreviewEntrySchema,
   projectFileEntrySchema,
   unreadableProjectSchema,
@@ -184,6 +185,11 @@ export type ProjectPreferenceChange = z.infer<typeof projectPreferenceChangeSche
 export type ProjectRole = Extract<ProjectPreferenceChange, { kind: 'model' }>['role'];
 
 export type ProjectContext = z.infer<typeof projectContextSchema>;
+export type ProjectEnvironment = z.infer<typeof projectEnvironmentSchema>;
+export type ProjectEnvironmentChange = Extract<
+  ProjectPreferenceChange,
+  { kind: 'base' | 'add-folder' | 'remove-folder' }
+>;
 export type ProjectContextItem = ProjectContext['every'][number];
 export type ProjectContextNote = ProjectContext['notes'][number];
 
@@ -477,6 +483,12 @@ export type ProjectCommand =
       requestId: string;
       projectId: string;
       appSessionId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.environment.read';
+      requestId: string;
+      projectId: string;
       clientProtocolVersion?: number;
     }
   | {

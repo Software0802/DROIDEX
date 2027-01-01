@@ -16,8 +16,9 @@ import { TAG_KEY_LABEL } from './boardKeys';
 import { kitNotes, kitNotesLabel, kitNotesSummary } from './designSystemRule';
 import type { CanvasDiagnostic, CanvasFrame } from '@droidex/protocol';
 import { splitVariantName } from './variantRequests';
+import { ALT_MODIFIER_LABEL, keysLabel } from '../../lib/shortcuts';
 
-const KEYS_HINT = 'Arrows move between frames; ⌥ and an arrow nudge it, ⇧ for ten';
+const KEYS_HINT = `Arrows move between frames; ${ALT_MODIFIER_LABEL} and an arrow nudge it, ${keysLabel('⇧', 'Shift')} for ten`;
 
 export function FrameLabel({
   ref,

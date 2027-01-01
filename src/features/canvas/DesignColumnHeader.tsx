@@ -17,7 +17,7 @@ import { Button } from '../../components/ui/Button';
 import { Menu } from '../../components/ui/Menu';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { shallowEqual, useStoreDispatch, useStoreSelector } from '../../hooks/useStore';
-import { opensInNewTab } from '../../lib/shortcuts';
+import { opensInNewTab, PRIMARY_MODIFIER_LABEL } from '../../lib/shortcuts';
 import { TAG_KEY_LABEL } from './boardKeys';
 import { useBoardOnScreen } from './boardOnScreen';
 import { chatTitles, searchCanvases } from './canvasChats';
@@ -175,7 +175,11 @@ function ChatsOnCanvas({
             role="menuitemradio"
             aria-checked={id === appSessionId}
             disabled={!reachable}
-            title={reachable ? 'Click to switch, ⌘-click to open in a new tab' : undefined}
+            title={
+              reachable
+                ? `Click to switch, ${PRIMARY_MODIFIER_LABEL}-click to open in a new tab`
+                : undefined
+            }
             onClick={(event: MouseEvent) => {
               inNewTab.current = opensInNewTab(event);
             }}

@@ -9,6 +9,7 @@
 import { UTILITY_TOOL_SHORTCUT_KEYS } from './keyboardShortcuts';
 
 const APPLE = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac OS X');
+const LINUX = typeof navigator !== 'undefined' && navigator.userAgent.includes('Linux');
 
 export type ShortcutAction =
   | 'toggleSidebar'
@@ -50,7 +51,12 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { action: 'openSearch', label: 'Search chats', defaultChord: 'Meta+Shift+F' },
   { action: 'openSettings', label: 'Open settings', defaultChord: 'Meta+,' },
   { action: 'newTab', label: 'New tab', defaultChord: 'Meta+T' },
-  { action: 'newDesignTab', label: 'New design', defaultChord: 'Meta+Alt+T' },
+  // Ctrl+Alt+T opens the system terminal on Ubuntu before any app sees it.
+  {
+    action: 'newDesignTab',
+    label: 'New design',
+    defaultChord: LINUX ? 'Meta+Alt+N' : 'Meta+Alt+T',
+  },
   { action: 'closeTab', label: 'Close tab', defaultChord: 'Meta+W' },
   { action: 'reopenClosedTab', label: 'Reopen closed tab', defaultChord: 'Meta+Shift+T' },
   { action: 'nextTab', label: 'Next tab', defaultChord: 'Meta+Shift+]' },
@@ -70,6 +76,18 @@ export const PRIMARY_MODIFIER_LABEL = APPLE ? '⌘' : 'Ctrl';
 
 /** How the Option key is written on this platform: Alt off the Mac. */
 export const ALT_MODIFIER_LABEL = APPLE ? '⌥' : 'Alt';
+
+/** A key hint that Apple keyboards and others write differently. */
+export const keysLabel = (apple: string, other: string) => (APPLE ? apple : other);
+
+/** Whether Ctrl+Shift+C and V are this keyboard's terminal copy and paste. */
+export const terminalClipboardAction = (
+  event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>,
+): 'copy' | 'paste' | null => {
+  if (!LINUX || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return null;
+  if (event.code === 'KeyC') return 'copy';
+  return event.code === 'KeyV' ? 'paste' : null;
+};
 
 export function defaultChordFor(action: ShortcutAction): string {
   return (

@@ -7,6 +7,8 @@ import { SectionHeader } from '../../components/ui/SectionHeader';
 import { Select } from '../../components/ui/Select';
 import { dictationApi, type DictationKey, type DictationSettings as Settings } from './api';
 import { refreshDictation, saveDictationSettings } from './runtime';
+import { keysLabel } from '../../lib/shortcuts';
+import { hostNoun } from '../../lib/hostComputer';
 
 export default function DictationSettings() {
   const api = dictationApi();
@@ -139,7 +141,7 @@ export default function DictationSettings() {
       <Card className="mb-8">
         <SettingRow
           label="Voice input"
-          description="Speak into any chat without sending automatically. Speech stays on this Mac. Add punctuation yourself."
+          description={`Speak into any chat without sending automatically. Speech stays on this ${hostNoun()}. Add punctuation yourself.`}
           switchControl
         >
           <Switch
@@ -160,9 +162,9 @@ export default function DictationSettings() {
             value={settings?.key ?? 'AltRight'}
             disabled={loading || saving || !settings}
             options={[
-              { value: 'AltRight', label: 'Right ⌥' },
-              { value: 'MetaRight', label: 'Right ⌘' },
-              { value: 'ControlRight', label: 'Right ⌃' },
+              { value: 'AltRight', label: keysLabel('Right ⌥', 'Right Alt') },
+              { value: 'MetaRight', label: keysLabel('Right ⌘', 'Right Super') },
+              { value: 'ControlRight', label: keysLabel('Right ⌃', 'Right Ctrl') },
             ]}
             onChange={(key) => {
               if (settings) void save({ ...settings, key });

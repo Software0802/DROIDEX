@@ -95,6 +95,9 @@ function createMainWindowController({
       ...windowOptionsForAppearance(appearance),
       visualEffectState: 'followWindow',
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+      // Linux has no system menu bar: the menu shows when Alt is tapped, and
+      // its keys work either way.
+      autoHideMenuBar: process.platform === 'linux',
       // Centres the 14px buttons on the renderer's 44px top row.
       trafficLightPosition: { x: 16, y: 15 },
       show: false,

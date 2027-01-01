@@ -2,10 +2,11 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { SimulatorState } from '@droidex/protocol';
 import { desktopApi, isRemoteClient } from './desktop';
 import type { SimulatorApi } from './desktopContract';
+import { isLinuxHost } from '../lib/hostComputer';
 
 /** The Mac's simulators, or undefined in a paired browser. */
 export function simulatorApi(): SimulatorApi | undefined {
-  return isRemoteClient() ? undefined : desktopApi()?.simulator;
+  return isRemoteClient() || isLinuxHost() ? undefined : desktopApi()?.simulator;
 }
 
 // Main owns each chat's simulator and says when it changes; this is its latest word.

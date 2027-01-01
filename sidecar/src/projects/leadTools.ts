@@ -26,6 +26,7 @@ import type { HarnessLimits } from '../providers/harnessLimits.js';
 import type { LibraryService } from '../library/LibraryService.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
 import { workerFolder } from './projectFolder.js';
+import { buildingNote, designsUnder, drawingBrief, type ProjectDesigns } from './designTasks.js';
 import { parsePlan, PROJECT_PROSE_GUIDE, type Brief } from './formats.js';
 import {
   levelEffort,
@@ -120,6 +121,7 @@ interface HarnessLimit {
 export interface LeadToolPort {
   readonly turn?: { readonly identity: symbol; readonly autoFix: boolean; announce(): void };
   prWatch?: PrWatchPort;
+  designs?: ProjectDesigns;
   library?: Pick<
     LibraryService,
     'searchArtifacts' | 'readArtifact' | 'requireReachable' | 'resolveObjectFile'
@@ -207,6 +209,12 @@ const startInput = z.object({
     .optional()
     .describe(
       'The finished task whose report specifies this work, or whose reproduction it fixes. Its report goes into this worker’s brief. Name it only when that task carries it.',
+    ),
+  design: z
+    .boolean()
+    .optional()
+    .describe(
+      'A plan worker that draws the screens on a Design canvas. The user edits and approves them, and tasks that depend on this one wait for that approval.',
     ),
   skipped_plan_because: line(200)
     .optional()
@@ -523,6 +531,26 @@ export function leadTools(
           `Restart ${previous.id} in its own worktree as ${previous.label} on ${names[previous.harness]}. Omit role, harness, review_of and escalate_from.`,
         );
     }
+    const drawing = previous
+      ? previous.id === task.design?.workerId
+      : input.design === true || stopFor(record, id)?.shape.design === true;
+    if (drawing) {
+      if (!port.designs) throw new Error('Canvas is unavailable, so nothing can be drawn.');
+      if (input.review_of || (!previous && input.kind !== 'plan'))
+        throw new Error('design draws screens: start it with kind plan.');
+      if (!task.design && task.workers.length)
+        throw new Error(`${id} already has other work. Draw the design on a new task.`);
+    } else if (task.design && !input.review_of) {
+      throw new Error(`${id} draws the design. Build it in a new task that depends_on ${id}.`);
+    }
+    const basisDesign = record.tasks.find((entry) => entry.id === input.basis)?.design;
+    if (
+      basisDesign &&
+      !designsUnder(record.tasks, spec.dependsOn).some((d) => d.id === input.basis)
+    )
+      throw new Error(
+        `${input.basis ?? ''} is a design. Add it to ${id}'s depends_on, so ${id} waits for the user's approval.`,
+      );
     // The switch can change while the new chat opens. Check again at admission.
     const actionText = [
       spec.title,
@@ -561,7 +589,9 @@ export function leadTools(
       reviewNote = `Review ${source.id}'s committed changes read-only${diff}. Report your findings. Do not commit or push.`;
     }
     const words = briefWords(input, record, port);
-    const shape = previous ? undefined : shapeOf(input, task);
+    const shape: WorkShape | undefined = previous
+      ? undefined
+      : { ...shapeOf(input, task), ...(drawing && { design: true as const }) };
     const asked = shape
       ? withPlanned(input, shape, { spec, label, earlier: record.dispatch?.earlier?.[id] })
       : input;
@@ -623,8 +653,10 @@ export function leadTools(
       const baseVersion = await projects.briefVersion(projectId, id, workerId);
       // A dependency's accepted work may have moved since it was accepted.
       await projects.refreshAcceptance(projectId);
+      await port.designs?.revalidate(projectId);
       const latestForQueue = current();
       const queue = isBlocked(latestForQueue.tasks, spec, latestForQueue.conditions);
+      const unmark = drawing ? await port.designs?.mark(projectId, id, workerId) : undefined;
       const started = await launchWorker(projects, projectId, port.startWorker, {
         settings: {
           taskId: id,
@@ -660,7 +692,9 @@ export function leadTools(
             'done when': spec.doneWhen,
             context:
               [
-                placed && stepLine(placed.shape.kind, placed.shape.basis !== undefined),
+                drawing
+                  ? drawingBrief(record.cwd)
+                  : placed && stepLine(placed.shape.kind, placed.shape.basis !== undefined),
                 reviewNote,
                 attemptNote(task, input.escalate_from),
                 pullRequestNote,
@@ -676,8 +710,14 @@ export function leadTools(
             'when done': WORKER_REPORT_GUIDE,
           },
         },
+      }).catch(async (error: unknown) => {
+        await unmark?.();
+        throw error;
       });
-      if (!started) throw new Error(`${id} was not admitted. Try starting it again.`);
+      if (!started) {
+        await unmark?.();
+        throw new Error(`${id} was not admitted. Try starting it again.`);
+      }
       const { result, queuePosition } = started;
       if (input.escalate_from) await closeAttempt(task, input.escalate_from);
       return {
@@ -1142,6 +1182,7 @@ export function leadTools(
           text: summary,
         });
         const { plan } = await taskFor(record, id);
+        await port.designs?.revalidate(projectId);
         return projects.resolveTask(projectId, id, summary.trim(), plan.version, current);
       },
     ),
@@ -1948,6 +1989,7 @@ export async function launchWorker(
         lead,
         admission.brief,
         handoff && `HANDOFF.md:\n\n${handoff.content}`,
+        buildingNote(projects.leadRecord(projectId), taskId),
         packText(every),
       ]
         .filter(Boolean)

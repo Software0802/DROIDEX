@@ -357,6 +357,7 @@ test('B1, F8, F9, F3: unified condition gate (D0/D1/D2/D3), delete/unbind revisi
         answerGate: async () => '',
         answerFailure: async () => undefined,
         recordAnswer: () => undefined,
+        designs: { approve: () => Promise.reject(new Error('No designs in these tests.')) },
         messageWorker: async () => 'now' as const,
         currentAssignment: () => false,
         keepInLeadChat: () => undefined,

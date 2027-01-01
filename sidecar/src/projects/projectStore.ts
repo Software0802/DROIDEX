@@ -490,6 +490,7 @@ const stoppedStart = z.object({
   shape: z.object({
     kind: z.enum(WORK_KINDS),
     basis: text.optional(),
+    design: z.literal(true).optional(),
     level: z.enum(WORK_LEVELS).optional(),
     asked: z.boolean().optional(),
     redo: z
@@ -571,6 +572,21 @@ const recordShape = {
         id: z.string().regex(/^T[1-9]\d*$/),
         title: text.optional(),
         dependsOn: z.array(text).optional(),
+        design: z
+          .object({
+            workerId,
+            canvasId: text.optional(),
+            approval: z
+              .object({
+                at: time,
+                revisions: z.record(z.string(), z.string()),
+                files: z.array(z.object({ title: text, path: text }).strict()),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict()
+          .optional(),
         state: z.enum(PROJECT_TASK_STATES),
         workers: z.array(worker),
         briefFrom: workerId.optional(),
@@ -1104,6 +1120,7 @@ const TASK_FIELDS_LEGACY_DROPS = [
   'newCommitsAfterVerification',
   'verificationStatus',
   'authorChain',
+  'design',
 ] as const;
 
 function copyMissing<T>(to: T, from: T, key: keyof T) {

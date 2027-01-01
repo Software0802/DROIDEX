@@ -22,6 +22,7 @@ import { shortModelName } from '../../components/ModelIcon';
 import { Button } from '../../components/ui/Button';
 import { Row, rowFill } from '../../components/ui/Row';
 import { ARTIFACT_KIND_META } from '../library/libraryFormat';
+import { DesignSection } from './DesignSection';
 import { PanelSection, PanelText } from './PanelSection';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { leadIsRunning, workerIsRunning } from './projectActivity';
@@ -115,6 +116,7 @@ export function TaskView({
           </Button>
         </div>
       )}
+      <DesignSection key={task.id} project={project} task={task} />
       <PanelSection title="How it goes">
         <ol className="flex flex-col">
           <BriefStep

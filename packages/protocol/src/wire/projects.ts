@@ -113,6 +113,14 @@ export const projectTaskViewSchema = z.object({
   /** The tasks this one builds on, by id, and those of them still unfinished. */
   dependsOn: z.array(nonEmptyStr).optional(),
   waitsFor: z.array(nonEmptyStr).optional(),
+  /** Set on a task that draws the screens the user approves before they are built. */
+  design: z
+    .object({
+      workerId: nonEmptyStr,
+      canvasId: nonEmptyStr.optional(),
+      approvedAt: finiteNum.optional(),
+    })
+    .optional(),
 });
 
 /** What tapping an option does. `label` is the answer to send back. */
@@ -270,6 +278,7 @@ export const projectModelsSchema = z
   .object({
     workers: projectRoleModelSchema.optional(),
     reviewers: projectRoleModelSchema.optional(),
+    design: projectRoleModelSchema.optional(),
   })
   .strict();
 
@@ -288,7 +297,7 @@ export const projectPreferenceChangeSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('model'),
-      role: z.enum(['workers', 'reviewers']),
+      role: z.enum(['workers', 'reviewers', 'design']),
       model: projectRoleModelSchema.nullable(),
     })
     .strict(),

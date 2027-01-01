@@ -9,8 +9,10 @@ import { dropProjectStops } from './dispatchStops.js';
 import type { ProjectRecord } from './types.js';
 import { changeUnattended } from './unattended.js';
 
-const roleOf = (shape: Pick<WorkShape, 'kind'>): ProjectRole =>
-  shape.kind === 'review' ? 'reviewers' : 'workers';
+const roleOf = ({ kind, design }: Pick<WorkShape, 'kind' | 'design'>): ProjectRole => {
+  if (design) return 'design';
+  return kind === 'review' ? 'reviewers' : 'workers';
+};
 
 /**
  * The model the Project's settings put a new worker on. Nothing when the start
@@ -65,8 +67,12 @@ export function changedPreferences(
     ...record.models,
     [change.role]: change.model ?? undefined,
   };
-  const { workers, reviewers } = saved;
-  const models = { ...(workers && { workers }), ...(reviewers && { reviewers }) };
+  const { workers, reviewers, design } = saved;
+  const models = {
+    ...(workers && { workers }),
+    ...(reviewers && { reviewers }),
+    ...(design && { design }),
+  };
   return dropProjectStops({
     ...record,
     models: Object.keys(models).length ? models : undefined,

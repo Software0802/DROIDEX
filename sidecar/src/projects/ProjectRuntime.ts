@@ -37,6 +37,7 @@ import type { SessionManager } from '../SessionManager.js';
 import { parseTranscriptLines } from '../sessionTranscript.js';
 import { DispatchDesk } from './DispatchDesk.js';
 import { limitReset } from './dispatchQuota.js';
+import { drawingCanvas, ProjectDesigns, type DesignStudio } from './designTasks.js';
 import { roomFor } from './dispatchRouting.js';
 import { addStop } from './dispatchStops.js';
 import { failureOffer, moveChoices, moveTargets } from './failureOffers.js';
@@ -227,6 +228,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     { appSessionId: string; providerSessionId?: string }
   >();
   private readonly gh: GhRunner = ghRunner();
+  readonly designs: ProjectDesigns;
 
   constructor(
     private readonly projects: ProjectService,
@@ -236,8 +238,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     private readonly portRanges = new PortRanges(),
     private readonly library?: LibraryService,
     private readonly prWatch?: PrWatchPort & Pick<PrWatchService, 'watching' | 'remove'>,
+    studio?: DesignStudio,
   ) {
     if (library) projects.useLibrary(library);
+    this.designs = new ProjectDesigns(projects, studio, library);
     this.mergedWorktrees = new MergedWorktreeCleanup({
       projects,
       removeProjectWorktree: (cwd, root) => manager.removeProjectWorktree(cwd, root),
@@ -1316,6 +1320,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           throw new Error(`${id}'s queued brief or plan is missing or invalid.`);
 
         await this.projects.refreshAcceptance(projectId);
+        await this.designs.revalidate(projectId);
         if (!isCurrent()) return;
         const latestRecord = this.projects.leadRecord(projectId);
         const tasks = latestRecord.tasks;
@@ -1387,6 +1392,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           ...(basis && { basis }),
           ...(levelBy === 'strongest-asked' && { asked: true }),
           ...(redo && { redo: { ...redo, level } }),
+          ...(record.tasks.find((t) => t.id === taskId)?.design && { design: true as const }),
         },
         // Without a route it was queued by 1.8.4 or earlier, which was told where to run it.
         ...((!route || modelBy === 'named-model' || modelBy === 'named-harness') && {
@@ -2239,6 +2245,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         return sessions.currentTurn(session.id);
       },
       library: this.library,
+      designs: this.designs,
       leadSaid: async (id) => leadWords(await this.transcript(id)),
       prWatch: this.prWatch,
       userMessages: () => this.wakes.get(projectId)?.messages ?? [],
@@ -2539,6 +2546,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const assignment = { worktree, branch, ports: portRangeEnv(ports).DROIDEX_PORT_RANGE };
     const opened = await this.sessions.open(
       {
+        ...drawingCanvas(this.projects.leadRecord(projectId), input),
         title: `${this.projects.leadRecord(projectId).name}: ${input.taskId}`,
         provider: input.harness,
         modelId: input.model,
@@ -2561,6 +2569,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     );
     if (!opened) return opened;
     const { appSessionId } = opened.session;
+    await this.designs.bind(projectId, input.taskId, appSessionId);
     if (opened.receipt.status === 'accepted') return { ...assignment, appSessionId };
     if (opened.receipt.status === 'unknown') return 'unknown';
     try {

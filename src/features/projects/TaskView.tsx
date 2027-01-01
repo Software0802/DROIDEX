@@ -24,6 +24,7 @@ import { Row, rowFill } from '../../components/ui/Row';
 import { ARTIFACT_KIND_META } from '../library/libraryFormat';
 import { DesignSection } from './DesignSection';
 import { PanelSection, PanelText } from './PanelSection';
+import { PausedWorker } from './PausedWorker';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { leadIsRunning, workerIsRunning } from './projectActivity';
 import { acceptProjectTask, readProjectFile } from './projectCommands';
@@ -118,6 +119,12 @@ export function TaskView({
           </Button>
         </div>
       )}
+      {state === 'paused' &&
+        task.workers
+          .filter((worker) => worker.state === 'paused')
+          .map((worker) => (
+            <PausedWorker key={worker.id} project={project} task={task} worker={worker} />
+          ))}
       <DesignSection key={task.id} project={project} task={task} />
       <PanelSection title="How it goes">
         <ol className="flex flex-col">

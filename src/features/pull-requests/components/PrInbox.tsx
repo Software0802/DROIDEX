@@ -29,6 +29,7 @@ import {
   type PrInboxTab,
 } from '../lib/prInbox';
 import type { InboxRepoError } from '../lib/prListState';
+import { INBOX_OPEN_PR_LIMIT } from '../hooks/usePullRequestList';
 import { PrFilterMenu, RepoScopeMenu } from './PrBoardMenus';
 import { PrInboxGroups } from './PrInboxGroups';
 import { PageHeader } from '../../../components/ui/Page';
@@ -178,6 +179,10 @@ export function PrInbox({
     onBoardStateChange({ ...boardState, ...patch });
   };
   const { tab, query, quickFilter, sort, repoScope } = boardState;
+  const atListLimit = useMemo(
+    () => groupInboxPullRequests(prs).some(({ prs }) => prs.length >= INBOX_OPEN_PR_LIMIT),
+    [prs],
+  );
 
   const [expandedOther, setExpandedOther] = useState<Set<string>>(() => new Set());
   const [collapsedStatuses, setCollapsedStatuses] = useState<Set<string>>(() => new Set());
@@ -406,6 +411,12 @@ export function PrInbox({
           </div>
         </div>
 
+        {atListLimit && (
+          <p className="pb-3 text-caption text-muted">
+            Showing up to {INBOX_OPEN_PR_LIMIT} open pull requests per repository. Search only
+            covers those pull requests.
+          </p>
+        )}
         {error ? (
           <div className="flex shrink-0 items-center gap-2 pb-3 text-caption text-muted">
             <span className="min-w-0 flex-1">{error}</span>

@@ -151,6 +151,7 @@ const worker = z
       .strict()
       .optional(),
     handoffUpdatedAt: time.optional(),
+    pauseReason: text.optional(),
     lastReport: text.optional(),
     reportedAt: time.optional(),
     changedFiles: z.number().int().nonnegative().optional(),
@@ -1152,7 +1153,11 @@ function keepWhatLegacyCannotHold(legacy: ProjectRecord, saved: ProjectRecord): 
         next.workers = task.workers.map((worker) => {
           const known = before.workers.find((entry) => entry.id === worker.id);
           const restored = { ...worker };
-          if (known) copyMissing(restored, known, 'cleanup');
+          if (known) {
+            copyMissing(restored, known, 'cleanup');
+            if (worker.state === 'paused' && worker.assignmentId === known.assignmentId)
+              copyMissing(restored, known, 'pauseReason');
+          }
           return restored;
         });
       }

@@ -169,6 +169,38 @@ export function applyWorkerReport(
   return { worker, next };
 }
 
+export function releasedWorker(
+  worker: ProjectWorker,
+  state: 'paused' | 'done' | 'stopped',
+  pauseReason?: string,
+): ProjectWorker {
+  const released = { ...worker, state };
+  delete released.pendingStart;
+  delete released.pendingQuestion;
+  delete released.queuedAt;
+  delete released.ports;
+  delete released.resumeState;
+  if (state === 'paused' && pauseReason) released.pauseReason = pauseReason;
+  else delete released.pauseReason;
+  // A failed queued start can be retried with the same launch settings.
+  if (state !== 'paused' || worker.state !== 'queued') delete released.queuedLaunch;
+  return released;
+}
+
+export function requeuePausedWorker(
+  record: Readonly<ProjectRecord>,
+  expected: ProjectWorker,
+  now: number,
+): ProjectRecord {
+  const worker = workersOf(record.tasks).find(({ id }) => id === expected.id);
+  if (worker !== expected || worker.state !== 'paused' || !worker.queuedLaunch)
+    throw new Error('This worker is no longer paused after a failed start.');
+  const queued = { ...worker, state: 'queued' as const, queuedAt: now };
+  delete queued.pauseReason;
+  const tasks = mapWorkers(record.tasks, (entry) => (entry === worker ? queued : entry));
+  return { ...record, tasks };
+}
+
 export function mapWorkers(tasks: ProjectTask[], edit: (worker: ProjectWorker) => ProjectWorker) {
   return tasks.map((task) => {
     const workers = task.workers.map(edit);
@@ -953,6 +985,8 @@ export function projectView(
               appSessionId,
               pullRequestUrl,
               lastReport,
+              pauseReason,
+              queuedLaunch,
               reportedAt,
               changedFiles,
               worktree,
@@ -969,6 +1003,12 @@ export function projectView(
               ...(appSessionId && { appSessionId }),
               ...(pullRequestUrl && { pullRequestUrl }),
               ...(lastReport && { lastReport }),
+              ...(state === 'paused' && pauseReason && { pauseReason }),
+              ...(state === 'paused' &&
+                (queuedLaunch !== undefined ||
+                  (worktree !== undefined && modelId !== undefined)) && {
+                  canContinue: true as const,
+                }),
               ...(reportedAt !== undefined && { reportedAt }),
               ...(changedFiles !== undefined && { changedFiles }),
               ...(worktree &&
@@ -1433,7 +1473,10 @@ export function buildFinishedWorkerStartTasks(params: {
   const { pendingStart, ...settled } = worker;
   if (!pendingStart) return { tasks: [...tasks], removed: false };
   const { previous, previousBriefFrom } = pendingStart;
-  if (admitted && holdsSlot(worker)) settled.started = true;
+  if (admitted) {
+    delete settled.pauseReason;
+    if (holdsSlot(worker)) settled.started = true;
+  }
   if (!admitted && previous) {
     if (pendingStart.clearCheckout) {
       delete settled.worktree;

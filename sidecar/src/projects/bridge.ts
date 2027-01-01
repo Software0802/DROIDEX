@@ -181,6 +181,7 @@ const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project.delete'), ...projectWrite }).strict(),
   z.object({ type: z.literal('project.files.list'), ...project }).strict(),
   z.object({ type: z.literal('project.message'), ...projectWrite, text: message }).strict(),
+  z.object({ type: z.literal('project.worker.continue'), ...projectWrite, workerId: id }).strict(),
   /** The user's yes to a task's drawn screens. No agent can send it. */
   z.object({ type: z.literal('project.design.approve'), ...projectWrite, taskId: id }).strict(),
   z
@@ -290,6 +291,7 @@ interface Projects {
       ProjectRuntime,
       | 'answerGate'
       | 'answerFailure'
+      | 'continueWorker'
       | 'recordAnswer'
       | 'setLead'
       | 'archive'
@@ -749,6 +751,11 @@ async function runCommand(
           project: projects.read(command.projectId),
         };
       }
+      case 'project.worker.continue':
+        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+        await runtime.continueWorker(command.projectId, command.workerId);
+        return { type: 'project.result', requestId, ok: true };
       case 'project.task.accept': {
         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
         await projects.acceptTask(command.projectId, command.taskId);

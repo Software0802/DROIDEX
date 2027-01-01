@@ -118,7 +118,10 @@ export type WorkerCleanup =
   | { state: 'removing'; head: string; bytes: number }
   | { state: 'removed'; head: string; bytes: number; at: number };
 
-export interface ProjectWorker extends Omit<ProjectWorkerView, 'title' | 'cleanup'> {
+export interface ProjectWorker extends Omit<
+  ProjectWorkerView,
+  'title' | 'cleanup' | 'canContinue'
+> {
   cleanup?: WorkerCleanup;
   title?: string;
   /** At least one launch of this worker took its first turn. */

@@ -924,8 +924,10 @@ export function leadTools(
     if (!attempt || attempt.state === 'stopped') return;
     if (canMessage(attempt) && attempt.appSessionId)
       await port.interruptWorker(attempt.appSessionId, 'end', 'Replaced by a stronger model.');
-    await projects.releaseWorker(projectId, attempt.id, 'stopped', attempt, () => {
-      current();
+    await projects.releaseWorker(projectId, attempt.id, 'stopped', attempt, {
+      checkCurrent: () => {
+        current();
+      },
     });
   }
 
@@ -1454,15 +1456,11 @@ export function leadTools(
             projects.assertWorkerMayEnd(target.worker);
             await port.interruptWorker(target.worker.appSessionId, mode, reason);
           }
-          await projects.releaseWorker(
-            projectId,
-            target.worker.id,
-            'stopped',
-            target.worker,
-            () => {
+          await projects.releaseWorker(projectId, target.worker.id, 'stopped', target.worker, {
+            checkCurrent: () => {
               current();
             },
-          );
+          });
           return { task: id, worker: target.worker.id, mode, state: 'stopped' };
         }
         if (!target?.worker.appSessionId) throw new Error(`${id} has no running worker.`);
@@ -1478,8 +1476,11 @@ export function leadTools(
           current();
         }
         if (mode === 'end')
-          await projects.releaseWorker(projectId, target.worker.id, 'paused', target.worker, () => {
-            current();
+          await projects.releaseWorker(projectId, target.worker.id, 'paused', target.worker, {
+            checkCurrent: () => {
+              current();
+            },
+            pauseReason: reason,
           });
         return {
           task: id,

@@ -10,7 +10,6 @@ id=app.software0802.droidex.dev
 stamp="$(date +%Y%m%d-%H%M%S)"
 # None of these end in .app, so macOS never sees two apps with one identifier.
 incoming="$app.incoming-$stamp" previous="$app.previous-$stamp" failed="$app.failed-$stamp"
-backup="$data.before-$version-$stamp"
 
 say() { echo "$(date '+%F %T') $*" >>"$log"; }
 stop() { say "STOPPED: $*"; exit 1; }
@@ -59,46 +58,64 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 
-say "waiting to replace $app with $version ($commit)"
+# The names of what is still running, such as "2 claude 1 zsh".
+names() {
+  ps -o comm= -p "$(printf '%s\n' "$1" | awk '{ print $2 }' | paste -sd, -)" |
+    sed 's|.*/||' | sort | uniq -c | tr -s ' \n' ' '
+}
+
+# Returns once the app and what it started have gone. The user quits when it
+# suits them; a day of waiting, across every attempt, ends it.
+waited=0
+wait_for_quit() {
+  local found lingering=0
+  while :; do
+    found="$(processes)"
+    seen="$(printf '%s\n' "$found" | cut -d' ' -f2-)"
+    if [ -z "$found" ]; then
+      sleep 5 # a restart from inside the app comes back within this
+      [ -n "$(processes)" ] || break
+      continue
+    fi
+    case "$found" in
+      app\ * | *$'\n'app\ *) lingering=0 ;;
+      *)
+        [ $((lingering % 600)) -ne 60 ] || say "the app has quit; still waiting for:$(names "$found")"
+        lingering=$((lingering + 2))
+        ;;
+    esac
+    [ "$waited" -lt 86400 ] || stop "still running after a day:$(names "$found"); nothing was changed"
+    sleep 2
+    waited=$((waited + 2))
+  done
+  seen=""
+}
+
+say "asked to replace $app with $version ($commit)"
 [ -d "$app/Contents" ] || stop "no app at $app"
+[ -d "$data" ] || stop "no data folder at $data; nothing was changed"
 [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = "$id" ] ||
   stop "$app is another app"
 verified "$new" || stop "the new build does not check out; nothing was changed"
-
-# The user quits when it suits them. A day without that ends the wait.
-waited=0 lingering=0
-while :; do
-  found="$(processes)"
-  seen="$(printf '%s\n' "$found" | cut -d' ' -f2-)"
-  if [ -z "$found" ]; then
-    sleep 5 # a restart from inside the app comes back within this
-    [ -n "$(processes)" ] || break
-    continue
-  fi
-  case "$found" in
-    app\ * | *$'\n'app\ *) lingering=0 ;;
-    *)
-      names="$(ps -o comm= -p "$(printf '%s\n' "$found" | awk '{ print $2 }' | paste -sd, -)" | sed 's|.*/||' | sort | uniq -c | tr -s ' \n' ' ')"
-      [ "$lingering" -ne 60 ] || say "the app has quit; still waiting for:$names"
-      [ "$lingering" -lt 600 ] || stop "still running ten minutes after the app quit:$names; nothing was changed"
-      lingering=$((lingering + 2))
-      ;;
-  esac
-  [ "$waited" -lt 86400 ] || stop "the app was still running after a day; nothing was changed"
-  sleep 2
-  waited=$((waited + 2))
-done
-seen=""
-say "the app and its background processes have quit"
-
-ditto "$new" "$incoming" >>"$log" 2>&1 || stop "could not copy the new build; nothing was changed"
+# Copying now leaves only the data copy and two renames for after the quit.
+ditto "$new" "$incoming" >>"$log" 2>&1 || stop "could not copy the new build; the old app is untouched"
 verified "$incoming" || stop "the copy does not check out; the old app is untouched"
-if [ -d "$data" ]; then
+say "new build staged at $incoming"
+say "waiting for the app to quit"
+
+while :; do
+  wait_for_quit
+  say "the app and its background processes have quit"
   # An APFS clone takes no room until either side changes.
-  cp -c -R "$data" "$backup" >>"$log" 2>&1 || stop "could not back up the data; the old app is untouched"
-  say "data copied to $backup"
-fi
-[ -z "$(processes)" ] || stop "the app was opened again; the old app is untouched"
+  backup="$data.before-$version-$(date +%Y%m%d-%H%M%S)"
+  if cp -c -R "$data" "$backup" >>"$log" 2>&1; then
+    [ -n "$(processes)" ] || break
+  else
+    [ -n "$(processes)" ] || stop "could not back up the data; the old app is untouched"
+  fi
+  say "the app was opened during the copy; waiting for it to quit again"
+done
+say "data copied to $backup"
 mv "$app" "$previous" >>"$log" 2>&1 || stop "could not move the old app; it is untouched"
 if mv "$incoming" "$app" >>"$log" 2>&1 && verified "$app"; then
   say "DONE: $version is in place. Old app kept at $previous"

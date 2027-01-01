@@ -48,10 +48,10 @@
 bash release/replace-preview9.sh
 ```
 
-用完整沙箱资料目录彩排过：从应用退出到换好约 10 秒。日志在 `release/replace.log`。
+脚本先把新版复制到应用旁边并核对，再等应用和它启动的进程全部退出，最多等 24 小时。当前脚本在假目录里试过：`launchd` 全流程、残留进程 80 秒、复制资料时重新打开应用。日志在 `release/replace.log`。
 取消等待：`launchctl bootout gui/$(id -u)/<启动时打印的名称>`。
 
-然后用户退出应用，约半分钟后重新打开。
+然后用户退出应用。日志末行出现 `DONE` 后再打开；耗时取决于资料目录大小。
 
 ## 走查脚本的两个注意点
 - 不要点打开系统原生文件框的菜单项（Library 的 `Upload file…`），隐藏实例会直接退出；用 Playwright 给 `input[type=file]` 设文件。

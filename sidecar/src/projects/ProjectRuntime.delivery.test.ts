@@ -272,7 +272,7 @@ test('a replacement worker leaves the old chat readable but unable to reopen', a
   await h.waitForIdle();
   assert.equal(record().tasks[0].workers[0].appSessionId, replacement.sessionId);
   const summary = h.manager.sessionSummary(appSessionId);
-  assert.equal(summary?.projectTools, 'worker-5');
+  assert.equal(summary?.projectTools, 'worker-6');
   await h.handle({ type: 'session.send', appSessionId, text: 'Run again' });
   assert.deepEqual(old.prompts, []);
   assert.match(errorEvents(h.events).at(-1)?.message ?? '', /Project worker is no longer active/);

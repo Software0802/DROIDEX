@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
-import { PROJECT_MEMORY_CATEGORIES, type ProviderKind } from '@droidex/protocol';
+import type { ProviderKind } from '@droidex/protocol';
 import { z } from 'zod';
 import type { LibraryService } from '../library/LibraryService.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
@@ -22,9 +22,7 @@ import type { WORKER_TOOL_NAMES } from './projectMcpPolicy.js';
 import { type ProjectService } from './ProjectService.js';
 import { bounded, gateInput, savableArtifactKind, text } from './projectInputs.js';
 import { localTime } from './localTime.js';
-import { noteLine, readNotes } from './projectStartPack.js';
-import { makeMemory, MEMORY_GUIDE, teamForAgent } from './projectMemory.js';
-import { leadRemembered } from './projectTidy.js';
+import { noteList, openNote } from './projectStartPack.js';
 import { cut, minutesAgo, projectTool } from './projectTools.js';
 import type { ProjectWorker } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
@@ -348,10 +346,24 @@ export function workerTools(
     ),
     define(
       'read_team',
-      'Open PLAN.md, TEAM.md, your brief, your prior handoff or one note. "notes" lists the notes without their text; "note" opens the one named.',
+      'Open the plan, shared rules and feature titles, a feature decision by title, your brief or handoff, a note, or shared memory history. History is for reference only. Open a history entry by id.',
       z.object({
-        file: z.enum(['team', 'plan', 'brief', 'handoff', 'notes', 'note', 'all']),
-        name: z.string().max(100).optional().describe('With file "note", its path from the list.'),
+        file: z.enum([
+          'team',
+          'decision',
+          'history',
+          'plan',
+          'brief',
+          'handoff',
+          'notes',
+          'note',
+          'all',
+        ]),
+        name: z
+          .string()
+          .max(100)
+          .optional()
+          .describe('Decision title, note path, or history entry id.'),
       }),
       async ({ file, name }, worker) => {
         const context = await edit(worker);
@@ -360,24 +372,12 @@ export function workerTools(
             ? [await openNote(projects, projectId, name)]
             : file === 'notes'
               ? []
-              : await projects.readTeam(projectId, taskId, file, workerId);
+              : file === 'decision' || file === 'history'
+                ? [await projects.memory.readForAgent(projectId, 'worker', file, name)]
+                : await readTeam(projects, projectId, taskId, file, workerId);
         if (file === 'notes' || file === 'all') files.push(await noteList(projects, projectId));
         context.checkCurrent();
         return teamResult(files);
-      },
-    ),
-    define(
-      'remember',
-      `Add one lasting memory for this Project. Never store secrets. ${MEMORY_GUIDE}`,
-      z.object({ text: text(300), category: z.enum(PROJECT_MEMORY_CATEGORIES).optional() }),
-      async ({ text, category }, worker) => {
-        const context = await edit(worker);
-        const memory = makeMemory(text, worker.title ?? context.task.title, Date.now(), {
-          category,
-        });
-        return leadRemembered(projects, projectId, { text: memory.text, asked: false }, () =>
-          projects.remember(projectId, 'decisions', memory, undefined, context.checkCurrent),
-        );
       },
     ),
     define(
@@ -399,21 +399,36 @@ export function workerTools(
   ];
 }
 
-async function openNote(projects: ProjectService, projectId: string, name = '') {
-  const path = name.startsWith('notes/') ? name : `notes/${name}`;
-  const file = path.endsWith('.md') ? path : `${path}.md`;
-  return { path: file, ...(await projects.readFile(projectId, file)) };
+async function readTeam(
+  projects: ProjectService,
+  projectId: string,
+  taskId: string,
+  file: 'team' | 'plan' | 'brief' | 'handoff' | 'all',
+  workerId?: string,
+) {
+  projects.leadRecord(projectId);
+  if (file === 'handoff' && workerId) {
+    const handoff = await projects.readHandoff(projectId, taskId, workerId);
+    return handoff
+      ? [{ path: handoff.path, content: handoff.content, version: handoff.version }]
+      : [];
+  }
+  const paths: string[] = [];
+  if (workerId && (file === 'brief' || file === 'all'))
+    paths.push(`${workerFolder(taskId, workerId)}/BRIEF.md`);
+  if (file === 'team' || file === 'all') paths.push('TEAM.md');
+  if (file === 'plan' || file === 'all') paths.push('PLAN.md');
+  const files = await Promise.all(
+    paths.map(async (path) => {
+      if (path === 'TEAM.md') return projects.memory.readForAgent(projectId, 'worker', 'team');
+      const entry = await projects.readFileIfPresent(projectId, path);
+      return entry && { path, ...entry };
+    }),
+  );
+  return files.filter((entry) => entry !== undefined);
 }
 
-/** Every note by title, so a task opens only what it needs. */
-async function noteList(projects: ProjectService, projectId: string) {
-  const notes = await readNotes(projects, projectId, await projects.files(projectId));
-  const content = notes.map(({ note, name }) => noteLine({ ...note, title: name })).join('\n');
-  return { path: 'notes/', content: content || 'No notes yet.', version: fileVersion(content) };
-}
-
-function teamResult(files: Awaited<ReturnType<ProjectService['readTeam']>>) {
-  for (const file of files) if (file.path === 'TEAM.md') file.content = teamForAgent(file.content);
+function teamResult(files: Awaited<ReturnType<typeof readTeam>>) {
   // Include the metadata and JSON escaping in the budget. The brief comes first and the
   // note list last, so what is cut is never the assignment.
   let excess = Array.from(JSON.stringify({ files })).length - 32_000;

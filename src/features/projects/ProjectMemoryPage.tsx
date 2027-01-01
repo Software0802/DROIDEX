@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  MEMORY_BUDGET,
+  PROJECT_MEMORY_LAYERS,
   PROJECT_TIDY_DAYS,
   type ProjectContext,
   type ProjectContextChange,
@@ -9,10 +11,11 @@ import { Button } from '../../components/ui/Button';
 import { Radios } from '../../components/ui/Radios';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
-import { TEXTAREA } from './ContextDocView';
+import { Instructions, TEXTAREA } from './ContextDocView';
 import ProjectMemory from './ProjectMemory';
 import { changeProjectContext } from './projectCommands';
 import { useProjectContext } from './projectContext';
+import { ProjectMemoryCleanup } from './ProjectMemoryCleanup';
 
 type Save = (change: ProjectContextChange, saved?: () => void) => Promise<void>;
 
@@ -56,7 +59,93 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
         !context.error && <p className="text-caption text-muted">Reading…</p>
       ) : (
         <>
-          <section aria-label="What it remembers" className="-mx-5">
+          <MemoryUsage usage={value.memoryBudget} />
+          {Boolean(value.memoryProblems?.length) && (
+            <p role="status" className="text-caption text-warning">
+              {value.memoryProblems?.join(' ')}
+            </p>
+          )}
+          {value.memoryCleanup && (
+            <ProjectMemoryCleanup
+              projectId={project.id}
+              context={value}
+              cleanup={value.memoryCleanup}
+              busy={busy}
+              save={save}
+            />
+          )}
+          {value.teamVersion && (
+            <div className="space-y-4">
+              <section aria-label="Project rules">
+                <h3 className="text-body font-medium text-primary">Project rules</h3>
+                <p className="text-caption text-muted">
+                  The lead and new tasks read these at startup.
+                </p>
+                <Instructions
+                  text={value.instructions}
+                  version={value.teamVersion}
+                  busy={busy}
+                  save={save}
+                />
+              </section>
+              <section aria-label="Lead rules">
+                <h3 className="text-body font-medium text-primary">Lead rules</h3>
+                <p className="text-caption text-muted">Read by the lead when its chat opens.</p>
+                <Instructions
+                  text={value.leadInstructions ?? ''}
+                  version={value.teamVersion}
+                  layer="lead-instructions"
+                  busy={busy}
+                  save={save}
+                />
+              </section>
+            </div>
+          )}
+          {value.memoryProposal && (
+            <section aria-label="Pending memory proposal" className="space-y-2">
+              <h3 className="text-body font-medium text-primary">
+                Lead proposal · {PROJECT_MEMORY_LAYERS[value.memoryProposal.layer].label}
+              </h3>
+              {value.memoryProposal.replaces && (
+                <p className="break-words text-caption text-muted">
+                  Replaces {value.memoryProposal.replaces}
+                </p>
+              )}
+              <p className="break-words text-body text-primary">{value.memoryProposal.text}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    if (value.memoryProposal)
+                      void save({
+                        kind: 'memory-proposal',
+                        id: value.memoryProposal.id,
+                        approve: false,
+                      });
+                  }}
+                >
+                  Dismiss
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  onClick={() => {
+                    if (value.memoryProposal)
+                      void save({
+                        kind: 'memory-proposal',
+                        id: value.memoryProposal.id,
+                        approve: true,
+                      });
+                  }}
+                >
+                  Approve and save
+                </Button>
+              </div>
+            </section>
+          )}
+          <section aria-label="Feature decisions" className="-mx-5">
             <ProjectMemory project={project} context={context} />
           </section>
           <Tidying tidy={value.tidy} busy={busy} save={save} />
@@ -64,6 +153,30 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
         </>
       )}
     </>
+  );
+}
+
+function MemoryUsage({ usage }: { usage: ProjectContext['memoryBudget'] }) {
+  if (!usage) return <p className="text-caption text-muted">Memory use is unknown.</p>;
+  return (
+    <section aria-label="Memory usage" className="space-y-1 rounded-lg bg-raised p-3">
+      <p className="text-body font-medium text-primary">Memory usage</p>
+      <p className="text-caption text-secondary">
+        {usage.total.toLocaleString()} / {MEMORY_BUDGET.total.toLocaleString()} B total
+        {' · '}
+        {usage.global.toLocaleString()} / {MEMORY_BUDGET.global.toLocaleString()} B global
+        {' · '}
+        {usage.project.toLocaleString()} / {MEMORY_BUDGET.project.toLocaleString()} B project
+      </p>
+      <p className="text-caption text-muted">
+        {usage.rules.bytes} / {PROJECT_MEMORY_LAYERS.rules.bytes} B rules
+        {' · '}
+        {usage.leadRules.bytes} / {PROJECT_MEMORY_LAYERS.leadRules.bytes} B lead rules
+        {' · '}
+        {usage.decisions.bytes} / {PROJECT_MEMORY_LAYERS.decisions.bytes} B decisions
+        {usage.projectLibrary > 0 && ` · ${String(usage.projectLibrary)} B in Project Library`}
+      </p>
+    </section>
   );
 }
 

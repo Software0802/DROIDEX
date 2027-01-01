@@ -231,6 +231,7 @@ export async function copyProjectFileReadOnly(params: {
   targetSlug: string;
   explicitlySelectedByUser: boolean;
   now: number;
+  projectSharedTeam: (content: string) => string;
   replace: (record: ProjectRecord) => Promise<ProjectRecord>;
 }): Promise<ProjectCopiedProvenance> {
   const {
@@ -241,6 +242,7 @@ export async function copyProjectFileReadOnly(params: {
     targetSlug,
     explicitlySelectedByUser,
     now,
+    projectSharedTeam,
     replace,
   } = params;
   if (!explicitlySelectedByUser) {
@@ -264,7 +266,9 @@ export async function copyProjectFileReadOnly(params: {
     readOnly: true as const,
     inheritedPermissions: [] as [],
   };
-  const wrapped = formatProvenanceCopy(sourceFile.content, baseProvenance);
+  const content =
+    sourcePath === 'TEAM.md' ? projectSharedTeam(sourceFile.content) : sourceFile.content;
+  const wrapped = formatProvenanceCopy(content, baseProvenance);
   const targetVersion = await folder.write(target.id, targetPath, wrapped);
   const provenance: ProjectCopiedProvenance = {
     ...baseProvenance,

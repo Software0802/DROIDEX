@@ -2,6 +2,7 @@ import {
   DROID_PROFILES,
   PROJECT_HARNESSES,
   PROJECT_MEMORY_CATEGORIES,
+  PROJECT_MEMORY_LAYER_KEYS,
   WORK_KINDS,
   WORK_LEVELS,
   WORK_LEVEL_LABELS,
@@ -63,7 +64,7 @@ import { projectModel } from './projectPreferences.js';
 import type { MergeProofInput } from './projectProofs.js';
 import { otherProjectTools } from './otherProjects.js';
 import type { LEAD_TOOL_NAMES } from './projectMcpPolicy.js';
-import { leadRemembered, tidyLines, tidyMemory } from './projectTidy.js';
+import { tidyLines, tidyMemory } from './projectTidy.js';
 import { makeMemory, MEMORY_GUIDE } from './projectMemory.js';
 import {
   bounded,
@@ -75,7 +76,7 @@ import {
 } from './projectInputs.js';
 import { localTime } from './localTime.js';
 import { cut, errorMessage, minutesAgo, projectTool, tooSoon } from './projectTools.js';
-import { packText, readProjectContext } from './projectStartPack.js';
+import { noteList, openNote, readProjectStart } from './projectStartPack.js';
 import type {
   EarlierRun,
   ProjectRecord,
@@ -267,6 +268,15 @@ const startInput = z.object({
   task_text: text(1_000).describe('Keep it under 600 characters.'),
   context: bounded(1_200).optional().describe('Keep it under 800 characters.'),
   already_decided: bounded(1_200).optional().describe('Keep it under 800 characters.'),
+  temporary_rule: z
+    .object({
+      until_task: task,
+      text: text(1_200),
+    })
+    .optional()
+    .describe(
+      'A rule for this brief that ends once the named task is accepted. Use the existing approval system for permissions.',
+    ),
   may_touch: z.array(line(200)).max(20).describe('Globs relative to the repository.'),
   your_words: bounded(4_000)
     .optional()
@@ -566,6 +576,7 @@ export function leadTools(
       spec.doneWhen,
       input.context ?? '',
       input.already_decided ?? '',
+      input.temporary_rule?.text ?? '',
     ].join('\n');
     function checkStart() {
       current();
@@ -713,6 +724,9 @@ export function leadTools(
                 .filter(Boolean)
                 .join('\n') || 'none',
             'already decided': input.already_decided?.trim() ? input.already_decided : 'none',
+            ...(input.temporary_rule && {
+              'until accepted': `${input.temporary_rule.until_task}\n${input.temporary_rule.text}`,
+            }),
             'may touch': input.may_touch.map((glob) => `- ${glob}`).join('\n') || 'none',
             'needs a yes': 'merge to main, deploy, delete, spend, send outside, change goal',
             'when done': WORKER_REPORT_GUIDE,
@@ -1807,25 +1821,47 @@ export function leadTools(
     ),
     define(
       'remember',
-      `Add or replace one TEAM.md line. Never store secrets. ${MEMORY_GUIDE}`,
+      `Propose one lasting entry for the user to approve in Project Memory. Never store secrets. ${MEMORY_GUIDE}`,
       z.object({
-        section: z.enum(['rules', 'decisions']),
+        section: z.enum(PROJECT_MEMORY_LAYER_KEYS),
         text: text(300).describe(PROJECT_PROSE_GUIDE),
         category: z.enum(PROJECT_MEMORY_CATEGORIES).optional(),
         replaces: bounded(20_000).optional(),
       }),
       async ({ section, text, category, replaces }) => {
-        if (/[\r\n]/.test(text) || (section === 'rules' && replaces && /[\r\n]/.test(replaces)))
-          throw new Error('Write one line; TEAM.md keeps one rule per line.');
-        if (section === 'rules')
-          return projects.remember(projectId, section, text.trim(), replaces, current);
-        const memory = makeMemory(text.trim(), 'Lead chat', Date.now(), { category });
-        return leadRemembered(
-          projects,
-          projectId,
-          { text: memory.text, replaces, asked: port.userTurn() },
-          () => projects.remember(projectId, section, memory, replaces, current),
-        );
+        if (/[\r\n]/.test(text)) throw new Error('Use one line per entry.');
+        const memory = makeMemory(text.trim(), 'Lead chat', Date.now(), {
+          category,
+          authorship: 'lead',
+        });
+        return projects.memory.propose(projectId, section, memory, replaces, current);
+      },
+    ),
+    define(
+      'read_team',
+      'Read the Project rules and feature titles, a feature decision by title, a note, the plan, the lead state, or shared memory history. History is for reference only.',
+      z.object({
+        file: z.enum(['team', 'decision', 'history', 'plan', 'lead', 'note', 'notes']),
+        name: z
+          .string()
+          .max(100)
+          .optional()
+          .describe('Decision title, note path, or history entry id.'),
+      }),
+      async ({ file, name }) => {
+        const result =
+          file === 'plan' || file === 'lead'
+            ? {
+                path: file === 'plan' ? 'PLAN.md' : 'LEAD.md',
+                ...(await projects.readFile(projectId, file === 'plan' ? 'PLAN.md' : 'LEAD.md')),
+              }
+            : file === 'note'
+              ? await openNote(projects, projectId, name)
+              : file === 'notes'
+                ? await noteList(projects, projectId)
+                : await projects.memory.readForAgent(projectId, 'lead', file, name);
+        current();
+        return { files: [{ ...result, content: cut(result.content, 16_000) }] };
       },
     ),
     define(
@@ -2017,6 +2053,8 @@ export async function launchWorker(
   try {
     result = await start({ ...settings, reviewBase }, async (assignment) => {
       checkCurrent();
+      const memory = await readProjectStart(projects, projectId, 'worker');
+      checkCurrent();
       const admission = await projects.admitWorker(projectId, taskId, {
         appSessionId: assignment.appSessionId,
         ports: assignment.ports ?? undefined,
@@ -2041,8 +2079,6 @@ export async function launchWorker(
       });
       settle = admission.settle;
       if (admission.state === 'queued') queuePosition = admission.position;
-      // Read as the worker starts, so a note pinned while it queued reaches it.
-      const { every } = await readProjectContext(projects, projectId);
       checkCurrent();
       const lead = settings.moved
         ? `You are continuing ${taskId} from another agent. Read HANDOFF.md, then run git status and the done-when check before you change anything.`
@@ -2053,7 +2089,7 @@ export async function launchWorker(
         admission.brief,
         handoff && `HANDOFF.md:\n\n${handoff.content}`,
         buildingNote(projects.leadRecord(projectId), taskId),
-        packText(every),
+        memory,
       ]
         .filter(Boolean)
         .join('\n\n');

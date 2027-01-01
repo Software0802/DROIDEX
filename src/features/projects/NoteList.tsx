@@ -263,14 +263,12 @@ function NoteRow({
       </div>
       {path !== PLAN && (
         <span className="relative shrink-0">
-          <Tooltip label={pinned ? 'Stop giving it to every task' : 'Give it to every task'}>
+          <Tooltip label={pinned ? 'Unpin note' : 'Pin note'}>
             <Button
               variant="ghost"
               size="sm"
               icon={pinned ? PinOff : Pin}
-              aria-label={
-                pinned ? `Stop giving ${title} to every task` : `Give ${title} to every task`
-              }
+              aria-label={pinned ? `Unpin ${title}` : `Pin ${title}`}
               data-pin={path}
               onClick={() => {
                 onPin(path, !pinned);

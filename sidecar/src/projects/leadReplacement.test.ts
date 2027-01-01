@@ -44,9 +44,13 @@ test('a wake meant for a lead replaced mid-delivery goes to its replacement, not
   await fastForward(t, second.waitForPrompts(1));
   t.mock.timers.reset();
   assert.match(second.prompts[0] ?? '', /Also the changelog/);
-  for (const path of ['LEAD.md', 'TEAM.md', 'PLAN.md'])
-    assert.ok(second.prompts[0].includes(`${path}\n`), path);
-  assert.ok(second.prompts[0].includes(plan.tasks[0].title));
+  assert.match(second.prompts[0], /Use read_team/);
+  assert.doesNotMatch(second.prompts[0], /^(?:LEAD|TEAM|PLAN)\.md$/m);
+  const replacement = served.get('lead')?.server;
+  assert.ok(replacement);
+  assert.ok(
+    (await toolCaller(replacement)('read_team', { file: 'plan' })).includes(plan.tasks[0].title),
+  );
   assert.equal(first.prompts.length, 1);
   assert.notEqual(projects.find(id)?.lead.appSessionId, replaced);
   // The replaced lead's tools no longer work, so its turn is stopped.
@@ -120,7 +124,7 @@ test("a lead from a new chat takes over at once, from the Project's files", asyn
   assert.ok(second.prompts.join().includes(long));
   assert.equal(first.prompts.length, 1);
   assert.match(second.prompts[0] ?? '', /You are the Project's lead now: the user moved the lead/);
-  assert.ok(second.prompts[0].includes('LEAD.md\n'));
+  assert.match(second.prompts[0], /Use read_team to open the current lead state/);
   assert.equal(projects.find(id)?.earlierLeads?.at(-1)?.appSessionId, chat);
   assert.notEqual(projects.find(id)?.lead.appSessionId, chat);
 });
@@ -150,7 +154,7 @@ test('the first wake starts the lead with it as its first prompt, and later wake
   const leadId = projects.find(id)?.lead.appSessionId;
   assert.ok(leadId);
   assert.equal(h.manager.sessionSummary(leadId)?.autonomy, 'high');
-  assert.equal(h.manager.sessionSummary(leadId)?.projectTools, 'lead-11');
+  assert.equal(h.manager.sessionSummary(leadId)?.projectTools, 'lead-12');
   assert.deepEqual(served.get('lead')?.caller, { projectId: id, role: 'lead' });
 
   const [project] = h.runtime.createCalls[0]?.mcpServers ?? [];

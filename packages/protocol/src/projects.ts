@@ -1,4 +1,5 @@
 import type { z } from 'zod/v3';
+import type { ProjectMemoryDraft } from './memoryBudget.js';
 import type { ProjectMemoryFields } from './projectMemory.js';
 import type {
   projectWorkerViewSchema,
@@ -18,6 +19,7 @@ import type {
   projectViewSchema,
   projectDetailViewSchema,
   projectContextSchema,
+  projectMemoryProposalSchema,
   projectEnvironmentSchema,
   projectUsageSchema,
   projectCleanupPreviewEntrySchema,
@@ -79,11 +81,13 @@ export const PROJECT_TOOL_SETS = [
   'lead-9',
   'lead-10',
   'lead-11',
+  'lead-12',
   'worker-1',
   'worker-2',
   'worker-3',
   'worker-4',
   'worker-5',
+  'worker-6',
   'rescue-1',
 ] as const;
 
@@ -204,6 +208,7 @@ export type ProjectEnvironmentChange = Extract<
 >;
 export type ProjectContextItem = ProjectContext['every'][number];
 export type ProjectContextNote = ProjectContext['notes'][number];
+export type ProjectMemoryProposal = z.infer<typeof projectMemoryProposalSchema>;
 
 export type ProjectContextChange =
   /** What should be true when the Project is done. The lead is told. */
@@ -212,7 +217,7 @@ export type ProjectContextChange =
   /** Without `path` it adds a note; with it, it rewrites one the user wrote. */
   | { kind: 'note'; path?: string; title: string; body: string; baseVersion?: string }
   /** One entry a line, replacing TEAM.md's rules. */
-  | { kind: 'instructions'; text: string; baseVersion: string }
+  | { kind: 'instructions' | 'lead-instructions'; text: string; baseVersion: string }
   | {
       kind: 'remember';
       text: string;
@@ -221,10 +226,17 @@ export type ProjectContextChange =
       baseVersion?: string;
     }
   | { kind: 'forget'; text: string; baseVersion?: string }
-  /** How often memory is tidied; null is never. */
   | { kind: 'tidy-every'; days: ProjectTidyDays | null }
   | { kind: 'tidy-now' }
   | { kind: 'tidy-undo' }
+  | { kind: 'memory-proposal'; id: string; approve: boolean }
+  | {
+      kind: 'memory-cleanup';
+      baseVersion: string;
+      libraryVersion: string;
+      draft: ProjectMemoryDraft;
+    }
+  | { kind: 'memory-cleanup-undo'; baseVersion: string }
   /** Brings back a line a tidy-up or the lead took out. */
   | { kind: 'restore'; text: string };
 
@@ -547,6 +559,7 @@ export type ProjectCommand =
       requestId: string;
       projectId: string;
       clientProtocolVersion?: number;
+      memoryDraft?: ProjectMemoryDraft;
     }
   | {
       type: 'project.notes.search';

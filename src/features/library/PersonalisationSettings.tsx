@@ -124,6 +124,7 @@ export function PersonalisationSettings() {
         <div className="space-y-8">
           <UnifiedMemoryView
             memories={snapshot.memories}
+            globalMemoryBytes={snapshot.globalMemoryBytes}
             suggestions={snapshot.memorySuggestions ?? []}
             totalActiveCount={snapshot.counts?.activeMemories}
             totalRetiredCount={snapshot.counts?.retiredMemories}

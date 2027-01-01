@@ -136,6 +136,7 @@ jobs:
           }
       - name: Walk through the Windows Project
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        timeout-minutes: 8
         run: |
           npm run build:renderer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

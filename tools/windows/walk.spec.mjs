@@ -11,7 +11,11 @@ const project = 'Windows Project walkthrough';
 const task = 'Write the walkthrough note';
 
 function git(cwd, ...args) {
-  return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true });
+  return execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    timeout: 15_000,
+    windowsHide: true,
+  });
 }
 
 function recorded(home) {
@@ -56,17 +60,30 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
   git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
   git(repo, 'commit', '--allow-empty', '-m', 'First commit');
 
-  const launch = () => electron.launch({
-    args: [resolve('electron/main.cjs')],
-    env: {
-      ...process.env,
-      CODEX_PATH: shim,
-      DROIDEX_USER_DATA_DIR: profile,
-      DROIDEX_WINDOWS_CODEX_HOME: home,
-      DROIDEX_WINDOWS_CODEX_OFFLINE: '1',
-      BRIDGE_PORT: '0',
-    },
-  });
+  const launch = async () => {
+    const instance = await electron.launch({
+      args: [resolve('electron/main.cjs')],
+      env: {
+        ...process.env,
+        CODEX_PATH: shim,
+        DROIDEX_USER_DATA_DIR: profile,
+        DROIDEX_WINDOWS_CODEX_HOME: home,
+        DROIDEX_WINDOWS_CODEX_OFFLINE: '1',
+        BRIDGE_PORT: '0',
+      },
+    });
+    await instance.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBox.bind(dialog);
+      dialog.showMessageBox = (...args) => {
+        const buttons = args.at(-1)?.buttons;
+        if (buttons?.join('|') === 'Cancel|Quit') {
+          return Promise.resolve({ response: 1, checkboxChecked: false });
+        }
+        return show(...args);
+      };
+    });
+    return instance;
+  };
   let app = await launch();
   let page = await app.firstWindow();
   let worker;
@@ -97,9 +114,10 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
 
     await test.step('deny a command approval through the chat', async () => {
       await prompt('Request the Windows walkthrough approval.');
-      await expect(page.getByText('Windows walkthrough approval')).toBeVisible();
+      const request = page.getByRole('group', { name: 'Codex wants to run a command' });
+      await expect(request.getByText('Windows walkthrough approval', { exact: true })).toBeVisible();
       await shot('2-approval');
-      await page.getByRole('button', { name: 'Deny', exact: true }).click();
+      await request.getByRole('button', { name: 'Deny', exact: true }).click();
       await expect.poll(() => recorded(home).find(({ tool }) => tool === 'windows-approval')?.result?.decision).toBe('decline');
     });
 

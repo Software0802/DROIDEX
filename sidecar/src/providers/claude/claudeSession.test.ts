@@ -96,6 +96,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 `;
 
 const steerCli = String.raw`#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const cancellations = [];
 const prompts = [];
@@ -114,6 +115,13 @@ const fail = (message, error) => process.stdout.write(JSON.stringify({
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
   if (message.type === 'user') prompts.push(message.uuid);
+  if (message.priority === 'next')
+    writeFileSync('steered.json', JSON.stringify(message.message.content));
+  if (message.priority === 'next' && Array.isArray(message.message.content)) {
+    process.stdout.write(JSON.stringify({
+      type: 'command_lifecycle', state: 'started', command_uuid: message.uuid,
+    }) + '\n');
+  }
   if (message.type === 'user' && message.message.content === 'first') {
     process.stdout.write(JSON.stringify({
       type: 'assistant', uuid: 'answer', session_id: message.session_id,
@@ -426,7 +434,12 @@ test('ordinary and Project lead prompts send the same complete paths and report 
   const executable = join(directory, 'fake-cli.mjs');
   writeFileSync(executable, fakeCli, { mode: 0o755 });
   const paths = ['icon @2x.png', 'plain.png', 'gone/deleted.png'];
-  for (const name of paths.slice(0, 2)) writeFileSync(join(directory, name), 'image');
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (const name of paths.slice(0, 2)) writeFileSync(join(directory, name), png);
+  const picture = {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') },
+  };
   for (const projectRole of [undefined, 'lead'] as const) {
     const session = claudeSession({ executable, cwd: directory, projectRole });
     try {
@@ -442,14 +455,39 @@ test('ordinary and Project lead prompts send the same complete paths and report 
         if (event.transcript?.kind === 'status') notices.push(event.transcript.text);
       assert.equal(notices.length, 1);
       assert.match(notices[0] ?? '', /"deleted\.png"/);
-      assert.equal(
-        JSON.parse(readFileSync(join(directory, 'prompt.json'), 'utf8')),
-        'Look\n\n@"icon @2x.png" @plain.png @gone/deleted.png',
-      );
+      assert.deepEqual(JSON.parse(readFileSync(join(directory, 'prompt.json'), 'utf8')), [
+        picture,
+        picture,
+        { type: 'text', text: 'Look\n\n@icon @2x.png @plain.png @gone/deleted.png' },
+      ]);
     } finally {
       await session.close();
     }
   }
+});
+
+test('a picture steered into a running turn goes with the message', async (t) => {
+  const session = createSteerSession(t, 'steer-picture');
+  const turn = session.stream('first');
+  assert.equal((await turn.next()).value?.transcript?.text, 'Ready');
+  const { cwd } = session['input'];
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  writeFileSync(join(cwd, 'shot.png'), png);
+  const held = session.steer('@shot.png', undefined, randomUUID(), undefined, [
+    { paths: ['shot.png'], after: 0 },
+  ]);
+  // The turn has to be read for the CLI's receipt of the steer to be taken.
+  const rest = turn.next().catch(() => undefined);
+  assert.equal(await held, true);
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'steered.json'), 'utf8')), [
+    {
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') },
+    },
+    { type: 'text', text: '@shot.png' },
+  ]);
+  await session.close();
+  await rest;
 });
 
 test('only accepted steers report their attachments, once, on start or result', async (t) => {

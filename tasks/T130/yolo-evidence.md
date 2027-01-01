@@ -32,7 +32,7 @@
 | 关卡只留一套 | `projects/projectEnvironment.ts:186`，`projects/gateNet.ts:72-88`、`:1100-1121` |
 | 用户限制管到 Claude Code | `SessionInteractions.ts:302-306` 改用和 `gateOf`（`ProjectRuntime.ts:914`）相同的判断 |
 | Codex 请求固定交给 DROIDEX | `providers/codex/codexApprovals.ts:113`，成员也返回 `user`。依据是代码注释和参数，没有用真实 Codex 验证 |
-| 开关 | `packages/protocol/src/wire/projects.ts:287`、`projects/projectPreferences.ts:55`、`projects/ProjectService.ts:1091`、`src/features/projects/ProjectSettingsDialog.tsx:188` |
+| 开关。只存“关”，没有这一项就是开，和 `autoCleanup?: false` 的写法一样，所以旧资料不用转换 | `packages/protocol/src/wire/projects.ts:287`、`projects/projectPreferences.ts:55`、`projects/ProjectService.ts:1091`、`src/features/projects/ProjectSettingsDialog.tsx:188` |
 | 旧版写过后不丢开关 | `projects/projectStore.ts:1074` 的保留字段清单要加上它，否则关掉的开关会变回开 |
 | 成员输入框的档位显示 | `src/components/PromptInput.tsx:1883` |
 | 说明 | `docs/projects.md:276-318`、`sessionGuidance.ts:72`、`projects/unattended.ts:68`，以及 Unattended mode 的界面文字 |
@@ -42,7 +42,7 @@
 ## 无人值守现在误拒什么
 
 - `npm test`、`node xxx.js` 被算作“看不全”，非 Claude Code 成员会被拒（`ProjectRuntime.ts:823`；现有测试特意要求拒绝看不全的脚本）。
-- 带 `> /dev/null` 或 `2>/dev/null` 的命令被算作改名单外的文件，被拒。Claude Code 成员的钩子也会因此来问，然后被拒。
+- 带 `2>/dev/null`、`/dev/stderr`、`/dev/tty` 的命令被算作改名单外的文件，被拒。Claude Code 成员的钩子也会因此来问，然后被拒。
 
 ## 实测：命令判定
 
@@ -147,9 +147,45 @@ Codex sandbox permission grant     attended unreadable/inside  | unattended unre
 Codex grantRoot edit               attended unreadable/inside  | unattended unreadable/inside/incomplete=true
 ```
 
+## 实测：命令行写文件会不会被当成名单外
+
+`../other/` 显示 inside，是因为测试用的副本放在临时目录里，临时目录本来就可写。
+
+```text
+echo x >&2                           inside
+npm test 2>&1                        inside
+npm test 2>&1 | tee out.log          inside
+echo x 2>/dev/stderr                 OUTSIDE /dev/fd/2
+echo x > /dev/stdout                 OUTSIDE /dev/fd/1
+echo x | tee /dev/tty                OUTSIDE /dev/tty
+cmd &> /dev/null                     OUTSIDE /dev/null
+echo x > $TMPDIR/a                   inside
+echo x > "$LOG_FILE"                 inside
+echo x > /tmp/a                      inside
+echo x > $(mktemp)                   inside
+mkdir -p ~/.cache/x                  OUTSIDE ~/.cache/x
+touch ~/.npmrc                       OUTSIDE ~/.npmrc
+npm install -g x                     inside
+cp a.txt ../other/                   inside
+cp a.txt ~/Other/                    OUTSIDE ~/Other
+chmod +x build.sh                    inside
+cat > src/a.ts <<'EOF'               inside
+exec 3<>/dev/tcp/localhost/80        inside
+```
+
+## 实测：“不许联网”能看到什么
+
+关卡放行、限制能认出要联网的命令，就是钩子会漏掉的那些。
+
+```text
+curl https://api.example.com/x   gate none | restriction sees network true unverified false
+git fetch                        gate none | restriction sees network true unverified false
+npm install                      gate none | restriction sees network false unverified true
+```
+
 ## 实测：Claude Code 成员的钩子
 
-第二行：用户限制已经要求拦下，钩子仍返回“不用问”，命令会直接跑。
+第二行：用户限制已经要求拦下，钩子仍返回“不用问”，命令会直接跑。这里的 Project 判断用了替身，所以又读了全部调用处：限制只在 `ProjectRuntime.ts:762`、`:778`、`:845`、`:897`、`:920`、`:1086`、`:1114` 检查，都要成员先发来请求；`:1540` 只记一条“还没确认停下”，`:1780-1912` 只管 Auto-fix。现有测试“B4: active restrictions…”也是从请求开始测，没有经过钩子。没有用真实 Claude Code 端到端验证。
 
 ```text
 role read as worker
@@ -165,7 +201,8 @@ unattended Claude hook asks: npm test false
 脚本在分支 `thread/project-6ae201b6-t130-w305` 的 `tasks/T130/evidence/`。先用 `git archive 09bd55aa8 packages sidecar/src` 解到 `/private/tmp/t130-base`，再运行：
 
 ```sh
-node --experimental-transform-types --import ./reg.mjs gate.mjs
+T130_DEPS=<某份检出>/sidecar/package.json \
+  node --experimental-transform-types --import ./reg.mjs gate.mjs
 ```
 
 `hooks.mjs` 要借用一份已有检出的 `zod` 等依赖，只读不写。用环境变量 `T130_DEPS` 指向那份检出的 `sidecar/package.json`。

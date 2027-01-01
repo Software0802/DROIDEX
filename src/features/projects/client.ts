@@ -120,6 +120,7 @@ function handleEvent(event: ServerEvent): void {
     case 'project.environment.result':
     case 'project.usage.result':
     case 'project.worker.plan.result':
+    case 'project.worker.diff.result':
     case 'project.detail.result':
     case 'project.cleanup.preview.result': {
       const waiter = pending.get(event.requestId);

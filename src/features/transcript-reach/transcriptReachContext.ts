@@ -11,7 +11,7 @@ export interface TranscriptReachChrome {
 
 const EMPTY_ROW_IDS: ReadonlySet<string> = new Set();
 
-const DEFAULT_CHROME: TranscriptReachChrome = {
+export const DEFAULT_CHROME: TranscriptReachChrome = {
   activeRowId: null,
   matchRowIds: EMPTY_ROW_IDS,
   rangeSelecting: false,

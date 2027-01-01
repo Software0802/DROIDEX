@@ -703,6 +703,7 @@ export default function ChatView({
             onScrollToRow={scrollToRow}
             enabled={Boolean(activeSession && (transcript.length > 0 || feedItems.length > 0))}
             takesShortcuts={tile?.focused ?? true}
+            rightInset={rightInset}
           >
             <div
               ref={scrollRef}

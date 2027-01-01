@@ -1,16 +1,22 @@
 import { useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import type { ArtifactRecord, ProjectPlan, ProjectTaskView, ProjectView } from '@droidex/protocol';
+import type {
+  ArtifactRecord,
+  ProjectPlan,
+  ProjectTaskView,
+  ProjectView,
+  ProjectWorkerView,
+} from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
 import { usePlaceInScroller } from '../../hooks/usePlaceInScroller';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
-import { digestTranscriptMemo } from '../../lib/activityDigest';
 import { formatRelativeTime } from '../../lib/time';
 import { ActivityStatusGlyph } from '../../components/ActivityStatusGlyph';
 import { Caret } from '../../components/transcript/primitives';
 import { Button } from '../../components/ui/Button';
 import { Chip } from '../../components/ui/Chip';
 import { rowFill } from '../../components/ui/Row';
+import { Tooltip } from '../../components/ui/Tooltip';
 import { ARTIFACT_KIND_META } from '../library/libraryFormat';
 import { OutputStrip } from './OutputStrip';
 import { OutputsError } from './OutputsPage';
@@ -22,7 +28,9 @@ import { RestrictionNotice } from './RestrictionNotice';
 import { SENDING, SENT, taskStatus } from './statusWords';
 import { FilesChip, PullRequestChip, StatusLine, useTaskPullRequest } from './TaskBadges';
 import { groupTasks } from './taskGroups';
+import { TaskStepsCard } from './TaskStepsCard';
 import type { ProjectRead } from './useProjectRead';
+import { currentStep, useWorkerPlan } from './useWorkerPlan';
 import { useAnswers } from './waitingAnswers';
 import { useTasksNeedingYou, type NeedingYou } from './waitingEntries';
 
@@ -263,7 +271,13 @@ function TaskRow({
   onOpenWorker: (workerId: string) => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
 }) {
+  const { touch } = useViewportLayout();
   const { shown, current } = rowWorkers(task);
+  const runner = useStoreSelector((state) =>
+    task.workers.findLast((worker) => workerIsRunning(worker, state.sessions)),
+  );
+  const { steps } = useWorkerPlan(project.id, runner?.appSessionId);
+  const stepAt = currentStep(steps);
   const reporters = task.workers.filter((worker) => worker.pullRequestUrl);
   // With none reported, the current worker's chat may still link one.
   if (!reporters.length && current) reporters.push(current);
@@ -271,6 +285,8 @@ function TaskRow({
   const { status, open, opens } = useRowAction({
     task,
     need,
+    runner,
+    step: stepAt < 0 ? undefined : steps[stepAt].text,
     leadRunning,
     pullRequestOpen,
     onOpenTask,
@@ -287,13 +303,28 @@ function TaskRow({
 
   return (
     <div data-testid="project-task" className={`group px-3 py-2 ${rowFill(false)}`}>
-      <button
-        type="button"
-        data-panel-trigger={`task:${task.id}`}
-        aria-label={`${opens} ${task.title}, ${line.text}`}
-        onClick={open}
-        className="absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-      />
+      <Tooltip
+        variant="card"
+        placement="left-start"
+        disabled={touch}
+        className="absolute inset-0"
+        label={
+          <TaskStepsCard
+            project={project}
+            task={task}
+            worker={runner ?? current}
+            live={runner !== undefined}
+          />
+        }
+      >
+        <button
+          type="button"
+          data-panel-trigger={`task:${task.id}`}
+          aria-label={`${opens} ${task.title}, ${line.text}`}
+          onClick={open}
+          className="absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+        />
+      </Tooltip>
       <div className="pointer-events-none flex gap-2">
         <span className="flex h-5 w-icon-md shrink-0 items-center justify-center">
           <ActivityStatusGlyph status={status.glyph} decorative />
@@ -386,28 +417,23 @@ function rowWorkers(task: ProjectTaskView) {
 function useRowAction({
   task,
   need,
+  runner,
+  step,
   leadRunning,
   pullRequestOpen,
   onOpenTask,
 }: {
   task: ProjectTaskView;
   need: NeedingYou | undefined;
+  runner: ProjectWorkerView | undefined;
+  step: string | undefined;
   leadRunning: boolean;
   pullRequestOpen: boolean;
   onOpenTask: (taskId: string) => void;
 }) {
   const answers = useAnswers();
   const { phone } = useViewportLayout();
-  const runner = useStoreSelector((state) =>
-    task.workers.findLast((worker) => workerIsRunning(worker, state.sessions)),
-  );
-  const activity = useStoreSelector((state) => {
-    const id = runner?.appSessionId;
-    return id && id in state.transcripts
-      ? digestTranscriptMemo(state.transcripts[id])?.activity
-      : undefined;
-  });
-  let status = taskStatus(task, need?.waited, { runner, activity, leadRunning, pullRequestOpen });
+  let status = taskStatus(task, need?.waited, { runner, step, leadRunning, pullRequestOpen });
   const openTask = () => {
     onOpenTask(task.id);
   };

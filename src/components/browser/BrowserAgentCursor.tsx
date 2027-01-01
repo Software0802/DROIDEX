@@ -8,7 +8,7 @@ import {
   type NativeBrowserAgentPoint,
   type NativeBrowserAgentTouch,
 } from '../../lib/nativeBrowser';
-import { AgentCursor } from '../AgentCursor';
+import { AgentCursor, AgentCursorLayer } from '../AgentCursor';
 import { useBotStatus } from '../bots/botStatus';
 
 // As long as the cursor over the user's apps stays after its last move.
@@ -54,14 +54,10 @@ export function BrowserAgentCursor({
 
   if (!point || !shown) return null;
   return (
-    <div
-      aria-hidden
-      className="agent-cursor-layer pointer-events-none absolute inset-0 overflow-hidden"
-      data-resting={resting}
-    >
+    <AgentCursorLayer resting={resting}>
       <AgentTouch browserSessionId={browserSessionId} scale={scale} />
       <NamedCursor browserSessionId={browserSessionId} point={point} scale={scale} />
-    </div>
+    </AgentCursorLayer>
   );
 }
 

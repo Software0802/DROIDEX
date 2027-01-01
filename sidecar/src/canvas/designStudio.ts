@@ -14,7 +14,9 @@ export function createDesignStudio(
       return (await workspace()).attachedCanvasId(appSessionId);
     },
     async frames(canvasId) {
-      return (await workspace()).snapshot(canvasId).frames.flatMap((frame) => {
+      const opened = await workspace();
+      if (!opened.listCanvases().some((canvas) => canvas.canvasId === canvasId)) return null;
+      return opened.snapshot(canvasId).frames.flatMap((frame) => {
         if (frame.hidden) return [];
         const { designId, name, revisionId, build } = frame;
         const { width, height } = frame.rect;

@@ -26,7 +26,13 @@ import type { HarnessLimits } from '../providers/harnessLimits.js';
 import type { LibraryService } from '../library/LibraryService.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
 import { workerFolder } from './projectFolder.js';
-import { buildingNote, designsUnder, drawingBrief, type ProjectDesigns } from './designTasks.js';
+import {
+  buildingNote,
+  designsUnder,
+  drawingBrief,
+  keepDesignWaits,
+  type ProjectDesigns,
+} from './designTasks.js';
 import { parsePlan, PROJECT_PROSE_GUIDE, type Brief } from './formats.js';
 import {
   levelEffort,
@@ -1733,6 +1739,7 @@ export function leadTools(
           throw new Error(
             `Nothing was changed. ${undeclared.id} is new, so declare its depends_on in this call; [] declares none.`,
           );
+        keepDesignWaits(record.tasks, input.tasks);
         const result = await projects.updatePlan(
           projectId,
           input.base_version,

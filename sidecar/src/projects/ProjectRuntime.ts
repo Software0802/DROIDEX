@@ -1382,6 +1382,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const route = record?.dispatch?.routes[worker.id];
     const { kind = 'implement', level = 'high', levelBy, modelBy, basis, redo } = route ?? {};
     const { harness, modelId, queuedLaunch } = worker;
+    const design = record?.tasks.find((t) => t.id === taskId)?.design && (true as const);
     await this.projects.releaseWorker(projectId, worker.id, 'stopped', worker);
     await this.projects.changeStops(projectId, (record) => ({
       record: addStop(record, {
@@ -1392,7 +1393,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           ...(basis && { basis }),
           ...(levelBy === 'strongest-asked' && { asked: true }),
           ...(redo && { redo: { ...redo, level } }),
-          ...(record.tasks.find((t) => t.id === taskId)?.design && { design: true as const }),
+          ...(design && { design }),
         },
         // Without a route it was queued by 1.8.4 or earlier, which was told where to run it.
         ...((!route || modelBy === 'named-model' || modelBy === 'named-harness') && {
@@ -1400,7 +1401,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
             harness,
             ...(modelBy !== 'named-harness' && { model: modelId }),
             profile: queuedLaunch?.profile,
-            ...fromProject(record, kind, harness, modelId),
+            ...fromProject(record, { kind, design }, harness, modelId),
           },
         }),
         result: {

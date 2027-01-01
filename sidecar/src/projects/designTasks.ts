@@ -23,8 +23,8 @@ export interface DesignFrame {
 /** What a Project reads of a canvas. */
 export interface DesignStudio {
   canvasOf(appSessionId: string): Promise<string | null>;
-  /** The frames on show. */
-  frames(canvasId: string): Promise<DesignFrame[]>;
+  /** The frames on show; null when the canvas was deleted. */
+  frames(canvasId: string): Promise<DesignFrame[] | null>;
   source(canvasId: string, designId: string, revisionId: string): Promise<SourceFiles>;
   /** A PNG of exactly that revision, from a window that is showing the canvas. */
   picture(canvasId: string, designId: string, revisionId: string): Promise<Buffer>;
@@ -49,6 +49,28 @@ export function designsUnder(
   };
   dependsOn.forEach(visit);
   return found;
+}
+
+/**
+ * Refuses a plan change by which a task stops waiting for screens the user has
+ * not approved, so that only an approval opens the way to building.
+ */
+export function keepDesignWaits(
+  tasks: readonly ProjectTask[],
+  changes: readonly { id: string; depends_on?: string[] }[],
+) {
+  for (const { id, depends_on: needs } of changes) {
+    const task = tasks.find((entry) => entry.id === id);
+    if (!task || !needs) continue;
+    const kept = new Set(designsUnder(tasks, needs).map((design) => design.id));
+    const dropped = designsUnder(tasks, task.dependsOn).find(
+      (design) => !design.design.approval && !kept.has(design.id),
+    );
+    if (dropped)
+      throw new Error(
+        `Nothing was changed. ${id} builds on ${dropped.id}, whose screens the user has not approved, so it keeps that dependency.`,
+      );
+  }
 }
 
 const names = (task: ProjectTask) => (task.title ? `${task.id} "${task.title}"` : task.id);
@@ -143,10 +165,12 @@ export class ProjectDesigns {
   /** Marks the task as drawn by this worker; the returned call takes the mark back. */
   async mark(projectId: string, taskId: string, workerId: string): Promise<() => Promise<void>> {
     const before = this.projects.find(projectId)?.tasks.find(({ id }) => id === taskId)?.design;
+    // A deleted canvas cannot be reopened, so the new worker starts a fresh one.
+    const gone = before?.canvasId && (await this.studio?.frames(before.canvasId)) === null;
     await this.update(projectId, taskId, (design) =>
       design?.workerId === workerId
         ? design
-        : { workerId, ...(design?.canvasId && { canvasId: design.canvasId }) },
+        : { workerId, ...(design?.canvasId && !gone && { canvasId: design.canvasId }) },
     );
     return () => this.update(projectId, taskId, () => before);
   }
@@ -165,7 +189,7 @@ export class ProjectDesigns {
     for (const task of this.projects.find(projectId)?.tasks ?? []) {
       const { canvasId, approval } = task.design ?? {};
       if (!this.studio || !canvasId || !approval) continue;
-      if (sameRevisions(approval.revisions, await this.studio.frames(canvasId))) continue;
+      if (sameRevisions(approval.revisions, (await this.studio.frames(canvasId)) ?? [])) continue;
       await this.update(
         projectId,
         task.id,
@@ -201,7 +225,7 @@ export class ProjectDesigns {
     if (!studio || !library) throw new Error('Canvas or the Library is unavailable.');
     const canvasId =
       task.design.canvasId ?? (drawer.appSessionId && (await studio.canvasOf(drawer.appSessionId)));
-    const frames = canvasId ? await studio.frames(canvasId) : [];
+    const frames = (canvasId ? await studio.frames(canvasId) : null) ?? [];
     if (!canvasId || !frames.length) throw new Error('Nothing is drawn yet.');
     const unready = frames.find((frame) => !frame.ready);
     if (unready)
@@ -220,7 +244,7 @@ export class ProjectDesigns {
     });
 
     const revisions = Object.fromEntries(frames.map((f) => [f.designId, f.revisionId]));
-    if (!sameRevisions(revisions, await studio.frames(canvasId)))
+    if (!sameRevisions(revisions, (await studio.frames(canvasId)) ?? []))
       throw new Error('The design changed while it was being saved. Look again, then approve.');
     await this.update(
       projectId,

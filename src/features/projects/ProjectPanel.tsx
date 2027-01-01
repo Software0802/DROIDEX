@@ -142,8 +142,8 @@ export function ProjectPanel({
   const previewArtifact = ({ id }: ArtifactRecord) => {
     openWithReturnFocus({ kind: 'artifact', artifactId: id }, `artifact:${id}`);
   };
-  // Pull requests are on their tasks.
-  const outputs = artifacts.filter(({ kind }) => kind !== 'change');
+  // Pull requests are on their tasks. A change a worker saved itself is an output.
+  const outputs = artifacts.filter(({ changeLink }) => !changeLink);
   const shown = shownWorker(project, view);
   // Its chat as it runs now: the harness the worker view's header names, and its checkout.
   const shownSession = useStoreSelector((state) => {

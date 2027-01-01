@@ -169,8 +169,14 @@ export const SEALED_PROJECT_ACCESS: ProjectAccess = {
   bots: {},
   personalMemory: true,
   workspaceMemory: true,
-  library: false,
+  library: true,
 };
+
+/** What one Bot reaches; `reachOf` in the sidecar is what enforces it. */
+export function botReach(access: ProjectAccess, botId: string): ProjectReach {
+  if (access.closedBots?.includes(botId)) return 'none';
+  return Object.hasOwn(access.bots, botId) ? access.bots[botId] : (access.otherBots ?? 'none');
+}
 
 export type ProjectAccessChange =
   | { kind: 'project'; projectId: string; reach: ProjectReach }
@@ -197,6 +203,8 @@ export type ProjectContextItem = ProjectContext['every'][number];
 export type ProjectContextNote = ProjectContext['notes'][number];
 
 export type ProjectContextChange =
+  /** What should be true when the Project is done. The lead is told. */
+  | { kind: 'goal'; text: string }
   | { kind: 'pin'; path: string; pinned: boolean }
   /** Without `path` it adds a note; with it, it rewrites one the user wrote. */
   | { kind: 'note'; path?: string; title: string; body: string; baseVersion?: string }

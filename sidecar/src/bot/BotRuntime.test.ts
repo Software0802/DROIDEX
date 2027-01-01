@@ -860,8 +860,8 @@ test('Home keeps separate attachments across a restart and a combined Claude tur
   const { path, service } = await openService(t);
   const { host, turns } = fakeHost(new Set([await withSegment(service)]));
   const file = join(path, 'icon @2x.png');
-  writeFileSync(file, 'image');
-  const [line, quoted] = [`@${file}`, `@"${file}"`];
+  writeFileSync(file, Buffer.from('iVBORw0KGgo=', 'base64'));
+  const line = `@${file}`;
   await service.queueHomeMessage(line, 'one', undefined, [file]);
   await service.queueHomeMessage(line, 'old');
   await service.queueHomeMessage(line, 'two', undefined, [file]);
@@ -878,5 +878,6 @@ test('Home keeps separate attachments across a restart and a combined Claude tur
   await until(() => restarted.service.readRecord().home.queued.length === 0);
   turns[0].end();
   await until(() => !restarted.service.snapshot().home.busy);
-  assert.deepEqual(sent, [[quoted, line, quoted, line].join('\n\n')]);
+  // The two messages that attached the file carry its picture; the typed lines do not.
+  assert.equal(JSON.stringify(sent).split('iVBORw0KGgo=').length, 3);
 });

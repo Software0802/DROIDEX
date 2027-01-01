@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from '@droidex/icons';
 import {
+  botReach,
   SEALED_PROJECT_ACCESS,
   type BotRosterEntry,
   type ProjectAccessChange,
@@ -104,7 +105,7 @@ export function ProjectAccessPage({ project }: { project: ProjectView }) {
         kind: 'bot' as const,
         name: error ? 'A Bot that could not be read' : (face?.name ?? 'A Bot'),
         mark: face && <BotAvatar look={face.look} mood="idle" size={20} badge={false} />,
-        reach: access.bots[botId] ?? 'none',
+        reach: botReach(access, botId),
       };
     }),
   ];
@@ -119,9 +120,14 @@ export function ProjectAccessPage({ project }: { project: ProjectView }) {
 
   return (
     <>
-      <Seal project={project} outsiders={outsiders} />
+      <Seal project={project} outsiders={outsiders} laterBots={access.otherBots !== undefined} />
       <section>
         <SectionHeader title="Who can reach this project" />
+        <p className="pb-2 text-pretty text-caption text-muted">
+          {access.otherBots
+            ? 'A Bot started this project, so every Bot can read and message it, also ones you add later, until you turn one off here.'
+            : 'Closed to every Bot, also ones you add later, until you let it in here.'}
+        </p>
         <div className="-mx-3">
           {outsiders.map(({ id, kind, name, mark, reach }) => (
             <Row
@@ -230,12 +236,21 @@ function ReachMenu({
 const NEIGHBOURS = 6;
 
 /** The Project inside its border, whole while nothing outside reaches it. */
-function Seal({ project, outsiders }: { project: ProjectView; outsiders: Outsider[] }) {
+function Seal({
+  project,
+  outsiders,
+  laterBots,
+}: {
+  project: ProjectView;
+  outsiders: Outsider[];
+  /** A Bot added later gets in by itself. */
+  laterBots: boolean;
+}) {
   const { name } = project;
   const { icon, hue } = projectMark(project);
   const Glyph = MARK_ICONS[icon];
   const inside = outsiders.filter(({ reach }) => reach !== 'none');
-  const sealed = inside.length === 0;
+  const sealed = inside.length === 0 && !laterBots;
   const drawn = [...inside, ...outsiders.filter(({ reach }) => reach === 'none')].slice(
     0,
     NEIGHBOURS,
@@ -277,9 +292,17 @@ function Seal({ project, outsiders }: { project: ProjectView; outsiders: Outside
         <p className="mt-1 break-words text-body text-secondary">
           {sealed
             ? 'DROIDEX shares its chats, memory and documents with no one else.'
-            : `${new Intl.ListFormat('en').format(inside.map((outsider) => outsider.name))} can read this too. No one else can.`}
+            : openTo(inside, laterBots)}
         </p>
       </div>
     </div>
   );
+}
+
+function openTo(inside: Outsider[], laterBots: boolean): string {
+  const names = inside.map((outsider) => outsider.name);
+  const list = new Intl.ListFormat('en').format(
+    laterBots ? [...names, 'Bots you add later'] : names,
+  );
+  return `${list} can read this too. No one else can.`;
 }

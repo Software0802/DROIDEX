@@ -1,4 +1,5 @@
-import { cpSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
+import { cp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -25,7 +26,7 @@ switch (process.argv[2]) {
       outExtension: { '.js': '.mjs' },
       logLevel: 'info',
     });
-    cpSync(
+    await cp(
       new URL('../src/components/computer-use/cursors', import.meta.url),
       new URL('cursors', dist),
       { recursive: true },
@@ -34,7 +35,7 @@ switch (process.argv[2]) {
   }
   case 'presets':
     rmSync(new URL('presets', dist), { recursive: true, force: true });
-    cpSync(
+    await cp(
       new URL('../sidecar/src/canvas/presets/droidex', import.meta.url),
       new URL('presets/droidex', dist),
       { recursive: true },

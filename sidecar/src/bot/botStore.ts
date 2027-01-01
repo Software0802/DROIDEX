@@ -534,6 +534,7 @@ const recordSchema = botSnapshotSchema
     customize: true,
     reminders: true,
     tidy: true,
+    createsBots: true,
     asksBots: true,
   })
   .extend({
@@ -583,8 +584,17 @@ const recordSchema = botSnapshotSchema
     createdAt: counter.optional(),
     /** When the user pinned it. Absent, only DROIDEX's own Bot is pinned; null is unpinned. */
     pinnedAt: counter.nullable().optional(),
+    /** Older Bots start with creation enabled. */
+    createsBots: z.literal(false).optional(),
     /** Whether the user lets it put a question to another Bot. */
     asksBots: z.literal(true).optional(),
+    sentAsks: z
+      .array(
+        z
+          .object({ id: z.string(), turn: z.string(), fingerprint: z.string(), at: counter })
+          .strict(),
+      )
+      .optional(),
     /** Questions it put to other Bots and still waits on. */
     asks: z.array(z.object({ id: z.string().min(1) }).strict()).optional(),
     /** Questions other Bots put to it, each answered in a one-off chat, one at a time. */
@@ -615,6 +625,7 @@ export function newBotRecord(): BotRecord {
     botId: randomUUID(),
     seq: 0,
     paused: false,
+    asksBots: true,
     profile: { revision: 0 },
     instructions: { revision: 0, text: '', limit: BOT_INSTRUCTIONS_LIMIT },
     memory: { items: [], revision: 0, userRevision: 0 },
@@ -695,9 +706,9 @@ export class BotStore {
     await rm(this.path, { force: true });
   }
 
-  async save(bot: BotRecord): Promise<BotRecord> {
+  async save(bot: BotRecord, requireCurrent?: () => void): Promise<BotRecord> {
     const document = documentSchema.parse({ version: VERSION, bot });
-    await writeFileAtomically(this.path, JSON.stringify(document));
+    await writeFileAtomically(this.path, JSON.stringify(document), requireCurrent);
     return document.bot;
   }
 }

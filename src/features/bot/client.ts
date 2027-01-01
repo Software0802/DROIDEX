@@ -253,6 +253,7 @@ function applyChangedFields(snapshot: BotSnapshot, changes: BotChangedFields): B
   if (changes.memory !== undefined) next.memory = changes.memory;
   if (changes.tidy !== undefined) next.tidy = changes.tidy;
   if (changes.asksBots !== undefined) next.asksBots = changes.asksBots;
+  if (changes.createsBots !== undefined) next.createsBots = changes.createsBots;
   if (changes.home !== undefined) next.home = changes.home;
   if (changes.delegation !== undefined) next.delegation = changes.delegation;
   if (changes.rules !== undefined) next.rules = changes.rules;
@@ -919,6 +920,10 @@ export class BotClient {
 
   setAsksBots(on: boolean): Promise<BotCommandOutcome<{ seq: number }>> {
     return this.sendResultCommand('bot.asks.set', { on });
+  }
+
+  setCreatesBots(on: boolean): Promise<BotCommandOutcome<{ seq: number }>> {
+    return this.sendResultCommand('bot.creates.set', { on });
   }
 
   cancelHelp(helpId: string): Promise<BotCommandOutcome<{ seq: number }>> {

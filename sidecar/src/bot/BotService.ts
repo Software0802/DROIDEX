@@ -19,6 +19,7 @@ import { movedPath, pathWithin } from '../filesystemPaths.js';
 import { STANDARD_POOL } from '../providers/droid/factoryUsage.js';
 import type { HarnessLimitRow, HarnessLimits } from '../providers/harnessLimits.js';
 import { objectValue } from '../values.js';
+import { closeAsk, SENDING_DISABLED } from './botHelp.js';
 import {
   ALLOW_ANY_FOLDER,
   ALLOW_FOLDER,
@@ -327,12 +328,14 @@ function consumeAdmission(
   login: string,
   reading: BotAdmissionSample,
   elsewhere: readonly number[],
+  allowExtraUsage = true,
 ): BotAdmissionOutcome {
   if (draft.paused) return 'paused';
   const now = Date.now();
   const { admittedAt } = draft.admission;
   const used = [...elsewhere, ...(admittedAt[login] ?? [])];
-  const outcome = checkAdmission(draft.delegation, reading, used, now);
+  const policy = allowExtraUsage ? draft.delegation : { ...draft.delegation, extraUsage: false };
+  const outcome = checkAdmission(policy, reading, used, now);
   if (outcome === 'admitted' && reading.kind === 'metered')
     admittedAt[login] = [...turnsSince(reading.observedAt, admittedAt[login]), now];
   return outcome;
@@ -464,6 +467,7 @@ function snapshotFields(bot: BotRecord) {
     instructions: bot.instructions,
     memory: bot.memory,
     tidy: tidyView(bot),
+    createsBots: bot.createsBots !== false,
     asksBots: bot.asksBots === true,
     home: {
       ...bot.home,
@@ -915,12 +919,22 @@ export interface BotPeers {
   others: (bot: BotService) => readonly Readonly<BotRecord>[];
 }
 
+export function queueBotChange<T>(queue: BotPeers['queue'], apply: () => Promise<T>): Promise<T> {
+  const operation = queue.tail.then(apply);
+  queue.tail = operation.then(
+    () => undefined,
+    () => undefined,
+  );
+  return operation;
+}
+
 function alone(): BotPeers {
   return { queue: { tail: Promise.resolve() }, others: () => [] };
 }
 
 export class BotService {
   private closed = false;
+  private creationRevision = 0;
   readonly projections: BotProjections = {
     projectFiles: () => [],
     projectHarnesses: () => undefined,
@@ -945,7 +959,13 @@ export class BotService {
       file = FIRST_BOT_FILE,
       peers,
       create,
-    }: { file?: string; peers?: BotPeers; create?: () => BotRecord } = {},
+      requireCreation,
+    }: {
+      file?: string;
+      peers?: BotPeers;
+      create?: () => BotRecord;
+      requireCreation?: () => void;
+    } = {},
   ): Promise<BotService> {
     const store = new BotStore(historyDirectory, file);
     const saved = await store.load();
@@ -957,7 +977,7 @@ export class BotService {
       peers,
       file === FIRST_BOT_FILE,
     );
-    if (!saved) await service.commit(undefined, service.bot);
+    if (!saved) await service.commit(undefined, service.bot, undefined, requireCreation);
     return service;
   }
 
@@ -970,17 +990,44 @@ export class BotService {
     });
   }
 
-  async setAsksBots(on: boolean): Promise<number> {
+  async setCreatesBots(on: boolean): Promise<number> {
     const { seq } = await this.mutate((draft) => {
-      if (on) draft.asksBots = true;
-      else delete draft.asksBots;
+      if (on) delete draft.createsBots;
+      else draft.createsBots = false;
     });
     return seq;
   }
 
+  creationGuard(): () => void {
+    const revision = this.creationRevision;
+    return () => {
+      if (
+        this.closed ||
+        this.bot.removing ||
+        this.bot.createsBots === false ||
+        this.creationRevision !== revision
+      )
+        throw new Error('Creating Bots is disabled. The user can allow it in Permissions.');
+    };
+  }
+
+  async setAsksBots(on: boolean): Promise<{ seq: number; cancelled: string[] }> {
+    const { seq, value } = await this.mutate((draft) => {
+      if (on) {
+        draft.asksBots = true;
+        return [];
+      }
+      delete draft.asksBots;
+      const ids = (draft.asks ?? []).map(({ id }) => id);
+      for (const id of ids) closeAsk(draft, id, SENDING_DISABLED, Date.now());
+      return ids;
+    });
+    return { seq, cancelled: value };
+  }
+
   /** Saves the change, made by botHelp.ts, to a question between two Bots. */
-  async saveHelp<T>(apply: (draft: BotRecord) => T): Promise<T> {
-    return (await this.mutate(apply)).value;
+  async saveHelp<T>(apply: (draft: BotRecord) => T, requireSaved?: () => void): Promise<T> {
+    return (await this.mutate(apply, requireSaved)).value;
   }
 
   /** Saved before anything of a removed Bot is stopped. */
@@ -1040,7 +1087,7 @@ export class BotService {
     apply: (draft: BotRecord) => T,
     requireSaved?: () => void,
   ): Promise<{ value: T; seq: number }> {
-    const operation = this.peers.queue.tail.then(async () => {
+    return queueBotChange(this.peers.queue, async () => {
       if (this.closed) throw new BotMutationError('not-found', 'That Bot was removed.');
       const before = this.bot;
       const draft = structuredClone(before);
@@ -1052,20 +1099,16 @@ export class BotService {
       if (!isDeepStrictEqual(before, draft)) await this.commit(before, draft, requireSaved);
       return { value: structuredClone(value), seq: this.bot.seq };
     });
-    this.peers.queue.tail = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
 
   private async commit(
     before: BotRecord | undefined,
     draft: BotRecord,
     requireSaved?: () => void,
+    requireCreation?: () => void,
   ): Promise<void> {
     draft.seq += 1;
-    const saved = await this.store.save(draft);
+    const saved = await this.store.save(draft, requireCreation);
     let batch: BotBatch;
     try {
       requireSaved?.();
@@ -1081,6 +1124,7 @@ export class BotService {
       if (before) await this.store.save(before);
       throw error;
     }
+    if (before && before.createsBots !== saved.createsBots) this.creationRevision += 1;
     this.bot = saved;
     try {
       this.publish(batch);
@@ -1719,7 +1763,7 @@ export class BotService {
 
   async admit(
     login: BotLogin,
-    input?: BotAdmissionSample | { pool?: BotDroidPool },
+    input?: BotAdmissionSample | { pool?: BotDroidPool; extraUsage?: false },
     requireCurrent?: () => void,
   ): Promise<BotAdmissionOutcome> {
     const key = loginKey(login);
@@ -1729,17 +1773,23 @@ export class BotService {
     if (this.bot.paused) return 'paused';
     const pool = input?.pool ?? 'standard';
     const row = await this.readQuota(login, pool);
-    return this.commitAdmission(key, admissionSampleFromLimitRow(row, pool), requireCurrent);
+    return this.commitAdmission(
+      key,
+      admissionSampleFromLimitRow(row, pool),
+      requireCurrent,
+      input?.extraUsage,
+    );
   }
 
   private async commitAdmission(
     key: string,
     reading: BotAdmissionSample,
     requireCurrent?: () => void,
+    allowExtraUsage?: boolean,
   ): Promise<BotAdmissionOutcome> {
     const { value } = await this.mutate((draft) => {
       requireCurrent?.();
-      return consumeAdmission(draft, key, reading, this.admittedElsewhere(key));
+      return consumeAdmission(draft, key, reading, this.admittedElsewhere(key), allowExtraUsage);
     });
     return value;
   }

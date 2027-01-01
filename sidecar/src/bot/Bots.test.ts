@@ -3,6 +3,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { BotCommand, BotReply } from '@droidex/protocol';
+import { deferred } from '../testing/deferred.js';
 import { createBotCommandHandler } from './bridge.js';
 import { Bots, type OpenBot } from './Bots.js';
 import { BotRuntime } from './BotRuntime.js';
@@ -32,6 +33,7 @@ async function oldBot(t: TestContext) {
   const h = await setupWatchHarness(t, undefined, true);
   await h.reserveChild(WRITER_CHAT, 'implement', 'bot/ship');
   h.runtime.stop();
+  await h.service.setAsksBots(false);
   const file = join(botStoreDirectory(h.dir), 'bot.json');
 
   const load = async () => {
@@ -71,7 +73,15 @@ async function oldBot(t: TestContext) {
     return { bots, opened, send, snapshot };
   };
   const delivered = () => h.host.delivered;
-  return { load, file, folder: botStoreDirectory(h.dir), delivered };
+  return {
+    load,
+    file,
+    folder: botStoreDirectory(h.dir),
+    delivered,
+    host: h.host.host,
+    holdDelivery: h.setDeliverSettle,
+    onLimitsRead: h.setOnLimitsRead,
+  };
 }
 
 test('the saved Bot becomes the first one with everything it had', async (t) => {
@@ -198,7 +208,8 @@ const helpShown = ({ service }: OpenBot) =>
 
 test('only the question goes to the asked Bot and only its answer comes back, on the lower permission', async (t) => {
   const h = await twoBots(t);
-  await assert.rejects(h.desk.ask(h.second, QUESTION, 'low'), /has not let you/);
+  const ask = () => h.desk.ask(h.second, QUESTION, 'low', 'turn', () => undefined);
+  await assert.rejects(ask(), /has not let you/);
   await h.send({ type: 'bot.asks.set', botId: h.first, on: true });
   const { revision, ...delegation } = (await h.snapshot(h.second)).delegation;
   await h.send({
@@ -208,7 +219,7 @@ test('only the question goes to the asked Bot and only its answer comes back, on
     delegation: { ...delegation, autonomy: 'high' },
   });
 
-  await h.desk.ask(h.second, QUESTION, 'low');
+  await ask();
   const chat = await h.answering();
   assert.equal(chat.prompt.includes('SECRET'), false);
   const { guidance, handlers } = h.bots.serve(chat.id, 'home');
@@ -234,7 +245,7 @@ test('only the question goes to the asked Bot and only its answer comes back, on
 test('a restart neither sends a begun question again nor leaves the asker waiting', async (t) => {
   const h = await twoBots(t);
   await h.send({ type: 'bot.asks.set', botId: h.first, on: true });
-  await h.desk.ask(h.second, QUESTION, 'high');
+  await h.desk.ask(h.second, QUESTION, 'high', 'turn', () => undefined);
   await h.answering();
   h.bots.stop();
   await h.bots.settled();
@@ -253,4 +264,142 @@ test('a restart neither sends a begun question again nor leaves the asker waitin
     0,
   );
   assert.equal(sent(), 1);
+});
+
+test('Home creates one specialist per request, inherits permissions, and enforces live switches', async (t) => {
+  const saved = await oldBot(t);
+  const h = await saved.load();
+  const [{ botId: first }] = h.bots.roster();
+  const { createsBots, asksBots } = await h.snapshot(first);
+  assert.deepEqual({ createsBots, asksBots }, { createsBots: true, asksBots: false });
+  const opened = await h.send({ type: 'bot.open', botId: first });
+  assert.equal(opened.type, 'bot.snapshot');
+  const segment = opened.snapshot.home.activeAppSessionId;
+  assert.ok(segment);
+  const { create_bot: create, ask_bot: ask } = h.bots.serve(segment, 'home').handlers;
+  assert.ok(create && ask);
+  const input = { name: '发布核对员', role: '用中文确认发布检查。' };
+  await assert.rejects(create(input), /active Home turn|message from the user/);
+
+  const hold = deferred();
+  saved.holdDelivery(() => hold.promise);
+  const original = saved.host.create;
+  saved.host.create = (command, id, launch) => {
+    const firstTurn = launch.firstTurn;
+    if (id !== segment || !firstTurn) return original(command, id, launch);
+    return original(command, id, {
+      ...launch,
+      firstTurn: {
+        ...firstTurn,
+        dispatched: (receipt) =>
+          firstTurn.dispatched(
+            Promise.resolve(receipt).then((value) =>
+              value.status === 'accepted' ? { ...value, settled: hold.promise } : value,
+            ),
+          ),
+      },
+    });
+  };
+  try {
+    const prompt = '请创建发布核对员，然后发送测试消息。';
+    await h.send({ type: 'bot.home.send', botId: first, text: prompt });
+    await until(() =>
+      saved.delivered().some(({ id, prompt: text }) => id === segment && text.includes(prompt)),
+    );
+    await h.send({ type: 'bot.creates.set', botId: first, on: false });
+    await assert.rejects(create(input), /Creating Bots is disabled/);
+    assert.equal(h.bots.roster().length, 1);
+
+    await h.send({ type: 'bot.creates.set', botId: first, on: true });
+    const [added, repeated] = await Promise.all([create(input), create(input)]);
+    assert.deepEqual(repeated, added);
+    assert.ok('botId' in added && typeof added.botId === 'string');
+    const target = added.botId;
+    const child = await h.snapshot(target);
+    assert.equal(h.bots.roster().length, 2);
+    assert.equal(child.profile.name, input.name);
+    assert.equal(child.instructions.text, input.role);
+    assert.equal(child.createsBots, true);
+    assert.equal(child.asksBots, false);
+    assert.equal(child.delegation.autonomy, 'off');
+    assert.equal(child.delegation.anyFolder, false);
+    assert.deepEqual(child.delegation.workspaces, []);
+    const request = { bot: target, request: '请回复验收暗号。' };
+    await assert.rejects(ask(request), /has not let you/);
+    await h.send({ type: 'bot.asks.set', botId: first, on: true });
+    assert.deepEqual(await ask(request), await ask(request));
+    await until(() => saved.delivered().some(({ prompt: text }) => text.endsWith(request.request)));
+    const calls = saved.delivered().filter(({ prompt: text }) => text.endsWith(request.request));
+    assert.equal(calls.length, 1);
+    const isolated = h.bots.serve(calls[0].id, 'home');
+    assert.match(isolated.guidance, /用中文确认发布检查/);
+    assert.deepEqual(isolated.handlers, {});
+    h.bots.chatTurnEnded(calls[0].id, '已收到发布检查。');
+    const asker = h.opened.get(first);
+    assert.ok(asker);
+    await until(() =>
+      helpShown(asker).some((item) => item.kind === 'help' && item.answer === '已收到发布检查。'),
+    );
+    const replay = await ask(request);
+    assert.ok('status' in replay && replay.status === 'answered');
+    await h.send({ type: 'bot.asks.set', botId: first, on: false });
+    await assert.rejects(ask(request), /has not let you/);
+    assert.equal((await h.snapshot(target)).createsBots, true);
+  } finally {
+    hold.resolve();
+  }
+});
+
+test('completed messages still count per turn and per sender, across reloads', async (t) => {
+  const h = await twoBots(t);
+  await h.send({ type: 'bot.asks.set', botId: h.first, on: true });
+  const send = async (desk: typeof h.desk, turn: string, index: number) => {
+    const { requestId } = await desk.ask(
+      h.second,
+      `${QUESTION} ${index}`,
+      'off',
+      turn,
+      () => undefined,
+    );
+    await desk.settle(requestId, { state: 'answered', answer: 'Thursday', quiet: true });
+  };
+  for (let i = 0; i < 3; i += 1) await send(h.desk, 'one', i);
+  await assert.rejects(send(h.desk, 'one', 3), /turn has sent its 3/);
+  for (let i = 0; i < 3; i += 1) await send(h.desk, 'two', i);
+  const after = await h.load();
+  const desk = after.opened.get(h.first)?.runtime.desk;
+  assert.ok(desk);
+  await assert.rejects(send(desk, 'three', 0), /6 messages.*5 minutes/);
+});
+
+test('disabling sending cancels a question that is still waiting for account admission', async (t) => {
+  const h = await twoBots(t);
+  await h.send({ type: 'bot.asks.set', botId: h.first, on: true });
+  let checking = false;
+  const admission = deferred();
+  h.onLimitsRead(() => {
+    checking = true;
+    return admission.promise;
+  });
+  const ask = () => h.desk.ask(h.second, QUESTION, 'off', 'turn', () => undefined);
+  try {
+    const { requestId } = await ask();
+    await until(() => checking);
+    await h.send({ type: 'bot.asks.set', botId: h.first, on: false });
+    await h.send({ type: 'bot.asks.set', botId: h.first, on: true });
+    assert.deepEqual(await ask(), { requestId, status: 'cancelled' });
+    assert.ok(
+      helpShown(h.helper).some(
+        (item) => item.kind === 'help' && item.id === requestId && item.state === 'cancelled',
+      ),
+    );
+  } finally {
+    admission.resolve();
+    h.onLimitsRead(undefined);
+  }
+  await h.bots.idle();
+  assert.equal(
+    h.delivered().some(({ prompt }) => prompt.endsWith(QUESTION)),
+    false,
+  );
 });

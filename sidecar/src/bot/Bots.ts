@@ -11,13 +11,15 @@ import { errMsg } from '../errors.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
 import type { BotData } from './anotherBots.js';
 import type { BotPlace, BotRuntime } from './BotRuntime.js';
-import { BotMutationError, BotService, type BotPeers } from './BotService.js';
+import { BotMutationError, BotService, queueBotChange, type BotPeers } from './BotService.js';
+import { botCreationKey, configureCreatedBot, type BotCreation } from './botCreation.js';
 import {
   closeAsk,
   closeHelp,
   openAsk,
   receiveHelp,
-  type HelpDesk,
+  SENDING_DISABLED,
+  type BotDesk,
   type HelpOutcome,
 } from './botHelp.js';
 import { setTidySchedule } from './botTidy.js';
@@ -159,6 +161,52 @@ export class Bots {
     return record.botId;
   }
 
+  private async createFromHome(
+    creator: BotService,
+    input: BotCreation,
+    turn: string,
+    requireHome: () => void,
+  ) {
+    const allowCreation = creator.creationGuard();
+    const requireCreation = () => {
+      requireHome();
+      allowCreation();
+    };
+    const key = botCreationKey(turn, input);
+    const { intent } = await creator.reserveEffect(key, randomUUID(), requireCreation);
+    const botId = intent.destination;
+    if (typeof botId !== 'string') throw new Error('The saved Bot creation has no Bot ID.');
+    const entry = await queueBotChange(this.peers.queue, async () => {
+      requireCreation();
+      if (intent.state === 'delivered' || this.entries.has(botId)) return this.find(botId);
+      const record = this.newRecord(input.name, input.role, '');
+      record.botId = botId;
+      configureCreatedBot(
+        record,
+        creator.peek((bot) => bot),
+      );
+      const added = await this.add(`${botId}.json`, () => record, requireCreation);
+      if ('error' in added) throw new BotMutationError('refused', added.error);
+      this.publishRoster();
+      return added;
+    });
+    await creator.recordEffect(key, 'queued', 'delivered', botId);
+    const saved = entry.service.peek(({ profile, instructions, createsBots, asksBots }) => ({
+      botId,
+      name: profile.name,
+      role: instructions.text,
+      appearance: profile.appearance,
+      createsBots: createsBots !== false,
+      asksBots: asksBots === true,
+    }));
+    try {
+      await entry.runtime.start();
+      return { ...saved, status: 'created' };
+    } catch (error) {
+      return { ...saved, status: 'saved', startError: errMsg(error) };
+    }
+  }
+
   async place(botId: string, place: { pinned?: boolean; notifies?: boolean }): Promise<void> {
     await this.find(botId).service.setPlace(place);
     this.publishRoster();
@@ -189,27 +237,41 @@ export class Bots {
 
   /** Ends a question on both sides, whatever ended it. Safe to repeat. */
   async settle(id: string, outcome: HelpOutcome): Promise<void> {
-    const now = Date.now();
-    // The asker first: if DROIDEX quits in between, the other side only has to drop it.
+    const asker = this.askerOf(id);
+    if (!asker) return;
+    // The asker picks the only terminal result. If DROIDEX quits between writes,
+    // the other side has no request left to run.
+    if (!(await asker.service.saveHelp((draft) => closeAsk(draft, id, outcome, Date.now()))))
+      return;
+    asker.runtime.helpChanged();
+    await this.closeReceived(id, outcome);
+  }
+
+  private askerOf(id: string): OpenBot | undefined {
+    return this.open().find(({ service }) =>
+      service.peek(({ asks }) => asks?.some((ask) => ask.id === id)),
+    );
+  }
+
+  private isWaiting(id: string): boolean {
+    return (
+      this.askerOf(id)?.service.peek(({ asksBots, removing }) => asksBots === true && !removing) ===
+      true
+    );
+  }
+
+  private async closeReceived(id: string, outcome: HelpOutcome): Promise<void> {
+    const helper = this.open().find(({ service }) =>
+      service.peek(({ helps }) => helps?.some((help) => help.id === id)),
+    );
+    if (!helper) return;
     try {
-      for (const { service, runtime } of this.open()) {
-        if (!service.peek(({ asks }) => asks?.some((ask) => ask.id === id))) continue;
-        await service.saveHelp((draft) => closeAsk(draft, id, outcome, now));
-        runtime.helpChanged();
-      }
+      await helper.service.saveHelp((draft) => {
+        closeHelp(draft, id, outcome);
+      });
     } finally {
-      // Whatever failed above, the asked Bot is free to answer the next one.
-      for (const { service, runtime } of this.open()) {
-        if (!service.peek(({ helps }) => helps?.some((help) => help.id === id))) continue;
-        try {
-          await service.saveHelp((draft) => {
-            closeHelp(draft, id, outcome);
-          });
-        } finally {
-          runtime.help.drop(id);
-          runtime.helpChanged();
-        }
-      }
+      helper.runtime.help.drop(id);
+      helper.runtime.helpChanged();
     }
   }
 
@@ -238,7 +300,7 @@ export class Bots {
   }
 
   /** What one Bot sees of the others, and does with them. */
-  private deskOf(botId: string): HelpDesk {
+  private deskOf(botId: string, creator: BotService): BotDesk {
     return {
       others: () =>
         this.live()
@@ -249,8 +311,15 @@ export class Bots {
             name: botName(record),
             paused: record.paused,
           })),
-      ask: (target, question, autonomy) => this.ask(botId, target, question, autonomy),
+      create: (input, turn, requireCurrent) =>
+        this.createFromHome(creator, input, turn, requireCurrent),
+      ask: (target, question, autonomy, turn, requireCurrent) =>
+        this.ask(botId, target, question, autonomy, turn, requireCurrent),
+      isWaiting: (id) => this.isWaiting(id),
       settle: (id, outcome) => this.settle(id, outcome),
+      cancelSent: async (ids) => {
+        await Promise.all(ids.map((id) => this.closeReceived(id, SENDING_DISABLED)));
+      },
       end: (which) => this.endHelps(botId, which),
     };
   }
@@ -260,19 +329,25 @@ export class Bots {
     target: string,
     question: string,
     autonomy: Autonomy,
-  ): Promise<string> {
+    turn: string,
+    requireCurrent: () => void,
+  ) {
     if (target === botId) throw new BotMutationError('refused', 'You cannot ask yourself.');
     const asker = this.find(botId);
     const helper = this.find(target);
     const id = `h_${randomUUID()}`;
     const [name, asking] = [helper, asker].map(({ service }) => service.peek(botName));
-    await asker.service.saveHelp((draft) => {
-      openAsk(draft, { id, name, question });
-    });
+    const repeat = await asker.service.saveHelp((draft) => {
+      requireCurrent();
+      return openAsk(draft, { id, target, name, question, turn });
+    }, requireCurrent);
+    if (repeat) return repeat;
     try {
       await helper.service.saveHelp((draft) => {
+        requireCurrent();
+        if (!this.isWaiting(id)) throw new Error('That message was cancelled before delivery.');
         receiveHelp(draft, { id, name: asking, question, autonomy });
-      });
+      }, requireCurrent);
     } catch (error) {
       await asker.service.saveHelp((draft) =>
         closeAsk(draft, id, { state: 'failed', answer: errMsg(error), quiet: true }, Date.now()),
@@ -280,19 +355,27 @@ export class Bots {
       throw error;
     }
     helper.runtime.helpChanged();
-    return id;
+    return { requestId: id, status: 'waiting' as const };
   }
 
   /** What a quit left on one side only, or in the middle of an answer. */
   private async recoverHelps(): Promise<void> {
     const records = () => this.open().map(({ service }) => service.peek((record) => record));
+    const saved = records();
+    for (const { asksBots, asks = [] } of saved)
+      if (!asksBots) for (const { id } of asks) await this.settle(id, SENDING_DISABLED);
     const asked = new Set(records().flatMap(({ asks = [] }) => asks.map(({ id }) => id)));
-    for (const { helps = [] } of records())
+    const ended = new Map<string, HelpOutcome>();
+    for (const { conversation } of saved)
+      for (const item of conversation)
+        if (item.kind === 'help' && item.direction === 'asked' && item.state !== 'waiting')
+          ended.set(item.id, { state: item.state, answer: item.answer });
+    for (const { helps = [] } of saved)
       for (const { id, session } of helps) {
         // One that was begun is not sent again.
-        if (session !== undefined)
+        if (!asked.has(id)) await this.closeReceived(id, ended.get(id) ?? { state: 'cancelled' });
+        else if (session !== undefined)
           await this.settle(id, { state: 'failed', answer: 'DROIDEX closed while it answered.' });
-        else if (!asked.has(id)) await this.settle(id, { state: 'cancelled' });
       }
     const held = new Set(records().flatMap(({ helps = [] }) => helps.map(({ id }) => id)));
     for (const { asks = [] } of records())
@@ -387,7 +470,11 @@ export class Bots {
     return entry;
   }
 
-  private async add(file: string, create?: () => BotRecord): Promise<Entry> {
+  private async add(
+    file: string,
+    create?: () => BotRecord,
+    requireCreation?: () => void,
+  ): Promise<Entry> {
     const named = BOT_FILE.exec(file)?.[1];
     let entry: Entry;
     let botId = named ?? 'bot';
@@ -401,16 +488,17 @@ export class Bots {
           runtime?.committed();
         },
         this.d.limits,
-        { file, peers: this.peers, create },
+        { file, peers: this.peers, create, requireCreation },
       );
       botId = service.peek((record) => record.botId);
       // A copy of another Bot's file would otherwise answer for it.
       if (named !== undefined && botId !== named)
         throw new Error(`${file} holds another Bot than its name says.`);
       runtime = this.d.createRuntime(service, this.placeOf(botId, file === FIRST_BOT_FILE));
-      runtime.desk = this.deskOf(botId);
+      runtime.desk = this.deskOf(botId, service);
       entry = { service, runtime };
     } catch (error) {
+      if (requireCreation) throw error;
       console.error(`Bot could not load ${file}:`, error);
       if (named !== undefined) botId = named;
       entry = { error: errMsg(error) };

@@ -181,6 +181,14 @@ no_tray() {
   openbox >"$EVIDENCE_DIR/openbox.log" 2>&1 &
   wm_pid=$!
   trap 'kill "$wm_pid"' EXIT
+  for ((attempt = 0; attempt < 40; attempt++)); do
+    if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null |
+      grep -Eq 'window id # 0x0*[1-9a-fA-F][0-9a-fA-F]*'; then
+      break
+    fi
+    [ "$attempt" -lt 39 ] || fail 'Openbox did not publish a nonzero _NET_SUPPORTING_WM_CHECK within 20s'
+    sleep 0.5
+  done
   open_app no-tray
   main_window=$(window)
   before=$(service)

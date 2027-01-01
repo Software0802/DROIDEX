@@ -13,6 +13,8 @@
 - 本轮确认工作树是 `fix/project-gate-notice-test-t224`，并 fetch 到 fork 的 `integration/droiedx` 最新提交 `57f6fcefd13e383c62aa48140ffc9795b1051d04`。复现脚本的夹具锚点曾因测试格式调整而失效，已同步为当前换行结构。
 - 使用同一隔离 race 时序重新验证：修复前一次以 `waitFor() timed out` 失败；按 `prepare-fixed-repro.mjs` 放行补报保存后连续 5 次通过，断言保持原样。
 - 当前目标测试未提取 race hook 时单次通过。首次沙箱运行因 loopback listener 权限失败，允许后在隔离临时副本和本机测试隔离环境完成复验。
+- 推送后首次 PR CI 发现 `ProjectRuntime.permissions.test.ts` 在第二个 permission request 的 lead 唤醒尚未结束时就断言 `list_agents` 拒绝。保留原断言，在第二个请求 `flush()` 后等待 lead idle；该用例连续 5/5 通过，整份权限测试 14/14 通过。
+- PR #93 其余检查通过；首次 Sidecar tests 分片的唯一失败是上述权限测试，待修复提交复跑。
 - 修复前：按 T221 的 `race` 时序运行一次，失败在原 `assert.deepEqual(record().inbox, beforeCommand)`；实际 inbox 中正好有一条合法的 `kind: 'report'` 漏报通知。
 - 修复后：按同一补报状态先落盘、通知送达并从收件箱取走，再记录基准的顺序连续运行 5 次，5/5 通过。原命令、卡片、等待、二次审批、组合命令和取消后的授权断言均未放宽。
 - 将存储状态检查收窄为 `state === 'failed'` 后，最终代码又按修复时序连续 5/5 通过。

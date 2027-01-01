@@ -93,6 +93,7 @@ export function useQueuedPromptDelivery({
         // A design prompt goes with its own snapshots of its marks, which hold
         // all it needs even once the browser they were picked in has closed.
         // The persisted queue owns this head until it goes on the wire.
+        const promptId = `local-${head.id}`;
         const sent = bridge.sendIfConnected(
           head.design
             ? {
@@ -102,7 +103,7 @@ export function useQueuedPromptDelivery({
                 references: head.design.references,
                 ...options,
               }
-            : { type: 'session.send', appSessionId, text, ...options },
+            : { type: 'session.send', appSessionId, text, requestId: promptId, ...options },
         );
         if (!sent) {
           dispatch({ type: 'HOLD_QUEUE', appSessionId });
@@ -122,7 +123,7 @@ export function useQueuedPromptDelivery({
           dispatch({
             type: 'SESSION_TRANSCRIPT',
             event: {
-              id: `local-${String(Date.now())}`,
+              id: promptId,
               appSessionId,
               sourceSessionId: 'user',
               role: 'primary',

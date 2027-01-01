@@ -62,6 +62,8 @@ export interface TranscriptEvent {
   // For a 'compaction' divider: how many messages the compaction summarized away.
   removedCount?: number;
   author?: 'user';
+  // A local composer echo for a prompt that never reached the agent.
+  unsent?: true;
   // Frontend display metadata for user-authored prompt chips.
   skills?: string[];
   files?: string[];

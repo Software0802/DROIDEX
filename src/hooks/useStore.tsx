@@ -158,6 +158,7 @@ import {
   appendTranscriptEvent,
   applyMemoryPressureRelease,
   releaseSessionTranscriptWindow,
+  withUpdatedTranscript,
 } from '../lib/transcriptStoreMemory';
 import { type TranscriptMutation } from '../lib/transcriptMutation';
 import {
@@ -167,6 +168,7 @@ import {
 } from './storeSessions';
 import { closeLiveChat, withChatsSeen, withTilesSeen } from './storeSessionNavigation';
 import { withoutKey } from '../lib/records';
+import { lookupRecord } from './storeLookup';
 import { reduceSessionChildren } from './storeSessionChildren';
 import { reduceStoreActionBatch } from './storeActionBatch';
 import { reduceAgentSettings, type AgentSettingsAction } from './storeAgentSettings';
@@ -635,6 +637,7 @@ export type Action =
       message: string;
     }
   | { type: 'SESSION_CREATE_FAILED'; clientRef: string; message: string }
+  | { type: 'SESSION_SEND_FAILED'; appSessionId: string; requestId: string }
   | {
       type: 'SESSION_LIST';
       sessions: SessionSummary[];
@@ -1094,6 +1097,7 @@ type InlineReducerAction = ActionOf<
   | 'SET_CANVAS_ATTACHMENT'
   | 'CANVAS_CHAT_SETTLED'
   | 'SESSION_TRANSCRIPT'
+  | 'SESSION_SEND_FAILED'
   | 'TRANSCRIPT_VIEWPORT'
   | 'TRANSCRIPT_RELEASE_VIEWPORT'
   | 'MEMORY_PRESSURE'
@@ -1588,6 +1592,19 @@ function reduceTranscriptReleaseViewport(state: AppState, appSessionId: string):
 
 function reduceTranscriptAndHistory(state: AppState, action: Action): AppState | undefined {
   switch (action.type) {
+    case 'SESSION_SEND_FAILED': {
+      const { appSessionId, requestId } = action;
+      const transcript = lookupRecord(state.transcripts, appSessionId);
+      const index = transcript?.findIndex((event) => event.id === requestId && !event.unsent) ?? -1;
+      if (!transcript || index < 0) return state;
+      const next = transcript.with(index, { ...transcript[index], unsent: true });
+      return withUpdatedTranscript(
+        state,
+        appSessionId,
+        next,
+        state.transcriptRetainedCost[appSessionId] ?? estimateTranscriptCost(next),
+      );
+    }
     case 'SESSION_TRANSCRIPT': {
       const { event } = action;
       const next = appendTranscriptEvent(state, event);

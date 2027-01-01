@@ -20,10 +20,7 @@ const SUBMIT_MODE_COPY: Record<SubmitMode, { label: string; description: string 
 
 const SUBMIT_MODES: SubmitMode[] = ['steer', 'queue'];
 
-/**
- * Stop, beside a draft's Send while a turn runs, on touch, where no Escape key
- * stops it: the action slot lays the two out side by side.
- */
+/** Stop stays reachable beside Send when the composer holds a draft. */
 export function StopBesideSend({ onStop }: { onStop: () => void }) {
   return (
     <Button

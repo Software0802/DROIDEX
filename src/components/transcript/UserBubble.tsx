@@ -12,7 +12,10 @@ import { promptDisplayParts, skillLabel, VISUALIZE_SKILL } from '../../lib/compo
 import { groupByCanvas } from '../../features/library/groupByCanvas';
 import { promptContents, promptCopyText } from '../../lib/promptContents';
 import { userMessageAttachments } from '../../lib/promptMentions';
+import { useStoreDispatch } from '../../hooks/storeContext';
+import { Button } from '../ui/Button';
 import { LazyBoundary } from '../ui/LazyBoundary';
+import { StatusText } from '../ui/StatusText';
 import { VisualizeIcon } from '../icons/VisualizeIcon';
 import { Markdown } from '../Markdown';
 import { InvokedSkills, useKnownSkills } from './KnownSkills';
@@ -128,9 +131,8 @@ export function UserBubble({
     | 'sideChatReplies'
     | 'canvasFrames'
     | 'canvasComponents'
-  > & {
-    ts?: number;
-  };
+  > &
+    Partial<Pick<TranscriptEvent, 'appSessionId' | 'ts' | 'unsent'>>;
   // Set on a steer the model has not taken in yet.
   onSendNow?: () => void;
   onWithdraw?: (() => void) | undefined;
@@ -280,6 +282,29 @@ export function UserBubble({
             />
           ) : null}
         </div>
+      )}
+      {event.unsent && event.appSessionId && (
+        <UnsentPrompt appSessionId={event.appSessionId} text={copyText} />
+      )}
+    </div>
+  );
+}
+
+function UnsentPrompt({ appSessionId, text }: { appSessionId: string; text: string }) {
+  const dispatch = useStoreDispatch();
+  return (
+    <div className="flex items-center gap-2">
+      <StatusText tone="warning">Not sent</StatusText>
+      {text && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            dispatch({ type: 'SEED_COMPOSER', appSessionId, text, focus: true });
+          }}
+        >
+          Restore to draft
+        </Button>
       )}
     </div>
   );

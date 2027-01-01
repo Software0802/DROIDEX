@@ -1869,9 +1869,8 @@ export default function PromptInput({
       cancelled = true;
     };
   }, [needsPreview, chipCount]);
-  // On touch a running turn's Stop stays beside a draft's Send.
-  const stopBesideSend = touch && isLive && hasContent && !turnStarting && !voiceHere;
-  // Two actions at the send's end leave the phone's chips less of the row.
+  const stopBesideSend = isLive && hasContent && !turnStarting && !voiceHere;
+  // Reserve room for both actions so the draft and chips don't sit under them.
   const actionsWide = stopBesideSend || voiceHere;
   let fieldStyle = ROW_FIELD;
   let fieldInsets = ROW_FIELD_INSETS;
@@ -2048,8 +2047,7 @@ export default function PromptInput({
       </div>
     );
   })();
-  // Touch keeps Stop beside a draft's Send, side by side. A tap on either
-  // leaves the field focused, so the keyboard stays up between messages.
+  // On touch a tap on either action keeps the keyboard up between messages.
   const actionSlot = (
     <div
       className="absolute bottom-0 right-1.5 flex items-center gap-2"
@@ -2059,12 +2057,7 @@ export default function PromptInput({
         if (touch) event.preventDefault();
       }}
     >
-      {stopBesideSend && (
-        <StopBesideSend
-          // The desktop Stop returns untaken steers to the draft; on touch the draft stays, so they drop.
-          onStop={stopTurn}
-        />
-      )}
+      {stopBesideSend && <StopBesideSend onStop={stopTurn} />}
       <div ref={scheduleAnchorRef}>{actionSlotContent}</div>
     </div>
   );

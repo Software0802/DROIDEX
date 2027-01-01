@@ -19,7 +19,13 @@ and the Claude, Droid and ACP harnesses, were not walked.
   declined with no card; cancel from either side; switch off, pause, remove and
   restart each end a waiting question; no extra chat in sidebar, search or
   unread, and no answering chat left in any save.
+- Probed from inside the answering chat: its Bot tools are all refused, and
+  nothing of the asked Bot comes back. An answer cannot set off a second
+  question, and a fourth open question is refused.
 - Light, dark, 900 px; Cancel by keyboard.
+
+Read from code only, not walked: that the answering chat's writable folders
+match the asked Bot's own.
 
 There is no "archive" for a Bot in the plan or the design; pause and remove
 were walked instead.
@@ -36,7 +42,8 @@ were walked instead.
 - A tidy-up with fewer than 4 notes only updates "Last tidied". Intended.
 - The asked Bot's list row counts help cards as unread but previews its last
   chat message.
-- The answering chat declares Home's Bot tools; each call is refused.
+- The answering chat declares Home's Bot and browser tools. Bot tool calls are
+  refused; the browser follows the chat's permission level.
 - The answer is the text after the last tool call, at most its last 4,000
   characters.
 - Each question leaves a hidden chat transcript behind.

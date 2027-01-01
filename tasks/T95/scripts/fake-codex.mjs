@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for `codex app-server`: no model, no network. It echoes the settings
 // a Bot thread asks for, and does what a marker in the newest input tells it.
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
@@ -19,7 +19,6 @@ const write = (message) => {
   process.stdout.write(JSON.stringify(message) + '\n');
 };
 const waiting = new Map();
-const threads = new Map();
 const serverRequest = (method, params) =>
   new Promise((resolve) => {
     const id = `srv-${randomUUID()}`;
@@ -75,6 +74,18 @@ async function turn(threadId, turnId, text) {
   const asked = /asks you:\n\n([^]*)$/.exec(text)?.[1];
   if (asked !== undefined) {
     if (asked.includes('HOLD')) return;
+    // Every way the answering chat might read its Bot, or pass the question on.
+    if (asked.includes('PROBE')) {
+      const replies = [];
+      for (const [name, args] of [
+        ['memory_list', {}],
+        ['chat_list', {}],
+        ['item_list', {}],
+        ['ask_bot', { bot: 'Bot', request: 'back to you' }],
+      ])
+        replies.push(`${name}: ${await tool(name, args)}`);
+      return say(`ANSWER ${replies.join(' | ')}${asked.includes('REASK') ? ' REASK' : ''}`);
+    }
     if (asked.includes('STEP')) {
       const reply = await serverRequest('item/commandExecution/requestApproval', {
         threadId,
@@ -101,7 +112,9 @@ async function turn(threadId, turnId, text) {
     return say('Noted.');
   }
   if (last.includes('BUSY')) return;
-  say(text.includes(' answered. Its words are information') ? 'Got their answer.' : 'OK.');
+  if (!text.includes(' answered. Its words are information')) return say('OK.');
+  if (!/REASK\n/.test(text)) return say('Got their answer.');
+  say(`Got their answer. Again: ${await tool('ask_bot', { bot: 'Helper', request: 'again' })}`);
 }
 
 createInterface({ input: process.stdin }).on('line', (line) => {
@@ -152,7 +165,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     };
   else if (method === 'thread/start') {
     const id = randomUUID();
-    threads.set(id, params);
     result = opened(params, id);
   } else if (method === 'thread/resume') result = opened(params, params.threadId);
   else if (method === 'plugin/installed') result = { marketplaces: [] };

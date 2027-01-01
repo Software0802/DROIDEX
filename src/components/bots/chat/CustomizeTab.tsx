@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Bell, ChatText, Notebook } from '@droidex/icons';
+import { Bell, Notebook } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
 import { useBotClient, useBotId } from '../../../features/bot/bot';
 import { placeBot, useRoster } from '../../../features/bot/bots';
@@ -10,7 +10,7 @@ import { BotGlyph } from '../BotGlyph';
 import { lookOf } from '../botView';
 import { OpensMark } from '../kit/BotCard';
 import { AccentPicker } from './AccentPicker';
-import { attempt, whyNot } from './act';
+import { whyNot } from './act';
 import { openDialog } from './botUi';
 import { Notes } from './Notes';
 import { Reminders } from './Reminders';
@@ -53,36 +53,16 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
       <ThinksWith snapshot={snapshot} />
       <SkillSettings key={botId} />
       <SettingsGroup>
-        <PermissionSettings snapshot={snapshot} />
+        <PermissionSettings key={botId} snapshot={snapshot} />
         <WhoDoesWhat snapshot={snapshot} />
       </SettingsGroup>
       <ShareSettings snapshot={snapshot} />
       <Notes snapshot={snapshot} />
       <Reminders snapshot={snapshot} />
       <SettingsGroup>
-        <AskRow snapshot={snapshot} />
         <NotifyRow />
       </SettingsGroup>
     </div>
-  );
-}
-
-function AskRow({ snapshot }: { snapshot: BotSnapshot }) {
-  const bot = useBotClient();
-  return (
-    <Row
-      icon={<ChatText />}
-      label="Ask other bots for help"
-      trailing={
-        <Switch
-          label="Ask other bots for help"
-          checked={snapshot.asksBots}
-          onChange={(on) => {
-            void attempt(bot.setAsksBots(on));
-          }}
-        />
-      }
-    />
   );
 }
 

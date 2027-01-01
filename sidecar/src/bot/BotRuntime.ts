@@ -50,7 +50,7 @@ import type { SessionManager } from '../SessionManager.js';
 import { transcriptEnding } from '../sidebar/transcriptEnding.js';
 import type { Suggestions } from '../suggestions/Suggestions.js';
 import { helpGuidance, HelpRunner } from './helpRun.js';
-import type { HelpDesk } from './botHelp.js';
+import type { BotDesk } from './botHelp.js';
 import { botToolSet, type BotSessionServe } from './botMcpServer.js';
 import {
   childGuidance,
@@ -644,7 +644,7 @@ export class BotRuntime {
   private readonly awake: AwakeWhileWorking;
   private readonly quiet: QuietChildren;
   /** The other Bots, set by the list of Bots that made this one. */
-  desk?: HelpDesk;
+  desk?: BotDesk;
   /** Answers what other Bots ask this one. */
   readonly help: HelpRunner;
   /** This sidecar run, which holds the native callbacks of the decisions it opens. */
@@ -673,6 +673,7 @@ export class BotRuntime {
     this.news = new ChatNews(service, host.news);
     this.help = new HelpRunner(service, host, {
       settle: async (id, outcome) => this.desk?.settle(id, outcome),
+      isWaiting: (id) => this.desk?.isWaiting(id) === true,
       isStopped: () => this.stopped || this.changingPermissions,
     });
     this.children = new BotChildLauncher(
@@ -955,8 +956,8 @@ export class BotRuntime {
 
   /** Whether the user lets this Bot ask other Bots. Off ends what it waits on. */
   async setAsksBots(on: boolean): Promise<number> {
-    const seq = await this.service.setAsksBots(on);
-    if (!on) await this.desk?.end({ asked: 'Asking other Bots was turned off.' });
+    const { seq, cancelled } = await this.service.setAsksBots(on);
+    await this.desk?.cancelSent(cancelled);
     return seq;
   }
 

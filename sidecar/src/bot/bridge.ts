@@ -149,6 +149,8 @@ async function run(
       return committed(service.updateInstructions(command.expectedRevision, command.text));
     case 'bot.memory.update':
       return committed(service.updateMemory(command.expectedRevision, command.items));
+    case 'bot.creates.set':
+      return committed(service.setCreatesBots(command.on));
     case 'bot.asks.set':
       return committed(runtime.setAsksBots(command.on));
     case 'bot.tidy.set':

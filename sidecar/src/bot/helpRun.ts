@@ -35,6 +35,7 @@ export class HelpRunner {
     private readonly host: BotHomeHost,
     private readonly d: {
       settle: (id: string, outcome: HelpOutcome) => Promise<void>;
+      isWaiting: (id: string) => boolean;
       isStopped: () => boolean;
     },
   ) {}
@@ -56,12 +57,15 @@ export class HelpRunner {
   pump(): void {
     if (this.run || this.d.isStopped()) return;
     const help = this.service.peek((bot) =>
-      bot.paused || bot.removing ? undefined : bot.helps?.find((item) => !item.session),
+      bot.paused || bot.removing
+        ? undefined
+        : bot.helps?.find((item) => !item.session && this.d.isWaiting(item.id)),
     );
     if (!help) return;
     const run = { id: help.id, session: randomUUID(), autonomy: 'off' as Autonomy };
     this.run = run;
     this.start(help, run).catch((error: unknown) => {
+      if (!this.isCurrent(run)) return;
       console.error('Bot could not answer another Bot', error);
       this.fail(run, errMsg(error));
     });
@@ -118,22 +122,34 @@ export class HelpRunner {
     return (
       this.run === run &&
       !this.d.isStopped() &&
-      this.service.peek((bot) => !bot.paused && !!bot.helps?.some(({ id }) => id === run.id))
+      this.d.isWaiting(run.id) &&
+      this.service.peek(
+        (bot) => !bot.paused && !bot.removing && !!bot.helps?.some(({ id }) => id === run.id),
+      )
     );
   }
 
   private async start(help: BotHelp, run: Run): Promise<void> {
     // Saved first, so that a restart knows this one was begun and does not send it again.
     await this.service.saveHelp((draft) => {
+      if (!this.isCurrent(run)) return;
       const saved = draft.helps?.find(({ id }) => id === help.id);
       if (saved) saved.session = run.session;
     });
+    if (!this.isCurrent(run)) return;
     const catalog = await this.host.catalog();
+    if (!this.isCurrent(run)) return;
     const settings = await this.settingsFor(catalog);
+    if (!this.isCurrent(run)) return;
     const login = await this.host.loginStatus(settings.login);
+    if (!this.isCurrent(run)) return;
     if (login?.readiness !== 'ready') throw new Error('Its account is not ready.');
     const pool = await homeModelPool(this.host, settings);
-    const outcome = await this.service.admit(settings.login, pool ? { pool } : undefined);
+    if (!this.isCurrent(run)) return;
+    const outcome = await this.service.admit(settings.login, { pool, extraUsage: false }, () => {
+      if (!this.isCurrent(run)) throw new Error('The question was cancelled before it started.');
+    });
+    if (!this.isCurrent(run)) return;
     if (outcome !== 'admitted')
       throw new Error(
         refusalText(await explainAdmissionRefusal(this.service, { ...settings, pool }, outcome)),
@@ -190,6 +206,7 @@ export class HelpRunner {
       release();
     }
     const receipt = await first.receipt;
+    if (!this.isCurrent(run)) return;
     if (receipt?.status !== 'accepted') throw new Error('Its chat did not take the question.');
     const timer = new AbortController();
     this.timer = timer;

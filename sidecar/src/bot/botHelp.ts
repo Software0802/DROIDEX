@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { BOT_MESSAGE_LIMIT, type Autonomy, type BotHelpState } from '@droidex/protocol';
+import type { BotCreation } from './botCreation.js';
 import { COALESCE_MS, type BotHelp, type BotRecord } from './botStore.js';
 import { queueForHome } from './commitments.js';
 import { addHomeMessage } from './homeConversation.js';
@@ -11,6 +13,18 @@ import { addHomeMessage } from './homeConversation.js';
 
 /** A Bot waits on this many questions at once, so asking cannot run away. */
 const BOT_OPEN_ASKS = 3;
+const BOT_ASKS_PER_TURN = 3;
+const BOT_ASKS_PER_WINDOW = 6;
+const BOT_ASK_WINDOW_MS = 5 * 60_000;
+const BOT_INCOMING_ASKS = 3;
+
+export const SENDING_DISABLED: HelpOutcome = {
+  state: 'cancelled',
+  answer: 'Sending messages to other Bots was turned off.',
+  quiet: true,
+};
+export const SENDING_REFUSED =
+  'The user has not let you message other Bots. They can allow it in Permissions.';
 
 /** How a question ended. `quiet` when the asker ended it itself, so nothing wakes it. */
 export interface HelpOutcome {
@@ -20,11 +34,20 @@ export interface HelpOutcome {
 }
 
 /** What a Bot's runtime may do with the other Bots: it never holds what they saved. */
-export interface HelpDesk {
+export interface BotDesk {
   others: () => { botId: string; name: string; paused: boolean }[];
+  create: (input: BotCreation, turn: string, requireCurrent: () => void) => Promise<object>;
   /** Puts the question to another Bot and gives the id its answer comes back under. */
-  ask: (botId: string, question: string, autonomy: Autonomy) => Promise<string>;
+  ask: (
+    botId: string,
+    question: string,
+    autonomy: Autonomy,
+    turn: string,
+    requireCurrent: () => void,
+  ) => Promise<{ requestId: string; status: BotHelpState }>;
+  isWaiting: (id: string) => boolean;
   settle: (id: string, outcome: HelpOutcome) => Promise<void>;
+  cancelSent: (ids: string[]) => Promise<void>;
   /** Ends what this Bot asked, what it was asked, or both, saying why. */
   end: (which: { asked?: string; received?: string }) => Promise<void>;
 }
@@ -40,17 +63,47 @@ const helpKey = (id: string) => `help:${id}`;
 
 export function openAsk(
   draft: BotRecord,
-  { id, name, question }: { id: string; name: string; question: string },
-): void {
-  if (!draft.asksBots)
-    throw new Error('The user has not let you ask other Bots. They can turn it on in Customize.');
+  {
+    id,
+    target,
+    name,
+    question,
+    turn,
+  }: {
+    id: string;
+    target: string;
+    name: string;
+    question: string;
+    turn: string;
+  },
+): { requestId: string; status: BotHelpState } | undefined {
+  if (!draft.asksBots || draft.removing) throw new Error(SENDING_REFUSED);
+  const now = Date.now();
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify([target, question]))
+    .digest('hex');
+  const sent = (draft.sentAsks ?? []).filter(
+    (ask) => ask.turn === turn || ask.at > now - BOT_ASK_WINDOW_MS,
+  );
+  const sameTurn = sent.filter((ask) => ask.turn === turn);
+  const existing = sameTurn.find((ask) => ask.fingerprint === fingerprint);
+  if (existing) {
+    const shown = draft.conversation.find((item) => item.id === existing.id);
+    return { requestId: existing.id, status: shown?.kind === 'help' ? shown.state : 'cancelled' };
+  }
+  if (sameTurn.length >= BOT_ASKS_PER_TURN)
+    throw new Error('This Home turn has sent its 3 messages to other Bots.');
+  if (sent.filter((ask) => ask.at > now - BOT_ASK_WINDOW_MS).length >= BOT_ASKS_PER_WINDOW)
+    throw new Error('This Bot has sent 6 messages to other Bots in the last 5 minutes.');
   const asks = (draft.asks ??= []);
   if (asks.length >= BOT_OPEN_ASKS)
     throw new Error(
       `You already wait on ${String(BOT_OPEN_ASKS)} answers. Wait for one, or cancel one.`,
     );
   asks.push({ id });
+  draft.sentAsks = [...sent, { id, turn, fingerprint, at: now }];
   showHelp(draft, { id, direction: 'asked', name, question });
+  return undefined;
 }
 
 export function receiveHelp(draft: BotRecord, help: BotHelp): void {
@@ -58,6 +111,8 @@ export function receiveHelp(draft: BotRecord, help: BotHelp): void {
   if (draft.paused) throw new Error('That Bot is paused, so it answers no other Bot now.');
   const helps = (draft.helps ??= []);
   if (helps.some(({ id }) => id === help.id)) return;
+  if (helps.length >= BOT_INCOMING_ASKS)
+    throw new Error('That Bot already has 3 incoming messages to answer.');
   const { id, name, question } = help;
   helps.push(help);
   showHelp(draft, { id, direction: 'received', name, question });

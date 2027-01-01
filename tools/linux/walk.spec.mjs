@@ -38,6 +38,8 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
   const appPage = () => context.pages().find((page) => page.url().includes('index.html'));
   await expect.poll(appPage, { timeout: 30_000 }).toBeTruthy();
   const page = appPage();
+  // A stuck action fails with its reason rather than running out the whole test.
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
@@ -86,8 +88,11 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await input.pressSequentially('clear; echo copy-me-77\n');
     const row = screen.locator('> div').filter({ hasText: /^copy-me-77\s*$/ });
     await expect(row).toHaveCount(1);
-    // A double click on the word selects it.
-    await row.dblclick({ position: { x: 20, y: 6 } });
+    // xterm takes the pointer on the layer over its rows, so this clicks at the
+    // word's place rather than on the row's element.
+    const box = await row.boundingBox();
+    await page.mouse.dblclick(box.x + 20, box.y + box.height / 2);
+    await shot('walk-5-terminal-selected');
     await page.keyboard.press('Control+Shift+C');
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
@@ -102,7 +107,7 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await page.keyboard.press('Control+C');
     await input.pressSequentially('echo after-$((1+1))\n');
     await expect(screen).toContainText('after-2');
-    await shot('walk-5-terminal-copy-paste');
+    await shot('walk-5-terminal-pasted');
     // A focused terminal keeps Ctrl+Q for the shell; walk.sh quits with it.
     await page.getByRole('textbox', { name: 'Prompt' }).click();
   });
@@ -137,11 +142,13 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
       await page.keyboard.press('Control+,');
       await click('button', 'Appearance');
       await click('button', scheme);
+      // The list of pages, whose names other buttons in the window also carry.
+      const pages = page.locator('nav').filter({ hasText: 'Archived chats' });
       await expect(page.locator('html')).toHaveAttribute('data-theme', name);
       await expect(page.getByText('Translucent sidebar')).toHaveCount(0);
       await expect(page.getByText('App icon')).toHaveCount(0);
       for (const gone of ['Computer use', 'DroidProxy'])
-        await expect(page.getByRole('button', { name: gone, exact: true })).toHaveCount(0);
+        await expect(pages.getByRole('button', { name: gone, exact: true })).toHaveCount(0);
       await speaksUbuntu('Appearance');
       await shot(`walk-7-appearance-${name}`);
       for (const [tab, proof] of [
@@ -151,7 +158,7 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
         ['MCP servers', 'MCP servers'],
         ['General', 'Ctrl+Enter'],
       ]) {
-        await click('button', tab);
+        await pages.getByRole('button', { name: tab, exact: true }).click();
         await expect(page.getByText(proof).first()).toBeVisible();
         await speaksUbuntu(tab);
         await shot(`walk-8-${tab.split(' ')[0].toLowerCase()}-${name}`);
@@ -185,6 +192,9 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     });
     const phone = await device.newPage();
     phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
+    phone.setDefaultTimeout(30_000);
+    const phoneShot = (name) => phone.screenshot({ path: path.join(evidence, `${name}.png`) });
+    try {
     await phone.goto(pairingUrl);
     await expect(phone.getByText('Enter your code')).toBeVisible();
     // A code cannot be used twice, so the phone takes the next one.
@@ -194,13 +204,17 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await expect(phone.getByRole('textbox', { name: 'Prompt' })).toBeVisible({ timeout: 60_000 });
     for (const colorScheme of ['light', 'dark']) {
       await phone.emulateMedia({ colorScheme });
-      await phone.screenshot({ path: path.join(evidence, `walk-10-phone-${colorScheme}.png`) });
+      await phoneShot(`walk-10-phone-${colorScheme}`);
     }
     await phone.keyboard.press('Control+,');
     await phone.getByRole('button', { name: 'Suggestions' }).click();
     await expect(phone.getByText('stay on this computer')).toBeVisible();
     await expect(phone.getByText('this Mac')).toHaveCount(0);
-    await phone.screenshot({ path: path.join(evidence, 'walk-11-phone-this-computer.png') });
+    await phoneShot('walk-11-phone-this-computer');
+    } finally {
+      // Also what the phone showed when a step above failed.
+      await phoneShot('walk-12-phone-last');
+    }
     await chrome.close();
     await page.evaluate(() => window.droidex.configureRemote({ enabled: false }));
   });

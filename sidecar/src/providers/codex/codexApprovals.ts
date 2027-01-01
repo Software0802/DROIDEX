@@ -56,11 +56,14 @@ const READ_ONLY = { approvalPolicy: 'never', sandbox: 'read-only' } as const;
 export function codexAutonomy(
   autonomy: Autonomy,
   role?: LaunchRole,
+  unattended = false,
 ): {
   approvalPolicy: AskForApproval;
   sandbox: SandboxMode;
 } {
   if (role === 'rescue' || role === 'reader') return READ_ONLY;
+  if (unattended && (role === 'lead' || role === 'worker'))
+    return autonomy === 'off' ? AUTONOMY.off : AUTONOMY.low;
   // Home and a Bot writer never lose their sandbox. From medium DROIDEX lets them out for any step it does not gate.
   if (isBotRole(role) && (autonomy === 'high' || autonomy === 'bypass')) return AUTONOMY.medium;
   return AUTONOMY[autonomy];
@@ -105,8 +108,11 @@ export function botProfileConfig(paths: { denied: string[]; readable: string[] }
  * Codex would otherwise let its own reviewer model approve eligible
  * escalations. Other chats keep the reviewer the user configured.
  */
-export function codexReviewer(role: LaunchRole | undefined): { approvalsReviewer?: 'user' } {
-  return isBotRole(role) ? { approvalsReviewer: 'user' } : {};
+export function codexReviewer(
+  role: LaunchRole | undefined,
+  unattended = false,
+): { approvalsReviewer?: 'user' } {
+  return isBotRole(role) || unattended ? { approvalsReviewer: 'user' } : {};
 }
 
 /**

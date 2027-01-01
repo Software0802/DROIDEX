@@ -337,6 +337,7 @@ export function classifyApproval(approval: GateApproval, context: GateContext): 
       cwd: prompt.cwd ?? context.cwd,
     });
     if (kind === 'none') continue;
+    if (kind === 'sign-in') return 'unreadable';
     if (kind === 'unreadable') {
       result = 'unreadable';
       continue;
@@ -345,6 +346,21 @@ export function classifyApproval(approval: GateApproval, context: GateContext): 
     return { kind: kind === 'git-risk' ? 'merge-to-main' : kind, detail };
   }
   return result;
+}
+
+/** A worker's review can only cover a complete, locally intelligible action. */
+export function incompleteUnattendedApproval(
+  approval: GateApproval,
+  context: GateContext,
+): boolean {
+  const prompts = gatePrompts(approval);
+  return (
+    prompts.some(({ toolKind, command, filePaths }) =>
+      toolKind === 'shell'
+        ? !command
+        : toolKind !== 'read' && !(toolKind === 'edit' && filePaths?.length),
+    ) || approvalRestrictionCategories(approval, context).unverified === true
+  );
 }
 
 export function approvalRestrictionCategories(

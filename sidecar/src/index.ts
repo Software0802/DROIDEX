@@ -32,6 +32,7 @@ import type { BotCommandHandler } from './bot/bridge.js';
 import type { Bots } from './bot/Bots.js';
 import { readRemovalIntents } from './worktreeRemovalIntents.js';
 import { canvasShutdownReply, shutdownCanvas, shutdownSidecar } from './shutdown.js';
+import { unattendedWorking } from './projects/unattended.js';
 import type { BotCommand, BotReply, ClientCommand } from '@droidex/protocol';
 import { hotPathMetrics } from './telemetry/hotPathMetrics.js';
 import { turnsLogged } from './usage/turnLog.js';
@@ -87,6 +88,27 @@ const usageSessions = new UsageSessionQueue(usage, (error) => {
 let projectRuntime: Promise<{ projects: ProjectService; runtime: ProjectRuntime }> | undefined;
 let openProjects: ProjectService | undefined;
 let openProjectRuntime: ProjectRuntime | undefined;
+let projectKeepAwake = false;
+function updateProjectKeepAwake(): void {
+  const active =
+    !shuttingDown &&
+    !!openProjects
+      ?.list()
+      .some(
+        ({ id, unattended }) =>
+          unattended &&
+          unattendedWorking(
+            openProjects?.find(id),
+            (session) =>
+              !!session &&
+              manager.sessionSummary(session)?.streaming === true &&
+              !manager.interactions.isAwaitingAnswer(session),
+          ),
+      );
+  if (projectKeepAwake === active) return;
+  projectKeepAwake = active;
+  process.send?.({ type: 'project.keepAwake', isOn: active });
+}
 function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: ProjectRuntime }> {
   projectRuntime ??= (async () => {
     const [{ ProjectService }, { ProjectRuntime }, { ghPullRequests }] = await Promise.all([
@@ -116,10 +138,12 @@ function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: Proj
       openProjects = projects;
       openProjectRuntime = runtime;
       projects.onChange((id) => {
+        updateProjectKeepAwake();
         prWatch.reconcile();
         openBots?.projectChanged(id);
       });
       prWatch.reconcile();
+      updateProjectKeepAwake();
       return { projects, runtime };
     } catch (error) {
       runtime.close();
@@ -291,6 +315,16 @@ manager = new SessionManager(
     if (event.type === 'session.created') void usageSessions.queue([event.session.appSessionId]);
     manager.chatLaunches.observe(event);
     openBots?.observe(event);
+    if (
+      event.type === 'session.updated' ||
+      event.type === 'session.closed' ||
+      event.type === 'approval.requested' ||
+      event.type === 'question.requested' ||
+      event.type === 'interaction.cancelled' ||
+      event.type === 'question.answered'
+    ) {
+      updateProjectKeepAwake();
+    }
     if (event.type === 'event.appended') followOpened(event.event);
     if (event.type === 'session.updated' && !event.session.streaming)
       prWatch.available(event.session.appSessionId);
@@ -844,6 +878,7 @@ async function settleBotCommands(): Promise<void> {
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  updateProjectKeepAwake();
   // The usage worker's delayed start must never fire into a settling shutdown;
   // its own stage only runs after sessions drain, which is far too late.
   clearTimeout(usageStartTimer);

@@ -5,11 +5,11 @@ import type { GateKind } from '@droidex/protocol';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 
 export type { GateKind };
-type PromptGate = Exclude<GateKind, 'change-goal'> | 'git-risk';
+type PromptGate = Exclude<GateKind, 'change-goal'> | 'git-risk' | 'sign-in';
 /** What an agent may be let do by itself. A merge into a default branch is never that. */
 export type PassableGate = Exclude<GateKind, 'merge-to-main' | 'change-goal'>;
 export type GateClassification =
-  | { kind: GateKind | 'git-risk' | 'unreadable'; reason: string }
+  | { kind: GateKind | 'git-risk' | 'sign-in' | 'unreadable'; reason: string }
   | { kind: 'none'; reason: null };
 
 export interface GatePrompt {
@@ -30,6 +30,8 @@ export interface PullRequestMerge {
 
 export interface GateContext {
   worktree: string;
+  unattended?: boolean;
+  onShellWrite?: (path: string) => void;
   cwd?: string;
   defaultBranch?: string;
   currentBranch?: string;
@@ -57,6 +59,7 @@ export interface GateContext {
 
 const reasons = {
   'git-risk': 'May merge a pull request or branch.',
+  'sign-in': 'Requires the user to sign in or authorize access.',
   'merge-to-main': 'May merge or push to a default branch.',
   deploy: 'May deploy, publish or start a release.',
   delete: 'May delete data outside the task worktree.',
@@ -71,9 +74,17 @@ export function classifyGatePrompt(request: GatePrompt, context: GateContext): G
   if (!command && !paths.length && !name) {
     return { kind: 'unreadable', reason: 'No readable command, file path or tool name.' };
   }
-  const deletes = request.toolKind === 'delete' && paths.some((path) => losesFiles(path, context));
+  const deletes =
+    request.toolKind === 'delete' &&
+    (context.unattended === true || paths.some((path) => losesFiles(path, context)));
   const kind =
-    held(deletes ? 'delete' : mcpGate(request, name), context) ?? shellGate(command, context);
+    (context.unattended &&
+    request.mcpTool &&
+    /(?:^|[_-])(?:login|sign[_-]?in|oauth|authorize)(?:$|[_-])/i.test(request.mcpTool)
+      ? 'sign-in'
+      : undefined) ??
+    held(deletes ? 'delete' : mcpGate(request, name), context) ??
+    shellGate(command, context);
   return kind ? { kind, reason: reasons[kind] } : { kind: 'none', reason: null };
 }
 
@@ -138,7 +149,7 @@ function shellSequenceGate(
   // What each folder is on when a switch to another branch did not go through.
   let settledBranches = context.branchForDir;
   let lastSwitch: ReturnType<typeof switchesTo>;
-  for (const { words: written, nested, fork, after } of commands) {
+  for (const { words: written, nested, fork, after, outputs } of commands) {
     if (after !== '&&' || !keepsBranch({ words: written, nested }, context, cwd))
       context = { ...context, branchForDir: settledBranches };
     const triedSwitch = lastSwitch;
@@ -153,6 +164,20 @@ function shellSequenceGate(
       else if (kind) return kind;
     }
     const command = unwrap(words, context, cwd);
+    if (context.onShellWrite) {
+      for (const target of outputs ?? [])
+        context.onShellWrite(resolvePath(expandVariables(target, context, cwd), context, cwd));
+      if (command) {
+        const { tool, args, cwd: where } = command;
+        const paths = operands(args);
+        const writes = ['cp', 'mv', 'ln', 'install'].includes(tool)
+          ? paths.slice(tool === 'mv' ? 0 : -1)
+          : ['touch', 'tee', 'mkdir', 'chmod', 'chown'].includes(tool)
+            ? paths
+            : [];
+        for (const path of writes) context.onShellWrite(resolvePath(path, context, where));
+      }
+    }
     if (context.mergeNotes && misleadsLookup(written, command)) return 'merge-to-main';
     context = withVariables(words, command, piped, context, cwd);
     if (!command) continue;
@@ -324,6 +349,7 @@ export interface ShellCommand {
   words: string[];
   /** Where its output goes or its input comes from. */
   targets?: string[];
+  outputs?: string[];
   nested: ShellCommand[][];
   fork?: 'pipe' | 'background';
   after?: '&&' | '||';
@@ -337,10 +363,11 @@ export function shellCommands(source: string): ShellCommand[] {
     const commands: ShellCommand[] = [];
     let words: string[] = [];
     let targets: string[] = [];
+    let outputs: string[] = [];
     let nested: ShellCommand[][] = [];
     let word: string | undefined;
     let quote = '';
-    let redirects = false;
+    let redirects: 'input' | 'output' | undefined;
     let heredocs: Heredoc[] = [];
     let after: ShellCommand['after'];
     const append = (text: string) => {
@@ -349,18 +376,20 @@ export function shellCommands(source: string): ShellCommand[] {
     const finishWord = () => {
       if (word === undefined) return;
       (redirects ? targets : words).push(word);
-      redirects = false;
+      if (redirects === 'output') outputs.push(word);
+      redirects = undefined;
       word = undefined;
     };
     const finishCommand = (fork?: ShellCommand['fork']) => {
       finishWord();
-      redirects = false;
+      redirects = undefined;
       if (words.length || nested.length || targets.length) {
-        commands.push({ words, targets, nested, fork, after });
+        commands.push({ words, targets, nested, fork, after, ...(outputs.length && { outputs }) });
         after = undefined;
       }
       words = [];
       targets = [];
+      outputs = [];
       nested = [];
     };
     const readHeredoc = ({ end, isIndented, expands }: Heredoc) => {
@@ -421,7 +450,7 @@ export function shellCommands(source: string): ShellCommand[] {
           continue;
         }
         while (i < source.length && '<>&|'.includes(source[i])) i++;
-        redirects = source[i] !== '(';
+        redirects = source[i] === '(' ? undefined : c === '<' ? 'input' : 'output';
       } else if (';&|\n)'.includes(c)) {
         const pair = c + source[i];
         if (['&&', '||', '|&'].includes(pair)) i++;
@@ -1068,6 +1097,28 @@ function classifyCommand(
   context: GateContext,
   cwd: string,
 ): PromptGate | undefined {
+  if (context.unattended) {
+    const [action, option] = operands(args, valueOptions.get(tool));
+    if (
+      [
+        'gh',
+        'aws',
+        'gcloud',
+        'az',
+        'docker',
+        'podman',
+        'npm',
+        'vercel',
+        'stripe',
+        'huggingface-cli',
+        'hf',
+      ].includes(tool) &&
+      (['login', 'adduser', 'authorize'].includes(action) ||
+        (['auth', 'sso'].includes(action) && ['login', 'refresh', 'authorize'].includes(option)))
+    )
+      return 'sign-in';
+    if (DELETE_TOOLS.has(tool) || (tool === 'find' && args.includes('-delete'))) return 'delete';
+  }
   if (tool === 'git') return git(args, context, cwd);
   if (tool === 'gh') return githubGate(args, context, cwd);
   if (tool === 'vercel') {

@@ -283,7 +283,7 @@ to change it because at full access Codex stops asking about gated steps.
 
 When the user sets the Project lead's chat to **Bypass**, worker permission
 requests that pass the gate check go to that lead. The lead inspects the
-untrusted action in `list_agents`, checks it against the task and the user's
+untrusted action and its working directory in the wake, checks them against the task and the user's
 instructions, and uses `answer_agent` to allow it once or deny it. Each request
 gets a separate decision. A busy lead takes the request on its next wake.
 The worker's chat shows the wait and outcome. A stopped worker, a replaced
@@ -297,6 +297,19 @@ its own permission requests. DROIDEX keeps the existing rules for its own
 tools and for a single command the user already approved. This review only
 covers requests a harness sends to DROIDEX. Operating system dialogs and
 external sign-ins stay with the user.
+
+**Unattended mode** in a Project's General settings starts off. While it is on,
+the Project waits up to 24 hours for a known usage reset and continues on the
+same harness. The app prevents idle sleep while the Project is working or
+scheduled to resume after a reset. Idle projects and projects waiting only for
+the user let the computer sleep.
+
+The Project lead reviews routine worker permission requests at any autonomy
+level. The sidecar declines requests for edits outside allowed folders and
+holds merges into the default branch, publishing, deletions, payments, external
+messages and sign-ins for the user. Those requests do not stop independent
+tasks. The switch and activity carry across restarts. General settings show
+recent reports, what the lead approved and what is waiting.
 
 A pull request merge can pass the gate check
 only when GitHub confirms a base other than `main`, `master` or the repository's

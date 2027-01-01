@@ -7,7 +7,12 @@ import { effectivePermissionToolUses } from '../automations/permissionPolicy.js'
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { git } from '../gitWorktrees.js';
 import { objectValue } from '../values.js';
-import { gatePrompts, type GateApproval, type MemberGate } from './gateApproval.js';
+import {
+  classifyApproval,
+  gatePrompts,
+  type GateApproval,
+  type MemberGate,
+} from './gateApproval.js';
 import type { ProjectRecord } from './types.js';
 
 /* Which branch a Project's new tasks start from, and which folders besides their
@@ -159,21 +164,26 @@ function outsideEdit(
   worktree: string,
   folders: readonly string[],
   own: readonly string[],
+  unattended: boolean,
 ): Exclude<MemberGate, 'none' | 'unreadable'> | undefined {
   const step = writing(approval);
-  if (!step) return undefined;
+  if (!step && !unattended) return undefined;
   const roots = [worktree, tmpdir(), '/tmp', ...own]
     .map(canonicalPath)
     .concat(folders.filter(isStillThere));
   const outside = new Set<string>();
-  for (const { toolKind, filePaths, cwd } of gatePrompts(step)) {
+  const check = (path: string) => {
+    const real = canonicalPath(path);
+    if (!roots.some((root) => pathWithin(root, real))) outside.add(real);
+  };
+  for (const { toolKind, filePaths, cwd } of step ? gatePrompts(step) : []) {
     if (toolKind !== 'edit') continue;
     for (const path of filePaths ?? []) {
       const named = path.replace(/^~(?=\/|$)/, () => homedir());
-      const real = canonicalPath(resolve(cwd ?? worktree, named));
-      if (!roots.some((root) => pathWithin(root, real))) outside.add(real);
+      check(resolve(cwd ?? worktree, named));
     }
   }
+  if (unattended) classifyApproval(approval, { worktree, onShellWrite: check });
   return outside.size ? { kind: 'outside-folders', detail: [...outside].join(', ') } : undefined;
 }
 
@@ -205,13 +215,19 @@ export class MemberFolders {
     this.started.set(`${projectId}/${workerId}`, folders);
   }
 
-  gate(member: Member | undefined, approval: GateApproval) {
+  gate(member: Member | undefined, approval: GateApproval, unattended = false) {
     if (!member) return undefined;
     const { projectId, taskId, worktree, worker } = member;
     const key = `${projectId}/${worker.id}`;
     // After a restart of DROIDEX a member takes the setting as it stands.
     const folders = this.started.get(key) ?? this.projects.find(projectId)?.extraFolders ?? [];
     this.started.set(key, folders);
-    return outsideEdit(approval, worktree, folders, this.projects.memberFiles(projectId, taskId));
+    return outsideEdit(
+      approval,
+      worktree,
+      folders,
+      this.projects.memberFiles(projectId, taskId),
+      unattended,
+    );
   }
 }

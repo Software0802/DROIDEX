@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { lazy, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Maximize, PanelRight, Pin, PinOff } from '@droidex/icons';
 import type { ArtifactRecord, ProjectPlan, ProjectView } from '@droidex/protocol';
 import { useStoreSelector } from '../../hooks/useStore';
 import { useViewportLayout } from '../../hooks/useViewportLayout';
 import { BackButton } from '../../components/ui/BackButton';
 import { Button } from '../../components/ui/Button';
+import { LazyBoundary } from '../../components/ui/LazyBoundary';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useEscapeLayer } from '../../components/ui/useEscapeLayer';
 import { PaneResizeHandle } from '../../components/utility/PaneResizeHandle';
@@ -21,13 +22,15 @@ import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { ProjectDetailView, type ProjectDetailSection } from './ProjectDetailView';
 import { handoffPath } from './handoffFile';
 import { findTask, findWorker, taskName, workerAgent } from './projectNames';
-import { outputSource, outputsBySource } from './projectOutputs';
+import { outputSource, outputsBySource, withTaskOutputTitles } from './projectOutputs';
 import { TasksHome, type FoldedGroups } from './TasksHome';
 import { BriefView, TaskView } from './TaskView';
 import type { ProjectRead } from './useProjectRead';
 import { ownCheckout } from './useWorkerCheckout';
 import { WorkerFileDiff } from './WorkerChanges';
 import { WorkerDetail } from './WorkerDetail';
+
+const ProjectMemory = lazy(() => import('./ProjectMemory'));
 
 /** What the panel shows over its Tasks home; each leads back to the one under it. */
 export type PanelView =
@@ -106,8 +109,10 @@ export function ProjectPanel({
   const backRef = useRef<HTMLButtonElement>(null);
   const returnFocusStack = useRef<PanelReturnFocus[]>([]);
   const view = views.at(-1);
+  const memory = view?.kind === 'doc' && view.id === 'memory';
   const depth = views.length;
   const [unfolded, setUnfolded] = useState<string>();
+  const [openScreens, setOpenScreens] = useState<Record<string, boolean>>({});
   const context = useProjectContext(
     project,
     view ? view.kind === 'doc' || view.kind === 'task' : tab === 'context',
@@ -118,7 +123,7 @@ export function ProjectPanel({
   const [folded, setFolded] = useState<FoldedGroups>({});
   const homeOffset = useRef(0);
 
-  useEscapeLayer(depth > 0, onBack);
+  useEscapeLayer(depth > 0 && !memory, onBack);
 
   const openWithReturnFocus = (nextView: PanelView, fallbackTriggerId?: string) => {
     const active = typeof document !== 'undefined' ? document.activeElement : null;
@@ -143,7 +148,10 @@ export function ProjectPanel({
     openWithReturnFocus({ kind: 'artifact', artifactId: id }, `artifact:${id}`);
   };
   // Pull requests are on their tasks. A change a worker saved itself is an output.
-  const outputs = artifacts.filter(({ changeLink }) => !changeLink);
+  const outputs = withTaskOutputTitles(
+    project,
+    artifacts.filter(({ changeLink }) => !changeLink),
+  );
   const shown = shownWorker(project, view);
   // Its chat as it runs now: the harness the worker view's header names, and its checkout.
   const shownSession = useStoreSelector((state) => {
@@ -173,6 +181,18 @@ export function ProjectPanel({
     shownDepth.current = depth;
   }, [depth, headingRef]);
 
+  const hidePanel = !phone && (
+    <Tooltip label="Hide tasks">
+      <Button
+        variant="ghost"
+        size="md"
+        icon={PanelRight}
+        aria-label="Hide tasks"
+        aria-pressed
+        onClick={onClose}
+      />
+    </Tooltip>
+  );
   let title: string;
   let body: ReactNode;
   let action: ReactNode = null;
@@ -221,6 +241,29 @@ export function ProjectPanel({
           openWithReturnFocus({ kind: 'detail', section: 'restrictions' }, 'restrictions');
         }}
       />
+    );
+  } else if (memory) {
+    title = 'Memory';
+    body = (
+      <LazyBoundary
+        loading={<BackButton ref={backRef} to="Context" onClick={onBack} />}
+        error={
+          <>
+            <BackButton to="Context" onClick={onBack} />
+            <p role="alert" className="px-5 text-body text-danger">
+              Memory could not load. Reload the window to try again.
+            </p>
+          </>
+        }
+      >
+        <ProjectMemory
+          project={project}
+          context={context}
+          onClose={onBack}
+          hidePanel={hidePanel}
+          backRef={backRef}
+        />
+      </LazyBoundary>
     );
   } else if (view.kind === 'doc') {
     title = contextDocTitle(view.id);
@@ -274,6 +317,10 @@ export function ProjectPanel({
         artifacts={
           outputsBySource(project, outputs).find(({ key }) => key === task.id)?.artifacts ?? []
         }
+        screensOpen={openScreens[task.id] ?? false}
+        onToggleScreens={() => {
+          setOpenScreens((open) => ({ ...open, [task.id]: !open[task.id] }));
+        }}
         onOpenWorker={openWorker}
         onOpenTask={openTask}
         onOpenBrief={() => {
@@ -371,15 +418,16 @@ export function ProjectPanel({
     );
   } else {
     const artifact = artifacts.find(({ id }) => id === view.artifactId);
+    const output = outputs.find(({ id }) => id === view.artifactId) ?? artifact;
     title =
-      artifact?.title ??
+      output?.title ??
       (view.version !== undefined ? `Evidence v${String(view.version)}` : 'Output');
-    if (artifact) {
+    if (output) {
       body = (
         <ArtifactView
-          key={`${artifact.id}:${String(view.version ?? 'latest')}`}
-          artifact={artifact}
-          source={outputSource(project, artifact)}
+          key={`${output.id}:${String(view.version ?? 'latest')}`}
+          artifact={output}
+          source={outputSource(project, output)}
           version={view.version}
         />
       );
@@ -432,49 +480,40 @@ export function ProjectPanel({
           onResizeEnd={onResizeEnd}
         />
       )}
-      <header
-        data-electron-drag-region
-        className={`window-strip flex items-center gap-1 pr-2 ${view ? 'pl-2' : 'pl-5'}`}
-      >
-        {view && <BackButton ref={backRef} keys="Esc" onClick={onBack} />}
-        {face}
-        <h2
-          ref={headingRef}
-          tabIndex={-1}
-          className={
-            view
-              ? 'min-w-0 flex-1 truncate text-body-strong text-primary focus:outline-none'
-              : 'sr-only'
-          }
+      {!memory && (
+        <header
+          data-electron-drag-region
+          className={`window-strip flex items-center gap-1 pr-2 ${view ? 'pl-2' : 'pl-5'}`}
         >
-          {title}
-        </h2>
-        {!view && (
-          <div className="min-w-0 flex-1">
-            <Tabs
-              label="Project panel"
-              options={PANEL_TABS}
-              value={tab}
-              onChange={onTab}
-              tabId={panelTabId}
-              panelId={PANEL_BODY_ID}
-            />
-          </div>
-        )}
-        {action}
-        {!phone && hides && (
-          <Tooltip label="Hide tasks">
-            <Button
-              variant="ghost"
-              size="md"
-              icon={PanelRight}
-              aria-label="Hide tasks"
-              aria-pressed
-              onClick={onClose}
-            />
-          </Tooltip>
-        )}
-      </header>
+          {view && <BackButton ref={backRef} keys="Esc" onClick={onBack} />}
+          {face}
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            className={
+              view
+                ? 'min-w-0 flex-1 truncate text-body-strong text-primary focus:outline-none'
+                : 'sr-only'
+            }
+          >
+            {title}
+          </h2>
+          {!view && (
+            <div className="min-w-0 flex-1">
+              <Tabs
+                label="Project panel"
+                options={PANEL_TABS}
+                value={tab}
+                onChange={onTab}
+                tabId={panelTabId}
+                panelId={PANEL_BODY_ID}
+              />
+            </div>
+          )}
+          {action}
+          {hides && hidePanel}
+        </header>
+      )}
       {view ? (
         body
       ) : (

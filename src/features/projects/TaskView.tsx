@@ -21,9 +21,9 @@ import { MessageBody } from '../../components/MessageBody';
 import { shortModelName } from '../../components/ModelIcon';
 import { Button } from '../../components/ui/Button';
 import { Row, rowFill } from '../../components/ui/Row';
-import { ARTIFACT_KIND_META } from '../library/libraryFormat';
 import { DesignSection } from './DesignSection';
 import { PanelSection, PanelText } from './PanelSection';
+import { PausedWorker } from './PausedWorker';
 import { ProjectAgentAvatar } from './ProjectAgentAvatar';
 import { leadIsRunning, workerIsRunning } from './projectActivity';
 import { acceptProjectTask, readProjectFile } from './projectCommands';
@@ -35,6 +35,7 @@ import { shownTaskState, type ShownTaskState } from './taskGroups';
 import type { ContextRead } from './projectContext';
 import { StartsWith } from './StartsWith';
 import { reportLine, taskSteps } from './taskSteps';
+import { TaskOutputs } from './TaskOutputs';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
 import { useAnswers } from './waitingAnswers';
 import { useTasksNeedingYou } from './waitingEntries';
@@ -48,6 +49,8 @@ export function TaskView({
   plan,
   task,
   artifacts,
+  screensOpen,
+  onToggleScreens,
   onOpenWorker,
   onOpenTask,
   onOpenBrief,
@@ -63,6 +66,8 @@ export function TaskView({
   task: ProjectTaskView;
   /** The Library outputs this task's workers saved. */
   artifacts: readonly ArtifactRecord[];
+  screensOpen: boolean;
+  onToggleScreens: () => void;
   onOpenWorker: (workerId: string) => void;
   onOpenTask: (taskId: string) => void;
   onOpenBrief: () => void;
@@ -118,7 +123,20 @@ export function TaskView({
           </Button>
         </div>
       )}
+      {state === 'paused' &&
+        task.workers
+          .filter((worker) => worker.state === 'paused')
+          .map((worker) => (
+            <PausedWorker key={worker.id} project={project} task={task} worker={worker} />
+          ))}
       <DesignSection key={task.id} project={project} task={task} />
+      <TaskOutputs
+        task={task}
+        artifacts={artifacts}
+        screensOpen={screensOpen}
+        onToggleScreens={onToggleScreens}
+        onOpen={onOpenArtifact}
+      />
       <PanelSection title="How it goes">
         <ol className="flex flex-col">
           <BriefStep
@@ -186,26 +204,6 @@ export function TaskView({
       </PanelSection>
       {state !== 'done' && (
         <StartsWith context={context} task={task} onOpenDoc={onOpenDoc} onOpenBrief={onOpenBrief} />
-      )}
-      {artifacts.length > 0 && (
-        <PanelSection title="What it made">
-          {artifacts.map((artifact) => {
-            const KindIcon = ARTIFACT_KIND_META[artifact.kind].icon;
-            return (
-              <Row
-                key={artifact.id}
-                data-panel-trigger={`artifact:${artifact.id}`}
-                icon={<KindIcon aria-hidden="true" className="size-icon-sm" />}
-                label={artifact.title}
-                meta={formatRelativeTime(artifact.updatedAt)}
-                aria-label={`Open ${artifact.title}`}
-                onClick={() => {
-                  onOpenArtifact(artifact);
-                }}
-              />
-            );
-          })}
-        </PanelSection>
       )}
       {reports.length > 0 && (
         <PanelSection title="What they left for the next one">

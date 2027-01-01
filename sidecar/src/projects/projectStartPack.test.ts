@@ -65,7 +65,7 @@ test('a worker is sent the text the Context page shows and counts, and a pin rea
   assert.doesNotMatch(sent.get('T1') ?? '', /A lead plans/);
 
   // Restarting a worker sends what every task starts with now.
-  await change({ kind: 'forget', text: 'Tests need the database up' });
+  await change({ kind: 'forget', text: 'Tests need the database up：Tests need the database up' });
   await call('interrupt_agent', { task: 'T1', mode: 'end', reason: 'Restart' });
   await call('start_agent', { ...start, worker: 'W1' });
   const restarted = sent.get('T1') ?? '';
@@ -107,7 +107,7 @@ test('the first message is exactly the brief and this Project’s first layer', 
     [
       await brief('T1'),
       '## Instructions\n\n- Keep it small',
-      '## Memory\n\n- Tests need the database up',
+      '## Memory\n\n- Tests need the database up：Tests need the database up',
       `## Note: Given (notes/given.md)\n\n${(await read('notes/given.md')).content.trim()}`,
       [
         '## Open only when your task needs it',
@@ -131,6 +131,22 @@ test('a Project with nothing written yet has nothing to add to a brief', async (
   const { every, tokens } = await readProjectContext(service, empty.id);
   assert.equal(packText(every), '');
   assert.equal(tokens, 0);
+});
+
+test('a worker saves the same memory format and reads the task text without the original', async (t) => {
+  const { call, context, worker } = await launches(t);
+  await call('start_agent', start);
+  const member = worker('T1');
+  const original = 'Default port: Use port 4100 for the test server.';
+  const text = 'Default port：Use port 4100 for the test server.';
+  await member('remember', { text: original, category: 'environment' });
+  const stored = await context();
+  assert.deepEqual(stored.memory, [text]);
+  assert.equal(stored.memoryDetails?.[text]?.original, original);
+  assert.equal(stored.memoryDetails?.[text]?.category, 'environment');
+  const team = await member('read_team', { file: 'team' });
+  assert.ok(team.includes(text));
+  assert.doesNotMatch(team, /droidex-memory|Default port: /);
 });
 
 test('a task lists the notes, opens one, and keeps its brief whole when the rest is long', async (t) => {

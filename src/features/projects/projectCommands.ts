@@ -167,6 +167,20 @@ export async function acceptProjectTask(projectId: string, taskId: string): Prom
   }));
 }
 
+export async function continueProjectWorker(projectId: string, workerId: string): Promise<void> {
+  await requestProject(
+    'project.result',
+    (requestId) => ({
+      type: 'project.worker.continue',
+      requestId,
+      projectId,
+      workerId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }),
+    null,
+  );
+}
+
 export async function messageProject(projectId: string, text: string): Promise<void> {
   await requestProject('project.result', (requestId) => ({
     type: 'project.message',

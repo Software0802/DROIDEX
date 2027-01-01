@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { X } from '@droidex/icons';
 import { shallowEqual, useStoreDispatch, useStoreSelector } from '../../hooks/useStore';
 import { pickDirectory } from '../../lib/desktop';
@@ -10,6 +10,17 @@ import { createProject, type ProjectLeadChoice } from './projectCommands';
 import { LeadPicker } from './LeadPicker';
 import { ProjectMarkPicker } from './ProjectMarkPicker';
 import type { ProjectMark } from '@droidex/protocol';
+
+interface ProjectDraft {
+  name: string;
+  mark: ProjectMark;
+  cwd: string;
+  goal: string;
+  lead: ProjectLeadChoice;
+  baseline: { cwd: string; lead: ProjectLeadChoice };
+}
+
+let savedDraft: ProjectDraft | null = null;
 
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const dispatch = useStoreDispatch();
@@ -25,17 +36,40 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     }),
     shallowEqual,
   );
-  const [name, setName] = useState('');
-  const [mark, setMark] = useState<ProjectMark>({ icon: 'boxes', hue: 'orange' });
-  const [cwd, setCwd] = useState(defaults.cwd);
-  const [goal, setGoal] = useState('');
-  const [lead, setLead] = useState<ProjectLeadChoice>({ provider: defaults.provider });
+  const [baseline] = useState<{ cwd: string; lead: ProjectLeadChoice }>(
+    () => savedDraft?.baseline ?? { cwd: defaults.cwd, lead: { provider: defaults.provider } },
+  );
+  const [name, setName] = useState(() => savedDraft?.name ?? '');
+  const [mark, setMark] = useState<ProjectMark>(
+    () => savedDraft?.mark ?? { icon: 'boxes', hue: 'orange' },
+  );
+  const [cwd, setCwd] = useState(() => savedDraft?.cwd ?? baseline.cwd);
+  const [goal, setGoal] = useState(() => savedDraft?.goal ?? '');
+  const [lead, setLead] = useState<ProjectLeadChoice>(() => savedDraft?.lead ?? baseline.lead);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const nameRef = useRef<HTMLInputElement>(null);
   const goalId = useId();
   const descriptionId = useId();
+  const dirty =
+    name !== '' ||
+    goal !== '' ||
+    cwd !== baseline.cwd ||
+    lead.provider !== baseline.lead.provider ||
+    lead.modelId !== baseline.lead.modelId ||
+    mark.icon !== 'boxes' ||
+    mark.hue !== 'orange';
   const ready = name.trim() !== '' && cwd.trim() !== '' && goal.trim() !== '';
+
+  useLayoutEffect(() => {
+    savedDraft = dirty ? { name, mark, cwd, goal, lead, baseline } : null;
+  }, [dirty, name, mark, cwd, goal, lead, baseline]);
+
+  const discardAndClose = () => {
+    if (busy) return;
+    savedDraft = null;
+    onClose();
+  };
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -49,6 +83,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         lead,
         mark,
       });
+      savedDraft = null;
       dispatch({ type: 'OPEN_PROJECT', projectId: project.id });
       onClose();
     } catch (createError) {
@@ -67,6 +102,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
       size="form"
       onClose={onClose}
       dismissible={!busy}
+      dismissOnBackdrop={!dirty}
       initialFocusRef={nameRef}
       aria-describedby={descriptionId}
       aria-busy={busy}
@@ -170,7 +206,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         </DialogBody>
 
         <DialogActions>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
+          <Button variant="ghost" onClick={discardAndClose} disabled={busy}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" loading={busy} disabled={!ready || busy}>

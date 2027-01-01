@@ -97,8 +97,10 @@ export function taskStatus(
       return quiet('Not started yet', 'ready');
     case 'waiting on you':
       return waiting('Waiting for you');
-    case 'paused':
-      return quiet(stuckReport(task) ?? 'Paused', 'interrupted');
+    case 'paused': {
+      const reason = task.workers.findLast(({ state }) => state === 'paused')?.pauseReason;
+      return quiet(reason ? `Paused · ${reason}` : (stuckReport(task) ?? 'Paused'), 'interrupted');
+    }
   }
 }
 
@@ -128,21 +130,34 @@ export function workerStatus(worker: ProjectWorkerView, running: boolean): Statu
   }
 }
 
-/** Why a paused task stopped: the failure the user is asked about, else the report that it was blocked. */
-export function pausedReason(project: ProjectView, task: ProjectTaskView): string | undefined {
+/** A stopped worker's failure or report, with a neutral explanation for older records. */
+export function pausedReason(
+  project: ProjectView,
+  task: ProjectTaskView,
+  worker?: ProjectWorkerView,
+): string {
   const failure = project.waiting.find(
-    (item) => item.kind === 'failure' && item.taskId === task.id,
+    (item) =>
+      item.kind === 'failure' &&
+      item.taskId === task.id &&
+      (!worker || !item.workerId || item.workerId === worker.id),
   );
-  return failure ? withoutSubject(failure.text) : stuckReport(task);
+  return (
+    worker?.pauseReason ??
+    (failure ? withoutSubject(failure.text) : stuckReport(task, worker)) ??
+    'The worker stopped before finishing. No reason was recorded.'
+  );
 }
 
 /** What held a paused task, when its latest report says it was blocked. */
-function stuckReport(task: ProjectTaskView): string | undefined {
-  const latest = task.workers.reduce<ProjectWorkerView | undefined>(
-    (found, worker) =>
-      worker.lastReport && (worker.reportedAt ?? 0) >= (found?.reportedAt ?? 0) ? worker : found,
-    undefined,
-  );
+function stuckReport(task: ProjectTaskView, worker?: ProjectWorkerView): string | undefined {
+  const latest =
+    worker ??
+    task.workers.reduce<ProjectWorkerView | undefined>(
+      (found, worker) =>
+        worker.lastReport && (worker.reportedAt ?? 0) >= (found?.reportedAt ?? 0) ? worker : found,
+      undefined,
+    );
   // The worker's own words, as it wrote them.
   const words = latest?.lastReport ?? '';
   return /^(?:Blocked|Needs input)\b/.test(words) ? words : undefined;

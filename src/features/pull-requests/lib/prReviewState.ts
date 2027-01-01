@@ -19,7 +19,12 @@ export function prReviewKey(cwd: string, number: number): string {
 }
 
 export type PrReviewAction =
-  | { type: 'PR_REVIEW_NOTE_ADD'; key: string; annotation: Omit<PrLineAnnotation, 'id'> }
+  | {
+      type: 'PR_REVIEW_NOTE_ADD';
+      key: string;
+      annotation: Omit<PrLineAnnotation, 'id'>;
+      preserveExisting?: boolean;
+    }
   | { type: 'PR_REVIEW_NOTE_UPDATE'; key: string; id: string; body: string }
   | { type: 'PR_REVIEW_NOTE_REMOVE'; key: string; id: string }
   | { type: 'PR_REVIEW_NOTES_CLEAR'; key: string }
@@ -50,7 +55,7 @@ export function reducePrReview<S extends PrReviewSlice>(state: S, action: PrRevi
   switch (action.type) {
     case 'PR_REVIEW_NOTE_ADD':
       return applyDraftUpdate(state, action.key, (draft) =>
-        addAnnotation(draft, action.annotation),
+        addAnnotation(draft, action.annotation, action.preserveExisting),
       );
     case 'PR_REVIEW_NOTE_UPDATE':
       return applyDraftUpdate(state, action.key, (draft) =>

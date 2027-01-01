@@ -1,12 +1,10 @@
-import { useState, type SyntheticEvent } from 'react';
-import { Trash } from '@droidex/icons';
+import { useState } from 'react';
 import type { ProjectContext, ProjectContextChange, ProjectView } from '@droidex/protocol';
 import { Button } from '../../components/ui/Button';
 import { Field, Input } from '../../components/ui/Field';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
 import { NoteDetail } from './NoteDetail';
-import { PanelText } from './PanelSection';
 import { changeProjectContext } from './projectCommands';
 import { tokenCount, type ContextRead } from './projectContext';
 
@@ -121,10 +119,10 @@ function Doc({
   return (
     <>
       <p className="text-caption text-muted">{from}</p>
-      <p className="pb-3 text-caption text-muted">Every task reads this first.</p>
-      {id === 'memory' ? (
-        <Memory notes={context.memory} busy={busy} save={save} />
-      ) : id === 'instructions' && context.teamVersion !== undefined ? (
+      <p className="pb-3 text-caption text-muted">
+        {item ? 'Every task reads this first.' : 'A task opens this when it needs it.'}
+      </p>
+      {id === 'instructions' && context.teamVersion !== undefined ? (
         <Instructions
           text={context.instructions}
           version={context.teamVersion}
@@ -197,68 +195,6 @@ export function Instructions({
         }}
       />
     </form>
-  );
-}
-
-export function Memory({
-  notes,
-  busy,
-  save,
-}: {
-  notes: readonly string[];
-  busy: boolean;
-  save: (change: ProjectContextChange, saved?: () => void) => Promise<void>;
-}) {
-  const [text, setText] = useState('');
-  const add = (event: SyntheticEvent) => {
-    event.preventDefault();
-    if (!text.trim() || busy) return;
-    void save({ kind: 'remember', text: text.trim() }, () => {
-      setText('');
-    });
-  };
-  return (
-    <>
-      <form onSubmit={add} className="flex items-center gap-2 pb-2">
-        <div className="min-w-0 flex-1">
-          <Input
-            aria-label="Something to remember"
-            variant="compact"
-            placeholder="Something every task should know"
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value);
-            }}
-          />
-        </div>
-        <Button type="submit" disabled={!text.trim() || busy}>
-          Remember
-        </Button>
-      </form>
-      {notes.length === 0 ? (
-        <PanelText muted>Nothing yet. The team notes what later tasks should know.</PanelText>
-      ) : (
-        <ul className="-mx-3 flex flex-col">
-          {notes.map((note) => (
-            <li key={note} className="flex items-start gap-2 pr-2">
-              <div className="min-w-0 flex-1">
-                <PanelText>{note}</PanelText>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={Trash}
-                aria-label={`Forget: ${note}`}
-                disabled={busy}
-                onClick={() => {
-                  void save({ kind: 'forget', text: note });
-                }}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
   );
 }
 

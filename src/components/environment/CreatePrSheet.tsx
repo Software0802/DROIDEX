@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronDown } from '@droidex/icons';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Field';
@@ -9,7 +9,16 @@ import { openExternal } from '../../lib/onboarding';
 import { toast } from '../../lib/toast';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { PickedMark } from '../ui/PickedMark';
+import {
+  clearCreatePrDraft,
+  getCreatePrDraft,
+  gitDraftBranch,
+  gitDraftKey,
+  setCreatePrDraft,
+  subscribeGitDrafts,
+} from './gitDrafts';
 import type { GitBranchList, GitEnvironment } from '../../types/vcs';
+import { useGitDraftEnvironment } from './useGitDraftEnvironment';
 
 // Inline "open pull request" form. Pushes the branch (setting upstream when
 // needed) before asking gh to create the PR.
@@ -29,13 +38,44 @@ export function CreatePrSheet({
   // "Open PR" affordance visible and allow a duplicate attempt).
   onCreated?: () => void;
 }) {
+  const current = useGitDraftEnvironment(cwd, gitDraftBranch(env));
+  if (!current) return <p role="status">Loading repository…</p>;
+  if (!current.isRepo) return <p role="alert">Could not load the repository.</p>;
+  return (
+    <CreatePrDraftForm
+      cwd={cwd}
+      env={current}
+      branches={branches}
+      onDone={onDone}
+      onCreated={onCreated}
+    />
+  );
+}
+
+function CreatePrDraftForm({
+  cwd,
+  env,
+  branches,
+  onDone,
+  onCreated,
+}: {
+  cwd: string;
+  env: GitEnvironment;
+  branches: GitBranchList | null;
+  onDone: () => void;
+  onCreated?: () => void;
+}) {
   // Default the PR base to the branch's recorded base (e.g. a branch cut from
   // `develop` targets develop), falling back to the repo's default branch.
   const recordedBase = baseDescriptor(env)?.shortName;
-  const [title, setTitle] = useState(env?.branch ?? '');
-  const [body, setBody] = useState('');
-  const [base, setBase] = useState(recordedBase ?? env?.defaultBranch ?? 'main');
-  const [draft, setDraft] = useState(false);
+  const key = gitDraftKey(cwd, gitDraftBranch(env));
+  const currentKeyRef = useRef(key);
+  currentKeyRef.current = key;
+  const stored = useSyncExternalStore(subscribeGitDrafts, () => getCreatePrDraft(key));
+  const title = stored.title ?? env.branch ?? '';
+  const body = stored.body;
+  const base = stored.base ?? recordedBase ?? env.defaultBranch ?? 'main';
+  const draft = stored.draft;
   const [pickingBase, setPickingBase] = useState(false);
   const baseRef = useRef<HTMLButtonElement>(null);
   // The picker list is at least as wide as its trigger, like any select.
@@ -47,11 +87,11 @@ export function CreatePrSheet({
   // The PR's own head branch can never be its base, so keep it out of the list.
   const baseOptions = [
     recordedBase,
-    env?.defaultBranch ?? 'main',
-    ...(branches?.remote ?? []).map((b) => stripRemotePrefix(b.name, env?.remotes)),
+    env.defaultBranch ?? 'main',
+    ...(branches?.remote ?? []).map((b) => stripRemotePrefix(b.name, env.remotes)),
   ].filter(
     (value, index, all): value is string =>
-      !!value && value !== env?.branch && all.indexOf(value) === index,
+      !!value && value !== env.branch && all.indexOf(value) === index,
   );
   // The base state can initialize to the head branch (single-branch repo, or
   // a branch whose recorded base is itself); gh would reject that with "no
@@ -66,12 +106,13 @@ export function CreatePrSheet({
 
   const doCreate = () =>
     run(async () => {
+      const submitKey = key;
       if (!title.trim() || !effectiveBase) return;
       try {
         // Push when there is no upstream yet, or when the local branch is ahead, so
         // gh opens the PR from the latest commits instead of a stale remote tip.
-        if (!env?.upstream || (env.ahead ?? 0) > 0) {
-          const pushed = await gitPush(cwd, { setUpstream: !env?.upstream });
+        if (!env.upstream || (env.ahead ?? 0) > 0) {
+          const pushed = await gitPush(cwd, { setUpstream: !env.upstream });
           if (!pushed.ok) {
             toast.error(pushed.message?.length ? pushed.message : 'Could not push branch');
             return;
@@ -84,10 +125,13 @@ export function CreatePrSheet({
           draft,
         });
         if (res.ok) {
+          clearCreatePrDraft(submitKey, stored);
           toast.success(`Opened PR #${res.number == null ? '' : String(res.number)}`.trim());
           if (res.url) void openExternal(res.url);
-          onCreated?.();
-          onDone();
+          if (currentKeyRef.current === submitKey) {
+            onCreated?.();
+            onDone();
+          }
         } else if (res.reason === 'gh_unavailable') {
           toast.error('GitHub CLI not available');
         } else {
@@ -99,7 +143,7 @@ export function CreatePrSheet({
     });
 
   const submitOnMetaEnter = (e: React.KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void doCreate();
     }
@@ -112,7 +156,7 @@ export function CreatePrSheet({
         autoFocus
         value={title}
         onChange={(e) => {
-          setTitle(e.target.value);
+          setCreatePrDraft(key, { title: e.target.value });
         }}
         onKeyDown={submitOnMetaEnter}
         placeholder="Pull request title"
@@ -121,7 +165,7 @@ export function CreatePrSheet({
       <textarea
         value={body}
         onChange={(e) => {
-          setBody(e.target.value);
+          setCreatePrDraft(key, { body: e.target.value });
         }}
         onKeyDown={submitOnMetaEnter}
         rows={3}
@@ -160,7 +204,7 @@ export function CreatePrSheet({
             <Menu.Item
               key={option}
               onSelect={() => {
-                setBase(option);
+                setCreatePrDraft(key, { base: option });
               }}
             >
               <span className="flex-1 truncate">{option}</span>
@@ -175,7 +219,7 @@ export function CreatePrSheet({
             type="checkbox"
             checked={draft}
             onChange={(e) => {
-              setDraft(e.target.checked);
+              setCreatePrDraft(key, { draft: e.target.checked });
             }}
             className="accent-accent"
           />

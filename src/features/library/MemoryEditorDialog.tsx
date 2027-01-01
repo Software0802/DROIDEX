@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Lock } from '@droidex/icons';
 import type { MemoryEntry, MemoryKind, MemoryScope, ProjectView } from '@droidex/protocol';
 import { MarkdownEditor } from '../../components/markdown/MarkdownEditor';
@@ -32,6 +32,77 @@ interface MemoryEditorDialogProps {
   onClose: () => void;
 }
 
+interface MemoryEditorFields {
+  scope: MemoryScope;
+  kind: MemoryKind;
+  textValue: string;
+  whenCondition: string;
+  topicsText: string;
+  personal: boolean;
+  workspaceKey: string;
+  projectId: string;
+}
+
+interface MemoryEditorDraftState extends MemoryEditorFields {
+  baseline: MemoryEditorFields;
+}
+
+const savedMemoryDrafts = new Map<string, MemoryEditorDraftState>();
+
+function buildMemoryBaseline(
+  entry: MemoryEntry | null | undefined,
+  defaultWorkspaceCwd: string,
+  defaultProjectId: string,
+): MemoryEditorFields {
+  if (!entry) {
+    return {
+      scope: 'preference',
+      kind: 'rule',
+      textValue: '',
+      whenCondition: '',
+      topicsText: '',
+      personal: false,
+      workspaceKey: defaultWorkspaceCwd,
+      projectId: defaultProjectId,
+    };
+  }
+  return {
+    scope: entry.scope,
+    kind: entry.kind,
+    textValue: entry.text,
+    whenCondition: entry.whenCondition ?? '',
+    topicsText: entry.topics.join(', '),
+    personal: entry.personal,
+    workspaceKey: entry.workspaceKey ?? defaultWorkspaceCwd,
+    projectId: entry.projectId ?? defaultProjectId,
+  };
+}
+
+function resolveInitialMemoryDraft(
+  draftKey: string,
+  entry: MemoryEntry | null | undefined,
+  defaultWorkspaceCwd: string,
+  defaultProjectId: string,
+): MemoryEditorDraftState {
+  const saved = savedMemoryDrafts.get(draftKey);
+  if (saved) return saved;
+  const baseline = buildMemoryBaseline(entry, defaultWorkspaceCwd, defaultProjectId);
+  return { ...baseline, baseline };
+}
+
+function isMemoryDraftDirty(fields: MemoryEditorFields, baseline: MemoryEditorFields): boolean {
+  return (
+    fields.scope !== baseline.scope ||
+    fields.kind !== baseline.kind ||
+    fields.textValue !== baseline.textValue ||
+    fields.whenCondition !== baseline.whenCondition ||
+    fields.topicsText !== baseline.topicsText ||
+    fields.personal !== baseline.personal ||
+    fields.workspaceKey !== baseline.workspaceKey ||
+    fields.projectId !== baseline.projectId
+  );
+}
+
 function workspaceName(cwd: string): string {
   const parts = cwd.replace(/[\\/]+$/, '').split(/[\\/]/);
   return parts.at(-1) ?? cwd;
@@ -46,17 +117,61 @@ export function MemoryEditorDialog({
   onClose,
 }: MemoryEditorDialogProps) {
   const isEdit = Boolean(entry);
-  const [scope, setScope] = useState<MemoryScope>(entry?.scope ?? 'preference');
-  const [kind, setKind] = useState<MemoryKind>(entry?.kind ?? 'rule');
-  const [textValue, setTextValue] = useState(entry?.text ?? '');
-  const [whenCondition, setWhenCondition] = useState(entry?.whenCondition ?? '');
-  const [topicsText, setTopicsText] = useState(entry?.topics.join(', ') ?? '');
-  const [personal, setPersonal] = useState(entry?.personal ?? scope === 'profile');
+  const draftKey = entry?.id ? `entry:${entry.id}` : 'new';
   const defaultWorkspaceCwd = workspaceScopes.at(0)?.cwd ?? '';
   const defaultProjectId = projects.at(0)?.id ?? '';
-  const [workspaceKey, setWorkspaceKey] = useState(entry?.workspaceKey ?? defaultWorkspaceCwd);
-  const [projectId, setProjectId] = useState(entry?.projectId ?? defaultProjectId);
+  const [initialState] = useState<MemoryEditorDraftState>(() =>
+    resolveInitialMemoryDraft(draftKey, entry, defaultWorkspaceCwd, defaultProjectId),
+  );
+  const [scope, setScope] = useState<MemoryScope>(initialState.scope);
+  const [kind, setKind] = useState<MemoryKind>(initialState.kind);
+  const [textValue, setTextValue] = useState(initialState.textValue);
+  const [whenCondition, setWhenCondition] = useState(initialState.whenCondition);
+  const [topicsText, setTopicsText] = useState(initialState.topicsText);
+  const [personal, setPersonal] = useState(initialState.personal);
+  const [workspaceKey, setWorkspaceKey] = useState(initialState.workspaceKey);
+  const [projectId, setProjectId] = useState(initialState.projectId);
   const [error, setError] = useState<string | null>(null);
+  const dirty = isMemoryDraftDirty(
+    { scope, kind, textValue, whenCondition, topicsText, personal, workspaceKey, projectId },
+    initialState.baseline,
+  );
+
+  useLayoutEffect(() => {
+    if (dirty) {
+      savedMemoryDrafts.set(draftKey, {
+        scope,
+        kind,
+        textValue,
+        whenCondition,
+        topicsText,
+        personal,
+        workspaceKey,
+        projectId,
+        baseline: initialState.baseline,
+      });
+    } else {
+      savedMemoryDrafts.delete(draftKey);
+    }
+  }, [
+    dirty,
+    draftKey,
+    scope,
+    kind,
+    textValue,
+    whenCondition,
+    topicsText,
+    personal,
+    workspaceKey,
+    projectId,
+    initialState.baseline,
+  ]);
+
+  const discardAndClose = () => {
+    if (saving) return;
+    savedMemoryDrafts.delete(draftKey);
+    onClose();
+  };
 
   const handleScopeChange = (next: MemoryScope) => {
     setScope(next);
@@ -102,13 +217,14 @@ export function MemoryEditorDialog({
         projectId: scope === 'team' ? projectId : undefined,
         projectTitle: scope === 'team' ? selectedProject?.name : undefined,
       });
+      savedMemoryDrafts.delete(draftKey);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save memory.');
     }
   };
 
   return (
-    <Dialog size="content" onClose={onClose} dismissible={!saving}>
+    <Dialog size="content" onClose={onClose} dismissible={!saving} dismissOnBackdrop={!dirty}>
       <DialogTitle>{isEdit ? 'Edit memory' : 'Add memory'}</DialogTitle>
       <DialogBody className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -246,7 +362,7 @@ export function MemoryEditorDialog({
         </div>
       </DialogBody>
       <DialogActions>
-        <Button variant="ghost" onClick={onClose} disabled={saving}>
+        <Button variant="ghost" onClick={discardAndClose} disabled={saving}>
           Cancel
         </Button>
         <Button

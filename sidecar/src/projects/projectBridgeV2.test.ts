@@ -30,6 +30,7 @@ function stubRuntime(projects: ProjectService) {
   return {
     answerGate: async () => '',
     answerFailure: async () => undefined,
+    continueWorker: () => Promise.reject(new Error('No worker continues in these tests.')),
     recordAnswer: () => undefined,
     designs: { approve: () => Promise.reject(new Error('No designs in these tests.')) },
     messageWorker: async () => 'now' as const,

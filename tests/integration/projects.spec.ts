@@ -202,3 +202,44 @@ test('the lead picker restarts the lead only when another model is chosen', asyn
   await page.keyboard.press('Enter');
   await expect.poll(() => bridge.leadSets).toEqual([{ provider: 'droid', modelId: 'minimax-m3' }]);
 });
+
+for (const theme of ['dark', 'light'] as const) {
+  test(`a paused task explains the failed start and can continue in ${theme}`, async ({
+    page,
+  }, testInfo) => {
+    await page.addInitScript((mode) => {
+      localStorage.setItem('droid-theme', JSON.stringify({ mode, presetId: 'pitch-black' }));
+    }, theme);
+    const { continued } = await openProject(page, {
+      project: {
+        ...PROJECT,
+        tasks: [
+          {
+            id: 'T3',
+            title: 'Parser step 3',
+            state: 'paused',
+            workers: [
+              {
+                id: 'W4',
+                title: 'Parser step 3',
+                label: 'builder',
+                harness: 'droid',
+                state: 'paused',
+                canContinue: true,
+                pauseReason: 'Could not start after waiting in the queue: Harness unavailable',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await page.getByRole('button', { name: /open parser step 3,/i }).click();
+    const task = page.getByTestId('project-task-view');
+    await expect(task.getByText(/harness unavailable/i)).toBeVisible();
+    await expect(task.getByText('Continue when the issue is resolved.')).toBeVisible();
+    await task.screenshot({ path: testInfo.outputPath('paused-task.png') });
+    await task.getByRole('button', { name: 'Continue worker' }).click();
+    await expect.poll(() => continued).toEqual(['W4']);
+  });
+}

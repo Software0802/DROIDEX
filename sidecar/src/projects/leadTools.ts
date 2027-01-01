@@ -1,6 +1,7 @@
 import {
   DROID_PROFILES,
   PROJECT_HARNESSES,
+  PROJECT_MEMORY_CATEGORIES,
   WORK_KINDS,
   WORK_LEVELS,
   WORK_LEVEL_LABELS,
@@ -63,6 +64,7 @@ import type { MergeProofInput } from './projectProofs.js';
 import { otherProjectTools } from './otherProjects.js';
 import type { LEAD_TOOL_NAMES } from './projectMcpPolicy.js';
 import { leadRemembered, tidyLines, tidyMemory } from './projectTidy.js';
+import { makeMemory, MEMORY_GUIDE } from './projectMemory.js';
 import {
   bounded,
   artifactKind,
@@ -922,8 +924,10 @@ export function leadTools(
     if (!attempt || attempt.state === 'stopped') return;
     if (canMessage(attempt) && attempt.appSessionId)
       await port.interruptWorker(attempt.appSessionId, 'end', 'Replaced by a stronger model.');
-    await projects.releaseWorker(projectId, attempt.id, 'stopped', attempt, () => {
-      current();
+    await projects.releaseWorker(projectId, attempt.id, 'stopped', attempt, {
+      checkCurrent: () => {
+        current();
+      },
     });
   }
 
@@ -1452,15 +1456,11 @@ export function leadTools(
             projects.assertWorkerMayEnd(target.worker);
             await port.interruptWorker(target.worker.appSessionId, mode, reason);
           }
-          await projects.releaseWorker(
-            projectId,
-            target.worker.id,
-            'stopped',
-            target.worker,
-            () => {
+          await projects.releaseWorker(projectId, target.worker.id, 'stopped', target.worker, {
+            checkCurrent: () => {
               current();
             },
-          );
+          });
           return { task: id, worker: target.worker.id, mode, state: 'stopped' };
         }
         if (!target?.worker.appSessionId) throw new Error(`${id} has no running worker.`);
@@ -1476,8 +1476,11 @@ export function leadTools(
           current();
         }
         if (mode === 'end')
-          await projects.releaseWorker(projectId, target.worker.id, 'paused', target.worker, () => {
-            current();
+          await projects.releaseWorker(projectId, target.worker.id, 'paused', target.worker, {
+            checkCurrent: () => {
+              current();
+            },
+            pauseReason: reason,
           });
         return {
           task: id,
@@ -1767,19 +1770,25 @@ export function leadTools(
     ),
     define(
       'remember',
-      'Add or replace one TEAM.md line. Never store secrets.',
+      `Add or replace one TEAM.md line. Never store secrets. ${MEMORY_GUIDE}`,
       z.object({
         section: z.enum(['rules', 'decisions']),
         text: text(300).describe(PROJECT_PROSE_GUIDE),
-        replaces: bounded(300).optional(),
+        category: z.enum(PROJECT_MEMORY_CATEGORIES).optional(),
+        replaces: bounded(20_000).optional(),
       }),
-      async ({ section, text, replaces }) => {
-        if (/[\r\n]/.test(text) || (replaces && /[\r\n]/.test(replaces)))
+      async ({ section, text, category, replaces }) => {
+        if (/[\r\n]/.test(text) || (section === 'rules' && replaces && /[\r\n]/.test(replaces)))
           throw new Error('Write one line; TEAM.md keeps one rule per line.');
-        const write = () => projects.remember(projectId, section, text.trim(), replaces, current);
-        if (section === 'rules') return write();
-        const change = { text: text.trim(), replaces, asked: port.userTurn() };
-        return leadRemembered(projects, projectId, change, write);
+        if (section === 'rules')
+          return projects.remember(projectId, section, text.trim(), replaces, current);
+        const memory = makeMemory(text.trim(), 'Lead chat', Date.now(), { category });
+        return leadRemembered(
+          projects,
+          projectId,
+          { text: memory.text, replaces, asked: port.userTurn() },
+          () => projects.remember(projectId, section, memory, replaces, current),
+        );
       },
     ),
     define(
@@ -1791,7 +1800,8 @@ export function leadTools(
             z
               .object({
                 lines: z.array(z.string().min(1)).min(1).max(50),
-                replacement: text(300).describe(PROJECT_PROSE_GUIDE).optional(),
+                replacement: text(300).describe(MEMORY_GUIDE).optional(),
+                category: z.enum(PROJECT_MEMORY_CATEGORIES).optional(),
                 move_to_note: z.boolean().optional(),
               })
               .strict(),
@@ -1807,9 +1817,10 @@ export function leadTools(
         return tidyMemory(
           projects,
           projectId,
-          changes.map(({ lines, replacement, move_to_note: toNote }) => ({
+          changes.map(({ lines, replacement, category, move_to_note: toNote }) => ({
             lines,
             replacement: replacement?.trim(),
+            category,
             toNote,
           })),
           current,

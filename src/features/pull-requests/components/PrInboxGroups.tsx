@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { ChevronRight } from '@droidex/icons';
 
 import { CountBadge } from '../../../components/ui/Badge';
+import { Button } from '../../../components/ui/Button';
 import { comparablePath } from '../../../lib/pathComparison';
 import { prBacklogId } from '../lib/prBacklog';
 import { groupByWorkflowStatus, prRowKey, type PrStatusGroup } from '../lib/prBoard';
@@ -197,6 +198,7 @@ export function PrInboxGroups({
   focusedKey,
   backlogIds,
   repoErrors,
+  onRetry,
   onSelect,
   onToggleBacklog,
 }: {
@@ -218,6 +220,7 @@ export function PrInboxGroups({
   focusedKey: string | null;
   backlogIds: ReadonlySet<string>;
   repoErrors: InboxRepoError[];
+  onRetry: () => void;
   onSelect: (pr: InboxPullRequest) => void;
   onToggleBacklog: (pr: InboxPullRequest) => void;
 }) {
@@ -243,6 +246,14 @@ export function PrInboxGroups({
         });
         const repoKey = comparablePath(group.cwd);
         const repoError = errorByCwd.get(repoKey);
+        const errorMessage = repoError ? (
+          <div className="flex items-center gap-2 px-3 pb-2 text-caption text-muted">
+            <span className="min-w-0 flex-1">{repoError.message}</span>
+            <Button variant="ghost" size="sm" onClick={onRetry}>
+              Retry
+            </Button>
+          </div>
+        ) : null;
         const scopedCollapsed = new Set(
           [...collapsedStatuses]
             .filter((entry) => entry.startsWith(`${repoKey}:`))
@@ -269,9 +280,7 @@ export function PrInboxGroups({
         if (current) {
           return (
             <section key={group.cwd}>
-              {repoError ? (
-                <p className="px-3 pb-2 text-caption text-muted">{repoError.message}</p>
-              ) : null}
+              {errorMessage}
               {group.prs.length === 0 && !repoError ? (
                 <p className="px-3 py-8 text-body text-muted">{currentEmptyCopy}</p>
               ) : (
@@ -304,9 +313,7 @@ export function PrInboxGroups({
             </button>
             <Collapse open={expanded}>
               <div className="mt-1">
-                {repoError ? (
-                  <p className="px-3 pb-2 text-caption text-muted">{repoError.message}</p>
-                ) : null}
+                {errorMessage}
                 {list}
               </div>
             </Collapse>

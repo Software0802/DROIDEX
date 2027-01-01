@@ -26,6 +26,7 @@ import { DiffFileSection, DiffListSkeleton } from './DiffFileSection';
 import { DetachedFocusPane } from './DetachedFocusPane';
 import { CommitSheet } from './CommitSheet';
 import { CreatePrSheet } from './CreatePrSheet';
+import { gitDraftBranch } from './gitDrafts';
 import { useReviewDiff } from '../../hooks/useReviewDiff';
 import { useReviewFileDiffs } from '../../hooks/useReviewFileDiffs';
 import { useGitEnvironment } from '../../hooks/useGitEnvironment';
@@ -560,6 +561,7 @@ export function ReviewPanel({ cwd, onClose }: { cwd: string; onClose?: () => voi
         >
           <CommitSheet
             cwd={cwd}
+            branch={gitDraftBranch(git.env)}
             onDone={() => {
               setCommitOpen(false);
               afterAction();

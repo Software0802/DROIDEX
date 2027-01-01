@@ -18,12 +18,12 @@ export function TaskStepsCard({
   live: boolean;
 }) {
   const paused = shownTaskState(task) === 'paused';
-  const reason = paused ? pausedReason(project, task) : undefined;
+  const pausedWorker = task.workers.findLast((worker) => worker.state === 'paused');
   return (
     <div className="w-80 px-2 pb-3">
       {paused && (
         <PanelSection title="Paused">
-          {reason && <PanelText clamped>{reason}</PanelText>}
+          <PanelText clamped>{pausedReason(project, task, pausedWorker)}</PanelText>
         </PanelSection>
       )}
       {worker?.appSessionId ? (

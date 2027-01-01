@@ -5,7 +5,13 @@ import { dirname, join, resolve } from 'node:path';
 
 import { HARNESSES } from '@droidex/protocol';
 import { childEnv } from '../../childEnv.js';
-import { isExecutable, resolveCliExecutable, resolveOnPathSync } from '../../Environment.js';
+import {
+  isExecutable,
+  isRunnableFile,
+  resolveCliExecutable,
+  resolveOnPathSync,
+} from '../../Environment.js';
+import { windowsCmdInvocation } from '../../windowsCmd.js';
 
 // The ChatGPT desktop app ships its own Codex CLI and keeps it current. It is
 // the last resort, so a CLI the user installed always wins over it.
@@ -15,6 +21,13 @@ const CHATGPT_BUNDLED_CLIS = ['/Applications', join(homedir(), 'Applications')].
 
 export function resolveCodexPath(): string | undefined {
   const { command, pathEnv } = HARNESSES.codex.cli;
+  if (process.platform === 'win32') {
+    return resolveCliExecutable(command, pathEnv, {
+      pathFirst: true,
+      afterLocalBin: process.env.APPDATA ? [join(process.env.APPDATA, 'npm', command)] : [],
+      canRun: isRunnableFile,
+    });
+  }
   const find = (canRun: (path: string) => boolean) =>
     resolveCliExecutable(command, pathEnv, { after: CHATGPT_BUNDLED_CLIS, canRun });
   // With no complete install, the incomplete one still says how to repair it.
@@ -35,17 +48,25 @@ function isCompleteInstall(path: string): boolean {
 export function wrapCodexInvocation(
   executable: string,
   args: string[],
-): { execPath: string; execArgs: string[]; env: Record<string, string> } {
+): {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  windowsVerbatimArguments?: boolean;
+} {
   const env = childEnv();
-  if (!isJavaScriptLauncher(executable)) return { execPath: executable, execArgs: args, env };
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable)) {
+    return { ...windowsCmdInvocation(executable, args), env };
+  }
+  if (!isJavaScriptLauncher(executable)) return { command: executable, args, env };
   const node = resolveOnPathSync('node');
-  if (node) return { execPath: resolve(node), execArgs: [executable, ...args], env };
+  if (node) return { command: resolve(node), args: [executable, ...args], env };
   const binary = nativeCodexBinary(executable);
   if (!binary)
     throw new Error(
       `Codex at ${executable} needs Node.js, and there is no node on PATH. Install Node.js or the native Codex CLI.`,
     );
-  return { execPath: binary, execArgs: args, env };
+  return { command: binary, args, env };
 }
 
 const NATIVE_TARGETS: Record<string, string> = {

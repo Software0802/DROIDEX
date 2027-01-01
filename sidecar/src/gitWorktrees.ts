@@ -14,7 +14,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 import { childEnv } from './childEnv.js';
-import { canonicalPath, pathWithin } from './filesystemPaths.js';
+import { canonicalPath, pathWithin, samePath } from './filesystemPaths.js';
 import { isPathInside } from './usage/isPathInside.js';
 
 /* The git plumbing DROIDEX uses whenever it runs work in its own worktree:
@@ -48,7 +48,8 @@ export async function requireDirectory(path: string, message: string): Promise<v
 }
 
 export async function repositoryRoot(cwd: string): Promise<string> {
-  return await git(cwd, ['rev-parse', '--show-toplevel']).catch(() => '');
+  const root = await git(cwd, ['rev-parse', '--show-toplevel']).catch(() => '');
+  return root && process.platform === 'win32' ? await realpath(root).catch(() => '') : root;
 }
 
 /** The commit a new worktree starts from: an explicit base, else the checkout's HEAD. */
@@ -63,7 +64,8 @@ export async function resolveCommit(root: string, base?: string): Promise<string
  */
 export async function worktreeHome(root: string): Promise<string> {
   const commonDir = resolve(root, await git(root, ['rev-parse', '--git-common-dir']));
-  return basename(commonDir) === '.git' ? dirname(commonDir) : root;
+  const main = basename(commonDir) === '.git' ? dirname(commonDir) : root;
+  return process.platform === 'win32' ? await realpath(main) : main;
 }
 
 function worktreePath(root: string, name: string): string {
@@ -111,6 +113,9 @@ export async function requireRealDirectoryPath(
       throw new Error(
         `Could not create the worktree because ${current} is not a real directory. Remove or rename it and try again.`,
       );
+    }
+    if (process.platform === 'win32' && !samePath(current, await realpath(current))) {
+      throw new Error(outsideMessage);
     }
   }
 }
@@ -165,7 +170,8 @@ async function registeredWorktreePath(
 ): Promise<string | null> {
   const targetPath = await realpath(target);
   for (const worktree of worktrees) {
-    if ((await realpath(worktree).catch(() => '')) === targetPath) return worktree;
+    const dir = await realpath(worktree).catch(() => '');
+    if (dir && samePath(dir, targetPath)) return worktree;
   }
   return null;
 }
@@ -175,7 +181,7 @@ export async function folderInMainCheckout(folder: string): Promise<string> {
   const root = await repositoryRoot(folder);
   if (!root) return folder;
   const main = await worktreeHome(root);
-  if (main === root) return folder;
+  if (samePath(main, root)) return folder;
   // The folder's own .git file could name any repository, so that one has to know it.
   const listed = await git(main, ['worktree', 'list', '--porcelain', '-z']).catch(() => '');
   if (!(await registeredWorktreePath(parseWorktreePaths(listed, '\0'), root))) return folder;
@@ -192,7 +198,7 @@ async function isManagedWorktreePath(
   const targetPath = await realpath(target);
   for (const worktree of worktrees) {
     const ownerPath = await realpath(worktree).catch(() => '');
-    if (!ownerPath || ownerPath === targetPath) continue;
+    if (!ownerPath || samePath(ownerPath, targetPath)) continue;
     const parts = relative(ownerPath, targetPath).split(sep);
     if (
       parts.length === 3 &&

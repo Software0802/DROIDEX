@@ -71,13 +71,15 @@ export class AppServerClient {
       ...HARNESSES.codex.cli.launchArgs,
     ]);
     const env = { ...invocation.env, ...extraEnv };
-    const launch = backgroundInvocation(invocation.execPath, invocation.execArgs, {
+    const launch = backgroundInvocation(invocation.command, invocation.args, {
       cwd,
       env,
     });
     this.child = spawn(launch.command, launch.args, {
       cwd,
       env,
+      windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     applyBackgroundPriority(this.child);

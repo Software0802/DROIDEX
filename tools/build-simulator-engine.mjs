@@ -7,6 +7,8 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+if (process.platform === 'win32') process.exit(0);
+
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const serveSim = join(root, 'node_modules/serve-sim');
 const outdir = join(root, 'electron/dist/simulator-engine');

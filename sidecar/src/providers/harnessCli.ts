@@ -118,15 +118,11 @@ async function installedVersion(
   path: string,
 ): Promise<string | undefined> {
   try {
-    const executableInvocation =
+    const invocation = streamingInvocation(
       provider === 'codex'
         ? wrapCodexInvocation(path, ['--version'])
-        : { execPath: path, execArgs: ['--version'], env: childEnv() };
-    const invocation = streamingInvocation({
-      command: executableInvocation.execPath,
-      args: executableInvocation.execArgs,
-      env: executableInvocation.env,
-    });
+        : { command: path, args: ['--version'], env: childEnv() },
+    );
     const { stdout } = await execFileAsync(invocation.command, invocation.args, {
       timeout: VERSION_TIMEOUT_MS,
       env: invocation.env,

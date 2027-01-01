@@ -75,6 +75,9 @@ jobs:
       - name: Check sidecar types
         if: ${{ !cancelled() && steps.sidecar.outcome == 'success' }}
         run: npm run sidecar:typecheck
+      - name: Check Git worktree paths
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        run: node tools/run-tests.mjs sidecar/src/projects/threadWorkspace.test.ts
       - name: Start the Electron development app
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
         timeout-minutes: 5

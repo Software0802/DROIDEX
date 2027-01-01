@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { homedir, release } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   HARNESSES,
@@ -47,9 +47,13 @@ export function resolveCliExecutable(
     `/opt/homebrew/bin/${command}`,
     `/usr/local/bin/${command}`,
   ];
+  const findStandard = () =>
+    process.platform === 'win32'
+      ? standard.flatMap(windowsCandidates).find(check)
+      : standard.find(check);
   const findPath = () => resolveOnPathSync(command, check);
-  if (options.pathFirst) return findPath() ?? standard.find(check) ?? options.after?.find(check);
-  return standard.find(check) ?? findPath() ?? options.after?.find(check);
+  if (options.pathFirst) return findPath() ?? findStandard() ?? options.after?.find(check);
+  return findStandard() ?? findPath() ?? options.after?.find(check);
 }
 
 /** Where a harness's CLI is, for one its definition describes in full. */
@@ -105,12 +109,9 @@ export function resolveOnPathSync(
 ): string | undefined {
   const dirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
   if (process.platform === 'win32') {
-    const exts = windowsExecutableExtensions(process.env.PATHEXT);
     for (const dir of dirs) {
-      for (const ext of exts) {
-        const candidate = join(dir, command + ext);
-        if (canRun(candidate)) return candidate;
-      }
+      const candidate = windowsCandidates(join(dir.replace(/^"(.*)"$/, '$1'), command)).find(canRun);
+      if (candidate) return candidate;
     }
     return undefined;
   }
@@ -119,6 +120,12 @@ export function resolveOnPathSync(
     if (canRun(candidate)) return candidate;
   }
   return undefined;
+}
+
+function windowsCandidates(path: string): string[] {
+  return extname(path)
+    ? [path]
+    : windowsExecutableExtensions(process.env.PATHEXT).map((extension) => path + extension);
 }
 
 export function windowsExecutableExtensions(pathExt: string | undefined): string[] {

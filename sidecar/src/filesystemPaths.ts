@@ -28,7 +28,14 @@ function canonical(absolute: string, seen: Set<string>): string {
 }
 
 export function pathWithin(root: string, path: string): boolean {
-  return path === root || isPathInside(root, path);
+  return samePath(root, path) || isPathInside(root, path);
+}
+
+export function samePath(left: string, right: string): boolean {
+  return (
+    left === right ||
+    (process.platform === 'win32' && left !== '' && right !== '' && relative(left, right) === '')
+  );
 }
 
 /** Where `path` is once the folder `from` has become `to`. */

@@ -152,6 +152,9 @@ function validateRelative(rootDir, relativePath) {
   if ([...relativePath].some((character) => character.charCodeAt(0) <= 0x1f)) {
     throw new Error('invalid characters in path');
   }
+  if (process.platform === 'win32' && relativePath.includes(':')) {
+    throw new Error('drive-relative paths and alternate data streams are rejected');
+  }
   const target = path.resolve(root, relativePath);
   const relative = path.relative(root, target);
   if (escapesRoot(relative)) {

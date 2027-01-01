@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -10,8 +10,8 @@ import {
   threadWorkspaceTarget,
 } from './threadWorkspace.js';
 
-async function gitRepo(t: TestContext) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'droidex-thread-ws-')));
+async function gitRepo(t: TestContext, prefix = 'droidex-thread-ws-') {
+  const root = await realpath(await mkdtemp(join(tmpdir(), prefix)));
   t.after(() => rm(root, { recursive: true, force: true }));
   await git(root, ['init', '-b', 'main']);
   const commit = (message: string) =>
@@ -30,6 +30,24 @@ async function gitRepo(t: TestContext) {
   assert.ok(baseCommit);
   return { root, baseCommit, commit };
 }
+
+test('reserved worktrees accept Windows path spelling and reject a junction in their location', {
+  skip: process.platform !== 'win32',
+}, async (t) => {
+  const { root, baseCommit } = await gitRepo(t, 'DROIDEX 工作树-');
+  const { root: elsewhere } = await gitRepo(t);
+  const target = threadWorkspaceTarget(root, '33333333-3333-4333-8333-333333333333', baseCommit);
+  const junction = join(root, '.worktrees');
+  await symlink(elsewhere, junction, 'junction');
+  await assert.rejects(openThreadWorkspace(target, () => undefined), /not a real directory/);
+  await rm(junction);
+
+  await openThreadWorkspace(target, () => undefined);
+  assert.equal(
+    await hasThreadWorkspace({ ...target, cwd: target.cwd.toLowerCase().replaceAll('\\', '/') }),
+    true,
+  );
+});
 
 test('openThreadWorkspace reuses an unattached reserved branch left at baseCommit after an interrupted add', async (t) => {
   const { root, baseCommit } = await gitRepo(t);

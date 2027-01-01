@@ -27,6 +27,17 @@ const storedPrWatchSchema = prWatchSchema.omit({ autoFix: true, lastError: true 
       outsideClientId: z.string().min(1).optional(),
       /** The user turned it on themselves. */
       userManaged: z.boolean(),
+      project: z
+        .object({
+          projectId: z.string().min(1),
+          taskId: z.string().min(1),
+          workerId: z.string().min(1),
+          assignmentId: z.string().min(1),
+          branch: z.string().min(1),
+          base: z.string().min(1).optional(),
+          headRepo: z.string().min(1).optional(),
+        })
+        .optional(),
     })
     .optional(),
 });

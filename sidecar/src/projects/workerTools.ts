@@ -176,7 +176,18 @@ export function workerTools(
               text: `${input.mode} ${input.prUrl ?? (input.prNumber !== undefined ? `PR #${String(input.prNumber)}` : 'pr_watch_set')}`,
             });
           }
-          return rawPrWatch.set(input, caller, assertCurrent);
+          const active = current('watch');
+          const project =
+            input.mode === 'once' && active.worker.branch && active.worker.state === 'working'
+              ? {
+                  projectId,
+                  taskId,
+                  workerId,
+                  assignmentId: active.attempt.assignmentId,
+                  branch: active.worker.branch,
+                }
+              : undefined;
+          return rawPrWatch.set(input, caller, assertCurrent, project);
         },
         check() {
           projects.assertActionAllowed(projectId, {
@@ -202,6 +213,7 @@ export function workerTools(
       () => {
         current('watch');
       },
+      true,
     ),
     define(
       'library_add',

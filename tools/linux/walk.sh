@@ -35,11 +35,13 @@ new_profile() {
   XDG_CONFIG_HOME=$(mktemp -d)
 }
 
-# Starts the app, runs one spec against it and quits it. run <name> <spec>
+# Starts the app, runs one spec against it and quits it. A spec that fails is
+# reported at the end, so one run shows every result. run <name> <spec>
+failed=
 run() {
   export DROIDEX_WALK_RUN=$1
   start_app "$1"
-  npx playwright test -c "$here/playwright.config.mjs" "$2"
+  npx playwright test -c "$here/playwright.config.mjs" "$2" || failed="$failed $1"
   xdotool windowfocus --sync "$(xdotool search --onlyvisible --name DROIDEX | head -1)"
   xdotool key --clearmodifiers ctrl+q
   expect_clean_exit
@@ -57,6 +59,10 @@ run app walk.spec.mjs
 git -C "$DROIDEX_WALK_REPOSITORY" worktree list | tee "$EVIDENCE_DIR/worktrees.txt"
 [ "$(wc -l <"$EVIDENCE_DIR/worktrees.txt")" = 2 ] || fail 'the new chat made no worktree'
 
+# The Bot and an unattended Project, carried on with the window closed.
+new_profile
+run background background.spec.mjs
+
 # The Factory API key: saved and read back with the keyring, refused without one.
 export DROID_PATH="$here/fake-droid.sh"
 export DROIDEX_WALK_KEY=fk-walk-not-a-real-key
@@ -73,4 +79,13 @@ new_profile
 key="$XDG_CONFIG_HOME/DROIDEX Dev/factory-api-key.bin"
 DROIDEX_WALK_KEYS=refuse run keys-refuse keys.spec.mjs
 [ ! -e "$key" ] || fail 'a key was written without a keyring'
+# Last, on a HOME with no agent: install one from the window, from its real
+# installer. Nothing is signed in.
+export HOME XDG_CURRENT_DESKTOP=ubuntu:GNOME
+HOME=$(mktemp -d)
+unset CODEX_PATH DROID_PATH
+new_profile
+run install install.spec.mjs
+
+[ -z "$failed" ] || fail "failed:$failed"
 echo 'walkthrough passed' | tee "$EVIDENCE_DIR/result.txt"

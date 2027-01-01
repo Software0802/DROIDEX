@@ -9,7 +9,7 @@ import { createHmac } from 'node:crypto';
 import path from 'node:path';
 import process from 'node:process';
 import { chromium, expect, test } from '@playwright/test';
-import { openApp } from './app.mjs';
+import { inBothThemes, openApp, settle } from './app.mjs';
 
 const repository = process.env.DROIDEX_WALK_REPOSITORY;
 const evidence = process.env.EVIDENCE_DIR;
@@ -46,10 +46,19 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
 
   await test.step('first run shows the welcome page and the signed-in Codex', async () => {
     await expect(page.getByRole('heading', { name: 'Welcome to' })).toBeVisible();
-    await shot('walk-1-welcome');
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      await settle(page);
+      await shot(`walk-1-welcome-${colorScheme}`);
+    }
     await click('button', 'Get started');
     await expect(page.getByText('Ready · 9.9.9')).toBeVisible();
+    await settle(page);
     await shot('walk-2-agents');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await settle(page);
+    await shot('walk-2-agents-light');
+    await page.emulateMedia({ colorScheme: null });
     await click('button', 'Continue');
     await click('button', 'Continue');
     await click('button', 'Not now');
@@ -62,7 +71,7 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await expect(page.getByText('Fake Codex received your message.')).toBeVisible();
     // The turn is over once the composer offers voice in place of stopping it.
     await expect(page.getByRole('button', { name: 'Start voice mode' })).toBeVisible();
-    await shot('walk-3-reply');
+    await inBothThemes(page, 'walk-3-reply');
   });
 
   await test.step('the terminal runs a command', async () => {
@@ -105,8 +114,10 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await input.pressSequentially('echo after-$((1+1))\n');
     await expect(screen).toContainText('after-2');
     await shot('walk-5-terminal-pasted');
-    // A focused terminal keeps Ctrl+Q for the shell; walk.sh quits with it.
+    // A focused terminal keeps its keys, so Settings opens from the composer,
+    // where walk.sh's Ctrl+Q also has to start.
     await page.getByRole('textbox', { name: 'Prompt' }).click();
+    await inBothThemes(page, 'walk-5-terminal');
   });
 
   await test.step('the menu bar stays out of the way until Alt', async () => {
@@ -199,25 +210,48 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await phone.keyboard.type(authenticatorCode(setup.secret, now + 1));
     await click('button', 'Allow');
     await expect(phone.getByRole('textbox', { name: 'Prompt' })).toBeVisible({ timeout: 60_000 });
-    for (const colorScheme of ['light', 'dark']) {
-      await phone.emulateMedia({ colorScheme });
-      await phoneShot(`walk-10-phone-${colorScheme}`);
+    // What the phone draws as it opens, and once everything has settled: a
+    // picture taken the moment the field exists can still be the loading page.
+    await phoneShot('walk-10-phone-opening');
+    await settle(phone);
+    await phoneShot('walk-10-phone-settled');
+    const openSettings = async (pageName) => {
+      await phone.keyboard.press('Control+,');
+      await phone.getByRole('button', { name: pageName }).click();
+    };
+    const leaveSettings = async () => {
+      await phone.getByRole('button', { name: 'Back to settings' }).click();
+      await phone.getByRole('button', { name: 'Back to app' }).click();
+    };
+    const openChat = async () => {
+      await phone.getByRole('button', { name: 'Open navigation' }).click();
+      await settle(phone);
+      await phoneShot('walk-10-phone-navigation');
+      await phone.getByText('你好，Ubuntu').first().click();
+    };
+    const replies = phone.getByText('Fake Codex received your message.');
+    await openChat();
+    await expect(replies).toHaveCount(1);
+    for (const theme of ['Light', 'Dark']) {
+      await openSettings('Appearance');
+      await phone.getByRole('button', { name: theme, exact: true }).click();
+      await expect(phone.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
+      await settle(phone);
+      await phoneShot(`walk-11-phone-appearance-${theme.toLowerCase()}`);
+      await leaveSettings();
+      await expect(replies).toHaveCount(1);
+      await settle(phone);
+      await phoneShot(`walk-11-phone-chat-${theme.toLowerCase()}`);
     }
-    await phone.keyboard.press('Control+,');
-    await phone.getByRole('button', { name: 'Suggestions' }).click();
+    await openSettings('Suggestions');
     await expect(phone.getByText('stay on this computer')).toBeVisible();
     await expect(phone.getByText('this Mac')).toHaveCount(0);
+    await settle(phone);
     await phoneShot('walk-11-phone-this-computer');
+    await leaveSettings();
 
-    // Back from Settings to the chat made on the computer, then the computer's
-    // window goes, as a person closes it, and the phone carries on. A new chat
-    // on this phone would start with Droid, which is not set up here.
-    await phone.getByRole('button', { name: 'Back to settings' }).click();
-    await phone.getByRole('button', { name: 'Back to app' }).click();
-    await phone.getByRole('button', { name: 'Open navigation' }).click();
-    await phone.getByText('你好，Ubuntu').first().click();
-    const replies = phone.getByText('Fake Codex received your message.');
-    await expect(replies).toHaveCount(1);
+    // The computer's window goes, as a person closes it, and the phone carries
+    // on. A new chat on this phone would start with Droid, which is not set up.
     const closed = page.waitForEvent('close');
     execFileSync('bash', [
       '-c',
@@ -265,7 +299,7 @@ test('the installed app works and speaks like an Ubuntu app', async () => {
     await page.keyboard.press('Enter');
     await expect(page.getByText('Fake Codex received your message.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start voice mode' })).toBeVisible();
-    await shot('walk-13-worktree-chat');
+    await inBothThemes(page, 'walk-13-worktree-chat');
   });
 
   expect(errors).toEqual([]);

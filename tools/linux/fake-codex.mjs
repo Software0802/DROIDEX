@@ -1,8 +1,17 @@
 #!/usr/bin/env node
 // Stands in for the Codex CLI in the walkthrough: signed in, one model, and one
-// short reply to every message. No account and no network.
+// short reply to every message. No account and no network. As a Project's lead
+// it plans one task and starts a worker, and as that worker it reports done,
+// through the Project tools DROIDEX serves.
+//
+// It writes what it was asked to ~/walk-codex.jsonl. While ~/walk-hold exists, a
+// worker waits before it reports, so a walkthrough can close the window first.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 if (process.argv.includes('--version')) {
   process.stdout.write('codex-cli 9.9.9\n');
@@ -11,6 +20,12 @@ if (process.argv.includes('--version')) {
 if (!process.argv.includes('app-server')) process.exit(0);
 
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const log = (entry) =>
+  appendFileSync(
+    join(homedir(), 'walk-codex.jsonl'),
+    `${JSON.stringify({ time: Date.now(), pid: process.pid, ...entry })}\n`,
+  );
+const hold = join(homedir(), 'walk-hold');
 const model = {
   id: 'gpt-walk',
   model: 'gpt-walk',
@@ -22,8 +37,42 @@ const model = {
   hidden: false,
   inputModalities: ['text'],
 };
-let threadId = `thread-walk-${String(process.pid)}`;
+const threads = new Map();
 let turns = 0;
+
+// The sandbox Codex says it opened a thread with, which a Bot chat checks.
+function sandboxOf({ sandbox, permissions }) {
+  const mode = sandbox ?? (permissions?.endsWith('-write') ? 'workspace-write' : 'read-only');
+  if (mode === 'danger-full-access') return { type: 'dangerFullAccess' };
+  if (mode === 'read-only') return { type: 'readOnly', networkAccess: false };
+  const ownFolderOnly = permissions !== undefined;
+  return {
+    type: 'workspaceWrite',
+    writableRoots: [],
+    networkAccess: false,
+    excludeTmpdirEnvVar: ownFolderOnly,
+    excludeSlashTmp: ownFolderOnly,
+  };
+}
+
+// A resumed thread keeps the tools it started with, also after a restart.
+const toolsFile = (id) => join(homedir(), `walk-tools-${id}.json`);
+
+function openThread(params) {
+  const id = params.threadId ?? `thread-walk-${String(process.pid)}-${String(threads.size + 1)}`;
+  if (params.dynamicTools) writeFileSync(toolsFile(id), JSON.stringify(params.dynamicTools));
+  const given = existsSync(toolsFile(id)) ? JSON.parse(readFileSync(toolsFile(id), 'utf8')) : [];
+  threads.set(id, { given });
+  return {
+    thread: { id },
+    model: model.id,
+    cwd: params.cwd,
+    approvalPolicy: params.approvalPolicy,
+    approvalsReviewer: 'user',
+    sandbox: sandboxOf(params),
+    ...(params.permissions ? { activePermissionProfile: { id: params.permissions } } : {}),
+  };
+}
 
 function answer(method, params) {
   if (method === 'initialize') return { userAgent: 'fake/9.9.9' };
@@ -32,36 +81,118 @@ function answer(method, params) {
       account: { type: 'chatgpt', email: 'walk@example.invalid', planType: 'pro' },
       requiresOpenaiAuth: false,
     };
-  if (method === 'model/list') return { data: [model], nextCursor: null };
-  if (method === 'thread/start' || method === 'thread/resume') {
-    threadId = params.threadId ?? threadId;
-    return { thread: { id: threadId }, model: model.id };
+  // Bot waits for a usage reading before it does scheduled work.
+  if (method === 'account/rateLimits/read') {
+    const window = { usedPercent: 1, windowDurationMins: 300, resetsAt: Date.now() / 1000 + 3600 };
+    return { rateLimitsByLimitId: { codex: { limitId: 'codex', primary: window } } };
   }
+  if (method === 'model/list') return { data: [model], nextCursor: null };
+  if (method === 'thread/start' || method === 'thread/resume') return openThread(params);
   if (method === 'plugin/installed') return { marketplaces: [] };
-  if (method === 'config/read') return { config: {} };
+  if (method === 'config/read') return { config: {}, layers: [] };
   if (method === 'turn/start') return { turn: { id: `turn-${String(++turns)}` } };
   return { data: [], nextCursor: null };
 }
 
+// One tool call, as Codex asks DROIDEX to run a tool it was given.
+const asked = new Map();
+function call(thread, name, args) {
+  const namespace = thread.given.find((entry) => entry.tools.some((tool) => tool.name === name));
+  const id = `walk-${String(asked.size + 1)}`;
+  write({
+    id,
+    method: 'item/tool/call',
+    params: {
+      threadId: thread.id,
+      turnId: thread.turnId,
+      callId: id,
+      namespace: namespace?.name,
+      tool: name,
+      arguments: args,
+    },
+  });
+  return new Promise((resolve) => {
+    asked.set(id, (result) => {
+      log({ tool: name, result });
+      resolve(result);
+    });
+  });
+}
+
+// What a lead or a worker does in one turn; any other chat only replies.
+async function work(thread, text) {
+  const names = thread.given.flatMap((entry) => entry.tools.map((tool) => tool.name));
+  if (names.includes('start_agent')) await lead(thread, text);
+  else if (names.includes('report')) await worker(thread);
+}
+
+async function lead(thread, text) {
+  // The goal reaches a new Project's lead as the user's own message.
+  if (/The user sent a message/.test(text)) {
+    await call(thread, 'update_plan', {
+      reason: 'walkthrough',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Write the walkthrough note',
+          owner: 'Writer',
+          order: 1,
+          assumptions: [],
+          done_when: 'The worker reports done.',
+          depends_on: [],
+        },
+      ],
+    });
+    await call(thread, 'start_agent', {
+      task: 'T1',
+      task_text: 'Report done. Change nothing.',
+      may_touch: [],
+      kind: 'research',
+    });
+  } else if (/\bT1\b.*\bdone\b/is.test(text)) {
+    await call(thread, 'resolve_task', { task: 'T1', summary: 'The worker reported done.' });
+  }
+}
+
+async function worker(thread) {
+  while (existsSync(hold)) await sleep(500);
+  await call(thread, 'report', {
+    status: 'done',
+    message: 'The walkthrough note is written.',
+    summary: 'Done.',
+  });
+}
+
 createInterface({ input: process.stdin }).on('line', (line) => {
-  const { id, method, params } = JSON.parse(line);
-  if (id === undefined || !method) return;
+  const { id, method, params, result, error } = JSON.parse(line);
+  if (!method) {
+    asked.get(id)?.(result ?? error);
+    return;
+  }
+  if (id === undefined) return;
   write({ id, result: answer(method, params) });
   if (method !== 'turn/start') return;
-  // A real CLI streams later; the app has to take the turn's id before its events.
-  setTimeout(reply, 200, `turn-${String(turns)}`);
+  const text = params.input?.map((item) => item.text ?? '').join('\n') ?? '';
+  log({ turn: params.threadId, text });
+  void reply(params.threadId, `turn-${String(turns)}`, text);
 });
 
-function reply(turnId) {
+async function reply(threadId, turnId, text) {
+  // A real CLI streams later; the app has to take the turn's id before its events.
+  await sleep(200);
   const turn = { id: turnId };
   const item = { type: 'agentMessage', id: `item-${turnId}`, text: '' };
-  const text = 'Fake Codex received your message.';
+  const said = 'Fake Codex received your message.';
   write({ method: 'turn/started', params: { threadId, turn: { ...turn, status: 'inProgress' } } });
-  write({ method: 'item/started', params: { threadId, turnId: turn.id, item } });
+  const thread = Object.assign(threads.get(threadId) ?? { given: [] }, { id: threadId, turnId });
+  write({ method: 'item/started', params: { threadId, turnId, item } });
   write({
     method: 'item/agentMessage/delta',
-    params: { threadId, turnId: turn.id, itemId: item.id, delta: text },
+    params: { threadId, turnId, itemId: item.id, delta: said },
   });
-  write({ method: 'item/completed', params: { threadId, turnId: turn.id, item: { ...item, text } } });
+  // A real CLI has said something before it calls a tool.
+  await work(thread, text);
+  write({ method: 'item/completed', params: { threadId, turnId, item: { ...item, text: said } } });
   write({ method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'completed' } } });
+  log({ completed: threadId });
 }

@@ -15,7 +15,7 @@ import type { ProjectFolder } from './projectFolder.js';
 import type { ProjectService } from './ProjectService.js';
 import type { ProjectRecord, ProjectTask, ProjectWorker, WorktreeRegistration } from './types.js';
 
-export interface CleanupPlan {
+interface CleanupPlan {
   entries: WorktreeCleanupPreviewResult[];
   landing?: Extract<CleanupLanding, { head: string }>;
   registration?: WorktreeRegistration;
@@ -81,7 +81,7 @@ async function unregisteredResources(path: string, branch: string) {
   return entries;
 }
 
-export async function planWorkerCleanup(
+async function planWorkerCleanup(
   record: Readonly<ProjectRecord>,
   { task, worker }: WorkerContext,
   options: PlanOptions,

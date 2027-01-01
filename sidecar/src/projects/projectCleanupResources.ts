@@ -25,9 +25,9 @@ interface LocalResource {
   identity: string;
 }
 export type CleanupResourceRoot = LocalResource & { token: string };
-export type TestCleanupRequest = LocalResource & { lease: z.infer<typeof launcherLease> };
+type TestCleanupRequest = LocalResource & { lease: z.infer<typeof launcherLease> };
 
-export function resourceIdentity(info: { dev: number; ino: number; birthtimeMs: number }) {
+function resourceIdentity(info: { dev: number; ino: number; birthtimeMs: number }) {
   return `${String(info.dev)}:${String(info.ino)}:${String(info.birthtimeMs)}`;
 }
 

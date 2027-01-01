@@ -258,7 +258,7 @@ export function workerTools(
       async (raw, worker) => {
         const input = checkReport(taskId, raw);
         const finish = port.beginLeadContact?.(worker);
-        let sent = false;
+        let saved = false;
         try {
           const context = await edit(worker);
           const previous = await projects.readHandoff(projectId, taskId, workerId);
@@ -275,23 +275,23 @@ export function workerTools(
           });
           const update = { ...context, previous, content, status: input.status };
           const result = await projects.report(projectId, update, message);
+          saved = true;
           await projects.refreshAcceptance(projectId);
-          sent = result.sent;
           const { appSessionId, assignmentId } = worker;
           if (result.terminal && appSessionId && assignmentId)
             port.finished?.({ appSessionId, assignmentId });
           return {
             handoff_path: `${workerFolder(taskId, workerId)}/HANDOFF.md`,
             handoff_version: fileVersion(content),
-            sent,
-            next: !sent
+            sent: result.sent,
+            next: !result.sent
               ? 'Keep working.'
               : result.terminal
                 ? 'Stop here; the lead has your report.'
                 : "Stop here; the lead's reply arrives as your next message.",
           };
         } finally {
-          finish?.(sent);
+          finish?.(saved);
         }
       },
     ),

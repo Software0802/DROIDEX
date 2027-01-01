@@ -140,7 +140,7 @@ export function applyWorkerReport(
     tasks: record.tasks.map((t) =>
       t === task
         ? {
-            ...t,
+            ...withReportFollowUp(t, worker.id),
             handoffFrom: worker.id,
             workers: t.workers.map((w) => (w === current ? worker : w)),
           }
@@ -206,6 +206,41 @@ export function mapWorkers(tasks: ProjectTask[], edit: (worker: ProjectWorker) =
     const workers = task.workers.map(edit);
     return workers.some((worker, i) => worker !== task.workers[i]) ? { ...task, workers } : task;
   });
+}
+
+export async function saveReportFollowUp(
+  record: ProjectRecord,
+  taskId: string,
+  workerId: string,
+  followUp: NonNullable<ProjectTask['reportFollowUps']>[string],
+  isCurrent: () => boolean,
+  save: (record: ProjectRecord, checkCurrent: () => void) => Promise<void>,
+): Promise<boolean> {
+  const stale = new Error('The worker is no longer waiting to report.');
+  const tasks = record.tasks.map((task) =>
+    task.id === taskId ? withReportFollowUp(task, workerId, followUp) : task,
+  );
+  try {
+    await save({ ...record, tasks }, () => {
+      if (!isCurrent()) throw stale;
+    });
+    return true;
+  } catch (error) {
+    if (error === stale) return false;
+    throw error;
+  }
+}
+
+function withReportFollowUp(
+  task: ProjectTask,
+  workerId: string,
+  followUp?: NonNullable<ProjectTask['reportFollowUps']>[string],
+): ProjectTask {
+  if (!followUp && !task.reportFollowUps?.[workerId]) return task;
+  const reportFollowUps = { ...task.reportFollowUps };
+  if (followUp) reportFollowUps[workerId] = followUp;
+  else delete reportFollowUps[workerId];
+  return { ...task, reportFollowUps };
 }
 
 export function ownsGate(record: ProjectRecord, gate: Gate): boolean {
@@ -947,6 +982,7 @@ export function projectView(
         title: planTitle,
         state,
         workers,
+        reportFollowUps,
         resolvedSummary,
         resolvedAt,
         dependsOn,
@@ -987,6 +1023,7 @@ export function projectView(
               appSessionId,
               pullRequestUrl,
               lastReport,
+              assignmentId,
               pauseReason,
               queuedLaunch,
               reportedAt,
@@ -1005,6 +1042,10 @@ export function projectView(
               ...(appSessionId && { appSessionId }),
               ...(pullRequestUrl && { pullRequestUrl }),
               ...(lastReport && { lastReport }),
+              ...(reportFollowUps?.[id]?.state === 'failed' &&
+                reportFollowUps[id].assignmentId === assignmentId && {
+                  missingReport: reportFollowUps[id].note,
+                }),
               ...(state === 'paused' && pauseReason && { pauseReason }),
               ...(state === 'paused' &&
                 (queuedLaunch !== undefined ||

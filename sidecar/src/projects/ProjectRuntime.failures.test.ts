@@ -102,9 +102,10 @@ async function twoHarnessProject(t: TestContext) {
   await first.waitForPrompts(1);
   await second.waitForPrompts(1);
   await h.waitForIdle();
-  // The initial turns both end without reporting. Their wakes can coalesce.
-  for (const identity of ['T1 (W1, builder, Codex)', 'T2 (W2, builder, Droid)']) {
-    const notice = `${identity} ended its turn without calling report.`;
+  // Neither member reports when asked. Their notices can coalesce.
+  for (const member of [first, second]) await member.waitForPrompts(2);
+  for (const title of ['Add the CHANGELOG entry', 'Add a test for the entry']) {
+    const notice = `${title}\nReport still needed.`;
     while (!lead.prompts.some((prompt) => prompt.includes(notice)))
       await lead.waitForPrompts(lead.prompts.length + 1);
   }
@@ -211,18 +212,16 @@ test('a failing queued worker launch does not spin on its own capacity notificat
 
 async function reportingWorker(t: TestContext) {
   const { h, runtime, projects, id, served, problems } = await projectRuntime();
+  const worker = new FakeFactorySession('worker', {}, h.calls);
   t.after(async () => {
     runtime.close();
     await projects.rename(id, 'Release');
     await h.dispose();
   });
+  const background = t.mock.method(h.manager.chatLaunches, 'hasBackgroundWork', () =>
+    Promise.resolve(true),
+  );
   await initWorktreeRepo(h.home);
-  const worker = new FakeFactorySession('worker', {}, h.calls);
-  worker.queueStreamEvents([
-    assistantTextDelta('Earlier message.', 'first'),
-    assistantTextDelta('x'.repeat(400), 'last'),
-    assistantTextDelta(' Tests\npassed.', 'last'),
-  ]);
   h.runtime.createQueue.push(new FakeFactorySession('lead', {}, h.calls), worker);
   // Leave automatic delivery off so we can inspect wakes before coalescing.
   await runtime.deliver(id, goal, () => true);
@@ -240,7 +239,8 @@ async function reportingWorker(t: TestContext) {
     }),
   );
   await worker.waitForPrompts(1);
-  await h.waitForIdle();
+  await t.waitFor(() => assert.equal(background.mock.callCount(), 1));
+  background.mock.restore();
   const server = served.get('worker')?.server;
   const summary = h.manager.sessionSummary(appSessionId);
   assert.ok(server && summary);
@@ -255,7 +255,7 @@ async function reportingWorker(t: TestContext) {
     assert.deepEqual(problems, []);
     return projects.leadRecord(id).inbox.map(({ text }) => text);
   };
-  return { runtime, projects, h, callLead, call, worker, appSessionId, update, inbox };
+  return { runtime, projects, id, h, callLead, call, worker, appSessionId, update, inbox };
 }
 
 test('late streaming updates during Stop cannot wake the lead again after a blocked report', async (t) => {
@@ -279,7 +279,7 @@ test('late streaming updates during Stop cannot wake the lead again after a bloc
   assert.deepEqual(await inbox(), reported);
 });
 
-test('a silent wake cannot commit while provider close is pending', async (t) => {
+test('a follow-up cannot start while provider close is pending', async (t) => {
   const { h, worker, appSessionId, update, inbox } = await reportingWorker(t);
   const initial = await inbox();
   const gate = worker.deferNextClose();
@@ -296,21 +296,11 @@ test('a silent wake cannot commit while provider close is pending', async (t) =>
     await closing;
   }
   assert.deepEqual(await inbox(), initial);
+  assert.equal(worker.prompts.length, 1);
 });
 
-test('silent turns wake once, while sent reports, questions and closed sessions do not', async (t) => {
-  const { call, update, inbox, runtime, projects, appSessionId } = await reportingWorker(t);
-  update(false);
-  update(false);
-  const initial = await inbox();
-  assert.equal(initial.length, 1);
-  assert.match(
-    initial[0],
-    /^T2 \(W1, builder, Droid\) ended its turn without calling report\. Its last message: …x{285} Tests passed\.\n/,
-  );
-  update(false);
-  assert.deepEqual(await inbox(), initial);
-
+test('a report in flight or a question suppresses automatic follow-up', async (t) => {
+  const { call, update, inbox, projects, worker } = await reportingWorker(t);
   update(true);
   const report = projects.report.bind(projects);
   const race = t.mock.method(projects, 'report', (...args: Parameters<typeof report>) => {
@@ -321,34 +311,86 @@ test('silent turns wake once, while sent reports, questions and closed sessions 
   race.mock.restore();
   const reported = await inbox();
   assert.deepEqual(reported, [
-    ...initial,
     'T2 (W1, builder, Droid) reported blocked: T2 blocked\nWaiting for CI.',
   ]);
-
-  update(true);
-  await call('report', { status: 'working', summary: 'Started.' });
-  update(false);
-  const silent = await inbox();
-  assert.equal(silent.length, 3);
-  assert.match(silent[2], /without calling report/);
-  assert.doesNotMatch(silent[2], /last message/);
-
-  update(true);
-  update(false);
-  runtime.observe({ type: 'session.closed', appSessionId });
-  assert.deepEqual(await inbox(), silent);
-
   update(true);
   await call('ask', { kind: 'choice', question: 'Which target?', options: ['A', 'B'] });
   update(false);
   const questions = await inbox();
-  assert.equal(questions.length, 4);
-  assert.match(questions[3], /Which target\?/);
-  update(true);
-  await call('report', { status: 'done' });
-  update(false);
-  assert.deepEqual(await inbox(), [...silent, 'T2 (W1, builder, Droid) reported done: T2 done']);
+  assert.equal(questions.length, 2);
+  assert.match(questions[1], /Which target\?/);
+  assert.equal(worker.prompts.length, 1);
 });
+
+test('a replaced assignment is left alone while its background work is checked', async (t) => {
+  const { h, id, projects, update, worker, inbox } = await reportingWorker(t);
+  const background = deferred<boolean>();
+  const sample = t.mock.method(
+    h.manager.chatLaunches,
+    'hasBackgroundWork',
+    () => background.promise,
+  );
+  update(true);
+  update(false);
+  assert.equal(sample.mock.callCount(), 1);
+  const member = projects.leadRecord(id).tasks[1].workers[0];
+  await projects.releaseWorker(id, member.id, 'paused', member);
+  background.resolve(false);
+  await h.waitForIdle();
+  assert.deepEqual(await inbox(), []);
+  assert.equal(projects.read(id).tasks[1].workers[0].missingReport, undefined);
+  assert.equal(worker.prompts.length, 1);
+});
+
+test(
+  'a silent turn asks the same member once and accepts their normal report',
+  { timeout: 10_000 },
+  async (t) => {
+    const { call, h, inbox, worker, update, projects, id } = await reportingWorker(t);
+    const followUp = worker.deferNextStream();
+    t.after(() => followUp.resolve());
+    update(true);
+    update(false);
+    await worker.waitForPrompts(2);
+    assert.match(worker.prompts[1], /ended without a report/);
+    assert.deepEqual(await inbox(), []);
+    await call('report', { status: 'done', message: 'Verified the result.' });
+    followUp.resolve();
+    await h.waitForIdle();
+    assert.equal(worker.prompts.length, 2);
+    assert.deepEqual(await inbox(), [
+      'T2 (W1, builder, Droid) reported done: T2 done\nVerified the result.',
+    ]);
+    assert.equal(projects.find(id)?.tasks[1].reportFollowUps?.W1, undefined);
+  },
+);
+
+test(
+  'a silent follow-up keeps the task open and records its existing handoff and checkout',
+  { timeout: 10_000 },
+  async (t) => {
+    const { call, update, inbox, worker, projects, id } = await reportingWorker(t);
+    await call('report', { status: 'working', summary: 'Saved progress.' });
+    const handoff = await projects.readHandoff(id, 'T2', 'W1');
+    assert.ok(handoff);
+    update(true);
+    update(false);
+    await worker.waitForPrompts(2);
+    const task = () => projects.read(id).tasks[1];
+    await t.waitFor(() =>
+      assert.match(task().workers[0].missingReport ?? '', /ended the follow-up/),
+    );
+    assert.equal(task().workers[0].state, 'working');
+    assert.ok(task().workers[0].missingReport?.includes(handoff.version));
+    assert.match(task().workers[0].missingReport ?? '', /starting commit [a-f0-9]{40}/);
+    const notices = await inbox();
+    assert.equal(notices.length, 1);
+    assert.ok(notices[0].includes(task().workers[0].missingReport ?? 'missing note'));
+    update(false);
+    assert.deepEqual(await inbox(), notices);
+    assert.equal(worker.prompts.length, 2);
+  },
+);
 
 test('a worker that crashes twice is rescued, moved by one tap, and the Project still finishes', async (t) => {
   const p = await twoHarnessProject(t);
@@ -445,15 +487,14 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   // The rescue's report reaches the lead; one tap then moves T1 without waking it again.
   await lead.waitForPrompts(beforeCrash + 1);
   assert.match(lead.prompts[beforeCrash], /the rescue agent \(Droid\) rewrote W1's HANDOFF\.md/);
-  assert.doesNotMatch(lead.prompts[beforeCrash], /without calling report/);
+  assert.doesNotMatch(lead.prompts[beforeCrash], /Report still needed/);
   const leadPrompts = lead.prompts.length;
   const moved = new FakeFactorySession('worker-moved', {}, h.calls);
   h.runtime.createQueue.push(moved);
   assert.equal(await tap(item.id, moveTo), 'ok');
   await moved.waitForPrompts(1);
   // Only the moved worker's own turn, which ends without a report, may have woken it since.
-  for (const prompt of lead.prompts.slice(leadPrompts))
-    assert.match(prompt, /without calling report/);
+  for (const prompt of lead.prompts.slice(leadPrompts)) assert.match(prompt, /Report still needed/);
   assert.ok(
     moved.prompts[0].startsWith(
       'You are continuing T1 from another agent. Read HANDOFF.md, then run git status and the done-when check before you change anything.',
@@ -676,6 +717,13 @@ test('after a restart the lead hears of a working worker with no turn, unless it
   const { h, runtime, projects, id, historyLoaded } = await projectRuntime([
     { id: 'T1', title: 'Add the entry', state: 'working', workers: [worker('W1', 'cut-off')] },
     { id: 'T2', title: 'Test the entry', state: 'working', workers: [worker('W2', 'limited')] },
+    {
+      id: 'T3',
+      title: 'Verify the handoff',
+      state: 'working',
+      workers: [{ ...worker('W3', 'follow-up'), assignmentId: 'follow-up-run' }],
+      reportFollowUps: { W3: { state: 'requested', assignmentId: 'follow-up-run' } },
+    },
   ]);
   t.after(async () => {
     runtime.close();
@@ -690,8 +738,12 @@ test('after a restart the lead hears of a working worker with no turn, unless it
   historyLoaded.resolve();
   await runtime.start();
   await runtime.reportStoppedWorkers();
+  await runtime.reportStoppedWorkers();
   assert.deepEqual(
     projects.leadRecord(id).inbox.map(({ text }) => text.split('\n')[0]),
-    ['T1 (W1, builder, Droid) has had no turn running since DROIDEX restarted.'],
+    ['Add the entry', 'Verify the handoff'],
   );
+  assert.match(projects.read(id).tasks[0].workers[0].missingReport ?? '', /DROIDEX restarted/);
+  assert.equal(projects.read(id).tasks[1].workers[0].missingReport, undefined);
+  assert.match(projects.read(id).tasks[2].workers[0].missingReport ?? '', /DROIDEX restarted/);
 });

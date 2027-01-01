@@ -205,6 +205,9 @@ export function TaskView({
       {state !== 'done' && (
         <StartsWith context={context} task={task} onOpenDoc={onOpenDoc} onOpenBrief={onOpenBrief} />
       )}
+      {task.workers.map(({ id, title, missingReport }) =>
+        missingReport ? <PanelText key={id}>{`${title}\n${missingReport}`}</PanelText> : null,
+      )}
       {reports.length > 0 && (
         <PanelSection title="What they left for the next one">
           {reports.map((worker) => (

@@ -62,6 +62,7 @@ export interface ProjectTask {
   title?: string;
   state: ProjectTaskState;
   workers: ProjectWorker[];
+  reportFollowUps?: Record<string, WorkerReportFollowUp>;
   /** The workers whose BRIEF.md and HANDOFF.md the task folder's copies mirror. */
   briefFrom?: string;
   handoffFrom?: string;
@@ -121,7 +122,7 @@ export type WorkerCleanup =
 
 export interface ProjectWorker extends Omit<
   ProjectWorkerView,
-  'title' | 'cleanup' | 'canContinue'
+  'title' | 'cleanup' | 'canContinue' | 'missingReport'
 > {
   cleanup?: WorkerCleanup;
   title?: string;
@@ -166,6 +167,11 @@ export interface ProjectWorker extends Omit<
   };
   resumeState?: 'queued' | 'working' | 'paused';
 }
+
+export type WorkerReportFollowUp = { assignmentId?: string } & (
+  | { state: 'requested' }
+  | { state: 'failed'; note: string }
+);
 
 /** What a polled pull request showed last, so a change while the app was closed still wakes the lead. */
 export interface PullRequestSeen {

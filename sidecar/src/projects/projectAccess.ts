@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  botReach,
   SEALED_PROJECT_ACCESS,
   type ProjectAccess,
   type ProjectAccessChange,
@@ -22,15 +23,20 @@ export type Visitor =
   | { by: 'bot'; botId: string }
   | { by: 'chat' };
 
+/** A Project a Bot started for the user: every Bot, also a later one, until the user shuts it out. */
+export const OPEN_TO_BOTS: ProjectAccess = { ...SEALED_PROJECT_ACCESS, otherBots: 'message' };
+
 export const accessOf = (record: Pick<ProjectRecord, 'access'>): ProjectAccess =>
   record.access ?? SEALED_PROJECT_ACCESS;
 
 /** The one place that says what a visitor may do with a Project. */
 export function reachOf(record: Readonly<ProjectRecord>, visitor: Visitor): ProjectReach {
-  const { projects, bots } = accessOf(record);
-  if (visitor.by === 'bot') return bots[visitor.botId] ?? 'none';
+  const access = accessOf(record);
+  if (visitor.by === 'bot') return botReach(access, visitor.botId);
   if (visitor.by === 'chat') return 'none';
-  return visitor.projectId === record.id ? 'message' : (projects[visitor.projectId] ?? 'none');
+  return visitor.projectId === record.id
+    ? 'message'
+    : (access.projects[visitor.projectId] ?? 'none');
 }
 
 export function libraryReachOf(
@@ -56,15 +62,21 @@ export function changedAccess(access: ProjectAccess, change: ProjectAccessChange
   const key = change.kind === 'project' ? 'projects' : 'bots';
   const id = change.kind === 'project' ? change.projectId : change.botId;
   const others = Object.fromEntries(Object.entries(access[key]).filter(([known]) => known !== id));
-  return {
+  const next = {
     ...access,
     [key]: change.reach === 'none' ? others : { ...others, [id]: change.reach },
   };
+  if (change.kind !== 'bot') return next;
+  const closed = (access.closedBots ?? []).filter((known) => known !== id);
+  if (change.reach === 'none' && access.otherBots) closed.push(id);
+  return { ...next, closedBots: closed.length ? closed : undefined };
 }
 
 const savedSchema = z.object({
   /** Whether the Projects from before grants were kept have theirs. */
   upgraded: z.boolean(),
+  /** Whether Projects saved while "the rest of your Library" started off were switched on, once. */
+  looseFilesOpened: z.boolean().optional(),
   /** The Project of each chat that no record names any more, as after its deletion. */
   formerChats: z.record(z.string(), z.string()),
 });
@@ -90,12 +102,36 @@ export class ProjectAccessFile {
     } catch (error) {
       // Projects still open, and none is opened to anyone because this file was lost.
       console.error('Project access.json could not be read:', error);
-      return new ProjectAccessFile(path, { upgraded: true, formerChats: {} });
+      return new ProjectAccessFile(path, {
+        upgraded: true,
+        looseFilesOpened: true,
+        formerChats: {},
+      });
     }
   }
 
   get upgraded(): boolean {
     return this.saved.upgraded;
+  }
+
+  /**
+   * The first time, lets every saved Project read the files of no Project: off
+   * was how it started, never a choice. True when a record changed; `done`
+   * keeps it from running again, so a switch the user turns off stays off.
+   */
+  openLooseFiles(records: ProjectRecord[]): boolean {
+    if (this.saved.looseFilesOpened) return false;
+    let changed = false;
+    for (const record of records)
+      if (record.access && !record.access.library) {
+        record.access = { ...record.access, library: true };
+        changed = true;
+      }
+    return changed;
+  }
+
+  async looseFilesDone(): Promise<void> {
+    if (!this.saved.looseFilesOpened) await this.save({ ...this.saved, looseFilesOpened: true });
   }
 
   /** The Project a chat was part of, which may be deleted by now. */

@@ -21,7 +21,10 @@ import { shouldAutoApproveLoadTools } from './deferredTools.js';
 import { SIMULATOR_CONFIRMATION, shouldAutoApproveSimulator } from './simulator/simulatorPolicy.js';
 import { shouldAutoApproveLibraryTool } from './library/libraryMcpPolicy.js';
 import { shouldAutoApproveSessionsTool } from './sessionsMcpPolicy.js';
-import { shouldAutoApproveProjectTool } from './projects/projectMcpPolicy.js';
+import {
+  PROJECT_LIBRARY_TOOL_NAMES,
+  shouldAutoApproveProjectTool,
+} from './projects/projectMcpPolicy.js';
 import { projectToolRole } from './projects/projectSessionTools.js';
 import {
   botStepRunsUnreviewed,
@@ -533,7 +536,10 @@ export class SessionInteractions {
             shouldAutoApproveSimulator(tool.serverName, tool.toolName) ||
             shouldAutoApproveLoadTools(tool.serverName, tool.toolName) ||
             (projectRole
-              ? shouldAutoApproveProjectTool(tool.serverName, tool.toolName, projectRole)
+              ? shouldAutoApproveProjectTool(tool.serverName, tool.toolName, projectRole) ||
+                (projectRole !== 'rescue' &&
+                  PROJECT_LIBRARY_TOOL_NAMES.some((name) => name === tool.toolName) &&
+                  shouldAutoApproveLibraryTool(tool.serverName, tool.toolName))
               : shouldAutoApproveLibraryTool(tool.serverName, tool.toolName));
       return tools.length > 0 && tools.every(allowed);
     };

@@ -8,11 +8,14 @@ import asar from '@electron/asar';
 
 const [container, application, appArchive] = process.argv.slice(2);
 const archiveOnly = container === '--asar';
+const resourcesOnly = container === '--resources';
+const delivery = !archiveOnly && !resourcesOnly;
 assert(
-  archiveOnly ? application && !appArchive : container && application && appArchive,
-  'Expected the unpacked installer and application or --asar <app.asar>.',
+  delivery ? container && application && appArchive : application && !appArchive,
+  'Expected the unpacked installer and application, --asar <app.asar>, or --resources <Resources>.',
 );
 const appAsarLabel = 'application/resources/app.asar';
+const embeddedArchive = delivery ? resolve(appArchive) : null;
 
 const privateName =
   /^(?:\.env(?:[.-]|$)|\.envrc$|\.git$|\.git-credentials$|\.npmrc$|\.netrc$|\.ssh$|\.aws$|\.codex$|\.claude$|\.factory$|\.worktrees$|id_(?:rsa|ed25519)(?:\.[^/]+)?$|credentials\.(?:json|toml)$|auth\.json$|cookies$|login data$|preferences$|local state$|instance-id$|app-update\.yml$|walk\.cjs$)$/i;
@@ -40,6 +43,13 @@ const otelExampleFile =
   /^application\/resources\/app\.asar\/node_modules\/@opentelemetry\/semantic-conventions\/build\/(?:esm|esnext|src)\/experimental_attributes\.js$/;
 const otelExampleLine =
   /^[ \t]*\* @example (?:\/home\/alice\/example\.png|file:\/\/\/home\/user\/documents\/report\.pdf)[ \t]*\r?$/gm;
+const claudeProviderChunk =
+  /^application\/resources\/sidecar\/dist\/chunks\/ClaudeProvider-[A-Z0-9]+\.mjs$/;
+const claudeMdExcludesDoc =
+  'Glob patterns or absolute paths of CLAUDE.md files to exclude from loading. ' +
+  'Patterns are matched against absolute file paths using picomatch. ' +
+  'Only applies to User, Project, and Local memory types (Managed/policy files cannot be excluded). ' +
+  'Examples: "/home/user/monorepo/CLAUDE.md", "**/code/CLAUDE.md", "**/some-dir/.claude/rules/**"';
 const findings = new Set();
 let entryPoint = false;
 let checked = 0;
@@ -85,6 +95,8 @@ function checkContent(bytes, label) {
   let paths = text;
   // These exact JSDoc examples occur in the three generated OpenTelemetry builds.
   if (otelExampleFile.test(label)) paths = paths.replace(otelExampleLine, '');
+  if (claudeProviderChunk.test(label))
+    paths = paths.replace(`.describe('${claudeMdExcludesDoc}')`, '');
   if (label === `${appAsarLabel}/electron/localImages.cjs`)
     paths = paths.replaceAll('src="/Users/me/shot.png"', '');
   if (label === 'application/resources/sidecar/dist/sidecar.mjs')
@@ -120,7 +132,7 @@ function checkAsar(archive, label, { files }, parent = '') {
       const bytes = read('asar-read', child, () => asar.extractFile(archive, member, false));
       if (!bytes) continue;
       checkContent(bytes, child);
-      if (!archiveOnly && child === `${appAsarLabel}/package.json`)
+      if (delivery && child === `${appAsarLabel}/package.json`)
         entryPoint =
           read('asar-entry-point', child, () => JSON.parse(bytes.toString()).main) ===
           'electron/main.cjs';
@@ -142,7 +154,7 @@ function checkTree(root, label) {
     const file = join(root, entry.name);
     if (entry.isDirectory()) checkTree(file, child);
     else if (!entry.isFile()) flag(entry.isSymbolicLink() ? 'filesystem-link' : 'non-file', child);
-    else if (resolve(file) === resolve(appArchive)) continue;
+    else if (resolve(file) === embeddedArchive) continue;
     else if (entry.name.toLowerCase().endsWith('.asar')) checkArchive(file, child);
     else {
       const bytes = read('file-read', child, () => readFileSync(file));
@@ -152,15 +164,16 @@ function checkTree(root, label) {
 }
 
 if (archiveOnly) checkArchive(application, appAsarLabel);
+else if (resourcesOnly) checkTree(application, 'application/resources');
 else {
   checkTree(container, 'installer');
   checkTree(application, 'application');
 }
-if (!archiveOnly && !entryPoint) flag('asar-entry-point', `${appAsarLabel}/package.json`);
+if (delivery && !entryPoint) flag('asar-entry-point', `${appAsarLabel}/package.json`);
 for (const finding of findings) console.error(finding);
 console.log(
   archiveOnly
     ? `Audited ${checked} packed files in app.asar (${unpacked} external files outside this scan).`
-    : `Audited ${checked} files in the installer and its application payload.`,
+    : `Audited ${checked} files in the ${resourcesOnly ? 'application resources' : 'installer and its application payload'}.`,
 );
 if (findings.size) process.exitCode = 1;

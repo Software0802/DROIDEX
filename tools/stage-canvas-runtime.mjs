@@ -73,13 +73,7 @@ const BUNDLED_SPECIFIERS = [
 // License and notice files keep their own names, so only documentation is
 // dropped by name. `.gitkeep` is here because electron-builder drops it, and
 // the manifest has to describe exactly what the packaged app contains.
-const SKIPPED_NAMES = new Set([
-  'README.md',
-  'readme.md',
-  'CHANGELOG.md',
-  '.DS_Store',
-  '.gitkeep',
-]);
+const SKIPPED_NAMES = new Set(['README.md', 'readme.md', 'CHANGELOG.md', '.DS_Store', '.gitkeep']);
 const SKIPPED_SUFFIXES = ['.map', '.ts', '.tsx', '.mts', '.cts', '.flow'];
 const SKIPPED_DIRECTORIES = new Set(['test', 'tests', '__tests__', 'doc', 'docs', 'skills']);
 
@@ -88,6 +82,8 @@ const PRUNED = {
   // The Node API only. The native binary belongs to the architecture package,
   // and `install.js` exists to download one.
   esbuild: (path) => !['package.json', 'lib/main.js', 'LICENSE.md'].includes(path),
+  // The published package includes development settings and documentation.
+  resolve: (path) => path.startsWith('.claude/') || path === 'readme.markdown',
   // Tailwind's PostCSS plugin, not its CLI: `peers` is the CLI's prebundled
   // dependency bundle and `src` is the ESM mirror of `lib`.
   tailwindcss: (path) =>
@@ -141,7 +137,8 @@ function filesUnder(dir, { skipNested = false } = {}) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (!skipNested || entry.name !== 'node_modules') files.push(...filesUnder(path, { skipNested }));
+      if (!skipNested || entry.name !== 'node_modules')
+        files.push(...filesUnder(path, { skipNested }));
     } else if (entry.isFile()) files.push(path);
   }
   return files;
@@ -152,7 +149,10 @@ function isSkipped(packagePath) {
   return (
     SKIPPED_NAMES.has(name) ||
     SKIPPED_SUFFIXES.some((suffix) => name.endsWith(suffix)) ||
-    packagePath.split('/').slice(0, -1).some((part) => SKIPPED_DIRECTORIES.has(part))
+    packagePath
+      .split('/')
+      .slice(0, -1)
+      .some((part) => SKIPPED_DIRECTORIES.has(part))
   );
 }
 
@@ -327,9 +327,7 @@ function writeManifest(archDir, binaryPath) {
     if (path !== binaryPath) files[path] = size;
   }
   const paths = Object.keys(files);
-  const notices = paths
-    .filter((path) => isNotice(path) || README_LICENSES.has(path))
-    .sort();
+  const notices = paths.filter((path) => isNotice(path) || README_LICENSES.has(path)).sort();
   const packagePaths = paths.filter((path) => path.endsWith('/package.json'));
   const manifestPath = join(archDir, CANVAS_RUNTIME_MANIFEST);
   writeFileSync(
@@ -360,8 +358,7 @@ for (const arch of architectures) {
   const archDir = join(stagingDir, arch);
   rmSync(archDir, { recursive: true, force: true });
   for (const entry of closure) copyPackage(entry, archDir);
-  for (const files of browserPackages.values())
-    for (const file of files) copyFile(file, archDir);
+  for (const files of browserPackages.values()) for (const file of files) copyFile(file, archDir);
   const binaryPath = await stagePlatformBinary(arch, esbuildVersion, archDir);
   const { bytes, files, packages } = writeManifest(archDir, binaryPath);
   // The gate the release runs, run here: an input missing one file of one

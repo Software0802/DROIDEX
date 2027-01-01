@@ -457,6 +457,41 @@ export interface BridgeSocket {
   send: (data: string) => void;
   close: (code?: number, reason?: string) => void;
 }
+export type DictationKey = 'AltRight' | 'MetaRight' | 'ControlRight';
+export interface DictationSettings {
+  enabled: boolean;
+  key: DictationKey;
+}
+export interface DictationResult {
+  text: string;
+  tokens: string[];
+  timestamps: number[];
+}
+export interface DictationApi {
+  getSettings(): Promise<DictationSettings>;
+  setSettings(settings: DictationSettings): Promise<void>;
+  modelStatus(): Promise<{
+    installed: boolean;
+    hasData: boolean;
+    downloading: boolean;
+    progress: { received: number; total: number } | null;
+    error: string | null;
+  }>;
+  downloadModel(): Promise<void>;
+  cancelDownload(): Promise<void>;
+  deleteModel(): Promise<void>;
+  onDownloadProgress(handler: (progress: { received: number; total: number }) => void): () => void;
+  onModelStatusChanged(handler: () => void): () => void;
+  microphoneStatus(): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'>;
+  openMicrophoneSettings(): Promise<void>;
+  transcribe(
+    requestId: string,
+    samples: Float32Array,
+    sampleRate: number,
+  ): Promise<DictationResult>;
+  cancelTranscription(requestId: string): Promise<void>;
+}
+
 export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
   remoteBrowser?: RemoteBrowserControls;
@@ -663,6 +698,8 @@ export interface DroidexApi {
   terminalSubscribe: (id: string) => TerminalDataChannel;
   /** iOS simulators. Absent in a paired browser. */
   simulator?: SimulatorApi;
+  /** Local voice input; absent in a paired browser. */
+  dictation?: DictationApi;
   /** macOS permissions. Absent in a paired browser and used only on a Mac. */
   macPermissions?: {
     /** What macOS allows right now, whatever the switches in System Settings show. */

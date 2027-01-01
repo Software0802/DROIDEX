@@ -70,6 +70,8 @@ export interface VoiceControls {
   working: boolean;
   /** The chat the conversation belongs to, or null while none is running. */
   appSessionId: string | null;
+  /** Read synchronously when another feature wants the microphone. */
+  isCallActive: () => boolean;
   /** True when that chat is the one on screen. */
   onScreen: boolean;
   /**
@@ -118,7 +120,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   // The chat the conversation belongs to, and whether it has been asked to open
   // there and not started yet.
   const [owner, setOwner] = useState<string | null>(null);
+  const ownerRef = useRef<string | null>(null);
+  const callGeneration = useRef(0);
+  const [generation, setGeneration] = useState(0);
+  const isCallActive = useCallback(() => ownerRef.current !== null, []);
   const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
   // The call as it last reported itself, or null while none is running.
   const [call, setCall] = useState<Voice | null>(null);
 
@@ -131,6 +138,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     (appSessionId: string, options?: { nameFromSpeech?: boolean }) => {
       const { sessions } = store.getState();
       if (!(appSessionId in sessions) || !canUseVoice(sessions[appSessionId].provider)) return;
+      callGeneration.current++;
+      setGeneration(callGeneration.current);
+      ownerRef.current = appSessionId;
+      openingRef.current = true;
+      setCall(null);
+      window.dispatchEvent(new Event('droidex:voice-start'));
       if (options?.nameFromSpeech) unnamed.current.add(appSessionId);
       playVoiceChime('start');
       setOwner(appSessionId);
@@ -138,10 +151,15 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     },
     [store],
   );
-  const opened = useCallback(() => {
+  const opened = useCallback((generation: number) => {
+    if (generation !== callGeneration.current) return;
+    openingRef.current = false;
     setOpening(false);
   }, []);
-  const ended = useCallback(() => {
+  const ended = useCallback((generation: number) => {
+    if (generation !== callGeneration.current) return;
+    ownerRef.current = null;
+    openingRef.current = false;
     setOwner(null);
     setOpening(false);
   }, []);
@@ -171,9 +189,23 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     playVoiceChime('end');
     // Before the call has loaded there is nothing to close; letting go of the
     // chat is what keeps it from starting once it arrives.
-    if (close) close();
-    else ended();
+    if (openingRef.current) ended(callGeneration.current);
+    else if (close) close();
+    else ended(callGeneration.current);
   }, [close, ended]);
+
+  const onOpened = useCallback(() => {
+    opened(generation);
+  }, [generation, opened]);
+  const onEnded = useCallback(() => {
+    ended(generation);
+  }, [ended, generation]);
+  const onCallChange = useCallback(
+    (next: Voice | null) => {
+      if (generation === callGeneration.current) setCall(next);
+    },
+    [generation],
+  );
 
   const conversation = useMemo(() => (call ? { ...call, close: hangUp } : null), [call, hangUp]);
   // Keyed on the few things that change when the call does, not on the words
@@ -185,11 +217,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       view,
       working,
       appSessionId: owner,
+      isCallActive,
       onScreen,
       openOn,
       close: hangUp,
     }),
-    [hangUp, onScreen, openOn, owner, view, working],
+    [hangUp, isCallActive, onScreen, openOn, owner, view, working],
   );
 
   return (
@@ -199,12 +232,13 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         {owner !== null && (
           <Suspense fallback={null}>
             <VoiceCall
+              key={generation}
               appSessionId={owner}
               opening={opening}
               onScreen={onScreen}
-              onOpened={opened}
-              onEnded={ended}
-              onChange={setCall}
+              onOpened={onOpened}
+              onEnded={onEnded}
+              onChange={onCallChange}
             />
           </Suspense>
         )}
@@ -230,6 +264,13 @@ export function useVoiceControls(): VoiceControls {
   const value = useContext(VoiceControlsContext);
   if (!value) throw new Error('Voice is only available inside VoiceProvider.');
   return value;
+}
+
+const noCall = () => false;
+
+/** Standalone composer previews have no voice provider or active call. */
+export function useVoiceCallActive(): () => boolean {
+  return useContext(VoiceControlsContext)?.isCallActive ?? noCall;
 }
 
 /** For a surface that shows the conversation: the live session behind it. */

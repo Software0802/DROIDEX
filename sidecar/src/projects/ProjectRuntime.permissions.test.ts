@@ -321,8 +321,7 @@ test('a lead at its usage limit cannot approve old or new requests when it retur
 });
 
 test('a busy lead gets one wake and an unanswered turn leaves no reusable approval', async (t) => {
-  const { h, lead, ask, record, flush, ticket, decide, call, appSessionId } =
-    await reviewingLead(t);
+  const { h, lead, ask, record, flush, ticket, decide, appSessionId } = await reviewingLead(t);
   const chat = h.provider.session('lead');
   const attempts = t.mock.method(h.manager.chatLaunches, 'deliver');
   const busy = chat.deferNextStream();

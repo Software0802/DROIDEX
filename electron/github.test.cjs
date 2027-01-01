@@ -272,15 +272,21 @@ test('mergePr requires a known own strategy and a bare PR number before spawning
 test('mergePr passes the chosen strategy to gh and reports its refusal', async () => {
   const calls = [];
   const head = 'a'.repeat(40);
-  const ok = await mergePr('/repo', { prNumber: 12, method: 'squash', expectedHeadSha: head }, async (_cwd, args) => {
-    calls.push(args);
-    return ghResult();
-  });
+  const ok = await mergePr(
+    '/repo',
+    { prNumber: 12, method: 'squash', expectedHeadSha: head },
+    async (_cwd, args) => {
+      calls.push(args);
+      return ghResult();
+    },
+  );
   assert.deepEqual(ok, { ok: true });
   assert.deepEqual(calls[0], ['pr', 'merge', '--squash', '--match-head-commit', head, '--', '12']);
 
-  const refused = await mergePr('/repo', { prNumber: 12, method: 'rebase', expectedHeadSha: head }, async () =>
-    ghResult({ code: 1, stderr: 'Pull request is not mergeable\n' }),
+  const refused = await mergePr(
+    '/repo',
+    { prNumber: 12, method: 'rebase', expectedHeadSha: head },
+    async () => ghResult({ code: 1, stderr: 'Pull request is not mergeable\n' }),
   );
   assert.deepEqual(refused, {
     ok: false,
@@ -288,8 +294,10 @@ test('mergePr passes the chosen strategy to gh and reports its refusal', async (
     message: 'Pull request is not mergeable',
   });
 
-  const missingGh = await mergePr('/repo', { prNumber: 12, method: 'merge', expectedHeadSha: head }, async () =>
-    ghResult({ code: 1, spawnFailed: true }),
+  const missingGh = await mergePr(
+    '/repo',
+    { prNumber: 12, method: 'merge', expectedHeadSha: head },
+    async () => ghResult({ code: 1, spawnFailed: true }),
   );
   assert.deepEqual(missingGh, { ok: false, reason: 'gh_unavailable' });
 });
@@ -297,10 +305,14 @@ test('mergePr passes the chosen strategy to gh and reports its refusal', async (
 test('mergePr binds the merge to the reviewed commit and refuses an unknown commit', async () => {
   const head = 'a'.repeat(40);
   let args;
-  const result = await mergePr('/repo', { prNumber: 12, method: 'squash', expectedHeadSha: head }, async (_cwd, value) => {
-    args = value;
-    return ghResult();
-  });
+  const result = await mergePr(
+    '/repo',
+    { prNumber: 12, method: 'squash', expectedHeadSha: head },
+    async (_cwd, value) => {
+      args = value;
+      return ghResult();
+    },
+  );
   assert.equal(result.ok, true);
   assert.deepEqual(args, ['pr', 'merge', '--squash', '--match-head-commit', head, '--', '12']);
   let called = false;

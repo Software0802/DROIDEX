@@ -129,6 +129,9 @@ export function usePullRequestDetail(
   const metaBackoffUntilRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
+  useLayoutEffect(() => {
+    diffHeadRef.current = state.diffHeadSha;
+  }, [state.diff, state.diffHeadSha]);
 
   const loadMeta = useCallback(
     (userInitiated: boolean) => {
@@ -187,8 +190,7 @@ export function usePullRequestDetail(
     void getPullRequestDiff(cwd, number).then((result) => {
       if (generation !== generationRef.current || request !== diffRequestRef.current) return;
       if (result.ok) {
-        diffHeadRef.current = result.headSha ?? null;
-        dispatch({ type: 'diff-success', generation, diff: result.diff });
+        dispatch({ type: 'diff-success', generation, diff: result.diff, headSha: result.headSha });
         return;
       }
       dispatch({

@@ -391,7 +391,12 @@ async function prDiff(dir, { prNumber } = {}, runGh = gh) {
   }
   const after = await readHead();
   if (!before || before !== after) {
-    return { ok: false, reason: 'stale_head', message: 'Could not verify the diff. Refresh and try again.', diff: '' };
+    return {
+      ok: false,
+      reason: 'stale_head',
+      message: 'Could not verify the diff. Refresh and try again.',
+      diff: '',
+    };
   }
   return { ok: true, diff: String(res.stdout || ''), headSha: after };
 }
@@ -454,16 +459,31 @@ async function mergePr(dir, { prNumber, method, expectedHeadSha } = {}, runGh = 
   // to a truthy function and reach execFile in place of a flag string.
   const requested = String(method);
   if (!Object.hasOwn(MERGE_FLAGS, requested)) return { ok: false, reason: 'invalid_method' };
-  if (typeof expectedHeadSha !== 'string' || !/^[a-f\d]{40}(?:[a-f\d]{24})?$/i.test(expectedHeadSha)) {
+  if (
+    typeof expectedHeadSha !== 'string' ||
+    !/^[a-f\d]{40}(?:[a-f\d]{24})?$/i.test(expectedHeadSha)
+  ) {
     return { ok: false, reason: 'missing_head', message: 'Review the changes before merging.' };
   }
   const flag = MERGE_FLAGS[requested];
-  const res = await runGh(dir, ['pr', 'merge', flag, '--match-head-commit', expectedHeadSha, '--', selector], { timeout: 60000 });
+  const res = await runGh(
+    dir,
+    ['pr', 'merge', flag, '--match-head-commit', expectedHeadSha, '--', selector],
+    { timeout: 60000 },
+  );
   if (res.spawnFailed) return { ok: false, reason: 'gh_unavailable' };
   if (res.code !== 0) {
     const message = res.stderr.trim();
-    if (/head branch was modified|expected head|head commit.*(?:does not match|mismatch|changed)/i.test(message)) {
-      return { ok: false, reason: 'stale_head', message: 'New commits arrived. Refresh the changes before merging.' };
+    if (
+      /head branch was modified|expected head|head commit.*(?:does not match|mismatch|changed)/i.test(
+        message,
+      )
+    ) {
+      return {
+        ok: false,
+        reason: 'stale_head',
+        message: 'New commits arrived. Refresh the changes before merging.',
+      };
     }
     return { ok: false, reason: 'gh_error', message };
   }

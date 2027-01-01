@@ -5,7 +5,7 @@ installed="/Applications/DROIDEX Dev.app"
 data="$HOME/Library/Application Support/DROIDEX Dev"
 archive="$HOME/Library/Application Support/.droidex-dev-replaced"
 version="1.8.4-preview.11"
-commit="a8a6fa7e4343b68a14df30a72d4ce356c2f8b053"
+commit="1ec642ddd78f1142bc06ce982ceb9f6729f4bf38"
 log="$repo/release/replace-preview11.log"
 
 bundle_field() {
@@ -24,7 +24,7 @@ case "${1:-}" in
     test "$#" -eq 2
     candidate="$2"
     case "$candidate" in
-      /*/release/stage-a8a6fa7e4-*/mac-arm64/DROIDEX\ Dev.app) ;;
+      /*/release/stage-"${commit:0:9}"-*/mac-arm64/DROIDEX\ Dev.app) ;;
       *) printf 'Pass the absolute path of the packaged preview.11 candidate.\n' >&2; exit 2 ;;
     esac
     source="$(cd "$(dirname "$candidate")/../../.." && pwd -P)"
@@ -54,7 +54,13 @@ case "${1:-}" in
       "$installed.previous-"????????-??????) ;;
       *) printf 'Unexpected previous app path: %s\n' "$previous" >&2; exit 2 ;;
     esac
-    grep -F 'data copied to ' "$log"
+    backup_line="$(grep -F 'data copied to ' "$log" | tail -1)"
+    backup="${backup_line##*data copied to }"
+    case "$backup" in
+      "$data.before-$version-"????????-??????) ;;
+      *) printf 'Unexpected backup path: %s\n' "$backup" >&2; exit 2 ;;
+    esac
+    test -d "$backup"
     verify_preview11 "$installed"
     mkdir -p "$archive"
     destination="$archive/${previous##*/}"
@@ -65,6 +71,7 @@ case "${1:-}" in
     fi
     test -d "$destination/Contents.off"
     printf 'Installed %s (%s) at %s\n' "$version" "$commit" "$installed"
+    printf 'Pre-upgrade data backup kept at %s\n' "$backup"
     printf 'Previous version kept at %s\n' "$destination"
     ;;
   *)

@@ -7,6 +7,7 @@ import { AUTONOMY_LABELS, AUTONOMY_LEVELS } from '../lib/autonomy';
 import { SHORT_LABELS } from './AutonomySelector';
 import { isAppUpdateInstalling, useAppUpdateInstalling } from '../lib/appUpdate';
 import { isProjectWorker } from '../lib/listedChats';
+import { hasPrimaryModifier, PRIMARY_MODIFIER_LABEL } from '../lib/shortcuts';
 import { DockedCard } from './DockedCard';
 import { useViewportLayout } from '../hooks/useViewportLayout';
 import { Button } from './ui/Button';
@@ -107,12 +108,18 @@ export default function PlanApprovalInline({ appSessionId }: { appSessionId: str
               setComment(e.target.value);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (
+                e.key === 'Enter' &&
+                hasPrimaryModifier(e) &&
+                !e.shiftKey &&
+                !e.altKey &&
+                !e.nativeEvent.isComposing
+              ) {
                 e.preventDefault();
-                implement();
+                if (!e.repeat) implement();
               }
             }}
-            rows={1}
+            rows={2}
             placeholder="Add a comment (optional)…"
             className="w-full resize-none rounded-lg bg-bg/50 px-3.5 py-2.5 text-body text-primary placeholder:text-muted outline-none transition-colors focus:bg-bg/80"
           />
@@ -149,7 +156,11 @@ export default function PlanApprovalInline({ appSessionId }: { appSessionId: str
               variant="primary"
               onClick={implement}
               disabled={appUpdateInstalling}
-              title={appUpdateInstalling ? 'Installing DROIDEX update' : undefined}
+              title={
+                appUpdateInstalling
+                  ? 'Installing DROIDEX update'
+                  : `Implement from the comment field with ${PRIMARY_MODIFIER_LABEL}↵`
+              }
             >
               {text ? 'Implement with comment' : 'Implement'}
             </Button>

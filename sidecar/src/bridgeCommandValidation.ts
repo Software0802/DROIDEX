@@ -54,6 +54,8 @@ export async function assertValidBridgeCommand(command: unknown): Promise<void> 
   )
     throw new Error('Bot sessions are opened by the Bot, not by session.create.');
   assertValidSteerId(command);
+  if ('type' in command && command.type === 'session.send' && 'requestId' in command)
+    assertValidRequestId(command.requestId, 'Send');
   assertValidInteractionResponse(command);
   assertValidChatPreferences(command);
   if ('canvas' in command || 'canvasContext' in command) {

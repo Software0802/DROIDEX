@@ -221,6 +221,7 @@ export interface SessionPrompt {
   onUserAdmission?: (id: string) => void;
   // Set only on what the user sends from a composer.
   onUserDelivery?: (id: string) => void;
+  onUnsent?: () => void;
   mentions?: ProviderMention[];
   fileBlocks?: readonly PromptFileBlock[];
   // See PrimaryTurnRequest.appStarted: set for a turn the app owes the chat.
@@ -1623,7 +1624,7 @@ export class SessionLifecycle {
     mentions?: ProviderMention[],
     steerId?: string,
     canvasContext?: CanvasTurnContext,
-    sender?: Pick<SessionPrompt, 'onUserDelivery' | 'isCurrent' | 'fileBlocks'>,
+    sender?: Pick<SessionPrompt, 'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks'>,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {
     await this.sendPrompt(requestedAppSessionId, {
@@ -1950,6 +1951,7 @@ export class SessionLifecycle {
     if (this.stopCount(id) !== stops || isWithdrawn(prompt)) return undefined;
     if (!liveSession) {
       if (this.waitForRelaunch(id, prompt)) return 'held';
+      prompt.onUnsent?.();
       return undefined;
     }
     return { liveSession, stops };
@@ -3310,6 +3312,7 @@ export class SessionLifecycle {
         appSessionId,
         message: `The chat could not restart${reason}${lost}.`,
       });
+      for (const prompt of waiting) prompt.onUnsent?.();
       return;
     }
     await this.dispatchRelaunchedPrompts(liveSession, waiting);

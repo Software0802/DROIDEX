@@ -137,6 +137,13 @@ export function adaptEvent(ev: ServerEvent): Action | null {
           message: ev.message,
         };
       }
+      if (ev.code === 'session.send_failed' && ev.appSessionId && ev.requestId) {
+        return {
+          type: 'SESSION_SEND_FAILED',
+          appSessionId: ev.appSessionId,
+          requestId: ev.requestId,
+        };
+      }
       if (ev.recoverable) return null;
       if (ev.appSessionId) {
         return {

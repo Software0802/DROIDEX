@@ -255,6 +255,7 @@ export function QuestionCard({
     if (event.key === 'Escape' && onCancel) {
       // The hosts close their own surface on Escape; here it only backs out of the question.
       event.stopPropagation();
+      if (event.target instanceof HTMLInputElement && event.target.value) return;
       onCancel();
       return;
     }

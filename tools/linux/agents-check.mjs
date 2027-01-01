@@ -17,6 +17,7 @@ const sidecar = spawn(process.execPath, ['/opt/droidex-dev/resources/sidecar/dis
     BRIDGE_PORT: '0',
     BRIDGE_TOKEN: token,
     CANVAS_ASSET_SECRET: token,
+    BRIDGE_EXIT_ON_STDIN_CLOSE: '1',
     DROIDEX_USER_DATA_DIR: join(homedir(), '.config', 'DROIDEX Dev'),
   },
   stdio: ['pipe', 'pipe', 'inherit'],

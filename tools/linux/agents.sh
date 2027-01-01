@@ -11,4 +11,6 @@ if command -v npm node; then
   exit 1
 fi
 useradd --create-home --shell /bin/bash agents
-runuser -l agents -c 'ELECTRON_RUN_AS_NODE=1 /opt/droidex-dev/droidex-dev /tools/agents-check.mjs'
+# The packaged program refuses to run as Node, so the caller mounts a bare node
+# binary to run the installed service with. It is not on PATH.
+runuser -l agents -c '/driver/node /tools/agents-check.mjs'

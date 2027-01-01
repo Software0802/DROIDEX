@@ -19,8 +19,8 @@ test(`a Factory API key: ${expected}`, async () => {
     const field = page.getByLabel('Factory API key', { exact: true });
     await field.fill(process.env.DROIDEX_WALK_KEY);
     await click('button', 'Save key');
-    // The form closes once the key is saved, and says why when it is not.
-    if (expected === 'save') await expect(field).toBeHidden();
+    // Droid reads as ready once the key is saved; a refusal says why instead.
+    if (expected === 'save') await expect(page.getByText('Ready · 9.9.9 · API key')).toBeVisible();
     else await expect(page.getByText(/GNOME Keyring or KWallet/)).toBeVisible();
   }
   await shot(`keys-${expected}`);

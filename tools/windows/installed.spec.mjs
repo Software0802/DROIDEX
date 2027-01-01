@@ -50,7 +50,16 @@ test(`the installed Windows app at ${percent}% scale`, async () => {
         await nav.getByRole('button', { name: 'Keyboard shortcuts', exact: true }).click();
         await expect(page.getByText('Ctrl+,', { exact: true }).first()).toBeVisible();
         await nav.getByRole('button', { name: 'Passwords & keys', exact: true }).click();
-        await expect(page.getByText(/Windows user account/).first()).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Passwords & keys' })).toBeVisible();
+        await expect(
+          page.getByText(
+            'Saved service and browser secrets are unavailable in Windows development.',
+            {
+              exact: true,
+            },
+          ),
+        ).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Add key', exact: true })).toHaveCount(0);
         await expect(page.getByText(/Import sign-ins/)).toHaveCount(0);
         await nav.getByRole('button', { name: 'General', exact: true }).click();
         await expect(page.getByText('Voice input', { exact: true })).toHaveCount(0);

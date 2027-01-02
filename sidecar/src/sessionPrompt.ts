@@ -74,7 +74,10 @@ export function sendFromUser(
   const send = async (picture?: TurnAttachment) => {
     if (ready) await ready;
     // A Stop takes back whatever was about to be sent.
-    if (lifecycle.stopCount(appSessionId) !== stops) return;
+    if (lifecycle.stopCount(appSessionId) !== stops) {
+      sender?.onUnsent?.();
+      return;
+    }
     await lifecycle.send(
       appSessionId,
       project ? project.frame(prompt) : prompt,

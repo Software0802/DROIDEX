@@ -153,6 +153,7 @@ export interface SessionPrompt {
   order: number;
   // The turn draws scheduled and relayed prompts because the chat has yet to show them.
   announce?: true;
+  requireProviderAck?: true;
   permissionReview?: true;
   autoFix?: boolean;
   // Stop marks a withdrawn answer on its original question row.

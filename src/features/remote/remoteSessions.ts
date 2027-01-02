@@ -3,7 +3,9 @@ import {
   isRemoteSessionId,
   makeRemoteSessionId,
   parseRemoteSessionId,
+  type ComputerRemoteHostLinkView,
   type ComputerRemoteHostSessions,
+  type RemoteSessionSharingState,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/computer';
 import { comparablePath } from '../../lib/pathComparison';
@@ -18,6 +20,25 @@ export interface RemoteSessionMeta {
   hostName: string;
   remoteAppSessionId: string;
   awaitingHostApproval: boolean;
+}
+
+export type RemoteUnconfirmedReason =
+  | 'disconnected'
+  | 'timeout'
+  | 'unknown'
+  | 'host_unconfirmed'
+  | 'check_failed'
+  | 'queued'
+  | 'conflict';
+
+export interface RemoteUnconfirmedMessage {
+  clientMessageId: string;
+  contentHash: string;
+  text: string;
+  sentAt: number;
+  state: 'unconfirmed' | 'checking';
+  reason: RemoteUnconfirmedReason;
+  message?: string;
 }
 
 export interface RemoteWorkspaceSection {
@@ -36,6 +57,14 @@ export type RemoteSessionsAction =
       hostSessions: ComputerRemoteHostSessions[];
     }
   | {
+      type: 'REMOTE_HOSTS_STATE_SYNC';
+      hosts: ComputerRemoteHostLinkView[];
+    }
+  | {
+      type: 'REMOTE_POLICY_SYNC';
+      policy: RemoteSessionSharingState;
+    }
+  | {
       type: 'REMOTE_SESSION_REVOKED';
       hostPin: string;
       appSessionId: string;
@@ -51,6 +80,22 @@ export type RemoteSessionsAction =
       type: 'REMOTE_SESSION_APPROVAL';
       scopedId: string;
       awaitingHostApproval: boolean;
+    }
+  | {
+      type: 'REMOTE_UNCONFIRMED_ADD';
+      scopedId: string;
+      item: RemoteUnconfirmedMessage;
+    }
+  | {
+      type: 'REMOTE_UNCONFIRMED_UPDATE';
+      scopedId: string;
+      clientMessageId: string;
+      patch: Partial<RemoteUnconfirmedMessage>;
+    }
+  | {
+      type: 'REMOTE_UNCONFIRMED_REMOVE';
+      scopedId: string;
+      clientMessageId: string;
     };
 
 const KNOWN_PROVIDERS = new Set<ProviderKind>(['droid', 'claude', 'codex', 'devin', 'opencode']);
@@ -190,10 +235,20 @@ function commitRemoteSessionSet(
       ? null
       : state.unreadMark;
 
+  let remoteUnconfirmed = state.remoteUnconfirmed;
+  const unconfirmedEntries = Object.entries(state.remoteUnconfirmed);
+  if (unconfirmedEntries.some(([id]) => !Object.hasOwn(sessions, id))) {
+    remoteUnconfirmed = {};
+    for (const [id, list] of unconfirmedEntries) {
+      if (list && Object.hasOwn(sessions, id)) remoteUnconfirmed[id] = list;
+    }
+  }
+
   return {
     ...pruned,
     sessions,
     remoteSessions,
+    remoteUnconfirmed,
     sessionOrder,
     sessionLastSeen,
     activeAppSessionId: activeWasRemoved ? null : state.activeAppSessionId,
@@ -314,6 +369,17 @@ export function reduceRemoteSessions(state: AppState, action: RemoteSessionsActi
       };
     }
 
+    case 'REMOTE_HOSTS_STATE_SYNC': {
+      const remoteHosts: Partial<Record<string, ComputerRemoteHostLinkView>> = {};
+      for (const host of action.hosts) {
+        remoteHosts[host.hostPin] = host;
+      }
+      return { ...state, remoteHosts };
+    }
+
+    case 'REMOTE_POLICY_SYNC':
+      return { ...state, remoteSessionPolicy: action.policy };
+
     case 'REMOTE_SESSION_APPROVAL': {
       const existing = state.remoteSessions[action.scopedId];
       if (!existing || existing.awaitingHostApproval === action.awaitingHostApproval) return state;
@@ -327,6 +393,54 @@ export function reduceRemoteSessions(state: AppState, action: RemoteSessionsActi
           },
         },
       };
+    }
+
+    case 'REMOTE_UNCONFIRMED_ADD': {
+      const current = state.remoteUnconfirmed[action.scopedId] ?? [];
+      const index = current.findIndex(
+        (entry) => entry.clientMessageId === action.item.clientMessageId,
+      );
+      const nextList =
+        index >= 0
+          ? current.map((entry, idx) => (idx === index ? action.item : entry))
+          : [...current, action.item];
+      return {
+        ...state,
+        remoteUnconfirmed: {
+          ...state.remoteUnconfirmed,
+          [action.scopedId]: nextList,
+        },
+      };
+    }
+
+    case 'REMOTE_UNCONFIRMED_UPDATE': {
+      const current = state.remoteUnconfirmed[action.scopedId];
+      if (!current?.length) return state;
+      if (!current.some((entry) => entry.clientMessageId === action.clientMessageId)) return state;
+      const nextList = current.map((entry) =>
+        entry.clientMessageId === action.clientMessageId ? { ...entry, ...action.patch } : entry,
+      );
+      return {
+        ...state,
+        remoteUnconfirmed: {
+          ...state.remoteUnconfirmed,
+          [action.scopedId]: nextList,
+        },
+      };
+    }
+
+    case 'REMOTE_UNCONFIRMED_REMOVE': {
+      const current = state.remoteUnconfirmed[action.scopedId];
+      if (!current?.length) return state;
+      const nextList = current.filter((entry) => entry.clientMessageId !== action.clientMessageId);
+      if (nextList.length === current.length) return state;
+      const remoteUnconfirmed = { ...state.remoteUnconfirmed };
+      if (nextList.length === 0) {
+        Reflect.deleteProperty(remoteUnconfirmed, action.scopedId);
+      } else {
+        remoteUnconfirmed[action.scopedId] = nextList;
+      }
+      return { ...state, remoteUnconfirmed };
     }
   }
 }

@@ -160,9 +160,10 @@ import { useSessionWorkingDirectory } from '../hooks/useSessionWorkingDirectory'
 import { useRuntimeHealth } from '../hooks/useRuntimeHealth';
 import { toast } from '../lib/toast';
 import { supportsMacFeatures, useHostPlatform } from '../lib/hostComputer';
-import { isRemoteSessionId } from '../../packages/remote/src/computer';
-import { withPastedTexts } from '../lib/pastedText';
-import { ipcErrorMessage } from '../lib/ipcError';
+import {
+  isRemoteSessionId,
+  type ComputerRemoteHostLinkView,
+} from '../../packages/remote/src/computer';
 
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
@@ -357,6 +358,19 @@ function resolvePromptPlaceholder(options: {
   return `What would you like to work on?${menuHint}`;
 }
 
+function resolveRemoteOfflineTitle(
+  hostName: string,
+  link: ComputerRemoteHostLinkView | undefined,
+): string {
+  if (link?.offlineReason === 'sleeping') return `${hostName} is sleeping — draft preserved`;
+  if (link?.offlineReason === 'signed_out') return `${hostName} is signed out — draft preserved`;
+  if (link?.offlineReason === 'app_exited') return `${hostName} closed DROIDEX — draft preserved`;
+  if (link?.status === 'connecting' || link?.reconnecting) {
+    return `Reconnecting to ${hostName} — draft preserved`;
+  }
+  return `Disconnected from ${hostName} — draft preserved`;
+}
+
 function resolveSendButtonTitle(appUpdateInstalling: boolean): string {
   if (appUpdateInstalling) return 'Installing DROIDEX update';
   return 'Agent runtime is unavailable';
@@ -428,6 +442,16 @@ export default function PromptInput({
     (current) => ({
       activeSession: appSessionId ? current.sessions[appSessionId] : null,
       remoteSession: appSessionId ? current.remoteSessions[appSessionId] : undefined,
+      remoteHostLink:
+        appSessionId && current.remoteSessions[appSessionId]
+          ? current.remoteHosts[current.remoteSessions[appSessionId].hostPin]
+          : undefined,
+      isSharedLocalSession: Boolean(
+        appSessionId &&
+        !isRemoteSessionId(appSessionId) &&
+        current.remoteSessionPolicy.masterEnabled &&
+        current.remoteSessionPolicy.sessions[appSessionId] === true,
+      ),
       activeDraftTileId: appSessionId ? null : activeDraftTileId(current),
       harnessModel:
         current.harnessModels[
@@ -666,7 +690,10 @@ export default function PromptInput({
 
   const activeSession = state.activeSession;
   const remoteSession = state.remoteSession;
+  const remoteHostLink = state.remoteHostLink;
   const isRemoteSession = isRemoteSessionId(appSessionId);
+  const remoteHostOffline =
+    isRemoteSession && Boolean(remoteHostLink && remoteHostLink.status !== 'connected');
   const sharesSimulator = useSimulatorShared(
     isRemoteSession ? undefined : activeSession?.appSessionId,
   );
@@ -1248,48 +1275,63 @@ export default function PromptInput({
     if (!settleSubmit) return;
     if (isRemoteSession) {
       try {
-        if (!remoteSession) {
-          toast.error('This remote session is no longer available.');
-          return;
-        }
-        const api = desktopApi();
-        if (!api) {
-          toast.error('Desktop remote connection is unavailable.');
-          return;
-        }
-        const trimmed = input.trim();
-        const pastedWords = pastedTexts
-          .filter((pasted) => !pasted.quoted)
-          .map((pasted) => pasted.text);
-        const quotes = pastedTexts.filter((pasted) => pasted.quoted);
-        const combined = [trimmed, ...pastedWords].filter(Boolean).join('\n\n');
-        const textToSend = withPastedTexts(combined, quotes).trim();
-        if (!textToSend) return;
-        const startRevision = composerDraft.revision();
-        const sentPastedTexts = pastedTexts;
-        setRecalled();
-        startTurnStarting();
-        await api.sendComputerRemoteMessage(
-          remoteSession.hostPin,
-          remoteSession.remoteAppSessionId,
-          textToSend,
-          crypto.randomUUID(),
-        );
-        resetComposerAfterSubmit({
-          draftUntouched: composerDraft.revision() === startRevision,
-          clearImages: () => {
-            composerDraft.clearSentPastedTexts(sentPastedTexts);
-          },
-          resetDraft: composerDraft.resetSubmittedDraft,
+        const { submitRemoteSessionPrompt } = await import('../features/remote/submitRemotePrompt');
+        await submitRemoteSessionPrompt({
+          appSessionId,
+          remoteSession,
+          remoteHostOffline,
+          input,
+          pastedTexts,
+          readDrafts: () => store.getState().composerDrafts,
+          revision: composerDraft.revision,
+          setRecalled,
+          startTurnStarting,
+          stopTurnStarting,
+          dispatch,
         });
-        armTurnStartingTimeout();
-      } catch (cause) {
-        stopTurnStarting();
-        toast.error(ipcErrorMessage(cause));
       } finally {
         settleSubmit();
       }
       return;
+    }
+    if (
+      state.isSharedLocalSession &&
+      activeSession &&
+      mode !== 'steer' &&
+      !designComposer &&
+      !visualizeSelected &&
+      invokedSkills.length === 0 &&
+      attachedFileItems.length === 0 &&
+      imageAttachments.images.length === 0 &&
+      fileAttachments.files.length === 0 &&
+      libraryArtifacts.length === 0 &&
+      designMarks.length === 0 &&
+      sideChatReplies.length === 0 &&
+      findFastCommand(input.trim()) === undefined
+    ) {
+      let handled = false;
+      try {
+        const { submitSharedHostPrompt } = await import('../features/remote/submitRemotePrompt');
+        handled = await submitSharedHostPrompt({
+          appSessionId: activeSession.appSessionId,
+          input,
+          pastedTexts,
+          revision: composerDraft.revision,
+          clearSentPastedTexts: composerDraft.clearSentPastedTexts,
+          resetSubmittedDraft: composerDraft.resetSubmittedDraft,
+          setRecalled,
+          startTurnStarting,
+          stopTurnStarting,
+          armTurnStartingTimeout,
+        });
+      } catch (cause) {
+        settleSubmit();
+        throw cause;
+      }
+      if (handled) {
+        settleSubmit();
+        return;
+      }
     }
     // Only a send without a chat creates one, so only it needs a place held.
     const originHoldId = activeSession ? null : holdComposeOrigin();
@@ -1883,12 +1925,16 @@ export default function PromptInput({
   }, [isLive, turnStarting]);
 
   const effectiveSendDisabled = isRemoteSession
-    ? appUpdateInstalling || !remoteSession
+    ? appUpdateInstalling || !remoteSession || remoteHostOffline
     : runtimeActionsBlocked;
   const effectiveSendTitle = isRemoteSession
-    ? remoteSession
+    ? appUpdateInstalling
       ? 'Installing DROIDEX update'
-      : 'Remote host is disconnected'
+      : !remoteSession
+        ? 'Remote host is disconnected'
+        : remoteHostOffline
+          ? resolveRemoteOfflineTitle(remoteSession.hostName, remoteHostLink)
+          : undefined
     : resolveSendButtonTitle(appUpdateInstalling);
 
   const sendButton = (

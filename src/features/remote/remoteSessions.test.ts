@@ -4,16 +4,92 @@ import {
   isRemoteSessionId,
   makeRemoteSessionId,
   parseRemoteSessionId,
+  type ComputerRemoteSendOutcome,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/computer';
 import { composerDraftKey } from '../composer-drafts/composerDrafts';
 import { initialState, reducer } from '../../hooks/useStore';
 import { sessionSummary } from '../../test/sessionSummary';
+import { dismissToast, subscribeToasts } from '../../lib/toast';
 import { rewriteRemoteTranscriptEvent } from './remoteHistory';
 import { buildRemoteWorkspaceSections } from './remoteSessions';
+import { submitRemoteSessionPrompt } from './submitRemotePrompt';
 
 const HOST_PIN_A = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const HOST_PIN_B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+
+test('a late rejection keeps the draft, and retrying an unconfirmed draft keeps its ID', async (t) => {
+  const appSessionId = makeRemoteSessionId(HOST_PIN_A, 'shared');
+  const key = `chat:${appSessionId}` as const;
+  const text = 'Draft to keep until Windows confirms';
+  const remoteSession = {
+    hostPin: HOST_PIN_A,
+    hostName: 'Windows',
+    remoteAppSessionId: 'shared',
+    awaitingHostApproval: false,
+  };
+  let state = initialState;
+  const dispatch = (action: Parameters<typeof reducer>[1]) => { state = reducer(state, action); };
+  dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text }) });
+  const sendIds: string[] = [];
+  const outcomes = ['rejected', 'unconfirmed', 'confirmed'] as const;
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      droidex: {
+        async sendComputerRemoteMessage(
+          _hostPin: string, _sessionId: string, _text: string, clientMessageId: string, contentHash: string,
+        ): Promise<ComputerRemoteSendOutcome> {
+          const outcome = outcomes[sendIds.length];
+          sendIds.push(clientMessageId);
+          await Promise.resolve();
+          assert.equal(state.composerDrafts[key]?.text, text);
+          if (outcome === 'rejected') {
+            return { outcome, clientMessageId, code: 'failed', message: 'Rejected by Windows' };
+          }
+          if (outcome === 'unconfirmed') {
+            return { outcome, clientMessageId, contentHash, reason: 'disconnected', message: 'Disconnected' };
+          }
+          return { outcome: 'confirmed', clientMessageId, status: 'completed' };
+        },
+      },
+    },
+  });
+  let errorToast: { id: number; message: string } | undefined;
+  const unsubscribe = subscribeToasts((toasts) => {
+    errorToast = toasts.find((toast) => toast.message === 'Rejected by Windows');
+  });
+  t.after(() => {
+    unsubscribe();
+    if (errorToast) dismissToast(errorToast.id);
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  const submit = () => submitRemoteSessionPrompt({
+    appSessionId,
+    remoteSession,
+    remoteHostOffline: false,
+    input: text,
+    pastedTexts: [],
+    readDrafts: () => state.composerDrafts,
+    revision: () => 0,
+    setRecalled() {},
+    startTurnStarting() {},
+    stopTurnStarting() {},
+    dispatch,
+  });
+  await submit();
+  assert.equal(state.composerDrafts[key]?.text, text);
+  assert.equal(errorToast?.message, 'Rejected by Windows');
+  await submit();
+  assert.equal(state.composerDrafts[key]?.text, text);
+  assert.equal(state.remoteUnconfirmed[appSessionId]?.[0]?.reason, 'disconnected');
+  await submit();
+  assert.equal(sendIds[1], sendIds[2]);
+  assert.equal(state.composerDrafts[key]?.text, '');
+  assert.equal(state.remoteUnconfirmed[appSessionId], undefined);
+});
 
 function sharedSummary(
   appSessionId: string,
@@ -208,4 +284,81 @@ test('revoking a viewed remote session or switching hosts returns cleanly to New
   assert.equal(state.draftChat, null);
   assert.ok(state.sessions[remoteIdB]);
   assert.equal(state.remoteSessions[remoteIdB]?.hostName, 'Windows-B');
+});
+
+test('transient host offline preserves remote session and draft while tracking unconfirmed messages without pruning', () => {
+  const remoteId = makeRemoteSessionId(HOST_PIN_A, 'win-chat-offline');
+  const draftKey = composerDraftKey(remoteId, null)!;
+
+  let state = reducer(initialState, {
+    type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+    hostSessions: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        sessions: [sharedSummary('win-chat-offline')],
+      },
+    ],
+  });
+  state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: remoteId });
+  state = reducer(state, {
+    type: 'COMPOSER_EDIT',
+    key: draftKey,
+    update: () => ({ text: '断线期间保留的草稿内容' }),
+  });
+
+  // Host goes offline / sleeping -> session, active selection, and draft all remain intact.
+  state = reducer(state, {
+    type: 'REMOTE_HOSTS_STATE_SYNC',
+    hosts: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        endpoint: 'http://127.0.0.1:4205',
+        pairedAt: 1_000,
+        lastConnectedAt: 2_000,
+        status: 'disconnected',
+        reconnecting: true,
+        reconnectAttempt: 2,
+        offlineReason: 'sleeping',
+        offlineAt: 3_000,
+      },
+    ],
+  });
+
+  assert.equal(state.activeAppSessionId, remoteId);
+  assert.equal(state.composerDrafts[draftKey]?.text, '断线期间保留的草稿内容');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.status, 'disconnected');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.offlineReason, 'sleeping');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.reconnecting, true);
+
+  // Add unconfirmed message -> update checking/unknown -> remove on claim or dismiss.
+  state = reducer(state, {
+    type: 'REMOTE_UNCONFIRMED_ADD',
+    scopedId: remoteId,
+    item: {
+      clientMessageId: 'msg-unc-1',
+      contentHash: 'a'.repeat(64),
+      text: '需要确认是否执行的消息',
+      sentAt: 3_100,
+      state: 'unconfirmed',
+      reason: 'disconnected',
+    },
+  });
+  assert.equal(state.remoteUnconfirmed[remoteId]?.length, 1);
+
+  state = reducer(state, {
+    type: 'REMOTE_UNCONFIRMED_UPDATE',
+    scopedId: remoteId,
+    clientMessageId: 'msg-unc-1',
+    patch: { state: 'unconfirmed', reason: 'unknown' },
+  });
+  assert.equal(state.remoteUnconfirmed[remoteId]?.[0]?.reason, 'unknown');
+
+  state = reducer(state, {
+    type: 'REMOTE_UNCONFIRMED_REMOVE',
+    scopedId: remoteId,
+    clientMessageId: 'msg-unc-1',
+  });
+  assert.equal(state.remoteUnconfirmed[remoteId], undefined);
 });

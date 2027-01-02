@@ -167,6 +167,12 @@ const invokeContract = [
     { hostPin: 'host-pin-1', appSessionId: 'sess-1', afterSeq: 4 },
   ],
   [
+    'subscribeComputerRemoteSession',
+    ['host-pin-1', 'sess-1', { afterSeq: 7, generation: 'gen-1' }],
+    'computer-remote-session-subscribe',
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1', afterSeq: 7, generation: 'gen-1' },
+  ],
+  [
     'unsubscribeComputerRemoteSession',
     ['host-pin-1', 'sess-1'],
     'computer-remote-session-unsubscribe',
@@ -177,6 +183,23 @@ const invokeContract = [
     ['host-pin-1', 'sess-1', '你好', 'msg-1'],
     'computer-remote-session-send',
     { hostPin: 'host-pin-1', appSessionId: 'sess-1', text: '你好', clientMessageId: 'msg-1' },
+  ],
+  [
+    'queryComputerRemoteMessageStatus',
+    ['host-pin-1', 'sess-1', 'msg-1', 'a'.repeat(64)],
+    'computer-remote-session-message-status',
+    {
+      hostPin: 'host-pin-1',
+      appSessionId: 'sess-1',
+      clientMessageId: 'msg-1',
+      contentHash: 'a'.repeat(64),
+    },
+  ],
+  [
+    'sendComputerRemoteHostMessage',
+    ['sess-1', '主机消息', 'host-msg-1'],
+    'computer-remote-host-send',
+    { appSessionId: 'sess-1', text: '主机消息', clientMessageId: 'host-msg-1' },
   ],
   ['getRemoteSessionPolicy', [], 'computer-remote-policy-get', undefined],
   [

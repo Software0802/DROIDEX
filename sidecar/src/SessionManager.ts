@@ -1935,6 +1935,7 @@ export class SessionManager {
           return;
         }
         const project = projectUserTurn(this.projectTools, cmd.appSessionId, cmd.text);
+        const requestId = cmd.announce ? cmd.requestId : undefined;
         const summary = this.registry.resolveSummary(cmd.appSessionId);
         const framed = sessionPrompt(summary, cmd.text, cmd);
         const leadInput = projectLeadInput(
@@ -1967,6 +1968,14 @@ export class SessionManager {
             isCurrent: this.stillOrdinary(cmd.appSessionId),
             leadInput,
             ...(cmd.announce ? { announce: true as const } : {}),
+            ...(requestId
+              ? {
+                  requireProviderAck: true as const,
+                  onAccepted: async () => {
+                    this.emit({ type: 'session.sendAccepted', appSessionId: cmd.appSessionId, requestId });
+                  },
+                }
+              : {}),
             ...unsentPromptReporter(cmd, this.emit),
           },
           resolved.attachments,

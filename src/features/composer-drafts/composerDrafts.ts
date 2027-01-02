@@ -23,6 +23,7 @@ export interface ComposerDraftPastedText extends PastedText {
 }
 
 export interface ComposerDraft {
+  remoteSend?: { clientMessageId: string; contentHash: string } | undefined;
   /** Workspace and optional canvas of a new chat, set when it is left or saved. */
   scope?: string;
   text: string;

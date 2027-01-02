@@ -1670,7 +1670,8 @@ export class SessionLifecycle {
     canvasContext?: CanvasTurnContext,
     sender?: Pick<
       SessionPrompt,
-      'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks' | 'leadInput' | 'announce'
+      | 'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks' | 'leadInput' | 'announce'
+      | 'onAccepted' | 'requireProviderAck'
     >,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {
@@ -3067,6 +3068,7 @@ export class SessionLifecycle {
       onTurnStart: prompt.onUserDelivery,
       onDispatch: prompt.onDispatch,
       onAccepted: prompt.onAccepted,
+      requireProviderAck: prompt.requireProviderAck,
       onSucceeded: prompt.onSucceeded,
       autoFix: prompt.autoFix,
       ...(prompt.mentions ? { mentions: prompt.mentions } : {}),

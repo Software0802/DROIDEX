@@ -45,6 +45,7 @@ export interface PrimaryTurnRequest {
   onTurnStart?: (id: string) => void;
   onDispatch?: () => Promise<void>;
   onAccepted?: () => Promise<void>;
+  requireProviderAck?: true;
   onCompaction?: (id: string) => void;
   onSucceeded?: () => Promise<void> | undefined;
   recoverContext?: () => Promise<boolean>;
@@ -272,9 +273,15 @@ export async function runPrimaryTurn(
         // also hand a prompt back with an error and a result, so a receipted
         // one waits for Droid to say it took the prompt.
         const accepted =
-          deliveryId && providerSession.provider === 'droid'
+          (deliveryId || request.requireProviderAck) && providerSession.provider === 'droid'
             ? normalized.promptTaken
-            : isProviderAck(normalized);
+            : request.requireProviderAck
+              ? !reportedError && normalized.transcript?.kind !== 'error' && (
+                  normalized.done ||
+                  normalized.transcript?.kind === 'tool_call' ||
+                  (normalized.transcript?.kind === 'text' && normalized.transcript.author !== 'user')
+                )
+              : isProviderAck(normalized);
         if (accepted) await acceptDelivery();
         if (!isCurrent()) {
           streamExit.early = true;
@@ -307,7 +314,7 @@ export async function runPrimaryTurn(
     }
     // Receipted deliveries require an explicit provider-backed acknowledgement;
     // non-receipted streams that finish without events still ran to completion.
-    if (!deliveryId) await acceptDelivery();
+    if (!deliveryId && !request.requireProviderAck) await acceptDelivery();
   } catch (err) {
     turnError = err;
   } finally {

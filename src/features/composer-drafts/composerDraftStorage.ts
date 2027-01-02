@@ -168,6 +168,16 @@ function cleanDraft(value: unknown): ComposerDraft | null {
     visualizeSelected: value.visualizeSelected === true,
     nextSequence,
   };
+  const remoteSend = value.remoteSend;
+  if (
+    isRecord(remoteSend) &&
+    typeof remoteSend.clientMessageId === 'string' &&
+    /^[\da-f-]{36}$/i.test(remoteSend.clientMessageId) &&
+    typeof remoteSend.contentHash === 'string' &&
+    /^[\da-f]{64}$/i.test(remoteSend.contentHash)
+  ) {
+    draft.remoteSend = { clientMessageId: remoteSend.clientMessageId, contentHash: remoteSend.contentHash };
+  }
   if (composerDraftTextChars(draft) > MAX_PERSISTED_DRAFT_TEXT_CHARS) return null;
   return composerDraftIsEmpty(draft) ? null : draft;
 }

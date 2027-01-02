@@ -1,11 +1,14 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
 import type {
   ComputerHostOfflineReason,
+  ComputerMessageReceipt,
   ComputerRemoteHostSessions,
   ComputerRemotePreviewPortEntry,
   ComputerRemotePreviewProxyClosedEnvelope,
   ComputerRemotePreviewProxyView,
+  ComputerRemoteSendOutcome,
   ComputerRemoteSessionEventEnvelope,
+  ComputerRemoteSessionResyncEvent,
   ComputerRemoteSessionRevokedEvent,
   ComputerRemoteState,
   ComputerRemoteTerminalChunk,
@@ -15,6 +18,7 @@ import type {
   ComputerRemoteTerminalRevokedEnvelope,
   ComputerRemoteTerminalState,
   ComputerRemoteTerminalSummary,
+  ComputerReplayGapReason,
   ComputerSessionEvent,
   LoopbackListenHost,
   LoopbackPreviewTargetHost,
@@ -587,11 +591,13 @@ export interface DroidexApi {
   subscribeComputerRemoteSession: (
     hostPin: string,
     appSessionId: string,
-    afterSeq?: number,
+    cursor?: number | { afterSeq?: number; generation?: string },
   ) => Promise<{
     generation: string;
     seq: number;
     replayed: ComputerSessionEvent[];
+    needsSnapshot?: boolean;
+    gapReason?: ComputerReplayGapReason;
     awaitingHostApproval?: boolean;
   }>;
   unsubscribeComputerRemoteSession: (hostPin: string, appSessionId: string) => Promise<void>;
@@ -600,12 +606,27 @@ export interface DroidexApi {
     appSessionId: string,
     text: string,
     clientMessageId?: string,
-  ) => Promise<void>;
+    contentHash?: string,
+  ) => Promise<ComputerRemoteSendOutcome>;
+  queryComputerRemoteMessageStatus: (
+    hostPin: string,
+    appSessionId: string,
+    clientMessageId: string,
+    contentHash?: string,
+  ) => Promise<ComputerMessageReceipt>;
+  sendComputerRemoteHostMessage: (
+    appSessionId: string,
+    text: string,
+    clientMessageId?: string,
+  ) => Promise<ComputerMessageReceipt>;
   onComputerRemoteSessions: (
     handler: (hostSessions: ComputerRemoteHostSessions[]) => void,
   ) => () => void;
   onComputerRemoteSessionEvent: (
     handler: (envelope: ComputerRemoteSessionEventEnvelope) => void,
+  ) => () => void;
+  onComputerRemoteSessionResync: (
+    handler: (resync: ComputerRemoteSessionResyncEvent) => void,
   ) => () => void;
   onComputerRemoteSessionRevoked: (
     handler: (revoked: ComputerRemoteSessionRevokedEvent) => void,

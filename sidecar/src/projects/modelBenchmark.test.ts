@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import test from 'node:test';
 
 import {
+  comparableBenchmark,
   deriveWorkerDifficulty,
   EMPTY_DIFFICULTY,
   formatBenchmarkDuration,
@@ -244,4 +245,50 @@ test('renderModelBenchmarkMarkdown renders summary and runs with blank cells for
   assert.equal(formatBenchmarkDuration(12_500), '12.5s');
   assert.equal(formatBenchmarkDuration(125_000), '2m 5s');
   assert.equal(formatBenchmarkDuration(null), '');
+});
+
+test('only records tied to the current route can establish a comparable level', () => {
+  const entry = sampleEntry();
+  const route = {
+    kind: 'implement' as const,
+    level: 'medium' as const,
+    levelBy: 'kind' as const,
+    levelWhy: 'Normal',
+    model: 'Sol',
+    modelBy: 'level' as const,
+    modelWhy: 'Room',
+    others: [],
+    unplaced: 0,
+    at: 1_699_999_999_999,
+  };
+  const comparable = (run: ModelBenchmarkEntry, current = route) =>
+    comparableBenchmark(run, current, 'implement', 'medium', 'codex', 'gpt-6.2-sol');
+  assert.equal(comparable(entry), true);
+  assert.equal(comparable(sampleEntry({ workKind: 'fix' })), false);
+  assert.equal(comparable(sampleEntry({ reworkCount: 1 })), false);
+  assert.equal(comparable(sampleEntry({ reworkCount: 1, qualityReworkCount: 1 })), true);
+  assert.equal(comparable(sampleEntry({ startedAt: null })), false);
+  assert.equal(comparable(entry, { ...route, at: 1_700_000_000_001 }), false);
+  assert.equal(
+    comparableBenchmark(
+      entry,
+      { ...route, level: 'high' },
+      'implement',
+      'medium',
+      'codex',
+      'gpt-6.2-sol',
+    ),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(
+      entry,
+      { ...route, modelBy: 'moved' },
+      'implement',
+      'medium',
+      'codex',
+      'gpt-6.2-sol',
+    ),
+    false,
+  );
 });

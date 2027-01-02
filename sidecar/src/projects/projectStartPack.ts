@@ -13,6 +13,7 @@ import {
 } from '@droidex/protocol';
 
 import { approxTokens } from '../library/approxTokens.js';
+import { renderFirstMateLeadSection } from './firstMateMemory.js';
 import { parseBrief, parseTeam, setTeamSection, temporaryBriefState } from './formats.js';
 import { fileVersion } from './projectFolder.js';
 import { localTime } from './localTime.js';
@@ -34,9 +35,10 @@ type Sources = Pick<
 
 const USER = 'You';
 const NOTE_PATH = /^notes\/[a-z0-9-]{1,64}\.md$/;
+const LEGACY_LEAD_HANDOFF_NOTE = /^notes\/lead-handoff-[a-f0-9]{16}\.md$/;
 const TASK_FILE = /^tasks\/(T\d+)\/(?:workers\/(W\d+)\/)?(BRIEF|HANDOFF)\.md$/;
 
-type MemorySource = Pick<ProjectService, 'memory'>;
+type MemorySource = Pick<ProjectService, 'memory'> & Partial<Pick<ProjectService, 'firstMate'>>;
 const LOOKUP =
   'Use read_team to open a feature decision by title or look up the plan, project notes and shared memory history.';
 
@@ -91,12 +93,26 @@ function projectStartItems(content: string | undefined, global: string, role: 'l
 }
 
 export async function readProjectStart(
-  projects: Pick<ProjectService, 'memory'>,
+  projects: MemorySource,
   projectId: string,
   role: 'lead' | 'worker',
+  options?: { isCurrent?: () => boolean },
 ) {
   const { content, global, overBudget } = await projects.memory.forStart(projectId);
-  return { text: packText(projectStartItems(content, global, role)), overBudget };
+  const items = projectStartItems(content, global, role);
+  if (role === 'lead' && projects.firstMate) {
+    const checkCurrent = options?.isCurrent
+      ? () => {
+          if (!options.isCurrent?.()) throw new Error('The Project lead changed.');
+        }
+      : undefined;
+    const firstMate = await projects.firstMate.readForLead(projectId, checkCurrent);
+    const block = firstMate ? renderFirstMateLeadSection(firstMate.content) : '';
+    if (block) {
+      items.unshift(item({ kind: 'instructions', title: 'First Mate Memory', text: block }));
+    }
+  }
+  return { text: packText(items), overBudget };
 }
 
 export async function readProjectContext(
@@ -124,6 +140,10 @@ export async function readProjectContext(
   const { file, global, problems, invalid, usage, proposal, cleanup, preview } = memoryState;
   const parsed = file && parseTeam(file.content);
   const team = parsed?.ok ? parsed.value : undefined;
+  const hasLegacyHandoffs = files.some(({ path }) => LEGACY_LEAD_HANDOFF_NOTE.test(path));
+  const firstMateMemory = await projects.firstMate?.readForUser(projectId, {
+    migrationNeeded: (team?.leadRules?.length ?? 0) > 0 || hasLegacyHandoffs || invalid,
+  });
   const entries = team?.decisions.map(readMemoryEntry) ?? [];
   const memory = entries.map(({ text }) => text);
   const memoryDetails = Object.fromEntries(
@@ -135,6 +155,7 @@ export async function readProjectContext(
   return {
     tokens: approxTokens(packText(every)),
     ...(file && team && { teamVersion: file.version }),
+    ...(firstMateMemory && { firstMateMemory }),
     instructions: instructions(team?.rules ?? []),
     leadInstructions: instructions(team?.leadRules ?? []),
     memory,
@@ -170,7 +191,7 @@ async function readNotes(
   const titles = new Map(projects.read(projectId).tasks.map((task) => [task.id, task.title]));
   return Promise.all(
     files
-      .filter(({ path }) => NOTE_PATH.test(path))
+      .filter(({ path }) => NOTE_PATH.test(path) && !LEGACY_LEAD_HANDOFF_NOTE.test(path))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(async ({ path, version, updatedAt }) => {
         const text = (await projects.readFile(projectId, path)).content;
@@ -250,7 +271,13 @@ export function packText(every: readonly ProjectContextItem[]): string {
     .join('\n\n');
 }
 
-type Writes = 'writeFile' | 'pinNote' | 'changeStops' | 'ingestTrustedUserMessage' | 'memory';
+type Writes =
+  | 'writeFile'
+  | 'pinNote'
+  | 'changeStops'
+  | 'ingestTrustedUserMessage'
+  | 'memory'
+  | 'firstMate';
 
 export async function changeProjectContext(
   projects: Sources & Pick<ProjectService, Writes>,
@@ -258,6 +285,9 @@ export async function changeProjectContext(
   change: ProjectContextChange,
 ): Promise<void> {
   switch (change.kind) {
+    case 'first-mate-memory':
+      await projects.firstMate.write(projectId, change.text, { baseVersion: change.baseVersion });
+      return;
     case 'goal':
       await changeGoal(projects, projectId, change.text.trim());
       return;
@@ -461,6 +491,9 @@ function noteLine({
 export async function openNote(projects: ProjectService, projectId: string, name = '') {
   const path = name.startsWith('notes/') ? name : `notes/${name}`;
   const file = path.endsWith('.md') ? path : `${path}.md`;
+  if (LEGACY_LEAD_HANDOFF_NOTE.test(file)) {
+    throw new Error(`${file} does not exist yet.`);
+  }
   return { path: file, ...(await projects.readFile(projectId, file)) };
 }
 

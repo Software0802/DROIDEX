@@ -1858,14 +1858,23 @@ export function leadTools(
     ),
     define(
       'remember',
-      `Propose one lasting entry for the user to approve in Project Memory. Never store secrets. ${MEMORY_GUIDE}`,
+      `Propose one lasting entry for the user to approve in Project Memory, or update your private firstMateMemory (strictly <= 2,000 Unicode characters). Never store secrets. ${MEMORY_GUIDE}`,
       z.object({
-        section: z.enum(PROJECT_MEMORY_LAYER_KEYS),
-        text: text(300).describe(PROJECT_PROSE_GUIDE),
+        section: z.enum([...PROJECT_MEMORY_LAYER_KEYS, 'firstMateMemory']),
+        text: bounded(4_000).describe(PROJECT_PROSE_GUIDE),
         category: z.enum(PROJECT_MEMORY_CATEGORIES).optional(),
         replaces: bounded(20_000).optional(),
+        base_version: bounded(200).optional(),
       }),
-      async ({ section, text, category, replaces }) => {
+      async ({ section, text, category, replaces, base_version: baseVersion }) => {
+        if (section === 'firstMateMemory') {
+          projects.assertLeadStateConfirmed(projectId, 'remember');
+          const saved = await projects.firstMate.write(projectId, text, {
+            ...(baseVersion !== undefined ? { baseVersion } : {}),
+            checkCurrent: current,
+          });
+          return { saved: true, version: saved.version, chars: saved.chars };
+        }
         if (/[\r\n]/.test(text)) throw new Error('Use one line per entry.');
         const memory = makeMemory(text.trim(), 'Lead chat', Date.now(), {
           category,
@@ -1883,9 +1892,18 @@ export function leadTools(
     ),
     define(
       'read_team',
-      'Read the Project rules and feature titles, a feature decision by title, a note, the plan, the lead state, or shared memory history. History is for reference only.',
+      'Read the Project rules and feature titles, your private FirstMateMemory.md, a feature decision by title, a note, the plan, the lead state, or shared memory history. History is for reference only.',
       z.object({
-        file: z.enum(['team', 'decision', 'history', 'plan', 'lead', 'note', 'notes']),
+        file: z.enum([
+          'team',
+          'first_mate_memory',
+          'decision',
+          'history',
+          'plan',
+          'lead',
+          'note',
+          'notes',
+        ]),
         name: z
           .string()
           .max(100)
@@ -1893,6 +1911,19 @@ export function leadTools(
           .describe('Decision title, note path, or history entry id.'),
       }),
       async ({ file, name }) => {
+        if (file === 'first_mate_memory') {
+          const read = await projects.firstMate.readForLead(projectId, current);
+          current();
+          return {
+            files: [
+              {
+                path: 'FirstMateMemory.md',
+                version: read?.version ?? '',
+                content: read?.content ?? '',
+              },
+            ],
+          };
+        }
         const result =
           file === 'plan' || file === 'lead'
             ? {

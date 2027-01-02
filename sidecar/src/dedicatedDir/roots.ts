@@ -144,7 +144,7 @@ export function resolveDedicatedRoot(options: DedicatedRootOptions = {}): Dedica
   } else if (
     explicitChannel === 'prod' ||
     (explicitChannel === undefined &&
-      (!configuredUserData ||
+      ((!options.profileDir && !configuredUserData) ||
         samePath(
           platform === process.platform ? canonicalPath(profileDir) : profileDir,
           platform === process.platform ? canonicalPath(prodDefault) : prodDefault,

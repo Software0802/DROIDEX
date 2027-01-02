@@ -1243,7 +1243,18 @@ export class SessionLifecycle {
         mcp,
         extraEnv: workerPorts?.extraEnv ?? mcp.extraEnv ?? restoredContext?.extraEnv,
       });
-      const providerSession = await d.provider(kind).resume(providerSessionId, openInput);
+      // Former Project leads turned ordinary chats start fresh so FirstMateMemory.md never reloads.
+      const providerSession =
+        historical && projectToolRole(historical) === 'lead' && !projectTools
+          ? await d.provider(kind).create({
+              ...(({ resumeId: _r, ...rest }) => rest)(openInput),
+              mcpServers: mcp.configs,
+              autonomy: historical.autonomy,
+              interactionMode: historical.interactionMode,
+              freshConversation: true,
+              title: historical.title,
+            })
+          : await d.provider(kind).resume(providerSessionId, openInput);
       pendingSession = providerSession;
       requireCurrentResume();
       const session = droidSessionOf(providerSession);
@@ -1251,7 +1262,7 @@ export class SessionLifecycle {
         requireCurrent: requireCurrentResume,
         historical,
         appSessionId,
-        providerSessionId,
+        providerSessionId: providerSession.providerSessionId,
         isCurrent: () => !d.isShutdownStarted() && pendingSession === providerSession,
       });
       // A closed settings write must settle before registration changes its target.
@@ -3470,8 +3481,6 @@ function assertTranscriptReadable(transcriptPath: string | undefined): void {
   }
 }
 
-// The command line `droid` spawns for each stdio MCP server, in the shape a
-// process table prints it.
 function stdioMcpCommandLines(configs: readonly McpServerConfig[]): string[] {
   return configs.flatMap((config) =>
     'command' in config ? [[config.command, ...config.args].join(' ')] : [],
@@ -3485,13 +3494,7 @@ async function runBestEffortAsync(action: () => Promise<void> | void): Promise<v
     // Cleanup continues through the remaining resources.
   }
 }
-
 class OpenAdmissionClosedError extends Error {}
-
-function isOpenAdmissionClosed(error: unknown): boolean {
-  return error instanceof OpenAdmissionClosedError;
-}
-
-function errorFromUnknown(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
-}
+const isOpenAdmissionClosed = (error: unknown): boolean => error instanceof OpenAdmissionClosedError;
+const errorFromUnknown = (error: unknown): Error =>
+  error instanceof Error ? error : new Error(String(error));

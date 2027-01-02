@@ -15,6 +15,13 @@ import {
   projectTaskCommitContributorSchema,
 } from '@droidex/protocol/wire';
 
+import {
+  downgradeProjectMemoryToLegacy,
+  migrateProjectMemoryToDedicatedRoot,
+  previewProjectMemoryMigration,
+  toMigrationOutcome,
+  undoProjectMemoryMigration,
+} from './firstMateMigration.js';
 import { effectiveDowngradeProtection } from './projectIsolation.js';
 import { changeProjectContext, readProjectContext, searchNotes } from './projectStartPack.js';
 import { type ProjectUsagePort, readProjectUsage } from './projectUsage.js';
@@ -100,6 +107,13 @@ const contextChange = z.discriminatedUnion('kind', [
     .strict(),
   z
     .object({ kind: z.literal('lead-instructions'), text: z.string().max(20_000), baseVersion: id })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('first-mate-memory'),
+      text: z.string().max(100_000),
+      baseVersion: id,
+    })
     .strict(),
   z
     .object({
@@ -318,6 +332,28 @@ const commandSchema = z.discriminatedUnion('type', [
       baseVersion: id.optional(),
     })
     .strict(),
+  z
+    .object({
+      type: z.literal('project.memory_migration.preview'),
+      ...requestId,
+      projectId: id.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('project.memory_migration.run'),
+      ...requestId,
+      projectId: id.optional(),
+    })
+    .strict(),
+  z.object({ type: z.literal('project.memory_migration.undo'), ...requestId }).strict(),
+  z
+    .object({
+      type: z.literal('project.memory_migration.downgrade'),
+      ...requestId,
+      restoreLeadInstructions: z.boolean().optional(),
+    })
+    .strict(),
 ]);
 
 type Command = Exclude<z.infer<typeof commandSchema>, { type: 'projects.list' }>;
@@ -351,6 +387,7 @@ const READ_ONLY_COMMANDS = new Set<Command['type']>([
   'project.notes.search',
   'project.environment.read',
   'project.usage.read',
+  'project.memory_migration.preview',
 ]);
 
 /**
@@ -883,6 +920,68 @@ async function runCommand(
         const version = await projects.writeFile(projectId, path, content, baseVersion);
         return { type: 'project.file.result', requestId, ok: true, path, content, version };
       }
+      case 'project.memory_migration.preview': {
+        const preview = await previewProjectMemoryMigration({
+          projectsDataDir: projects.firstMate.projectsDataDir(),
+          profileDir: projects.firstMate.directory.resolution.profileDir,
+          ...(command.projectId ? { projectId: command.projectId } : {}),
+        });
+        return {
+          type: 'project.memory_migration.preview.result',
+          requestId,
+          ok: true,
+          preview,
+        };
+      }
+      case 'project.memory_migration.run': {
+        const lease = projects.firstMate.directory.activeLease();
+        const result = await migrateProjectMemoryToDedicatedRoot({
+          projectsDataDir: projects.firstMate.projectsDataDir(),
+          profileDir: projects.firstMate.directory.resolution.profileDir,
+          ...(lease ? { lease } : {}),
+          ...(command.projectId ? { projectId: command.projectId } : {}),
+          liveProjects: projects.firstMate.liveMigrationPort(),
+        });
+        return {
+          type: 'project.memory_migration.result',
+          requestId,
+          ok: true,
+          outcome: toMigrationOutcome(result),
+        };
+      }
+      case 'project.memory_migration.undo': {
+        const lease = projects.firstMate.directory.activeLease();
+        const outcome = await undoProjectMemoryMigration({
+          projectsDataDir: projects.firstMate.projectsDataDir(),
+          profileDir: projects.firstMate.directory.resolution.profileDir,
+          ...(lease ? { lease } : {}),
+          liveProjects: projects.firstMate.liveMigrationPort(),
+        });
+        return {
+          type: 'project.memory_migration.result',
+          requestId,
+          ok: true,
+          outcome,
+        };
+      }
+      case 'project.memory_migration.downgrade': {
+        const lease = projects.firstMate.directory.activeLease();
+        const outcome = await downgradeProjectMemoryToLegacy({
+          projectsDataDir: projects.firstMate.projectsDataDir(),
+          profileDir: projects.firstMate.directory.resolution.profileDir,
+          ...(lease ? { lease } : {}),
+          ...(command.restoreLeadInstructions !== undefined
+            ? { restoreLeadInstructions: command.restoreLeadInstructions }
+            : {}),
+          liveProjects: projects.firstMate.liveMigrationPort(),
+        });
+        return {
+          type: 'project.memory_migration.result',
+          requestId,
+          ok: true,
+          outcome,
+        };
+      }
     }
   } catch (error) {
     return failure(command.type, command.requestId, errorMessage(error));
@@ -918,6 +1017,12 @@ function resultType(commandType: string): Reply['type'] {
       return 'project.detail.result';
     case 'project.cleanup.preview':
       return 'project.cleanup.preview.result';
+    case 'project.memory_migration.preview':
+      return 'project.memory_migration.preview.result';
+    case 'project.memory_migration.run':
+    case 'project.memory_migration.undo':
+    case 'project.memory_migration.downgrade':
+      return 'project.memory_migration.result';
     default:
       return 'project.result';
   }

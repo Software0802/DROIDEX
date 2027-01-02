@@ -1,5 +1,7 @@
 import {
   PROJECT_PROTOCOL_VERSION,
+  type FirstMateMigrationOutcome,
+  type FirstMateMigrationPreview,
   type ProjectAccessChange,
   type ProjectCleanupPreviewEntry,
   type ProjectConditionEvidenceInput,
@@ -496,4 +498,53 @@ export async function recordProjectTaskCommit(
       clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
     }))
   ).project;
+}
+
+export async function previewProjectMemoryMigration(
+  projectId?: string,
+): Promise<FirstMateMigrationPreview> {
+  return (
+    await requestProject('project.memory_migration.preview.result', (requestId) => ({
+      type: 'project.memory_migration.preview',
+      requestId,
+      ...(projectId !== undefined ? { projectId } : {}),
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).preview;
+}
+
+export async function runProjectMemoryMigration(
+  projectId?: string,
+): Promise<FirstMateMigrationOutcome> {
+  return (
+    await requestProject('project.memory_migration.result', (requestId) => ({
+      type: 'project.memory_migration.run',
+      requestId,
+      ...(projectId !== undefined ? { projectId } : {}),
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).outcome;
+}
+
+export async function undoProjectMemoryMigration(): Promise<FirstMateMigrationOutcome> {
+  return (
+    await requestProject('project.memory_migration.result', (requestId) => ({
+      type: 'project.memory_migration.undo',
+      requestId,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).outcome;
+}
+
+export async function downgradeProjectMemoryToLegacy(
+  restoreLeadInstructions = true,
+): Promise<FirstMateMigrationOutcome> {
+  return (
+    await requestProject('project.memory_migration.result', (requestId) => ({
+      type: 'project.memory_migration.downgrade',
+      requestId,
+      restoreLeadInstructions,
+      clientProtocolVersion: PROJECT_PROTOCOL_VERSION,
+    }))
+  ).outcome;
 }

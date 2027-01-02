@@ -12,6 +12,7 @@ import { Radios } from '../../components/ui/Radios';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { formatRelativeTime } from '../../lib/time';
 import { Instructions, TEXTAREA } from './ContextDocView';
+import { FirstMateMemorySection } from './FirstMateMemorySection';
 import ProjectMemory from './ProjectMemory';
 import { changeProjectContext } from './projectCommands';
 import { useProjectContext } from './projectContext';
@@ -60,6 +61,15 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
       ) : (
         <>
           <MemoryUsage usage={value.memoryBudget} />
+          {value.firstMateMemory && (
+            <FirstMateMemorySection
+              projectId={project.id}
+              memory={value.firstMateMemory}
+              busy={busy}
+              save={save}
+              onMigrated={context.retry}
+            />
+          )}
           {Boolean(value.memoryProblems?.length) && (
             <p role="status" className="text-caption text-warning">
               {value.memoryProblems?.join(' ')}
@@ -88,17 +98,21 @@ export function ProjectMemoryPage({ project }: { project: ProjectView }) {
                   save={save}
                 />
               </section>
-              <section aria-label="Lead rules">
-                <h3 className="text-body font-medium text-primary">Lead rules</h3>
-                <p className="text-caption text-muted">Read by the lead when its chat opens.</p>
-                <Instructions
-                  text={value.leadInstructions ?? ''}
-                  version={value.teamVersion}
-                  layer="lead-instructions"
-                  busy={busy}
-                  save={save}
-                />
-              </section>
+              {Boolean(value.leadInstructions) && (
+                <section aria-label="Lead rules">
+                  <h3 className="text-body font-medium text-primary">Legacy lead rules</h3>
+                  <p className="text-caption text-muted">
+                    Legacy TEAM.md lead rules (migrate into FirstMateMemory.md above).
+                  </p>
+                  <Instructions
+                    text={value.leadInstructions ?? ''}
+                    version={value.teamVersion}
+                    layer="lead-instructions"
+                    busy={busy}
+                    save={save}
+                  />
+                </section>
+              )}
             </div>
           )}
           {value.memoryProposal && (

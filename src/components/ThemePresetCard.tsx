@@ -23,7 +23,7 @@ import {
 } from '../lib/theme';
 import { contrastRatio } from '../lib/themeTokens';
 import { ColorPicker, ColorPopover } from './ColorPicker';
-import { ThemeEditor, type ThemeDraft } from './ThemeEditor';
+import { clearThemeDraft, ThemeEditor, type ThemeDraft } from './ThemeEditor';
 import { ThemeSwatches } from './ThemePreview';
 import { SettingFold, SettingRow } from './settingsKit';
 import { FoundContext } from './ui/found';
@@ -57,8 +57,8 @@ const COLOR_ROWS: { key: keyof ThemeColors; label: string; description: string }
 ];
 
 type EditorState =
-  | { kind: 'create'; draft: ThemeDraft }
-  | { kind: 'edit'; id: string; draft: ThemeDraft };
+  | { kind: 'create'; key: string; draft: ThemeDraft }
+  | { kind: 'edit'; key: string; id: string; draft: ThemeDraft };
 
 // Ink (near-black or near-white) with the better contrast against a filled
 // pill/swatch — shared by the color rows and the quick-accent checks so the
@@ -177,6 +177,7 @@ export function ThemePresetCard({ resolvedScheme }: { resolvedScheme: 'light' | 
   const openNewTheme = () => {
     openEditor({
       kind: 'create',
+      key: 'create:new',
       draft: { name: '', light: { ...previewPreset.light }, dark: { ...previewPreset.dark } },
     });
   };
@@ -187,17 +188,19 @@ export function ThemePresetCard({ resolvedScheme }: { resolvedScheme: 'light' | 
       dark: { ...previewPreset.dark },
     };
     draft[resolvedScheme] = currentColors();
-    openEditor({ kind: 'create', draft });
+    openEditor({ kind: 'create', key: 'create:current', draft });
   };
   const openDuplicate = (p: ThemePreset) => {
     openEditor({
       kind: 'create',
+      key: `create:duplicate:${p.id}`,
       draft: { name: `${p.name} copy`, light: { ...p.light }, dark: { ...p.dark } },
     });
   };
   const openEdit = (p: ThemePreset) => {
     openEditor({
       kind: 'edit',
+      key: `edit:${p.id}`,
       id: p.id,
       draft: { name: p.name, light: { ...p.light }, dark: { ...p.dark } },
     });
@@ -249,6 +252,8 @@ export function ThemePresetCard({ resolvedScheme }: { resolvedScheme: 'light' | 
     )
       return;
     dispatch({ type: 'DELETE_CUSTOM_THEME', id: p.id });
+    clearThemeDraft(`edit:${p.id}`);
+    clearThemeDraft(`create:duplicate:${p.id}`);
     // Deleting the active theme falls back to the default so presetId never
     // dangles.
     if (theme.presetId === p.id) {
@@ -291,7 +296,8 @@ export function ThemePresetCard({ resolvedScheme }: { resolvedScheme: 'light' | 
         return;
       }
       // Open the editor so the import is previewed and named before saving.
-      openEditor({ kind: 'create', draft: parsed });
+      clearThemeDraft('create:import');
+      openEditor({ kind: 'create', key: 'create:import', draft: parsed });
     } catch {
       setThemeError('Could not read that file — expected a JSON theme export.');
     }
@@ -483,6 +489,7 @@ export function ThemePresetCard({ resolvedScheme }: { resolvedScheme: 'light' | 
       {editor && (
         <ThemeEditor
           title={editor.kind === 'edit' ? 'Edit theme' : 'New theme'}
+          draftKey={editor.key}
           initial={editor.draft}
           error={themeError}
           onSave={handleSave}

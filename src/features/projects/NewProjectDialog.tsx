@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { X } from '@droidex/icons';
 import { shallowEqual, useStoreDispatch, useStoreSelector } from '../../hooks/useStore';
 import { pickDirectory } from '../../lib/desktop';
@@ -8,6 +8,32 @@ import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components
 import { Field, Input } from '../../components/ui/Field';
 import { createProject, type ProjectLeadChoice } from './projectCommands';
 import { LeadPicker } from './LeadPicker';
+
+interface NewProjectDraft {
+  name: string;
+  cwd: string;
+  goal: string;
+  lead: ProjectLeadChoice;
+  baseline: { cwd: string; lead: ProjectLeadChoice };
+}
+
+let savedNewProjectDraft: NewProjectDraft | null = null;
+
+function sameLead(a: ProjectLeadChoice, b: ProjectLeadChoice): boolean {
+  return a.provider === b.provider && a.modelId === b.modelId;
+}
+
+function isNewProjectDirty(
+  fields: { name: string; cwd: string; goal: string; lead: ProjectLeadChoice },
+  baseline: { cwd: string; lead: ProjectLeadChoice },
+): boolean {
+  return (
+    fields.name !== '' ||
+    fields.goal !== '' ||
+    fields.cwd !== baseline.cwd ||
+    !sameLead(fields.lead, baseline.lead)
+  );
+}
 
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const dispatch = useStoreDispatch();
@@ -23,16 +49,36 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     }),
     shallowEqual,
   );
-  const [name, setName] = useState('');
-  const [cwd, setCwd] = useState(defaults.cwd);
-  const [goal, setGoal] = useState('');
-  const [lead, setLead] = useState<ProjectLeadChoice>({ provider: defaults.provider });
+  const [baseline] = useState<{ cwd: string; lead: ProjectLeadChoice }>(
+    () =>
+      savedNewProjectDraft?.baseline ?? {
+        cwd: defaults.cwd,
+        lead: { provider: defaults.provider },
+      },
+  );
+  const [name, setName] = useState(() => savedNewProjectDraft?.name ?? '');
+  const [cwd, setCwd] = useState(() => savedNewProjectDraft?.cwd ?? baseline.cwd);
+  const [goal, setGoal] = useState(() => savedNewProjectDraft?.goal ?? '');
+  const [lead, setLead] = useState<ProjectLeadChoice>(
+    () => savedNewProjectDraft?.lead ?? baseline.lead,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const nameRef = useRef<HTMLInputElement>(null);
   const goalId = useId();
   const descriptionId = useId();
+  const dirty = isNewProjectDirty({ name, cwd, goal, lead }, baseline);
   const ready = name.trim() !== '' && cwd.trim() !== '' && goal.trim() !== '';
+
+  useLayoutEffect(() => {
+    savedNewProjectDraft = dirty ? { name, cwd, goal, lead, baseline } : null;
+  }, [dirty, name, cwd, goal, lead, baseline]);
+
+  const discardAndClose = () => {
+    if (busy) return;
+    savedNewProjectDraft = null;
+    onClose();
+  };
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -40,6 +86,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     setError(undefined);
     try {
       const project = await createProject({ name: name.trim(), goal, cwd: cwd.trim(), lead });
+      savedNewProjectDraft = null;
       dispatch({ type: 'OPEN_PROJECT', projectId: project.id });
       onClose();
     } catch (createError) {
@@ -58,6 +105,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
       size="form"
       onClose={onClose}
       dismissible={!busy}
+      dismissOnBackdrop={!dirty}
       initialFocusRef={nameRef}
       aria-describedby={descriptionId}
       aria-busy={busy}
@@ -159,7 +207,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         </DialogBody>
 
         <DialogActions>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
+          <Button variant="ghost" onClick={discardAndClose} disabled={busy}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" loading={busy} disabled={!ready || busy}>

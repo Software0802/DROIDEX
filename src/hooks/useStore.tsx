@@ -1000,6 +1000,7 @@ const PR_REVIEW_ACTIONS = [
   'PR_REVIEW_NOTE_UPDATE',
   'PR_REVIEW_NOTE_REMOVE',
   'PR_REVIEW_NOTES_CLEAR',
+  'PR_REVIEW_NOTES_RESTORE',
   'PR_FILE_VIEWED_TOGGLE',
 ] as const satisfies readonly PrReviewAction['type'][];
 

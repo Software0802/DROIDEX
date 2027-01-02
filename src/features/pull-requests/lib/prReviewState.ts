@@ -1,5 +1,6 @@
 import { comparablePath } from '../../../lib/pathComparison';
 import { withoutKey } from '../../../lib/records';
+import { diffLineAnchorKey } from '../../../lib/unifiedDiff';
 import {
   addAnnotation,
   emptyPrReviewDraft,
@@ -9,6 +10,10 @@ import {
   type PrLineAnnotation,
   type PrReviewDraft,
 } from './prAnnotations';
+
+function annotationAnchorKey(annotation: PrLineAnnotation): string {
+  return `${annotation.path}\0${diffLineAnchorKey(annotation.side, annotation.line)}`;
+}
 
 // Review drafts are per pull request and session-scoped: annotations and
 // viewed-file marks are reading state, worthless after a restart, so unlike
@@ -23,6 +28,7 @@ export type PrReviewAction =
   | { type: 'PR_REVIEW_NOTE_UPDATE'; key: string; id: string; body: string }
   | { type: 'PR_REVIEW_NOTE_REMOVE'; key: string; id: string }
   | { type: 'PR_REVIEW_NOTES_CLEAR'; key: string }
+  | { type: 'PR_REVIEW_NOTES_RESTORE'; key: string; annotations: readonly PrLineAnnotation[] }
   | { type: 'PR_FILE_VIEWED_TOGGLE'; key: string; path: string };
 
 export interface PrReviewSlice {
@@ -60,6 +66,23 @@ export function reducePrReview<S extends PrReviewSlice>(state: S, action: PrRevi
       const current = state.prReviewDrafts[action.key];
       if (!current || current.annotations.length === 0) return state;
       return applyDraftUpdate(state, action.key, (draft) => ({ ...draft, annotations: [] }));
+    }
+    case 'PR_REVIEW_NOTES_RESTORE': {
+      if (action.annotations.length === 0) return state;
+      return applyDraftUpdate(state, action.key, (draft) => {
+        const existingIds = new Set(draft.annotations.map((item) => item.id));
+        const existingAnchors = new Set(draft.annotations.map(annotationAnchorKey));
+        const restored: PrLineAnnotation[] = [];
+        for (const item of action.annotations) {
+          const anchor = annotationAnchorKey(item);
+          if (existingIds.has(item.id) || existingAnchors.has(anchor)) continue;
+          existingIds.add(item.id);
+          existingAnchors.add(anchor);
+          restored.push(item);
+        }
+        if (restored.length === 0) return draft;
+        return { ...draft, annotations: [...restored, ...draft.annotations] };
+      });
     }
     case 'PR_FILE_VIEWED_TOGGLE':
       return applyDraftUpdate(state, action.key, (draft) => toggleViewedFile(draft, action.path));

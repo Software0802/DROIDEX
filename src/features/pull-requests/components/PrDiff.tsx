@@ -8,16 +8,20 @@ import { Badge, CountBadge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { useStoreSelector } from '../../../hooks/useStore';
 import type { FileDiffEntry } from '../../../hooks/useReviewFileDiffs';
+import { dismissToast, pushToast } from '../../../lib/toast';
 import { diffLineAnchorKey, type DiffLineSide } from '../../../lib/unifiedDiff';
 import type { PrComment } from '../../../types/vcs';
 import { usePrReviewDraft } from '../hooks/usePrReviewDraft';
 import type { PrLineAnnotation } from '../lib/prAnnotations';
 import { splitPrPatch, type PrPatchFile } from '../lib/prPatch';
+import { prReviewKey } from '../lib/prReviewState';
 import { PrAnchoredContent, type PrAnnotationEditingState } from './PrAnnotation';
 import { PR_FILE_TREE_ID, PrFileTree } from './PrFileTree';
 import { PrReviewBar } from './PrReviewBar';
 
 const AUTO_EXPAND_MAX = 25;
+const CLEAR_UNDO_MS = 8000;
+const clearUndoToasts = new Map<string, { id: number; message: string }>();
 
 type PrDiffFileEntry = PrPatchFile & { entry: FileDiffEntry };
 
@@ -301,10 +305,8 @@ export function PrDiff({
     [diff],
   );
   const diffFiles = useMemo(() => files.map((item) => item.file), [files]);
-  const { draft, addNote, updateNote, removeNote, clearNotes, toggleViewed } = usePrReviewDraft(
-    cwd,
-    number,
-  );
+  const { draft, addNote, updateNote, removeNote, clearNotes, restoreNotes, toggleViewed } =
+    usePrReviewDraft(cwd, number);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [activePath, setActivePath] = useState<string | null>(null);
   const [editing, setEditing] = useState<PrAnnotationEditingState | null>(null);
@@ -381,6 +383,40 @@ export function PrDiff({
     },
     [addNote, updateNote, closeEditor],
   );
+
+  const handleClearNotes = useCallback(() => {
+    const snapshot = draft.annotations;
+    if (snapshot.length === 0) return;
+    const fromKeyboard =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.matches(':focus-visible');
+    const reviewKey = prReviewKey(cwd, number);
+    const count = snapshot.length;
+    const message =
+      count === 1
+        ? `Cleared 1 note on #${String(number)}`
+        : `Cleared ${String(count)} notes on #${String(number)}`;
+    for (const [entryKey, entry] of clearUndoToasts) {
+      if (entryKey === reviewKey || entry.message === message) {
+        dismissToast(entry.id);
+        clearUndoToasts.delete(entryKey);
+      }
+    }
+    clearNotes();
+    const toastId = pushToast(message, 'info', CLEAR_UNDO_MS, {
+      label: 'Undo',
+      run: () => {
+        if (clearUndoToasts.get(reviewKey)?.id === toastId) clearUndoToasts.delete(reviewKey);
+        restoreNotes(snapshot);
+      },
+    });
+    clearUndoToasts.set(reviewKey, { id: toastId, message });
+    if (fromKeyboard) {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(`[data-toast='${String(toastId)}']`)?.focus();
+      });
+    }
+  }, [clearNotes, cwd, draft.annotations, number, restoreNotes]);
 
   const noteCount = draft.annotations.length;
   const viewedFileSet = useMemo(() => new Set(draft.viewedFiles), [draft.viewedFiles]);
@@ -469,7 +505,7 @@ export function PrDiff({
                     }
                   : null
               }
-              onClear={clearNotes}
+              onClear={handleClearNotes}
             />
           ) : null}
         </div>

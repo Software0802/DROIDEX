@@ -11,7 +11,9 @@ import type {
 import { errMsg } from '../errors.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
 import type { BotData } from './anotherBots.js';
+import { automationGuidance } from './botGuidance.js';
 import type { BotPlace, BotRuntime } from './BotRuntime.js';
+import { skillsGuidance } from './botSkills.js';
 import { BotMutationError, BotService, queueBotChange, type BotPeers } from './BotService.js';
 import { botCreationKey, configureCreatedBot, type BotCreation } from './botCreation.js';
 import {
@@ -601,10 +603,35 @@ export class Bots {
 
   /** What the Bot this session belongs to saved and works in. */
   dataOf(chat: string): BotData | undefined {
-    const owner = this.live().find(({ runtime }) => runtime.owns(chat));
-    const data = owner?.service.ownData();
-    // The chat that answers another Bot reads none of what its own Bot saved.
-    return data && owner?.runtime.help.isSession(chat) ? { folder: data.folder } : data;
+    return this.live()
+      .find(({ runtime }) => runtime.owns(chat))
+      ?.runtime.dataOf(chat);
+  }
+
+  /** Role, memory and pinned skills for an automation owned by one Bot. */
+  automationGuidance(botId: string): string {
+    const owner = this.live().find(({ service }) => service.peek((bot) => bot.botId === botId));
+    if (!owner) throw new Error('The Bot that owns this automation is no longer available.');
+    const bot = owner.service.readRecord();
+    return automationGuidance(bot, skillsGuidance(bot.skills));
+  }
+
+  /** Sandbox data for an automation owned by one Bot: its folder and run attachments, never its record. */
+  automationData(botId: string, files?: readonly string[]): BotData | undefined {
+    const owner = this.live().find(({ service }) => service.peek((bot) => bot.botId === botId));
+    const folder = owner?.service.ownData().folder;
+    if (!folder && !files?.length) return undefined;
+    return {
+      ...(folder ? { folder } : {}),
+      ...(files?.length ? { files } : {}),
+    };
+  }
+
+  /** The Bot's own working folder, for path boundary checks. */
+  ownFolderOf(botId: string): string | undefined {
+    return this.live()
+      .find(({ service }) => service.peek((bot) => bot.botId === botId))
+      ?.service.ownData().folder;
   }
 
   autonomyOf(chat: string) {

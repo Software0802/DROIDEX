@@ -284,15 +284,27 @@ export function sessionManagerHomeHost(
   const latest = (id: string) => manager.timeline.tail(id, READ_EVENTS, true).catch(() => []);
   const leadSaid = async (id: string) => leadWords(await latest(id));
   const chatSaid = async (id: string) => transcriptEnding(await latest(id)).reply;
+  const canSeeCanvas = (attachedChats: readonly string[]) => {
+    if (attachedChats.length === 0) return true;
+    const allProjects = projects()?.projects;
+    return !attachedChats.every((chat) => {
+      const projectId = allProjects?.projectIdOfChat(chat);
+      if (projectId !== undefined)
+        return allProjects?.reach(projectId, { by: 'bot', botId }) === 'none';
+      const owner = manager.botChats.ownerOf?.(chat) ?? manager.botChats.automationBotIdOf(chat);
+      return owner !== undefined && owner !== botId;
+    });
+  };
   return {
     news: chatNewsHost(manager, () => projects()?.projects, botId, {
       isWorking,
       chatSaid,
       leadSaid,
+      automationBotId: (id) => manager.botChats.automationBotIdOf(id),
     }),
     projects,
     leadSaid: async (id) => (await leadSaid(id)).slice(-LAST_REPLY_CHARS),
-    startUserChat: userChatStarter(manager, canvases),
+    startUserChat: userChatStarter(manager, canvases, canSeeCanvas),
     whenSessionsKnown: () => manager.whenSessionsKnown(),
     catalog: () => botCatalog(manager),
     canRunHome: (provider) => {
@@ -1338,6 +1350,26 @@ export class BotRuntime {
           chatProvider(bot, chat) !== undefined,
       )
     );
+  }
+
+  /**
+   * What this session may read of its Bot's own paths: Home reads its record and
+   * folder; a help chat reads only its folder; a spawned child reads only its
+   * own workspace and never its Bot's private record or home folder.
+   */
+  dataOf(chat: string): { record?: string; folder?: string } | undefined {
+    const data = this.service.ownData();
+    if (this.help.isSession(chat)) return { folder: data.folder };
+    if (
+      this.homeSwitch.isCandidate(chat) ||
+      this.service.peek((bot) => bot.home.activeAppSessionId === chat || bot.handoffTo === chat)
+    )
+      return data;
+    const child = this.service.peek(
+      (bot) => bot.intents.find((intent) => intent.child?.appSessionId === chat)?.child,
+    );
+    if (child) return { folder: child.workspace.cwd };
+    return undefined;
   }
 
   /** Stops everything a removed Bot was doing. Its files and folders stay. */

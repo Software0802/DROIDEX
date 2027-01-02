@@ -244,6 +244,17 @@ export function homeGuidance(bot: HomeSettings, skills: string): string {
   return [HOME_GUIDE, userLayer(bot), skills].filter(Boolean).join('\n\n');
 }
 
+/** System prompt for an automation owned by one Bot: its own role, memory and pinned skills alone. */
+export function automationGuidance(bot: HomeSettings, skills: string): string {
+  return [
+    `You are ${botName(bot)}, one of the user's DROIDEX Bots, running one of your scheduled automations in an unattended chat. Follow the scheduled instructions using your role, notes, pinned skills and permissions. Never read or change another Bot's files or any closed Project.`,
+    userLayer(bot),
+    skills,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 /**
  * The settings revision a runtime was given, to tell when a later turn must
  * carry the change. A memory Home saved itself is already in its conversation.

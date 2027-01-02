@@ -104,6 +104,7 @@ export interface CodexSessionInput {
   appDesignSystem?: DesignSystemRef;
   projectRole?: ProjectRole['role'];
   botTools?: BotToolSet;
+  botAutomation?: boolean;
   subsession?: boolean;
   systemPromptAppend?: string;
   disableNativeMemory?: boolean;
@@ -215,6 +216,7 @@ export class CodexSession implements ProviderSession {
   private readonly subsession: boolean;
   private readonly projectAsksFirst?: () => boolean;
   private readonly botTools?: BotToolSet;
+  private readonly botAutomation: boolean;
   private readonly botSandboxPaths: ProviderInteractions['botSandboxPaths'];
   private readonly subsessionSandboxPaths: ProviderInteractions['subsessionSandboxPaths'];
   private botProfiles = false;
@@ -260,6 +262,7 @@ export class CodexSession implements ProviderSession {
     });
     this.projectAsksFirst = input.interactions.projectAsksFirst;
     this.botTools = input.botTools;
+    this.botAutomation = input.botAutomation === true;
     this.botSandboxPaths = () => input.interactions.botSandboxPaths?.();
     this.subsessionSandboxPaths = () => input.interactions.subsessionSandboxPaths?.();
     this.mcpServers = input.mcpServers ?? [];
@@ -397,6 +400,7 @@ export class CodexSession implements ProviderSession {
   // connecting, so opening needs no extra settings acknowledgement.
   async open(resumeId?: string, supportsBotProfiles = false): Promise<void> {
     const botRole = isBotRole(this.role) ? this.role : undefined;
+    const isBotScoped = !!botRole || this.botAutomation;
     const windows = process.platform === 'win32';
     // On macOS/Linux, every subsession needs Codex 0.180+ filesystem deny profiles.
     // On Windows, Codex runs in the DROIDEX.Codex AppContainer (isolating live app data),
@@ -407,8 +411,8 @@ export class CodexSession implements ProviderSession {
     if (needsFilesystemProfile && !supportsBotProfiles) {
       throw new Error(codexSubsessionProfileRefusal(this.client.version));
     }
-    this.botProfiles = !!botRole && supportsBotProfiles;
-    this.subsessionProfiles = !botRole && this.subsession && supportsBotProfiles;
+    this.botProfiles = isBotScoped && supportsBotProfiles;
+    this.subsessionProfiles = !isBotScoped && this.subsession && supportsBotProfiles;
     const usesProfile = this.botProfiles || this.subsessionProfiles;
     const paths = this.botProfiles
       ? this.botSandboxPaths?.()
@@ -426,11 +430,11 @@ export class CodexSession implements ProviderSession {
     if (botRole) {
       this.requireBotTools(botRole);
       await this.requireNoExecutionRules();
-    } else if (this.subsession) {
+    } else if (this.botAutomation || this.subsession) {
       await this.requireNoExecutionRules();
     }
-    const contained = windows || this.role === 'rescue' || botRole !== undefined;
-    if (windows && !botRole && !this.subsession) await this.requireNoExecutionRules();
+    const contained = windows || this.role === 'rescue' || isBotScoped;
+    if (windows && !isBotScoped && !this.subsession) await this.requireNoExecutionRules();
     const config = await effectiveConfig(this.client, this.cwd);
     // A contained session must not open with servers it could not see to turn off.
     if (!config && contained)
@@ -449,7 +453,7 @@ export class CodexSession implements ProviderSession {
       ...outsideServersOff(config, contained, this.cwd).config,
       ...(!windows ? givenServers(config, this.mcpServers) : {}),
       ...skillsOff(this.cwd),
-      ...(windows || botRole ? BOT_THREAD_CONFIG : {}),
+      ...(windows || isBotScoped ? BOT_THREAD_CONFIG : {}),
       ...(windows ? { 'windows.sandbox': 'unelevated', web_search: 'disabled' } : {}),
       ...(paths ? subsessionProfileConfig(paths, this.botProfiles) : {}),
     };

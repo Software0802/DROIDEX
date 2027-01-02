@@ -57,13 +57,15 @@ export interface AutomationRunsOptions {
   persist: (apply: () => void) => Promise<void>;
   /** Serializes, persists, and publishes one store operation. */
   commit: <T>(apply: () => T | Promise<T>) => Promise<T>;
-  launchSession: (command: SessionCreateCommand) => Promise<void>;
+  launchSession: (command: SessionCreateCommand, run: AutomationRun) => Promise<void>;
   closeSession: (appSessionId: string) => Promise<void>;
   /** Resolves the run directory. Isolated worktrees are created after this path is persisted. */
   prepareWorkspace: AutomationWorkspacePreparer;
   createWorkspace: AutomationWorkspaceCreator;
   releaseWorkspace: AutomationWorkspaceReleaser;
   validateSelection: (modelId: string, reasoningEffort: AutomationReasoningEffort) => Promise<void>;
+  /** Refuses a run whose owning Bot was removed. */
+  validateBot?: (botId: string) => void | Promise<void>;
   /** A settled run frees the schedule, so the next wake is recomputed. */
   rearmScheduler: () => void;
   /** Delay between launch retries. Tests shorten it. */
@@ -372,6 +374,7 @@ export class AutomationRuns {
     try {
       assertModelSelection(run.automation);
       await this.options.validateSelection(run.automation.modelId, run.automation.reasoningEffort);
+      if (run.automation.botId) await this.options.validateBot?.(run.automation.botId);
     } catch (error) {
       await this.finish(run.id, 'failed', errMsg(error));
       return;
@@ -450,7 +453,7 @@ export class AutomationRuns {
     run.clientRef = clientRef;
     this.timers.armSessionCreate(runId);
     try {
-      await this.options.launchSession(sessionCommandForRun(run));
+      await this.options.launchSession(sessionCommandForRun(run), run);
     } catch (error) {
       // A launch that was given up on can still reject while a newer one is under way.
       if (this.runById(runId)?.clientRef !== clientRef) return;
@@ -505,6 +508,7 @@ export class AutomationRuns {
             automationTitle: current.automation.title,
             runId: current.id,
             trigger: current.trigger,
+            ...(current.automation.botId ? { botId: current.automation.botId } : {}),
           };
           this.projectRun(current, 'running', now);
         });

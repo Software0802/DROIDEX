@@ -188,7 +188,20 @@ export class BotTasks {
     const items = finding.items.filter((item) => !passedOn.has(item) && !inHand.has(item));
     if (items.length === 0) return [];
     const { title, why, brief, outline, sources } = finding.describe(items);
-    const task = { workspace, key, kind, title, why, isUrgent, outline, sources };
+    const botId = key.startsWith(`${AUTOMATIONS_KEY}:`)
+      ? key.slice(AUTOMATIONS_KEY.length + 1)
+      : undefined;
+    const task = {
+      workspace,
+      key,
+      kind,
+      title,
+      why,
+      isUrgent,
+      outline,
+      sources,
+      ...(botId && { botId }),
+    };
     return [{ task, brief, isOwn: false, weight, items }];
   }
 
@@ -225,14 +238,22 @@ export class BotTasks {
     const known = this.repositories.get(workspace);
     if (known && Date.now() - known.readAt < FRESH_FOR) return;
     const findings = new Map(known?.findings);
-    findings.set(
-      AUTOMATIONS_KEY,
-      failedAutomations(
-        automations.filter(
-          ({ workspaceCwd }) => workspaceCwd && workspaceOf(workspaceCwd) === workspace,
-        ),
-      ),
+    const inWorkspace = automations.filter(
+      ({ workspaceCwd }) => workspaceCwd && workspaceOf(workspaceCwd) === workspace,
     );
+    for (const key of findings.keys())
+      if (key === AUTOMATIONS_KEY || key.startsWith(`${AUTOMATIONS_KEY}:`)) findings.delete(key);
+    const byBot = new Map<string | undefined, Automation[]>();
+    for (const automation of inWorkspace) {
+      const group = byBot.get(automation.botId) ?? [];
+      group.push(automation);
+      byBot.set(automation.botId, group);
+    }
+    if (!byBot.has(undefined)) byBot.set(undefined, []);
+    for (const [botId, group] of byBot) {
+      const key = botId ? `${AUTOMATIONS_KEY}:${botId}` : AUTOMATIONS_KEY;
+      findings.set(key, failedAutomations(group, key));
+    }
     await this.lookOnGitHub(workspace, findings);
     // Turned off or skipped meanwhile.
     if (!this.isAsked || !this.host.wants(workspace)) return;

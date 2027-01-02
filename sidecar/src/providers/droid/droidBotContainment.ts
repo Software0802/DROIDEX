@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import type { McpServerConfig } from '@factory/droid-sdk';
 import type { Autonomy, BotToolSet, DroidProfile } from '@droidex/protocol';
 
 import {
@@ -70,10 +71,13 @@ export function droidBotEnvironment(
   botTools: BotToolSet | undefined,
   cwd: string | undefined,
   profile: DroidProfile | undefined,
+  botAutomation = false,
 ): DroidBotEnvironment | undefined {
-  if (!botTools) return undefined;
-  const role = botToolRole(botTools);
-  if (!role) throw new Error(`Unknown Bot tool set ${botTools}.`);
+  if (!botTools && !botAutomation) return undefined;
+  if (botTools) {
+    const role = botToolRole(botTools);
+    if (!role) throw new Error(`Unknown Bot tool set ${botTools}.`);
+  }
   if (!cwd) throw new Error('This Bot chat has no folder to check, so it was not opened on Droid.');
   const loginHome = droidHome(profile);
   return {
@@ -104,6 +108,16 @@ export async function containDroidBotSession(
       ...OWN_TOOLS[role],
       ...[BOT_MCP_SERVER_NAME, ...botServers(role)].map((name) => `mcp:${name}`),
     ],
+  } as UpdateSessionSettingsParams);
+}
+
+/** Narrows an open Bot-owned automation session on Droid to build tools and its own MCP servers. */
+export async function containDroidBotAutomation(
+  session: Pick<FactorySession, 'updateSettings'>,
+  mcpServers: readonly McpServerConfig[] = [],
+): Promise<void> {
+  await session.updateSettings({
+    restrictToolIds: [...WRITER_BUILD_TOOLS, ...mcpServers.map(({ name }) => `mcp:${name}`)],
   } as UpdateSessionSettingsParams);
 }
 

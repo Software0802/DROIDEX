@@ -310,6 +310,7 @@ function codexSessionInput(
     sessionPurpose: input.sessionPurpose,
     projectRole: input.projectRole,
     botTools: input.botTools,
+    ...(input.botAutomation ? { botAutomation: true } : {}),
     ...(input.subsession ? { subsession: true } : {}),
     extraEnv: input.extraEnv,
     appDesignSystem: input.appDesignSystem,

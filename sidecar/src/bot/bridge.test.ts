@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import {
   BRIDGE_PROTOCOL_VERSION,
@@ -50,6 +51,8 @@ async function bridgedBot(t: TestContext) {
   const opened: { runtime: BotRuntime; service: BotService }[] = [];
   const bots = await Bots.load({
     historyDirectory: h.dir,
+    userDataDirectory: h.dir,
+    dedicatedRoot: { env: { DROIDEX_DATA_ROOT: join(h.dir, 'dedicated') }, profileDir: h.dir },
     publish: (event) => {
       server.broadcast(event);
       h.progressed();
@@ -79,9 +82,8 @@ async function bridgedBot(t: TestContext) {
   });
   await server.ready;
   t.after(async () => {
-    runtime.stop();
+    await bots.close();
     await server.close();
-    await service.idle();
   });
 
   let sent = 0;
@@ -324,7 +326,9 @@ test('a steer sent again after a restart succeeds though its commitment changed,
   assert.ok(sent.type === 'bot.result' && sent.ok);
   await h.runtime.cancelCommitment('c_1', h.runtime.commitment('c_1').detail.revision);
 
-  const reopened = await BotService.open(h.dir, () => undefined);
+  const reopened = await BotService.open(h.dir, () => undefined, undefined, {
+    storePath: h.service.ownData().record,
+  });
   const { seq } = reopened.snapshot();
   const repeated = await handlerFor(reopened)(steer);
   assert.deepEqual(repeated, { type: 'bot.result', requestId: 'steer', ok: true, seq });
@@ -350,7 +354,9 @@ test('a Pause or Resume sent again after a restart does not undo the newer one',
   assert.equal(await send(h.service, 'bot.pause', 'p2'), false);
   assert.equal(await send(h.service, 'bot.pause', 'p3'), true);
 
-  const reopened = await BotService.open(h.dir, () => undefined);
+  const reopened = await BotService.open(h.dir, () => undefined, undefined, {
+    storePath: h.service.ownData().record,
+  });
   assert.equal(await send(reopened, 'bot.resume', 'r1'), true);
   assert.equal(await send(reopened, 'bot.resume', 'r2'), false);
 });
@@ -447,7 +453,9 @@ test('no command sent again after a restart changes what Bot saved', async (t) =
     sent.push(command);
   }
 
-  const reopened = await BotService.open(h.dir, () => undefined);
+  const reopened = await BotService.open(h.dir, () => undefined, undefined, {
+    storePath: h.service.ownData().record,
+  });
   const saved = reopened.readRecord();
   for (const command of sent) {
     await handlerWithoutDelivery(reopened, h.host.host)(command);

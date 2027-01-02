@@ -19,6 +19,7 @@ function configure() {
   for (const key of Object.keys(process.env))
     if (/^(DROIDEX_|BRIDGE_)/.test(key)) delete process.env[key];
   process.env.DROIDEX_USER_DATA_DIR = data;
+  process.env.DROIDEX_PROFILE_CHANNEL = 'dev';
   process.env.DROIDEX_DISABLE_USAGE_ANALYTICS = '1';
   for (const [key, dir] of Object.entries({
     appData: support,

@@ -49,6 +49,8 @@ export interface AutomationCatalogOptions {
   sessionContext: (appSessionId: string) => Promise<AutomationSessionContext | null>;
   runs: AutomationRunCascade;
   attachments: AutomationAttachments;
+  /** Optional per-Bot attachment store selector; falls back to `attachments`. */
+  attachmentsFor?: (botId?: string) => Pick<AutomationAttachments, 'snapshot'>;
 }
 
 /**
@@ -160,8 +162,10 @@ export class AutomationCatalog {
         assertModelSelection(normalized);
         await this.options.validateSelection(normalized.modelId, normalized.reasoningEffort);
       }
-      if (patch.files !== undefined)
-        normalized.files = await this.options.attachments.snapshot(normalized.files);
+      if (patch.files !== undefined) {
+        const store = this.options.attachmentsFor?.(current.botId) ?? this.options.attachments;
+        normalized.files = await store.snapshot(normalized.files);
+      }
       const now = this.options.now();
       const scheduleChanged = patch.schedule !== undefined || patch.timezone !== undefined;
       const enabledChanged = patch.enabled !== undefined;
@@ -214,7 +218,8 @@ export class AutomationCatalog {
       assertModelSelection(normalized);
       await this.options.validateSelection(normalized.modelId, normalized.reasoningEffort);
     }
-    normalized.files = await this.options.attachments.snapshot(normalized.files);
+    const store = this.options.attachmentsFor?.(botId) ?? this.options.attachments;
+    normalized.files = await store.snapshot(normalized.files);
     const automation = {
       ...createAutomationRecord(normalized, this.options.now()),
       ...(botId && { botId }),

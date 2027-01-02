@@ -12,6 +12,7 @@
 // versioned; bump it when the stored shape changes.
 
 import type { SessionSummary, TranscriptEvent } from '@droidex/protocol';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { getLocalStorage } from './localStorage';
 
 const SESSION_SNAPSHOT_STORAGE_KEY = 'droid-session-snapshot-v2';
@@ -180,6 +181,7 @@ export function saveSessionSnapshot({
     const byId: Partial<Record<string, SessionSummary>> = sessions;
     let list: SessionSummary[] = [];
     for (const id of sessionOrder.slice(0, MAX_SNAPSHOT_SESSIONS)) {
+      if (isRemoteSessionId(id)) continue;
       const summary = byId[id];
       if (summary) list.push(summary);
     }
@@ -197,7 +199,11 @@ export function saveSessionSnapshot({
         .map((summary) => summary.appSessionId)
         .filter((id) => confirmed.has(id)),
     };
-    if (activeTranscript && activeTranscript.events.length > 0) {
+    if (
+      activeTranscript &&
+      !isRemoteSessionId(activeTranscript.appSessionId) &&
+      activeTranscript.events.length > 0
+    ) {
       const events = boundTranscriptEvents(activeTranscript.events);
       if (events.length > 0) {
         payload.transcript = { appSessionId: activeTranscript.appSessionId, events };

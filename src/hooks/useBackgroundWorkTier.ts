@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { useDocumentVisible } from './useDocumentVisible';
 import { useStoreDispatch, useStoreSelector } from './useStore';
 import { chatsOnScreen, sameEntries } from '../features/tabs/tabStrip';
@@ -28,12 +29,18 @@ const VISIBLE_ON_MAINS: PowerState = { windowVisible: true, onBattery: false };
 export function useBackgroundWorkTier(): void {
   const documentVisible = useDocumentVisible();
   const botChat = useBotHomeChat() ?? null;
-  const activeAppSessionId = useStoreSelector((state) =>
-    state.chatsCovered ? botChat : state.activeAppSessionId,
-  );
+  const activeAppSessionId = useStoreSelector((state) => {
+    const candidate = state.chatsCovered ? botChat : state.activeAppSessionId;
+    return candidate && !isRemoteSessionId(candidate) ? candidate : null;
+  });
   // Sorted so that rearranging tiles is not a change in what is on screen.
   const visibleAppSessionIds = useStoreSelector(
-    (state) => (state.chatsCovered ? (botChat ? [botChat] : []) : [...chatsOnScreen(state)].sort()),
+    (state) =>
+      state.chatsCovered
+        ? botChat
+          ? [botChat]
+          : []
+        : [...chatsOnScreen(state)].filter((id) => !isRemoteSessionId(id)).sort(),
     sameEntries,
   );
   const focusedAppSessionId =

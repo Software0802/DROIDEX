@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  isRemoteSessionId,
+  makeRemoteSessionId,
+  parseRemoteSessionId,
+  type SharedSessionSummary,
+} from '../../../packages/remote/src/computer';
+import { composerDraftKey } from '../composer-drafts/composerDrafts';
+import { initialState, reducer } from '../../hooks/useStore';
+import { sessionSummary } from '../../test/sessionSummary';
+import { rewriteRemoteTranscriptEvent } from './remoteHistory';
+import { buildRemoteWorkspaceSections } from './remoteSessions';
+
+const HOST_PIN_A = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const HOST_PIN_B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+
+function sharedSummary(
+  appSessionId: string,
+  overrides: Partial<SharedSessionSummary> = {},
+): SharedSessionSummary {
+  return {
+    appSessionId,
+    title: 'Shared Task',
+    cwd: 'C:\\Users\\dev\\我的 项目\\测试 目录',
+    provider: 'codex',
+    phase: 'intake',
+    createdAt: 1_000,
+    updatedAt: 2_000,
+    ...overrides,
+  };
+}
+
+test('remote session IDs scope cleanly per host and isolate same-named workspaces, sessions, and drafts', () => {
+  const localId = 'same-session-id';
+  const remoteIdA = makeRemoteSessionId(HOST_PIN_A, localId);
+  const remoteIdB = makeRemoteSessionId(HOST_PIN_B, localId);
+
+  assert.equal(isRemoteSessionId(localId), false);
+  assert.equal(isRemoteSessionId(remoteIdA), true);
+  assert.deepEqual(parseRemoteSessionId(remoteIdA), {
+    hostPin: HOST_PIN_A,
+    appSessionId: localId,
+  });
+  assert.notEqual(remoteIdA, remoteIdB);
+  assert.notEqual(composerDraftKey(localId, null), composerDraftKey(remoteIdA, null));
+  assert.notEqual(composerDraftKey(remoteIdA, null), composerDraftKey(remoteIdB, null));
+
+  let state = reducer(initialState, {
+    type: 'SESSION_LIST',
+    sessions: [
+      sessionSummary(localId, {
+        title: '同名会话',
+        cwd: '/work/我的 项目/测试 目录',
+        updatedAt: 3_000,
+      }),
+    ],
+    catalogComplete: true,
+  });
+
+  state = reducer(state, {
+    type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+    hostSessions: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        sessions: [
+          sharedSummary(localId, {
+            title: '同名会话',
+            cwd: 'C:\\work\\我的 项目\\测试 目录',
+            updatedAt: 4_000,
+          }),
+        ],
+      },
+      {
+        hostPin: HOST_PIN_B,
+        hostName: 'Windows-B',
+        sessions: [
+          sharedSummary(localId, {
+            title: '同名会话',
+            cwd: 'D:\\work\\我的 项目\\测试 目录',
+            updatedAt: 5_000,
+          }),
+        ],
+      },
+    ],
+  });
+
+  // Independent drafts for all three sessions with the exact same local ID & title.
+  state = reducer(state, {
+    type: 'COMPOSER_EDIT',
+    key: composerDraftKey(localId, null)!,
+    update: () => ({ text: '本机草稿' }),
+  });
+  state = reducer(state, {
+    type: 'COMPOSER_EDIT',
+    key: composerDraftKey(remoteIdA, null)!,
+    update: () => ({ text: '主机 A 草稿' }),
+  });
+  state = reducer(state, {
+    type: 'COMPOSER_EDIT',
+    key: composerDraftKey(remoteIdB, null)!,
+    update: () => ({ text: '主机 B 草稿' }),
+  });
+
+  assert.equal(state.composerDrafts[composerDraftKey(localId, null)!]?.text, '本机草稿');
+  assert.equal(state.composerDrafts[composerDraftKey(remoteIdA, null)!]?.text, '主机 A 草稿');
+  assert.equal(state.composerDrafts[composerDraftKey(remoteIdB, null)!]?.text, '主机 B 草稿');
+
+  // Local catalog refresh must never prune remote sessions or their drafts.
+  state = reducer(state, {
+    type: 'SESSION_LIST',
+    sessions: [
+      sessionSummary(localId, {
+        title: '同名会话',
+        cwd: '/work/我的 项目/测试 目录',
+        updatedAt: 3_500,
+      }),
+    ],
+    catalogComplete: true,
+  });
+  assert.ok(state.sessions[remoteIdA]);
+  assert.ok(state.sessions[remoteIdB]);
+  assert.equal(state.composerDrafts[composerDraftKey(remoteIdA, null)!]?.text, '主机 A 草稿');
+  assert.equal(state.composerDrafts[composerDraftKey(remoteIdB, null)!]?.text, '主机 B 草稿');
+
+  // Remote workspace sections keep Chinese names with spaces and distinct host-scoped keys.
+  const remoteOnly = [state.sessions[remoteIdA], state.sessions[remoteIdB]];
+  const sections = buildRemoteWorkspaceSections(remoteOnly, state.remoteSessions);
+  assert.equal(sections.length, 2);
+  assert.equal(sections[0].name, '测试 目录');
+  assert.equal(sections[0].hostName, 'Windows-A');
+  assert.equal(sections[1].name, '测试 目录');
+  assert.equal(sections[1].hostName, 'Windows-B');
+  assert.notEqual(sections[0].key, sections[1].key);
+});
+
+test('revoking a viewed remote session or switching hosts returns cleanly to New chat', () => {
+  const remoteIdA = makeRemoteSessionId(HOST_PIN_A, 'win-chat-1');
+  const remoteIdB = makeRemoteSessionId(HOST_PIN_B, 'win-chat-2');
+
+  let state = reducer(initialState, {
+    type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+    hostSessions: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        sessions: [sharedSummary('win-chat-1', { awaitingHostApproval: true })],
+      },
+    ],
+  });
+  state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: remoteIdA });
+  assert.equal(state.activeAppSessionId, remoteIdA);
+  assert.equal(state.remoteSessions[remoteIdA]?.awaitingHostApproval, true);
+
+  // Per-session unshare while viewing -> disappears immediately and returns to ordinary New chat.
+  state = reducer(state, {
+    type: 'REMOTE_SESSION_REVOKED',
+    hostPin: HOST_PIN_A,
+    appSessionId: 'win-chat-1',
+    reason: 'session_unshared',
+  });
+  assert.equal(state.sessions[remoteIdA], undefined);
+  assert.equal(state.remoteSessions[remoteIdA], undefined);
+  assert.equal(state.activeAppSessionId, null);
+  assert.equal(state.draftChat, null);
+  assert.equal(state.mainView, 'session');
+
+  // Switch from host A to host B -> no stale sessions or transcripts leak across hosts.
+  state = reducer(state, {
+    type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+    hostSessions: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        sessions: [sharedSummary('win-chat-1')],
+      },
+    ],
+  });
+  state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: remoteIdA });
+  const eventA = rewriteRemoteTranscriptEvent(remoteIdA, 'win-chat-1', {
+    id: 'msg-1',
+    appSessionId: 'win-chat-1',
+    sourceSessionId: 'win-chat-1',
+    role: 'primary',
+    ts: 1_000,
+    kind: 'text',
+    text: '来自主机 A',
+  });
+  assert.ok(eventA);
+  assert.equal(eventA.appSessionId, remoteIdA);
+  state = reducer(state, { type: 'SESSION_TRANSCRIPT', event: eventA });
+
+  state = reducer(state, {
+    type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+    hostSessions: [
+      {
+        hostPin: HOST_PIN_B,
+        hostName: 'Windows-B',
+        sessions: [sharedSummary('win-chat-2', { title: '主机 B 会话' })],
+      },
+    ],
+  });
+
+  assert.equal(state.sessions[remoteIdA], undefined);
+  assert.equal(state.transcripts[remoteIdA], undefined);
+  assert.equal(state.activeAppSessionId, null);
+  assert.equal(state.draftChat, null);
+  assert.ok(state.sessions[remoteIdB]);
+  assert.equal(state.remoteSessions[remoteIdB]?.hostName, 'Windows-B');
+});

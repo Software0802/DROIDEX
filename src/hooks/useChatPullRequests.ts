@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { useStoreApi, useStoreDispatch, useStoreSelector, type AppState } from './useStore';
 import { isChatHidden } from '../lib/chatMetadata';
 import { ChatPullRequestDiscovery } from '../lib/chatPullRequests';
@@ -25,7 +26,11 @@ export function createTargetKeySelector() {
     key = JSON.stringify([
       active,
       Object.values(sessions)
-        .filter((session) => !isChatHidden(state.chatMetadata[session.appSessionId]))
+        .filter(
+          (session) =>
+            !isRemoteSessionId(session.appSessionId) &&
+            !isChatHidden(state.chatMetadata[session.appSessionId]),
+        )
         .map((session) => [session.appSessionId, session.cwd])
         .sort(),
     ]);
@@ -55,6 +60,7 @@ export function useChatPullRequests() {
       );
       return Object.values(state.sessions).filter(
         ({ appSessionId, projectTools }) =>
+          !isRemoteSessionId(appSessionId) &&
           !isChatHidden(state.chatMetadata[appSessionId]) &&
           (!projectTools || followed.has(appSessionId)),
       );

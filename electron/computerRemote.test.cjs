@@ -136,7 +136,7 @@ export async function createComputerRemoteHost({ load, save, policy, changed }) 
   };
 }
 
-export async function createComputerRemoteClient({ load, save, changed }) {
+export async function createComputerRemoteClient({ load, save, changed, onSessionsChanged, onHostCleared }) {
   const stored = await load();
   const state = stored ? JSON.parse(stored) : { clientPrivateKey: 'secret-client-key', pairedHosts: [] };
   const snap = () => ({ pairedHosts: state.pairedHosts, outgoingPairing: null });
@@ -146,17 +146,28 @@ export async function createComputerRemoteClient({ load, save, changed }) {
       state.pairedHosts.push({ hostPin: 'host-pin', hostName: 'WinHost', endpoint: invite, pairedAt: 1, lastConnectedAt: 1, status: 'connected' });
       await save(JSON.stringify(state));
       changed?.(snap());
+      onSessionsChanged?.('host-pin', 'WinHost', [{ appSessionId: 'win-1', title: 'Win Chat', cwd: 'C:\\\\work', provider: 'codex', phase: 'intake', createdAt: 1, updatedAt: 2 }]);
       return snap();
     },
     cancelOutgoingPairing: snap,
     async connectHost() { return snap(); },
+    disconnectHost(hostPin) {
+      onHostCleared?.(hostPin, 'disconnected');
+      changed?.(snap());
+      return snap();
+    },
     async resumeHosts() {},
     async removeHost(hostPin) {
       state.pairedHosts = state.pairedHosts.filter((h) => h.hostPin !== hostPin);
       await save(JSON.stringify(state));
+      onHostCleared?.(hostPin, 'removed');
       changed?.(snap());
       return snap();
     },
+    async loadHistory(_hostPin, appSessionId) { return { transcripts: [{ id: 't1', appSessionId }] }; },
+    async subscribeSession() { return { generation: 'g1', seq: 0, replayed: [], awaitingHostApproval: false }; },
+    unsubscribeSession() {},
+    async sendMessage() {},
     async close() {},
   };
 }
@@ -285,6 +296,15 @@ test('computerRemote encrypts vault via safeStorage, persists across restart, an
   await instance.handlers.get('computer-remote-pair-invite')({
     invite: 'https://win.tailnet.ts.net',
   });
+
+  // Paired host sessions list reflects pushed sessions, and disconnect clears them cleanly.
+  const listedRemote = await instance.handlers.get('computer-remote-sessions-list')();
+  assert.equal(listedRemote.length, 1);
+  assert.equal(listedRemote[0].hostName, 'WinHost');
+  assert.equal(listedRemote[0].sessions[0].appSessionId, 'win-1');
+
+  await instance.handlers.get('computer-remote-disconnect-host')({ hostPin: 'host-pin' });
+  assert.deepEqual(await instance.handlers.get('computer-remote-sessions-list')(), []);
 
   // Confirm raw ciphertext on disk contains zero plaintext keys or names.
   const rawVault = await fs.readFile(path.join(dir, 'remote-pairing.bin'), 'utf8');

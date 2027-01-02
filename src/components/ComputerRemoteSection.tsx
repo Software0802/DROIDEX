@@ -433,6 +433,19 @@ export function ComputerRemoteSection() {
                 description={host.error ? `${host.endpoint} · ${host.error}` : host.endpoint}
               >
                 <StatusText tone={link.tone}>{link.label}</StatusText>
+                {host.status === 'connected' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={activeBusy}
+                    aria-label={`Disconnect ${host.hostName}`}
+                    onClick={() => {
+                      void run(() => api.disconnectComputerRemoteHost(host.hostPin));
+                    }}
+                  >
+                    Disconnect
+                  </Button>
+                )}
                 {(host.status === 'disconnected' || host.status === 'error') && (
                   <Button
                     variant="ghost"

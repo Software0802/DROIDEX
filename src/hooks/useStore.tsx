@@ -227,6 +227,12 @@ import {
   reduceSessionHistoryLoadingOlder,
   reduceSessionRestoreStart,
 } from './storeSessionRestore';
+import {
+  reduceRemoteSessions,
+  type RemoteSessionMeta,
+  type RemoteSessionsAction,
+} from '../features/remote/remoteSessions';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 
 export type { ImagePasteQuality } from '../lib/images';
 export type { StoreContextValue } from './storeContext';
@@ -277,6 +283,8 @@ export interface AppState {
 
   // Sessions domain
   sessions: Record<string, SessionSummary>;
+  /** Metadata for sessions hosted on paired remote computers, keyed by scoped remote session ID. */
+  remoteSessions: Partial<Record<string, RemoteSessionMeta>>;
   sessionOrder: string[];
   // Ids vouched for by the last authoritative listing: the boot snapshot
   // before the first SESSION_LIST, then the sessions of the most recent
@@ -666,6 +674,7 @@ export type Action =
       turnRange?: TranscriptTurnRange;
     }
   | { type: 'SESSION_HISTORY_LOADING_OLDER'; appSessionId: string }
+  | RemoteSessionsAction
 
   // UI
   | { type: 'SET_ACTIVE_SESSION'; id: string | null }
@@ -758,10 +767,14 @@ export type Action =
 const initialCustomThemes = loadCustomThemes();
 
 const persistedUiState = loadPersistedUiState();
+const restoredActiveAppSessionId =
+  persistedUiState.activeAppSessionId && !isRemoteSessionId(persistedUiState.activeAppSessionId)
+    ? persistedUiState.activeAppSessionId
+    : null;
 const sessionSnapshot = loadSessionSnapshot();
-const restoredTabStrip = loadTabStrip();
+const restoredTabStrip = withoutChats(loadTabStrip(), isRemoteSessionId);
 const restoresNewChat =
-  (persistedUiState.mainView ?? 'session') === 'session' && !persistedUiState.activeAppSessionId;
+  (persistedUiState.mainView ?? 'session') === 'session' && !restoredActiveAppSessionId;
 
 /** A Settings destination outside the normal navigation flow. */
 export type SettingsRequest =
@@ -798,9 +811,10 @@ export const initialState: AppState = {
   pullRequestUpdates: {},
   connection: 'idle',
   sessions: sessionSnapshot?.sessions ?? {},
+  remoteSessions: {},
   sessionOrder: sessionSnapshot?.sessionOrder ?? [],
   listConfirmedSessionIds: sessionSnapshot?.listConfirmedSessionIds ?? null,
-  activeAppSessionId: persistedUiState.activeAppSessionId ?? null,
+  activeAppSessionId: restoredActiveAppSessionId,
   sessionLastSeen: loadSessionLastSeen(),
   chatsCovered: false,
   unreadMark: null,
@@ -1164,6 +1178,7 @@ type RemainingAction = Exclude<
   | PrInboxAction
   | TabAction
   | AgentSettingsAction
+  | RemoteSessionsAction
   | InlineReducerAction
 >;
 // Compile-time guard: fails if a new Action variant is not assigned to a family above.
@@ -1932,8 +1947,16 @@ function reduceWorkspaceAndPrefs(state: AppState, action: Action): AppState | un
   }
 }
 
+const REMOTE_SESSION_ACTIONS: readonly RemoteSessionsAction['type'][] = [
+  'REMOTE_HOSTS_SESSIONS_SYNC',
+  'REMOTE_SESSION_REVOKED',
+  'REMOTE_SESSION_UPDATED',
+  'REMOTE_SESSION_APPROVAL',
+];
+
 function reduceCoreDomainAction(state: AppState, action: Action): AppState | undefined {
   if (action.type === 'BATCH') return reduceStoreActionBatch(state, action.actions, reducer);
+  if (isActionIn(action, REMOTE_SESSION_ACTIONS)) return reduceRemoteSessions(state, action);
   if (action.type === 'SETTINGS_UPDATES_UNANSWERED')
     return reduceAgentSettings(abandonForks(state, action.resentRequestIds), action);
   if (isActionIn(action, SIDE_CHAT_ACTIONS)) return reduceSideChats(state, action);

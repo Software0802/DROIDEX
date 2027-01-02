@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { isRemoteSessionId } from '../../../packages/remote/src/computer';
 import { useStoreSelector } from '../../hooks/useStore';
 import { reportDrafting } from '../../lib/commands';
 
@@ -21,13 +22,14 @@ export function usePromptPredictions(
   const predictions = useStoreSelector((state) =>
     appSessionId ? state.promptPredictions[appSessionId] : undefined,
   );
+  const isRemote = isRemoteSessionId(appSessionId);
   useEffect(() => {
-    if (!settings?.[setting] || !appSessionId || !drafting) return;
+    if (isRemote || !settings?.[setting] || !appSessionId || !drafting) return;
     reportDrafting(appSessionId, true);
     // Only the composer that began a draft ends it: another window may hold one.
     return () => {
       reportDrafting(appSessionId, false);
     };
-  }, [settings, setting, appSessionId, drafting]);
-  return free && !drafting ? (predictions ?? NONE) : NONE;
+  }, [isRemote, settings, setting, appSessionId, drafting]);
+  return !isRemote && free && !drafting ? (predictions ?? NONE) : NONE;
 }

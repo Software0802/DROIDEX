@@ -147,6 +147,37 @@ const invokeContract = [
     { invite: 'droidex-pair:v1:abc', deviceName: 'Mac' },
   ],
   ['cancelComputerRemotePairing', [], 'computer-remote-cancel-pairing', undefined],
+  [
+    'disconnectComputerRemoteHost',
+    ['host-pin-1'],
+    'computer-remote-disconnect-host',
+    { hostPin: 'host-pin-1' },
+  ],
+  ['listComputerRemoteSessions', [], 'computer-remote-sessions-list', undefined],
+  [
+    'loadComputerRemoteHistory',
+    ['host-pin-1', 'sess-1', { cursor: 'c1', limit: 50 }],
+    'computer-remote-session-history',
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1', cursor: 'c1', limit: 50 },
+  ],
+  [
+    'subscribeComputerRemoteSession',
+    ['host-pin-1', 'sess-1', 4],
+    'computer-remote-session-subscribe',
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1', afterSeq: 4 },
+  ],
+  [
+    'unsubscribeComputerRemoteSession',
+    ['host-pin-1', 'sess-1'],
+    'computer-remote-session-unsubscribe',
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1' },
+  ],
+  [
+    'sendComputerRemoteMessage',
+    ['host-pin-1', 'sess-1', '你好', 'msg-1'],
+    'computer-remote-session-send',
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1', text: '你好', clientMessageId: 'msg-1' },
+  ],
   ['getRemoteSessionPolicy', [], 'computer-remote-policy-get', undefined],
   [
     'setRemoteSessionShared',

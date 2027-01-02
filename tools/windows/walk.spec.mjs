@@ -510,23 +510,30 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
       await shot(page, '1-bots');
     });
 
-    await test.step('the automation runs when it is due', async () => {
-      await page.getByTestId('automations-nav').click();
-      await expect(page.getByText('Synthetic Bot automation').first()).toBeVisible();
-      await shot(page, '2-automation-scheduled');
-      await expect
-        .poll(() => turnWith('SYNTHETIC_AUTOMATION_EXECUTE'), { timeout: 120_000 })
-        .toBeTruthy();
-      await shot(page, '3-automation-ran');
-    });
-
     await test.step('the Bot resumes after a restart', async () => {
       await app.close();
       ({ app, page } = await launch());
       await page.getByRole('button', { name: /^Bots(?:,|$)/ }).first().click();
       await sendTo(page, 'Bot', 'SYNTHETIC_RESUME_A');
       await expect.poll(() => turnWith('SYNTHETIC_RESUME_A'), { timeout: 60_000 }).toBeTruthy();
-      await shot(page, '4-bot-resumed');
+      await shot(page, '2-bot-resumed');
+    });
+
+    await test.step('the automation runs when it is due', async () => {
+      await page.getByTestId('automations-nav').click();
+      await expect(page.getByText('Synthetic Bot automation').first()).toBeVisible();
+      await shot(page, '3-automation-scheduled');
+      const failed = page.getByText(/^Failed/).first();
+      await expect
+        .poll(async () => !!turnWith('SYNTHETIC_AUTOMATION_EXECUTE') || (await failed.isVisible()), {
+          timeout: 120_000,
+        })
+        .toBe(true);
+      if (await failed.isVisible()) {
+        await failed.hover();
+        throw new Error(`The automation failed: ${await page.getByRole('tooltip').innerText()}`);
+      }
+      await shot(page, '4-automation-ran');
     });
   } catch (error) {
     await shot(page, 'failed');

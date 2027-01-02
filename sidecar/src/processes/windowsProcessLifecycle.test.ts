@@ -15,7 +15,13 @@ import { defaultCommandRunner } from './processTree.js';
 
 const windowsOnly = { skip: process.platform !== 'win32', timeout: 25_000 };
 
-function runNode(t: TestContext, code: string, cwd?: string, graceful = false, registerCleanup = true) {
+function runNode(
+  t: TestContext,
+  code: string,
+  cwd?: string,
+  graceful = false,
+  registerCleanup = true,
+) {
   const child = spawn(process.execPath, ['-e', code], {
     cwd,
     stdio: ['pipe', 'pipe', 'inherit'],

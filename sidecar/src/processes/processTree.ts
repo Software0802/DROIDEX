@@ -55,6 +55,19 @@ export function defaultCommandRunner(
       },
     );
     if (process.platform === 'win32') {
+      let pending = '';
+      child.stderr?.on('data', (chunk: Buffer) => {
+        pending += chunk.toString();
+        const lines = pending.split(/\r?\n/);
+        pending = lines.pop() ?? '';
+        for (const line of lines) {
+          if (/^DROIDEX_TIMING_(POWERSHELL_READY|CIM_START|CIM_END)$/.test(line)) {
+            console.info(
+              `[windows-command] ${operation ?? 'process-command'} ${line} elapsedMs=${Math.round(performance.now() - started)}`,
+            );
+          }
+        }
+      });
       child.once('close', (code, exitSignal) => {
         console.info(
           `[windows-command] ${operation ?? 'process-command'} durationMs=${Math.round(performance.now() - started)} code=${code ?? 'null'} signal=${exitSignal ?? 'null'} killed=${child.killed}`,

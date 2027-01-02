@@ -1,0 +1,127 @@
+name: Mac preview rehearsal
+
+on:
+  pull_request:
+    branches: [integration/droiedx]
+    paths:
+      - .github/workflows/mac-preview.yml
+      - tools/preview/**
+  push:
+    branches: [preview/macos-arm64]
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  PLAYWRIGHT_SKIP_BROWSER_GC: '1'
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
+jobs:
+  package:
+    if: github.repository == 'Software0802/DROIDEX' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    # macos-26 arm64 repeatedly failed to acquire a runner.
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source identity
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          if [ "$EVENT_NAME" = push ]; then
+            git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/integration/droiedx
+          fi
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install locked dependencies and Chromium headless shell
+        run: |
+          npm ci
+          npm ci --prefix sidecar
+          node node_modules/electron/install.js
+          test -d node_modules/electron/dist/Electron.app || { echo 'Electron 本体缺失' >&2; exit 1; }
+          npx playwright install --only-shell chromium
+      - name: Build prerequisites
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          npm run electron:rebuild
+          npm run sparkle:prepare
+          npm run assets:build
+          npm run build
+          npm run simulator:build
+          npm run canvas:runtime -- arm64
+          test -f native/sparkle-updater/build/Release/sparkle_updater.node
+          test -f electron/dist/simulator-trace/simulator-trace
+          test -f electron/dist/simulator-trace/listener.dylib
+      - name: Build candidate and hidden test copy
+        run: |
+          node tools/preview/build.cjs "$SOURCE_SHA" 0
+          node tools/preview/build.cjs "$SOURCE_SHA" 0 --probe
+      - name: Verify and package
+        run: |
+          version="$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")"
+          test "$version" = 45.8.2
+          name="electron-v${version}-darwin-arm64.zip"
+          base="https://github.com/electron/electron/releases/download/v${version}"
+          curl --fail --location --silent --show-error "$base/$name" -o "$RUNNER_TEMP/$name"
+          curl --fail --location --silent --show-error "$base/SHASUMS256.txt" -o "$RUNNER_TEMP/SHASUMS256.txt"
+          awk -v name="$name" '
+            $2 == "*" name || $2 == name {
+              if (length($1) != 64 || $1 !~ /^[[:xdigit:]]+$/) exit 1
+              count++; digest = $1
+            }
+            END {
+              if (count != 1) { print "Expected exactly one checksum for " name > "/dev/stderr"; exit 1 }
+              print digest "  " name
+            }
+          ' "$RUNNER_TEMP/SHASUMS256.txt" > "$RUNNER_TEMP/electron-checksum.txt"
+          (cd "$RUNNER_TEMP" && shasum -a 256 -c electron-checksum.txt)
+          unzip -p "$RUNNER_TEMP/$name" 'Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework' > "$RUNNER_TEMP/electron-reference"
+          ELECTRON_REFERENCE="$RUNNER_TEMP/electron-reference" bash tools/preview/cloud-package.sh "$SOURCE_SHA" 0
+      - name: Upload verified preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: droidex-dev-macos-arm64-preview
+          path: |
+            release/cloud-delivery/candidate.zip
+            release/cloud-delivery/SHA256SUMS
+            release/cloud-delivery/BUILD-INFO.txt
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload test-only probe and scripts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-preview-test-only
+          path: release/cloud-test/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  rehearsal:
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: droidex-dev-macos-arm64-preview
+          path: ${{ runner.temp }}/delivery
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-preview-test-only
+          path: ${{ runner.temp }}/test
+      - name: Rehearse in isolation without a checkout
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash "$RUNNER_TEMP/test/cloud-rehearsal.sh" "$RUNNER_TEMP/delivery" "$RUNNER_TEMP/test" "$SOURCE_SHA"

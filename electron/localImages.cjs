@@ -2,7 +2,7 @@
  * Local image source for the renderer.
  *
  * The renderer runs from http://localhost in dev and file:// when packaged, so
- * an `<img src="/Users/me/shot.png">` either 404s or resolves against the wrong
+ * an `<img src="/absolute/path/shot.png">` either 404s or resolves against the wrong
  * root. Transcript images (assistant markdown, pasted attachments) therefore go
  * through the `droidex-img://` scheme, whose URLs carry the absolute path in a
  * query parameter so Chromium never path-normalizes it.

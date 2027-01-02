@@ -6,8 +6,28 @@ data folder. It refuses uncommitted changes outside `tools/preview`.
 
 ## Replacing an installed preview
 
-Verify the new build (version, signature, startup), and replace only once the user
-agrees. The replacement waits for the user to quit, so all they do is quit and open:
+Download the Actions artifact for the reviewed fork run. In the downloaded folder,
+run `shasum -a 256 -c SHA256SUMS` and compare `source_commit` in `BUILD-INFO.txt`
+with the reviewed integration commit. Unzip `candidate.zip` and verify that the
+app's ASAR contains the same `previewSource`, then verify its version and signature:
+
+```sh
+ditto -x -k candidate.zip .
+sha='<reviewed full commit SHA>'
+grep -a -q "\"previewSource\": *\"$sha\"" 'DROIDEX Dev.app/Contents/Resources/app.asar' && echo 'Commit matches'
+plutil -extract CFBundleShortVersionString raw -o - 'DROIDEX Dev.app/Contents/Info.plist'
+codesign --verify --deep --strict 'DROIDEX Dev.app'
+```
+
+The artifact expires after seven days; it is not encrypted. Its BUILD-INFO.txt
+records the run, source, ZIP hash and cloud checks. Verify the ZIP hash against
+both SHA256SUMS and BUILD-INFO.txt; the full scan is not repeated offline.
+
+The installed preview.12 uses fork commit `f682351da47241873a20b6726c430639805589d4`.
+The cloud workflow currently builds preview.0 for rehearsal only.
+
+Replace only once the user agrees. The replacement waits for the user to quit, so
+all they do is quit and open:
 
 ```
 tools/preview/start-replace.sh "<installed .app>" "<new .app>" <version> <full commit sha> "<data folder>" "<log file>"

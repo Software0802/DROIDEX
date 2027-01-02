@@ -331,6 +331,24 @@ test(
     });
     const w5FirstSessionId = env.projects.leadRecord(id).tasks[4].workers[0].appSessionId;
     assert.ok(w5FirstSessionId);
+    const w5WorkerId = env.projects.leadRecord(id).tasks[4].workers[0].id;
+    const releaseWorker = env.projects.releaseWorker.bind(env.projects);
+    t.mock.method(
+      env.projects,
+      'releaseWorker',
+      async (
+        projectId: Parameters<typeof env.projects.releaseWorker>[0],
+        workerId: Parameters<typeof env.projects.releaseWorker>[1],
+        state: Parameters<typeof env.projects.releaseWorker>[2],
+        ended: Parameters<typeof env.projects.releaseWorker>[3],
+        options: Parameters<typeof env.projects.releaseWorker>[4],
+      ) => {
+        if (projectId === id && workerId === w5WorkerId && state === 'paused') {
+          await env.projects.setLook(id, { pinned: true });
+        }
+        return releaseWorker(projectId, workerId, state, ended, options);
+      },
+    );
     clock.advance(600); // 600ms active before crash
     const w5Relaunched = waitForProjectState(env.projects, id, () => {
       const worker = env.projects.leadRecord(id).tasks[4].workers[0];
@@ -365,7 +383,6 @@ test(
     });
     const w5Gate3 = w5Attempt3.deferTurnFinish();
     codexQueue.push(w5Attempt3);
-    const w5WorkerId = env.projects.leadRecord(id).tasks[4].workers[0].id;
     await callLead('start_agent', {
       task: 'T5',
       worker: w5WorkerId,

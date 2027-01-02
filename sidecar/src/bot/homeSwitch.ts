@@ -337,10 +337,11 @@ export class BotHomeSwitch {
     if (current !== undefined && hasWorkIn(bot, current)) return;
     const isOpened = active !== undefined && this.host.exists(active.appSessionId);
     try {
-      const folder = await this.host.homeFolder(botName(bot), current);
-      if (folder === current) return;
-      await this.service.placeHome(folder, isOpened ? newHomeSegment(active.login) : undefined);
-      if (isOpened) this.close(active.appSessionId);
+      const moved = await this.service.relocateHome(
+        (existing) => this.host.homeFolder(botName(bot), existing),
+        isOpened ? newHomeSegment(active.login) : undefined,
+      );
+      if (moved && isOpened) this.close(active.appSessionId);
     } catch (error) {
       console.error('Bot could not give Home its folder', error);
     }

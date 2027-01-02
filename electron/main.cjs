@@ -137,6 +137,18 @@ const userDataOverride = configuredUserData?.trim() ? configuredUserData : undef
 if (userDataOverride && !path.isAbsolute(userDataOverride)) {
   throw new Error('DROIDEX_USER_DATA_DIR must be an absolute path.');
 }
+const configuredDataRoot = process.env.DROIDEX_DATA_ROOT;
+const dataRootOverride = configuredDataRoot?.trim() ? configuredDataRoot : undefined;
+if (dataRootOverride && !path.isAbsolute(dataRootOverride)) {
+  throw new Error('DROIDEX_DATA_ROOT must be an absolute path.');
+}
+const configuredProfileChannel = process.env.DROIDEX_PROFILE_CHANNEL?.trim().toLowerCase();
+const explicitProfileChannel =
+  configuredProfileChannel === 'prod' ||
+  configuredProfileChannel === 'dev' ||
+  configuredProfileChannel === 'custom'
+    ? configuredProfileChannel
+    : undefined;
 // Dev builds all show in the Dock as the same "Electron" tile; the window title
 // (listed in the tile's menu) and the Dock badge say which one this is.
 const devInstance = app.isPackaged ? null : describeDevInstance();
@@ -144,6 +156,10 @@ const devInstance = app.isPackaged ? null : describeDevInstance();
 let quitReason = null;
 const buildMetadata = readBuildMetadata();
 const appName = buildMetadata.appName || APP_NAME;
+const profileChannel =
+  appName === 'DROIDEX Dev' || path.basename(userDataOverride || '').toLowerCase() === 'droidex dev'
+    ? 'dev'
+    : (explicitProfileChannel ?? (userDataOverride ? 'custom' : 'prod'));
 const terminalManager = createTerminalManager({
   acquireAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
   defaultCwd: async () => {
@@ -235,6 +251,8 @@ const sidecarSupervisor = createSidecarSupervisor({
   cwd: sidecarCwd,
   userData: () => app.getPath('userData'),
   historyDir: () => (userDataOverride ? path.join(userDataOverride, 'history') : undefined),
+  profileChannel: () => profileChannel,
+  dataRoot: () => dataRootOverride,
   readFactoryApiKey: getApiKey,
   onUnexpectedExit: (error) => diagnostics.captureException(error, { process: 'sidecar' }),
   onMessage: (message, reply, runEnded) => {
@@ -433,6 +451,12 @@ const computerRemote = createComputerRemote({
     'sidecar/dist/remoteHost.mjs',
   ),
   bridgeInfo: () => sidecarSupervisor.getBridgeInfo(),
+  acquireTerminalAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
+  defaultTerminalCwd: async () => {
+    const chatCwd = path.join(app.getPath('userData'), 'chats');
+    await fsp.mkdir(chatCwd, { recursive: true });
+    return chatCwd;
+  },
   changed: (state) => {
     hostBackground.syncTray({
       hasConnectedDevice: Array.isArray(state.devices) && state.devices.some((d) => d.connected),
@@ -464,6 +488,38 @@ const computerRemote = createComputerRemote({
   sessionRevoked: (revoked) => {
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-session-revoked', revoked);
+  },
+  terminalStateChanged: (state) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-state-changed', state);
+  },
+  terminalOutput: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-output', envelope);
+  },
+  terminalExit: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-exit', envelope);
+  },
+  terminalRevoked: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-revoked', envelope);
+  },
+  hostPreviewPortsChanged: (ports) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-ports-changed', ports);
+  },
+  remotePreviewPortsChanged: (payload) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-host-ports-changed', payload);
+  },
+  previewProxiesChanged: (proxies) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-proxies-changed', proxies);
+  },
+  previewProxyClosed: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-proxy-closed', envelope);
   },
 });
 const windowsTray =

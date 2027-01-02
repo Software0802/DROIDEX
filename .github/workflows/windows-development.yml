@@ -119,6 +119,12 @@ jobs:
           node tools/run-tests.mjs sidecar/src/remote/computerRemote.test.ts sidecar/src/remote/computerRemoteContinuation.test.ts sidecar/src/remote/computerRemoteResilience.test.ts sidecar/src/remote/computerMessageLedger.test.ts electron/computerRemote.test.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx electron tools/windows/check-computer-remote.cjs
+      - name: Check Remote Terminal and Loopback Preview Proxy on Windows
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        run: |
+          node tools/run-tests.mjs sidecar/src/remote/computerTerminalHost.test.ts sidecar/src/remote/computerPreviewHost.test.ts electron/computerPreviewProxy.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron tools/windows/check-computer-terminal-preview.cjs
       - name: Check Host Background tray, lifecycle, login autostart, and offline reasons
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
         run: |

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import {
   BOT_HOME_SETTING_FIELDS,
@@ -14,6 +15,7 @@ import {
   type UsageLimit,
 } from '@droidex/protocol';
 import { botServerEventTable } from '@droidex/protocol/wire';
+import { displayDedicatedPath } from '../dedicatedDir/index.js';
 import { errMsg } from '../errors.js';
 import { movedPath, pathWithin } from '../filesystemPaths.js';
 import { STANDARD_POOL } from '../providers/droid/factoryUsage.js';
@@ -469,6 +471,7 @@ function isHandedOver({ delivery }: Readonly<BotRecord>, messageId: string): boo
 function snapshotFields(bot: BotRecord) {
   return {
     paused: bot.paused,
+    ...(bot.homeFolder ? { folder: displayDedicatedPath(bot.homeFolder) } : {}),
     profile: bot.profile,
     instructions: bot.instructions,
     memory: bot.memory,
@@ -836,6 +839,7 @@ function movePaths(draft: BotRecord, old: string, folder: string): void {
     ...draft.commitments.flatMap(({ outputs }) => outputs),
   ];
   for (const ref of refs) if (ref.kind === 'workspace') ref.path = moved(ref.path);
+  for (const skill of draft.skills ?? []) skill.path = moved(skill.path);
 }
 
 /** Puts a fresh segment in place of one that can never take another turn. */
@@ -969,17 +973,21 @@ export class BotService {
     limits?: BotQuotaReader,
     {
       file = FIRST_BOT_FILE,
+      storePath,
+      isFirst,
       peers,
       create,
       requireCreation,
     }: {
       file?: string;
+      storePath?: string;
+      isFirst?: boolean;
       peers?: BotPeers;
       create?: () => BotRecord;
       requireCreation?: () => void;
     } = {},
   ): Promise<BotService> {
-    const store = new BotStore(historyDirectory, file);
+    const store = storePath ? BotStore.atPath(storePath) : new BotStore(historyDirectory, file);
     const saved = await store.load();
     const service = new BotService(
       store,
@@ -987,7 +995,7 @@ export class BotService {
       saved ?? (create ?? newBotRecord)(),
       limits,
       peers,
-      file === FIRST_BOT_FILE,
+      isFirst ?? file === FIRST_BOT_FILE,
     );
     if (!saved) await service.commit(undefined, service.bot, undefined, requireCreation);
     return service;
@@ -2337,8 +2345,59 @@ export class BotService {
     await this.mutate((draft) => {
       const { homeFolder: old } = draft;
       draft.homeFolder = folder;
-      if (old !== undefined) movePaths(draft, old, folder);
+      if (old !== undefined) {
+        movePaths(draft, old, folder);
+        if (pathWithin(old, this.store.path)) {
+          const relocated = movedPath(this.store.path, old, folder);
+          if (existsSync(relocated) || !existsSync(this.store.path)) {
+            this.store.relocate(relocated);
+          }
+        }
+      }
       if (input) renewActiveSegment(draft, input);
+    });
+  }
+
+  /**
+   * Serializes a physical Bot folder move with store writes on `peers.queue` so
+   * no concurrent `bot.json` commit can race the directory rename.
+   */
+  async relocateHome(
+    move: (current: string | undefined) => Promise<string>,
+    replacement?: BotHomeSegment,
+  ): Promise<boolean> {
+    const input = structuredClone(replacement);
+    return queueBotChange(this.peers.queue, async () => {
+      if (this.closed) return false;
+      const before = this.bot;
+      const oldFolder = before.homeFolder;
+      const oldStorePath = this.store.path;
+      const folder = await move(oldFolder);
+      if (folder === oldFolder) return false;
+      const candidateStorePath =
+        oldFolder !== undefined && pathWithin(oldFolder, oldStorePath)
+          ? movedPath(oldStorePath, oldFolder, folder)
+          : oldStorePath;
+      const nextStorePath =
+        candidateStorePath !== oldStorePath &&
+        (existsSync(candidateStorePath) || !existsSync(oldStorePath))
+          ? candidateStorePath
+          : oldStorePath;
+      const draft = structuredClone(before);
+      draft.homeFolder = folder;
+      if (oldFolder !== undefined) movePaths(draft, oldFolder, folder);
+      if (input) renewActiveSegment(draft, input);
+      recordStatusChanges(before, draft, Date.now());
+      noteStandstills(draft, Date.now());
+      if (!draft.home.busy) failTidy(draft, Date.now());
+      this.store.relocate(nextStorePath);
+      try {
+        await this.commit(before, draft);
+        return true;
+      } catch (error) {
+        this.store.relocate(oldStorePath);
+        throw error;
+      }
     });
   }
 

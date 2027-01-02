@@ -1,11 +1,17 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { createTerminalManager } = require('./terminal.cjs');
+const { createComputerPreviewProxyManager } = require('./computerPreviewProxy.cjs');
 
 function createComputerRemote(options) {
   const vaultFile = path.join(options.app.getPath('userData'), 'remote-pairing.bin');
   const policyFile = path.join(options.app.getPath('userData'), 'remote-session-policy.json');
   const ledgerFile = path.join(options.app.getPath('userData'), 'computer-remote-ledger.sqlite');
+  const terminalPolicyFile = path.join(
+    options.app.getPath('userData'),
+    'remote-terminal-policy.json',
+  );
 
   let runtimePromise = null;
   let policyPromise = null;
@@ -141,6 +147,30 @@ function createComputerRemote(options) {
     };
   }
 
+  function createDefaultTerminalBackend() {
+    const manager = createTerminalManager({
+      ...(options.acquireTerminalAdmission
+        ? { acquireAdmission: options.acquireTerminalAdmission }
+        : {}),
+      ...(options.defaultTerminalCwd ? { defaultCwd: options.defaultTerminalCwd } : {}),
+    });
+    return {
+      create: (args) =>
+        manager.create({
+          appSessionId: args?.appSessionId || 'computer-remote',
+          cwd: args?.cwd,
+          cols: args?.cols,
+          rows: args?.rows,
+        }),
+      write: (id, data) => manager.write(id, data),
+      resize: (id, cols, rows) => manager.resize(id, cols, rows),
+      subscribe: (id, callback) => manager.subscribe(id, callback),
+      kill: (id) => manager.kill(id),
+      summary: (id) => manager.summary(id),
+      closeAll: () => manager.closeAll(),
+    };
+  }
+
   function getRuntime() {
     if (!runtimePromise) {
       const pending = Promise.all([loadModule(), getPolicy(), loadVault()])
@@ -148,8 +178,11 @@ function createComputerRemote(options) {
           const backend = options.createBackend
             ? options.createBackend()
             : module.createSidecarSessionBackend({ bridgeInfo: options.bridgeInfo });
+          const terminalBackend = options.createTerminalBackend
+            ? options.createTerminalBackend()
+            : createDefaultTerminalBackend();
 
-          const runtime = { host: null, client: null };
+          const runtime = { host: null, client: null, previewProxies: null };
           const notify = () => {
             if (!runtime.host || !runtime.client) return;
             const snap = combinedSnapshot(runtime);
@@ -169,6 +202,10 @@ function createComputerRemote(options) {
             policy,
             backend,
             ledgerPath: ledgerFile,
+            terminalBackend,
+            terminalPolicyPath: terminalPolicyFile,
+            onTerminalStateChanged: (state) => options.terminalStateChanged?.(state),
+            onPreviewPortsChanged: (ports) => options.hostPreviewPortsChanged?.(ports),
             changed: notify,
             defaultListenHost: options.defaultListenHost,
             defaultListenPort: options.defaultListenPort ?? defaultListenPort,
@@ -182,10 +219,17 @@ function createComputerRemote(options) {
               remoteSessionsByHost.set(hostPin, { hostPin, hostName, sessions });
               emitRemoteSessionsChanged();
             },
-            onHostCleared: (hostPin) => {
+            onHostCleared: (hostPin, reason) => {
               if (remoteSessionsByHost.delete(hostPin)) {
                 emitRemoteSessionsChanged();
               }
+              void runtime.previewProxies?.stopProxiesForHost(hostPin, reason).catch(() => {});
+            },
+            onHostOffline: (hostPin, reason) => {
+              void runtime.previewProxies?.stopProxiesForHost(hostPin, reason).catch(() => {});
+            },
+            onHostDisconnected: (hostPin, reason) => {
+              void runtime.previewProxies?.stopProxiesForHost(hostPin, reason).catch(() => {});
             },
             onSessionEvent: (hostPin, appSessionId, entry) => {
               options.sessionEvent?.({
@@ -222,6 +266,33 @@ function createComputerRemote(options) {
               }
               options.sessionRevoked?.({ hostPin, appSessionId, reason });
             },
+            onTerminalOutput: (envelope) => options.terminalOutput?.(envelope),
+            onTerminalExit: (envelope) => options.terminalExit?.(envelope),
+            onTerminalRevoked: (envelope) => options.terminalRevoked?.(envelope),
+            onPreviewPortsChanged: (hostPin, ports) => {
+              void runtime.previewProxies?.syncHostPorts(hostPin, ports).catch(() => {});
+              options.remotePreviewPortsChanged?.({ hostPin, ports });
+            },
+            onPreviewHttpHead: (hostPin, message) =>
+              runtime.previewProxies?.handleHttpHead(hostPin, message),
+            onPreviewHttpChunk: (hostPin, message) =>
+              runtime.previewProxies?.handleHttpChunk(hostPin, message),
+            onPreviewHttpEnd: (hostPin, message) =>
+              runtime.previewProxies?.handleHttpEnd(hostPin, message),
+            onPreviewHttpError: (hostPin, message) =>
+              runtime.previewProxies?.handleHttpError(hostPin, message),
+            onPreviewWsOpened: (hostPin, message) =>
+              runtime.previewProxies?.handleWsOpened(hostPin, message),
+            onPreviewWsFrame: (hostPin, message) =>
+              runtime.previewProxies?.handleWsFrame(hostPin, message),
+            onPreviewWsClosed: (hostPin, message) =>
+              runtime.previewProxies?.handleWsClosed(hostPin, message),
+            now: options.now,
+          });
+          runtime.previewProxies = createComputerPreviewProxyManager({
+            transport: runtime.client,
+            onProxiesChanged: (proxies) => options.previewProxiesChanged?.(proxies),
+            onProxyClosed: (envelope) => options.previewProxyClosed?.(envelope),
             now: options.now,
           });
           enabled = runtime.host.snapshot().enabled;
@@ -290,11 +361,13 @@ function createComputerRemote(options) {
       },
       'computer-remote-disconnect-host': async (payload) => {
         const runtime = await getRuntime();
+        await runtime.previewProxies?.stopProxiesForHost(payload?.hostPin, 'disconnected');
         runtime.client.disconnectHost(payload?.hostPin);
         return combinedSnapshot(runtime);
       },
       'computer-remote-remove-host': async (payload) => {
         const runtime = await getRuntime();
+        await runtime.previewProxies?.stopProxiesForHost(payload?.hostPin, 'removed');
         await runtime.client.removeHost(payload?.hostPin);
         return combinedSnapshot(runtime);
       },
@@ -369,6 +442,64 @@ function createComputerRemote(options) {
       'computer-remote-policy-get': async () => (await getPolicy()).snapshot(),
       'computer-remote-session-set': async (payload) =>
         (await getPolicy()).setSessionShared(payload?.appSessionId, Boolean(payload?.enabled)),
+      'computer-remote-terminal-state': async () =>
+        (await getRuntime()).host.getRemoteTerminalState(),
+      'computer-remote-terminal-set-enabled': async (payload) =>
+        (await getRuntime()).host.setRemoteTerminalEnabled(payload),
+      'computer-remote-terminal-list': async (payload) =>
+        (await getRuntime()).client.listRemoteTerminals(payload?.hostPin),
+      'computer-remote-terminal-open': async (payload) =>
+        (await getRuntime()).client.openRemoteTerminal(payload?.hostPin, {
+          ...(payload?.cwd !== undefined ? { cwd: payload.cwd } : {}),
+          ...(payload?.cols !== undefined ? { cols: payload.cols } : {}),
+          ...(payload?.rows !== undefined ? { rows: payload.rows } : {}),
+        }),
+      'computer-remote-terminal-subscribe': async (payload) =>
+        (await getRuntime()).client.subscribeRemoteTerminal(
+          payload?.hostPin,
+          payload?.terminalId,
+          payload?.afterSeq,
+        ),
+      'computer-remote-terminal-unsubscribe': async (payload) => {
+        if (!runtimePromise) return;
+        const runtime = await runtimePromise.catch(() => null);
+        runtime?.client.unsubscribeRemoteTerminal(payload?.hostPin, payload?.terminalId);
+      },
+      'computer-remote-terminal-input': async (payload) =>
+        (await getRuntime()).client.sendRemoteTerminalInput(
+          payload?.hostPin,
+          payload?.terminalId,
+          payload?.data,
+        ),
+      'computer-remote-terminal-resize': async (payload) =>
+        (await getRuntime()).client.resizeRemoteTerminal(
+          payload?.hostPin,
+          payload?.terminalId,
+          payload?.cols,
+          payload?.rows,
+        ),
+      'computer-remote-terminal-close': async (payload) =>
+        (await getRuntime()).client.closeRemoteTerminal(payload?.hostPin, payload?.terminalId),
+      'computer-remote-preview-ports-list': async () =>
+        (await getRuntime()).host.listPreviewPorts(),
+      'computer-remote-preview-register-port': async (payload) =>
+        (await getRuntime()).host.registerPreviewPort(payload),
+      'computer-remote-preview-unregister-port': async (payload) =>
+        (await getRuntime()).host.unregisterPreviewPort(payload?.port),
+      'computer-remote-preview-host-ports': async (payload) =>
+        (await getRuntime()).client.listRemotePreviewPorts(payload?.hostPin),
+      'computer-remote-preview-start': async (payload) =>
+        (await getRuntime()).previewProxies.startProxy(payload),
+      'computer-remote-preview-stop': async (payload) => {
+        if (!runtimePromise) return false;
+        const runtime = await runtimePromise.catch(() => null);
+        return (await runtime?.previewProxies?.stopProxy(payload?.proxyId)) ?? false;
+      },
+      'computer-remote-preview-list': async () => {
+        if (!runtimePromise) return [];
+        const runtime = await runtimePromise.catch(() => null);
+        return runtime?.previewProxies?.listProxies() ?? [];
+      },
     };
     for (const [channel, handler] of Object.entries(handlers)) {
       desktopIpc.handle(channel, handler);
@@ -424,6 +555,7 @@ function createComputerRemote(options) {
         if (current) {
           const runtime = await current.catch(() => null);
           if (runtime) {
+            await runtime.previewProxies?.close();
             await runtime.host.close(closeOptions);
             await runtime.client.close();
           }

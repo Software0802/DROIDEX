@@ -16,7 +16,7 @@ interface DeliveryOptions {
   isClosed: () => boolean;
   persist: (apply: () => void) => Promise<void>;
   deliver: DeliverAutomationMessage;
-  attachments: AutomationAttachments;
+  attachments: Pick<AutomationAttachments, 'retain'>;
   collectAttachments: () => void;
 }
 

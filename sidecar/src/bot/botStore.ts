@@ -675,10 +675,23 @@ export const FIRST_BOT_FILE = 'bot.json';
 
 /** The committed file is the only recovery source. Interrupted temporary writes are ignored. */
 export class BotStore {
-  readonly path: string;
+  private filePath: string;
 
-  constructor(historyDirectory: string, file = FIRST_BOT_FILE) {
-    this.path = join(botStoreDirectory(historyDirectory), file);
+  constructor(historyDirectory: string, file = FIRST_BOT_FILE, explicitPath?: string) {
+    this.filePath = explicitPath ?? join(botStoreDirectory(historyDirectory), file);
+  }
+
+  static atPath(filePath: string): BotStore {
+    return new BotStore('', FIRST_BOT_FILE, filePath);
+  }
+
+  get path(): string {
+    return this.filePath;
+  }
+
+  /** Updates the canonical store path in lockstep with an atomic Bot folder rename. */
+  relocate(newPath: string): void {
+    this.filePath = newPath;
   }
 
   async load(): Promise<BotRecord | undefined> {

@@ -34,6 +34,8 @@ import {
   type ComputerRemoteErrorCode,
   type ComputerRemoteInviteView,
   type ComputerRemotePendingView,
+  type ComputerRemotePreviewPortEntry,
+  type ComputerRemoteTerminalState,
   type ComputerReplayGapReason,
   type ComputerSessionEvent,
   type HostHandshake,
@@ -46,6 +48,12 @@ import { createComputerMessageLedger, type LedgerMessageRecord } from './compute
 import { importIdentity, privateKeySchema } from './hostState.js';
 import { rawText } from './relayConnection.js';
 import type { ComputerSessionPolicy } from './computerSessionPolicy.js';
+import {
+  createComputerTerminalHost,
+  isComputerTerminalCommand,
+  type ComputerTerminalBackend,
+} from './computerTerminalHost.js';
+import { createComputerPreviewHost, isComputerPreviewCommand } from './computerPreviewHost.js';
 
 const MAX_CLIENT_PACKET_CHARS = 8 * 1024 * 1024;
 const MAX_PAIRED_DEVICES = 20;
@@ -211,6 +219,10 @@ export async function createComputerRemoteHost(options: {
   save: (serialized: string) => Promise<void>;
   policy: ComputerSessionPolicy;
   backend: ComputerSessionBackend;
+  terminalBackend?: ComputerTerminalBackend;
+  terminalPolicyPath?: string;
+  onTerminalStateChanged?: (state: ComputerRemoteTerminalState) => void;
+  onPreviewPortsChanged?: (ports: ComputerRemotePreviewPortEntry[]) => void;
   changed?: (snapshot: ComputerHostSnapshot) => void;
   now?: () => number;
   defaultListenHost?: LoopbackListenHost;
@@ -279,6 +291,35 @@ export async function createComputerRemoteHost(options: {
   const budget = new SendBudget(HOST_SEND_LIMITS, clock);
   let mutations: Promise<void> = Promise.resolve();
   let writes: Promise<void> = Promise.resolve();
+
+  const peerHostAdapter = {
+    isHostAuthorized: (peerId: string): boolean => {
+      const peer = peers.get(peerId);
+      return peer ? isPeerAuthorized(peer) : false;
+    },
+    isHostEnabled: (): boolean => state.enabled && options.policy.isMasterEnabled(),
+    getPeerDeviceId: (peerId: string): string | undefined => peers.get(peerId)?.deviceId,
+    sendToPeer: (peerId: string, message: ComputerHostMessage): void => {
+      const peer = peers.get(peerId);
+      if (peer) sendMessage(peer, message);
+    },
+    listAuthorizedPeerIds: (): string[] =>
+      [...peers.values()].filter((peer) => isPeerAuthorized(peer)).map((peer) => peer.id),
+    now: clock,
+  };
+
+  const terminalHost = createComputerTerminalHost({
+    ...peerHostAdapter,
+    ...(options.terminalBackend ? { backend: options.terminalBackend } : {}),
+    ...(options.terminalPolicyPath ? { policyFilePath: options.terminalPolicyPath } : {}),
+    ...(options.onTerminalStateChanged ? { onStateChanged: options.onTerminalStateChanged } : {}),
+  });
+  await terminalHost.load();
+
+  const previewHost = createComputerPreviewHost({
+    ...peerHostAdapter,
+    ...(options.onPreviewPortsChanged ? { onPortsChanged: options.onPreviewPortsChanged } : {}),
+  });
 
   function mutate<T>(action: () => Promise<T>): Promise<T> {
     const run = mutations.then(action);
@@ -402,6 +443,8 @@ export async function createComputerRemoteHost(options: {
   function dropPeer(peer: LivePeer, graceful = false): void {
     peer.authorized = false;
     peer.dismissed = true;
+    terminalHost.onPeerDisconnected(peer.id);
+    previewHost.onPeerDisconnected(peer.id);
     abortReads(peer);
     peer.subscriptions.clear();
     for (const [id, item] of pending) {
@@ -427,6 +470,8 @@ export async function createComputerRemoteHost(options: {
     if (peer.dismissed) return;
     peer.authorized = false;
     peer.dismissed = true;
+    terminalHost.onPeerDisconnected(peer.id);
+    previewHost.onPeerDisconnected(peer.id);
     abortReads(peer);
     peer.subscriptions.clear();
     for (const [id, item] of pending) {
@@ -590,6 +635,16 @@ export async function createComputerRemoteHost(options: {
         return;
       case 'pair.request':
       case 'auth.connect':
+        return;
+      default:
+        if (isComputerTerminalCommand(command)) {
+          await terminalHost.handleCommand(peer.id, command);
+          return;
+        }
+        if (isComputerPreviewCommand(command)) {
+          previewHost.handleCommand(peer.id, command);
+          return;
+        }
         return;
     }
   }
@@ -1597,6 +1652,8 @@ export async function createComputerRemoteHost(options: {
       clearTimeout(sessionsBroadcastTimer);
       sessionsBroadcastTimer = null;
     }
+    terminalHost.onRemoteDisabled();
+    previewHost.onRemoteDisabled();
     const activePeers = [...peers.values()];
     pending.clear();
     replayBuffers.clear();
@@ -1724,6 +1781,17 @@ export async function createComputerRemoteHost(options: {
     listSessionQueue(appSessionId: string) {
       return ledger.listSessionMessages(appSessionId);
     },
+    getRemoteTerminalState: (): ComputerRemoteTerminalState => terminalHost.snapshot(),
+    setRemoteTerminalEnabled: (input: unknown): Promise<ComputerRemoteTerminalState> =>
+      mutate(() => terminalHost.setEnabled(input)),
+    listPreviewPorts: (): ComputerRemotePreviewPortEntry[] => previewHost.listPorts(),
+    registerPreviewPort: (input: {
+      port: unknown;
+      targetHost?: unknown;
+      label?: unknown;
+    }): ComputerRemotePreviewPortEntry[] => previewHost.registerPort(input),
+    unregisterPreviewPort: (port: number): ComputerRemotePreviewPortEntry[] =>
+      previewHost.unregisterPort(port),
 
     async resume(): Promise<ComputerHostSnapshot> {
       return mutate(async () => {
@@ -1907,6 +1975,8 @@ export async function createComputerRemoteHost(options: {
       return mutate(async () => {
         // Cut off in memory immediately before awaiting persistence.
         state.devices = state.devices.filter((device) => device.id !== deviceId);
+        terminalHost.onDeviceRevoked(deviceId);
+        previewHost.onDeviceRevoked(deviceId);
         for (const peer of [...peers.values()]) {
           if (peer.deviceId === deviceId) {
             peer.revoked = true;
@@ -1990,6 +2060,8 @@ export async function createComputerRemoteHost(options: {
       clearInterval(sweep);
       unsubscribeBackendEvents?.();
       unsubscribeBackendReset?.();
+      previewHost.close();
+      await terminalHost.close();
       await stopListener();
       options.backend.close?.();
       if (sessionRunners.size > 0) {

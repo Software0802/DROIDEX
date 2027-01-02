@@ -473,13 +473,13 @@ test("a new name moves Home's files to a folder of that name once its turn ends,
   await runtime.send('Draft the notes');
   await until(() => turns.length === 1);
   const old = created[0]?.command.cwd ?? '';
-  assert.equal(basename(old), 'bot');
+  assert.equal(basename(old), 'Bot');
   writeFileSync(join(old, 'notes.md'), 'A draft');
 
   await runtime.updateProfile(0, { name: 'My Scout' });
   assert.equal(service.readRecord().homeFolder, old);
   turns[0]?.end();
-  const folder = join(dirname(old), 'my-scout');
+  const folder = join(dirname(old), 'My Scout');
   await until(() => service.readRecord().homeFolder === folder);
   assert.equal(readFileSync(join(folder, 'notes.md'), 'utf8'), 'A draft');
   assert.equal(existsSync(old), false);

@@ -1,7 +1,5 @@
-import { AutomationAttachments } from './automationAttachments.js';
 import { AutomationDeliveries, type DeliverAutomationMessage } from './automationDeliveries.js';
 import { automationCommandSchema } from '@droidex/protocol/wire';
-import { join } from 'node:path';
 import { errMsg } from '../errors.js';
 import type {
   ServerEvent,
@@ -27,13 +25,13 @@ import { type SessionCreateCommand } from './automationRunRecord.js';
 import { AutomationRuns } from './automationRuns.js';
 import { AutomationScheduler, disableForMissingSelection } from './automationScheduler.js';
 import {
-  AutomationStoreFile,
   buildAutomationSnapshot,
   emptyAutomationStore,
   restoreAutomationStore,
   storeHasRunSession,
   trimAutomationStore,
 } from './automationStore.js';
+import { ShardedAutomationStore, type BotAutomationShard } from './shardedAutomationStore.js';
 import {
   mergeSessionContext,
   SessionContextCache,
@@ -51,6 +49,8 @@ import {
 
 interface AutomationManagerOptions {
   dataDir: string;
+  /** Registered Bot dedicated directories for sharded `.state/automations.json` persistence. */
+  botShards?: readonly BotAutomationShard[];
   emit: (event: AutomationBridgeEvent) => void;
   launchSession: (command: SessionCreateCommand, run: AutomationRun) => Promise<void>;
   deliverMessage?: DeliverAutomationMessage;
@@ -94,7 +94,7 @@ export function getAutomationManager(): AutomationManager {
 
 /** Composes definition, schedule, launch, delivery, and proposal owners on one durable writer. */
 export class AutomationManager {
-  private readonly storeFile: AutomationStoreFile;
+  private readonly shards: ShardedAutomationStore;
   private readonly emit: (event: AutomationBridgeEvent) => void;
   private readonly resolveSessionContext: (
     appSessionId: string,
@@ -105,7 +105,6 @@ export class AutomationManager {
   private readonly sessionContexts = new SessionContextCache();
   private readonly runs: AutomationRuns;
   private readonly deliveries: AutomationDeliveries;
-  private readonly attachments: AutomationAttachments;
   private readonly scheduler: AutomationScheduler;
   private readonly catalog: AutomationCatalog;
   private readonly proposals: AutomationProposals;
@@ -116,8 +115,7 @@ export class AutomationManager {
   private closed = false;
 
   constructor(options: AutomationManagerOptions) {
-    this.attachments = new AutomationAttachments(options.dataDir);
-    this.storeFile = new AutomationStoreFile(join(options.dataDir, 'automations.json'));
+    this.shards = new ShardedAutomationStore(options.dataDir, options.botShards);
     this.emit = options.emit;
     this.resolveSessionContext = options.resolveSessionContext ?? (() => Promise.resolve(null));
     this.isProjectChat = options.isProjectChat ?? (() => false);
@@ -128,7 +126,7 @@ export class AutomationManager {
       now: () => this.now(),
       commit: <T>(apply: () => T | Promise<T>) => this.commit(apply),
       validateSelection,
-      attachments: this.attachments,
+      attachments: this.shards.attachmentsFor(),
     };
     this.runs = new AutomationRuns({
       ...shared,
@@ -150,8 +148,9 @@ export class AutomationManager {
     });
     this.deliveries = new AutomationDeliveries({
       ...shared,
+      attachments: { retain: (files) => this.shards.retainAll(files) },
       collectAttachments: () => {
-        void this.runExclusive(() => this.attachments.collect(this.store)).catch(
+        void this.runExclusive(() => this.shards.collectAttachments(this.store)).catch(
           (error: unknown) => {
             console.error('Could not clean automation attachments', error);
           },
@@ -177,6 +176,7 @@ export class AutomationManager {
     });
     this.catalog = new AutomationCatalog({
       ...shared,
+      attachmentsFor: (botId) => this.shards.attachmentsFor(botId),
       validateBotPaths: options.validateBotPaths,
       sessionContext: (appSessionId) => this.resolvedContext(appSessionId),
       runs: this.runs,
@@ -292,6 +292,48 @@ export class AutomationManager {
       if (automation.enabled) await this.setEnabled(automation.id, false);
   }
 
+  /** Registers a newly created Bot's dedicated directory as its automation shard. */
+  async registerBotShard(botId: string, dir: string): Promise<void> {
+    await this.ready;
+    await this.runExclusive(() => {
+      this.shards.registerShard(botId, dir);
+      return Promise.resolve();
+    });
+  }
+
+  /** Relocates a Bot's automation shard and path references when its folder is renamed. */
+  async moveBotShard(botId: string, fromDir: string, toDir: string): Promise<void> {
+    await this.ready;
+    await this.commit(() => {
+      this.shards.relocateShard(botId, fromDir, toDir, this.store);
+    });
+  }
+
+  /** Deletes all automations, runs, proposals and origins owned by a deleted Bot. */
+  async removeOfBot(botId: string): Promise<void> {
+    await this.ready;
+    await this.commit(() => {
+      const ownedIds = new Set(
+        this.store.automations
+          .filter((automation) => automation.botId === botId)
+          .map((automation) => automation.id),
+      );
+      this.store.automations = this.store.automations.filter(
+        (automation) => automation.botId !== botId,
+      );
+      this.store.runs = this.store.runs.filter(
+        (run) => run.automation.botId !== botId && !ownedIds.has(run.automationId),
+      );
+      for (const id of ownedIds) this.proposals.unlinkAutomation(id, this.now());
+      this.store.sessionOrigins = Object.fromEntries(
+        Object.entries(this.store.sessionOrigins).filter(
+          ([, origin]) => origin && origin.botId !== botId && !ownedIds.has(origin.automationId),
+        ),
+      );
+      this.shards.unregisterShard(botId);
+    });
+  }
+
   async moveFolder(from: string, to: string): Promise<void> {
     await this.ready;
     await this.catalog.moveFolder(from, to);
@@ -397,7 +439,7 @@ export class AutomationManager {
     this.runs.stop();
     this.sessionContexts.clear();
     await this.settleInFlightWork();
-    await this.storeFile.flush();
+    await this.shards.flush();
   }
 
   private async runCommand(command: AutomationBridgeCommand): Promise<string | undefined> {
@@ -458,7 +500,7 @@ export class AutomationManager {
 
   /** Recover interrupted launches and ambiguous deliveries before draining durable queues. */
   private async initialize(): Promise<void> {
-    this.store = await this.storeFile.read(this.now());
+    this.store = await this.shards.readAll(this.now());
     const now = this.now();
     for (const automation of this.store.automations) {
       if (
@@ -472,8 +514,8 @@ export class AutomationManager {
     this.runs.failInterrupted(now);
     if (!this.closed) this.scheduler.processDue();
     trimAutomationStore(this.store);
-    await this.storeFile.write(this.store);
-    await this.attachments.collect(this.store);
+    await this.shards.writeAll(this.store);
+    await this.shards.collectAttachments(this.store);
     if (this.closed) return;
     this.scheduler.arm();
   }
@@ -511,7 +553,7 @@ export class AutomationManager {
             return applied;
           });
         } finally {
-          await this.attachments.collect(this.store).catch((error: unknown) => {
+          await this.shards.collectAttachments(this.store).catch((error: unknown) => {
             console.error('Could not clean automation attachments', error);
           });
         }
@@ -550,7 +592,7 @@ export class AutomationManager {
   }
 
   private async persistAndPublish(): Promise<void> {
-    await this.storeFile.write(this.store);
+    await this.shards.writeAll(this.store);
     this.emit({ type: 'automations.snapshot', snapshot: this.snapshotNow() });
   }
 

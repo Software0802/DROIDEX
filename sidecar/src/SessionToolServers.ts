@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import { PROJECT_LIBRARY_TOOL_NAMES } from './projects/projectMcpPolicy.js';
 import type { McpServerConfig } from '@factory/droid-sdk';
 import type { SdkMcpServer } from '@factory/droid-sdk/node';
@@ -16,6 +17,7 @@ import {
 } from './automations/permissionPolicy.js';
 import type { BotChats } from './BotChats.js';
 import { pathReachesAnotherBot, type BotData } from './bot/anotherBots.js';
+import { botOutputDir } from './bot/botDirectory.js';
 import type { BotSessionServe, ServeBotSession } from './bot/botMcpServer.js';
 import { usesAgentTools } from './bot/botRoles.js';
 import type { BrowserSessionManager } from './browser/BrowserSessionManager.js';
@@ -268,17 +270,34 @@ export class SessionToolServers {
   ): Promise<StartedLocalMcpResources> {
     const appSessionId = () => ref.id;
     // No window lists a Bot chat, so a sign-in card in it would never be seen.
+    const extraEnv = role === 'home' && home ? this.botOutputsEnv(home.botId) : undefined;
     const servers = [botServer, ...(home ? await this.homeAppServers(ref, home) : [])];
     if (kind === 'codex')
       return {
         servers: [],
         configs: [],
         inAppServers: [...servers, ...(await this.agentToolServers(appSessionId, false))],
+        ...(extraEnv ? { extraEnv } : {}),
       };
     const agentTools = usesAgentTools(kind, role)
       ? await this.localAgentToolServers(kind, appSessionId, false)
       : [];
-    return this.startListeners([...servers, ...agentTools], []);
+    return {
+      ...(await this.startListeners([...servers, ...agentTools], [])),
+      ...(extraEnv ? { extraEnv } : {}),
+    };
+  }
+
+  private botOutputsEnv(botId: string): Readonly<Record<string, string>> | undefined {
+    const folder = this.d.botChats?.ownFolder?.(botId);
+    if (!folder) return undefined;
+    const output = botOutputDir(folder);
+    try {
+      mkdirSync(output, { recursive: true, mode: 0o700 });
+    } catch {
+      // Directory creation failure is surfaced when a tool actually writes.
+    }
+    return { DROIDEX_OUTPUTS: output };
   }
 
   /** The user's chats, secrets, Library and automations, for Bot to see and manage. */
@@ -328,6 +347,7 @@ export class SessionToolServers {
     const serve = this.d.botChats?.serveAutomation;
     if (!serve) throw new Error('Bot is not running, so this Bot automation was not opened.');
     const { guidance } = serve(botId);
+    const extraEnv = this.botOutputsEnv(botId);
     const appSessionId = () => ref.id;
     const libraryServer = await this.libraryMcpServer(ref, botId);
     const canvas = await this.canvasMcpServer(kind, ref);
@@ -338,7 +358,14 @@ export class SessionToolServers {
         ...(await this.agentToolServers(appSessionId, false)),
       ];
       requireUniqueMcpNames(inAppServers.map((server) => server.name));
-      return { servers: [], configs: [], inAppServers, guidance, automationBotId: botId };
+      return {
+        servers: [],
+        configs: [],
+        inAppServers,
+        guidance,
+        automationBotId: botId,
+        ...(extraEnv ? { extraEnv } : {}),
+      };
     }
     const { describedMcpServer } = await import('./onDemandMcpServer.js');
     const servers: StartableLocalMcpResource[] = [
@@ -350,6 +377,7 @@ export class SessionToolServers {
       ...(await this.startListeners(servers, [])),
       guidance,
       automationBotId: botId,
+      ...(extraEnv ? { extraEnv } : {}),
     };
   }
 

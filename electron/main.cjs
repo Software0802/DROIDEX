@@ -461,6 +461,10 @@ const computerRemote = createComputerRemote({
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-session-revoked', revoked);
   },
+  authorizedDirsChanged: (dirs) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-authorized-dirs-changed', dirs);
+  },
 });
 const windowsTray =
   process.platform === 'win32'

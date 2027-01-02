@@ -1,4 +1,15 @@
 import { decodeBase64, encodeBase64, isRecord, publicKey } from './crypto';
+import {
+  isComputerA4ErrorCode,
+  parseAttachmentIds,
+  parseComputerA4ClientMessage,
+  parseComputerA4HostMessage,
+  type ComputerA4ClientMessage,
+  type ComputerA4ErrorCode,
+  type ComputerA4HostMessage,
+  type RemoteApprovalEvent,
+  type RemoteQuestionEvent,
+} from './computerA4';
 
 export const COMPUTER_REMOTE_HANDLE = 'computer-remote';
 export const COMPUTER_REMOTE_PATH = '/droidex-computer-remote/v1';
@@ -135,7 +146,8 @@ export type ComputerRemoteErrorCode =
   | 'session_not_found'
   | 'remote_disabled'
   | 'invalid_request'
-  | 'failed';
+  | 'failed'
+  | ComputerA4ErrorCode;
 
 export type ComputerPairErrorCode =
   | 'invite_invalid'
@@ -182,7 +194,9 @@ export type ComputerClientMessage =
       appSessionId: string;
       text: string;
       clientMessageId?: string;
-    };
+      attachmentIds?: string[];
+    }
+  | ComputerA4ClientMessage;
 
 export type ComputerHostMessage =
   | { type: 'pair.pending'; pendingId: string; expiresAt: number }
@@ -215,6 +229,9 @@ export type ComputerHostMessage =
       seq: number;
       replayed: ComputerSessionEvent[];
       awaitingHostApproval?: boolean;
+      hostGeneration?: string;
+      pendingApprovals?: RemoteApprovalEvent[];
+      pendingQuestions?: RemoteQuestionEvent[];
     }
   | {
       type: 'session.event';
@@ -244,7 +261,8 @@ export type ComputerHostMessage =
       requestId: string;
       code: ComputerRemoteErrorCode;
       message: string;
-    };
+    }
+  | ComputerA4HostMessage<SharedSessionSummary>;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -551,10 +569,12 @@ export function parseComputerClientMessage(value: unknown): ComputerClientMessag
         type: 'session.unsubscribe',
         appSessionId: validSessionId(value.appSessionId),
       };
-    case 'session.send':
+    case 'session.send': {
+      const attachmentIds = parseAttachmentIds(value.attachmentIds);
+      const hasAttachments = attachmentIds !== undefined && attachmentIds.length > 0;
       if (
         typeof value.text !== 'string' ||
-        value.text.length === 0 ||
+        (!hasAttachments && value.text.length === 0) ||
         value.text.length > MAX_SEND_TEXT_CHARS
       ) {
         throw new Error('Invalid message text.');
@@ -571,9 +591,14 @@ export function parseComputerClientMessage(value: unknown): ComputerClientMessag
         appSessionId: validSessionId(value.appSessionId),
         text: value.text,
         ...(value.clientMessageId !== undefined ? { clientMessageId: value.clientMessageId } : {}),
+        ...(attachmentIds !== undefined ? { attachmentIds } : {}),
       };
-    default:
+    }
+    default: {
+      const a4 = parseComputerA4ClientMessage(value);
+      if (a4) return a4;
       throw new Error('Unsupported remote command.');
+    }
   }
 }
 
@@ -678,6 +703,15 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           ...(typeof value.awaitingHostApproval === 'boolean'
             ? { awaitingHostApproval: value.awaitingHostApproval }
             : {}),
+          ...(typeof value.hostGeneration === 'string'
+            ? { hostGeneration: value.hostGeneration }
+            : {}),
+          ...(Array.isArray(value.pendingApprovals)
+            ? { pendingApprovals: value.pendingApprovals as RemoteApprovalEvent[] }
+            : {}),
+          ...(Array.isArray(value.pendingQuestions)
+            ? { pendingQuestions: value.pendingQuestions as RemoteQuestionEvent[] }
+            : {}),
         };
       }
       break;
@@ -743,7 +777,8 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           value.code === 'session_not_found' ||
           value.code === 'remote_disabled' ||
           value.code === 'invalid_request' ||
-          value.code === 'failed') &&
+          value.code === 'failed' ||
+          isComputerA4ErrorCode(value.code)) &&
         typeof value.message === 'string'
       ) {
         return {
@@ -754,6 +789,11 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
         };
       }
       break;
+    default: {
+      const a4 = parseComputerA4HostMessage<SharedSessionSummary>(value);
+      if (a4) return a4;
+      break;
+    }
   }
   throw new Error('Unsupported host message.');
 }

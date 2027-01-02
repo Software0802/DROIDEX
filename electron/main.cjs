@@ -451,6 +451,12 @@ const computerRemote = createComputerRemote({
     'sidecar/dist/remoteHost.mjs',
   ),
   bridgeInfo: () => sidecarSupervisor.getBridgeInfo(),
+  acquireTerminalAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
+  defaultTerminalCwd: async () => {
+    const chatCwd = path.join(app.getPath('userData'), 'chats');
+    await fsp.mkdir(chatCwd, { recursive: true });
+    return chatCwd;
+  },
   changed: (state) => {
     hostBackground.syncTray({
       hasConnectedDevice: Array.isArray(state.devices) && state.devices.some((d) => d.connected),
@@ -478,6 +484,38 @@ const computerRemote = createComputerRemote({
   sessionRevoked: (revoked) => {
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-session-revoked', revoked);
+  },
+  terminalStateChanged: (state) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-state-changed', state);
+  },
+  terminalOutput: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-output', envelope);
+  },
+  terminalExit: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-exit', envelope);
+  },
+  terminalRevoked: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-revoked', envelope);
+  },
+  hostPreviewPortsChanged: (ports) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-ports-changed', ports);
+  },
+  remotePreviewPortsChanged: (payload) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-host-ports-changed', payload);
+  },
+  previewProxiesChanged: (proxies) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-proxies-changed', proxies);
+  },
+  previewProxyClosed: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-proxy-closed', envelope);
   },
 });
 const windowsTray =

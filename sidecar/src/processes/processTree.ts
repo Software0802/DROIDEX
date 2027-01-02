@@ -9,7 +9,12 @@ export interface ProcessRecord {
   command: string;
 }
 
-export type CommandRunner = (file: string, args: string[], signal?: AbortSignal) => Promise<string>;
+export type CommandRunner = (
+  file: string,
+  args: string[],
+  signal?: AbortSignal,
+  operation?: string,
+) => Promise<string>;
 
 export const WINDOWS_PROCESS_QUERY_TIMEOUT_MS = 10_000;
 
@@ -28,9 +33,11 @@ export function defaultCommandRunner(
   file: string,
   args: string[],
   signal?: AbortSignal,
+  operation?: string,
 ): Promise<string> {
+  const started = performance.now();
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       file,
       args,
       {
@@ -47,6 +54,26 @@ export function defaultCommandRunner(
         else resolve(stdout);
       },
     );
+    if (process.platform === 'win32') {
+      let pending = '';
+      child.stderr?.on('data', (chunk: Buffer) => {
+        pending += chunk.toString();
+        const lines = pending.split(/\r?\n/);
+        pending = lines.pop() ?? '';
+        for (const line of lines) {
+          if (/^DROIDEX_TIMING_(POWERSHELL_READY|CIM_START|CIM_END)$/.test(line)) {
+            console.info(
+              `[windows-command] ${operation ?? 'process-command'} ${line} elapsedMs=${String(Math.round(performance.now() - started))}`,
+            );
+          }
+        }
+      });
+      child.once('close', (code, exitSignal) => {
+        console.info(
+          `[windows-command] ${operation ?? 'process-command'} durationMs=${String(Math.round(performance.now() - started))} code=${String(code)} signal=${exitSignal ?? 'null'} killed=${String(child.killed)}`,
+        );
+      });
+    }
   });
 }
 

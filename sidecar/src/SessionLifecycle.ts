@@ -88,7 +88,7 @@ import type { ChildSessions } from './ChildSessions.js';
 import type { AgentProcessMonitor } from './processes/AgentProcessMonitor.js';
 import { OwnedProcessesFoundError } from './processes/processTermination.js';
 import { commandLineContains, type DroidProfile } from '@droidex/protocol';
-import { errMsg } from './errors.js';
+import { errMsg, sessionCloseError } from './errors.js';
 import {
   buildCreatedSessionSummary,
   buildResumedProviderSummary,
@@ -2240,8 +2240,8 @@ export class SessionLifecycle {
         }
         liveSession.turn.reopenAfterFailedClose();
         liveSession.closePromise = undefined;
-      }
-      deferred.reject(error);
+        deferred.reject(sessionCloseError(error, !(error instanceof OwnedProcessesFoundError)));
+      } else deferred.reject(error);
     } finally {
       if (deferred.started) {
         this.deferredCloses.delete(liveSession);

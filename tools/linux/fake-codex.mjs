@@ -33,6 +33,11 @@ const allowance = existsSync(allowanceFile)
   : undefined;
 const spent = join(homedir(), 'walk-allowance-spent');
 const modelId = allowance ? 'gpt-6.1-terra' : 'gpt-walk';
+const performanceCase = join(homedir(), 'walk-performance.json');
+const performance = () =>
+  !allowance && existsSync(performanceCase)
+    ? JSON.parse(readFileSync(performanceCase, 'utf8'))
+    : undefined;
 const model = {
   id: modelId,
   model: modelId,
@@ -48,12 +53,13 @@ const threads = new Map();
 let turns = 0;
 
 function rateLimits() {
+  const limited = performance()?.limited === true;
   return {
     limitId: 'codex',
     primary: {
-      usedPercent: allowance && existsSync(spent) ? 100 : 1,
+      usedPercent: allowance && existsSync(spent) ? 100 : limited ? 70 : 1,
       windowDurationMins: 300,
-      resetsAt: allowance?.resetsAt ?? Date.now() / 1000 + 3600,
+      resetsAt: allowance?.resetsAt ?? Date.now() / 1000 + (limited ? 14400 : 3600),
     },
   };
 }
@@ -83,7 +89,7 @@ function openThread(params) {
   threads.set(id, { given, cwd: params.cwd });
   return {
     thread: { id },
-    model: model.id,
+    model: performance() ? (params.model ?? model.id) : model.id,
     cwd: params.cwd,
     approvalPolicy: params.approvalPolicy,
     approvalsReviewer: 'user',
@@ -105,7 +111,7 @@ function answer(method, params) {
     if (allowance) log({ allowance: bucket.primary.usedPercent });
     return { rateLimitsByLimitId: { codex: bucket } };
   }
-  if (method === 'model/list') return { data: [model], nextCursor: null };
+  if (method === 'model/list') return { data: performance() ? [model, { ...model, id: 'gpt-walk-b', model: 'gpt-walk-b', displayName: 'Walk B', isDefault: false }] : [model], nextCursor: null };
   if (method === 'thread/start' || method === 'thread/resume') return openThread(params);
   if (method === 'plugin/installed') return { marketplaces: [] };
   if (method === 'config/read') return { config: {}, layers: [] };
@@ -188,6 +194,7 @@ async function lead(thread, text) {
   // also explains that heading, in quotes, so only the heading itself counts.
   if (/^The user sent a message \(wake /m.test(text)) {
     const windows = text.includes('Windows Project walkthrough');
+    const performanceWalk = text.includes('Windows performance dispatch');
     await call(thread, 'update_plan', {
       reason: 'walkthrough',
       tasks: [
@@ -218,7 +225,11 @@ async function lead(thread, text) {
             model: model.id,
           }
         : { task_text: 'Report done. Change nothing.', may_touch: [], kind: 'research' };
-    await call(thread, 'start_agent', { task: 'T1', ...start });
+    await call(thread, 'start_agent', {
+      task: 'T1',
+      ...start,
+      ...(performanceWalk ? { kind: 'implement', level: 'medium', title: 'Performance worker' } : {}),
+    });
   } else if (/^T1 \(W\d+,[^\n]*reported done/m.test(text)) {
     await call(thread, 'resolve_task', { task: 'T1', summary: 'The worker reported done.' });
   }
@@ -243,7 +254,7 @@ async function exhaustAllowance(thread) {
 
 async function worker(thread) {
   while (existsSync(hold)) await sleep(500);
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && !performance()) {
     const file = join(thread.cwd, 'walkthrough.mjs');
     writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');
     const source = openSync(file, 'r');

@@ -15,6 +15,7 @@ import type { HistoricalSummaryFilter } from './historySummaryFilter.js';
 import { ProviderTranscriptFile } from './providers/ProviderTranscriptFile.js';
 import { providerSessionsDir } from './droidexPaths.js';
 import { DESIGN_SESSION_GUIDANCE } from './canvas/designSessionGuidance.js';
+import { SessionCloseError } from './errors.js';
 import { assistantTextDelta, FakeFactorySession } from './testing/fakeFactoryRuntime.js';
 import { writeProviderConversation } from './testing/historyCharacterizationSupport.js';
 import {
@@ -32,6 +33,30 @@ import {
 // The facade suite covers only what the module suites cannot reach: command
 // validation and routing, how a create or resume is composed from the modules,
 // settings that cross modules, and autonomy, which the manager owns.
+
+test('a failed close still rejects its caller, retains the session, and can be retried', async (t) => {
+  const h = createSessionManagerTestContext();
+  t.after(() => h.dispose());
+  await h.create(chatCommand('owned'));
+  const created = h.events.find((event) => event.type === 'session.created');
+  assert.ok(created && created.type === 'session.created');
+  const appSessionId = created.session.appSessionId;
+  const processes = h.manager['agentProcesses'];
+  const kill = processes.killSession.bind(processes);
+  let failed = false;
+  t.mock.method(processes, 'killSession', (id: string, options?: { abortIfOwned?: boolean }) => {
+    if (!failed) {
+      failed = true;
+      return Promise.reject(new Error('process scan failed'));
+    }
+    return kill(id, options);
+  });
+
+  await assert.rejects(h.handle({ type: 'session.close', appSessionId }), SessionCloseError);
+  assert.equal(h.manager.isSessionLive(appSessionId), true);
+  await h.handle({ type: 'session.close', appSessionId });
+  assert.equal(h.manager.isSessionLive(appSessionId), false);
+});
 
 test('bridge commands are validated before any provider session starts', async () => {
   const h = createSessionManagerTestContext();

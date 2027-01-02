@@ -83,12 +83,32 @@ public static class WorktreeUse {
  * @returns {Promise<number | null>}
  */
 async function windowsWorktreeOccupant(root) {
+  try {
+    return await probeWorktreeOccupant(root);
+  } catch {
+    throw new Error('Could not confirm whether the worktree is in use. The worktree was kept.');
+  }
+}
+
+async function probeWorktreeOccupant(root) {
   if (!isAbsolute(root)) throw new Error('Windows worktree paths must be absolute.');
   const path = Buffer.from(await realpath(root), 'utf16le').toString('base64');
   const { file, args } = powershellCommand(
     `${OCCUPANCY_PROBE}\n[WorktreeUse]::Find([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${path}')))`,
   );
-  const { stdout } = await execFileAsync(file, args, { timeout: 4_000, windowsHide: true });
+  let stdout;
+  const started = performance.now();
+  try {
+    ({ stdout } = await execFileAsync(file, args, { timeout: 4_000, windowsHide: true }));
+    console.info(
+      `[windows-command] worktree-occupancy durationMs=${Math.round(performance.now() - started)} code=0 signal=null killed=false`,
+    );
+  } catch (error) {
+    console.warn(
+      `[windows-command] worktree-occupancy durationMs=${Math.round(performance.now() - started)} code=${error.code ?? 'null'} signal=${error.signal ?? 'null'} killed=${error.killed ?? false}`,
+    );
+    throw error;
+  }
   const result = stdout.trim();
   if (!/^\d+$/.test(result)) throw new Error('Windows returned invalid worktree occupancy.');
   const pid = Number(result);

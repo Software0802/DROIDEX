@@ -22,7 +22,18 @@ export interface ComposerDraftPastedText extends PastedText {
   id: string;
 }
 
+export const REMOTE_SEND_STATES = ['sending', 'queued', 'dropped', 'unconfirmed'] as const;
+
+/** The message this chat sent to another computer, until that computer answers for it. */
+export interface RemoteSend {
+  clientMessageId: string;
+  text: string;
+  /** `dropped` lost its answer and can still be asked about; `unconfirmed` never gets one. */
+  state: (typeof REMOTE_SEND_STATES)[number];
+}
+
 export interface ComposerDraft {
+  remoteSend?: RemoteSend | undefined;
   /** Workspace and optional canvas of a new chat, set when it is left or saved. */
   scope?: string;
   text: string;
@@ -107,6 +118,11 @@ export function composerDraftTextChars(draft: Pick<ComposerDraft, 'text' | 'past
   );
 }
 
+/** Whether the last message still has to be answered for before another can go. */
+export function remoteSendPending(send: RemoteSend | undefined): boolean {
+  return send !== undefined && send.state !== 'unconfirmed';
+}
+
 export function composerDraftIsEmpty(draft: ComposerDraft): boolean {
   return (
     !draft.text &&
@@ -115,7 +131,8 @@ export function composerDraftIsEmpty(draft: ComposerDraft): boolean {
     draft.images.length === 0 &&
     draft.pastedFiles.length === 0 &&
     draft.activeSkills.length === 0 &&
-    !draft.visualizeSelected
+    !draft.visualizeSelected &&
+    !draft.remoteSend
   );
 }
 

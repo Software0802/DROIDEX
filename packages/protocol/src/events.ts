@@ -96,6 +96,7 @@ export type ServerEvent =
   | CanvasEvent
   | ProjectEvent
   | PrWatchEvent
+  | { type: 'session.sendAccepted'; appSessionId: string; requestId: string }
   | { type: 'voice.answer'; appSessionId: string; sdp: string; attempt: string }
   | { type: 'voice.state'; appSessionId: string; status: 'live' | 'closed' }
   | {

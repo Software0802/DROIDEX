@@ -3162,12 +3162,6 @@ test('a Codex thread resumes only with the Project tools it was started with', a
     readUsage: () => Promise.reject(new Error('unexpected usage read')),
   };
   const cases = [
-    // Its Project was archived or deleted, so the chat now opens with no role.
-    {
-      stored: 'lead-1',
-      role: undefined,
-      refusal: /holds Project tools its Project no longer gives/,
-    },
     { stored: 'lead-1', role: 'lead', refusal: /holds Project tools its Project no longer gives/ },
     { stored: undefined, role: 'lead', refusal: /has no Project tools/ },
     {
@@ -3194,6 +3188,36 @@ test('a Codex thread resumes only with the Project tools it was started with', a
     );
     assert.ok(!messages.some((message) => /unexpected resume/.test(message)));
   }
+});
+
+test('a former Project lead continues its chat without the conversation that held private memory', async () => {
+  const h = createHarness([
+    summary('lead', 'lead-thread', { provider: 'codex', projectTools: 'lead-1' }),
+  ]);
+  const provider = delegatingProvider(
+    h,
+    new FakeFactorySession('fresh', {}, h.calls),
+    () => undefined,
+  );
+  const created: ProviderOpenInput[] = [];
+  h.setProvider({
+    ...provider,
+    create: (input) => {
+      created.push(input);
+      return provider.create(input);
+    },
+  });
+  const live = await h.lifecycle.resume('lead');
+  assert.equal(live?.summary.appSessionId, 'lead');
+  assert.equal(live.summary.providerSessionId, 'fresh');
+  assert.equal(live.summary.projectTools, undefined);
+  assert.deepEqual(live.summary.compactedFromProviderSessionIds, ['lead-thread']);
+  assert.equal(h.registry.getCanonicalSummary('lead')?.providerSessionId, 'fresh');
+  assert.deepEqual(
+    created.map(({ freshConversation, projectRole }) => [freshConversation, projectRole]),
+    [[true, undefined]],
+  );
+  await h.lifecycle.closeAll();
 });
 
 test('marking chats for restart keeps them behind until voice opens the replacement', async () => {

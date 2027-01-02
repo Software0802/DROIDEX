@@ -30,6 +30,7 @@ import { canvasDir, droidexHistoryDir, droidexUserDataDir } from './droidexPaths
 import { canonicalPath, pathWithin } from './filesystemPaths.js';
 import { pathReachesAnotherBot } from './bot/anotherBots.js';
 import type { BotDirectoryManager } from './bot/botDirectory.js';
+import type { DedicatedRootLease } from './dedicatedDir/index.js';
 import type { BotCommandHandler } from './bot/bridge.js';
 import type { Bots } from './bot/Bots.js';
 import { readRemovalIntents } from './worktreeRemovalIntents.js';
@@ -113,18 +114,27 @@ function updateProjectKeepAwake(): void {
 }
 function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: ProjectRuntime }> {
   projectRuntime ??= (async () => {
-    const [{ ProjectService }, { ProjectRuntime }, { ghPullRequests }, { createDesignStudio }] =
-      await Promise.all([
-        import('./projects/ProjectService.js'),
-        import('./projects/ProjectRuntime.js'),
-        import('./projects/pullRequests.js'),
-        import('./canvas/designStudio.js'),
-      ]);
+    const [
+      { ProjectService },
+      { ProjectRuntime },
+      { ghPullRequests },
+      { createDesignStudio },
+      lease,
+    ] = await Promise.all([
+      import('./projects/ProjectService.js'),
+      import('./projects/ProjectRuntime.js'),
+      import('./projects/pullRequests.js'),
+      import('./canvas/designStudio.js'),
+      ensureDedicatedRootLease(),
+    ]);
+    const userDataDir = droidexUserDataDir();
     const projects = await ProjectService.open(
-      join(droidexUserDataDir(), 'projects'),
+      join(userDataDir, 'projects'),
       (views, unreadable) => {
         server.broadcast({ type: 'projects.snapshot', projects: views, unreadable });
       },
+      undefined,
+      { lease },
     );
     const runtime = new ProjectRuntime(
       projects,
@@ -394,8 +404,16 @@ manager = new SessionManager(
       });
     },
     projectTools: {
-      serve: async (session) =>
-        (await loadProjectRuntime().catch(() => undefined))?.runtime.serve(session),
+      serve: async (session) => {
+        const opened = await loadProjectRuntime().catch((cause: unknown) => {
+          // Without its Project, a current lead would look like a former one and lose its chat.
+          if (manager.registry.getCanonicalSummary(session.id)?.projectTools)
+            throw new Error('Projects could not open, so this chat has to wait. Restart DROIDEX.', {
+              cause,
+            });
+        });
+        return opened?.runtime.serve(session);
+      },
       // A Project chat waits when Projects cannot open to say whether it may run.
       mayContinue: async (appSessionId, projectTools) =>
         (await loadProjectRuntime().catch(() => undefined))?.runtime.mayContinue(
@@ -719,6 +737,26 @@ async function handleCanvasCommand(
   return bridge.handle(command, pageId, respond);
 }
 
+let dedicatedRootLeaseReady: Promise<DedicatedRootLease> | null = null;
+
+/** Bots and Projects share the same dedicated root lease. */
+function ensureDedicatedRootLease(): Promise<DedicatedRootLease> {
+  if (!dedicatedRootLeaseReady) {
+    const opening = (async () => {
+      const { acquireDedicatedRootLock, resolveDedicatedRoot } =
+        await import('./dedicatedDir/index.js');
+      const userDataDir = droidexUserDataDir();
+      const resolution = resolveDedicatedRoot({ profileDir: userDataDir });
+      return acquireDedicatedRootLock(resolution);
+    })();
+    dedicatedRootLeaseReady = opening;
+    void opening.catch(() => {
+      if (dedicatedRootLeaseReady === opening) dedicatedRootLeaseReady = null;
+    });
+  }
+  return dedicatedRootLeaseReady;
+}
+
 let botDirManagerReady: Promise<BotDirectoryManager> | null = null;
 
 /**
@@ -729,33 +767,22 @@ let botDirManagerReady: Promise<BotDirectoryManager> | null = null;
 function ensureBotDirectoryReady(): Promise<BotDirectoryManager> {
   if (!botDirManagerReady) {
     const opening = (async () => {
-      const [
-        { acquireDedicatedRootLock, resolveDedicatedRoot },
-        { migrateBotsToDedicatedRoot },
-        { BotDirectoryManager },
-      ] = await Promise.all([
-        import('./dedicatedDir/index.js'),
+      const [{ migrateBotsToDedicatedRoot }, { BotDirectoryManager }, lease] = await Promise.all([
         import('./bot/botMigration.js'),
         import('./bot/botDirectory.js'),
+        ensureDedicatedRootLease(),
       ]);
       const userDataDir = droidexUserDataDir();
-      const resolution = resolveDedicatedRoot({ profileDir: userDataDir });
-      const lease = await acquireDedicatedRootLock(resolution);
-      try {
-        const result = await migrateBotsToDedicatedRoot({
-          historyDirectory: droidexHistoryDir(),
-          userDataDirectory: userDataDir,
-          profileDir: userDataDir,
-          lease,
-        });
-        if (result.status === 'rolled-back') {
-          throw new Error(`Bot migration failed and rolled back cleanly: ${result.error}`);
-        }
-        return await BotDirectoryManager.open({ profileDir: userDataDir, lease });
-      } catch (error) {
-        await lease.release();
-        throw error;
+      const result = await migrateBotsToDedicatedRoot({
+        historyDirectory: droidexHistoryDir(),
+        userDataDirectory: userDataDir,
+        profileDir: userDataDir,
+        lease,
+      });
+      if (result.status === 'rolled-back') {
+        throw new Error(`Bot migration failed and rolled back cleanly: ${result.error}`);
       }
+      return await BotDirectoryManager.open({ profileDir: userDataDir, lease });
     })();
     botDirManagerReady = opening;
     void opening.catch((error: unknown) => {
@@ -1052,6 +1079,9 @@ async function shutdown(): Promise<void> {
         await openBots?.idle();
         if (botDirManagerReady) {
           await botDirManagerReady.then((dirs) => dirs.close()).catch(() => undefined);
+        }
+        if (dedicatedRootLeaseReady) {
+          await dedicatedRootLeaseReady.then((lease) => lease.release()).catch(() => undefined);
         }
       },
       shutdownAutomations: async () => {

@@ -7,8 +7,20 @@ import {
   type SharedSessionSummary,
 } from '../../../packages/remote/src/computer';
 import { useStoreApi, useStoreDispatch, useStoreSelector } from '../../hooks/useStore';
+import type { DroidexApi } from '../../lib/desktopContract';
 import { chatsOnScreen, sameEntries } from '../tabs/tabStrip';
 import { rewriteRemoteTranscriptEvent } from './remoteHistory';
+
+function hasRemoteSessionApi(api: Partial<DroidexApi> | undefined): api is DroidexApi {
+  return (
+    typeof api?.listComputerRemoteSessions === 'function' &&
+    typeof api.onComputerRemoteSessions === 'function' &&
+    typeof api.onComputerRemoteSessionEvent === 'function' &&
+    typeof api.onComputerRemoteSessionRevoked === 'function' &&
+    typeof api.subscribeComputerRemoteSession === 'function' &&
+    typeof api.unsubscribeComputerRemoteSession === 'function'
+  );
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -76,7 +88,7 @@ export default function ComputerRemoteSessionsBridge() {
 
   useEffect(() => {
     const api = window.droidex;
-    if (!api) return;
+    if (!hasRemoteSessionApi(api)) return;
     let active = true;
     const getHostName = (scopedId: string) =>
       store.getState().remoteSessions[scopedId]?.hostName ?? 'Remote computer';
@@ -137,7 +149,7 @@ export default function ComputerRemoteSessionsBridge() {
 
   useEffect(() => {
     const api = window.droidex;
-    if (!api) return;
+    if (!hasRemoteSessionApi(api)) return;
     const next = new Set(visibleRemoteIds);
     const current = subscribedRef.current;
 
@@ -193,7 +205,7 @@ export default function ComputerRemoteSessionsBridge() {
   useEffect(() => {
     const api = window.droidex;
     return () => {
-      if (!api) return;
+      if (!hasRemoteSessionApi(api)) return;
       for (const scopedId of [...subscribedRef.current]) {
         const parsed = parseRemoteSessionId(scopedId);
         if (parsed) {

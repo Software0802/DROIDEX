@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { utimes, writeFile } from 'node:fs/promises';
+import { readFile, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { ServerEvent } from '@droidex/protocol';
@@ -14,7 +14,7 @@ import {
   FakeFactorySession,
   fakeProviderSession,
 } from '../testing/fakeFactoryRuntime.js';
-import { toolCaller } from '../testing/leadToolFixture.js';
+import { testLimits, toolCaller } from '../testing/leadToolFixture.js';
 import {
   initWorktreeRepo,
   projectRuntime,
@@ -51,8 +51,29 @@ const plan = {
 };
 
 /** A Project whose lead planned T1 on Codex and T2 on Droid, with both workers running. */
-async function twoHarnessProject(t: TestContext) {
-  const fixture = await projectRuntime();
+async function twoHarnessProject(
+  t: TestContext,
+  { named = true, knownDroid = true, strongest = false } = {},
+) {
+  const resetsAt = Date.now() + 3 * 60 * 60_000;
+  let codexUsed = 40;
+  const fixture = await projectRuntime(
+    [],
+    testLimits((harness) =>
+      harness === 'codex' || (harness === 'droid' && knownDroid)
+        ? {
+            meters: [
+              {
+                id: 'five',
+                window: 'five_hour',
+                usedPercent: harness === 'codex' ? codexUsed : 30,
+                resetsAt,
+              },
+            ],
+          }
+        : undefined,
+    ),
+  );
   const { h, runtime, projects, id, historyLoaded, served } = fixture;
   t.after(async () => {
     runtime.close();
@@ -79,6 +100,15 @@ async function twoHarnessProject(t: TestContext) {
   assert.ok(leadServer);
   const call = toolCaller(leadServer);
   await call('update_plan', plan);
+  await projects.dispatch.save({
+    review: false,
+    levels: {
+      premium: strongest ? ['codex/test-model'] : [],
+      high: ['droid/model-default'],
+      medium: strongest ? [] : ['codex/test-model'],
+      low: [],
+    },
+  });
   const first = new FakeFactorySession('worker-codex', {}, h.calls);
   const second = new FakeFactorySession('worker-droid', {}, h.calls);
   codex.push(first);
@@ -86,7 +116,8 @@ async function twoHarnessProject(t: TestContext) {
   await call('start_agent', {
     task: 'T1',
     kind: 'implement',
-    harness: 'codex',
+    level: strongest ? 'high' : 'medium',
+    ...(named && { harness: 'codex' }),
     task_text: 'Add the entry under Unreleased.',
     may_touch: ['CHANGELOG.md'],
     effort: 'xhigh',
@@ -99,15 +130,28 @@ async function twoHarnessProject(t: TestContext) {
     task_text: 'Test that the entry is there.',
     may_touch: ['test/**'],
   });
-  await first.waitForPrompts(1);
-  await second.waitForPrompts(1);
+  for (const member of [first, second])
+    await t.waitFor(
+      () => assert.ok(member.prompts.length, `${member.sessionId} did not get its brief`),
+      { timeout: 6000 },
+    );
   await h.waitForIdle();
   // Neither member reports when asked. Their notices can coalesce.
-  for (const member of [first, second]) await member.waitForPrompts(2);
+  for (const member of [first, second])
+    await t.waitFor(
+      () => assert.ok(member.prompts.length >= 2, `${member.sessionId} did not get its follow-up`),
+      { timeout: 6000 },
+    );
   for (const title of ['Add the CHANGELOG entry', 'Add a test for the entry']) {
     const notice = `${title}\nReport still needed.`;
-    while (!lead.prompts.some((prompt) => prompt.includes(notice)))
-      await lead.waitForPrompts(lead.prompts.length + 1);
+    await t.waitFor(
+      () =>
+        assert.ok(
+          lead.prompts.some((prompt) => prompt.includes(notice)),
+          notice,
+        ),
+      { timeout: 6000 },
+    );
   }
   await h.manager.registry.getLive(lead.sessionId)?.turn.turnPromise;
   const record = () => projects.leadRecord(id);
@@ -159,6 +203,9 @@ async function twoHarnessProject(t: TestContext) {
     workerTools,
     tap,
     failureItem: () => offered.promise,
+    spendCodex: () => {
+      codexUsed = 100;
+    },
   };
 }
 
@@ -208,6 +255,40 @@ test('a failing queued worker launch does not spin on its own capacity notificat
   await projects.readFile(id, 'TEAM.md');
   assert.equal(attempts, 1);
   assert.match(problems[0] ?? '', /Harness unavailable/);
+});
+
+test('after two crashes at the strongest level the lead decides how to continue', async (t) => {
+  const p = await twoHarnessProject(t, { strongest: true });
+  const { h, call, first, worker, workerTools, record } = p;
+  await (
+    await workerTools(worker('T1').appSessionId)
+  )('report', {
+    status: 'working',
+    summary: 'Drafted the release notes.',
+  });
+  const retry = new FakeFactorySession('worker-strongest-retry', {}, h.calls);
+  p.codex.push(retry);
+  first.nextStreamError = new Error('Codex exited with code 1');
+  await call('message_agent', { task: 'T1', sender: 'lead', text: 'Continue.' });
+  await t.waitFor(() => assert.ok(retry.prompts.length), { timeout: 6000 });
+  await t.waitFor(() => assert.equal(worker('T1').pendingStart, undefined));
+  assert.equal(record().dispatch?.routes[worker('T1').id]?.servedLevel, 'premium');
+  const opened = h.runtime.createCalls.length;
+  retry.nextStreamError = new Error('Codex exited with code 1');
+  await call('message_agent', { task: 'T1', sender: 'lead', text: 'Continue the draft.' });
+  await t.waitFor(
+    () =>
+      assert.ok(
+        record().waiting.some(
+          (item) => item.kind === 'failure' && item.workerId === worker('T1').id,
+        ),
+      ),
+    { timeout: 6000 },
+  );
+  const card = record().waiting.find((item) => item.kind === 'failure');
+  assert.deepEqual(card?.options, ['Keep it paused']);
+  assert.equal(worker('T1').state, 'paused');
+  assert.equal(h.runtime.createCalls.length, opened);
 });
 
 async function reportingWorker(t: TestContext) {
@@ -406,10 +487,9 @@ test(
   },
 );
 
-test('a worker that crashes twice is rescued, moved by one tap, and the Project still finishes', async (t) => {
+test('a worker that crashes twice retries once, then a stronger model takes over after rescue', async (t) => {
   const p = await twoHarnessProject(t);
-  const { h, call, lead, first, record, worker, workerTools, tap } = p;
-  const beforeCrash = lead.prompts.length;
+  const { h, call, lead, first, record, worker, workerTools } = p;
   const t1 = worker('T1');
   assert.ok(t1.worktree && t1.appSessionId);
   await (
@@ -421,7 +501,6 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   // The first crash restarts T1 once on Codex, in the same worktree.
   const retry = new FakeFactorySession('worker-retry', {}, h.calls);
   p.codex.push(retry);
-  const retryTurn = retry.deferNextStream();
   // An error the harness retried past comes first; the crash, not it, decides what happens.
   first.queueStreamEvents([
     {
@@ -433,7 +512,10 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   ]);
   first.nextStreamError = new Error('Codex exited with code 1');
   await call('message_agent', { task: 'T1', sender: 'lead', text: 'Mention the export button.' });
-  await retry.waitForPrompts(1);
+  await t.waitFor(() => assert.ok(retry.prompts.length, JSON.stringify(p.problems)), {
+    timeout: 6000,
+  });
+  await t.waitFor(() => assert.equal(worker('T1').pendingStart, undefined), { timeout: 6000 });
   const retried = worker('T1');
   assert.equal(retried.id, 'W1');
   assert.equal(retried.harness, 'codex');
@@ -453,8 +535,11 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
     assistantTextDelta('Drafted the export button entry in CHANGELOG.md; committing it next.'),
   ]);
   retry.nextStreamError = new Error('Codex exited with code 1');
-  retryTurn.resolve();
-  await rescuer.waitForPrompts(1);
+  p.spendCodex();
+  await call('message_agent', { task: 'T1', sender: 'lead', text: 'Continue the draft.' });
+  await t.waitFor(() => assert.ok(rescuer.prompts.length, JSON.stringify(p.problems)), {
+    timeout: 6000,
+  });
   const rescue = record().tasks[0].rescue;
   assert.ok(rescue);
   assert.equal(rescue.workerAppSessionId, retried.appSessionId);
@@ -472,6 +557,8 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   const page = JSON.parse(await rescueTools('read_transcript', { offset: 0 }));
   assert.match(page.entries_text, /You are continuing T1\/W1\./);
   assert.match(page.entries_text, /committing it next/);
+  const moved = new FakeFactorySession('worker-moved', {}, h.calls);
+  h.runtime.createQueue.push(moved);
   const reported = JSON.parse(
     await rescueTools('report', {
       status: 'stopped',
@@ -482,33 +569,13 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   );
   assert.equal(reported.rescued, true);
   rescueTurn.resolve();
-  const offeredId = await p.failureItem();
-  await h.waitForIdle();
+  await t.waitFor(() => assert.ok(moved.prompts.length, JSON.stringify(p.problems)), {
+    timeout: 6000,
+  });
+  await t.waitFor(() => assert.equal(worker('T1').pendingStart, undefined));
   assert.equal(record().tasks[0].rescue, undefined);
   const handoff = await p.projects.readHandoff(p.id, 'T1', 'W1');
   assert.match(handoff?.content ?? '', /by the rescue agent \(Droid\), from the transcript/);
-  const [item] = record().waiting;
-  assert.ok(item.kind === 'failure');
-  assert.equal(item.id, offeredId);
-  assert.match(
-    item.text,
-    /^Add the CHANGELOG entry \(T1\) stopped on Codex: Codex crashed.* HANDOFF\.md is current\.$/,
-  );
-  assert.equal(item.options.at(-1), 'Keep it paused');
-  assert.ok(!item.options.some((option) => /Codex/.test(option)), item.options.join(' | '));
-  const moveTo = item.options.find((option) => /Droid/.test(option));
-  assert.ok(moveTo, item.options.join(' | '));
-  // The rescue's report reaches the lead; one tap then moves T1 without waking it again.
-  await lead.waitForPrompts(beforeCrash + 1);
-  assert.match(lead.prompts[beforeCrash], /the rescue agent \(Droid\) rewrote W1's HANDOFF\.md/);
-  assert.doesNotMatch(lead.prompts[beforeCrash], /Report still needed/);
-  const leadPrompts = lead.prompts.length;
-  const moved = new FakeFactorySession('worker-moved', {}, h.calls);
-  h.runtime.createQueue.push(moved);
-  assert.equal(await tap(item.id, moveTo), 'ok');
-  await moved.waitForPrompts(1);
-  // Only the moved worker's own turn, which ends without a report, may have woken it since.
-  for (const prompt of lead.prompts.slice(leadPrompts)) assert.match(prompt, /Report still needed/);
   assert.ok(
     moved.prompts[0].startsWith(
       'You are continuing T1 from another agent. Read HANDOFF.md, then run git status and the done-when check before you change anything.',
@@ -519,6 +586,10 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   assert.equal(resumed.id, 'W1');
   assert.equal(resumed.harness, 'droid');
   assert.equal(resumed.worktree, t1.worktree);
+  assert.equal(resumed.branch, t1.branch);
+  assert.match(await readFile(changelog, 'utf8'), /Added the export button/);
+  assert.equal(record().dispatch?.routes[resumed.id]?.level, 'high');
+  assert.equal(record().dispatch?.routes[resumed.id]?.redo?.count, 1);
   assert.equal(resumed.state, 'working');
   assert.equal(h.manager.sessionSummary(resumed.appSessionId ?? '')?.cwd, t1.worktree);
   assert.deepEqual(record().waiting, []);
@@ -550,6 +621,135 @@ test('a worker that crashes twice is rescued, moved by one tap, and the Project 
   );
 });
 
+test('running out of allowance continues once in the same checkout even if the old session reports another failure', async (t) => {
+  const p = await twoHarnessProject(t, { named: false });
+  const { h, runtime, call, first, worker, workerTools, record } = p;
+  const before = worker('T1');
+  const { appSessionId, worktree, branch } = before;
+  assert.ok(appSessionId && worktree && branch);
+  const old = h.manager.sessionSummary(appSessionId);
+  assert.ok(old);
+  const path = join(worktree, 'CHANGELOG.md');
+  await writeFile(path, 'Uncommitted release notes');
+  await (
+    await workerTools(appSessionId)
+  )('report', { status: 'working', summary: 'Drafted release notes.' });
+  const successor = new FakeFactorySession('worker-continued', {}, h.calls);
+  const close = first.deferNextClose();
+  h.runtime.createQueue.push(successor);
+  const opened = h.runtime.createCalls.length;
+  first.nextStreamError = new Error('429 Too Many Requests: usage limit reached');
+  await call('message_agent', { task: 'T1', sender: 'lead', text: 'Continue.' });
+  try {
+    await close.entered;
+    assert.equal(successor.prompts.length, 0);
+    assert.equal(h.runtime.createCalls.length, opened);
+  } finally {
+    close.resolve();
+  }
+  await successor.waitForPrompts(1);
+  await t.waitFor(() => assert.equal(worker('T1').pendingStart, undefined));
+  runtime.observe({ type: 'error', appSessionId, message: 'Codex exited with code 1' });
+  runtime.observe({
+    type: 'session.updated',
+    session: { ...old, phase: 'failed', streaming: false },
+  });
+  await h.waitForIdle();
+  const current = worker('T1');
+  assert.equal(current.id, before.id);
+  assert.equal(current.worktree, worktree);
+  assert.equal(current.branch, branch);
+  assert.equal(current.harness, 'droid');
+  assert.equal(current.crashRetried, undefined);
+  assert.equal(current.reworks, undefined);
+  assert.equal(h.manager.isSessionLive(appSessionId), false);
+  assert.equal(h.runtime.createCalls.length, opened + 1);
+  assert.equal(await readFile(path, 'utf8'), 'Uncommitted release notes');
+  assert.equal(record().tasks[0].workers.length, 1);
+  assert.match(record().dispatch?.routes[current.id]?.modelWhy ?? '', /Codex ran out of allowance/);
+  assert.deepEqual(record().waiting, []);
+});
+
+test('ending a paused worker while its replacement is being selected cancels the replacement', async (t) => {
+  const { h, runtime, call, first, worker, workerTools, record } = await twoHarnessProject(t, {
+    named: false,
+  });
+  const before = worker('T1');
+  await (
+    await workerTools(before.appSessionId)
+  )('report', { status: 'working', summary: 'Draft in progress.' });
+  const desk = runtime['desk'];
+  const read = desk.offerings.bind(desk);
+  const selecting = deferred();
+  const proceed = deferred();
+  t.mock.method(desk, 'offerings', async () => {
+    selecting.resolve();
+    await proceed.promise;
+    return read();
+  });
+  const opened = h.runtime.createCalls.length;
+  first.nextStreamError = new Error('429 Too Many Requests: usage limit reached');
+  await call('message_agent', { task: 'T1', sender: 'lead', text: 'Continue.' });
+  try {
+    await selecting.promise;
+    assert.equal(worker('T1').state, 'paused');
+    await call('interrupt_agent', { task: 'T1', mode: 'end', reason: 'Cancel recovery.' });
+  } finally {
+    proceed.resolve();
+  }
+  await t.waitFor(() => assert.equal(runtime['failing'].size, 0));
+  assert.equal(worker('T1').assignmentId, before.assignmentId);
+  assert.equal(worker('T1').failure, undefined);
+  assert.equal(h.runtime.createCalls.length, opened);
+  assert.deepEqual(record().waiting, []);
+});
+
+test('a queued restart with spent allowance keeps its branch and starts a single replacement', async (t) => {
+  const { h, runtime, projects, id, call, worker, spendCodex, record } = await twoHarnessProject(
+    t,
+    { named: false },
+  );
+  const before = worker('T1');
+  const { worktree, branch } = before;
+  assert.ok(worktree && branch);
+  const path = join(worktree, 'CHANGELOG.md');
+  await writeFile(path, 'Queued uncommitted release notes');
+  await call('interrupt_agent', { task: 'T1', mode: 'end', reason: 'Wait for the test.' });
+  const { plan_version: baseVersion }: { plan_version: string } = JSON.parse(
+    await call('list_agents', {}),
+  );
+  await call('update_plan', {
+    ...plan,
+    base_version: baseVersion,
+    tasks: [{ ...plan.tasks[0], depends_on: ['T2'] }, plan.tasks[1]],
+  });
+  assert.match(
+    await call('start_agent', {
+      task: 'T1',
+      worker: before.id,
+      task_text: 'Continue the draft.',
+      may_touch: ['CHANGELOG.md'],
+    }),
+    /"state":"queued"/,
+  );
+  const successor = new FakeFactorySession('worker-after-queue', {}, h.calls);
+  h.runtime.createQueue.push(successor);
+  const opened = h.runtime.createCalls.length;
+  spendCodex();
+  await projects.releaseWorker(id, worker('T2').id, 'done');
+  await call('resolve_task', { task: 'T2', summary: 'Verified the test.' });
+  runtime.capacityChanged();
+  await successor.waitForPrompts(1);
+  await t.waitFor(() => assert.equal(worker('T1').pendingStart, undefined));
+  assert.equal(h.runtime.createCalls.length, opened + 1);
+  assert.equal(worker('T1').id, before.id);
+  assert.equal(worker('T1').harness, 'droid');
+  assert.equal(worker('T1').branch, branch);
+  assert.equal(worker('T1').worktree, worktree);
+  assert.equal(await readFile(path, 'utf8'), 'Queued uncommitted release notes');
+  assert.equal(record().tasks[0].workers.length, 1);
+});
+
 test('a rescue that ends its turn without a report is closed, and a move that cannot start leaves the worker as it was', async (t) => {
   const p = await twoHarnessProject(t);
   const { h, call, first, record, worker, workerTools } = p;
@@ -567,9 +767,11 @@ test('a rescue that ends its turn without a report is closed, and a move that ca
   await utimes(changelog, later, later);
   const rescuer = new FakeFactorySession('rescue', {}, h.calls);
   h.runtime.createQueue.push(rescuer);
+  p.spendCodex();
   first.nextStreamError = new Error('429 Too Many Requests: usage limit reached');
   await call('message_agent', { task: 'T1', sender: 'lead', text: 'Mention the export button.' });
   const offeredId = await p.failureItem();
+  assert.equal(worker('T1').failure, undefined);
   await h.waitForIdle();
   assert.equal(rescuer.prompts.length, 1);
   assert.equal(record().tasks[0].rescue, undefined);
@@ -607,18 +809,26 @@ test("the user's own words on a failed lead's item reach that lead in its chat",
   assert.deepEqual(record().waiting, []);
 });
 
-test('unattended saves reset wakes for the same lead and worker without a choice card', async (t) => {
-  const { id, runtime, projects, call, lead, first, record, worker } = await twoHarnessProject(t);
+test('unattended waits for the worker reset when no other harness has a known allowance', async (t) => {
+  const { id, runtime, projects, call, lead, first, record, worker, workerTools } =
+    await twoHarnessProject(t, { named: false, knownDroid: false });
   await projects.setPreferences(id, { kind: 'unattended', enabled: true });
   const time = new Date(Date.now() + 3 * 60 * 60_000).toISOString();
   const failure = () => new Error(`429 Too Many Requests: usage limit reached, resets at ${time}`);
   const appSessionId = worker('T1').appSessionId;
   assert.ok(appSessionId);
+  await (
+    await workerTools(appSessionId)
+  )('report', {
+    status: 'working',
+    summary: 'Draft in progress.',
+  });
   first.nextStreamError = failure();
   await call('message_agent', { task: 'T1', sender: 'lead', text: 'Continue work.' });
   await t.waitFor(() =>
     assert.ok(record().wakes.some((wake) => wake.kind === 'time' && wake.resumes === appSessionId)),
   );
+  assert.equal(worker('T1').state, 'paused');
 
   const leadId = record().lead.appSessionId;
   assert.ok(leadId);

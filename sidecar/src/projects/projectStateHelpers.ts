@@ -43,6 +43,7 @@ import type {
   ProjectWaiting,
   ProjectWake,
   ProjectWorker,
+  QueuedWorkerLaunch,
   TrackedActionOutcome,
   UserDecision,
   WakeRequest,
@@ -75,7 +76,8 @@ export interface WorkerLaunchInput {
   baseVersion?: string;
   planVersion: string;
   expectedWorker?: ProjectWorker;
-  moved?: boolean;
+  moved?: QueuedWorkerLaunch['moved'];
+  rework?: true;
   route?: WorkerRoute;
   basis?: readonly ProjectTaskBasis[];
   checkCurrent: () => void;
@@ -170,6 +172,7 @@ export function applyWorkerReport(
     delete worker.resumeState;
     delete worker.pendingQuestion;
     delete worker.ports;
+    delete worker.failure;
   }
   return { worker, next };
 }
@@ -185,6 +188,7 @@ export function releasedWorker(
   delete released.queuedAt;
   delete released.ports;
   delete released.resumeState;
+  delete released.failure;
   if (state === 'paused' && pauseReason) released.pauseReason = pauseReason;
   else delete released.pauseReason;
   // A failed queued start can be retried with the same launch settings.
@@ -1288,6 +1292,15 @@ export function validateAndBuildWorkerAdmission(params: {
   const { workerId, label, harness, model, worktree, branch, baseCommit, appSessionId, ports } =
     launch;
   const previous = task.workers.find((w) => w.id === workerId);
+  const redoOf = launch.route?.redo?.of;
+  if (
+    !previous &&
+    redoOf &&
+    Object.entries(record.dispatch?.routes ?? {}).some(
+      ([id, route]) => id !== redoOf && route?.redo?.of === redoOf,
+    )
+  )
+    throw new Error(`${redoOf} already has a stronger replacement.`);
   if (previous) assertWorkerSettled(previous);
   const others = tasks.map((t) =>
     t === task ? { ...t, workers: t.workers.filter((w) => w !== previous) } : t,
@@ -1560,6 +1573,9 @@ export function buildFinishedWorkerStartTasks(params: {
   const { previous, previousBriefFrom, previousBasis } = pendingStart;
   if (admitted) {
     delete settled.pauseReason;
+    if (settled.failure?.recovery === 'stronger') delete settled.crashRetried;
+    delete settled.failure;
+    if (pendingStart.rework) settled.reworks = (settled.reworks ?? 0) + 1;
     if (holdsSlot(worker)) settled.started = true;
   }
   if (!admitted && previous) {

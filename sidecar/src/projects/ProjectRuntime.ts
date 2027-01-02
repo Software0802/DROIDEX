@@ -36,9 +36,12 @@ import type { ProjectReview } from '../SessionInteractions.js';
 import type { SessionManager } from '../SessionManager.js';
 import { DispatchDesk } from './DispatchDesk.js';
 import { limitReset } from './dispatchQuota.js';
+import { levelEffort } from './dispatchRouting.js';
 import { drawingCanvas, ProjectDesigns, type DesignStudio } from './designTasks.js';
 import {
   failureOffer,
+  keepsWorkerModel,
+  recoveryRoute,
   moveChoices,
   movedWorkerRoute,
   moveTargets,
@@ -186,6 +189,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   /** The workers' chats the last run left working, each until it takes a turn. */
   private readonly leftWorking = new Set<string>();
   private readonly startingWorkers = new Set<string>();
+  private readonly endingWorkers = new Set<string>();
   private readonly updatingCheckouts = new Map<string, Promise<string | undefined>>();
   private readonly memberFolders: MemberFolders;
   private readonly mergedWorktrees: MergedWorktreeCleanup;
@@ -212,8 +216,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   >();
   /** Chats whose failure is being handled, so a second failure meanwhile is not handled twice. */
   private readonly failing = new Set<string>();
-  /** Workers restarted after a crash, which pause on the next one until the user moves them. */
-  private readonly retried = new Set<string>();
   /** Failure items whose tap is being carried out. */
   private readonly tapping = new Set<string>();
   /** Projects whose next lead chat replaces a failed one and opens with its files. */
@@ -314,13 +316,28 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       for (const task of workersOf(this.projects.find(id)?.tasks ?? []))
         await this.pauseStaleWorker(id, task);
       await this.restorePorts(id);
-      // A rescue does not outlive the app; the task waits for the user instead.
-      for (const task of this.projects.find(id)?.tasks ?? [])
-        if (task.rescue && !this.sessions.isLive(task.rescue.appSessionId))
-          await this.rescueEnded(id, task.id, task.rescue.appSessionId);
+      for (const task of this.projects.find(id)?.tasks ?? []) {
+        if (task.rescue) {
+          if (!this.sessions.isLive(task.rescue.appSessionId))
+            await this.rescueEnded(id, task.id, task.rescue.appSessionId);
+          continue;
+        }
+        for (const worker of task.workers)
+          if (worker.appSessionId && worker.failure && !worker.pendingStart) {
+            const { failure } = worker;
+            this.handleFailure(id, worker.appSessionId, () =>
+              this.recoverWorkerFailure(id, task.id, worker, failure),
+            );
+          }
+      }
       this.noteLeftWorking(id);
     }
     this.unsubscribeProjects = this.projects.onChange((projectId) => {
+      for (const appSessionId of this.endingWorkers) {
+        const worker = this.findWorker(appSessionId)?.worker;
+        if (!worker || (!holdsPorts(worker) && !worker.failure))
+          this.endingWorkers.delete(appSessionId);
+      }
       this.releaseUnusedPorts(projectId);
       this.promoteQueuedWorkers(projectId);
       this.reclaimWorktrees(projectId);
@@ -376,8 +393,8 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private noteLeftWorking(projectId: string): void {
     const record = this.projects.find(projectId);
     if (!record || record.archivedAt !== undefined) return;
-    for (const { appSessionId, state, pendingStart } of workersOf(record.tasks)) {
-      if (!appSessionId || state !== 'working' || pendingStart) continue;
+    for (const { appSessionId, state, pendingStart, failure } of workersOf(record.tasks)) {
+      if (!appSessionId || state !== 'working' || pendingStart || failure) continue;
       // Its limit reset continues it.
       if (record.wakes.some((wake) => wake.kind === 'time' && wake.resumes === appSessionId))
         continue;
@@ -1311,26 +1328,15 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       if (!parent || !task?.queuedLaunch) return;
       const { id } = parent;
       const assignmentId = task.assignmentId;
-      const isCurrent = () => {
-        const latest = this.projects.find(projectId);
-        return !this.closed && latest !== undefined && latest.archivedAt === undefined;
-      };
-      const checkCurrent = () => {
-        if (!isCurrent()) throw new Error('This Project is no longer active.');
-      };
-      const { harness, profile, model } = task.queuedLaunch;
+      const { isCurrent, checkCurrent, start } = this.workerLaunchFence(projectId, id, task);
+      let launch = task.queuedLaunch;
       try {
-        const [plan, brief, info] = await Promise.all([
+        const [plan, brief, offerings] = await Promise.all([
           this.projects.readPlan(projectId),
           this.projects.readBrief(projectId, id, workerId),
-          this.harness(harness, profile),
+          this.desk.offerings(),
         ]);
         if (!isCurrent()) return;
-        const latest = this.projects
-          .find(projectId)
-          ?.tasks.find((entry) => entry.id === id)
-          ?.workers.find((w) => w.id === workerId);
-        if (latest?.state !== 'queued' || latest.assignmentId !== assignmentId) continue;
         const parsedPlan = plan && parsePlan(plan.content);
         const spec = parsedPlan?.ok && parsedPlan.value.tasks.find((entry) => entry.id === id);
         const parsedBrief = brief && parseBrief(brief.content, id);
@@ -1338,6 +1344,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           throw new Error(`${id}'s queued brief or plan is missing or invalid.`);
 
         await this.projects.refreshAcceptance(projectId);
+        if (!isCurrent()) return;
         await this.designs.revalidate(projectId);
         if (!isCurrent()) return;
         const latestRecord = this.projects.leadRecord(projectId);
@@ -1349,39 +1356,84 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           workerId,
           text: brief.content,
         });
-        checkReview(tasks, parsedPlan.value, spec, task);
-        if (info.available && info.overLimit && !task.queuedLaunch.restart) {
-          await this.stopQueuedStart(projectId, id, task, info.resetAt);
-          return;
-        }
-        workerModel(harness, info, model);
-        workerEffort(info, model, task.queuedLaunch.effort, task.queuedLaunch.ultracode);
-        const launched = await launchWorker(
-          this.projects,
-          projectId,
-          (settings, bind) => this.startWorker(projectId, settings, bind, isCurrent),
-          {
-            settings: {
-              ...task.queuedLaunch,
-              taskId: id,
-              workerId,
-              label: task.label,
-              queue: false,
-              actionText: brief.content,
-              benchmark: workerLaunchBenchmark(
-                spec.title,
-                parsedBrief.value.fields['may touch'],
-                spec.assumptions,
-                spec.dependsOn,
-              ),
-            },
-            previous: task,
-            planVersion: plan.version,
-            baseVersion: brief.version,
-            brief: parsedBrief.value,
-            checkCurrent,
-          },
+        let info = await this.harness(launch.harness, launch.profile);
+        if (!isCurrent()) return;
+        const queued = offerings.find(
+          ({ harness, model, profile }) =>
+            harness === launch.harness && model.id === launch.model && profile === launch.profile,
         );
+        let route: WorkerRoute | undefined;
+        if (queued && queued.allowance.band !== 'unknown')
+          info = { ...info, overLimit: queued.allowance.spent };
+        if (info.overLimit) {
+          const settings = await this.projects.dispatch.read(offerings);
+          if (!isCurrent()) return;
+          const placed = recoveryRoute(
+            latestRecord,
+            { plan: parsedPlan.value, spec, worker: task, settings, offerings },
+            'allowance',
+            this.projects.modelsLastUsed(),
+          );
+          if (!placed) {
+            const resetsAt = queued?.allowance.resetsAt ?? info.resetAt;
+            await this.projects.releaseWorker(projectId, workerId, 'stopped', task, {
+              onRelease: (record) =>
+                queuedStopRecord(record, {
+                  taskId: id,
+                  worker: task,
+                  resetsAt,
+                  settings,
+                  offerings,
+                  plan: parsedPlan.value,
+                  spec,
+                }),
+              checkCurrent,
+            });
+            return;
+          }
+          const { chosen, level } = placed;
+          route = placed.route;
+          launch = {
+            harness: chosen.harness,
+            model: chosen.model.id,
+            profile: chosen.profile,
+            effort: levelEffort(level, chosen.model),
+            moved: 'automatic',
+            restart: launch.restart,
+          };
+          info = await this.harness(launch.harness, launch.profile);
+          if (!isCurrent()) return;
+          info = { ...info, overLimit: chosen.allowance.spent };
+        }
+        checkReview(tasks, parsedPlan.value, spec, {
+          ...task,
+          harness: launch.harness,
+          modelId: launch.model,
+        });
+        workerModel(launch.harness, info, launch.model);
+        workerEffort(info, launch.model, launch.effort, launch.ultracode);
+        const launched = await launchWorker(this.projects, projectId, start, {
+          settings: {
+            ...launch,
+            taskId: id,
+            workerId,
+            label: task.label,
+            queue: false,
+            actionText: brief.content,
+            benchmark: workerLaunchBenchmark(
+              spec.title,
+              parsedBrief.value.fields['may touch'],
+              spec.assumptions,
+              spec.dependsOn,
+            ),
+          },
+          route,
+          previous: task,
+          planVersion: plan.version,
+          baseVersion: brief.version,
+          brief: parsedBrief.value,
+          checkCurrent,
+        });
         if (launched || (!retryRefused && batch.capacity === capacity)) return;
         // Retry one refusal even if no capacity signal arrived during admission.
         retryRefused = false;
@@ -1403,21 +1455,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         return;
       }
     }
-  }
-
-  /** Its allowance ran out while it waited for other work, so it waits with the other stopped starts. */
-  private async stopQueuedStart(
-    projectId: string,
-    taskId: string,
-    worker: ProjectWorker,
-    resetsAt: number | undefined,
-  ): Promise<void> {
-    const offerings = await this.desk.offerings();
-    const settings = await this.projects.dispatch.read(offerings);
-    await this.projects.releaseWorker(projectId, worker.id, 'stopped', worker);
-    await this.projects.changeStops(projectId, (record) => ({
-      record: queuedStopRecord(record, { taskId, worker, resetsAt, settings, offerings }),
-    }));
   }
 
   private async pauseStaleWorker(projectId: string, task: ProjectWorker) {
@@ -1936,7 +1973,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const worker = this.findWorker(appSessionId)?.worker;
     if (worker)
       return Promise.resolve(
-        worker.state === 'working' && !worker.pendingStart && !worker.pendingQuestion,
+        worker.state === 'working' &&
+          !worker.pendingStart &&
+          !worker.pendingQuestion &&
+          !worker.failure,
       );
     const led = this.ledBy(appSessionId);
     if (led)
@@ -1954,6 +1994,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         : undefined;
     if (worker.pendingStart !== undefined)
       return `${worker.id} is still starting. Wait for its start check to settle.`;
+    if (worker.failure) return `${worker.id} stopped and is being recovered.`;
     if ((worker.resumeState ?? worker.state) === 'working') return undefined;
     if (worker.state === 'paused')
       return `${worker.id} is paused. Use the failure card to resume or move it, or ask the lead to restart it.`;
@@ -1984,7 +2025,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const started = await this.relaunchWorker(projectId, task.id, worker, launch);
     if (!started) throw new Error('The worker could not continue. Try again.');
     if (!this.isActive(projectId)) return;
-    this.retried.delete(workspaceKey(projectId, workerId));
     const failure = record.waiting.find(
       (item) => item.kind === 'failure' && item.taskId === task.id && item.workerId === workerId,
     );
@@ -2778,11 +2818,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return prompt ?? answered.text;
   }
 
-  /**
-   * A turn that failed, classified by its last error. A limit that resets
-   * within the hour sets a wake and keeps the harness; anything else pauses
-   * the work for the user's tap. Nothing here ever moves work to another harness.
-   */
+  /** A turn that failed, classified by the last error of that turn. */
   private sessionFailed(
     appSessionId: string,
     { text, errorKind, resetsAt }: Pick<TranscriptEvent, 'text' | 'errorKind' | 'resetsAt'>,
@@ -2800,7 +2836,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!found || (found.worker.resumeState ?? found.worker.state) !== 'working') return;
     const { projectId, taskId, worker } = found;
     this.handleFailure(projectId, appSessionId, () =>
-      this.workerFailed(projectId, taskId, found.taskTitle, { ...worker, appSessionId }, failure),
+      this.workerFailed(projectId, taskId, worker, failure),
     );
   }
 
@@ -2817,13 +2853,41 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private async workerFailed(
     projectId: string,
     taskId: string,
-    taskTitle: string | undefined,
-    worker: ProjectWorker & { appSessionId: string },
+    worker: ProjectWorker,
     failure: HarnessFailure,
   ): Promise<void> {
-    const { appSessionId, modelId } = worker;
-    const wakeAt = unattendedReset(this.projects.find(projectId), failure);
-    if (wakeAt !== undefined) {
+    const { appSessionId } = worker;
+    if (worker.failure || !appSessionId || this.endingWorkers.has(appSessionId)) return;
+    const recovery =
+      failure.kind === 'usage-limit'
+        ? 'allowance'
+        : failure.kind === 'crash'
+          ? worker.crashRetried
+            ? 'stronger'
+            : 'retry'
+          : undefined;
+    const stopped: WorkerFailure = {
+      harness: failure.harness,
+      summary: failure.summary,
+      resetsAt: failure.resetsAt,
+      wakeAt: failure.wakeAt,
+      recovery,
+    };
+    const current = () =>
+      !this.endingWorkers.has(appSessionId) &&
+      this.workerRun(projectId, taskId, worker) !== undefined &&
+      this.manager.chatGeneration(appSessionId) === generation;
+    const generation = this.manager.chatGeneration(appSessionId);
+    const marked = await this.projects.setWorkerFailure(
+      projectId,
+      taskId,
+      worker,
+      stopped,
+      current,
+    );
+    if (!marked || !this.pendingFailure(projectId, taskId, marked, stopped)) return;
+    this.markWorkerInterrupted(appSessionId);
+    if (recovery === 'allowance')
       this.benchmarks.noteWorkerWaitingOnLimit(
         projectId,
         taskId,
@@ -2831,89 +2895,91 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         worker.assignmentId,
         failure.summary,
       );
-      const taskName = taskTitle ? `${taskTitle} (${taskId})` : taskId;
-      const title = worker.title ?? taskTitle;
-      const workerName = title ? `${title} (${worker.id})` : worker.id;
-      await this.projects.setWake(
-        projectId,
-        {
-          kind: 'time',
-          at: wakeAt,
-          note: `${taskName}: ${failure.summary}. DROIDEX continues ${workerName} on ${names[failure.harness]} then.`,
-          resumes: appSessionId,
-        },
-        undefined,
-        true,
-      );
-      return;
-    }
-    const key = workspaceKey(projectId, worker.id);
-    const retry = failure.kind === 'crash' && !this.retried.has(key);
-    this.benchmarks.noteWorkerFailure(
-      projectId,
-      taskId,
-      worker.id,
-      worker.assignmentId,
-      failure.summary,
-      retry && Boolean(modelId),
-    );
-    await this.endWorker(projectId, worker, failure.summary);
-    if (retry && modelId) {
-      this.retried.add(key);
-      try {
-        const restarted = await this.relaunchWorker(
-          projectId,
-          taskId,
-          worker,
-          this.sameLaunch(worker, appSessionId, modelId),
-        );
-        if (restarted) return;
-      } catch (error) {
-        // The task still pauses for the user, who sees why it stopped.
-        console.warn(`Could not restart ${taskId} after it crashed:`, error);
-      }
+    else
       this.benchmarks.noteWorkerFailure(
         projectId,
         taskId,
         worker.id,
         worker.assignmentId,
         failure.summary,
-        false,
+        recovery === 'retry' && Boolean(worker.modelId),
+      );
+    await this.recoverWorkerFailure(projectId, taskId, marked, stopped);
+  }
+
+  private pendingFailure(
+    projectId: string,
+    taskId: string,
+    run: ProjectWorker,
+    failure: WorkerFailure,
+  ) {
+    if (run.appSessionId && this.endingWorkers.has(run.appSessionId)) return;
+    const worker = this.workerRun(projectId, taskId, run);
+    return worker?.failure === failure && !worker.pendingStart ? worker : undefined;
+  }
+
+  private async recoverWorkerFailure(
+    projectId: string,
+    taskId: string,
+    run: ProjectWorker,
+    failure: WorkerFailure,
+  ): Promise<void> {
+    const appSessionId = run.appSessionId;
+    if (!appSessionId) return;
+    const current = () => this.pendingFailure(projectId, taskId, run, failure);
+    let worker = current();
+    if (!worker) return;
+    if (worker.state !== 'paused') {
+      this.projects.interruptGateRequests(appSessionId);
+      await this.closeSession(appSessionId);
+      if (!current()) return;
+      await this.projects.releaseWorker(projectId, run.id, 'paused', worker, {
+        pauseReason: failure.summary,
+        preserveFailure: true,
+        checkCurrent: () => {
+          if (!current()) throw new Error('The worker changed while stopping.');
+        },
+      });
+      worker = current();
+      if (!worker || worker.state !== 'paused') return;
+    }
+    if (failure.recovery === 'retry' && worker.modelId) {
+      try {
+        if (
+          await this.relaunchWorker(
+            projectId,
+            taskId,
+            worker,
+            this.sameLaunch(worker, appSessionId, worker.modelId),
+          )
+        )
+          return;
+      } catch (error) {
+        if (!current()) return;
+        console.warn(`Could not restart ${taskId} after it crashed:`, error);
+      }
+      if (!current()) return;
+      this.benchmarks.noteWorkerFailure(
+        projectId,
+        taskId,
+        run.id,
+        run.assignmentId,
+        failure.summary,
       );
     }
-    const stopped: WorkerFailure = {
-      harness: failure.harness,
-      summary: failure.summary,
-      ...(failure.resetsAt !== undefined && { resetsAt: failure.resetsAt }),
-    };
-    const paused = this.stoppedRun(projectId, taskId, worker);
-    if (!paused) return;
-    if (!(await this.handoffStale(projectId, taskId, paused))) {
-      await this.offerMove(projectId, taskId, worker, stopped, true);
-      return;
-    }
-    if (await this.hasTranscript(appSessionId)) {
+    const stale = await this.handoffStale(projectId, taskId, worker);
+    if (!current()) return;
+    if (stale && (await this.hasTranscript(appSessionId))) {
+      if (!current()) return;
       try {
-        await this.startRescue(projectId, taskId, paused, stopped, () => this.isActive(projectId));
+        await this.startRescue(projectId, taskId, worker, failure, () => Boolean(current()));
         return;
       } catch (error) {
+        if (!current()) return;
         console.warn(`Could not start a rescue for ${taskId}:`, error);
       }
     }
-    await this.offerMove(projectId, taskId, worker, stopped, false);
-  }
-
-  /** Ends the failed worker's chat and pauses it, keeping its worktree and transcript. */
-  private async endWorker(
-    projectId: string,
-    worker: ProjectWorker,
-    pauseReason: string,
-  ): Promise<void> {
-    if (worker.appSessionId) {
-      this.projects.interruptGateRequests(worker.appSessionId);
-      await this.closeSession(worker.appSessionId);
-    }
-    await this.projects.releaseWorker(projectId, worker.id, 'paused', worker, { pauseReason });
+    if (current()) await this.offerMove(projectId, taskId, run, failure, !stale);
   }
 
   private async closeSession(appSessionId: string): Promise<void> {
@@ -2929,14 +2995,31 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     return worker?.state === 'paused' ? worker : undefined;
   }
 
-  /** The worker paused after this run of it stopped, and not after a later one. */
+  /** Resolves only the same member assignment, even if its session id was reused. */
+  private workerRun(
+    projectId: string,
+    taskId: string,
+    run: Pick<ProjectWorker, 'id' | 'appSessionId' | 'assignmentId'>,
+  ) {
+    if (!this.isActive(projectId)) return;
+    const task = this.projects.find(projectId)?.tasks.find((entry) => entry.id === taskId);
+    if (task?.state === 'done') return;
+    const worker = task?.workers.find(({ id }) => id === run.id);
+    if (
+      worker &&
+      worker.appSessionId === run.appSessionId &&
+      (run.assignmentId === undefined || worker.assignmentId === run.assignmentId)
+    )
+      return worker;
+  }
+
   private stoppedRun(
     projectId: string,
     taskId: string,
-    run: Pick<ProjectWorker, 'id' | 'appSessionId'>,
+    run: Pick<ProjectWorker, 'id' | 'appSessionId' | 'assignmentId'>,
   ) {
-    const worker = this.pausedWorker(projectId, taskId, run.id);
-    return worker?.appSessionId === run.appSessionId ? worker : undefined;
+    const worker = this.workerRun(projectId, taskId, run);
+    return worker?.state === 'paused' && !worker.pendingStart ? worker : undefined;
   }
 
   private isActive(projectId: string): boolean {
@@ -2960,15 +3043,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private async relaunchWorker(
     projectId: string,
     taskId: string,
-    run: Pick<ProjectWorker, 'id' | 'appSessionId'>,
+    run: Pick<ProjectWorker, 'id' | 'appSessionId' | 'assignmentId'>,
     launch: Omit<QueuedWorkerLaunch, 'restart'>,
     route?: WorkerRoute,
   ): Promise<string | undefined> {
     const workerId = run.id;
-    const isCurrent = () => this.isActive(projectId);
-    const checkCurrent = () => {
-      if (!isCurrent()) throw new Error('This Project is no longer active.');
-    };
+    const worker = this.stoppedRun(projectId, taskId, run);
+    if (!worker) return;
+    const { checkCurrent, start } = this.workerLaunchFence(projectId, taskId, worker);
     const [plan, brief] = await Promise.all([
       this.projects.readPlan(projectId),
       this.projects.readBrief(projectId, taskId, workerId),
@@ -2978,49 +3060,86 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!plan || !brief || !parsed?.ok) throw new Error(`${taskId}'s brief is missing or invalid.`);
     await this.projects.refreshAcceptance(projectId);
     checkCurrent();
-    const worker = this.stoppedRun(projectId, taskId, run);
-    if (!worker) throw new Error(`${taskId} is no longer paused.`);
+    await this.designs.revalidate(projectId);
+    checkCurrent();
     const latestRecord = this.projects.leadRecord(projectId);
     const { tasks } = latestRecord;
     const task = tasks.find((task) => task.id === taskId);
     if (!task) throw new Error(`${taskId} is no longer in the plan.`);
-    const launched = await launchWorker(
-      this.projects,
-      projectId,
-      (settings, bind) => this.startWorker(projectId, settings, bind, isCurrent),
-      {
-        settings: {
-          taskId,
-          workerId,
-          label: worker.label,
-          ...launch,
-          queue: isBlocked(tasks, task, latestRecord.conditions),
-          restart: true,
-          benchmark: workerLaunchBenchmark(
-            task.title,
-            parsed.value.fields['may touch'],
-            task.assumptionsSnapshot,
-            task.dependsOn,
-          ),
-        },
-        previous: worker,
-        route,
-        planVersion: plan.version,
-        baseVersion: brief.version,
-        brief: parsed.value,
-        checkCurrent,
+    const launched = await launchWorker(this.projects, projectId, start, {
+      settings: {
+        taskId,
+        workerId,
+        label: worker.label,
+        ...launch,
+        actionText: brief.content,
+        queue: isBlocked(tasks, task, latestRecord.conditions),
+        restart: true,
+        benchmark: workerLaunchBenchmark(
+          task.title,
+          parsed.value.fields['may touch'],
+          task.assumptionsSnapshot,
+          task.dependsOn,
+        ),
       },
+      previous: worker,
+      route,
+      planVersion: plan.version,
+      baseVersion: brief.version,
+      brief: parsed.value,
+      checkCurrent,
+    });
+    if (!launched || !this.isActive(projectId)) return;
+    const result = workersOf(this.projects.find(projectId)?.tasks ?? []).find(
+      (w) => w.id === workerId,
     );
-    if (!launched) return undefined;
-    return workersOf(this.projects.find(projectId)?.tasks ?? []).find((w) => w.id === workerId)
-      ?.assignmentId;
+    if (result?.appSessionId === (launched.result.appSessionId ?? worker.appSessionId))
+      return result?.assignmentId;
+  }
+
+  private workerLaunchFence(projectId: string, taskId: string, previous: ProjectWorker) {
+    let binding: { appSessionId?: string } | undefined;
+    const isCurrent = () => {
+      if (!this.isActive(projectId) || this.endingWorkers.has(previous.appSessionId ?? ''))
+        return false;
+      const task = this.projects.find(projectId)?.tasks.find((entry) => entry.id === taskId);
+      if (task?.state === 'done' || task?.rescue) return false;
+      const worker = task?.workers.find(({ id }) => id === previous.id);
+      return (
+        (worker !== undefined &&
+          worker.assignmentId === previous.assignmentId &&
+          worker.appSessionId === previous.appSessionId &&
+          worker.state === previous.state &&
+          worker.failure === previous.failure &&
+          !worker.pendingStart) ||
+        (binding !== undefined &&
+          worker?.pendingStart?.previous?.assignmentId === previous.assignmentId &&
+          worker?.appSessionId === (binding.appSessionId ?? previous.appSessionId) &&
+          !this.endingWorkers.has(worker?.appSessionId ?? '') &&
+          (worker?.state === 'working' || worker?.state === 'queued'))
+      );
+    };
+    const checkCurrent = () => {
+      if (!isCurrent()) throw new Error(`${taskId}'s worker changed before it could start.`);
+    };
+    const start: LeadToolPort['startWorker'] = (settings, bind) =>
+      this.startWorker(
+        projectId,
+        settings,
+        (assignment) => {
+          binding = assignment;
+          return bind(assignment);
+        },
+        isCurrent,
+      );
+    return { isCurrent, checkCurrent, start };
   }
 
   /** Raises or refreshes the failure item for this stopped run, with the harnesses it can move to. */
   private async offerMove(
     projectId: string,
     taskId: string,
-    run: Pick<ProjectWorker, 'id' | 'appSessionId'>,
+    run: Pick<ProjectWorker, 'id' | 'appSessionId' | 'assignmentId'>,
     failure: WorkerFailure | undefined,
     handoffCurrent: boolean,
   ): Promise<void> {
@@ -3030,17 +3149,67 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const prior = record?.waiting.find(
       (item) => item.kind === 'failure' && item.taskId === taskId && item.workerId === run.id,
     );
-    if (!record || !task || !worker || task.rescue || (!failure && !prior)) return;
+    if (
+      !record ||
+      !task ||
+      !worker ||
+      task.rescue ||
+      (!failure && !prior) ||
+      (failure?.recovery && !worker.failure)
+    )
+      return;
+    const isCurrent = () => {
+      const latest = this.stoppedRun(projectId, taskId, worker);
+      return (
+        latest &&
+        latest.failure === worker.failure &&
+        !this.endingWorkers.has(worker.appSessionId ?? '')
+      );
+    };
     const [plan, offerings] = await Promise.all([
       this.projects.readPlan(projectId),
       this.desk.offerings(),
     ]);
+    if (!isCurrent()) return;
     const settings = await this.projects.dispatch.read(offerings);
+    if (!isCurrent()) return;
     const parsed = plan && parsePlan(plan.content);
     const spec = parsed?.ok ? parsed.value.tasks.find((t) => t.id === taskId) : undefined;
     const from = failure?.harness ?? worker.harness;
+    const recovery = failure?.recovery;
+    const pinned = keepsWorkerModel(record.dispatch?.routes[run.id]);
+    if (
+      handoffCurrent &&
+      parsed?.ok &&
+      spec &&
+      (recovery === 'allowance' || recovery === 'stronger')
+    ) {
+      const placed = recoveryRoute(
+        record,
+        { plan: parsed.value, spec, worker, settings, offerings },
+        recovery,
+        this.projects.modelsLastUsed(),
+      );
+      if (placed) {
+        const { chosen, route, level } = placed;
+        const launch = {
+          harness: chosen.harness,
+          profile: chosen.profile,
+          model: chosen.model.id,
+          effort: levelEffort(level, chosen.model),
+          moved: 'automatic' as const,
+        };
+        try {
+          if (await this.relaunchWorker(projectId, taskId, worker, launch, route)) return;
+        } catch (error) {
+          if (!isCurrent()) return;
+          console.warn(`Could not continue ${taskId} on ${names[chosen.harness]}:`, error);
+        }
+      }
+    }
+    if (!isCurrent()) return;
     const moves =
-      parsed?.ok && spec
+      parsed?.ok && spec && recovery !== 'stronger' && (recovery !== 'allowance' || pinned)
         ? moveChoices(
             moveTargets(record, { plan: parsed.value, spec, worker, from, settings, offerings }),
           )
@@ -3057,6 +3226,31 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     );
     const title = spec?.title ?? task.title;
     const taskName = title ? `${title} (${taskId})` : taskId;
+    const wakeAt =
+      recovery === 'allowance' && !pinned
+        ? unattendedReset(record, { resetsAt: reset, wakeAt: failure?.wakeAt })
+        : undefined;
+    const checkCurrent = () => {
+      if (!isCurrent()) throw new Error(`${taskId} is no longer paused.`);
+    };
+    if (wakeAt !== undefined && worker.appSessionId) {
+      await this.projects.setWake(
+        projectId,
+        {
+          kind: 'time',
+          at: wakeAt,
+          note: `${taskName}: ${failure?.summary}. DROIDEX will continue on ${names[from]} then.`,
+          resumes: worker.appSessionId,
+        },
+        checkCurrent,
+        true,
+      );
+      if (isCurrent())
+        await this.projects.setWorkerFailure(projectId, taskId, worker, undefined, () =>
+          Boolean(isCurrent()),
+        );
+      return;
+    }
     const text = failure
       ? `${taskName} stopped on ${names[from]}: ${failure.summary}. ${
           handoffCurrent
@@ -3066,12 +3260,23 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       : (prior?.text ?? '');
     await this.projects.offerFailure(
       projectId,
-      { taskId, workerId: worker.id, workerAppSessionId: run.appSessionId, text, ...offer },
-      () => {
-        if (!this.isActive(projectId) || !this.stoppedRun(projectId, taskId, run))
-          throw new Error(`${taskId} is no longer paused.`);
+      {
+        taskId,
+        workerId: worker.id,
+        workerAppSessionId: worker.appSessionId,
+        workerAssignmentId: worker.assignmentId,
+        ...(recovery === 'allowance' && pinned && { requiresChoice: true }),
+        text,
+        ...offer,
       },
+      checkCurrent,
+      worker.failure !== undefined,
     );
+    if (recovery === 'stronger' && this.stoppedRun(projectId, taskId, worker))
+      await this.projects.queueWake(projectId, {
+        kind: 'report',
+        text: `${taskName} crashed twice and could not move to a stronger model. Review the stopped worker and decide how to continue. Its worktree is kept.`,
+      });
   }
 
   /**
@@ -3171,8 +3376,12 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           throw new Error('That is no longer waiting on you.');
         return;
       case 'wait': {
-        const { taskId, workerId, workerAppSessionId } = item;
-        const run = workerId && { id: workerId, appSessionId: workerAppSessionId };
+        const { taskId, workerId, workerAppSessionId, workerAssignmentId } = item;
+        const run = workerId && {
+          id: workerId,
+          appSessionId: workerAppSessionId,
+          assignmentId: workerAssignmentId,
+        };
         if (taskId && !(run && this.stoppedRun(projectId, taskId, run)))
           throw new Error(`${taskId} is no longer paused.`);
         const resumes = run ? workerAppSessionId : this.projects.leadRecord(projectId).heldLead;
@@ -3218,12 +3427,17 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       taskId,
       workerId,
       workerAppSessionId,
+      workerAssignmentId,
     }: Extract<ProjectWaiting, { kind: 'failure' }>,
     { harness, model, profile }: Extract<FailureChoice, { kind: 'move' }>,
   ): Promise<void> {
     if (!taskId || !workerId) throw new Error('This item has no task to move.');
     const name = names[harness];
-    const run = { id: workerId, appSessionId: workerAppSessionId };
+    const run = {
+      id: workerId,
+      appSessionId: workerAppSessionId,
+      assignmentId: workerAssignmentId,
+    };
     const checkStopped = () => {
       if (!this.stoppedRun(projectId, taskId, run))
         throw new Error(`${taskId} is no longer paused.`);
@@ -3232,6 +3446,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     };
     checkStopped();
     const info = await this.harness(harness, profile);
+    checkStopped();
     const offered = info.available && catalogModel(info.models, model) ? model : undefined;
     const launch = {
       harness,
@@ -3252,7 +3467,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       ),
     );
     if (!started) throw new Error(`${taskId} could not start on ${name} now. Try again.`);
-    this.retried.delete(workspaceKey(projectId, workerId));
     await this.projects.settleWaiting(projectId, waitingId);
     await this.projects.movePlannedHarness(projectId, taskId, harness);
   }
@@ -3294,6 +3508,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       without.length ? ` (${without.join(', ')} can't run one)` : ''
     }. Try again after a reset.`;
     const choice = await this.desk.rescue(runsRescue);
+    if (!isCurrent()) throw new Error('The stopped worker changed.');
     if (!choice) throw new Error(noRoom);
     const { appSessionId: workerAppSessionId } = worker;
     if (!worker.worktree || !workerAppSessionId)
@@ -3332,14 +3547,21 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           appSessionId,
           workerId: worker.id,
           workerAppSessionId,
+          workerAssignmentId: worker.assignmentId,
           ...(failure && { failure }),
         });
+        if (!isCurrent()) throw new Error('The stopped worker changed.');
         return prompt;
       },
       isCurrent,
     );
     if (!opened) throw new Error(noRoom);
     const { appSessionId } = opened.session;
+    if (!isCurrent()) {
+      await this.closeSession(appSessionId);
+      await this.projects.endRescue(projectId, taskId, appSessionId);
+      throw new Error('The stopped worker changed.');
+    }
     if (opened.receipt.status !== 'accepted' && opened.receipt.status !== 'unknown') {
       await this.closeSession(appSessionId);
       await this.projects.endRescue(projectId, taskId, appSessionId);
@@ -3393,7 +3615,11 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     rescue: ProjectRescue,
     rewritten: boolean,
   ): void {
-    const run = { id: rescue.workerId, appSessionId: rescue.workerAppSessionId };
+    const run = {
+      id: rescue.workerId,
+      appSessionId: rescue.workerAppSessionId,
+      assignmentId: rescue.workerAssignmentId,
+    };
     void this.offerMove(projectId, taskId, run, rescue.failure, rewritten).catch(
       (error: unknown) => {
         this.failed(projectId, `Could not offer ${taskId}'s move: ${errorMessage(error)}`);
@@ -3409,6 +3635,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     if (!isCurrent()) throw new Error('This lead was replaced. Nothing was stopped.');
     const turn = this.workerTurns.get(appSessionId);
     if (mode === 'end') {
+      this.endingWorkers.add(appSessionId);
       this.markWorkerInterrupted(appSessionId);
       this.benchmarks.noteWorkerInterrupted(appSessionId);
     }

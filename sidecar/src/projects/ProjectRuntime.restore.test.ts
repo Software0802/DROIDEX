@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { deferred } from '../testing/deferred.js';
-import { end, plan, project, start } from '../testing/leadToolFixture.js';
-import { projectRuntime } from '../testing/projectRuntimeFixture.js';
+import { end, plan, project, start, testLimits } from '../testing/leadToolFixture.js';
+import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
 import { sessionSummary } from '../testing/sessionSummaryFixture.js';
 import { ProjectRuntime } from './ProjectRuntime.js';
 import { PortRanges } from './portRanges.js';
+import { workerFolder } from './projectFolder.js';
 
 test('restored workers start once, even with a slow first launch and repeated capacity signals', async (t) => {
   const { call, open, id, pullRequests } = await project(t);
@@ -75,4 +77,96 @@ test('restored workers start once, even with a slow first launch and repeated ca
   assert.equal(active.length, 5);
   assert.equal(new Set(active.map((worker) => worker.ports)).size, 5);
   assert.equal(saved.tasks[6].workers[0].state, 'stopped');
+});
+
+test('a restart between closing a spent worker and its takeover recovers the saved assignment once', async (t) => {
+  const { call, service, open, id, root, port, pullRequests } = await project(t);
+  await service.dispatch.save({
+    review: false,
+    levels: { premium: [], high: ['codex/test', 'claude/test'], medium: [], low: [] },
+  });
+  port.offerings = async () => [
+    {
+      harness: 'codex',
+      model: { id: 'test', displayName: 'Test', isCustom: false },
+      isDefault: true,
+      allowance: { band: 'room', spent: false, left: 50, priority: 0 },
+    },
+  ];
+  await call('update_plan', plan);
+  await call('start_agent', start);
+  await call('interrupt_agent', end);
+  const before = service.leadRecord(id).tasks[0].workers[0];
+  assert.ok(before.worktree);
+  await initWorktreeRepo(before.worktree);
+  const draft = join(before.worktree, 'draft.txt');
+  await writeFile(draft, 'Uncommitted work.');
+  await writeFile(join(root, id, workerFolder('T1', before.id), 'HANDOFF.md'), 'Draft is on disk.');
+  await service.setWorkerFailure(
+    id,
+    'T1',
+    before,
+    {
+      harness: 'codex',
+      summary: 'Codex hit its usage limit',
+      recovery: 'allowance',
+    },
+    () => true,
+  );
+
+  const restored = await open();
+  const fixture = await projectRuntime(
+    [],
+    testLimits((harness) =>
+      harness === 'claude'
+        ? {
+            meters: [
+              { id: 'five', window: 'five_hour', usedPercent: 30, resetsAt: Date.now() + 3600_000 },
+            ],
+          }
+        : undefined,
+    ),
+  );
+  fixture.runtime.close();
+  const runtime = new ProjectRuntime(
+    restored,
+    fixture.runtime['manager'],
+    pullRequests,
+    (_, message) => fixture.problems.push(message),
+    new PortRanges(join(fixture.h.home, 'leases')),
+  );
+  t.after(async () => {
+    runtime.close();
+    await fixture.h.dispose();
+  });
+  const chats = fixture.h.manager.chatLaunches;
+  t.mock.method(chats, 'catalog', async () => [
+    { provider: 'claude', readiness: 'ready', defaultModelId: 'test', models: [] },
+  ]);
+  const opening = t.mock.method(
+    chats,
+    'open',
+    async (...[input, bind, current]: Parameters<typeof chats.open>) => {
+      assert.equal(input.project.role, 'worker');
+      assert.equal(input.provider, 'claude');
+      assert.equal(input.cwd, before.worktree);
+      const session = sessionSummary({ appSessionId: 'replacement' });
+      assert.match(await bind(session), /Draft is on disk/);
+      assert.ok(current());
+      return { session, receipt: { status: 'accepted', settled: Promise.resolve() } };
+    },
+  );
+  fixture.historyLoaded.resolve();
+  await runtime.start();
+  runtime.capacityChanged();
+  runtime.capacityChanged();
+  await t.waitFor(() => assert.equal(runtime['failing'].size, 0));
+  assert.equal(opening.mock.callCount(), 1);
+  assert.deepEqual(fixture.problems, []);
+  const [recovered] = (await open()).leadRecord(id).tasks[0].workers;
+  assert.equal(recovered.id, before.id);
+  assert.equal(recovered.branch, before.branch);
+  assert.equal(recovered.appSessionId, 'replacement');
+  assert.equal(recovered.failure, undefined);
+  assert.equal(await readFile(draft, 'utf8'), 'Uncommitted work.');
 });

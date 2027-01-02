@@ -206,6 +206,7 @@ import type {
   UserDecision,
   WakeRequest,
   WorkerRequest,
+  WorkerFailure,
   WorktreeRegistration,
   WorkerReportFollowUp,
   StopsChange,
@@ -2062,7 +2063,7 @@ export class ProjectService {
       });
       return {
         ...admission,
-        ...(await this.bindWorker(withRoute(next, taskId, bound.id, launch.route), taskId, bound, {
+        ...(await this.bindWorker(next, taskId, bound, {
           ...launch,
           checkCurrent: checkWithRules,
         })),
@@ -2102,6 +2103,9 @@ export class ProjectService {
       ...(nextBasis !== undefined && { previousBasis: currentTask?.basis ?? [] }),
       briefVersion: fileVersion(brief),
     });
+    if (launch.route) bound.pendingStart.previousRoute = record.dispatch?.routes[workerId] ?? null;
+    if (launch.rework) bound.pendingStart.rework = true;
+    record = withRoute(record, taskId, workerId, launch.route);
     const cleanup = {
       removeUnstartedWorktree: launch.removeUnstartedWorktree,
       ...(launch.worktreeRegistration ? { worktreeRegistration: launch.worktreeRegistration } : {}),
@@ -2162,6 +2166,7 @@ export class ProjectService {
   }
 
   assertWorkerMayEnd(worker: ProjectWorker) {
+    if (worker.failure || worker.pendingStart?.previous?.state === 'queued') return;
     if (!this.isInterruptedStart(worker)) this.assertWorkerSettled(worker);
   }
 
@@ -2253,7 +2258,7 @@ export class ProjectService {
   ) {
     const { pendingStart } = worker;
     if (!pendingStart) return;
-    const { previousBrief, previousCanonical, briefVersion } = pendingStart;
+    const { previousBrief, previousCanonical, briefVersion, previousRoute } = pendingStart;
     let briefFromRestored = false;
     if (!admitted) {
       const restore = async (path: string, content?: string) => {
@@ -2284,9 +2289,17 @@ export class ProjectService {
           { ...reg, assignmentId: worker.assignmentId },
         ]
       : record.worktreeRegistrations;
+    let dispatch = record.dispatch;
+    if (!admitted && previousRoute !== undefined && dispatch) {
+      const routes = { ...dispatch.routes };
+      if (previousRoute) routes[worker.id] = previousRoute;
+      else delete routes[worker.id];
+      dispatch = { ...dispatch, routes };
+    }
     await this.writeLeadAfter(
       await this.replace({
         ...record,
+        dispatch,
         tasks,
         ...(worktreeRegistrations ? { worktreeRegistrations } : {}),
       }),
@@ -2327,12 +2340,55 @@ export class ProjectService {
     );
   }
 
+  setWorkerFailure(
+    projectId: string,
+    taskId: string,
+    expected: ProjectWorker,
+    failure: WorkerFailure | undefined,
+    isCurrent: () => boolean,
+  ): Promise<ProjectWorker | undefined> {
+    return this.change(async () => {
+      const record = this.find(projectId);
+      const task = record?.tasks.find((entry) => entry.id === taskId);
+      const worker = task?.workers.find((entry) => entry.id === expected.id);
+      if (
+        !record ||
+        !task ||
+        task.state === 'done' ||
+        !worker ||
+        worker.assignmentId !== expected.assignmentId ||
+        worker.appSessionId !== expected.appSessionId ||
+        worker.state !== expected.state ||
+        worker.failure !== expected.failure ||
+        !isCurrent()
+      )
+        return undefined;
+      const next = { ...worker, failure };
+      if (failure?.recovery === 'retry') next.crashRetried = true;
+      const tasks = mapWorkers(record.tasks, (entry) => (entry === worker ? next : entry));
+      await this.replace({ ...record, tasks }, () => {
+        if (!isCurrent()) throw new Error('The worker changed.');
+      });
+      return next;
+    });
+  }
+
   releaseWorker(
     projectId: string,
     workerId: string,
     state: 'paused' | 'done' | 'stopped',
     ended?: ProjectWorker,
-    { checkCurrent, pauseReason }: { checkCurrent?: () => void; pauseReason?: string } = {},
+    {
+      checkCurrent,
+      pauseReason,
+      preserveFailure,
+      onRelease,
+    }: {
+      checkCurrent?: () => void;
+      pauseReason?: string;
+      preserveFailure?: true;
+      onRelease?: (record: ProjectRecord) => ProjectRecord;
+    } = {},
   ): Promise<string[]> {
     return this.change(async () => {
       checkCurrent?.();
@@ -2343,18 +2399,25 @@ export class ProjectService {
         (!worker ||
           worker.assignmentId !== ended.assignmentId ||
           worker.appSessionId !== ended.appSessionId ||
-          (!holdsSlot(worker) && worker.state !== 'queued'))
+          (!holdsSlot(worker) && worker.state !== 'queued' && !worker.failure))
       )
         return [];
       if (!record || !worker) throw new Error(`${workerId} is not in this Project's plan.`);
       this.assertWorkerMayEnd(worker);
       const tasks = mapWorkers(record.tasks, (w) =>
-        w === worker ? releasedWorker(w, state, pauseReason) : w,
+        w === worker
+          ? {
+              ...releasedWorker(w, state, pauseReason),
+              ...(preserveFailure && { failure: w.failure }),
+            }
+          : w,
       );
       const waiting = record.waiting.filter((item) => item.id !== startItemId(worker));
       const inbox = record.inbox.filter((wake) => wake.id !== worker.pendingQuestion?.requestId);
       const next = { ...record, tasks, waiting, inbox };
-      await this.writeLeadAfter(await this.replace(next, checkCurrent));
+      await this.writeLeadAfter(
+        await this.replace(onRelease ? onRelease(next) : next, checkCurrent),
+      );
       return this.readyQueuedWorkers(projectId);
     });
   }
@@ -2910,6 +2973,8 @@ export class ProjectService {
       if (
         !task ||
         worker?.appSessionId !== rescue.workerAppSessionId ||
+        (rescue.workerAssignmentId !== undefined &&
+          worker.assignmentId !== rescue.workerAssignmentId) ||
         holdsSlot(worker) ||
         worker.state === 'queued'
       )
@@ -2954,6 +3019,8 @@ export class ProjectService {
         !task ||
         rescue?.appSessionId !== rescuer.appSessionId ||
         edit.worker.appSessionId !== rescue.workerAppSessionId ||
+        (rescue.workerAssignmentId !== undefined &&
+          edit.worker.assignmentId !== rescue.workerAssignmentId) ||
         edit.worker.state !== 'paused'
       )
         throw new Error(`You are no longer the rescue agent on ${taskId}. Nothing was changed.`);
@@ -3317,12 +3384,22 @@ export class ProjectService {
     projectId: string,
     offer: Omit<Extract<ProjectWaiting, { kind: 'failure' }>, 'id' | 'kind' | 'createdAt'>,
     checkCurrent?: () => void,
+    clearWorkerRecovery = false,
   ): Promise<string> {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.leadRecord(projectId);
       const id = randomUUID();
       const next = buildFailureOffer(record, offer, id, this.now());
+      // The card can be tapped as soon as this save publishes it.
+      if (clearWorkerRecovery)
+        next.tasks = mapWorkers(next.tasks, (worker) =>
+          worker.id === offer.workerId &&
+          worker.appSessionId === offer.workerAppSessionId &&
+          worker.assignmentId === offer.workerAssignmentId
+            ? { ...worker, failure: undefined }
+            : worker,
+        );
       await this.writeLeadAfter(await this.replace(next, checkCurrent));
       return id;
     });

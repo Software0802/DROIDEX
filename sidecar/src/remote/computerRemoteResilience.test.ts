@@ -81,9 +81,10 @@ test('local bridge waits for a correlated Windows receipt, including a late reje
 
 test('a shared chat in a folder reaches the host without changing the sidebar list', async (t) => {
   const h = createSessionManagerTestContext();
+  const folder = path.resolve('/synthetic/Fieldnotes');
   writeProviderConversation(h.home, 'provider-1', 'Shared chat');
   h.fixture.seedHistorySummaries([
-    { ...historicalSummary('in-folder', 'provider-1'), cwd: '/synthetic/Fieldnotes' },
+    { ...historicalSummary('in-folder', 'provider-1'), cwd: folder },
   ]);
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 4130 });
   await once(wss, 'listening');
@@ -113,7 +114,7 @@ test('a shared chat in a folder reaches the host without changing the sidebar li
   const listed = await backend.listSessions(['in-folder', 'deleted-since']);
   assert.deepEqual(
     listed.map(({ appSessionId, cwd }) => ({ appSessionId, cwd })),
-    [{ appSessionId: 'in-folder', cwd: '/synthetic/Fieldnotes' }],
+    [{ appSessionId: 'in-folder', cwd: folder }],
   );
   assert.equal(
     h.events.some((event) => event.type === 'sessions.list'),

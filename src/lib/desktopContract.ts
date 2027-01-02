@@ -1,5 +1,6 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
 import type {
+  ComputerHostOfflineReason,
   ComputerRemoteHostSessions,
   ComputerRemoteSessionEventEnvelope,
   ComputerRemoteSessionRevokedEvent,
@@ -502,6 +503,25 @@ export interface DictationApi {
   cancelTranscription(requestId: string): Promise<void>;
 }
 
+export interface HostBackgroundState {
+  /** Whether DROIDEX starts automatically when the user signs in. Defaults to false. */
+  launchAtLogin: boolean;
+  /** Whether updating OS login items is active (packaged non-isolated builds). */
+  launchAtLoginSupported: boolean;
+  /** Whether closing the main window keeps DROIDEX running in the system tray. Defaults to false. */
+  keepInTrayOnClose: boolean;
+  /** True when closing the main window currently keeps the host running in the tray. */
+  stayInTrayActive: boolean;
+  /** True while the host system tray icon is present. */
+  trayActive: boolean;
+  /** True while the OS screen is locked (remote host and tasks continue running). */
+  screenLocked: boolean;
+  /** True on platforms that host a Windows-style background tray controller. */
+  traySupported: boolean;
+  /** Last structured offline reason broadcast before sleep, sign-out, or exit; null when online. */
+  lastOfflineReason: ComputerHostOfflineReason | null;
+}
+
 export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
   remoteBrowser?: RemoteBrowserControls;
@@ -585,6 +605,12 @@ export interface DroidexApi {
     enabled: boolean,
   ) => Promise<RemoteSessionSharingState>;
   onRemoteSessionPolicy: (handler: (policy: RemoteSessionSharingState) => void) => () => void;
+  getHostBackgroundState: () => Promise<HostBackgroundState>;
+  setHostBackgroundSettings: (patch: {
+    launchAtLogin?: boolean;
+    keepInTrayOnClose?: boolean;
+  }) => Promise<HostBackgroundState>;
+  onHostBackgroundState: (handler: (state: HostBackgroundState) => void) => () => void;
   getProfileUsage: () => Promise<ProfileUsageSnapshot>;
   bridgeInfo: () => Promise<BridgeInfo>;
   sidecarStatus: () => Promise<SidecarSupervisorSnapshot>;

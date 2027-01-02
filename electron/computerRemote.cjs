@@ -8,6 +8,7 @@ function createComputerRemote(options) {
 
   let runtimePromise = null;
   let policyPromise = null;
+  let closingPromise = null;
   let enabled = false;
   let writes = Promise.resolve();
   let vaultCache = null; // { host: string | null, client: string | null }
@@ -357,18 +358,39 @@ function createComputerRemote(options) {
       enabled = snap.enabled;
       options.changed?.(snap);
     },
-    async close() {
+    async notifyHostOffline(reason, notifyOptions) {
       const current = runtimePromise;
-      if (current) {
-        const runtime = await current.catch(() => null);
-        if (runtime) {
-          await runtime.client.close();
-          await runtime.host.close();
+      if (!current) return;
+      const runtime = await current.catch(() => null);
+      if (runtime) await runtime.host.notifyOffline?.(reason, notifyOptions);
+    },
+    async notifyHostOnline() {
+      const current = runtimePromise;
+      if (!current) return;
+      const runtime = await current.catch(() => null);
+      if (runtime) await runtime.host.notifyOnline?.();
+    },
+    async close(closeOptions) {
+      if (closingPromise) return closingPromise;
+      closingPromise = (async () => {
+        const current = runtimePromise;
+        runtimePromise = null;
+        enabled = false;
+        if (current) {
+          const runtime = await current.catch(() => null);
+          if (runtime) {
+            await runtime.host.close(closeOptions);
+            await runtime.client.close();
+          }
         }
-      }
-      const policy = policyPromise ? await policyPromise.catch(() => null) : null;
-      if (policy) await policy.flush();
-      await writes;
+        const policy = policyPromise ? await policyPromise.catch(() => null) : null;
+        policyPromise = null;
+        if (policy) await policy.flush();
+        await writes;
+      })().finally(() => {
+        closingPromise = null;
+      });
+      return closingPromise;
     },
   };
 }

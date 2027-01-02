@@ -10,6 +10,8 @@ export const REMOTE_SESSION_ID_PREFIX = 'remote:';
 
 export type LoopbackListenHost = '127.0.0.1' | '::1';
 
+export type ComputerHostOfflineReason = 'sleeping' | 'signed_out' | 'app_exited';
+
 export interface ComputerInvitePayload {
   v: 1;
   endpoint: string;
@@ -51,6 +53,8 @@ export interface ComputerRemoteHostLinkView {
   status: 'disconnected' | 'connecting' | 'pending_approval' | 'connected' | 'revoked' | 'error';
   verificationCode?: string;
   error?: string;
+  offlineReason?: ComputerHostOfflineReason;
+  offlineAt?: number;
 }
 
 export interface ComputerRemoteOutgoingPairingView {
@@ -225,6 +229,16 @@ export type ComputerHostMessage =
       reason: 'session_unshared' | 'remote_disabled';
     }
   | { type: 'session.send.result'; requestId: string; appSessionId: string; ok: true }
+  | {
+      type: 'host.offline';
+      reason: ComputerHostOfflineReason;
+      at: number;
+      message?: string;
+    }
+  | {
+      type: 'host.online';
+      at: number;
+    }
   | {
       type: 'request.error';
       requestId: string;
@@ -699,6 +713,27 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           appSessionId: validSessionId(value.appSessionId),
           ok: true,
         };
+      }
+      break;
+    case 'host.offline':
+      if (
+        (value.reason === 'sleeping' ||
+          value.reason === 'signed_out' ||
+          value.reason === 'app_exited') &&
+        typeof value.at === 'number' &&
+        Number.isSafeInteger(value.at)
+      ) {
+        return {
+          type: 'host.offline',
+          reason: value.reason,
+          at: value.at,
+          ...(typeof value.message === 'string' ? { message: value.message } : {}),
+        };
+      }
+      break;
+    case 'host.online':
+      if (typeof value.at === 'number' && Number.isSafeInteger(value.at)) {
+        return { type: 'host.online', at: value.at };
       }
       break;
     case 'request.error':

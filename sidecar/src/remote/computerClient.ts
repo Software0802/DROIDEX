@@ -17,6 +17,7 @@ import {
   validateComputerRemoteEndpoint,
   type ComputerClientMessage,
   type ComputerHostMessage,
+  type ComputerHostOfflineReason,
   type ComputerRemoteHostLinkView,
   type ComputerRemoteOutgoingPairingView,
   type ComputerSessionEvent,
@@ -79,6 +80,8 @@ interface HostConnection {
   status: ComputerRemoteHostLinkView['status'];
   verificationCode?: string;
   error?: string;
+  offlineReason?: ComputerHostOfflineReason;
+  offlineAt?: number;
   pendingRequests: Map<string, PendingRequest>;
 }
 
@@ -134,6 +137,7 @@ export async function createComputerRemoteClient(options: {
     appSessionId: string,
     reason: 'session_unshared' | 'remote_disabled',
   ) => void;
+  onHostOffline?: (hostPin: string, reason: ComputerHostOfflineReason, at: number) => void;
   now?: () => number;
 }) {
   const clock = options.now ?? Date.now;
@@ -159,7 +163,12 @@ export async function createComputerRemoteClient(options: {
   const connections = new Map<string, HostConnection>();
   const hostStatuses = new Map<
     string,
-    { status: ComputerRemoteHostLinkView['status']; error?: string }
+    {
+      status: ComputerRemoteHostLinkView['status'];
+      error?: string;
+      offlineReason?: ComputerHostOfflineReason;
+      offlineAt?: number;
+    }
   >();
   const budget = new SendBudget(HOST_SEND_LIMITS, clock);
 
@@ -186,10 +195,14 @@ export async function createComputerRemoteClient(options: {
         const reported = hostStatuses.get(host.hostPin);
         const status = live?.status ?? reported?.status ?? 'disconnected';
         const error = live?.error ?? reported?.error;
+        const offlineReason = live?.offlineReason ?? reported?.offlineReason;
+        const offlineAt = live?.offlineAt ?? reported?.offlineAt;
         return {
           ...host,
           status,
           ...(error ? { error } : {}),
+          ...(offlineReason ? { offlineReason } : {}),
+          ...(offlineAt !== undefined ? { offlineAt } : {}),
         };
       }),
       outgoingPairing: outgoingView ? { ...outgoingView } : null,
@@ -367,6 +380,8 @@ export async function createComputerRemoteClient(options: {
             conn.authorized = true;
             conn.status = 'connected';
             conn.error = undefined;
+            conn.offlineReason = undefined;
+            conn.offlineAt = undefined;
             conn.hostName = message.hostName;
             const now = clock();
             const existing = state.pairedHosts.find((item) => item.hostPin === conn.hostPin);
@@ -421,6 +436,39 @@ export async function createComputerRemoteClient(options: {
           case 'sessions.changed':
             options.onSessionsChanged?.(conn.hostPin, conn.hostName, message.sessions);
             return;
+          case 'host.offline': {
+            conn.offlineReason = message.reason;
+            conn.offlineAt = message.at;
+            conn.status = 'disconnected';
+            conn.error = undefined;
+            hostStatuses.set(conn.hostPin, {
+              status: 'disconnected',
+              offlineReason: message.reason,
+              offlineAt: message.at,
+            });
+            options.onHostOffline?.(conn.hostPin, message.reason, message.at);
+            emitChanged();
+            return;
+          }
+          case 'host.online': {
+            conn.offlineReason = undefined;
+            conn.offlineAt = undefined;
+            if (conn.authorized) {
+              conn.status = 'connected';
+              conn.error = undefined;
+              hostStatuses.set(conn.hostPin, { status: 'connected' });
+            } else {
+              const previous = hostStatuses.get(conn.hostPin);
+              if (previous) {
+                hostStatuses.set(conn.hostPin, {
+                  status: previous.status,
+                  ...(previous.error ? { error: previous.error } : {}),
+                });
+              }
+            }
+            emitChanged();
+            return;
+          }
           case 'session.event':
             options.onSessionEvent?.(conn.hostPin, message.appSessionId, {
               seq: message.seq,
@@ -555,7 +603,15 @@ export async function createComputerRemoteClient(options: {
         if (outgoingConnection === conn && outgoingView) {
           outgoingView = { ...outgoingView, status: 'error', error: err.message };
         } else {
-          hostStatuses.set(conn.hostPin, { status: 'error', error: err.message });
+          const previous = hostStatuses.get(conn.hostPin);
+          const offlineReason = conn.offlineReason ?? previous?.offlineReason;
+          const offlineAt = conn.offlineAt ?? previous?.offlineAt;
+          hostStatuses.set(conn.hostPin, {
+            status: 'error',
+            error: err.message,
+            ...(offlineReason ? { offlineReason } : {}),
+            ...(offlineAt !== undefined ? { offlineAt } : {}),
+          });
         }
         failBeforeReady(err);
         if (wasActive) options.onHostCleared?.(conn.hostPin, 'error');
@@ -575,7 +631,14 @@ export async function createComputerRemoteClient(options: {
                   : 'disconnected';
             if (conn.status !== 'revoked' && conn.status !== 'error') {
               conn.status = 'disconnected';
-              hostStatuses.set(conn.hostPin, { status: 'disconnected' });
+              const previous = hostStatuses.get(conn.hostPin);
+              const offlineReason = conn.offlineReason ?? previous?.offlineReason;
+              const offlineAt = conn.offlineAt ?? previous?.offlineAt;
+              hostStatuses.set(conn.hostPin, {
+                status: 'disconnected',
+                ...(offlineReason ? { offlineReason } : {}),
+                ...(offlineAt !== undefined ? { offlineAt } : {}),
+              });
             }
             failBeforeReady(new Error(conn.error ?? 'Connection to host computer closed.'));
             if (wasActive) options.onHostCleared?.(conn.hostPin, reason);
@@ -721,9 +784,16 @@ export async function createComputerRemoteClient(options: {
       const host = state.pairedHosts.find((item) => item.hostPin === hostPin);
       if (!host) throw new Error('Paired host not found.');
       const existing = connections.get(hostPin);
-      if (existing && existing.authorized && !existing.closed) return snapshot();
+      if (existing && existing.authorized && !existing.closed && existing.status === 'connected') {
+        return snapshot();
+      }
       if (existing) closeConnection(existing);
-      hostStatuses.set(hostPin, { status: 'connecting' });
+      const previous = hostStatuses.get(hostPin);
+      hostStatuses.set(hostPin, {
+        status: 'connecting',
+        ...(previous?.offlineReason ? { offlineReason: previous.offlineReason } : {}),
+        ...(previous?.offlineAt !== undefined ? { offlineAt: previous.offlineAt } : {}),
+      });
       emitChanged();
       const opened = await openEncryptedSocket({
         hostPin: host.hostPin,

@@ -1,5 +1,6 @@
 export type {
   ComputerHostApprovalEvent,
+  ComputerHostOfflineReason,
   ComputerRemoteDeviceView,
   ComputerRemoteHostLinkView,
   ComputerRemoteHostSessions,

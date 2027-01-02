@@ -157,6 +157,9 @@ function createDesktopApi({ invoke, on }) {
     setRemoteSessionShared: (appSessionId, enabled) =>
       invoke('computer-remote-session-set', { appSessionId, enabled }),
     onRemoteSessionPolicy: (handler) => on('computer-remote-policy-changed', handler),
+    getHostBackgroundState: () => invoke('host-background-state'),
+    setHostBackgroundSettings: (patch) => invoke('host-background-set', patch),
+    onHostBackgroundState: (handler) => on('host-background-state-changed', handler),
     getProfileUsage: () => invoke('profile-usage-get'),
     getPrivacyMode: () => invoke('privacy-mode-get'),
     setPrivacyMode: (enabled) => invoke('privacy-mode-set', { enabled }),

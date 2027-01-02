@@ -185,6 +185,13 @@ const invokeContract = [
     'computer-remote-session-set',
     { appSessionId: 'app-1', enabled: true },
   ],
+  ['getHostBackgroundState', [], 'host-background-state', undefined],
+  [
+    'setHostBackgroundSettings',
+    [{ launchAtLogin: true, keepInTrayOnClose: true }],
+    'host-background-set',
+    { launchAtLogin: true, keepInTrayOnClose: true },
+  ],
   ['getPrivacyMode', [], 'privacy-mode-get', undefined],
   ['setPrivacyMode', [false], 'privacy-mode-set', { enabled: false }],
   ['setAutomaticDiagnostics', [false], 'diagnostics-preference-set', { enabled: false }],

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { git } from '../gitWorktrees.js';
 import { canonicalPrRepo, canonicalRemoteRepo } from '../pullRequests/prRepo.js';
@@ -30,16 +29,6 @@ export async function cleanupTarget(
   const repository = canonicalRemoteRepo(url);
   if (!repository?.startsWith('github.com/')) return undefined;
   return { remote, repository, branch };
-}
-
-export async function createCleanupAuthorization(
-  record: Pick<ProjectRecord, 'cwd' | 'integrationBranch'>,
-  remote: boolean,
-): Promise<NonNullable<ProjectRecord['cleanupAuthorization']>> {
-  const target = await cleanupTarget(record);
-  if (!target) throw new Error('Set a GitHub integration repository before authorizing cleanup.');
-  const { repository, branch } = target;
-  return { id: randomUUID(), repository, branch, ...(remote && { remote: true }) };
 }
 
 const prHead = z.object({

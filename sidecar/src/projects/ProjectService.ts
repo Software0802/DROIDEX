@@ -48,7 +48,7 @@ import {
   previewProjectWorktreesReadOnly,
   type WorktreeCleanupPreviewResult,
 } from './projectCleanupPreview.js';
-import { createCleanupAuthorization } from './cleanupLanding.js';
+import { ProjectCleanupConsent, type CleanupScope } from './projectCleanupConsent.js';
 import {
   inspectProjectCleanup,
   precedingRegistration,
@@ -309,7 +309,7 @@ export class ProjectService {
   private readonly deliveredAnswers = new Set<string>();
   private readonly gateStops = new WeakMap<ProjectWorker, symbol>();
   private readonly gateDeliveries = new Map<Gate, AbortController>();
-  private readonly cleanupRevocations = new Map<string, { grantId?: string }>();
+  private readonly cleanupConsent = new ProjectCleanupConsent();
   private readonly restrictionCoordinator = new ProjectRestrictionCoordinator();
   private readonly recoveryCoordinator = new ProjectRecoveryCoordinator();
   /** The Project of every session in `records`, read once per save since a list asks for each chat. */
@@ -1333,34 +1333,17 @@ export class ProjectService {
   }
 
   isCleanupRevoked(projectId: string, authorizationId: string): boolean {
-    const revocation = this.cleanupRevocations.get(projectId);
-    return revocation !== undefined && revocation.grantId !== authorizationId;
+    return this.cleanupConsent.isRevoked(projectId, authorizationId);
   }
 
-  setAutoCleanup(
-    projectId: string,
-    enabled: boolean,
-    scope?: 'merged-task-resources-v1' | 'merged-task-resources-v2',
-  ): Promise<ProjectView> {
-    // A failed save must leave cleanup blocked until a later grant is saved.
-    if (!enabled) this.cleanupRevocations.set(projectId, {});
-    const revocation = this.cleanupRevocations.get(projectId);
-    return this.change(async () => {
-      const record = this.record(projectId);
-      if (enabled && !scope) return this.view(record);
-      const cleanupAuthorization = enabled
-        ? await createCleanupAuthorization(record, scope === 'merged-task-resources-v2')
-        : undefined;
-      if (revocation && cleanupAuthorization) revocation.grantId = cleanupAuthorization.id;
-      const saved = await this.replace({
-        ...record,
-        autoCleanup: enabled ? undefined : false,
-        cleanupAuthorization,
-      });
-      if (revocation && this.cleanupRevocations.get(projectId) === revocation)
-        this.cleanupRevocations.delete(projectId);
-      return this.view(saved);
-    });
+  setAutoCleanup(projectId: string, enabled: boolean, scope?: CleanupScope): Promise<ProjectView> {
+    return this.cleanupConsent.set(projectId, enabled, scope, (edit) =>
+      this.change(async () => {
+        const record = this.record(projectId);
+        const next = await edit(record);
+        return this.view(next === record ? record : await this.replace(next));
+      }),
+    );
   }
 
   setWorkerCleanup(

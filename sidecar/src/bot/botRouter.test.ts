@@ -16,6 +16,7 @@ import { STANDARD_POOL, type AfterStandard } from '../providers/droid/factoryUsa
 import { HarnessLimits, type HarnessLimitRow } from '../providers/harnessLimits.js';
 import { storedDroidLogin } from '../testing/storedDroidLogin.js';
 import { BotService, SAMPLE_FRESH_MS, loginKey } from './BotService.js';
+import { botIsolationRefusal } from './botRoles.js';
 import {
   admitRouteCandidate,
   droidModelPool,
@@ -225,7 +226,8 @@ test('every signed-in harness may take any work, code included', () => {
         availability: { [harness]: ready },
         limits: [limitRow({ harness, observedAt: FRESH_AT })],
       });
-      assert.deepEqual(candidateProviders(result), [harness], kind);
+      const expected = botIsolationRefusal(harness) ? [] : [harness];
+      assert.deepEqual(candidateProviders(result), expected, kind);
     }
 });
 

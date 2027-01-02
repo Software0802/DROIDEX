@@ -694,7 +694,7 @@ test('Entries 7 & 8 (Memory search, Session search, File/Artifact/Image/Canvas r
   );
 });
 
-test('each agent either opens a Bot session with native memory off or is refused for Bots only', () => {
+test('Bot sessions are refused on agents whose memory cannot be kept apart, ordinary chats are not', () => {
   const refused = BOT_HARNESSES.filter((provider) =>
     [{ botTools: botToolSet('home') }, { automationBotId: 'bot-a' }].every((bot) => {
       try {

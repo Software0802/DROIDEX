@@ -565,6 +565,18 @@ test('a Home session that fails to close is closed again', async (t) => {
   assert.equal(attempts, 2);
 });
 
+test('a Home saved on an agent Bot cannot use is left unopened and can move off it', async (t) => {
+  const saved = { login: { provider: 'antigravity' }, modelId: 'opus' } as const;
+  const { service, runtime, live, calls, update, settled } = await home(t, { settings: saved });
+  live.delete(OLD_HOME);
+  await runtime.open();
+  assert.deepEqual(calls.resumed, []);
+  assert.deepEqual(service.readRecord().home.settings, saved);
+  await update(toCodex);
+  await settled();
+  assert.equal(service.readRecord().home.settings?.login.provider, 'codex');
+});
+
 test('an account Home cannot run on is refused before anything opens', async (t) => {
   const { service, host, created, update } = await home(t, { usedPercent: 100 });
   const exhausted = await update(toCodex);

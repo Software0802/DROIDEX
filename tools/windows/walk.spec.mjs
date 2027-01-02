@@ -31,6 +31,26 @@ function terminal(page) {
   return { input: page.locator('.xterm-helper-textarea'), screen: page.locator('.xterm-rows') };
 }
 
+// Keeps hold of the tray the app makes for itself, and of what its menu says.
+function watchTray(app) {
+  return app.evaluate(({ Tray }) => {
+    const { setContextMenu } = Tray.prototype;
+    Tray.prototype.setContextMenu = function (menu) {
+      globalThis.shownTray = { icon: this, labels: menu.items.map(({ label }) => label) };
+      return setContextMenu.call(this, menu);
+    };
+  });
+}
+
+// Opening the menu stands in for the right click on the icon; the rest is the app's own.
+async function pickFromTray(app, text, picture) {
+  const pid = await app.evaluate(() => process.pid);
+  await Promise.all([
+    app.evaluate(() => globalThis.shownTray.icon.popUpContextMenu()),
+    clickOnScreen(pid, text, picture),
+  ]);
+}
+
 test('Windows opens, edits, commits and reopens a real Project', async () => {
   const testInfo = test.info();
   const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX 桌面走查-'));
@@ -127,7 +147,9 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       const keepRunning = page.getByRole('switch', { name: 'Keep running when the window closes' });
       await expect(keepRunning).toHaveAttribute('aria-checked', 'false');
       await expect(page.getByRole('switch', { name: 'Start DROIDEX at login' })).toBeDisabled();
-      await expect(page.getByText('Only the installed app can start at login.')).toBeVisible();
+      const whyNot = page.getByText('Only the installed app can start at login.');
+      await expect(whyNot).toBeVisible();
+      await watchTray(app);
       await keepRunning.click();
       await expect(keepRunning).toHaveAttribute('aria-checked', 'true');
       for (const theme of ['Light', 'Dark']) {
@@ -135,7 +157,7 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
         await click('button', theme);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
         await click('button', 'Remote');
-        await keepRunning.scrollIntoViewIfNeeded();
+        await whyNot.scrollIntoViewIfNeeded();
         await settle(page);
         await shot(`3-availability-${theme.toLowerCase()}`);
       }
@@ -164,6 +186,9 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await expect(screen.locator('> div').filter({ hasText: /^42-while-closed\s*$/ })).toHaveCount(1);
       expect(await page.evaluate(() => window.droidex.bridgeInfo())).toEqual(bridge);
       await shot('3-back-from-the-tray');
+      await pickFromTray(app, 'Remote settings', testInfo.outputPath('3-tray-menu.png'));
+      await expect(keepRunning).toBeVisible();
+      await click('button', 'Back to app');
     });
 
     await test.step('create a Project and let its worker write in its branch', async () => {
@@ -256,23 +281,13 @@ test('Windows asks in its own dialog before the tray ends remote access', async 
   const isVisible = () =>
     app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()));
   const quitFromTray = async (answer) => {
-    const click = (text, name) => clickOnScreen(pid, text, testInfo.outputPath(`${answer}-${name}.png`));
-    // Stands in for the right click on the icon; the menu and its tray are the app's own.
-    await Promise.all([
-      app.evaluate(() => globalThis.shownTray.icon.popUpContextMenu()),
-      click('Quit DROIDEX', 'tray-menu'),
-    ]);
-    await click(answer, 'question');
+    const picture = (name) => testInfo.outputPath(`${answer}-${name}.png`);
+    await pickFromTray(app, 'Quit DROIDEX', picture('tray-menu'));
+    await clickOnScreen(pid, answer, picture('question'));
   };
   try {
     const page = await app.firstWindow();
-    await app.evaluate(({ Tray }) => {
-      const { setContextMenu } = Tray.prototype;
-      Tray.prototype.setContextMenu = function (menu) {
-        globalThis.shownTray = { icon: this, labels: menu.items.map(({ label }) => label) };
-        return setContextMenu.call(this, menu);
-      };
-    });
+    await watchTray(app);
     // Quitting asks about agents instead while the sidecar cannot say that none is working.
     await page.evaluate(() => window.droidex.bridgeInfo());
     await page.evaluate(() => window.droidex.setComputerRemoteEnabled({ enabled: true }));

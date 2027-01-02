@@ -269,6 +269,30 @@ test('only records tied to the current route can establish a comparable level', 
   assert.equal(comparable(sampleEntry({ reworkCount: 1, qualityReworkCount: 1 })), true);
   assert.equal(comparable(sampleEntry({ startedAt: null })), false);
   assert.equal(comparable(entry, { ...route, at: 1_700_000_000_001 }), false);
+  const legacyLedger = parseModelBenchmarkLedger(
+    JSON.stringify({
+      version: 1,
+      projectId: 'p',
+      projectTitle: 'Synthetic',
+      updatedAt: 1,
+      entries: [entry, sampleEntry({ runKey: 'old-rework', reworkCount: 1 })],
+    }),
+  );
+  assert.ok(legacyLedger);
+  assert.equal(comparable(legacyLedger.entries[0]), true);
+  assert.equal(comparable(legacyLedger.entries[1]), false);
+  // An automatic handover replaces the route: only a new run can use its level.
+  const handoverRoute = { ...route, at: 1_700_000_000_001, level: 'high' as const };
+  const handedOver = sampleEntry({ model: 'other', startedAt: 1_700_000_000_002 });
+  assert.equal(
+    comparableBenchmark(entry, handoverRoute, 'implement', 'high', 'codex', 'gpt-6.2-sol'),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(handedOver, handoverRoute, 'implement', 'high', 'codex', 'other'),
+    true,
+  );
+
   assert.equal(
     comparableBenchmark(
       entry,

@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import type {
-  ComputerRemoteState,
-  RemoteSessionSharingState,
-} from '../../../packages/remote/src/desktop';
+import type { RemoteSessionSharingState } from '../../../packages/remote/src/desktop';
+import type { DesktopComputerRemoteState } from '../../lib/desktopContract';
 import { ipcErrorMessage } from '../../lib/ipcError';
 
 export function useComputerRemote() {
-  const [state, setState] = useState<ComputerRemoteState | null>(null);
+  const [state, setState] = useState<DesktopComputerRemoteState | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const revision = useRef(0);
@@ -37,7 +35,7 @@ export function useComputerRemote() {
     };
   }, []);
 
-  async function run(action: () => Promise<ComputerRemoteState>): Promise<boolean> {
+  async function run(action: () => Promise<DesktopComputerRemoteState>): Promise<boolean> {
     setBusy(true);
     setError('');
     const requestRevision = revision.current;

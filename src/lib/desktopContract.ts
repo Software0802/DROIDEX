@@ -1,7 +1,9 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
 import type {
   ComputerHostOfflineReason,
+  ComputerRemoteHostLinkView,
   ComputerRemoteHostSessions,
+  ComputerRemoteOutgoingPairingView,
   ComputerRemotePreviewPortEntry,
   ComputerRemotePreviewProxyClosedEnvelope,
   ComputerRemotePreviewProxyView,
@@ -23,6 +25,7 @@ import type {
   RemoteSetup,
   RemoteState,
 } from '../../packages/remote/src/desktop';
+
 import type { ProfileUsageSnapshot } from '../features/profile/profileShare';
 import type {
   NativeBrowserDesignEvent,
@@ -533,6 +536,26 @@ export interface HostBackgroundState {
   lastOfflineReason: ComputerHostOfflineReason | null;
 }
 
+export type DesktopComputerRemoteState = Omit<
+  ComputerRemoteState,
+  'pairedHosts' | 'outgoingPairing'
+> & {
+  portInUse?: true;
+  pairedHosts: (ComputerRemoteHostLinkView & { errorCode?: string })[];
+  outgoingPairing: (ComputerRemoteOutgoingPairingView & { errorCode?: string }) | null;
+};
+
+export type ComputerRemoteTailscale =
+  | { status: 'missing' | 'signed_out' | 'unavailable'; message: string }
+  | {
+      status: 'connected';
+      address: string;
+      route:
+        | { status: 'ready'; address: string; port: number; target: string }
+        | { status: 'off' }
+        | { status: 'missing' | 'wrong_target' | 'funnel' | 'ambiguous'; message: string };
+    };
+
 export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
   remoteBrowser?: RemoteBrowserControls;
@@ -553,31 +576,28 @@ export interface DroidexApi {
   revokePublicProfile: (payload: string) => Promise<void>;
   remoteQr: (text: string) => Promise<string>;
   onRemoteState: (handler: (state: RemoteState) => void) => () => void;
-  getComputerRemoteState: () => Promise<ComputerRemoteState>;
+  getComputerRemoteState: () => Promise<DesktopComputerRemoteState>;
+  checkComputerRemoteTailscale: () => Promise<ComputerRemoteTailscale>;
   setComputerRemoteEnabled: (options: {
     enabled: boolean;
-    endpointUrl?: string;
     listenHost?: LoopbackListenHost;
     listenPort?: number | null;
-  }) => Promise<ComputerRemoteState>;
-  configureComputerRemote: (patch: {
-    endpointUrl?: string;
-    hostName?: string;
-  }) => Promise<ComputerRemoteState>;
-  createComputerRemoteInvite: (options?: {
-    endpointUrl?: string;
-  }) => Promise<{ invite: string; state: ComputerRemoteState }>;
+  }) => Promise<DesktopComputerRemoteState>;
+  createComputerRemoteInvite: () => Promise<{ invite: string; state: DesktopComputerRemoteState }>;
   decideComputerRemotePairing: (
     pendingId: string,
     approved: boolean,
-  ) => Promise<ComputerRemoteState>;
-  revokeComputerRemoteDevice: (deviceId: string) => Promise<ComputerRemoteState>;
-  pairComputerRemoteInvite: (invite: string, deviceName?: string) => Promise<ComputerRemoteState>;
-  cancelComputerRemotePairing: () => Promise<ComputerRemoteState>;
-  connectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
-  disconnectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
-  removeComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
-  onComputerRemoteState: (handler: (state: ComputerRemoteState) => void) => () => void;
+  ) => Promise<DesktopComputerRemoteState>;
+  revokeComputerRemoteDevice: (deviceId: string) => Promise<DesktopComputerRemoteState>;
+  pairComputerRemoteInvite: (
+    invite: string,
+    deviceName?: string,
+  ) => Promise<DesktopComputerRemoteState>;
+  cancelComputerRemotePairing: () => Promise<DesktopComputerRemoteState>;
+  connectComputerRemoteHost: (hostPin: string) => Promise<DesktopComputerRemoteState>;
+  disconnectComputerRemoteHost: (hostPin: string) => Promise<DesktopComputerRemoteState>;
+  removeComputerRemoteHost: (hostPin: string) => Promise<DesktopComputerRemoteState>;
+  onComputerRemoteState: (handler: (state: DesktopComputerRemoteState) => void) => () => void;
   listComputerRemoteSessions: () => Promise<ComputerRemoteHostSessions[]>;
   loadComputerRemoteHistory: (
     hostPin: string,

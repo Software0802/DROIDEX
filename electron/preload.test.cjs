@@ -121,18 +121,14 @@ const invokeContract = [
   ],
   ['getRemoteState', ['background'], 'remote-state', 'background'],
   ['getComputerRemoteState', [], 'computer-remote-state', undefined],
+  ['checkComputerRemoteTailscale', [], 'computer-remote-tailscale', undefined],
   [
     'setComputerRemoteEnabled',
     [{ enabled: true }],
     'computer-remote-set-enabled',
     { enabled: true },
   ],
-  [
-    'createComputerRemoteInvite',
-    [{ endpointUrl: 'https://host.tailnet.ts.net' }],
-    'computer-remote-create-invite',
-    { endpointUrl: 'https://host.tailnet.ts.net' },
-  ],
+  ['createComputerRemoteInvite', [], 'computer-remote-create-invite', undefined],
   [
     'decideComputerRemotePairing',
     ['pending-1', true],

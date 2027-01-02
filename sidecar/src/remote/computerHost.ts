@@ -126,6 +126,7 @@ export interface ComputerHostSnapshot {
   listenPort: number | null;
   endpointUrl: string;
   status: 'off' | 'listening' | 'error';
+  portInUse?: true;
   error?: string;
   hostPin: string;
   hostName: string;
@@ -248,6 +249,7 @@ export async function createComputerRemoteHost(options: {
   let identity: Identity | null = state.privateKey ? await importIdentity(state.privateKey) : null;
   let hostPin = identity ? await fingerprint(identity.publicKey) : '';
   let status: ComputerHostSnapshot['status'] = 'off';
+  let portInUse = false;
   let errorMessage: string | undefined;
   let httpServer: http.Server | null = null;
   let wss: WebSocketServer | null = null;
@@ -345,6 +347,7 @@ export async function createComputerRemoteHost(options: {
       listenPort: boundPort ?? state.listenPort,
       endpointUrl: state.endpointUrl,
       status,
+      ...(portInUse ? { portInUse: true } : {}),
       ...(errorMessage ? { error: errorMessage } : {}),
       hostPin,
       hostName: state.hostName || defaultHostName(),
@@ -1355,18 +1358,7 @@ export async function createComputerRemoteHost(options: {
       );
 
     try {
-      const bound = await createAndListen(preferredPort).catch(async (error: unknown) => {
-        if (
-          preferredPort !== 0 &&
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
-        ) {
-          return createAndListen(0);
-        }
-        throw error;
-      });
+      const bound = await createAndListen(preferredPort);
       httpServer = bound.server;
       wss = bound.wsServer;
       boundPort = bound.actualPort;
@@ -1375,11 +1367,23 @@ export async function createComputerRemoteHost(options: {
         await persist();
       }
       status = 'listening';
+      portInUse = false;
       errorMessage = undefined;
     } catch (error) {
       status = 'error';
-      errorMessage = error instanceof Error ? error.message : 'Could not start loopback listener.';
-      throw error;
+      portInUse =
+        preferredPort !== 0 &&
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'EADDRINUSE';
+      errorMessage = portInUse
+        ? `Port ${String(preferredPort)} is in use. Free the port and try again.`
+        : error instanceof Error
+          ? error.message
+          : 'Could not start loopback listener.';
+      emitChanged();
+      throw new Error(errorMessage);
     }
   }
 
@@ -1428,6 +1432,7 @@ export async function createComputerRemoteHost(options: {
     httpServer = null;
     boundPort = null;
     status = 'off';
+    portInUse = false;
     errorMessage = undefined;
     if (currentWss) {
       await new Promise<void>((resolve) => {
@@ -1564,6 +1569,10 @@ export async function createComputerRemoteHost(options: {
 
     async createInvite(input?: {
       endpointUrl?: string;
+      resolveEndpoint?: (listener: {
+        listenHost: LoopbackListenHost;
+        listenPort: number;
+      }) => Promise<string>;
     }): Promise<{ invite: string; view: ComputerRemoteInviteView; state: ComputerHostSnapshot }> {
       return mutate(async () => {
         if (!state.enabled) {
@@ -1577,7 +1586,9 @@ export async function createComputerRemoteHost(options: {
         }
         await ensureIdentity();
 
-        const requestedEndpoint = input?.endpointUrl?.trim();
+        const requestedEndpoint = input?.resolveEndpoint
+          ? await input.resolveEndpoint({ listenHost: state.listenHost, listenPort: boundPort })
+          : input?.endpointUrl?.trim();
         const rawEndpoint =
           (requestedEndpoint && requestedEndpoint.length > 0 ? requestedEndpoint : undefined) ??
           state.endpointUrl.trim();

@@ -113,9 +113,9 @@ function createDesktopApi({ invoke, on }) {
     remoteQr: (text) => invoke('remote-qr', text),
     onRemoteState: (handler) => on('remote-state-changed', handler),
     getComputerRemoteState: () => invoke('computer-remote-state'),
+    checkComputerRemoteTailscale: () => invoke('computer-remote-tailscale'),
     setComputerRemoteEnabled: (options) => invoke('computer-remote-set-enabled', options),
-    configureComputerRemote: (patch) => invoke('computer-remote-configure', patch),
-    createComputerRemoteInvite: (options) => invoke('computer-remote-create-invite', options),
+    createComputerRemoteInvite: () => invoke('computer-remote-create-invite'),
     decideComputerRemotePairing: (pendingId, approved) =>
       invoke('computer-remote-decide', { pendingId, approved }),
     revokeComputerRemoteDevice: (deviceId) => invoke('computer-remote-revoke-device', { deviceId }),

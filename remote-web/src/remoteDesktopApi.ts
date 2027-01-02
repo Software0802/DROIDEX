@@ -182,8 +182,8 @@ export function createRemoteDesktopApi(
         handler(state as RemoteState);
       }),
     getComputerRemoteState: laptopOnly('Computer Remote'),
+    checkComputerRemoteTailscale: laptopOnly('Computer Remote'),
     setComputerRemoteEnabled: laptopOnly('Computer Remote'),
-    configureComputerRemote: laptopOnly('Computer Remote'),
     createComputerRemoteInvite: laptopOnly('Computer Remote'),
     decideComputerRemotePairing: laptopOnly('Computer Remote'),
     revokeComputerRemoteDevice: laptopOnly('Computer Remote'),

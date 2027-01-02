@@ -94,7 +94,7 @@ test('a Bot reader on Droid Alt opens fenced and contained on create and on resu
   };
   const contained = {
     restrictToolIds: [
-      ...['Read', 'Grep', 'Glob', 'LS', 'FetchUrl', 'WebSearch'],
+      ...['FetchUrl', 'WebSearch'],
       ...['mcp:droidex-bot', 'mcp:droidex-browser', 'mcp:droidex-computer'],
     ],
   };

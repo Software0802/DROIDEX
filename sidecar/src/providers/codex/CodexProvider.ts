@@ -311,6 +311,7 @@ function codexSessionInput(
     projectRole: input.projectRole,
     botTools: input.botTools,
     ...(input.botAutomation ? { botAutomation: true } : {}),
+    ...(input.subsession ? { subsession: true } : {}),
     extraEnv: input.extraEnv,
     appDesignSystem: input.appDesignSystem,
     ...(input.systemPromptAppend ? { systemPromptAppend: input.systemPromptAppend } : {}),

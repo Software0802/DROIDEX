@@ -19,17 +19,19 @@ import { canonicalPath } from '../filesystemPaths.js';
 import { isPathInside } from '../usage/isPathInside.js';
 import { isScratchFolder } from './childFolder.js';
 
-/** What Bot's agents do by themselves. A merge waits for the user, and a delete of what may not be theirs for Home. */
-export const AGENT_PASSES: readonly PassableGate[] = ['deploy', 'spend', 'send-outside'];
-/** Home also deletes what others left behind, so it may allow an agent to. */
-export const HOME_PASSES: readonly PassableGate[] = [...AGENT_PASSES, 'delete'];
+/** Bot children pass no dangerous gate by themselves: publish, spend, send-outside, delete, sign-in, and merge all wait for the user. */
+export const AGENT_PASSES: readonly PassableGate[] = [];
+/** Home keeps its own passes for its own top-level turns. */
+export const HOME_PASSES: readonly PassableGate[] = ['deploy', 'spend', 'send-outside', 'delete'];
 
 /** What is a chat's own: the folder it works in and, for a writer in a worktree, its branch. */
 interface Own {
   cwd: string;
   branch?: string;
-  /** What Bot lets it do by itself. A chat of the user's own passes nothing. */
+  /** What Bot lets it do by itself. A child or user chat passes nothing. */
   passes?: readonly PassableGate[];
+  /** True for delegated Bot children, enforcing subsession gates (sign-in, release scripts, tag pushes). */
+  subsession?: boolean;
   /** The user said yes to this very step, so what it deletes in the folder is theirs to lose. */
   isAgreed?: true;
   /** The folder of the Bot the chat belongs to, which holds none of the user's files. */
@@ -48,6 +50,7 @@ function gateContext(own: Own): GateContext {
     ...worktreeGateContext(own.cwd),
     ownBranch: own.branch,
     passes: own.passes,
+    ...(own.subsession || own.passes === AGENT_PASSES ? { subsession: true } : {}),
     ownFolders: ownFolders(own),
     inPlace: !own.branch && !own.isAgreed && !isScratchFolder(own.cwd, own.botHome),
   };

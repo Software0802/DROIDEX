@@ -125,6 +125,7 @@ import {
   isBlocked,
   isConditionEffectivelySatisfied,
   mapWorkers,
+  mergeTaskBasis,
   ownsGate,
   projectView,
   queuedWorkers,
@@ -2070,12 +2071,15 @@ export class ProjectService {
       fields: { ...launch.brief.fields, ports: bound.ports },
     };
     const brief = renderBrief(storedBrief);
+    const currentTask = record.tasks.find((t) => t.id === taskId);
+    const nextBasis = mergeTaskBasis(currentTask?.basis, launch.basis);
     bound.pendingStart = buildPendingWorkerStart({
       previous: launch.expectedWorker,
       bound,
       oldBriefContent: oldBrief?.content,
       latestCanonicalContent: latest?.content,
-      previousBriefFrom: record.tasks.find((t) => t.id === taskId)?.briefFrom,
+      previousBriefFrom: currentTask?.briefFrom,
+      ...(nextBasis !== undefined && { previousBasis: currentTask?.basis ?? [] }),
       briefVersion: fileVersion(brief),
     });
     const cleanup = {
@@ -2087,7 +2091,11 @@ export class ProjectService {
       await this.replace(
         {
           ...record,
-          tasks: record.tasks.map((t) => (t.id === taskId ? { ...t, briefFrom: workerId } : t)),
+          tasks: record.tasks.map((t) =>
+            t.id === taskId
+              ? { ...t, briefFrom: workerId, ...(nextBasis !== undefined && { basis: nextBasis }) }
+              : t,
+          ),
         },
         launch.checkCurrent,
       );

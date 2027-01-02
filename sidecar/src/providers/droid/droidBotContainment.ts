@@ -40,13 +40,17 @@ import type { UpdateSessionSettingsParams } from '../../DroidRuntimeSession.js';
 // - Droid itself runs at autonomy off, so every other step asks, and
 //   SessionInteractions decides.
 
-const READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS', ...BOT_DROID_WEB_TOOLS];
-const BUILD_TOOLS = [...READ_TOOLS, 'Create', 'Edit', 'ApplyPatch', 'Execute'];
+// Droid's built-in Read/Grep/Glob/LS bypass permissionHandler, so Bot child subsessions
+// disable them and read via Execute (writer) or MCP tools like changes_read (reader).
+const WEB_TOOLS = [...BOT_DROID_WEB_TOOLS];
+const HOME_READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS', ...WEB_TOOLS];
+const HOME_BUILD_TOOLS = [...HOME_READ_TOOLS, 'Create', 'Edit', 'ApplyPatch', 'Execute'];
+const WRITER_BUILD_TOOLS = [...WEB_TOOLS, 'Create', 'Edit', 'ApplyPatch', 'Execute'];
 const OWN_TOOLS = {
   // Home asks the user with its own ask_user.
-  home: BUILD_TOOLS,
-  reader: READ_TOOLS,
-  writer: [...BUILD_TOOLS, 'TodoWrite', 'AskUser'],
+  home: HOME_BUILD_TOOLS,
+  reader: WEB_TOOLS,
+  writer: [...WRITER_BUILD_TOOLS, 'TodoWrite', 'AskUser'],
 };
 
 const AUTH_FILES = ['auth.v2.file', 'auth.v2.key', 'auth.v2.loginkeychain'];
@@ -113,7 +117,7 @@ export async function containDroidBotAutomation(
   mcpServers: readonly McpServerConfig[] = [],
 ): Promise<void> {
   await session.updateSettings({
-    restrictToolIds: [...BUILD_TOOLS, ...mcpServers.map(({ name }) => `mcp:${name}`)],
+    restrictToolIds: [...WRITER_BUILD_TOOLS, ...mcpServers.map(({ name }) => `mcp:${name}`)],
   } as UpdateSessionSettingsParams);
 }
 

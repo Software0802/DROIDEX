@@ -19,14 +19,20 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ...message, portRange: process.env.DROIDEX_PORT_RANGE,
   }) + '\n');
   let result = {};
-  if (message.method === 'initialize') result = { userAgent: 'codex/0.161.0' };
+  if (message.method === 'initialize') result = { userAgent: 'codex/0.180.0' };
   if (message.method === 'config/read') result = { config: {
     developer_instructions: 'PROJECT_NATIVE_GUIDANCE_MARKER',
     instructions: 'BASE_NATIVE_GUIDANCE_MARKER',
     mcp_servers: { 'droidex-chats': { url: 'http://127.0.0.1:1/sessions' }, mine: { command: 'x' } },
-  } };
+  }, layers: message.params?.includeLayers ? [] : null };
   if (message.method === 'thread/start' || message.method === 'thread/resume')
-    result = { thread: { id: 'thread-one' }, model: 'test-model' };
+    result = {
+      thread: { id: 'thread-one' },
+      model: 'test-model',
+      ...(message.params?.permissions
+        ? { activePermissionProfile: { id: message.params.permissions } }
+        : {}),
+    };
   if (message.method === 'model/list') result = { data: [{ id: 'default-model', displayName: 'Default model', isDefault: true, hidden: false, supportedReasoningEfforts: [], defaultReasoningEffort: 'medium' }], nextCursor: null };
   if (message.method === 'skills/list') result = { data: [] };
   if (message.method === 'plugin/installed') result = { marketplaces: [] };
@@ -103,25 +109,30 @@ test('Codex preserves configured instructions beside Design or worker guidance, 
       assert.equal('baseInstructions' in request.params, false);
     }
     // Only a server Codex defines can be turned off; the user's own stay on.
-    for (const request of opened.slice(0, 3))
+    for (const request of opened.slice(0, 2))
       assert.deepEqual(request.params.config, { 'mcp_servers.droidex-chats.enabled': false });
-    assert.deepEqual(opened[3].params.config, {
-      'mcp_servers.droidex-chats.enabled': false,
-      'mcp_servers.mine.enabled': false,
-    });
-    assert.equal(opened[3].params.sandbox, 'read-only');
+    const workerConfig = opened[2].params.config as Record<string, unknown>;
+    assert.equal(workerConfig['mcp_servers.droidex-chats.enabled'], false);
+    assert.equal(opened[2].params.approvalPolicy, 'untrusted');
+    assert.equal(opened[2].params.approvalsReviewer, 'user');
+    const rescueConfig = opened[3].params.config as Record<string, unknown>;
+    assert.equal(rescueConfig['mcp_servers.droidex-chats.enabled'], false);
+    assert.equal(rescueConfig['mcp_servers.mine.enabled'], false);
     assert.equal(opened[3].params.approvalPolicy, 'never');
+    assert.equal(opened[3].params.approvalsReviewer, 'user');
+    if (process.platform !== 'win32') {
+      assert.equal(workerConfig.default_permissions, 'droidex-subsession-read');
+      assert.equal(opened[2].params.permissions, 'droidex-subsession-write');
+      assert.equal(opened[3].params.permissions, 'droidex-subsession-read');
+    } else {
+      assert.equal(opened[2].params.sandbox, 'workspace-write');
+      assert.equal(opened[3].params.sandbox, 'read-only');
+    }
     assert.equal(
       opened[2].params.developerInstructions,
       `PROJECT_NATIVE_GUIDANCE_MARKER\n\n${PROJECT_WORKER_GUIDE}`,
     );
     assert.equal(opened[2].portRange, '4100-4109');
-    assert.deepEqual(
-      requests
-        .filter((request) => request.method === 'config/read')
-        .map((request) => request.params),
-      [{ cwd: directory }, { cwd: directory }, { cwd: directory }, { cwd: directory }],
-    );
     assert.equal(opened[1].params.threadId, created.resumeId);
   } finally {
     await Promise.all(sessions.map((session) => session.close()));

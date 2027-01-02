@@ -3125,7 +3125,11 @@ export class SessionManager {
       !session.isClosed;
     const publishAutonomy = () => {
       if (liveSession.summary.autonomy === session.autonomy) return;
-      this.registry.updateSummary(appSessionId, { autonomy: session.autonomy });
+      this.registry.updateSummary(
+        appSessionId,
+        { autonomy: session.autonomy },
+        { touchActivity: false },
+      );
     };
     try {
       const applied = session.setAutonomy(nextAutonomy);
@@ -3188,7 +3192,11 @@ export class SessionManager {
         await liveSession.droid.updateSettings(specSettings);
       }
       if (!stillThisSession()) return;
-      this.registry.updateSummary(stableAppSessionId, { interactionMode: mode });
+      this.registry.updateSummary(
+        stableAppSessionId,
+        { interactionMode: mode },
+        { touchActivity: false },
+      );
       // The mode determines the default model when none is pinned, so the
       // auto-compaction threshold must be recomputed for the new mode.
       const compactionTarget = this.primaryCompactionTarget(liveSession);
@@ -3222,7 +3230,8 @@ export class SessionManager {
     const appSessionId =
       this.registry.getLive(requestedAppSessionId)?.summary.appSessionId ??
       this.registry.resolveSummary(requestedAppSessionId)?.appSessionId;
-    if (appSessionId) this.registry.updateSummary(appSessionId, { title: safeTitle });
+    if (appSessionId)
+      this.registry.updateSummary(appSessionId, { title: safeTitle }, { touchActivity: false });
   }
 
   private sessionProvider(appSessionId: string): ProviderKind {

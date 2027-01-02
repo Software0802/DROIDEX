@@ -76,6 +76,16 @@ export function claudeAutoFixHook(
         const kind = permissionKind(toolName);
         if (kind === 'exec') folders?.set(event.tool_use_id, cwd);
         const raw = { toolName, input, cwd };
+        const blocked = interactions.subsessionBlockReason?.(kind, raw);
+        if (blocked) {
+          return Promise.resolve({
+            hookSpecificOutput: {
+              hookEventName: 'PreToolUse',
+              permissionDecision: 'deny',
+              permissionDecisionReason: blocked,
+            },
+          });
+        }
         if (!interactions.isBlockedDuringAutoFix?.(kind, raw)) {
           // Full access and bypass otherwise skip canUseTool entirely.
           if (

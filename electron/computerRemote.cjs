@@ -1,0 +1,284 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+function createComputerRemote(options) {
+  const vaultFile = path.join(options.app.getPath('userData'), 'remote-pairing.bin');
+  const policyFile = path.join(options.app.getPath('userData'), 'remote-session-policy.json');
+
+  let runtimePromise = null;
+  let policyPromise = null;
+  let enabled = false;
+  let writes = Promise.resolve();
+  let vaultCache = null; // { host: string | null, client: string | null }
+
+  function assertEncryptionAvailable() {
+    if (
+      !options.safeStorage.isEncryptionAvailable() ||
+      options.safeStorage.getSelectedStorageBackend?.() === 'basic_text'
+    ) {
+      throw new Error(
+        'Computer Remote requires the operating system secure storage. Unlock it and restart DROIDEX.',
+      );
+    }
+  }
+
+  async function readVaultBytes() {
+    try {
+      return await fs.readFile(vaultFile);
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  async function loadVault() {
+    if (vaultCache) return vaultCache;
+    const bytes = await readVaultBytes();
+    if (!bytes) {
+      vaultCache = { host: null, client: null };
+      return vaultCache;
+    }
+    assertEncryptionAvailable();
+    const parsed = JSON.parse(options.safeStorage.decryptString(bytes));
+    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) {
+      throw new Error(
+        'Saved Computer Remote credentials could not be read. Remove remote-pairing.bin from the profile folder to start over.',
+      );
+    }
+    vaultCache = {
+      host: typeof parsed.host === 'string' ? parsed.host : null,
+      client: typeof parsed.client === 'string' ? parsed.client : null,
+    };
+    return vaultCache;
+  }
+
+  function saveVaultSection(section, serialized) {
+    const run = writes.then(async () => {
+      assertEncryptionAvailable();
+      const current = await loadVault();
+      const next = {
+        version: 1,
+        host: section === 'host' ? serialized : current.host,
+        client: section === 'client' ? serialized : current.client,
+      };
+      const encrypted = options.safeStorage.encryptString(JSON.stringify(next));
+      const temporary = `${vaultFile}.${String(process.pid)}.tmp`;
+      const handle = await fs.open(temporary, 'w', 0o600);
+      try {
+        await handle.writeFile(encrypted);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await fs.rename(temporary, vaultFile);
+      vaultCache = { host: next.host, client: next.client };
+    });
+    writes = run.catch(() => {});
+    return run;
+  }
+
+  async function loadModule() {
+    return import(pathToFileURL(options.hostModule).href);
+  }
+
+  function getPolicy() {
+    if (!policyPromise) {
+      const pending = loadModule()
+        .then(async (module) => {
+          const policy = module.createComputerSessionPolicy({
+            filePath: policyFile,
+            onChanged: (state) => {
+              options.policyChanged?.(state);
+            },
+            onSessionRevoked: (appSessionId) => {
+              void runtimePromise
+                ?.then((runtime) => {
+                  runtime.host.revokeSessionImmediately(appSessionId);
+                })
+                .catch(() => {});
+            },
+          });
+          await policy.load();
+          return policy;
+        })
+        .catch((error) => {
+          if (policyPromise === pending) policyPromise = null;
+          throw error;
+        });
+      policyPromise = pending;
+    }
+    return policyPromise;
+  }
+
+  function combinedSnapshot(runtime) {
+    const host = runtime.host.snapshot();
+    const client = runtime.client.snapshot();
+    return {
+      ...host,
+      pairedHosts: client.pairedHosts,
+      outgoingPairing: client.outgoingPairing,
+    };
+  }
+
+  function getRuntime() {
+    if (!runtimePromise) {
+      const pending = Promise.all([loadModule(), getPolicy(), loadVault()])
+        .then(async ([module, policy, vault]) => {
+          const backend = options.createBackend
+            ? options.createBackend()
+            : module.createSidecarSessionBackend({ bridgeInfo: options.bridgeInfo });
+
+          const runtime = { host: null, client: null };
+          const notify = () => {
+            if (!runtime.host || !runtime.client) return;
+            const snap = combinedSnapshot(runtime);
+            enabled = snap.enabled;
+            options.changed?.(snap);
+          };
+
+          const configuredPort = Number(process.env.DROIDEX_COMPUTER_REMOTE_PORT);
+          const defaultListenPort =
+            Number.isSafeInteger(configuredPort) && configuredPort >= 1 && configuredPort <= 65535
+              ? configuredPort
+              : null;
+
+          runtime.host = await module.createComputerRemoteHost({
+            load: async () => vault.host,
+            save: (value) => saveVaultSection('host', value),
+            policy,
+            backend,
+            changed: notify,
+            defaultListenHost: options.defaultListenHost,
+            defaultListenPort: options.defaultListenPort ?? defaultListenPort,
+            now: options.now,
+          });
+          runtime.client = await module.createComputerRemoteClient({
+            load: async () => vault.client,
+            save: (value) => saveVaultSection('client', value),
+            changed: notify,
+            now: options.now,
+          });
+          enabled = runtime.host.snapshot().enabled;
+          return runtime;
+        })
+        .catch((error) => {
+          if (runtimePromise === pending) runtimePromise = null;
+          throw error;
+        });
+      runtimePromise = pending;
+    }
+    return runtimePromise;
+  }
+
+  function registerIpc(desktopIpc) {
+    const handlers = {
+      'computer-remote-state': async () => combinedSnapshot(await getRuntime()),
+      'computer-remote-set-enabled': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.host.setEnabled(Boolean(payload?.enabled), {
+          ...(payload?.endpointUrl !== undefined ? { endpointUrl: payload.endpointUrl } : {}),
+          ...(payload?.listenHost !== undefined ? { listenHost: payload.listenHost } : {}),
+          ...(payload?.listenPort !== undefined ? { listenPort: payload.listenPort } : {}),
+        });
+        return combinedSnapshot(runtime);
+      },
+      'computer-remote-configure': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.host.configure({
+          ...(payload?.endpointUrl !== undefined ? { endpointUrl: payload.endpointUrl } : {}),
+          ...(payload?.hostName !== undefined ? { hostName: payload.hostName } : {}),
+        });
+        return combinedSnapshot(runtime);
+      },
+      'computer-remote-create-invite': async (payload) => {
+        const runtime = await getRuntime();
+        const created = await runtime.host.createInvite(
+          payload?.endpointUrl !== undefined ? { endpointUrl: payload.endpointUrl } : undefined,
+        );
+        return { invite: created.invite, state: combinedSnapshot(runtime) };
+      },
+      'computer-remote-decide': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.host.decidePairing(payload?.pendingId, Boolean(payload?.approved));
+        return combinedSnapshot(runtime);
+      },
+      'computer-remote-revoke-device': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.host.revokeDevice(payload?.deviceId);
+        return combinedSnapshot(runtime);
+      },
+      'computer-remote-pair-invite': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.client.pairWithInvite(payload?.invite, payload?.deviceName);
+        return combinedSnapshot(runtime);
+      },
+      'computer-remote-cancel-pairing': async () => {
+        const runtime = await getRuntime();
+        runtime.client.cancelOutgoingPairing();
+        return combinedSnapshot(runtime);
+      },
+      'computer-remote-connect-host': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.client.connectHost(payload?.hostPin);
+        return combinedSnapshot(runtime);
+      },
+      'computer-remote-remove-host': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.client.removeHost(payload?.hostPin);
+        return combinedSnapshot(runtime);
+      },
+      'computer-remote-policy-get': async () => (await getPolicy()).snapshot(),
+      'computer-remote-session-set': async (payload) =>
+        (await getPolicy()).setSessionShared(payload?.appSessionId, Boolean(payload?.enabled)),
+    };
+    for (const [channel, handler] of Object.entries(handlers)) {
+      desktopIpc.handle(channel, handler);
+    }
+  }
+
+  return {
+    registerIpc,
+    isEnabled: () => enabled,
+    getRuntime,
+    getPolicy,
+    handleSidecarMessage(message) {
+      if (message?.type !== 'remote.sessionCreated') return false;
+      if (typeof message.appSessionId === 'string' && message.appSessionId) {
+        void getPolicy()
+          .then((policy) => policy.onSessionCreated(message.appSessionId))
+          .catch(() => {});
+      }
+      return true;
+    },
+    async resume() {
+      try {
+        await fs.access(vaultFile);
+      } catch (error) {
+        if (error.code === 'ENOENT') return;
+        throw error;
+      }
+      const runtime = await getRuntime();
+      await runtime.host.resume();
+      await runtime.client.resumeHosts();
+      const snap = combinedSnapshot(runtime);
+      enabled = snap.enabled;
+      options.changed?.(snap);
+    },
+    async close() {
+      const current = runtimePromise;
+      if (current) {
+        const runtime = await current.catch(() => null);
+        if (runtime) {
+          await runtime.client.close();
+          await runtime.host.close();
+        }
+      }
+      const policy = policyPromise ? await policyPromise.catch(() => null) : null;
+      if (policy) await policy.flush();
+      await writes;
+    },
+  };
+}
+
+module.exports = { createComputerRemote };

@@ -10,14 +10,16 @@ import {
   codexAutonomy,
   codexReviewer,
   codexSandboxPolicy,
-  botProfile,
+  subsessionProfile,
   type LaunchRole,
 } from './codexApprovals.js';
 
 export interface TurnSettings {
   autonomy: Autonomy;
   role?: LaunchRole;
+  subsession?: boolean;
   botProfiles?: boolean;
+  subsessionProfiles?: boolean;
   asksFirst?: boolean;
   model: ProviderModelSettings;
   // The model the thread resolved to, which is what a cleared model goes back
@@ -38,16 +40,21 @@ export function turnStartParams(
     settings.autonomy,
     settings.role,
     settings.asksFirst,
+    settings.subsession,
   );
   const model = settings.model.modelId ?? settings.threadModel;
+  const usesProfile = settings.botProfiles === true || settings.subsessionProfiles === true;
   return {
     threadId,
     serviceTier: settings.model.fastMode ? 'priority' : 'default',
     input: turnInput(prompt, mentions, media),
     approvalPolicy,
-    ...codexReviewer(settings.role, settings.asksFirst),
-    ...(settings.botProfiles
-      ? { permissions: botProfile(sandbox), sandboxPolicy: undefined }
+    ...codexReviewer(settings.role, settings.asksFirst, settings.subsession),
+    ...(usesProfile
+      ? {
+          permissions: subsessionProfile(sandbox, Boolean(settings.botProfiles)),
+          sandboxPolicy: undefined,
+        }
       : { permissions: undefined, sandboxPolicy: codexSandboxPolicy(sandbox, settings.role) }),
     ...(model ? { model } : {}),
     ...(settings.model.reasoningEffort ? { effort: settings.model.reasoningEffort } : {}),

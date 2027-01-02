@@ -49,7 +49,8 @@ export async function openCodePermission(
   const kind = acpPermissionKind(request.toolCall.kind);
   if (
     isTaskPermission(request.toolCall) ||
-    (control.interactionMode === 'spec' && (kind === 'edit' || kind === 'exec'))
+    (control.interactionMode === 'spec' && (kind === 'edit' || kind === 'exec')) ||
+    Boolean(interactions.subsessionBlockReason?.(kind, request.toolCall))
   )
     return rejectAcpPermission(request.options);
   const toolName = acpToolName(request.toolCall);
@@ -64,9 +65,11 @@ export async function openCodePermission(
       const file = objectValue(entry);
       return file?.type === 'delete' || file?.action === 'delete';
     });
+  const isReadOrSearch = request.toolCall.kind === 'read' || request.toolCall.kind === 'search';
   const allows = (autonomy: Autonomy) =>
-    acpAutonomyAllows(kind, autonomy) &&
-    (!patchDeletes || autonomy === 'high' || autonomy === 'bypass');
+    isReadOrSearch ||
+    (acpAutonomyAllows(kind, autonomy) &&
+      (!patchDeletes || autonomy === 'high' || autonomy === 'bypass'));
   const display =
     mcpTool && args
       ? sessionsToolDisplay(

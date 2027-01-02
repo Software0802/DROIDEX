@@ -21,7 +21,7 @@ const privateName =
   /^(?:\.env(?:[.-]|$)|\.envrc$|\.git$|\.git-credentials$|\.npmrc$|\.netrc$|\.ssh$|\.aws$|\.codex$|\.claude$|\.factory$|\.worktrees$|id_(?:rsa|ed25519)(?:\.[^/]+)?$|credentials\.(?:json|toml)$|auth\.json$|cookies$|login data$|preferences$|local state$|instance-id$|app-update\.yml$|walk\.cjs$)$/i;
 const privateExtension = /\.(?:cer|crt|key|map|pem|p8|p12|pfx|db|sqlite3?)(?:-wal|-shm)?$/i;
 const profileSecrets =
-  /^(?:(?:factory-api-key|agent-secrets|agent-secret-clients|connectors|remote-access)\.bin|browser-credentials\.enc|partitions)$/i;
+  /^(?:(?:factory-api-key|agent-secrets|agent-secret-clients|connectors|remote-access|remote-pairing)\.bin|browser-credentials\.enc|partitions)$/i;
 const credentialRules = [
   ['private-key', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:\r?\n|\\[rn])+[A-Za-z0-9+/]{24,}/],
   ['github-token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],

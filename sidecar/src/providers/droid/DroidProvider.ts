@@ -38,6 +38,11 @@ import {
   droidBotAutonomy,
   droidBotEnvironment,
 } from './droidBotContainment.js';
+import {
+  DROID_SUBSESSION_READ_DISABLED_NOTE,
+  DROID_UNMEDIATED_READ_TOOLS,
+  isSubsessionLaunch,
+} from '../../subsessionGuard.js';
 
 export class DroidProvider implements Provider {
   readonly kind = 'droid' as const;
@@ -66,15 +71,18 @@ export class DroidProvider implements Provider {
     projectRole,
     botTools,
     botAutomation,
+    subsession,
     extraEnv: launchEnv,
   }: ProviderOpenInput): Promise<ProviderSession> {
     const botEnv = droidBotEnvironment(botTools, cwd, droidProfile, botAutomation);
     const extraEnv = botEnv ? { ...launchEnv, ...botEnv } : launchEnv;
     const autonomy = droidBotAutonomy(botTools, asked);
-    const gated = asksFirst({ projectRole, botTools }) || botAutomation === true;
+    const gated = asksFirst({ projectRole, botTools, subsession }) || botAutomation === true;
+    const isSubsession = isSubsessionLaunch({ projectRole, botTools, subsession });
     const guidance = sessionGuidance(sessionPurpose, appDesignSystem, projectRole, undefined, cwd);
     const append = droidSessionAppend(
       sessionPurpose === 'design' ? guidance : undefined,
+      isSubsession ? DROID_SUBSESSION_READ_DISABLED_NOTE : undefined,
       systemPromptAppend,
       extraEnv?.DROIDEX_OUTPUTS,
     );
@@ -118,7 +126,10 @@ export class DroidProvider implements Provider {
       } else this.onAvailableModels(session.initResult.availableModels ?? []);
       if (botTools) await containDroidBotSession(session, botTools);
       else if (botAutomation) await containDroidBotAutomation(session, mcpServers);
-      else await limitToRole(session, projectRole);
+      else if (projectRole === 'lead' || projectRole === 'rescue')
+        await limitToRole(session, projectRole);
+      else if (isSubsession)
+        await session.updateSettings({ disabledToolIds: [...DROID_UNMEDIATED_READ_TOOLS] });
       ref.id = appSessionId ?? session.sessionId;
       if (title?.trim()) {
         await session.renameSession({ title: title.trim() }).catch(() => undefined);
@@ -152,13 +163,15 @@ export class DroidProvider implements Provider {
       projectRole,
       botTools,
       botAutomation,
+      subsession,
       extraEnv: launchEnv,
     }: ProviderResumeInput,
   ): Promise<ProviderSession> {
     const botEnv = droidBotEnvironment(botTools, cwd, droidProfile, botAutomation);
     const extraEnv = botEnv ? { ...launchEnv, ...botEnv } : launchEnv;
     const autonomy = droidBotAutonomy(botTools, asked);
-    const gated = asksFirst({ projectRole, botTools }) || botAutomation === true;
+    const gated = asksFirst({ projectRole, botTools, subsession }) || botAutomation === true;
+    const isSubsession = isSubsessionLaunch({ projectRole, botTools, subsession });
     // A resumed worker can still have the guide saved before local merging was required.
     const mergeUpdate =
       projectRole === 'worker' && memberGitIdentityConfigured(cwd)
@@ -169,6 +182,7 @@ export class DroidProvider implements Provider {
       sessionPurpose === 'design'
         ? sessionGuidance(sessionPurpose, undefined, projectRole, undefined, cwd)
         : mergeUpdate,
+      isSubsession ? DROID_SUBSESSION_READ_DISABLED_NOTE : undefined,
       systemPromptAppend,
       extraEnv?.DROIDEX_OUTPUTS,
     );
@@ -212,7 +226,10 @@ export class DroidProvider implements Provider {
         await providerSession.setInteractionMode('auto');
       if (botTools) await containDroidBotSession(session, botTools);
       else if (botAutomation) await containDroidBotAutomation(session, mcpServers);
-      else await limitToRole(session, projectRole);
+      else if (projectRole === 'lead' || projectRole === 'rescue')
+        await limitToRole(session, projectRole);
+      else if (isSubsession)
+        await session.updateSettings({ disabledToolIds: [...DROID_UNMEDIATED_READ_TOOLS] });
       return providerSession;
     } catch (error) {
       await (providerSession?.close() ?? session.close());
@@ -325,11 +342,13 @@ function storedMessageId(line: string): string | undefined {
 
 function droidSessionAppend(
   designGuidance?: string,
+  subsessionNote?: string,
   systemPromptAppend?: string,
   outputsDir?: string,
 ): string {
   return [
     designGuidance,
+    subsessionNote,
     systemPromptAppend?.trim(),
     outputsDir &&
       `Save final deliverables under ${JSON.stringify(outputsDir)} for DROIDEX Library capture.`,

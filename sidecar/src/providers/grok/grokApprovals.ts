@@ -1,6 +1,7 @@
 import { objectValue } from '../../values.js';
 import { isGated, type HarnessApprovals } from '../acp/acpHarness.js';
 import { approvalsFolder } from '../acp/approvalsFolder.js';
+import { isSubsessionLaunch } from '../../subsessionGuard.js';
 
 const PLUGIN = 'droidex-approvals';
 
@@ -30,12 +31,24 @@ fi
 const ASK = [
   { type: 'command', command: '/bin/sh', args: ['-c', ASK_WHEN_NEEDED], failClosed: true },
 ];
-// Grok reads Claude Code's tool names as its own. The second matcher is every MCP tool.
+const ASK_READ_WHEN_GATED = `
+if [ -n "$DROIDEX_ASK_ALL" ]; then
+  echo '{"decision":"ask"}'
+else
+  echo '{"continue":true}'
+fi
+`;
+const ASK_READ = [
+  { type: 'command', command: '/bin/sh', args: ['-c', ASK_READ_WHEN_GATED], failClosed: true },
+];
+// Grok reads Claude Code's tool names as its own. The second matcher is every MCP tool,
+// and the third lets DROIDEX inspect reads/searches in gated subsessions without prompting ordinary chats.
 // A fetch asks by itself, and Grok would take a hook's "ask" about one as a refusal.
 const HOOKS = {
   PreToolUse: [
     { matcher: 'Bash|Edit|Write|NotebookEdit|Delete|monitor|Task', hooks: ASK },
     { matcher: '.__.', hooks: ASK },
+    { matcher: 'Read|Glob|Grep|LS', hooks: ASK_READ },
   ],
 };
 
@@ -70,7 +83,7 @@ export const grokApprovals: HarnessApprovals = {
         DROIDEX_ASK_ALL: '1',
         // Its scripts start agents without asking.
         GROK_WORKFLOWS: '0',
-        ...(role.botTools ? WITHOUT_CHECKOUT : {}),
+        ...(role.botTools || isSubsessionLaunch(role) ? WITHOUT_CHECKOUT : {}),
       },
     };
   },

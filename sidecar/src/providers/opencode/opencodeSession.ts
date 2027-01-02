@@ -15,8 +15,13 @@ import { ACP_CANCELLED_PERMISSION } from '../acp/acpPermissions.js';
 import { AcpSession, type AcpClientHandlers, type AcpSessionInput } from '../acp/acpSession.js';
 import { wrapOpenCodeInvocation } from './opencodeExecutable.js';
 import { isOpenCodeHarnessProcess } from './opencodeHarnessProcesses.js';
-import { openCodeEnvironment, type OpenCodePolicy } from './opencodePermissionConfig.js';
+import {
+  openCodeEnvironment,
+  type OpenCodePolicy,
+  type OpenCodeSubsessionGuard,
+} from './opencodePermissionConfig.js';
 import { openCodeElicitation, openCodePermission } from './opencodePermissions.js';
+import { isSubsessionLaunch, subsessionSandboxPaths } from '../../subsessionGuard.js';
 
 export class OpenCodeLaunchError extends Error {
   constructor(cause: Error) {
@@ -52,6 +57,7 @@ export function createOpenCodeClient(
   policy: OpenCodePolicy = 'session',
   extraEnv?: Readonly<Record<string, string>>,
   instructions?: string,
+  subsession?: OpenCodeSubsessionGuard,
 ): AcpClient {
   const invocation = wrapOpenCodeInvocation(executable, [...HARNESSES.opencode.cli.launchArgs]);
   return new AcpClient({
@@ -59,7 +65,11 @@ export function createOpenCodeClient(
     cwd,
     command: invocation.execPath,
     args: invocation.execArgs,
-    env: openCodeEnvironment(process.env, policy, extraEnv, version, { instructions, cwd }),
+    env: openCodeEnvironment(process.env, policy, extraEnv, version, {
+      instructions,
+      cwd,
+      subsession,
+    }),
     windowsVerbatimArguments: invocation.windowsVerbatimArguments,
     filterJsonRpcStdout: true,
     clientCapabilities: {
@@ -102,8 +112,12 @@ export class OpenCodeSession extends AcpSession {
         deferSeedUntilAck: true,
       },
       input,
-      (handlers) =>
-        createOpenCodeClient(
+      (handlers) => {
+        const subsession = isSubsessionLaunch(input) || input.botTools !== undefined;
+        const guardPaths = subsession
+          ? (input.interactions.subsessionSandboxPaths?.() ?? subsessionSandboxPaths(input.cwd))
+          : undefined;
+        return createOpenCodeClient(
           executable,
           input.cwd,
           {
@@ -115,12 +129,14 @@ export class OpenCodeSession extends AcpSession {
           },
           version,
           permissionPolicy(input),
-          // A Bot child can start from anyone's pull request, and this checkout's plugins would
-          // run before DROIDEX sees a step.
-          input.botTools
-            ? { ...input.extraEnv, OPENCODE_DISABLE_PROJECT_CONFIG: '1' }
-            : input.extraEnv,
-        ),
+          // Guarded subsessions disable checkout plugins so nothing runs before DROIDEX sees a step.
+          subsession ? { ...input.extraEnv, OPENCODE_DISABLE_PROJECT_CONFIG: '1' } : input.extraEnv,
+          undefined,
+          guardPaths
+            ? { deniedPaths: guardPaths.denied, readablePaths: guardPaths.readable }
+            : undefined,
+        );
+      },
     );
     this.currentAutonomy = input.autonomy ?? 'low';
   }

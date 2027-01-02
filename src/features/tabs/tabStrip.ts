@@ -15,6 +15,7 @@ import { utilityPanelForSession } from '../../lib/utilityPanel';
 import { isEmbedded } from '../../lib/embed';
 import { WINDOW_CONTROLS_LEAD_PX } from '../../lib/windowChrome';
 import { resolveNewChatCwd } from '../../lib/workspaces';
+import { isRemoteSessionId } from '../../../packages/remote/src/computer';
 import {
   canSplit,
   chatTile,
@@ -183,7 +184,17 @@ export function newDraft(state: TabStripSource, product: ProductMode): NewChatDr
   const activeSession = state.activeAppSessionId
     ? state.sessions[state.activeAppSessionId]
     : undefined;
-  const cwd = resolveNewChatCwd(activeSession, state.draftChat);
+  if (!activeSession && state.draftChat?.remote && product === 'chat') {
+    return {
+      cwd: state.draftChat.cwd,
+      executionMode: 'worktree',
+      remote: { ...state.draftChat.remote, view: 'new' },
+    };
+  }
+  const cwd =
+    (activeSession && isRemoteSessionId(activeSession.appSessionId)) || state.draftChat?.remote
+      ? ''
+      : resolveNewChatCwd(activeSession, state.draftChat);
   if (product === 'design') return { cwd, executionMode: 'local', canvas: { canvasId: null } };
   return { cwd, executionMode: cwd ? 'worktree' : 'local' };
 }

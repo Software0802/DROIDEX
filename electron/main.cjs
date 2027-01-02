@@ -451,6 +451,8 @@ const computerRemote = createComputerRemote({
     'sidecar/dist/remoteHost.mjs',
   ),
   bridgeInfo: () => sidecarSupervisor.getBridgeInfo(),
+  computerAuthority: (action, ...args) => sidecarSupervisor.computerAuthority(action, ...args),
+  computerAuthorityRun: () => sidecarSupervisor.computerAuthorityRun(),
   acquireTerminalAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
   defaultTerminalCwd: async () => {
     const chatCwd = path.join(app.getPath('userData'), 'chats');
@@ -520,6 +522,10 @@ const computerRemote = createComputerRemote({
   previewProxyClosed: (envelope) => {
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-preview-proxy-closed', envelope);
+  },
+  authorizedDirsChanged: (dirs) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-authorized-dirs-changed', dirs);
   },
 });
 const windowsTray =

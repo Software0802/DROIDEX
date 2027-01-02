@@ -4,6 +4,10 @@ const { pathToFileURL } = require('node:url');
 const { createTerminalManager } = require('./terminal.cjs');
 const { createComputerPreviewProxyManager } = require('./computerPreviewProxy.cjs');
 const { readComputerRemoteTailscale } = require('./computerRemoteTailscale.cjs');
+const {
+  createComputerDecisionAccess,
+  resolveDecisionWorkspace,
+} = require('./computerDecisionAccess.cjs');
 
 function createComputerRemote(options) {
   const readTailscale = options.readTailscale ?? readComputerRemoteTailscale;
@@ -14,14 +18,56 @@ function createComputerRemote(options) {
     'remote-terminal-policy.json',
   );
   const ledgerFile = path.join(options.app.getPath('userData'), 'computer-remote-ledger.sqlite');
+  const authorizedDirsFile = path.join(
+    options.app.getPath('userData'),
+    'remote-authorized-dirs.json',
+  );
+  const uploadsStoreDir = path.join(options.app.getPath('userData'), 'chat-attachments');
 
   let runtimePromise = null;
   let policyPromise = null;
+  let authorizedDirsPromise = null;
   let closingPromise = null;
   let enabled = false;
   let writes = Promise.resolve();
   let vaultCache = null; // { host: string | null, client: string | null }
   const remoteSessionsByHost = new Map(); // hostPin -> { hostPin, hostName, sessions }
+  const decisionAccess = createComputerDecisionAccess({
+    runIdentity: () => options.computerAuthorityRun?.() ?? null,
+    authority: (action, ...args) => {
+      if (!options.computerAuthority) throw new Error('Remote authority unavailable.');
+      return options.computerAuthority(action, ...args);
+    },
+    resolveScope: async (deviceId, appSessionId) => {
+      const runtime = await getRuntime();
+      const policy = await getPolicy();
+      const dirs = await getAuthorizedDirs();
+      if (
+        !dirs ||
+        !runtime.host.snapshot().enabled ||
+        !policy.isSessionShared(appSessionId) ||
+        !runtime.host.snapshot().devices.some((device) => device.id === deviceId)
+      ) {
+        throw new Error('Remote decision permission has not been granted.');
+      }
+      const sessions = await runtime.backend.listSessions([appSessionId]);
+      const session = sessions.find((item) => item.appSessionId === appSessionId);
+      if (!session?.cwd) throw new Error('Remote workspace is unavailable.');
+      return resolveDecisionWorkspace({
+        dirs,
+        host: runtime.host,
+        grants: decisionAccess.snapshot(),
+        deviceId,
+        cwd: session.cwd,
+      });
+    },
+  });
+
+  function assertLocalHostSender(sender) {
+    if (sender && typeof sender.id === 'string' && sender.id.startsWith('remote:')) {
+      throw new Error('This action can only be performed locally on the host computer.');
+    }
+  }
 
   function listAllRemoteSessions() {
     return [...remoteSessionsByHost.values()].map((entry) => ({
@@ -139,6 +185,30 @@ function createComputerRemote(options) {
     return policyPromise;
   }
 
+  function getAuthorizedDirs() {
+    if (!authorizedDirsPromise) {
+      const pending = loadModule()
+        .then(async (module) => {
+          if (typeof module.createComputerAuthorizedDirs !== 'function') return null;
+          const dirs = module.createComputerAuthorizedDirs({
+            filePath: authorizedDirsFile,
+            onChanged: (state) => {
+              options.authorizedDirsChanged?.(state);
+            },
+            now: options.now,
+          });
+          await dirs.load();
+          return dirs;
+        })
+        .catch((error) => {
+          if (authorizedDirsPromise === pending) authorizedDirsPromise = null;
+          throw error;
+        });
+      authorizedDirsPromise = pending;
+    }
+    return authorizedDirsPromise;
+  }
+
   function combinedSnapshot(runtime) {
     const host = runtime.host.snapshot();
     const client = runtime.client.snapshot();
@@ -175,16 +245,27 @@ function createComputerRemote(options) {
 
   function getRuntime() {
     if (!runtimePromise) {
-      const pending = Promise.all([loadModule(), getPolicy(), loadVault()])
-        .then(async ([module, policy, vault]) => {
+      const pending = Promise.all([loadModule(), getPolicy(), getAuthorizedDirs(), loadVault()])
+        .then(async ([module, policy, authorizedDirs, vault]) => {
           const backend = options.createBackend
             ? options.createBackend()
-            : module.createSidecarSessionBackend({ bridgeInfo: options.bridgeInfo });
+            : module.createSidecarSessionBackend({
+                bridgeInfo: options.bridgeInfo,
+                resolveRemoteDecision: (deviceId, connectionId, appSessionId, command) =>
+                  decisionAccess.resolve(deviceId, connectionId, appSessionId, command),
+              });
           const terminalBackend = options.createTerminalBackend
             ? options.createTerminalBackend()
             : createDefaultTerminalBackend();
+          const uploadsHost =
+            typeof module.createComputerUploadsHost === 'function'
+              ? module.createComputerUploadsHost({
+                  storeDir: uploadsStoreDir,
+                  now: options.now,
+                })
+              : undefined;
 
-          const runtime = { host: null, client: null, previewProxies: null };
+          const runtime = { host: null, client: null, previewProxies: null, backend };
           const notify = () => {
             if (!runtime.host || !runtime.client) return;
             const snap = combinedSnapshot(runtime);
@@ -203,6 +284,10 @@ function createComputerRemote(options) {
             save: (value) => saveVaultSection('host', value),
             policy,
             backend,
+            revokeRemoteDevice: (deviceId) => decisionAccess.revokeDevice(deviceId),
+            connectRemoteDevice: (deviceId, connectionId) =>
+              decisionAccess.connect(deviceId, connectionId),
+            revokeAllRemoteDecisions: () => decisionAccess.revokeAll(),
             terminalBackend,
             terminalPolicyPath: terminalPolicyFile,
             onTerminalStateChanged: (state) => options.terminalStateChanged?.(state),
@@ -218,6 +303,8 @@ function createComputerRemote(options) {
                 return options.safeStorage.decryptString(Buffer.from(text, 'base64'));
               },
             },
+            ...(authorizedDirs ? { authorizedDirs } : {}),
+            ...(uploadsHost ? { uploadsHost } : {}),
             changed: notify,
             defaultListenHost: options.defaultListenHost,
             defaultListenPort: options.defaultListenPort ?? defaultListenPort,
@@ -327,6 +414,7 @@ function createComputerRemote(options) {
           ...(payload?.listenHost !== undefined ? { listenHost: payload.listenHost } : {}),
           ...(payload?.listenPort !== undefined ? { listenPort: payload.listenPort } : {}),
         });
+        if (payload?.enabled) decisionAccess.allowAll();
         return combinedSnapshot(runtime);
       },
       'computer-remote-create-invite': async () => {
@@ -416,6 +504,8 @@ function createComputerRemote(options) {
           payload?.appSessionId,
           payload?.text,
           payload?.clientMessageId,
+          undefined,
+          payload?.attachmentIds,
         );
       },
       'computer-remote-session-message-status': async (payload) => {
@@ -434,9 +524,204 @@ function createComputerRemote(options) {
         if (!runtimePromise && payload?.appSessionIds?.length === 0) return;
         (await getRuntime()).host.setComposerQueues(payload?.appSessionIds ?? []);
       },
+      'computer-remote-authorized-dirs-list': async () => {
+        const dirs = await getAuthorizedDirs();
+        return dirs ? dirs.snapshot() : { directories: [] };
+      },
+      'computer-remote-authorized-dirs-add': async (payload, sender) => {
+        assertLocalHostSender(sender);
+        const dirs = await getAuthorizedDirs();
+        if (!dirs) throw new Error('Authorized directories manager is unavailable.');
+        const result = await dirs.addDirectory(payload?.path, payload?.label);
+        for (const dir of result.directories) decisionAccess.allowWorkspace(dir.path);
+        return result;
+      },
+      'computer-remote-authorized-dirs-remove': async (payload, sender) => {
+        assertLocalHostSender(sender);
+        const dirs = await getAuthorizedDirs();
+        if (!dirs) throw new Error('Authorized directories manager is unavailable.');
+        const entry = dirs
+          .snapshot()
+          .directories.find(
+            (item) => item.id === payload?.pathOrId || item.path === payload?.pathOrId,
+          );
+        if (!entry) throw new Error('Choose a shared workspace from the current list.');
+        await decisionAccess.revokeWorkspace(entry.path);
+        return dirs.removeDirectory(entry.id);
+      },
+      'computer-remote-decision-access-list': async (_payload, sender) => {
+        assertLocalHostSender(sender);
+        return decisionAccess.snapshot();
+      },
+      'computer-remote-decision-workspaces': async (_payload, sender) => {
+        assertLocalHostSender(sender);
+        return (await getRuntime()).host.listLocalDecisionWorkspaces();
+      },
+      'computer-remote-decision-access-set': async (payload, sender) => {
+        assertLocalHostSender(sender);
+        if ((options.platform ?? process.platform) !== 'win32')
+          throw new Error('Workspace approval is available only on Windows.');
+        const deviceId = payload?.deviceId;
+        const workspace = payload?.workspace;
+        if (typeof deviceId !== 'string' || typeof workspace !== 'string')
+          throw new Error('Invalid workspace permission.');
+        const ticket = decisionAccess.beginWorkspaceChange(deviceId);
+        if (!payload?.enabled) {
+          await decisionAccess.setWorkspace(deviceId, workspace, false, ticket);
+          return decisionAccess.snapshot();
+        }
+        const runtime = await getRuntime();
+        const dirs = await getAuthorizedDirs();
+        if (
+          !runtime.host.snapshot().enabled ||
+          !runtime.host.snapshot().devices.some((device) => device.id === deviceId) ||
+          !dirs
+        )
+          throw new Error('Paired device or workspace unavailable.');
+        const projects = await runtime.host.listLocalDecisionWorkspaces();
+        if (!projects.some((project) => project.path === workspace))
+          throw new Error('Workspace unavailable.');
+        const checked = await dirs.assertAuthorizedDirectory(workspace);
+        if (checked.resolvedPath !== workspace) throw new Error('Workspace access changed.');
+        await decisionAccess.setWorkspace(deviceId, workspace, true, ticket);
+        const connectionId = runtime.host.getDeviceConnectionId?.(deviceId);
+        if (connectionId) await decisionAccess.connect(deviceId, connectionId);
+        return decisionAccess.snapshot();
+      },
+      'computer-remote-projects-list': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.client.listProjects(payload?.hostPin, payload?.rootPath);
+      },
+      'computer-remote-project-branches': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.client.getProjectBranches(payload?.hostPin, payload?.projectPath);
+      },
+      'computer-remote-project-branch-checkout': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.client.checkoutBranch(payload?.hostPin, {
+          projectPath: payload?.projectPath,
+          branch: payload?.branch,
+          ...(payload?.create !== undefined ? { create: Boolean(payload.create) } : {}),
+          ...(payload?.base !== undefined ? { base: payload.base } : {}),
+          ...(payload?.allowDirty !== undefined ? { allowDirty: Boolean(payload.allowDirty) } : {}),
+        });
+      },
+      'computer-remote-project-worktree-create': async (payload) => {
+        const runtime = await getRuntime();
+        try {
+          return await runtime.client.createWorktree(payload?.hostPin, {
+            projectPath: payload?.projectPath,
+            clientRequestId: payload?.clientRequestId,
+            ...(payload?.branch !== undefined ? { branch: payload.branch } : {}),
+            ...(payload?.base !== undefined ? { base: payload.base } : {}),
+            ...(payload?.newBranch !== undefined ? { newBranch: Boolean(payload.newBranch) } : {}),
+            ...(payload?.detached !== undefined ? { detached: Boolean(payload.detached) } : {}),
+            ...(payload?.name !== undefined ? { name: payload.name } : {}),
+          });
+        } catch (error) {
+          if (error?.code === 'worktree_unconfirmed') return { unconfirmed: true };
+          if (error?.code === 'git_error') return { rejected: true };
+          throw error;
+        }
+      },
+      'computer-remote-session-create': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.client.createSession(payload?.hostPin, {
+          clientRequestId: payload?.clientRequestId,
+          cwd: payload?.cwd,
+          ...(payload?.title !== undefined ? { title: payload.title } : {}),
+          ...(payload?.goal !== undefined ? { goal: payload.goal } : {}),
+          ...(payload?.provider !== undefined ? { provider: payload.provider } : {}),
+          ...(payload?.modelId !== undefined ? { modelId: payload.modelId } : {}),
+          ...(payload?.reasoningEffort !== undefined
+            ? { reasoningEffort: payload.reasoningEffort }
+            : {}),
+          ...(payload?.interactionMode !== undefined
+            ? { interactionMode: payload.interactionMode }
+            : {}),
+          ...(payload?.autonomy !== undefined ? { autonomy: payload.autonomy } : {}),
+          ...(payload?.attachmentIds !== undefined ? { attachmentIds: payload.attachmentIds } : {}),
+        });
+      },
+      'computer-remote-attachment-upload': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.client.uploadAttachment(payload?.hostPin, {
+          ...(payload?.appSessionId !== undefined ? { appSessionId: payload.appSessionId } : {}),
+          kind: payload?.kind,
+          fileName: payload?.fileName,
+          mimeType: payload?.mimeType,
+          dataBase64: payload?.dataBase64,
+          ...(payload?.sha256 !== undefined ? { sha256: payload.sha256 } : {}),
+        });
+      },
+      'computer-remote-approval-respond': async (payload) => {
+        const runtime = await getRuntime();
+        try {
+          return await runtime.client.respondApproval(payload?.hostPin, {
+            appSessionId: payload?.appSessionId,
+            interactionRequestId: payload?.interactionRequestId,
+            hostGeneration: payload?.hostGeneration,
+            decision: payload?.decision,
+            ...(payload?.persistRule !== undefined
+              ? { persistRule: Boolean(payload.persistRule) }
+              : {}),
+          });
+        } catch (error) {
+          if (error?.code === 'decision_authorization_required')
+            return { authorizationRequired: true };
+          throw error;
+        }
+      },
+      'computer-remote-question-respond': async (payload) => {
+        const runtime = await getRuntime();
+        try {
+          return await runtime.client.respondQuestion(payload?.hostPin, {
+            appSessionId: payload?.appSessionId,
+            interactionRequestId: payload?.interactionRequestId,
+            hostGeneration: payload?.hostGeneration,
+            cancelled: Boolean(payload?.cancelled),
+            answers: Array.isArray(payload?.answers) ? payload.answers : [],
+          });
+        } catch (error) {
+          if (error?.code === 'decision_authorization_required')
+            return { authorizationRequired: true };
+          throw error;
+        }
+      },
+      'computer-remote-session-stop': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.client.stopSession(payload?.hostPin, payload?.appSessionId);
+      },
+      'computer-remote-host-approval-resolve': async (payload, sender) => {
+        assertLocalHostSender(sender);
+        const runtime = await getRuntime();
+        return runtime.host.resolveApprovalLocal({
+          appSessionId: payload?.appSessionId,
+          interactionRequestId: payload?.interactionRequestId,
+          decision: payload?.decision,
+          ...(payload?.actorName !== undefined ? { actorName: payload.actorName } : {}),
+        });
+      },
+      'computer-remote-host-question-resolve': async (payload, sender) => {
+        assertLocalHostSender(sender);
+        const runtime = await getRuntime();
+        return runtime.host.resolveQuestionLocal({
+          appSessionId: payload?.appSessionId,
+          interactionRequestId: payload?.interactionRequestId,
+          cancelled: Boolean(payload?.cancelled),
+          answers: Array.isArray(payload?.answers) ? payload.answers : [],
+          ...(payload?.actorName !== undefined ? { actorName: payload.actorName } : {}),
+        });
+      },
       'computer-remote-policy-get': async () => (await getPolicy()).snapshot(),
-      'computer-remote-session-set': async (payload) =>
-        (await getPolicy()).setSessionShared(payload?.appSessionId, Boolean(payload?.enabled)),
+      'computer-remote-session-set': async (payload) => {
+        if (!payload?.enabled) await decisionAccess.revokeSession(payload?.appSessionId);
+        const result = await (
+          await getPolicy()
+        ).setSessionShared(payload?.appSessionId, Boolean(payload?.enabled));
+        if (payload?.enabled) decisionAccess.allowSession(payload?.appSessionId);
+        return result;
+      },
       'computer-remote-terminal-state': async () =>
         (await getRuntime()).host.getRemoteTerminalState(),
       'computer-remote-terminal-set-enabled': async (payload) =>
@@ -506,6 +791,7 @@ function createComputerRemote(options) {
     isEnabled: () => enabled,
     getRuntime,
     getPolicy,
+    getAuthorizedDirs,
     handleSidecarMessage(message) {
       if (message?.type !== 'remote.sessionCreated') return false;
       if (typeof message.appSessionId === 'string' && message.appSessionId) {
@@ -561,6 +847,9 @@ function createComputerRemote(options) {
         const policy = policyPromise ? await policyPromise.catch(() => null) : null;
         policyPromise = null;
         if (policy) await policy.flush();
+        const dirs = authorizedDirsPromise ? await authorizedDirsPromise.catch(() => null) : null;
+        authorizedDirsPromise = null;
+        if (dirs) await dirs.flush();
         await writes;
       })().finally(() => {
         closingPromise = null;

@@ -38,6 +38,14 @@ function sanitizeDraft(value: unknown): NewChatDraft | null {
   if (!isRecord(value)) return null;
   if (typeof value.cwd !== 'string') return null;
   if (
+    'remote' in value &&
+    (!isRecord(value.remote) ||
+      typeof value.remote.hostPin !== 'string' ||
+      typeof value.remote.hostName !== 'string' ||
+      typeof value.remote.projectName !== 'string')
+  )
+    return null;
+  if (
     value.executionMode !== 'worktree' &&
     value.executionMode !== 'persistent-worktree' &&
     value.executionMode !== 'local'
@@ -48,6 +56,21 @@ function sanitizeDraft(value: unknown): NewChatDraft | null {
     cwd: value.cwd,
     executionMode: value.executionMode,
     ...(typeof value.branch === 'string' ? { branch: value.branch } : {}),
+    ...(isRecord(value.remote) &&
+    typeof value.remote.hostPin === 'string' &&
+    typeof value.remote.hostName === 'string' &&
+    typeof value.remote.projectName === 'string'
+      ? {
+          remote: {
+            hostPin: value.remote.hostPin,
+            hostName: value.remote.hostName,
+            projectName: value.remote.projectName,
+            ...(value.remote.view === 'project' || value.remote.view === 'new'
+              ? { view: value.remote.view }
+              : {}),
+          },
+        }
+      : {}),
     ...(isRecord(value.canvas) && isCanvasId(value.canvas.canvasId)
       ? { canvas: { canvasId: value.canvas.canvasId } }
       : {}),

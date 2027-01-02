@@ -20,7 +20,7 @@ function startingCompose(current: AppState, tileId: string | null) {
 
 // The live draft belongs to the focused tile; any other new-chat tile keeps
 // its own in the tab's grid.
-function shownDraft(current: AppState, tileId: string | null): AppState['draftChat'] {
+export function shownDraft(current: AppState, tileId: string | null): AppState['draftChat'] {
   const grid = activeGrid(current.tabStrip);
   if (!tileId || !grid || grid.focusedTileId === tileId) return current.draftChat;
   const page = gridTiles(grid).find((tile) => tile.id === tileId)?.page;

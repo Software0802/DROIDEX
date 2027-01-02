@@ -517,7 +517,7 @@ if (interruptedRemovals.size > 0) {
 }
 registerTerminalAdmission((cwd) => manager.lifecycle.acquireTerminalAdmission(cwd), process);
 registerComputerAuthority(
-  (command, result, authorize) => manager.handle(command, result, authorize),
+  (command, result, authorize, cwd) => manager.handle(command, result, authorize, cwd),
   process,
 );
 void loadProjectRuntime()

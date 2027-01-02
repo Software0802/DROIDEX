@@ -532,6 +532,7 @@ function createSidecarSupervisor(options) {
       if (!activeRun) throw new Error('Remote authority unavailable.');
       return activeRun.computerAuthority[action](...args);
     },
+    computerAuthorityRun: () => activeRun,
   };
 }
 

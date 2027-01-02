@@ -11,6 +11,7 @@ import { Card } from './ui/Card';
 import { PageHeader } from './ui/Page';
 import { SectionHeader } from './ui/SectionHeader';
 import { StatusText } from './ui/StatusText';
+import { ComputerRemoteWorkspaceAccess } from './ComputerRemoteWorkspaceAccess';
 
 const ComputerRemoteDialogs = lazy(() => import('./ComputerRemoteDialogs'));
 
@@ -119,6 +120,7 @@ function privateConnection(
 export function ComputerRemoteSection() {
   const { state, busy, error, run, setError } = useComputerRemote();
   const [dialog, setDialog] = useState<ComputerRemoteDialogTarget | null>(null);
+  const [workspaceDevice, setWorkspaceDevice] = useState<{ id: string; name: string } | null>(null);
   const [tailscale, setTailscale] = useState<ComputerRemoteTailscale | null>(null);
   const [check, setCheck] = useState(0);
   const pairedSection = useRef<HTMLElement>(null);
@@ -190,6 +192,7 @@ export function ComputerRemoteSection() {
       </>
     );
   }
+  if (workspaceDevice && windows) return <ComputerRemoteWorkspaceAccess api={api} device={workspaceDevice} onBack={() => setWorkspaceDevice(null)} />;
 
   const connection = privateConnection(state, tailscale);
   const connected = tailscale?.status === 'connected';
@@ -354,6 +357,7 @@ export function ComputerRemoteSection() {
                 label={device.name}
                 description={lastConnected(device.lastSeenAt, device.pairedAt)}
               >
+                {windows && <Button size="sm" aria-label={`Workspace access for ${device.name}`} onClick={() => setWorkspaceDevice({ id: device.id, name: device.name })}>Workspace access</Button>}
                 <Button
                   size="sm"
                   aria-label={`Revoke ${device.name}`}

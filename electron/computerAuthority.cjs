@@ -74,7 +74,7 @@ function createComputerAuthorityChannel(child, isCurrent) {
       for (const entry of revisions.keys()) invalidate(entry);
       await request({ type: 'computer.revokeAll' });
     },
-    async resolve(deviceId, appSessionId, command) {
+    async resolve(deviceId, appSessionId, command, cwd) {
       const generation = grants.get(key(deviceId, appSessionId));
       if (!generation) throw new Error('Remote decision permission has not been granted.');
       const answer = await request({
@@ -82,6 +82,7 @@ function createComputerAuthorityChannel(child, isCurrent) {
         deviceId,
         appSessionId,
         generation,
+        cwd,
         command,
       });
       if (!['applied', 'unavailable', 'rejected'].includes(answer.outcome))

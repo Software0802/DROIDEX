@@ -1826,6 +1826,7 @@ export class SessionManager {
     cmd: ClientCommand,
     onInteractionResult?: (result: 'applied' | 'unavailable' | 'rejected') => void,
     authorizeInteraction?: () => void,
+    expectedRemoteCwd?: string,
   ): Promise<void> {
     if (this.shutdownStarted) throw new Error('Session manager is shutting down.');
     if (!Object.hasOwn(this.commandHandlers, cmd.type)) {
@@ -1835,6 +1836,10 @@ export class SessionManager {
     const refusing = this.refuseBotTarget(cmd);
     if (refusing) await refusing;
     if (cmd.type === 'approval.respond' || cmd.type === 'question.respond') {
+      if (expectedRemoteCwd !== undefined) {
+        const live = this.registry.getLive(cmd.appSessionId);
+        if (!live || live.closePromise || live.summary.cwd !== expectedRemoteCwd) throw new Error('Remote session workspace changed.');
+      }
       authorizeInteraction?.();
     }
     const fn = this.commandHandlers[cmd.type as HandledCommand['type']] as (

@@ -120,7 +120,7 @@ function toRemoteSessionSummary(hostPin: string, summary: SharedSessionSummary):
   };
 }
 
-function remoteWorkspaceKey(hostPin: string, cwd: string): string {
+export function remoteWorkspaceKey(hostPin: string, cwd: string): string {
   const trimmed = cwd.trim();
   return trimmed
     ? `remote-ws:${hostPin}:${comparablePath(trimmed)}`

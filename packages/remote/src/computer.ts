@@ -1,4 +1,12 @@
 import { decodeBase64, encodeBase64, isRecord, publicKey } from './crypto';
+import {
+  isComputerTerminalPreviewErrorCode,
+  parseComputerTerminalPreviewClientMessage,
+  parseComputerTerminalPreviewHostMessage,
+  type ComputerTerminalPreviewClientMessage,
+  type ComputerTerminalPreviewErrorCode,
+  type ComputerTerminalPreviewHostMessage,
+} from './computerTerminalPreview';
 
 export const COMPUTER_REMOTE_HANDLE = 'computer-remote';
 export const COMPUTER_REMOTE_PATH = '/droidex-computer-remote/v1';
@@ -135,7 +143,8 @@ export type ComputerRemoteErrorCode =
   | 'session_not_found'
   | 'remote_disabled'
   | 'invalid_request'
-  | 'failed';
+  | 'failed'
+  | ComputerTerminalPreviewErrorCode;
 
 export type ComputerPairErrorCode =
   | 'invite_invalid'
@@ -182,7 +191,8 @@ export type ComputerClientMessage =
       appSessionId: string;
       text: string;
       clientMessageId?: string;
-    };
+    }
+  | ComputerTerminalPreviewClientMessage;
 
 export type ComputerHostMessage =
   | { type: 'pair.pending'; pendingId: string; expiresAt: number }
@@ -244,7 +254,8 @@ export type ComputerHostMessage =
       requestId: string;
       code: ComputerRemoteErrorCode;
       message: string;
-    };
+    }
+  | ComputerTerminalPreviewHostMessage;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -573,7 +584,7 @@ export function parseComputerClientMessage(value: unknown): ComputerClientMessag
         ...(value.clientMessageId !== undefined ? { clientMessageId: value.clientMessageId } : {}),
       };
     default:
-      throw new Error('Unsupported remote command.');
+      return parseComputerTerminalPreviewClientMessage(value);
   }
 }
 
@@ -743,7 +754,8 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           value.code === 'session_not_found' ||
           value.code === 'remote_disabled' ||
           value.code === 'invalid_request' ||
-          value.code === 'failed') &&
+          value.code === 'failed' ||
+          isComputerTerminalPreviewErrorCode(value.code)) &&
         typeof value.message === 'string'
       ) {
         return {
@@ -754,6 +766,8 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
         };
       }
       break;
+    default:
+      return parseComputerTerminalPreviewHostMessage(value);
   }
   throw new Error('Unsupported host message.');
 }

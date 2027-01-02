@@ -552,10 +552,13 @@ function pinTestHome(home: string): void {
     throw new Error('Concurrent SessionManager test homes are not supported.');
   pinnedTestEnvironment = {
     HOME: process.env['HOME'],
+    USERPROFILE: process.env['USERPROFILE'],
     DROIDEX_USER_DATA_DIR: process.env['DROIDEX_USER_DATA_DIR'],
     DROIDEX_HISTORY_DIR: process.env['DROIDEX_HISTORY_DIR'],
   };
   process.env['HOME'] = home;
+  // Windows finds the home directory by this one.
+  process.env['USERPROFILE'] = home;
   delete process.env['DROIDEX_USER_DATA_DIR'];
   delete process.env['DROIDEX_HISTORY_DIR'];
 }

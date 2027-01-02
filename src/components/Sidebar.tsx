@@ -108,6 +108,7 @@ function selectSidebarState(current: AppState) {
     sessionOrder: current.sessionOrder,
     sessions: current.sessions,
     remoteSessions: current.remoteSessions,
+    remoteHosts: current.remoteHosts,
   };
 }
 
@@ -135,6 +136,7 @@ function equalSidebarState(previous: SidebarState, next: SidebarState): boolean 
     Object.is(previous.sessionLastSeen, next.sessionLastSeen) &&
     Object.is(previous.sessionOrder, next.sessionOrder) &&
     Object.is(previous.remoteSessions, next.remoteSessions) &&
+    Object.is(previous.remoteHosts, next.remoteHosts) &&
     sameSessionsExceptTelemetry(previous.sessions, next.sessions)
   );
 }
@@ -689,6 +691,7 @@ export default function Sidebar({
                 limit={preferences.limit}
                 workspaces={workspaces}
                 remoteWorkspaces={remoteWorkspaces}
+                remoteHosts={state.remoteHosts}
                 chatSessions={chatSessions}
                 pinnedSessions={pinnedSessions}
                 isFiltered={unreadOnly || filter !== 'all'}

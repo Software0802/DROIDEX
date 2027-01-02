@@ -9,7 +9,8 @@ import { ComputerRemoteSection } from './ComputerRemoteSection';
 import { RemoteManagement } from './RemoteManagement';
 import { RemoteOnboarding } from './RemoteOnboarding';
 import { RelaySection } from './RemoteRelay';
-import { PageHeader } from './ui/Page';
+import { SettingFold } from './settingsKit';
+import { Card } from './ui/Card';
 import { SectionHeader } from './ui/SectionHeader';
 
 type RemoteView = 'intro' | 'setup' | 'management';
@@ -33,16 +34,10 @@ export function RemoteSettings() {
     ({ settingsRequest }) => settingsRequest?.tab === 'Remote' && settingsRequest.start === true,
   );
   const [started, setStarted] = useState(deepLinked);
-  const header = (
-    <PageHeader
-      title="Remote"
-      description="Use DROIDEX on this laptop from your phone, tablet or another computer."
-    />
-  );
+  const [introOpen, setIntroOpen] = useState(false);
   if (!state)
     return (
       <div className="relative flex flex-col gap-6">
-        {header}
         <ComputerRemoteSection />
         {error && (
           <p className="text-body text-danger" role="alert">
@@ -60,11 +55,8 @@ export function RemoteSettings() {
   else if (isNew) view = 'intro';
   return (
     <div className="relative flex flex-col gap-6">
-      {header}
       <ComputerRemoteSection />
-      <div className="flex flex-col gap-3">
-        <SectionHeader title="Phone & browser" />
-      </div>
+      {view !== 'intro' && <SectionHeader title="Phone & browser" />}
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.div
           key={view}
@@ -74,11 +66,23 @@ export function RemoteSettings() {
           exit={{ opacity: 0, transition: TRANSITION.close }}
         >
           {view === 'intro' && (
-            <RemoteIntro
-              onStart={() => {
-                setStarted(true);
-              }}
-            />
+            <Card elevation="flat">
+              <SettingFold
+                label="Phone & browser"
+                open={introOpen}
+                onToggle={() => {
+                  setIntroOpen((open) => !open);
+                }}
+              >
+                <div className="p-4">
+                  <RemoteIntro
+                    onStart={() => {
+                      setStarted(true);
+                    }}
+                  />
+                </div>
+              </SettingFold>
+            </Card>
           )}
           {view === 'management' && (
             <RemoteManagement

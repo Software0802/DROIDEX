@@ -27,6 +27,7 @@ const { createWindowsTray } = require('../../electron/windowsTray.cjs');
 const { createSidecarSupervisor } = require('../../electron/sidecar.cjs');
 const { createTerminalManager } = require('../../electron/terminal.cjs');
 const { installAppQuit } = require('../../electron/appQuit.cjs');
+const { readLoopbackTailscale } = require('./computerRemoteTailscaleFixture.cjs');
 
 const hostModule = path.resolve(__dirname, '../../sidecar/dist/remoteHost.mjs');
 const iconPath = path.resolve(__dirname, '../../electron/assets/icon.png');
@@ -267,6 +268,7 @@ app.whenReady().then(async () => {
         hostModule,
         defaultListenPort: listenPort || undefined,
         createBackend: () => backend,
+        readTailscale: readLoopbackTailscale,
         changed: (state) => {
           hostBackground?.syncTray({
             hasConnectedDevice: Array.isArray(state.devices) && state.devices.some((d) => d.connected),

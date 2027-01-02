@@ -400,6 +400,27 @@ export function startItemId(task: ProjectWorker): string {
   return `start-${task.assignmentId ?? task.id}`;
 }
 
+export function buildUnsettledWorkerStart(
+  record: ProjectRecord,
+  taskId: string,
+  worker: ProjectWorker,
+  text: string,
+  createdAt: number,
+) {
+  const id = startItemId(worker);
+  if (record.waiting.some((item) => item.id === id)) return;
+  const item: Failure = {
+    id,
+    kind: 'failure',
+    taskId,
+    workerId: worker.id,
+    text,
+    options: [],
+    createdAt,
+  };
+  return { ...record, waiting: [...record.waiting, item] };
+}
+
 export function holdsSlot(task: ProjectWorker): boolean {
   return (task.resumeState ?? task.state) === 'working';
 }

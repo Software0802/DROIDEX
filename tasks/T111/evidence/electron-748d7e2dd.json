@@ -1,0 +1,234 @@
+{
+ "ordinary infin": [
+  {
+   "step": "\"i\"",
+   "client": "hasMarked=1 marked={0, 1} selected={1, 0} substring=￼ rect={{380, 91}, {1, 16}}",
+   "doc": "i",
+   "placeholder": null,
+   "composing": 1,
+   "same": true
+  },
+  {
+   "step": "\"in\"",
+   "client": "hasMarked=1 marked={0, 2} selected={2, 0} substring=￼M rect={{388, 91}, {1, 16}}",
+   "doc": "in",
+   "placeholder": null,
+   "composing": 2,
+   "same": true
+  },
+  {
+   "step": "\"in f\"",
+   "client": "hasMarked=1 marked={0, 4} selected={4, 0} substring=￼Mes rect={{397, 91}, {0, 16}}",
+   "doc": "in f",
+   "placeholder": null,
+   "composing": 3,
+   "same": true
+  },
+  {
+   "step": "\"in f i\"",
+   "client": "hasMarked=1 marked={0, 6} selected={6, 0} substring=￼Messa rect={{404, 91}, {0, 16}}",
+   "doc": "in f i",
+   "placeholder": null,
+   "composing": 4,
+   "same": true
+  },
+  {
+   "step": "\"in fin\"",
+   "client": "hasMarked=1 marked={0, 6} selected={6, 0} substring=￼Messa rect={{408, 91}, {1, 16}}",
+   "doc": "in fin",
+   "placeholder": null,
+   "composing": 5,
+   "same": true
+  },
+  {
+   "step": "\"in fin i\"",
+   "client": "hasMarked=1 marked={0, 8} selected={8, 0} substring=￼Message rect={{415, 91}, {1, 16}}",
+   "doc": "in fin i",
+   "placeholder": null,
+   "composing": 6,
+   "same": true
+  },
+  {
+   "step": "insertText",
+   "client": "hasMarked=0 marked=none selected={5, 0} substring=nil rect={{404, 91}, {1, 16}}",
+   "doc": "infin",
+   "placeholder": null,
+   "composing": -1,
+   "same": true
+  }
+ ],
+ "ordinary infin, unsplit": [
+  {
+   "step": "\"i\"",
+   "client": "hasMarked=1 marked={0, 1} selected={1, 0} substring=￼ rect={{380, 91}, {1, 16}}",
+   "doc": "i",
+   "placeholder": null,
+   "composing": 1,
+   "same": true
+  },
+  {
+   "step": "\"in\"",
+   "client": "hasMarked=1 marked={0, 2} selected={2, 0} substring=￼M rect={{388, 91}, {1, 16}}",
+   "doc": "in",
+   "placeholder": null,
+   "composing": 2,
+   "same": true
+  },
+  {
+   "step": "\"inf\"",
+   "client": "hasMarked=1 marked={0, 3} selected={3, 0} substring=￼Me rect={{393, 91}, {0, 16}}",
+   "doc": "inf",
+   "placeholder": null,
+   "composing": 3,
+   "same": true
+  },
+  {
+   "step": "\"infi\"",
+   "client": "hasMarked=1 marked={0, 4} selected={4, 0} substring=￼Mes rect={{396, 91}, {1, 16}}",
+   "doc": "infi",
+   "placeholder": null,
+   "composing": 4,
+   "same": true
+  },
+  {
+   "step": "\"infin\"",
+   "client": "hasMarked=1 marked={0, 5} selected={5, 0} substring=￼Mess rect={{404, 91}, {1, 16}}",
+   "doc": "infin",
+   "placeholder": null,
+   "composing": 5,
+   "same": true
+  },
+  {
+   "step": "\"infini\"",
+   "client": "hasMarked=1 marked={0, 6} selected={6, 0} substring=￼Messa rect={{408, 91}, {0, 16}}",
+   "doc": "infini",
+   "placeholder": null,
+   "composing": 6,
+   "same": true
+  },
+  {
+   "step": "insertText",
+   "client": "hasMarked=0 marked=none selected={5, 0} substring=nil rect={{404, 91}, {1, 16}}",
+   "doc": "infin",
+   "placeholder": null,
+   "composing": -1,
+   "same": true
+  }
+ ],
+ "nihao": [
+  {
+   "step": "\"n\"",
+   "client": "hasMarked=1 marked={0, 1} selected={1, 0} substring=￼ rect={{385, 91}, {0, 16}}",
+   "doc": "n",
+   "placeholder": null,
+   "composing": 1,
+   "same": true
+  },
+  {
+   "step": "\"ni\"",
+   "client": "hasMarked=1 marked={0, 2} selected={2, 0} substring=￼M rect={{388, 91}, {1, 16}}",
+   "doc": "ni",
+   "placeholder": null,
+   "composing": 2,
+   "same": true
+  },
+  {
+   "step": "\"ni h\"",
+   "client": "hasMarked=1 marked={0, 4} selected={4, 0} substring=￼Mes rect={{400, 91}, {0, 16}}",
+   "doc": "ni h",
+   "placeholder": null,
+   "composing": 3,
+   "same": true
+  },
+  {
+   "step": "\"ni ha\"",
+   "client": "hasMarked=1 marked={0, 5} selected={5, 0} substring=￼Mess rect={{408, 91}, {0, 16}}",
+   "doc": "ni ha",
+   "placeholder": null,
+   "composing": 4,
+   "same": true
+  },
+  {
+   "step": "\"ni hao\"",
+   "client": "hasMarked=1 marked={0, 6} selected={6, 0} substring=￼Messa rect={{416, 91}, {0, 16}}",
+   "doc": "ni hao",
+   "placeholder": null,
+   "composing": 5,
+   "same": true
+  },
+  {
+   "step": "insertText",
+   "client": "hasMarked=0 marked=none selected={5, 0} substring=nil rect={{404, 91}, {1, 16}}",
+   "doc": "infin",
+   "placeholder": null,
+   "composing": -1,
+   "same": true
+  }
+ ],
+ "goes silent at n": [
+  {
+   "step": "\"i\"",
+   "client": "hasMarked=1 marked={0, 1} selected={1, 0} substring=￼ rect={{380, 91}, {1, 16}}",
+   "doc": "i",
+   "placeholder": null,
+   "composing": 1,
+   "same": true
+  },
+  {
+   "step": "\"in\"",
+   "client": "hasMarked=1 marked={0, 2} selected={2, 0} substring=￼M rect={{388, 91}, {1, 16}}",
+   "doc": "in",
+   "placeholder": null,
+   "composing": 2,
+   "same": true
+  },
+  {
+   "step": "\"in f\"",
+   "client": "hasMarked=1 marked={0, 4} selected={4, 0} substring=￼Mes rect={{397, 91}, {0, 16}}",
+   "doc": "in f",
+   "placeholder": null,
+   "composing": 3,
+   "same": true
+  },
+  {
+   "step": "\"in f i\"",
+   "client": "hasMarked=1 marked={0, 6} selected={6, 0} substring=￼Messa rect={{404, 91}, {0, 16}}",
+   "doc": "in f i",
+   "placeholder": null,
+   "composing": 4,
+   "same": true
+  },
+  {
+   "step": "\"\"",
+   "client": "hasMarked=0 marked=none selected={0, 0} substring=nil rect={{377, 88}, {1, 22}}",
+   "doc": "",
+   "placeholder": "Message the lead",
+   "composing": -1,
+   "same": true
+  },
+  {
+   "step": "\"\"",
+   "client": "hasMarked=0 marked=none selected={0, 0} substring=nil rect={{377, 88}, {1, 22}}",
+   "doc": "",
+   "placeholder": "Message the lead",
+   "composing": -1,
+   "same": true
+  },
+  {
+   "step": "\"\"",
+   "client": "hasMarked=0 marked=none selected={0, 0} substring=nil rect={{377, 88}, {1, 22}}",
+   "doc": "",
+   "placeholder": "Message the lead",
+   "composing": -1,
+   "same": true
+  },
+  {
+   "step": "insertText",
+   "client": "hasMarked=0 marked=none selected={5, 0} substring=nil rect={{404, 91}, {1, 16}}",
+   "doc": "infin",
+   "placeholder": null,
+   "composing": -1,
+   "same": true
+  }
+ ]
+}

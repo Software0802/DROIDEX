@@ -1,0 +1,547 @@
+batch	version	chat	replying	field	word	step	content	composing	caret	placeholder	same_editor	focused	color	opacity	covered	height	dom_changes	chat_characters	saved_draft	changes_from_app
+1	56ffb3efd	bot	no	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	56ffb3efd	bot	no	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	56ffb3efd	bot	no	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	56ffb3efd	bot	no	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	56ffb3efd	bot	no	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	no	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infin	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infin	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infin	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infin	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infin	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infin	commit infin	已有文字 infin	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infim	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infim	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infim	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infim	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infim	in fi m	已有文字 in fi m	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infim	commit infim	已有文字 infim	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	nihao	n	已有文字 n	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	nihao	ni	已有文字 ni	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	nihao	ni h	已有文字 ni h	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	nihao	ni ha	已有文字 ni ha	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	nihao	ni hao	已有文字 ni hao	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	nihao	commit nihao	已有文字 nihao	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infinity	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infinity	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	no	has text	infinity	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infinity	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infinity	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infinity	in fin i	已有文字 in fin i	True	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infinity	in fin i t	已有文字 in fin i t	True	15		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infinity	in fin i t y	已有文字 in fin i t y	True	17		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	2			0
+1	56ffb3efd	bot	no	has text	infinity	commit infinity	已有文字 infinity	False	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	not checked	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	56ffb3efd	bot	not checked	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	not checked	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	not checked	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	56ffb3efd	bot	not checked	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	not checked	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	not checked	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	56ffb3efd	bot	not checked	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	not checked	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	not checked	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	56ffb3efd	bot	not checked	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	bot	not checked	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	56ffb3efd	bot	not checked	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	56ffb3efd	lead	no	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	lead	no	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	lead	no	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	lead	no	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	lead	no	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	no	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infin	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infin	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infin	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infin	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infin	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infin	commit infin	已有文字 infin	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infim	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infim	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infim	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infim	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infim	in fi m	已有文字 in fi m	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infim	commit infim	已有文字 infim	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	nihao	n	已有文字 n	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	nihao	ni	已有文字 ni	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	nihao	ni h	已有文字 ni h	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	nihao	ni ha	已有文字 ni ha	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	nihao	ni hao	已有文字 ni hao	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	nihao	commit nihao	已有文字 nihao	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infinity	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infinity	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	no	has text	infinity	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infinity	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infinity	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infinity	in fin i	已有文字 in fin i	True	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infinity	in fin i t	已有文字 in fin i t	True	15		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infinity	in fin i t y	已有文字 in fin i t y	True	17		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	no	has text	infinity	commit infinity	已有文字 infinity	False	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	lead	yes	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	lead	yes	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	lead	yes	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	lead	yes	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	lead	yes	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infin	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infin	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infin	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infin	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infin	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infin	commit infin	已有文字 infin	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infim	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infim	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infim	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infim	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infim	in fi m	已有文字 in fi m	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infim	commit infim	已有文字 infim	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	nihao	n	已有文字 n	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	nihao	ni	已有文字 ni	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	nihao	ni h	已有文字 ni h	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	nihao	ni ha	已有文字 ni ha	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	nihao	ni hao	已有文字 ni hao	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	nihao	commit nihao	已有文字 nihao	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infinity	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infinity	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	lead	yes	has text	infinity	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infinity	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infinity	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infinity	in fin i	已有文字 in fin i	True	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infinity	in fin i t	已有文字 in fin i t	True	15		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infinity	in fin i t y	已有文字 in fin i t y	True	17		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	lead	yes	has text	infinity	commit infinity	已有文字 infinity	False	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	plain	no	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	plain	no	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	plain	no	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	plain	no	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	no	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infin	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infin	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infin	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infin	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infin	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infin	commit infin	已有文字 infin	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infim	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infim	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infim	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infim	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infim	in fi m	已有文字 in fi m	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infim	commit infim	已有文字 infim	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	nihao	n	已有文字 n	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	nihao	ni	已有文字 ni	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	nihao	ni h	已有文字 ni h	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	nihao	ni ha	已有文字 ni ha	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	nihao	ni hao	已有文字 ni hao	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	nihao	commit nihao	已有文字 nihao	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infinity	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infinity	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	no	has text	infinity	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infinity	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infinity	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infinity	in fin i	已有文字 in fin i	True	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infinity	in fin i t	已有文字 in fin i t	True	15		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infinity	in fin i t y	已有文字 in fin i t y	True	17		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	56ffb3efd	plain	no	has text	infinity	commit infinity	已有文字 infinity	False	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	yes	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	plain	yes	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	yes	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	yes	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	plain	yes	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	yes	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	yes	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	plain	yes	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	yes	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	yes	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	56ffb3efd	plain	yes	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	56ffb3efd	plain	yes	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	56ffb3efd	plain	yes	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	bot	no	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	748d7e2dd	bot	no	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	748d7e2dd	bot	no	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	748d7e2dd	bot	no	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	748d7e2dd	bot	no	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	748d7e2dd	bot	no	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	748d7e2dd	bot	no	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	748d7e2dd	bot	no	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	748d7e2dd	bot	no	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	748d7e2dd	bot	no	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	5			0
+1	748d7e2dd	bot	no	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	748d7e2dd	bot	no	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	6			0
+1	748d7e2dd	bot	no	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	30	1			0
+1	748d7e2dd	lead	yes	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	748d7e2dd	lead	yes	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	748d7e2dd	lead	yes	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	748d7e2dd	lead	yes	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5			0
+1	748d7e2dd	lead	yes	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6			0
+1	748d7e2dd	lead	yes	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infin	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infin	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infin	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infin	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infin	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infin	commit infin	已有文字 infin	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infim	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infim	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infim	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infim	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infim	in fi m	已有文字 in fi m	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infim	commit infim	已有文字 infim	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	nihao	n	已有文字 n	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	nihao	ni	已有文字 ni	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	nihao	ni h	已有文字 ni h	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	nihao	ni ha	已有文字 ni ha	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	nihao	ni hao	已有文字 ni hao	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	nihao	commit nihao	已有文字 nihao	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infinity	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infinity	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	lead	yes	has text	infinity	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infinity	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infinity	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infinity	in fin i	已有文字 in fin i	True	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infinity	in fin i t	已有文字 in fin i t	True	15		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infinity	in fin i t y	已有文字 in fin i t y	True	17		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	lead	yes	has text	infinity	commit infinity	已有文字 infinity	False	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infin	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infin	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infin	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infin	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infin	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infin	commit infin	已有文字 infin	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infim	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infim	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infim	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infim	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infim	in fi m	已有文字 in fi m	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infim	commit infim	已有文字 infim	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	nihao	n	已有文字 n	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	nihao	ni	已有文字 ni	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	nihao	ni h	已有文字 ni h	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	nihao	ni ha	已有文字 ni ha	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	nihao	ni hao	已有文字 ni hao	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	nihao	commit nihao	已有文字 nihao	False	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infinity	i	已有文字 i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infinity	in	已有文字 in	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+1	748d7e2dd	plain	yes	has text	infinity	in f	已有文字 in f	True	9		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infinity	in f i	已有文字 in f i	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infinity	in fin	已有文字 in fin	True	11		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infinity	in fin i	已有文字 in fin i	True	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infinity	in fin i t	已有文字 in fin i t	True	15		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infinity	in fin i t y	已有文字 in fin i t y	True	17		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	2			0
+1	748d7e2dd	plain	yes	has text	infinity	commit infinity	已有文字 infinity	False	13		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1			0
+2	56ffb3efd	lead	no	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	247	i	0
+2	56ffb3efd	lead	no	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	248	in	0
+2	56ffb3efd	lead	no	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	250	in f	0
+2	56ffb3efd	lead	no	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	252	in f i	0
+2	56ffb3efd	lead	no	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	252	in fin	0
+2	56ffb3efd	lead	no	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	251	in fin	0
+2	56ffb3efd	lead	yes	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	403	i	0
+2	56ffb3efd	lead	yes	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	439	in	0
+2	56ffb3efd	lead	yes	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	480	in f	0
+2	56ffb3efd	lead	yes	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	519	in f i	0
+2	56ffb3efd	lead	yes	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	556	in fin	0
+2	56ffb3efd	lead	yes	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	571	in fin	0
+2	56ffb3efd	lead	yes	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	607	i	0
+2	56ffb3efd	lead	yes	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	655	in	0
+2	56ffb3efd	lead	yes	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	687	in f	0
+2	56ffb3efd	lead	yes	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	729	in f i	0
+2	56ffb3efd	lead	yes	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	774	in fi m	0
+2	56ffb3efd	lead	yes	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	788	in fi m	0
+2	56ffb3efd	lead	yes	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	816	n	0
+2	56ffb3efd	lead	yes	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	852	ni	0
+2	56ffb3efd	lead	yes	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	896	ni h	0
+2	56ffb3efd	lead	yes	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	944	ni ha	0
+2	56ffb3efd	lead	yes	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	986	ni hao	0
+2	56ffb3efd	lead	yes	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	1000	ni hao	0
+2	56ffb3efd	lead	yes	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	1038	i	0
+2	56ffb3efd	lead	yes	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	1087	in	0
+2	56ffb3efd	lead	yes	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1128	in f	0
+2	56ffb3efd	lead	yes	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1174	in f i	0
+2	56ffb3efd	lead	yes	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1217	in fin	0
+2	56ffb3efd	lead	yes	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1261	in fin i	0
+2	56ffb3efd	lead	yes	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1301	in fin i t	0
+2	56ffb3efd	lead	yes	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1341	in fin i t y	0
+2	56ffb3efd	lead	yes	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	1357	in fin i t y	0
+2	56ffb3efd	plain	yes	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	240	i	0
+2	56ffb3efd	plain	yes	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	294	in	0
+2	56ffb3efd	plain	yes	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	328	in f	0
+2	56ffb3efd	plain	yes	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	370	in f i	0
+2	56ffb3efd	plain	yes	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	401	in fin	0
+2	56ffb3efd	plain	yes	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	420	in fin	0
+2	56ffb3efd	plain	yes	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	459	i	0
+2	56ffb3efd	plain	yes	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	490	in	0
+2	56ffb3efd	plain	yes	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	534	in f	0
+2	56ffb3efd	plain	yes	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	591	in f i	0
+2	56ffb3efd	plain	yes	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	626	in fi m	0
+2	56ffb3efd	plain	yes	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	639	in fi m	0
+2	56ffb3efd	plain	yes	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	666	n	0
+2	56ffb3efd	plain	yes	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	704	ni	0
+2	56ffb3efd	plain	yes	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	746	ni h	0
+2	56ffb3efd	plain	yes	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	787	ni ha	0
+2	56ffb3efd	plain	yes	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	835	ni hao	0
+2	56ffb3efd	plain	yes	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	850	ni hao	0
+2	56ffb3efd	plain	yes	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	885	i	0
+2	56ffb3efd	plain	yes	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	931	in	0
+2	56ffb3efd	plain	yes	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	986	in f	0
+2	56ffb3efd	plain	yes	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1030	in f i	0
+2	56ffb3efd	plain	yes	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1068	in fin	0
+2	56ffb3efd	plain	yes	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1110	in fin i	0
+2	56ffb3efd	plain	yes	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1146	in fin i t	0
+2	56ffb3efd	plain	yes	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1208	in fin i t y	0
+2	56ffb3efd	plain	yes	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	1222	in fin i t y	0
+2	748d7e2dd	lead	no	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	261	i	0
+2	748d7e2dd	lead	no	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	262	in	0
+2	748d7e2dd	lead	no	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	264	in f	0
+2	748d7e2dd	lead	no	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	266	in f i	0
+2	748d7e2dd	lead	no	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	266	in fin	0
+2	748d7e2dd	lead	no	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	265	in fin	0
+2	748d7e2dd	lead	no	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	261	i	0
+2	748d7e2dd	lead	no	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	262	in	0
+2	748d7e2dd	lead	no	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	264	in f	0
+2	748d7e2dd	lead	no	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	266	in f i	0
+2	748d7e2dd	lead	no	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	267	in fi m	0
+2	748d7e2dd	lead	no	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	265	in fi m	0
+2	748d7e2dd	lead	no	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	261	n	0
+2	748d7e2dd	lead	no	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	262	ni	0
+2	748d7e2dd	lead	no	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	264	ni h	0
+2	748d7e2dd	lead	no	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	265	ni ha	0
+2	748d7e2dd	lead	no	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	266	ni hao	0
+2	748d7e2dd	lead	no	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	265	ni hao	0
+2	748d7e2dd	lead	no	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	261	i	0
+2	748d7e2dd	lead	no	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	262	in	0
+2	748d7e2dd	lead	no	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	264	in f	0
+2	748d7e2dd	lead	no	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	266	in f i	0
+2	748d7e2dd	lead	no	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	266	in fin	0
+2	748d7e2dd	lead	no	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	268	in fin i	0
+2	748d7e2dd	lead	no	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	270	in fin i t	0
+2	748d7e2dd	lead	no	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	272	in fin i t	0
+2	748d7e2dd	lead	no	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	268	in fin i t y	0
+2	748d7e2dd	lead	yes	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	416	i	0
+2	748d7e2dd	lead	yes	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	450	in	0
+2	748d7e2dd	lead	yes	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	487	in f	0
+2	748d7e2dd	lead	yes	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	530	in f i	0
+2	748d7e2dd	lead	yes	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	584	in fin	0
+2	748d7e2dd	lead	yes	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	607	in fin	0
+2	748d7e2dd	lead	yes	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	659	i	0
+2	748d7e2dd	lead	yes	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	694	in	0
+2	748d7e2dd	lead	yes	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	736	in f	0
+2	748d7e2dd	lead	yes	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	771	in f i	0
+2	748d7e2dd	lead	yes	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	808	in fi m	0
+2	748d7e2dd	lead	yes	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	824	in fi m	0
+2	748d7e2dd	lead	yes	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	852	n	0
+2	748d7e2dd	lead	yes	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	892	ni	0
+2	748d7e2dd	lead	yes	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	951	ni h	0
+2	748d7e2dd	lead	yes	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	989	ni ha	0
+2	748d7e2dd	lead	yes	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1027	ni hao	0
+2	748d7e2dd	lead	yes	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	1043	ni hao	0
+2	748d7e2dd	lead	yes	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	1083	i	0
+2	748d7e2dd	lead	yes	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	1132	in	0
+2	748d7e2dd	lead	yes	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1177	in f	0
+2	748d7e2dd	lead	yes	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1223	in f i	0
+2	748d7e2dd	lead	yes	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1263	in fin	0
+2	748d7e2dd	lead	yes	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1312	in fin i	0
+2	748d7e2dd	lead	yes	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1358	in fin i t	0
+2	748d7e2dd	lead	yes	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1397	in fin i t y	0
+2	748d7e2dd	lead	yes	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	1410	in fin i t y	0
+2	748d7e2dd	plain	no	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	80	i	0
+2	748d7e2dd	plain	no	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	81	in	0
+2	748d7e2dd	plain	no	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	83	in f	0
+2	748d7e2dd	plain	no	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	85	in f i	0
+2	748d7e2dd	plain	no	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	85	in fin	0
+2	748d7e2dd	plain	no	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	84	in fin	0
+2	748d7e2dd	plain	no	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	80	i	0
+2	748d7e2dd	plain	no	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	81	in	0
+2	748d7e2dd	plain	no	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	83	in f	0
+2	748d7e2dd	plain	no	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	85	in f i	0
+2	748d7e2dd	plain	no	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	86	in fi m	0
+2	748d7e2dd	plain	no	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	84	in fi m	0
+2	748d7e2dd	plain	no	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	80	n	0
+2	748d7e2dd	plain	no	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	81	ni	0
+2	748d7e2dd	plain	no	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	83	ni h	0
+2	748d7e2dd	plain	no	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	84	ni ha	0
+2	748d7e2dd	plain	no	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	85	ni hao	0
+2	748d7e2dd	plain	no	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	84	ni hao	0
+2	748d7e2dd	plain	no	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	80	i	0
+2	748d7e2dd	plain	no	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	81	in	0
+2	748d7e2dd	plain	no	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	83	in f	0
+2	748d7e2dd	plain	no	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	85	in f i	0
+2	748d7e2dd	plain	no	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	85	in fin	0
+2	748d7e2dd	plain	no	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	87	in fin i	0
+2	748d7e2dd	plain	no	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	89	in fin i t	0
+2	748d7e2dd	plain	no	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	91	in fin i t y	0
+2	748d7e2dd	plain	no	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	87	in fin i t y	0
+2	748d7e2dd	plain	yes	empty	infin	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	243	i	0
+2	748d7e2dd	plain	yes	empty	infin	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	283	in	0
+2	748d7e2dd	plain	yes	empty	infin	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	330	in f	0
+2	748d7e2dd	plain	yes	empty	infin	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	368	in f i	0
+2	748d7e2dd	plain	yes	empty	infin	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	409	in fin	0
+2	748d7e2dd	plain	yes	empty	infin	commit infin	infin	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	421	in fin	0
+2	748d7e2dd	plain	yes	empty	infim	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	453	i	0
+2	748d7e2dd	plain	yes	empty	infim	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	494	in	0
+2	748d7e2dd	plain	yes	empty	infim	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	530	in f	0
+2	748d7e2dd	plain	yes	empty	infim	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	560	in f i	0
+2	748d7e2dd	plain	yes	empty	infim	in fi m	in fi m	True	7		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	614	in fi m	0
+2	748d7e2dd	plain	yes	empty	infim	commit infim	infim	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	629	in fi m	0
+2	748d7e2dd	plain	yes	empty	nihao	n	n	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	655	n	0
+2	748d7e2dd	plain	yes	empty	nihao	ni	ni	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	692	ni	0
+2	748d7e2dd	plain	yes	empty	nihao	ni h	ni h	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	727	ni h	0
+2	748d7e2dd	plain	yes	empty	nihao	ni ha	ni ha	True	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	770	ni ha	0
+2	748d7e2dd	plain	yes	empty	nihao	ni hao	ni hao	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	809	ni hao	0
+2	748d7e2dd	plain	yes	empty	nihao	commit nihao	nihao	False	5		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	837	ni hao	0
+2	748d7e2dd	plain	yes	empty	infinity	i	i	True	1		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	5	870	i	0
+2	748d7e2dd	plain	yes	empty	infinity	in	in	True	2		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	912	in	0
+2	748d7e2dd	plain	yes	empty	infinity	in f	in f	True	4		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	954	in f	0
+2	748d7e2dd	plain	yes	empty	infinity	in f i	in f i	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1010	in f i	0
+2	748d7e2dd	plain	yes	empty	infinity	in fin	in fin	True	6		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1051	in fin	0
+2	748d7e2dd	plain	yes	empty	infinity	in fin i	in fin i	True	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1088	in fin i	0
+2	748d7e2dd	plain	yes	empty	infinity	in fin i t	in fin i t	True	10		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1128	in fin i t	0
+2	748d7e2dd	plain	yes	empty	infinity	in fin i t y	in fin i t y	True	12		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	6	1172	in fin i t y	0
+2	748d7e2dd	plain	yes	empty	infinity	commit infinity	infinity	False	8		True	True	color(srgb 0.929412 0.929412 0.929412)	1	False	42	1	1198	in fin i t y	0

@@ -1,13 +1,19 @@
 import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  dedicatedBotsRoot,
+  dedicatedDataRoot,
+  dedicatedProjectsRoot,
+} from '../dedicatedDir/index.js';
 import { droidexHistoryDir, droidexUserDataDir } from '../droidexPaths.js';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { gatePrompts, type GateApproval } from '../projects/gateApproval.js';
 import { shellCommands, type ShellCommand } from '../projects/gateNet.js';
 import { isPathInside } from '../usage/isPathInside.js';
 import { objectValue, stringValue } from '../values.js';
-import { botFolder } from './childFolder.js';
+import { BOT_STATE_DIR } from './botDirectory.js';
+import { botFolder, legacyBotHomeFolder } from './childFolder.js';
 
 /** What one Bot saved and works in. */
 export interface BotData {
@@ -38,7 +44,11 @@ function deniedRoots(): string[] {
   const userData = droidexUserDataDir();
   return [
     droidexHistoryDir(),
+    dedicatedDataRoot().root,
+    dedicatedBotsRoot(),
+    dedicatedProjectsRoot(),
     botFolder(),
+    legacyBotHomeFolder(),
     join(userData, 'bot'),
     join(userData, 'projects'),
     join(userData, 'library'),
@@ -49,16 +59,24 @@ function deniedRoots(): string[] {
   ].map(canonicalPath);
 }
 
+function ownStateRoot(own: BotData): string | undefined {
+  return own.folder ? canonicalPath(join(own.folder, BOT_STATE_DIR)) : undefined;
+}
+
 function ownMatcher(own: BotData): (path: string) => boolean {
   const record = own.record && canonicalPath(own.record);
   const folder = own.folder && canonicalPath(own.folder);
+  const stateDir = ownStateRoot(own);
   const files = new Set((own.files ?? []).map(canonicalPath));
   return (path: string) =>
-    path === record || files.has(path) || (!!folder && pathWithin(folder, path));
+    path === record ||
+    files.has(path) ||
+    (!!folder && pathWithin(folder, path) && !(stateDir && pathWithin(stateDir, path)));
 }
 
 function makePathReachCheck(own: BotData): Reaches {
   const roots = deniedRoots();
+  const stateDir = ownStateRoot(own);
   const isOwn = ownMatcher(own);
   return (path: string, from: string, deep: boolean): boolean => {
     if (path.length > 4_096) return false;
@@ -67,6 +85,20 @@ function makePathReachCheck(own: BotData): Reaches {
     const named = wild < 0 ? parts : parts.slice(0, wild);
     const base = canonicalPath(named.join(sep) || sep);
     const patterns = wild < 0 ? [] : parts.slice(wild);
+    if (stateDir) {
+      if (pathWithin(stateDir, base)) return !isOwn(base);
+      if (isPathInside(base, stateDir) && patterns.length > 0) {
+        const below = stateDir.slice(base.length).split(sep).filter(Boolean);
+        const anyDepth = patterns.indexOf('**');
+        const compared = Math.min(below.length, anyDepth < 0 ? patterns.length : anyDepth);
+        if (
+          patterns.slice(0, compared).every((part, i) => matches(part, below[i])) &&
+          (deep || anyDepth >= 0 || patterns.length >= below.length)
+        ) {
+          return true;
+        }
+      }
+    }
     return roots.some((root) => {
       if (pathWithin(root, base)) return !isOwn(base);
       if (!isPathInside(base, root)) return false;
@@ -82,8 +114,9 @@ function makePathReachCheck(own: BotData): Reaches {
 
 /** Paths a Bot's native sandbox must deny, except for its own record, folder and allowed files. */
 export function botSandboxPaths(own: BotData): { denied: string[]; readable: string[] } {
+  const stateDir = ownStateRoot(own);
   return {
-    denied: deniedRoots(),
+    denied: [...deniedRoots(), ...(stateDir ? [stateDir] : [])],
     readable: [own.record, own.folder, ...(own.files ?? [])]
       .filter((path): path is string => !!path)
       .map(canonicalPath),

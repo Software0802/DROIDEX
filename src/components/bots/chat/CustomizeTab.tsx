@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Bell, Notebook } from '@droidex/icons';
+import { Bell, Folder, Notebook } from '@droidex/icons';
 import type { BotSnapshot } from '@droidex/protocol';
 import { useBotClient, useBotId } from '../../../features/bot/bot';
 import { placeBot, useRoster } from '../../../features/bot/bots';
@@ -48,6 +48,14 @@ export function CustomizeTab({ snapshot }: { snapshot: BotSnapshot }) {
             openDialog('instructions');
           }}
         />
+        {snapshot.folder && (
+          <Row
+            icon={<Folder />}
+            label="Home folder"
+            value={snapshot.folder}
+            title={snapshot.folder}
+          />
+        )}
       </SettingsGroup>
       <AccentPicker snapshot={snapshot} />
       <ThinksWith snapshot={snapshot} />

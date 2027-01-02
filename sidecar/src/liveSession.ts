@@ -74,6 +74,8 @@ export interface StartedLocalMcpResources {
   automationBotId?: string;
   /** Bot child workspace and authority check, after MCP setup and before provider open. */
   validateWorkspace?: (cwd: string) => Promise<void>;
+  /** Extra environment variables owned by this session's role (e.g. Bot `DROIDEX_OUTPUTS`). */
+  extraEnv?: Readonly<Record<string, string>>;
   retainWorkerPorts?: () => Promise<WorkerPortUse | undefined>;
   mcpChange?: number;
   connectors?: ChatConnectors;

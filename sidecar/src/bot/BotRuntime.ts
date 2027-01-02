@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, rename } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -28,9 +27,9 @@ import {
 import { getAutomationManager } from '../automations/AutomationManager.js';
 import type { AutomationDeliveryReceipt } from '../automations/types.js';
 import type { CanvasWorkspace } from '../canvas/CanvasWorkspace.js';
+import { allocateDedicatedDirectory, renameDedicatedDirectory } from '../dedicatedDir/index.js';
 import { droidHome, enabledDroidProfiles } from '../droidProfiles.js';
 import { errMsg } from '../errors.js';
-import { sanitizeSegment } from '../gitWorktrees.js';
 import type { LibraryService } from '../library/LibraryService.js';
 import { leadWords } from '../projects/leadWords.js';
 import { storedProviderSessionIds, sessionFilePath } from '../history.js';
@@ -85,6 +84,7 @@ import { explainAdmissionRefusal, refusalText, type BotLoginAvailability } from 
 import { BotTimer, nextBotDeadline } from './botTimers.js';
 import { homeToolHandlers } from './botTools.js';
 import { ChatNews, chatNewsHost, type ChatNewsHost } from './chatNews.js';
+import { ensureBotSubdirs, type BotDirectoryManager } from './botDirectory.js';
 import { botFolder } from './childFolder.js';
 import { BotChildLauncher, checkChildWorkspace } from './childLaunch.js';
 import { allowedMerges, HOME_PASSES } from './childSteps.js';
@@ -263,6 +263,10 @@ export interface BotPlace {
   isFirst: boolean;
   /** Keeps a later Bot's folder apart from any other of the same name. */
   folderSuffix: string;
+  /** Owning dedicated directory manager, when loaded through `Bots`. */
+  directoryManager?: BotDirectoryManager;
+  /** Called right after a Bot's folder is renamed so its automation shard follows. */
+  onFolderMoved?: (fromDir: string, toDir: string) => Promise<void>;
   keepAwake: (isOn: boolean) => void;
 }
 
@@ -270,7 +274,7 @@ export function sessionManagerHomeHost(
   manager: SessionManager,
   projects: () => OpenProjects | undefined,
   canvases: () => Promise<CanvasWorkspace>,
-  { botId, folderSuffix, keepAwake }: BotPlace,
+  { botId, isFirst, directoryManager, onFolderMoved, keepAwake }: BotPlace,
 ): BotHomeHost {
   /** Its open session, unless it is closing. */
   const openSession = (id: string) => {
@@ -313,20 +317,51 @@ export function sessionManagerHomeHost(
       return Promise.resolve(true);
     },
     homeFolder: async (name, current) => {
-      const folder = join(botFolder(), `${sanitizeSegment(name) || 'bot'}${folderSuffix}`);
-      // Fails on a folder that already holds files, so none are ever replaced.
-      if (current !== undefined && current !== folder && existsSync(current)) {
-        const automations = getAutomationManager();
-        await rename(current, folder);
-        try {
-          await automations.moveFolder(current, folder);
-        } catch (error) {
-          await rename(folder, current);
-          throw error;
+      if (directoryManager) {
+        if (directoryManager.entryOf(botId)) {
+          const moved = await directoryManager.renameBotDirectory(botId, name);
+          if (moved.changed) {
+            try {
+              if (onFolderMoved) await onFolderMoved(moved.oldDir, moved.newDir);
+              else await getAutomationManager().moveBotShard(botId, moved.oldDir, moved.newDir);
+            } catch (error) {
+              await directoryManager
+                .renameBotDirectory(botId, basename(moved.oldDir))
+                .catch(() => undefined);
+              throw error;
+            }
+          }
+          await ensureBotSubdirs(moved.newDir);
+          return moved.newDir;
         }
+        const allocated = await directoryManager.allocateBotDirectory(botId, name, isFirst);
+        return allocated.botDir;
       }
-      await mkdir(folder, { recursive: true });
-      return folder;
+      // Standalone host without a BotDirectoryManager (e.g., isolated unit tests).
+      const root = botFolder();
+      if (current !== undefined && existsSync(current) && dirname(current) === root) {
+        const moved = await renameDedicatedDirectory(root, basename(current), name, botId, {
+          fallbackPrefix: 'bot',
+        });
+        if (moved.changed) {
+          const automations = getAutomationManager();
+          try {
+            await automations.moveFolder(current, moved.fullPath);
+          } catch (error) {
+            await renameDedicatedDirectory(root, moved.segment, basename(current), botId, {
+              fallbackPrefix: 'bot',
+            }).catch(() => undefined);
+            throw error;
+          }
+        }
+        await ensureBotSubdirs(moved.fullPath);
+        return moved.fullPath;
+      }
+      const allocated = await allocateDedicatedDirectory(root, name, botId, {
+        fallbackPrefix: 'bot',
+      });
+      await ensureBotSubdirs(allocated.fullPath);
+      return allocated.fullPath;
     },
     reserve: (id) => manager.botChats.reserve(id),
     // Its persisted row counts too, but not a launch's reservation, which is still creating it.
@@ -1403,7 +1438,7 @@ export class BotRuntime {
     ) {
       throw new Error('This Bot Home segment is no longer active, so it was not opened.');
     }
-    const skills = skillsGuidance(bot.skills);
+    const skills = skillsGuidance(bot.skills, bot.homeFolder);
     this.told.set(appSessionId, { settings: settingsKey(bot), skills });
     const requireCurrent = () => {
       if (this.stopped || this.changingPermissions || this.activeSegment() !== appSessionId) {
@@ -1749,7 +1784,7 @@ export class BotRuntime {
       ...(sourceMessageId && { sourceMessageId }),
     };
     const work = openWork(claim, this.host.isWorking);
-    const skills = skillsGuidance(claim.skills);
+    const skills = skillsGuidance(claim.skills, claim.homeFolder);
     const prompt = {
       text: this.withContext(claim, segment, { work, skills }, input.text),
       fileBlocks: input.fileBlocks,

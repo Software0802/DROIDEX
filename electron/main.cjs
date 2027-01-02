@@ -137,6 +137,18 @@ const userDataOverride = configuredUserData?.trim() ? configuredUserData : undef
 if (userDataOverride && !path.isAbsolute(userDataOverride)) {
   throw new Error('DROIDEX_USER_DATA_DIR must be an absolute path.');
 }
+const configuredDataRoot = process.env.DROIDEX_DATA_ROOT;
+const dataRootOverride = configuredDataRoot?.trim() ? configuredDataRoot : undefined;
+if (dataRootOverride && !path.isAbsolute(dataRootOverride)) {
+  throw new Error('DROIDEX_DATA_ROOT must be an absolute path.');
+}
+const configuredProfileChannel = process.env.DROIDEX_PROFILE_CHANNEL?.trim().toLowerCase();
+const explicitProfileChannel =
+  configuredProfileChannel === 'prod' ||
+  configuredProfileChannel === 'dev' ||
+  configuredProfileChannel === 'custom'
+    ? configuredProfileChannel
+    : undefined;
 // Dev builds all show in the Dock as the same "Electron" tile; the window title
 // (listed in the tile's menu) and the Dock badge say which one this is.
 const devInstance = app.isPackaged ? null : describeDevInstance();
@@ -144,6 +156,10 @@ const devInstance = app.isPackaged ? null : describeDevInstance();
 let quitReason = null;
 const buildMetadata = readBuildMetadata();
 const appName = buildMetadata.appName || APP_NAME;
+const profileChannel =
+  appName === 'DROIDEX Dev' || path.basename(userDataOverride || '').toLowerCase() === 'droidex dev'
+    ? 'dev'
+    : (explicitProfileChannel ?? (userDataOverride ? 'custom' : 'prod'));
 const terminalManager = createTerminalManager({
   acquireAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
   defaultCwd: async () => {
@@ -235,6 +251,8 @@ const sidecarSupervisor = createSidecarSupervisor({
   cwd: sidecarCwd,
   userData: () => app.getPath('userData'),
   historyDir: () => (userDataOverride ? path.join(userDataOverride, 'history') : undefined),
+  profileChannel: () => profileChannel,
+  dataRoot: () => dataRootOverride,
   readFactoryApiKey: getApiKey,
   onUnexpectedExit: (error) => diagnostics.captureException(error, { process: 'sidecar' }),
   onMessage: (message, reply, runEnded) => {

@@ -688,7 +688,7 @@ export class SessionLifecycle {
         launchContext,
         mcp,
         startedBy,
-        extraEnv: workerPorts?.extraEnv ?? launchContext?.extraEnv,
+        extraEnv: workerPorts?.extraEnv ?? mcp.extraEnv ?? launchContext?.extraEnv,
       });
       const providerSession = await launch.provider.create(openInput);
       pendingSession = providerSession;
@@ -1241,7 +1241,7 @@ export class SessionLifecycle {
         appDesignSystem,
         restoredContext,
         mcp,
-        extraEnv: workerPorts?.extraEnv ?? restoredContext?.extraEnv,
+        extraEnv: workerPorts?.extraEnv ?? mcp.extraEnv ?? restoredContext?.extraEnv,
       });
       const providerSession = await d.provider(kind).resume(providerSessionId, openInput);
       pendingSession = providerSession;

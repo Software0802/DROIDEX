@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { BotCommand, BotReply } from '@droidex/protocol';
 import { deferred } from '../testing/deferred.js';
+import { botRecordPath } from './botDirectory.js';
 import { createBotCommandHandler } from './bridge.js';
 import { Bots, type OpenBot } from './Bots.js';
 import { BotRuntime } from './BotRuntime.js';
@@ -34,12 +36,15 @@ async function oldBot(t: TestContext) {
   await h.reserveChild(WRITER_CHAT, 'implement', 'bot/ship');
   h.runtime.stop();
   await h.service.setAsksBots(false);
-  const file = join(botStoreDirectory(h.dir), 'bot.json');
+  const legacyFile = join(botStoreDirectory(h.dir), 'bot.json');
+  const dedicatedRootDir = join(h.dir, 'dedicated');
 
   const load = async () => {
     const opened = new Map<string, OpenBot>();
     const bots = await Bots.load({
       historyDirectory: h.dir,
+      userDataDirectory: h.dir,
+      dedicatedRoot: { env: { DROIDEX_DATA_ROOT: dedicatedRootDir }, profileDir: h.dir },
       publish: () => undefined,
       limits: h.limits as never,
       createRuntime: (service: BotService) => {
@@ -54,9 +59,7 @@ async function oldBot(t: TestContext) {
       keepAwake: () => undefined,
     });
     t.after(async () => {
-      bots.stop();
-      await bots.settled();
-      await bots.idle();
+      await bots.close();
     });
     const { handle } = createBotCommandHandler(
       () => Promise.resolve(bots),
@@ -75,7 +78,8 @@ async function oldBot(t: TestContext) {
   const delivered = () => h.host.delivered;
   return {
     load,
-    file,
+    legacyFile,
+    dedicatedRootDir,
     folder: botStoreDirectory(h.dir),
     delivered,
     host: h.host.host,
@@ -85,17 +89,32 @@ async function oldBot(t: TestContext) {
 }
 
 test('the saved Bot becomes the first one with everything it had', async (t) => {
-  const { load, file, folder } = await oldBot(t);
-  const before: unknown = JSON.parse(await readFile(file, 'utf8'));
+  const { load, legacyFile } = await oldBot(t);
+  const before = JSON.parse(await readFile(legacyFile, 'utf8')) as {
+    bot: { botId: string; commitments: unknown[] };
+  };
   const first = await load();
   const [entry, ...others] = first.bots.roster();
   assert.deepEqual(others, []);
   assert.equal(entry.isFirst, true);
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), before);
+  assert.equal(entry.botId, before.bot.botId);
+  // Migrated once into its dedicated directory and retired from legacy history storage.
+  assert.equal(existsSync(legacyFile), false);
+  const firstDir = first.bots.botDirOf(entry.botId);
+  assert.ok(firstDir);
+  const migrated = JSON.parse(await readFile(botRecordPath(firstDir), 'utf8')) as {
+    bot: { botId: string; commitments: unknown[]; homeFolder: string };
+  };
+  assert.equal(migrated.bot.botId, before.bot.botId);
+  assert.deepEqual(migrated.bot.commitments, before.bot.commitments);
+  assert.equal(migrated.bot.homeFolder, firstDir);
 
   // A later Bot whose file is damaged leaves only itself out.
   const botId = await first.bots.create({ name: 'Two', role: '', appearance: '{}' });
-  await writeFile(join(folder, `${botId}.json`), '{');
+  const secondDir = first.bots.botDirOf(botId);
+  assert.ok(secondDir);
+  await first.bots.close();
+  await writeFile(botRecordPath(secondDir), '{');
   const again = await load();
   assert.deepEqual(
     again.bots.roster().map((bot) => [bot.botId, bot.error === undefined]),
@@ -108,9 +127,12 @@ test('the saved Bot becomes the first one with everything it had', async (t) => 
 });
 
 test('a Bot reads only its own chat, memory and tasks, also after a pause and a removal', async (t) => {
-  const { load, file, folder } = await oldBot(t);
+  const { load } = await oldBot(t);
   const { bots, opened, send, snapshot } = await load();
   const [{ botId: first }] = bots.roster();
+  const firstDir = bots.botDirOf(first);
+  assert.ok(firstDir);
+  const firstRecordFile = botRecordPath(firstDir);
   const remembered = await send({
     type: 'bot.memory.update',
     botId: first,
@@ -119,6 +141,8 @@ test('a Bot reads only its own chat, memory and tasks, also after a pause and a 
   });
   assert.equal(remembered.type === 'bot.result' && remembered.ok, true);
   const second = await bots.create({ name: 'Two', role: 'Answers questions.', appearance: '{}' });
+  const secondDir = bots.botDirOf(second);
+  assert.ok(secondDir);
 
   const own = await snapshot(second);
   assert.equal((await snapshot(first)).delegation.autonomy, undefined);
@@ -137,7 +161,7 @@ test('a Bot reads only its own chat, memory and tasks, also after a pause and a 
   // Home may read its Bot's own save; a spawned child reads only its own workspace, never its Bot's private record.
   const firstHome = (await snapshot(first)).home.activeAppSessionId;
   assert.ok(firstHome);
-  assert.equal(bots.dataOf(firstHome)?.record, file);
+  assert.equal(bots.dataOf(firstHome)?.record, firstRecordFile);
   assert.equal(bots.dataOf(WRITER_CHAT)?.record, undefined);
   assert.ok(bots.dataOf(WRITER_CHAT)?.folder);
 
@@ -147,18 +171,15 @@ test('a Bot reads only its own chat, memory and tasks, also after a pause and a 
 
   const removed = opened.get(second);
   assert.ok(removed);
-  const saved = await readFile(file, 'utf8');
+  const saved = await readFile(firstRecordFile, 'utf8');
   await bots.remove(second);
   const gone = await send({ type: 'bot.snapshot', botId: second });
   assert.equal(gone.type === 'bot.result' && gone.ok, false);
   // A write that was on its way does not bring its file back.
   await assert.rejects(removed.service.updateInstructions(0, 'Late'), /was removed/);
   await removed.service.idle();
-  assert.deepEqual(
-    (await readdir(folder)).filter((n) => n.endsWith('.json')),
-    ['bot.json'],
-  );
-  assert.equal(await readFile(file, 'utf8'), saved);
+  assert.equal(existsSync(botRecordPath(secondDir)), false);
+  assert.equal(await readFile(firstRecordFile, 'utf8'), saved);
   await assert.rejects(bots.remove(first), /cannot be removed/);
 });
 
@@ -279,7 +300,7 @@ test('Home can request an idle Bot deletion and only the user can settle it', as
     assert.deepEqual(repeat.decision, answer.decision);
     assert.equal(answer.decision.state, 'approved');
     assert.ok(!h.bots.roster().some(({ botId }) => botId === target));
-    assert.ok(!(await readdir(h.folder)).includes(`${target}.json`));
+    assert.equal(h.bots.botDirOf(target), undefined);
   } finally {
     hold.resolve();
     h.host.create = original;
@@ -355,9 +376,9 @@ test('restart preserves open cards and only completes deletions whose approved m
   await h.opened
     .get(next)
     ?.service.markRemoving({ decisionId: marked.id, requireCurrent: () => undefined });
-  h.bots.stop();
-  await h.bots.settled();
-  await h.bots.idle();
+  const nextDir = h.bots.botDirOf(next);
+  assert.ok(nextDir);
+  await h.bots.close();
 
   const restored = await h.load();
   await restored.bots.start();
@@ -365,7 +386,7 @@ test('restart preserves open cards and only completes deletions whose approved m
     restored.bots.roster().map(({ botId }) => botId),
     [h.first, h.second, idle],
   );
-  assert.ok(!(await readdir(h.folder)).includes(`${next}.json`));
+  assert.equal(existsSync(botRecordPath(nextDir)), false);
   const { decisions } = await restored.snapshot(h.first);
   const byId = new Map(decisions.map((decision) => [decision.id, decision]));
   assert.equal(byId.get(open.id)?.awaitsUser, true);
@@ -409,13 +430,13 @@ test('only the question goes to the asked Bot and only its answer comes back, on
   h.bots.chatTurnEnded(chat.id, 'On Thursdays.');
   await until(() => JSON.stringify(helpShown(h.asker)).includes('answered'));
   await until(() => !h.helper.service.peek(({ helps }) => helps?.length));
-  const asked = await readFile(h.file, 'utf8');
+  const firstDir = h.bots.botDirOf(h.first);
+  const secondDir = h.bots.botDirOf(h.second);
+  assert.ok(firstDir && secondDir);
+  const asked = await readFile(botRecordPath(firstDir), 'utf8');
   assert.match(asked, /On Thursdays\./);
   assert.equal(asked.includes('SECOND-SECRET'), false);
-  assert.equal(
-    (await readFile(join(h.folder, `${h.second}.json`), 'utf8')).includes('FIRST-SECRET'),
-    false,
-  );
+  assert.equal((await readFile(botRecordPath(secondDir), 'utf8')).includes('FIRST-SECRET'), false);
 });
 
 test('a restart neither sends a begun question again nor leaves the asker waiting', async (t) => {
@@ -542,6 +563,7 @@ test('completed messages still count per turn and per sender, across reloads', a
   for (let i = 0; i < 3; i += 1) await send(h.desk, 'one', i);
   await assert.rejects(send(h.desk, 'one', 3), /turn has sent its 3/);
   for (let i = 0; i < 3; i += 1) await send(h.desk, 'two', i);
+  await h.bots.close();
   const after = await h.load();
   const desk = after.opened.get(h.first)?.runtime.desk;
   assert.ok(desk);

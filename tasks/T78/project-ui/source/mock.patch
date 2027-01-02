@@ -1,0 +1,360 @@
+--- base/projects/ProjectRoute.tsx	2027-01-01 01:10:53
++++ tree/src/features/projects/ProjectRoute.tsx	2027-01-01 01:08:24
+@@ -26,6 +26,7 @@
+ import { useProjects } from './client';
+ import { readProjectPlan } from './projectCommands';
+ import { LeadChat } from './LeadChat';
++import { MockProject } from './MockProject';
+ import { PANEL_WIDTH, ProjectPanel, type PanelView } from './ProjectPanel';
+ import { ProjectMenu } from './ProjectMenu';
+ import { useProjectOutputs } from './projectOutputs';
+@@ -85,7 +86,7 @@
+     return (
+       <CurrentProject.Provider value={project}>
+         <ProjectTranscript.Provider value={transcript}>
+-          <ProjectWorkspace key={project.id} project={project} leadPx={leadPx} />
++          <MockProject project={project} leadPx={leadPx} />
+         </ProjectTranscript.Provider>
+       </CurrentProject.Provider>
+     );
+--- base/projects/SidebarProjects.tsx	2027-01-01 01:10:53
++++ tree/src/features/projects/SidebarProjects.tsx	2027-01-01 01:08:24
+@@ -210,26 +210,6 @@
+           data-testid="sidebar-project"
+           data-project-id={project.id}
+           aria-current={activeProjectId === project.id ? 'page' : undefined}
+-          // Needing the user outranks working, as on a chat's row.
+-          icon={
+-            waiting > 0 ? (
+-              <span className="relative flex" data-testid="sidebar-project-waiting">
+-                <Project className="size-icon-md" />
+-                <span
+-                  aria-hidden
+-                  className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-asking"
+-                />
+-              </span>
+-            ) : busy ? (
+-              <Spinner
+-                size={14}
+-                aria-label="Working"
+-                className="text-muted motion-safe:animate-spin-slow"
+-              />
+-            ) : (
+-              <Project className="size-icon-md" />
+-            )
+-          }
+           label={
+             <>
+               {unread && <span className="sr-only">Unread: </span>}
+@@ -241,22 +221,8 @@
+           labelClassName={unread ? 'font-semibold' : undefined}
+           // The "..." button takes this slot on hover, so it is always kept.
+           meta={
+-            <span className={`flex min-w-icon-md items-center justify-end gap-2 ${HIDE_ON_HOVER}`}>
+-              {watching && (
+-                <Tooltip label="Auto-fix is watching this pull request" className="flex">
+-                  <GitPullRequest
+-                    data-testid="sidebar-project-watching"
+-                    aria-hidden="true"
+-                    className="size-icon-sm"
+-                  />
+-                </Tooltip>
+-              )}
+-              {project.paused && <StatusText>Paused</StatusText>}
+-              {count > 0 && (
+-                <CountBadge size="sm" tone="new" aria-hidden="true">
+-                  {count}
+-                </CountBadge>
+-              )}
++            <span className="text-caption tabular-nums text-muted">
++              {waiting > 0 ? null : (window as unknown as { __ago: Record<string, string> }).__ago[project.id]}
+             </span>
+           }
+           active={activeProjectId === project.id}
+@@ -267,6 +233,9 @@
+             toggleMenu(project.id, event.currentTarget, { x: event.clientX, y: event.clientY });
+           }}
+         />
++        {waiting > 0 && (
++          <span aria-hidden className="absolute left-1 top-1/2 size-1.5 -translate-y-1/2 rounded-full bg-asking" />
++        )}
+         <Tooltip
+           label="Project options"
+           placement="right"
+--- base/projects/MockProject.tsx	1970-01-01 09:00:00
++++ tree/src/features/projects/MockProject.tsx	2027-01-01 01:09:40
+@@ -0,0 +1,252 @@
++// 效果图专用：照 pi-roam-projects 的 threads-pane / thread-row / thread-lines 排，只用我们的字号、颜色和组件。
++import { useStoreSelector } from '../../hooks/useStore';
++import type { ReactNode } from 'react';
++import {
++  Chat,
++  ChevronDown,
++  ChevronRight,
++  Copy,
++  Ellipsis,
++  GitPullRequest,
++  PanelRight,
++  Settings,
++} from '@droidex/icons';
++import type { ProjectView } from '@droidex/protocol';
++import { MessageBody } from '../../components/MessageBody';
++import PromptInput from '../../components/PromptInput';
++import { CountBadge } from '../../components/ui/Badge';
++import { Button } from '../../components/ui/Button';
++import { rowFill } from '../../components/ui/Row';
++import { Spinner } from '../../components/ui/Spinner';
++import { LeadPicker } from './LeadPicker';
++
++const noop = () => undefined;
++type Stand = 'needs' | 'ready' | 'working';
++
++export function MockProject({ project, leadPx }: { project: ProjectView; leadPx: number }) {
++  const lead = useStoreSelector((state) => state.sessions[project.lead.appSessionId ?? '']);
++  return (
++    <div data-testid="project-view" className="flex h-full min-h-0 flex-1 overflow-hidden">
++      <div data-area="chat" className="flex min-h-0 min-w-0 flex-1 flex-col">
++        <header className="window-strip flex items-center gap-1 pr-2" style={{ paddingLeft: Math.max(leadPx, 24) }}>
++          <h1 className="min-w-0 flex-1 truncate text-body-strong text-primary">{project.name}</h1>
++          <Button variant="ghost" size="md" icon={Ellipsis} aria-label="项目操作" onClick={noop} />
++        </header>
++        <div className="flex min-h-0 flex-1 flex-col justify-end gap-6 overflow-hidden px-6 pb-5">
++          <User>有顾客付款后收不到订单邮件，查一下。</User>
++          <Turn>
++            <ThreadLine>修好订单邮件丢失</ThreadLine>
++            <Reply>已经有人在查了。</Reply>
++          </Turn>
++          <Turn>
++            <Report>修好订单邮件丢失</Report>
++            <Reply>邮箱里带空格时发不出去，已经修好，等你看一眼。</Reply>
++          </Turn>
++          <User>好。20 号上线，还差邮箱注册、退款和首页。再测一下高峰期撑不撑得住。</User>
++          <Turn>
++            <ThreadLine>4 个任务 · 邮箱注册…</ThreadLine>
++            <Reply>四件事都开工了，需要你时我会说。</Reply>
++          </Turn>
++          <Turn>
++            <Report>退款规则</Report>
++            <Reply>退款要你定个期限：7 天还是 14 天。</Reply>
++          </Turn>
++        </div>
++        <div className="flex px-6">
++          <span className="flex h-control-sm items-center gap-2 rounded-md bg-raised px-2.5 text-body">
++            <Spinner size={14} className="text-muted" />
++            <span className="text-primary">正在做</span>
++            <span className="text-muted">邮箱注册</span>
++            <span className="text-muted">另外 2 个</span>
++          </span>
++        </div>
++        <div className="shrink-0 pb-2">
++          <PromptInput
++            appSessionId={lead.appSessionId}
++            placeholder="Message the lead"
++            modelControl={<LeadPicker lead={project.lead} onChange={noop} placement="top-end" />}
++          />
++        </div>
++      </div>
++      <Panel />
++    </div>
++  );
++}
++
++function User({ children }: { children: string }) {
++  return (
++    <div className="flex justify-end">
++      <div className="max-w-bubble rounded-lg bg-prompt-bubble px-4 py-2.5 text-prose text-primary">
++        {children}
++      </div>
++    </div>
++  );
++}
++function Turn({ children }: { children: ReactNode }) {
++  return <div className="flex flex-col gap-3">{children}</div>;
++}
++function Reply({ children }: { children: string }) {
++  return (
++    <div className="flex flex-col items-start gap-1 text-prose text-primary">
++      <MessageBody text={children} live={false} />
++      <button type="button" aria-label="复制" className="py-1 text-muted">
++        <Copy className="size-icon-sm" />
++      </button>
++    </div>
++  );
++}
++function ThreadLine({ children }: { children: string }) {
++  return (
++    <button type="button" className="flex items-center gap-1.5 self-start text-body text-muted">
++      <Chat className="size-icon-md" />
++      {children}
++    </button>
++  );
++}
++/** 一条汇报通到它下面那句回复。 */
++function Report({ children }: { children: string }) {
++  return (
++    <div className="relative pl-5">
++      <span
++        aria-hidden
++        className="absolute left-0.5 top-1/2 h-4 w-3 border-l border-t border-divider-strong"
++        style={{ borderTopLeftRadius: 10 }}
++      />
++      <ThreadLine>{children}</ThreadLine>
++    </div>
++  );
++}
++
++function Panel() {
++  return (
++    <aside data-area="panel" className="flex min-h-0 shrink-0 flex-col bg-sidebar" style={{ width: 411 }}>
++      <header className="window-strip flex items-center gap-1 pl-2 pr-2">
++        <button type="button" className="flex h-control-sm items-center gap-2 rounded-md bg-active px-3 text-body-strong text-primary">
++          任务
++          <CountBadge size="sm" tone="new">1</CountBadge>
++        </button>
++        <button type="button" className="flex h-control-sm items-center rounded-md px-3 text-body-strong text-muted">
++          资料
++        </button>
++        <span className="flex-1" />
++        <Button variant="ghost" size="md" icon={Settings} aria-label="项目设置" onClick={noop} />
++        <Button variant="ghost" size="md" icon={PanelRight} aria-label="收起" onClick={noop} />
++      </header>
++      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-hidden px-2 pt-3">
++        <Group title="产出">
++          <div className="flex gap-3 px-3 pt-1">
++            <Output name="首页草图" at="7 分钟"><HomeSketch /></Output>
++            <Output name="高峰期压测" at="7 分钟"><LoadChart /></Output>
++          </div>
++        </Group>
++        <Group title="等你决定 · 1">
++          <Task stand="needs" name="退款规则" line="顾客多久内可以全额退款？7 天还是 14 天" />
++        </Group>
++        <Group title="待你查看 · 1">
++          <Task stand="ready" name="修好订单邮件丢失" line="邮箱带空格也能收到邮件了">
++            <button type="button" className="flex items-center gap-1.5 text-body text-primary">
++              <GitPullRequest className="size-icon-sm text-success" />
++              #16
++            </button>
++          </Task>
++        </Group>
++        <Group title="正在做 · 3">
++          <Task stand="working" name="邮箱注册" at="17 分钟" line="表单做好了，正在接验证邮件" />
++          <Task stand="working" name="高峰期压测" at="17 分钟" line="第 3 轮，每秒 200 单没有出错" />
++          <Task stand="working" name="首页" at="17 分钟" line="出了两版草图，日间和夜间" />
++        </Group>
++        <Group title="已完成 · 2" folded />
++      </div>
++    </aside>
++  );
++}
++
++function Group({ title, folded = false, children }: { title: string; folded?: boolean; children?: ReactNode }) {
++  const Fold = folded ? ChevronRight : ChevronDown;
++  return (
++    <section className="flex flex-col">
++      <button type="button" className="flex items-center gap-1 self-start px-3 pb-1.5 text-label text-muted">
++        {title}
++        <Fold className="size-icon-sm opacity-60" />
++      </button>
++      {children}
++    </section>
++  );
++}
++
++function Task({ stand, name, line, at, children }: { stand: Stand; name: string; line: string; at?: string; children?: ReactNode }) {
++  return (
++    <div className="flex flex-col">
++      <button
++        type="button"
++        className={`grid w-full grid-cols-[16px_minmax(0,1fr)_auto] gap-x-2.5 px-3 py-1.5 text-left text-body ${rowFill(false)}`}
++      >
++        <span className="flex h-[18px] items-center justify-center"><Mark stand={stand} /></span>
++        <span className="truncate text-body-strong text-primary">{name}</span>
++        {at ? (
++          <span className="self-center text-caption tabular-nums text-muted">{at}</span>
++        ) : (
++          <span className="mt-1.5 size-1.5 rounded-full bg-presence-blue" />
++        )}
++        <span className="col-start-2 col-end-4 line-clamp-2 pt-0.5 text-muted">{line}</span>
++      </button>
++      {children && (
++        <div className="relative ml-5 py-1 pl-[18px]">
++          <span
++            aria-hidden
++            className="absolute left-0 top-0 h-1/2 w-2.5 border-b border-l border-divider-strong"
++            style={{ borderBottomLeftRadius: 6 }}
++          />
++          {children}
++        </div>
++      )}
++    </div>
++  );
++}
++
++/** pi-roam-projects 的 StandMark（MIT, © Ben Vinegar）：等人时半满，可以看时快满。 */
++function Mark({ stand }: { stand: Stand }) {
++  if (stand === 'working') return <Spinner size={14} className="text-muted" />;
++  return (
++    <svg viewBox="0 0 16 16" className={`size-4 ${stand === 'needs' ? 'text-warning' : 'text-success'}`} aria-hidden>
++      <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
++      <path d={stand === 'needs' ? 'M8 4.5a3.5 3.5 0 0 1 0 7Z' : 'M8 4.5A3.5 3.5 0 1 1 4.5 8H8Z'} fill="currentColor" />
++    </svg>
++  );
++}
++
++function Output({ name, at, children }: { name: string; at: string; children: ReactNode }) {
++  return (
++    <button type="button" className="flex w-[156px] flex-col overflow-hidden rounded-lg bg-surface text-left shadow-sm">
++      <span className="block h-[78px] w-full overflow-hidden">{children}</span>
++      <span className="flex items-baseline justify-between gap-2 px-3 py-2">
++        <span className="truncate text-body text-primary">{name}</span>
++        <span className="shrink-0 text-caption text-muted">{at}</span>
++      </span>
++    </button>
++  );
++}
++function HomeSketch() {
++  return (
++    <svg viewBox="0 0 156 78" className="block size-full" aria-hidden>
++      <rect width="156" height="78" fill="#f3e9da" />
++      <rect x="12" y="10" width="18" height="4" rx="2" fill="#3b3a36" />
++      <rect x="12" y="26" width="52" height="6" rx="3" fill="#3b3a36" />
++      <rect x="12" y="36" width="40" height="6" rx="3" fill="#3b3a36" />
++      <rect x="12" y="52" width="26" height="10" rx="5" fill="#c4633f" />
++      <circle cx="112" cy="40" r="24" fill="#e2b48c" />
++      <path d="M100 34h24l-3 24h-18z" fill="#c4633f" />
++      <path d="M106 34a6 6 0 0 1 12 0" fill="none" stroke="#8a3f24" strokeWidth="2.500" />
++    </svg>
++  );
++}
++function LoadChart() {
++  return (
++    <svg viewBox="0 0 156 78" className="block size-full" aria-hidden>
++      <rect width="156" height="78" fill="#e5edf6" />
++      <path d="M0 62 28 56 52 44 78 40 104 24 130 20 156 14V78H0Z" fill="#a9c4e4" />
++      <path d="M0 62 28 56 52 44 78 40 104 24 130 20 156 14" fill="none" stroke="#33669f" strokeWidth="2" />
++      <path d="M0 12H156" stroke="#33669f" strokeDasharray="3 4" opacity=".5" />
++    </svg>
++  );
++}
+--- ../t78-w258/tree/src/components/SidebarWorkspaceList.tsx	2026-12-31 23:32:43
++++ tree/src/components/SidebarWorkspaceList.tsx	2027-01-01 01:08:24
+@@ -115,7 +115,7 @@
+   onReorderWorkspaces,
+   limit = SIDEBAR_VISIBLE_SESSION_LIMIT,
+ }: Props) {
+-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
++  const [collapsed, setCollapsed] = useState<Set<string>>(new Set(['__workspaces__']));
+   const { defaultVisibleCount, visibleCountFor, showMore, showLess } = useSidebarPagination(limit);
+   const [shownAt] = useState(Date.now);
+   const toggleCollapse = (key: string) => {
+--- ../t78-w258/tree/src/components/bots/SidebarBotRow.tsx	2026-12-31 23:32:43
++++ tree/src/components/bots/SidebarBotRow.tsx	2027-01-01 01:09:55
+@@ -62,7 +62,7 @@
+   const unread = chat.unread > 0;
+ 
+   let meta: ReactNode;
+-  if (!chat.met) meta = <span className="block size-1.5 rounded-full bg-link" />;
++  if (!chat.met) meta = undefined;
+   else if (unread) {
+     meta = (
+       <CountBadge size="sm" tone="new">

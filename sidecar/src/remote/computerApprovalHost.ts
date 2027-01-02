@@ -343,6 +343,8 @@ interface PendingQuestionRecord {
   settlingPromise?: Promise<RemoteInteractionSettlement>;
 }
 
+type RemoteActor = { deviceId: string; deviceName: string; connectionId?: string };
+
 interface ComputerApprovalBackend {
   respondToApproval?(
     appSessionId: string,
@@ -370,16 +372,14 @@ interface ComputerApprovalHostOptions {
   interactionTtlMs?: number;
   onSettledEvent?: (
     appSessionId: string,
-    event:
-      | RemoteApprovalSettledEvent
-      | RemoteQuestionSettledEvent
-      | { type: 'host.approval'; pendingCount: number },
+    event: RemoteApprovalSettledEvent | RemoteQuestionSettledEvent,
   ) => void;
 }
 
 interface ComputerApprovalHost {
   readonly hostGeneration: string;
   isAwaitingHostApproval(appSessionId: string): boolean;
+  isAwaitingSignIn(appSessionId: string): boolean;
   pendingOrdinaryApprovals(appSessionId: string): RemoteApprovalEvent[];
   pendingOrdinaryQuestions(appSessionId: string): RemoteQuestionEvent[];
   observeBackendEvent(
@@ -402,15 +402,6 @@ interface ComputerApprovalHost {
     },
     signal?: AbortSignal,
   ): Promise<RemoteInteractionRespondResult>;
-  respondApprovalLocal(
-    params: {
-      appSessionId: string;
-      interactionRequestId: string;
-      decision: string;
-      actorName?: string;
-    },
-    signal?: AbortSignal,
-  ): Promise<RemoteInteractionRespondResult>;
   respondQuestionRemote(
     actor: { deviceId: string; deviceName: string; connectionId?: string },
     params: {
@@ -422,37 +413,12 @@ interface ComputerApprovalHost {
     },
     signal?: AbortSignal,
   ): Promise<RemoteInteractionRespondResult>;
-  respondQuestionLocal(
-    params: {
-      appSessionId: string;
-      interactionRequestId: string;
-      cancelled: boolean;
-      answers: RemoteQuestionAnswer[];
-      actorName?: string;
-    },
-    signal?: AbortSignal,
-  ): Promise<RemoteInteractionRespondResult>;
-  rejectForbiddenRemoteAction(commandType: string): never;
-  markInteractionReplaced(appSessionId: string, requestId: string): void;
   clearSession(appSessionId: string, reason?: 'replaced' | 'cancelled'): void;
   clearAll(): void;
 }
 
 function mapRemoteDecisionToSidecarOutcome(decision: string): 'proceed_once' | 'refuse' {
   return decision === 'allow_once' ? 'proceed_once' : 'refuse';
-}
-
-function mapLocalDecisionToSidecarOutcome(decision: string): string {
-  switch (decision) {
-    case 'allow_once':
-      return 'proceed_once';
-    case 'always_allow':
-      return 'proceed_always';
-    case 'deny':
-      return 'refuse';
-    default:
-      return decision;
-  }
 }
 
 function interactionKey(appSessionId: string, requestId: string): string {
@@ -560,6 +526,14 @@ export function createComputerApprovalHost(
 
   function isAwaitingHostApproval(appSessionId: string): boolean {
     return hostApprovalCount(appSessionId) > 0;
+  }
+
+  function isAwaitingSignIn(appSessionId: string): boolean {
+    return [...pendingApprovals.values(), ...pendingQuestions.values()].some(
+      (record) =>
+        record.appSessionId === appSessionId &&
+        record.classification.blockReason === 'sign_in_host_only',
+    );
   }
 
   function pendingOrdinaryApprovals(appSessionId: string): RemoteApprovalEvent[] {
@@ -909,12 +883,11 @@ export function createComputerApprovalHost(
   function checkSettledTombstone(
     map: Map<string, SettledEntry>,
     key: string,
-    callerKind: 'remote' | 'host',
-    requestedGeneration?: string,
+    requestedGeneration: string,
   ): RemoteInteractionRespondResult | null {
     const entry = map.get(key);
     if (!entry) return null;
-    if (callerKind === 'remote' && entry.riskTier !== 'ordinary') {
+    if (entry.riskTier !== 'ordinary') {
       throw new ComputerApprovalError(
         'host_only_action',
         'This interaction can only be handled locally on the host computer.',
@@ -922,7 +895,7 @@ export function createComputerApprovalHost(
       );
     }
     const { settlement: settled } = entry;
-    if (requestedGeneration !== undefined && settled.hostGeneration !== requestedGeneration) {
+    if (settled.hostGeneration !== requestedGeneration) {
       throw new ComputerApprovalError(
         'interaction_replaced',
         'This request belongs to a stale host generation.',
@@ -947,41 +920,25 @@ export function createComputerApprovalHost(
   }
 
   async function settleApproval(
-    caller:
-      | {
-          kind: 'remote';
-          deviceId: string;
-          deviceName: string;
-          connectionId?: string;
-          hostGeneration: string;
-          persistRule?: boolean;
-        }
-      | { kind: 'host'; actorName: string },
+    caller: RemoteActor & { hostGeneration: string; persistRule?: boolean },
     appSessionId: string,
     interactionRequestId: string,
     decision: string,
     signal?: AbortSignal,
   ): Promise<RemoteInteractionRespondResult> {
-    if (caller.kind === 'remote') {
-      validateRemoteDecisionOrThrow(decision, caller.persistRule);
-      if (caller.hostGeneration !== hostGeneration) {
-        throw new ComputerApprovalError(
-          'interaction_replaced',
-          'Approval request host generation is stale or forged.',
-        );
-      }
+    validateRemoteDecisionOrThrow(decision, caller.persistRule);
+    if (caller.hostGeneration !== hostGeneration) {
+      throw new ComputerApprovalError(
+        'interaction_replaced',
+        'Approval request host generation is stale or forged.',
+      );
     }
 
     const key = interactionKey(appSessionId, interactionRequestId);
     const record = pendingApprovals.get(key);
 
     if (!record) {
-      const prior = checkSettledTombstone(
-        settledApprovals,
-        key,
-        caller.kind,
-        caller.kind === 'remote' ? caller.hostGeneration : undefined,
-      );
+      const prior = checkSettledTombstone(settledApprovals, key, caller.hostGeneration);
       if (prior) return prior;
       throw new ComputerApprovalError(
         'interaction_not_found',
@@ -989,29 +946,13 @@ export function createComputerApprovalHost(
       );
     }
 
-    if (caller.kind === 'remote') {
-      if (record.hostGeneration !== caller.hostGeneration) {
-        throw new ComputerApprovalError(
-          'interaction_replaced',
-          'Approval request host generation does not match.',
-        );
-      }
-      if (record.classification.tier === 'host_only') {
-        throw new ComputerApprovalError(
-          'host_only_action',
-          record.classification.reason ??
-            'This approval can only be handled locally on the host computer.',
-          record.classification.blockReason,
-        );
-      }
-      if (record.classification.tier === 'high_risk') {
-        throw new ComputerApprovalError(
-          'host_only_action',
-          record.classification.reason ??
-            'High-risk operations keep the existing host user approval gate and cannot be approved remotely.',
-          'high_risk_host_approval_required',
-        );
-      }
+    if (record.classification.tier !== 'ordinary') {
+      throw new ComputerApprovalError(
+        'host_only_action',
+        record.classification.reason ??
+          'This approval can only be handled locally on the host computer.',
+        record.classification.blockReason,
+      );
     }
 
     const now = clock();
@@ -1050,10 +991,7 @@ export function createComputerApprovalHost(
 
     // Synchronously claim the pending approval BEFORE any await!
     record.state = 'settling';
-    const sidecarOutcome =
-      caller.kind === 'remote'
-        ? mapRemoteDecisionToSidecarOutcome(decision)
-        : mapLocalDecisionToSidecarOutcome(decision);
+    const sidecarOutcome = mapRemoteDecisionToSidecarOutcome(decision);
 
     const settlingPromise = (async (): Promise<RemoteInteractionSettlement> => {
       if (!options.backend.respondToApproval) throw new Error('Approval backend unavailable.');
@@ -1064,8 +1002,8 @@ export function createComputerApprovalHost(
             interactionRequestId,
             sidecarOutcome,
             signal,
-            caller.kind === 'remote' ? caller.deviceId : undefined,
-            caller.kind === 'remote' ? caller.connectionId : undefined,
+            caller.deviceId,
+            caller.connectionId,
           )
           .catch((error: unknown) => {
             if (
@@ -1099,10 +1037,10 @@ export function createComputerApprovalHost(
         appSessionId,
         hostGeneration: record.hostGeneration,
         status: 'settled',
-        settledBy: caller.kind === 'remote' ? 'remote' : 'host',
-        actorId: caller.kind === 'remote' ? caller.deviceId : 'windows-host',
-        actorName: caller.kind === 'remote' ? caller.deviceName : caller.actorName,
-        decision: caller.kind === 'remote' ? (decision === 'refuse' ? 'deny' : decision) : decision,
+        settledBy: 'remote',
+        actorId: caller.deviceId,
+        actorName: caller.deviceName,
+        decision: decision === 'refuse' ? 'deny' : decision,
         settledAt: clock(),
       };
       pendingApprovals.delete(key);
@@ -1111,18 +1049,7 @@ export function createComputerApprovalHost(
         riskTier: record.classification.tier,
         blockReason: record.classification.blockReason,
       });
-      const hostRemoval = removeHostOnlyId(appSessionId, interactionRequestId);
-      if (record.classification.tier === 'ordinary') {
-        options.onSettledEvent?.(appSessionId, {
-          type: 'remote.approval.settled',
-          settlement,
-        });
-      } else if (hostRemoval.removed) {
-        options.onSettledEvent?.(appSessionId, {
-          type: 'host.approval',
-          pendingCount: hostRemoval.pendingCount,
-        });
-      }
+      options.onSettledEvent?.(appSessionId, { type: 'remote.approval.settled', settlement });
       return settlement;
     })();
 
@@ -1146,22 +1073,14 @@ export function createComputerApprovalHost(
   }
 
   async function settleQuestion(
-    caller:
-      | {
-          kind: 'remote';
-          deviceId: string;
-          deviceName: string;
-          hostGeneration: string;
-          connectionId?: string;
-        }
-      | { kind: 'host'; actorName: string },
+    caller: RemoteActor & { hostGeneration: string },
     appSessionId: string,
     interactionRequestId: string,
     cancelled: boolean,
     answers: RemoteQuestionAnswer[],
     signal?: AbortSignal,
   ): Promise<RemoteInteractionRespondResult> {
-    if (caller.kind === 'remote' && caller.hostGeneration !== hostGeneration) {
+    if (caller.hostGeneration !== hostGeneration) {
       throw new ComputerApprovalError(
         'interaction_replaced',
         'Question request host generation is stale or forged.',
@@ -1172,12 +1091,7 @@ export function createComputerApprovalHost(
     const record = pendingQuestions.get(key);
 
     if (!record) {
-      const prior = checkSettledTombstone(
-        settledQuestions,
-        key,
-        caller.kind,
-        caller.kind === 'remote' ? caller.hostGeneration : undefined,
-      );
+      const prior = checkSettledTombstone(settledQuestions, key, caller.hostGeneration);
       if (prior) return prior;
       throw new ComputerApprovalError(
         'interaction_not_found',
@@ -1185,21 +1099,13 @@ export function createComputerApprovalHost(
       );
     }
 
-    if (caller.kind === 'remote') {
-      if (record.hostGeneration !== caller.hostGeneration) {
-        throw new ComputerApprovalError(
-          'interaction_replaced',
-          'Question request host generation does not match.',
-        );
-      }
-      if (record.classification.tier === 'host_only') {
-        throw new ComputerApprovalError(
-          'host_only_action',
-          record.classification.reason ??
-            'This question can only be answered locally on the host computer.',
-          record.classification.blockReason,
-        );
-      }
+    if (record.classification.tier !== 'ordinary') {
+      throw new ComputerApprovalError(
+        'host_only_action',
+        record.classification.reason ??
+          'This question can only be answered locally on the host computer.',
+        record.classification.blockReason,
+      );
     }
 
     const now = clock();
@@ -1245,8 +1151,8 @@ export function createComputerApprovalHost(
             cancelled,
             answers,
             signal,
-            caller.kind === 'remote' ? caller.deviceId : undefined,
-            caller.kind === 'remote' ? caller.connectionId : undefined,
+            caller.deviceId,
+            caller.connectionId,
           )
           .catch((error: unknown) => {
             if (
@@ -1277,9 +1183,9 @@ export function createComputerApprovalHost(
         appSessionId,
         hostGeneration: record.hostGeneration,
         status: 'settled',
-        settledBy: caller.kind === 'remote' ? 'remote' : 'host',
-        actorId: caller.kind === 'remote' ? caller.deviceId : 'windows-host',
-        actorName: caller.kind === 'remote' ? caller.deviceName : caller.actorName,
+        settledBy: 'remote',
+        actorId: caller.deviceId,
+        actorName: caller.deviceName,
         decision: cancelled ? 'cancelled' : 'answered',
         settledAt: clock(),
       };
@@ -1289,18 +1195,7 @@ export function createComputerApprovalHost(
         riskTier: record.classification.tier,
         blockReason: record.classification.blockReason,
       });
-      const hostRemoval = removeHostOnlyId(appSessionId, interactionRequestId);
-      if (record.classification.tier === 'ordinary') {
-        options.onSettledEvent?.(appSessionId, {
-          type: 'remote.question.settled',
-          settlement,
-        });
-      } else if (hostRemoval.removed) {
-        options.onSettledEvent?.(appSessionId, {
-          type: 'host.approval',
-          pendingCount: hostRemoval.pendingCount,
-        });
-      }
+      options.onSettledEvent?.(appSessionId, { type: 'remote.question.settled', settlement });
       return settlement;
     })();
 
@@ -1321,45 +1216,6 @@ export function createComputerApprovalHost(
       }
       throw error;
     }
-  }
-
-  function rejectForbiddenRemoteAction(commandType: string): never {
-    switch (commandType) {
-      case 'authorized_dirs.add':
-      case 'authorized_dirs.remove':
-        throw new ComputerApprovalError(
-          'host_only_action',
-          'Authorized development directories can only be managed locally on the host computer.',
-          'privilege_escalation_host_only',
-        );
-      case 'session.escalate_permissions':
-        throw new ComputerApprovalError(
-          'host_only_action',
-          'Elevating autonomy, enabling bypass, or widening sandbox permissions is only allowed locally on the host computer.',
-          'privilege_escalation_host_only',
-        );
-      case 'secret.respond':
-        throw new ComputerApprovalError(
-          'host_only_action',
-          'Credentials, passwords, keychain, and secret prompts can only be handled locally on the host computer.',
-          'credentials_host_only',
-        );
-      case 'auth.sign_in':
-        throw new ComputerApprovalError(
-          'host_only_action',
-          'Sign-in and authentication can only be handled locally on the host computer.',
-          'sign_in_host_only',
-        );
-      default:
-        throw new ComputerApprovalError(
-          'host_only_action',
-          'This action can only be performed locally on the host computer.',
-        );
-    }
-  }
-
-  function markInteractionReplaced(appSessionId: string, requestId: string): void {
-    markReplacedInternal(appSessionId, requestId, 'replaced');
   }
 
   function clearSession(appSessionId: string, reason: 'replaced' | 'cancelled' = 'replaced'): void {
@@ -1415,13 +1271,13 @@ export function createComputerApprovalHost(
   return {
     hostGeneration,
     isAwaitingHostApproval,
+    isAwaitingSignIn,
     pendingOrdinaryApprovals,
     pendingOrdinaryQuestions,
     observeBackendEvent,
     respondApprovalRemote(actor, params, signal) {
       return settleApproval(
         {
-          kind: 'remote',
           deviceId: actor.deviceId,
           deviceName: actor.deviceName,
           connectionId: actor.connectionId,
@@ -1434,22 +1290,9 @@ export function createComputerApprovalHost(
         signal,
       );
     },
-    respondApprovalLocal(params, signal) {
-      return settleApproval(
-        {
-          kind: 'host',
-          actorName: hostActorName(params.actorName),
-        },
-        params.appSessionId,
-        params.interactionRequestId,
-        params.decision,
-        signal,
-      );
-    },
     respondQuestionRemote(actor, params, signal) {
       return settleQuestion(
         {
-          kind: 'remote',
           deviceId: actor.deviceId,
           deviceName: actor.deviceName,
           connectionId: actor.connectionId,
@@ -1462,21 +1305,6 @@ export function createComputerApprovalHost(
         signal,
       );
     },
-    respondQuestionLocal(params, signal) {
-      return settleQuestion(
-        {
-          kind: 'host',
-          actorName: hostActorName(params.actorName),
-        },
-        params.appSessionId,
-        params.interactionRequestId,
-        params.cancelled,
-        params.answers,
-        signal,
-      );
-    },
-    rejectForbiddenRemoteAction,
-    markInteractionReplaced,
     clearSession,
     clearAll,
   };

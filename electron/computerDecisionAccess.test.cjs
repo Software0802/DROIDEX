@@ -153,33 +153,33 @@ test('workspace grants do not authorize another device or workspace', async () =
   assert.equal(await access.resolve('device-b', 'connection-b', 'b', {}), 'applied');
 });
 
-test('scope binds the selected project and its authorized worktrees, not sibling paths', async () => {
-  const dirs = {
-    assertAuthorizedDirectory: async (value) => {
-      if (!value.startsWith('/isolated/')) throw new Error('outside');
-      return { resolvedPath: value };
-    },
-  };
-  const host = {
-    inspectLocalDecisionWorkspace: async () => ({ worktrees: [{ path: '/isolated/trees/a' }] }),
-  };
-  const common = {
-    dirs,
-    host,
+test('scope binds the granted folder and its linked worktrees, not sibling paths', async () => {
+  const links = { '/isolated/projects/link': '/outside/secret' };
+  const scope = {
     deviceId: 'device-a',
-    grants: [{ deviceId: 'device-a', workspace: '/isolated/projects/a' }],
+    grants: [
+      { deviceId: 'device-a', workspace: '/isolated/projects/a', root: '/isolated/projects/a' },
+    ],
+    realpath: async (value) => links[value] ?? value,
+    worktrees: async () => [
+      { path: '/isolated/projects/a', isMain: true },
+      { path: '/isolated/trees/a', isMain: false },
+    ],
   };
-  assert.equal(
-    (await resolveDecisionWorkspace({ ...common, cwd: '/isolated/projects/a/src' })).workspace,
-    '/isolated/projects/a',
-  );
-  assert.equal(
-    (await resolveDecisionWorkspace({ ...common, cwd: '/isolated/trees/a/src' })).workspace,
-    '/isolated/projects/a',
-  );
-  await assert.rejects(resolveDecisionWorkspace({ ...common, cwd: '/isolated/projects/ab' }));
-  await assert.rejects(resolveDecisionWorkspace({ ...common, cwd: '/outside/secret' }));
-  await assert.rejects(
-    resolveDecisionWorkspace({ ...common, deviceId: 'device-b', cwd: '/isolated/projects/a' }),
-  );
+  const resolve = (override) => resolveDecisionWorkspace({ ...scope, ...override });
+  for (const cwd of ['/isolated/projects/a/src', '/isolated/trees/a/src'])
+    assert.equal((await resolve({ cwd })).workspace, '/isolated/projects/a');
+  await assert.rejects(resolve({ cwd: '/isolated/projects/ab' }));
+  await assert.rejects(resolve({ cwd: '/isolated/projects/link' }));
+  await assert.rejects(resolve({ deviceId: 'device-b', cwd: '/isolated/projects/a' }));
+
+  // Granting a linked worktree does not reach the main checkout.
+  const linked = [
+    { deviceId: 'device-a', workspace: '/isolated/trees/a', root: '/isolated/trees/a' },
+  ];
+  await assert.rejects(resolve({ grants: linked, cwd: '/isolated/projects/a' }));
+
+  // A granted folder later replaced by a link grants nothing.
+  links['/isolated/projects/a'] = '/outside/secret';
+  await assert.rejects(resolve({ cwd: '/outside/secret' }));
 });

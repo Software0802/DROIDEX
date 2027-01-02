@@ -337,43 +337,6 @@ test('approval and question concurrency, expiry, forgery and high-risk gate pres
   assert.equal(denyRes.settlement.decision, 'deny');
   assert.equal(fake.approvalCalls.at(-1)?.outcome, 'refuse');
 
-  // 2. Concurrent race: Windows local vs Mac remote simultaneous Promise.all!
-  const beforeRaceCalls = fake.approvalCalls.length;
-  fake.emit('sess-apr-1', {
-    type: 'approval.requested',
-    request: {
-      appSessionId: 'sess-apr-1',
-      requestId: 'apr-race-1',
-      kind: 'edit',
-      title: 'Edit README.md',
-      detail: 'README.md',
-      canAlwaysAllow: false,
-      raw: { filePath: 'README.md' },
-    },
-  });
-  const raceGate = fake.holdNextApproval();
-  const racePromise = Promise.all([
-    host.resolveApprovalLocal({
-      appSessionId: 'sess-apr-1',
-      interactionRequestId: 'apr-race-1',
-      decision: 'allow_once',
-    }),
-    client.respondApproval(hostPin, {
-      appSessionId: 'sess-apr-1',
-      interactionRequestId: 'apr-race-1',
-      hostGeneration,
-      decision: 'deny',
-    }),
-  ]);
-  await raceGate.started.promise;
-  raceGate.release.resolve();
-  const [winRace, macRace] = await racePromise;
-
-  assert.equal(fake.approvalCalls.length - beforeRaceCalls, 1);
-  assert.equal([winRace.applied, macRace.applied].filter(Boolean).length, 1);
-  assert.equal([winRace.alreadySettled, macRace.alreadySettled].filter(Boolean).length, 1);
-  assert.deepEqual(winRace.settlement, macRace.settlement);
-
   // Dual-Mac remote race -> still strictly 1 backend execution!
   const client2 = await createComputerRemoteClient({
     load: createMemoryVault().load,
@@ -453,7 +416,11 @@ test('approval and question concurrency, expiry, forgery and high-risk gate pres
       raw: { filePath: 'foo.ts' },
     },
   });
-  host.markInteractionReplaced('sess-apr-1', 'apr-replaced-1');
+  fake.emit('sess-apr-1', {
+    type: 'interaction.cancelled',
+    appSessionId: 'sess-apr-1',
+    requestId: 'apr-replaced-1',
+  });
   await assert.rejects(
     () =>
       client.respondApproval(hostPin, {
@@ -632,13 +599,12 @@ test('approval and question concurrency, expiry, forgery and high-risk gate pres
       (err: unknown) =>
         err instanceof Error && (err as { code?: string }).code === 'host_only_action',
     );
-    const localApproved = await host.resolveApprovalLocal({
+    fake.emit('sess-apr-1', {
+      type: 'interaction.cancelled',
       appSessionId: 'sess-apr-1',
-      interactionRequestId: hr.id,
-      decision: 'allow_once',
+      requestId: hr.id,
+      answeredByUser: true,
     });
-    assert.equal(localApproved.applied, true);
-    assert.equal(localApproved.settlement.settledBy, 'host');
   }
 
   // 6. Ordinary question answered remotely + concurrent race + sensitive credential question blocked!
@@ -675,9 +641,10 @@ test('approval and question concurrency, expiry, forgery and high-risk gate pres
       cancelled: false,
       answers: [{ index: 0, selected: ['node:test'] }],
     }),
-    host.resolveQuestionLocal({
+    client.respondQuestion(hostPin, {
       appSessionId: 'sess-apr-1',
       interactionRequestId: 'q-ord-1',
+      hostGeneration,
       cancelled: false,
       answers: [{ index: 0, selected: ['vitest'] }],
     }),

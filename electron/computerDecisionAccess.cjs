@@ -6,26 +6,24 @@ function inside(root, candidate) {
     (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
   );
 }
-async function resolveDecisionWorkspace({ dirs, host, grants, deviceId, cwd }) {
-  const checked = await dirs.assertAuthorizedDirectory(cwd);
+/** Finds the granted workspace a chat's folder belongs to, by where both really are on disk. */
+async function resolveDecisionWorkspace({ grants, deviceId, cwd, realpath, worktrees }) {
+  const target = await realpath(cwd);
   for (const grant of grants.filter((item) => item.deviceId === deviceId)) {
     try {
-      const project = await dirs.assertAuthorizedDirectory(grant.workspace);
-      if (project.resolvedPath !== grant.workspace) continue;
-      if (inside(project.resolvedPath, checked.resolvedPath))
-        return { workspace: grant.workspace, cwd };
-      const branches = await host.inspectLocalDecisionWorkspace(grant.workspace);
-      for (const tree of branches.worktrees) {
-        try {
-          const verified = await dirs.assertAuthorizedDirectory(tree.path);
-          if (inside(verified.resolvedPath, checked.resolvedPath))
-            return { workspace: grant.workspace, cwd };
-        } catch {
-          /* An unauthorized worktree cannot confer access. */
-        }
+      // A folder since replaced by a link elsewhere is no longer the one that was granted.
+      if (path.relative(await realpath(grant.workspace), grant.root) !== '') continue;
+      if (inside(grant.root, target)) return { workspace: grant.workspace, cwd };
+      const trees = await worktrees(grant.root);
+      // Only a repository's main checkout speaks for its linked worktrees.
+      const main = trees.find((tree) => tree.isMain && tree.path);
+      if (!main || path.relative(await realpath(main.path), grant.root) !== '') continue;
+      for (const tree of trees) {
+        const root = tree.path ? await realpath(tree.path).catch(() => null) : null;
+        if (root && inside(root, target)) return { workspace: grant.workspace, cwd };
       }
     } catch {
-      /* An unavailable workspace cannot authorize this decision. */
+      /* A workspace that cannot be read grants nothing. */
     }
   }
   throw new Error('Workspace permission unavailable.');
@@ -44,10 +42,6 @@ function createComputerDecisionAccess({ authority, resolveScope, runIdentity = (
   const connections = new Map();
   const versions = new Map();
   const blockedSessions = new Set();
-  const blockedWorkspaces = new Set();
-  const within = inside;
-  const isWorkspaceBlocked = (candidate) =>
-    [...blockedWorkspaces].some((root) => within(root, candidate));
   const sessionVersions = new Map();
   const queues = new Map();
   let blockedAll = false;
@@ -84,11 +78,11 @@ function createComputerDecisionAccess({ authority, resolveScope, runIdentity = (
     },
     snapshot() {
       syncRun();
-      return [...grants].flatMap(([deviceId, paths]) =>
-        [...paths].map((workspace) => ({ deviceId, workspace })),
+      return [...grants].flatMap(([deviceId, workspaces]) =>
+        [...workspaces].map(([workspace, root]) => ({ deviceId, workspace, root })),
       );
     },
-    async setWorkspace(device, workspace, enabled, ticket) {
+    async setWorkspace(device, workspace, enabled, ticket, root = workspace) {
       syncRun();
       if (!device || !workspace) throw new Error('Invalid workspace permission.');
       if (ticket === undefined) invalidate(device);
@@ -101,16 +95,11 @@ function createComputerDecisionAccess({ authority, resolveScope, runIdentity = (
       }
       await enqueue(device, async () => {
         syncRun();
-        if (
-          !knownRun ||
-          blockedAll ||
-          isWorkspaceBlocked(workspace) ||
-          version(device) !== expected
-        )
+        if (!knownRun || blockedAll || version(device) !== expected)
           throw new Error('Workspace permission changed.');
-        const paths = grants.get(device) ?? new Set();
-        paths.add(workspace);
-        grants.set(device, paths);
+        const workspaces = grants.get(device) ?? new Map();
+        workspaces.set(workspace, root);
+        grants.set(device, workspaces);
       });
     },
     async connect(device, connection) {
@@ -132,26 +121,6 @@ function createComputerDecisionAccess({ authority, resolveScope, runIdentity = (
       grants.delete(device);
       connections.delete(device);
       await enqueue(device, () => authority('revokeDevice', device));
-    },
-    async revokeWorkspace(workspace) {
-      blockedWorkspaces.add(workspace);
-      const affected = [...grants]
-        .filter(([, paths]) => [...paths].some((candidate) => within(workspace, candidate)))
-        .map(([device]) => device);
-      for (const device of versions.keys()) invalidate(device);
-      for (const device of affected)
-        for (const candidate of grants.get(device) ?? [])
-          if (within(workspace, candidate)) grants.get(device)?.delete(candidate);
-      // A worktree may live under this root while its project is elsewhere.
-      // Invalidate every outstanding child grant; unrelated workspace intent stays.
-      await Promise.all(
-        [...versions.keys()].map((device) =>
-          enqueue(device, () => authority('revokeDevice', device)),
-        ),
-      );
-    },
-    allowWorkspace(workspace) {
-      blockedWorkspaces.delete(workspace);
     },
     async revokeSession(session) {
       sessionVersions.set(session, (sessionVersions.get(session) ?? 0) + 1);
@@ -181,7 +150,6 @@ function createComputerDecisionAccess({ authority, resolveScope, runIdentity = (
           syncRun();
           if (
             blockedAll ||
-            isWorkspaceBlocked(workspace) ||
             blockedSessions.has(session) ||
             (sessionVersions.get(session) ?? 0) !== sessionVersion ||
             version(device) !== currentVersion ||

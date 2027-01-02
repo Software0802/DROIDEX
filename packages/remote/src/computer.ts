@@ -159,6 +159,10 @@ export interface SharedSessionSummary {
   phase: string;
   streaming?: boolean;
   awaitingHostApproval?: boolean;
+  /** The pending request on the host is a sign-in, which only the host can finish. */
+  awaitingSignIn?: boolean;
+  /** Whether the host currently lets this computer approve and answer in this chat. */
+  canDecide?: boolean;
   updatedAt: number;
   createdAt: number;
 }

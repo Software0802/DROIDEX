@@ -1,6 +1,4 @@
 import type {
-  ComputerAuthorizedDirsState,
-  RemoteProjectEntry,
   RemoteApprovalEvent,
   RemoteQuestionEvent,
   RemoteInteractionRespondResult,
@@ -652,17 +650,7 @@ export interface DroidexApi {
   ) => Promise<{ status: 'direct' | 'completed' | 'failed' | 'unconfirmed' }>;
   /** Names the shared chats whose own queued prompts go before a paired computer's message. */
   setComputerRemoteComposerQueues: (appSessionIds: string[]) => Promise<void>;
-  listComputerRemoteAuthorizedDirs: () => Promise<ComputerAuthorizedDirsState>;
-  addComputerRemoteAuthorizedDir: (
-    dirPath: string,
-    label?: string,
-  ) => Promise<ComputerAuthorizedDirsState>;
-  removeComputerRemoteAuthorizedDir: (pathOrId: string) => Promise<ComputerAuthorizedDirsState>;
-  onComputerRemoteAuthorizedDirs: (
-    handler: (state: ComputerAuthorizedDirsState) => void,
-  ) => () => void;
   listComputerRemoteDecisionAccess: () => Promise<{ deviceId: string; workspace: string }[]>;
-  listComputerRemoteDecisionWorkspaces: () => Promise<RemoteProjectEntry[]>;
   setComputerRemoteDecisionAccess: (
     deviceId: string,
     workspace: string,
@@ -688,17 +676,6 @@ export interface DroidexApi {
       answers: RemoteQuestionAnswer[];
     },
   ) => Promise<RemoteInteractionRespondResult | { authorizationRequired: true }>;
-  resolveComputerRemoteHostApproval: (
-    appSessionId: string,
-    interactionRequestId: string,
-    decision: string,
-  ) => Promise<RemoteInteractionRespondResult>;
-  resolveComputerRemoteHostQuestion: (
-    appSessionId: string,
-    interactionRequestId: string,
-    cancelled: boolean,
-    answers: RemoteQuestionAnswer[],
-  ) => Promise<RemoteInteractionRespondResult>;
   onComputerRemoteSessions: (
     handler: (hostSessions: ComputerRemoteHostSessions[]) => void,
   ) => () => void;

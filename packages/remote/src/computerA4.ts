@@ -1,6 +1,5 @@
 import { isRecord } from './crypto';
 export type ComputerA4ErrorCode =
-  | 'path_not_authorized'
   | 'host_only_action'
   | 'interaction_not_found'
   | 'interaction_expired'
@@ -12,7 +11,6 @@ export function isComputerA4ErrorCode(value: unknown): value is ComputerA4ErrorC
   return (
     typeof value === 'string' &&
     [
-      'path_not_authorized',
       'host_only_action',
       'interaction_not_found',
       'interaction_expired',
@@ -25,56 +23,6 @@ export function isComputerA4ErrorCode(value: unknown): value is ComputerA4ErrorC
 }
 
 export const DEFAULT_REMOTE_INTERACTION_TTL_MS = 10 * 60_000;
-
-export interface AuthorizedDirectoryEntry {
-  id: string;
-  path: string;
-  label: string;
-  addedAt: number;
-}
-
-export interface ComputerAuthorizedDirsState {
-  directories: AuthorizedDirectoryEntry[];
-}
-
-export interface RemoteProjectEntry {
-  rootId: string;
-  rootPath: string;
-  path: string;
-  name: string;
-  isGitRepo: boolean;
-  currentBranch?: string | null;
-}
-
-export interface RemoteBranchInfo {
-  name: string;
-  upstream: string | null;
-  ahead: number;
-  behind: number;
-  current: boolean;
-  merged?: boolean;
-}
-
-export interface RemoteWorktreeInfo {
-  path: string;
-  head: string | null;
-  branch: string | null;
-  bare: boolean;
-  detached: boolean;
-  locked: boolean;
-  isMain: boolean;
-  isCurrent: boolean;
-}
-
-export interface RemoteProjectBranchesResult {
-  projectPath: string;
-  isGitRepo: boolean;
-  currentBranch: string | null;
-  detached: boolean;
-  localBranches: RemoteBranchInfo[];
-  remoteBranches: { name: string }[];
-  worktrees: RemoteWorktreeInfo[];
-}
 
 export type RemoteApprovalRiskTier = 'ordinary' | 'high_risk' | 'host_only';
 

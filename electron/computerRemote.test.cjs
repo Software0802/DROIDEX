@@ -79,41 +79,6 @@ export function createComputerSessionPolicy({ filePath, onChanged, onSessionRevo
   };
 }
 
-export function createComputerAuthorizedDirs({ filePath, onChanged }) {
-  let directories = [];
-  let loaded = false;
-  const snap = () => ({ directories: directories.map((d) => ({ ...d })) });
-  const write = () => fs.writeFile(filePath, JSON.stringify({ version: 1, directories }));
-  return {
-    async load() {
-      if (loaded) return snap();
-      loaded = true;
-      try {
-        const parsed = JSON.parse(await fs.readFile(filePath, 'utf8'));
-        directories = Array.isArray(parsed.directories) ? parsed.directories : [];
-      } catch {}
-      return snap();
-    },
-    snapshot: snap,
-    async assertAuthorizedDirectory(dirPath) { const entry = directories.find((dir) => dir.path === dirPath); if (!entry) throw new Error('not authorized'); return { root: entry, resolvedPath: entry.path }; },
-    async addDirectory(dirPath, label) {
-      await this.load();
-      directories = [...directories, { id: 'dir-' + String(directories.length + 1), path: dirPath, label: label || dirPath, addedAt: 1 }];
-      await write();
-      onChanged?.(snap());
-      return snap();
-    },
-    async removeDirectory(pathOrId) {
-      await this.load();
-      directories = directories.filter((d) => d.id !== pathOrId && d.path !== pathOrId);
-      await write();
-      onChanged?.(snap());
-      return snap();
-    },
-    flush: async () => {},
-  };
-}
-
 export async function createComputerRemoteHost({ load, save, policy, changed }) {
   const stored = await load();
   const state = stored
@@ -133,7 +98,8 @@ export async function createComputerRemoteHost({ load, save, policy, changed }) 
   });
   return {
     snapshot: snap,
-    async listLocalDecisionWorkspaces() { return [{ rootId: 'dir-1', rootPath: '/dev/projects', path: '/dev/projects', name: 'Projects', isGitRepo: true }]; },
+    refreshSessions() {},
+    getDeviceConnectionId() {},
     getDeviceConnectionId() { return undefined; },
     revokeSessionImmediately() {},
     async resume() {
@@ -458,17 +424,13 @@ test('failed session-sharing save cannot restore remote approval access after re
   let instance = createInstance();
   await instance.handlers.get('computer-remote-set-enabled')({ enabled: true });
   await instance.handlers.get('computer-remote-decide')({ pendingId: 'dev-1', approved: true });
-  await instance.handlers.get('computer-remote-authorized-dirs-add')({
-    path: '/dev/projects',
-    label: 'Projects',
-  });
   await instance.handlers.get('computer-remote-session-set')({
     appSessionId: 'session',
     enabled: true,
   });
   const access = await instance.handlers.get('computer-remote-decision-access-set')({
     deviceId: 'dev-1',
-    workspace: '/dev/projects',
+    workspace: dir,
     enabled: true,
   });
   assert.equal(access.length, 1);
@@ -495,7 +457,7 @@ test('failed session-sharing save cannot restore remote approval access after re
   assert.deepEqual(await instance.handlers.get('computer-remote-decision-access-list')(), []);
 });
 
-test('workspace authorization and host settlement reject a paired remote sender', async (t) => {
+test('workspace authorization rejects a paired remote sender', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-decision-local-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const remote = createComputerRemote({
@@ -508,13 +470,8 @@ test('workspace authorization and host settlement reject a paired remote sender'
   remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
   const sender = { id: 'remote:synthetic-peer' };
   for (const channel of [
-    'computer-remote-authorized-dirs-add',
-    'computer-remote-authorized-dirs-remove',
     'computer-remote-decision-access-list',
-    'computer-remote-decision-workspaces',
     'computer-remote-decision-access-set',
-    'computer-remote-host-approval-resolve',
-    'computer-remote-host-question-resolve',
   ]) {
     await assert.rejects(handlers.get(channel)({}, sender), /locally on the host/i, channel);
   }

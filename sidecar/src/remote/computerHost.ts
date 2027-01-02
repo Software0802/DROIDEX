@@ -64,9 +64,7 @@ const MESSAGE_RECEIPT_TIMEOUT_MS = 10_000;
 const COMPOSER_QUEUE_TIMEOUT_MS = 10_000;
 const TURN_START_REPORT_MS = 250;
 
-import type { ComputerAuthorizedDirs } from './computerAuthorizedDirs.js';
 import { createComputerApprovalHost } from './computerApprovalHost.js';
-import { createDecisionWorkspaces } from './computerDecisionWorkspaces.js';
 
 const MAX_CLIENT_PACKET_CHARS = 8 * 1024 * 1024;
 const MAX_PAIRED_DEVICES = 20;
@@ -252,7 +250,8 @@ export async function createComputerRemoteHost(options: {
   terminalPolicyPath?: string;
   onTerminalStateChanged?: (state: ComputerRemoteTerminalState) => void;
   onPreviewPortsChanged?: (ports: ComputerRemotePreviewPortEntry[]) => void;
-  authorizedDirs?: ComputerAuthorizedDirs;
+  /** Whether this computer lets that paired one answer for a chat in this folder. */
+  canDecide?: (deviceId: string, cwd: string) => Promise<boolean>;
   interactionTtlMs?: number;
   changed?: (snapshot: ComputerHostSnapshot) => void;
   now?: () => number;
@@ -361,13 +360,9 @@ export async function createComputerRemoteHost(options: {
       ? { interactionTtlMs: options.interactionTtlMs }
       : {}),
     onSettledEvent: (appSessionId, event) => {
-      emitProjectedSessionEvent(appSessionId, event, event.type === 'host.approval');
+      emitProjectedSessionEvent(appSessionId, event);
     },
   });
-
-  const projectsHost = options.authorizedDirs
-    ? createDecisionWorkspaces(options.authorizedDirs)
-    : null;
 
   function mutate<T>(action: () => Promise<T>): Promise<T> {
     const run = mutations.then(action);
@@ -950,6 +945,21 @@ export async function createComputerRemoteHost(options: {
     return !closed && state.enabled && options.policy.isMasterEnabled();
   }
 
+  async function sessionsFor(peer: LivePeer, sessions: SharedSessionSummary[]) {
+    const described = await Promise.all(
+      sessions.map(async (session) => ({
+        ...session,
+        ...(isAwaitingHostApproval(session.appSessionId) ? { awaitingHostApproval: true } : {}),
+        ...(approvalHost.isAwaitingSignIn(session.appSessionId) ? { awaitingSignIn: true } : {}),
+        canDecide:
+          peer.deviceId !== undefined &&
+          (await options.canDecide?.(peer.deviceId, session.cwd)) === true,
+      })),
+    );
+    // Checked after the await, so a session unshared meanwhile is not listed.
+    return described.filter((session) => canAccessSession(peer, session.appSessionId));
+  }
+
   async function broadcastSharedSessionsNow(): Promise<void> {
     if (!isHostActive() || !hasAuthorizedPeers()) {
       return;
@@ -964,13 +974,8 @@ export async function createComputerRemoteHost(options: {
       if (!isHostActive()) return;
       for (const peer of peers.values()) {
         if (!isPeerAuthorized(peer)) continue;
-        const allowed = allSessions
-          .filter((session) => canAccessSession(peer, session.appSessionId))
-          .map((session) => ({
-            ...session,
-            ...(isAwaitingHostApproval(session.appSessionId) ? { awaitingHostApproval: true } : {}),
-          }));
-        sendMessage(peer, { type: 'sessions.changed', sessions: allowed });
+        const sessions = await sessionsFor(peer, allSessions);
+        sendMessage(peer, { type: 'sessions.changed', sessions });
       }
     } catch {
       // Best-effort push; clients can still fetch via sessions.list.
@@ -1066,12 +1071,10 @@ export async function createComputerRemoteHost(options: {
       for (const session of allSessions) {
         if (session.cwd) sessionCwds.set(session.appSessionId, session.cwd);
       }
-      const allowed = allSessions
-        .filter((session) => canAccessSession(peer, session.appSessionId))
-        .map((session) => ({
-          ...session,
-          ...(isAwaitingHostApproval(session.appSessionId) ? { awaitingHostApproval: true } : {}),
-        }));
+      const allowed = await sessionsFor(
+        peer,
+        allSessions.filter((session) => canAccessSession(peer, session.appSessionId)),
+      );
       sendMessage(peer, { type: 'sessions.list.result', requestId, sessions: allowed });
     } catch (error) {
       if (peer.dismissed) return;
@@ -1955,14 +1958,6 @@ export async function createComputerRemoteHost(options: {
   sweep.unref();
 
   return {
-    async listLocalDecisionWorkspaces() {
-      if (!projectsHost) throw new Error('Project browsing is unavailable.');
-      return (await projectsHost.listProjects()).projects;
-    },
-    async inspectLocalDecisionWorkspace(workspace: string) {
-      if (!projectsHost) throw new Error('Project browsing is unavailable.');
-      return projectsHost.getProjectBranches(workspace);
-    },
     getDeviceConnectionId(deviceId: string): string | undefined {
       const connectionId = latestDeviceConnections.get(deviceId);
       const peer = connectionId ? peers.get(connectionId) : undefined;
@@ -1970,26 +1965,7 @@ export async function createComputerRemoteHost(options: {
     },
     snapshot,
     getHostGeneration: (): string => approvalHost.hostGeneration,
-    resolveApprovalLocal(params: {
-      appSessionId: string;
-      interactionRequestId: string;
-      decision: string;
-      actorName?: string;
-    }): Promise<RemoteInteractionRespondResult> {
-      return approvalHost.respondApprovalLocal(params);
-    },
-    resolveQuestionLocal(params: {
-      appSessionId: string;
-      interactionRequestId: string;
-      cancelled: boolean;
-      answers: RemoteQuestionAnswer[];
-      actorName?: string;
-    }): Promise<RemoteInteractionRespondResult> {
-      return approvalHost.respondQuestionLocal(params);
-    },
-    markInteractionReplaced(appSessionId: string, requestId: string): void {
-      approvalHost.markInteractionReplaced(appSessionId, requestId);
-    },
+    refreshSessions: scheduleSessionsBroadcast,
     getListenUrl: (): string | null =>
       boundPort !== null ? loopbackUrl(state.listenHost, boundPort) : null,
     publishSessionEvent,

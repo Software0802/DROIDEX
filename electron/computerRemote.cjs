@@ -480,8 +480,11 @@ function createComputerRemote(options) {
         throw error;
       }
       const runtime = await getRuntime();
-      await runtime.host.resume();
-      await runtime.client.resumeHosts();
+      try {
+        await runtime.host.resume();
+      } finally {
+        await runtime.client.resumeHosts();
+      }
       const snap = combinedSnapshot(runtime);
       enabled = snap.enabled;
       options.changed?.(snap);

@@ -1355,18 +1355,7 @@ export async function createComputerRemoteHost(options: {
       );
 
     try {
-      const bound = await createAndListen(preferredPort).catch(async (error: unknown) => {
-        if (
-          preferredPort !== 0 &&
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
-        ) {
-          return createAndListen(0);
-        }
-        throw error;
-      });
+      const bound = await createAndListen(preferredPort);
       httpServer = bound.server;
       wss = bound.wsServer;
       boundPort = bound.actualPort;
@@ -1378,8 +1367,13 @@ export async function createComputerRemoteHost(options: {
       errorMessage = undefined;
     } catch (error) {
       status = 'error';
-      errorMessage = error instanceof Error ? error.message : 'Could not start loopback listener.';
-      throw error;
+      errorMessage =
+        preferredPort !== 0 && typeof error === 'object' && error !== null &&
+        'code' in error && error.code === 'EADDRINUSE'
+          ? `Port ${preferredPort} is in use. Free the port and try again.`
+          : error instanceof Error ? error.message : 'Could not start loopback listener.';
+      emitChanged();
+      throw new Error(errorMessage);
     }
   }
 

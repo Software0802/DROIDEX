@@ -203,9 +203,14 @@ export class Tunnel {
     void this.pump();
   }
 
-  /** Resolves once everything sent so far has been written, or the tunnel closes. */
+  /** Sends what waits for the next packet now. Resolves once it is written, or the tunnel closes. */
   flush(): Promise<void> {
     if (this.closed || (this.queuedChars === 0 && !this.pumping)) return Promise.resolve();
+    if (this.packTimer) {
+      clearTimeout(this.packTimer);
+      this.packTimer = null;
+      void this.pump();
+    }
     return new Promise((resolve) => this.flushWaiters.push(resolve));
   }
 

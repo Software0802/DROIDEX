@@ -522,11 +522,13 @@ export interface DictationApi {
 }
 
 export interface HostBackgroundState {
-  /** Whether DROIDEX starts automatically when the user signs in. Defaults to false. */
+  /** Whether Windows starts DROIDEX when the user signs in, as Windows itself reports it. */
   launchAtLogin: boolean;
-  /** Whether updating OS login items is active (packaged non-isolated builds). */
+  /** False in development and isolated builds, which never change what Windows starts. */
   launchAtLoginSupported: boolean;
-  /** Whether closing the main window keeps DROIDEX running in the system tray. Defaults to false. */
+  /** True when Windows refused the last request to start at login. */
+  launchAtLoginBlocked: boolean;
+  /** Whether closing the window keeps DROIDEX in the tray. Follows Remote access until picked. */
   keepInTrayOnClose: boolean;
   /** True when closing the main window currently keeps the host running in the tray. */
   stayInTrayActive: boolean;
@@ -746,6 +748,8 @@ export interface DroidexApi {
     keepInTrayOnClose?: boolean;
   }) => Promise<HostBackgroundState>;
   onHostBackgroundState: (handler: (state: HostBackgroundState) => void) => () => void;
+  /** The tray menu asked for Settings → Remote. */
+  onOpenRemoteSettings: (handler: () => void) => () => void;
   getProfileUsage: () => Promise<ProfileUsageSnapshot>;
   bridgeInfo: () => Promise<BridgeInfo>;
   sidecarStatus: () => Promise<SidecarSupervisorSnapshot>;

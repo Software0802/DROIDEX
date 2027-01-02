@@ -496,6 +496,14 @@ export default function ComputerRemoteSessionsBridge() {
 
   useEffect(() => {
     const api = window.droidex;
+    if (typeof api?.onOpenRemoteSettings !== 'function') return;
+    return api.onOpenRemoteSettings(() => {
+      dispatch({ type: 'OPEN_SETTINGS', request: { tab: 'Remote' } });
+    });
+  }, [dispatch]);
+
+  useEffect(() => {
+    const api = window.droidex;
     const subscribed = subscribedRef.current;
     return () => {
       if (!hasRemoteSessionApi(api)) return;

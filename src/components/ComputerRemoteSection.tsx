@@ -11,6 +11,7 @@ import { Card } from './ui/Card';
 import { PageHeader } from './ui/Page';
 import { SectionHeader } from './ui/SectionHeader';
 import { StatusText } from './ui/StatusText';
+import { WindowsAvailabilitySection } from './WindowsAvailabilitySection';
 
 const ComputerRemoteDialogs = lazy(() => import('./ComputerRemoteDialogs'));
 
@@ -311,10 +312,12 @@ export function ComputerRemoteSection() {
             </SettingRow>
           )}
         </Card>
-        <p className="mt-2 text-caption text-muted">
-          Keep {state.hostName} awake, signed in, and DROIDEX open
-          {hostView ? '.' : ' when sharing chats.'}
-        </p>
+        {!windows && (
+          <p className="mt-2 text-caption text-muted">
+            Keep {state.hostName} awake, signed in, and DROIDEX open
+            {hostView ? '.' : ' when sharing chats.'}
+          </p>
+        )}
       </section>
 
       <section
@@ -454,6 +457,7 @@ export function ComputerRemoteSection() {
         </Card>
         {hostView && action('pair', false)}
       </section>
+      {windows && <WindowsAvailabilitySection remote={state} />}
       {error && (
         <p className="text-body text-danger" role="alert">
           {error}

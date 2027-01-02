@@ -56,7 +56,7 @@ const localImages = require('./localImages.cjs');
 const favicons = require('./favicons.cjs');
 const { createKeepAwake } = require('./keepAwake.cjs');
 const { createBackgroundTray } = require('./tray.cjs');
-const { createWindowsTray } = require('./windowsTray.cjs');
+const { createWindowsTray, remoteTrayStatus } = require('./windowsTray.cjs');
 const { createHostBackground } = require('./hostBackground.cjs');
 const { createLinkPreviews } = require('./linkPreviews.cjs');
 const canvasPreview = require('./canvasPreview.cjs');
@@ -458,6 +458,7 @@ const computerRemote = createComputerRemote({
     return chatCwd;
   },
   changed: (state) => {
+    windowsTray?.setStatus(remoteTrayStatus(state));
     hostBackground.syncTray({
       hasConnectedDevice: Array.isArray(state.devices) && state.devices.some((d) => d.connected),
     });
@@ -531,6 +532,7 @@ const windowsTray =
         Menu,
         nativeImage,
         openWindow: () => reopenMainWindow(),
+        openRemoteSettings,
         quit: () => {
           quitReason = 'tray menu';
           app.quit();
@@ -616,7 +618,10 @@ const { createMainWindow, reloadFromMenu } = createMainWindowController({
     canvasPreviewHosts.clear();
     forgetShownSimulators();
   },
-  attachPowerTier: powerTier.attachWindow,
+  attachPowerTier: (window) => {
+    powerTier.attachWindow(window);
+    hostBackground.attachWindow(window);
+  },
   onClose: (event, window) => {
     if (hostBackground.handleWindowClose(event, window)) return;
     tray?.handleClose(event, window);
@@ -638,6 +643,17 @@ function openMainWindow() {
       console.error('Canvas preview session setup failed; no window was opened:', error);
     },
   );
+}
+
+function openRemoteSettings() {
+  void openMainWindow().then(() => {
+    const window = getMainWindow();
+    if (!isWindowUsable(window)) return;
+    const { webContents } = window;
+    const open = () => webContents.send('open-remote-settings');
+    if (webContents.isLoading()) webContents.once('did-finish-load', open);
+    else open();
+  });
 }
 
 app.whenReady().then(async () => {
@@ -821,6 +837,7 @@ const appQuit = installAppQuit({
   },
   isRestartConfirmed: isRestartingToUpdate,
   isForcedQuit: () => hostBackground.isSessionEnding(),
+  stopsRemoteAccess: () => process.platform === 'win32' && computerRemote.isEnabled(),
   needsAsyncQuit: () => remoteAccess.isEnabled() || computerRemote.isEnabled(),
   prepareQuit: async () => {
     await hostBackground.prepareForQuit();

@@ -1,0 +1,2403 @@
+{
+  "sourceCommit": "1ec642ddd78f1142bc06ce982ceb9f6729f4bf38",
+  "electronVersion": "45.8.2",
+  "bridgeHardLimitBytes": 8388608,
+  "voiceBuildElementsAndOutlineBytes": 11487550,
+  "byteMeasurements": {
+    "voice": [
+      {
+        "frames": 4,
+        "snapshotBytes": 923912,
+        "batchBytes": 924042,
+        "ready": 4
+      },
+      {
+        "frames": 36,
+        "snapshotBytes": 8313732,
+        "batchBytes": 8313865,
+        "ready": 36
+      },
+      {
+        "frames": 37,
+        "snapshotBytes": 8544663,
+        "batchBytes": 8544796,
+        "ready": 37
+      },
+      {
+        "frames": 40,
+        "snapshotBytes": 9237460,
+        "batchBytes": 9237593,
+        "ready": 40
+      },
+      {
+        "frames": 50,
+        "snapshotBytes": 11546831,
+        "batchBytes": 11546964,
+        "ready": 50
+      }
+    ],
+    "remote": [
+      {
+        "frames": 40,
+        "snapshotBytes": 6572272,
+        "batchBytes": 6572405,
+        "ready": 40
+      },
+      {
+        "frames": 44,
+        "snapshotBytes": 7031200,
+        "batchBytes": 7031333,
+        "ready": 44
+      },
+      {
+        "frames": 50,
+        "snapshotBytes": 7990957,
+        "batchBytes": 7991090,
+        "ready": 50
+      }
+    ]
+  },
+  "bridgeBoundary": [
+    "canvas_read: {\"totalFrames\":50,\"firstStatus\":\"ready\"}",
+    "shared socket before: {\"watchedRemoteFrames\":40}",
+    "shared socket after: 1006",
+    "canvas_view other board: {\"ok\":false,\"code\":\"capture_unavailable\",\"message\":\"Open this design’s canvas in DROIDEX to capture it; no DROIDEX window is showing it.\",\"next\":\"Unless the message names a scale that fits, do not call again now: rely on the build report, or ask the user to open the canvas in DROIDEX.\"}",
+    "wire: {\"frames\":50,\"result\":{\"event\":\"close\",\"code\":1006}}",
+    "canvas_view: {\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":false,\\\"code\\\":\\\"capture_unavailable\\\",\\\"message\\\":\\\"Open this design’s canvas in DROIDEX to capture it; no DROIDEX window is showing it.\\\",\\\"next\\\":\\\"Unless the message names a scale that fits, do not call again now: rely on the build report, or ask the user to open the canvas in DROIDEX.\\\"}\"}]}",
+    "wire: {\"frames\":40,\"result\":{\"event\":\"close\",\"code\":1006}}",
+    "wire: {\"frames\":36,\"result\":{\"event\":\"snapshot\",\"bytes\":8313862}}",
+    "wire: {\"frames\":37,\"result\":{\"event\":\"close\",\"code\":1006}}",
+    "wire: {\"frames\":4,\"result\":{\"event\":\"snapshot\",\"bytes\":924042}}"
+  ],
+  "tests": {
+    "matrix-dark": {
+      "states": [
+        {
+          "atMs": 3275,
+          "scenario": "voice-50-paused",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 50,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        },
+        {
+          "atMs": 4065,
+          "scenario": "remote-40-finished",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 40,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        },
+        {
+          "atMs": 5171,
+          "scenario": "voice-4-paused",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 4,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": true,
+          "retryButtons": 0,
+          "approved": false
+        },
+        {
+          "atMs": 5787,
+          "scenario": "voice-50-resumed",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 50,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        },
+        {
+          "atMs": 6486,
+          "scenario": "voice-50-replacement-unattached",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 50,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        },
+        {
+          "atMs": 10095,
+          "scenario": "voice-50-missing-worker-chat",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": false,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        },
+        {
+          "atMs": 13329,
+          "scenario": "voice-50-missing-board",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": "Loading this canvas…",
+          "noWindowCaptureError": false,
+          "conversationVisible": true,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 1217,
+          "socket": "open"
+        },
+        {
+          "atMs": 2026,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "50421dcb-366e-435e-9b1c-7eee87ebe1bb",
+          "canvasId": "23aa80c1-8361-4e90-a889-fd5ecade31af"
+        },
+        {
+          "atMs": 2026,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "1b7bb2b0-4112-42a8-81bf-3cf322f45949",
+          "canvasId": "ccb2a120-be77-4ed5-b705-0db63e6ed933"
+        },
+        {
+          "atMs": 2026,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "4bb06422-9c62-40ba-817d-b7b39ad92bac",
+          "canvasId": "6dab964a-978f-4992-8311-ca571a3066e3"
+        },
+        {
+          "atMs": 2026,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "10b80053-d50c-4e28-a020-4688294fd13e",
+          "canvasId": "851ce9f1-6dd5-44e5-ae9c-8185ce38fefc"
+        },
+        {
+          "atMs": 2066,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "50421dcb-366e-435e-9b1c-7eee87ebe1bb",
+          "canvasId": "23aa80c1-8361-4e90-a889-fd5ecade31af",
+          "frames": 50,
+          "build": {
+            "ready": 50
+          },
+          "bytes": 303078
+        },
+        {
+          "atMs": 2066,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "1b7bb2b0-4112-42a8-81bf-3cf322f45949",
+          "canvasId": "ccb2a120-be77-4ed5-b705-0db63e6ed933",
+          "frames": 40,
+          "build": {
+            "ready": 40
+          },
+          "bytes": 242492
+        },
+        {
+          "atMs": 2067,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "4bb06422-9c62-40ba-817d-b7b39ad92bac",
+          "canvasId": "6dab964a-978f-4992-8311-ca571a3066e3",
+          "frames": 4,
+          "build": {
+            "ready": 4
+          },
+          "bytes": 24421
+        },
+        {
+          "atMs": 2446,
+          "action": "open from task",
+          "label": "Voice 50 paused"
+        },
+        {
+          "atMs": 2796,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "5edb0784-e2a6-4c89-92b2-ab338b4f3d4f",
+          "canvasId": "23aa80c1-8361-4e90-a889-fd5ecade31af"
+        },
+        {
+          "atMs": 2827,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "5edb0784-e2a6-4c89-92b2-ab338b4f3d4f",
+          "canvasId": "23aa80c1-8361-4e90-a889-fd5ecade31af",
+          "frames": 50,
+          "build": {
+            "ready": 50
+          },
+          "bytes": 303078
+        },
+        {
+          "atMs": 3834,
+          "action": "open from task",
+          "label": "Remote 40 finished"
+        },
+        {
+          "atMs": 3879,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "006cfc1d-7714-4255-ace5-920bd077c08e",
+          "canvasId": "ccb2a120-be77-4ed5-b705-0db63e6ed933"
+        },
+        {
+          "atMs": 3909,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "006cfc1d-7714-4255-ace5-920bd077c08e",
+          "canvasId": "ccb2a120-be77-4ed5-b705-0db63e6ed933",
+          "frames": 40,
+          "build": {
+            "ready": 40
+          },
+          "bytes": 242492
+        },
+        {
+          "atMs": 4829,
+          "action": "open from task",
+          "label": "Voice 4 paused"
+        },
+        {
+          "atMs": 4879,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "96f42967-8c1d-45d5-9533-f9682f18b718",
+          "canvasId": "6dab964a-978f-4992-8311-ca571a3066e3"
+        },
+        {
+          "atMs": 4900,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "96f42967-8c1d-45d5-9533-f9682f18b718",
+          "canvasId": "6dab964a-978f-4992-8311-ca571a3066e3",
+          "frames": 4,
+          "build": {
+            "ready": 4
+          },
+          "bytes": 24421
+        },
+        {
+          "atMs": 5489,
+          "action": "open from task",
+          "label": "Voice 50 resumed"
+        },
+        {
+          "atMs": 5530,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "4fa8ad3c-65d6-46ca-b053-9bd83ef08850",
+          "canvasId": "23aa80c1-8361-4e90-a889-fd5ecade31af"
+        },
+        {
+          "atMs": 5571,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "4fa8ad3c-65d6-46ca-b053-9bd83ef08850",
+          "canvasId": "23aa80c1-8361-4e90-a889-fd5ecade31af",
+          "frames": 50,
+          "build": {
+            "ready": 50
+          },
+          "bytes": 303078
+        },
+        {
+          "atMs": 6242,
+          "action": "open from task",
+          "label": "Voice 50 replacement unattached"
+        },
+        {
+          "atMs": 6300,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "82c68595-0e4e-44f0-af86-ca598e720fde",
+          "canvasId": "23aa80c1-8361-4e90-a889-fd5ecade31af"
+        },
+        {
+          "atMs": 6340,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "82c68595-0e4e-44f0-af86-ca598e720fde",
+          "canvasId": "23aa80c1-8361-4e90-a889-fd5ecade31af",
+          "frames": 50,
+          "build": {
+            "ready": 50
+          },
+          "bytes": 303078
+        },
+        {
+          "atMs": 7042,
+          "action": "open from task",
+          "label": "Voice 50 missing worker chat"
+        },
+        {
+          "atMs": 10269,
+          "action": "open from task",
+          "label": "Voice 50 missing board"
+        },
+        {
+          "atMs": 10309,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "a2559d71-cf5f-48e4-9d17-15ab30a173e4",
+          "canvasId": "851ce9f1-6dd5-44e5-ae9c-8185ce38fefc"
+        },
+        {
+          "atMs": 13467,
+          "socket": "closed"
+        }
+      ],
+      "failures": [],
+      "clientErrors": [
+        {
+          "atMs": 2067,
+          "message": "Canvas could not reload a board: CanvasRequestError: That canvas is not open."
+        },
+        {
+          "atMs": 10325,
+          "message": "Canvas could not reload a board: CanvasRequestError: That canvas is not open."
+        }
+      ],
+      "renderedPreviewReports": 10,
+      "successfulCaptures": 0
+    },
+    "voice36-matrix-dark": {
+      "states": [
+        {
+          "atMs": 9355,
+          "scenario": "voice-50-paused",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 36,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 6324,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "705cd2c6-3c7a-4c2c-a769-83c52ca0056c",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf",
+          "frames": 36,
+          "build": {
+            "ready": 36
+          },
+          "bytes": 8313732
+        },
+        {
+          "atMs": 6627,
+          "action": "open from task",
+          "label": "Voice 50 paused"
+        },
+        {
+          "atMs": 9098,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "173f1a4b-a043-4aa9-b238-f74e1a62bddf",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf",
+          "frames": 36,
+          "build": {
+            "ready": 36
+          },
+          "bytes": 8313732
+        }
+      ],
+      "failures": [],
+      "clientErrors": [],
+      "renderedPreviewReports": 4,
+      "successfulCaptures": 0
+    },
+    "voice37-matrix-dark": {
+      "states": [
+        {
+          "atMs": 13145,
+          "scenario": "voice-50-paused",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": "Loading this canvas…",
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 3405,
+          "socket": "open"
+        },
+        {
+          "atMs": 4000,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "48ba94db-b87f-48cf-b606-d263f98f16b1",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 4361,
+          "socket": "closed"
+        },
+        {
+          "atMs": 4884,
+          "socket": "open"
+        },
+        {
+          "atMs": 4887,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "7ec11a85-2c1f-49a2-ac88-c8bc6c42cb19",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 4944,
+          "action": "open from task",
+          "label": "Voice 50 paused"
+        },
+        {
+          "atMs": 4950,
+          "socket": "closed"
+        },
+        {
+          "atMs": 5454,
+          "socket": "open"
+        },
+        {
+          "atMs": 5469,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "a27cee0b-d330-4e95-8d96-ff1b5cc42c65",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 5515,
+          "socket": "closed"
+        },
+        {
+          "atMs": 6017,
+          "socket": "open"
+        },
+        {
+          "atMs": 6026,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "9e37a728-6219-4ae5-a5e4-5d8c080bf30d",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 6113,
+          "socket": "closed"
+        },
+        {
+          "atMs": 6634,
+          "socket": "open"
+        },
+        {
+          "atMs": 6649,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "c55ff194-0a36-4d2a-a50b-3fb09481db36",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 6687,
+          "socket": "closed"
+        },
+        {
+          "atMs": 7177,
+          "socket": "open"
+        },
+        {
+          "atMs": 7183,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "7707f2cc-6e51-4bf3-9360-33c4d4b4be8d",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 7217,
+          "socket": "closed"
+        },
+        {
+          "atMs": 7719,
+          "socket": "open"
+        },
+        {
+          "atMs": 7761,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "92598415-e944-4703-8c3d-e27102bcce8d",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 7783,
+          "socket": "closed"
+        },
+        {
+          "atMs": 8326,
+          "socket": "open"
+        },
+        {
+          "atMs": 8335,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "44e81ca4-e1ce-4374-921e-8d48cf5741b7",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 8364,
+          "socket": "closed"
+        },
+        {
+          "atMs": 8882,
+          "socket": "open"
+        },
+        {
+          "atMs": 8891,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "b1aa805c-0a40-4dc9-88af-3cd5b7d87c1c",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 8924,
+          "socket": "closed"
+        },
+        {
+          "atMs": 9429,
+          "socket": "open"
+        },
+        {
+          "atMs": 9456,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "89121260-f1c4-450d-b40f-7f60ee0aafee",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 9465,
+          "socket": "closed"
+        },
+        {
+          "atMs": 9964,
+          "socket": "open"
+        },
+        {
+          "atMs": 9971,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "fe160ac7-f66b-40cd-9ff7-03905d9e1f8b",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 9993,
+          "socket": "closed"
+        },
+        {
+          "atMs": 10492,
+          "socket": "open"
+        },
+        {
+          "atMs": 10498,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "03fc1abe-bbe7-4675-944d-5edcaa1f2eac",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 10517,
+          "socket": "closed"
+        },
+        {
+          "atMs": 11024,
+          "socket": "open"
+        },
+        {
+          "atMs": 13567,
+          "socket": "closed"
+        }
+      ],
+      "failures": [
+        {
+          "atMs": 13136,
+          "assertion": "expect(locator).toBeVisible() failed\n\nLocator: getByTestId('canvas-board')\nExpected: visible\nTimeout: 8000ms\nError: element(s) not found"
+        }
+      ],
+      "clientErrors": [
+        {
+          "atMs": 11031,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        }
+      ],
+      "renderedPreviewReports": 0,
+      "successfulCaptures": 0
+    },
+    "Voice 50 paused-light": {
+      "states": [
+        {
+          "atMs": 10026,
+          "scenario": "voice-50-paused",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": true,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": "Loading this canvas…",
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 1152,
+          "socket": "open"
+        },
+        {
+          "atMs": 1302,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "33864950-e988-48ae-ba8e-7d214b212e07",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 1302,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "03ca3c9f-406b-4a7b-b88f-9d127cf0d0c2",
+          "canvasId": "4e110366-3ecc-413b-b8e4-5ee43ac8f429"
+        },
+        {
+          "atMs": 1302,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "d69c3817-9ce9-4a72-80e9-371dbaff510a",
+          "canvasId": "c3c368a6-cd92-4a6f-a23e-84e0e0ad4278"
+        },
+        {
+          "atMs": 1303,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "e3679967-2eaa-481b-8d8c-a219613fbe18",
+          "canvasId": "11fd1ac7-142e-46d6-8728-5206e73fff22"
+        },
+        {
+          "atMs": 1324,
+          "socket": "closed"
+        },
+        {
+          "atMs": 1846,
+          "socket": "open"
+        },
+        {
+          "atMs": 1847,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "c96cfa9b-66fc-4d2b-8397-1d460023a693",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 1847,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "7d535cd5-56c6-4e3f-8fb4-820e34a9139b",
+          "canvasId": "4e110366-3ecc-413b-b8e4-5ee43ac8f429"
+        },
+        {
+          "atMs": 1847,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "97bedc7f-efe7-4c14-9e09-a9a1e4efc219",
+          "canvasId": "c3c368a6-cd92-4a6f-a23e-84e0e0ad4278"
+        },
+        {
+          "atMs": 1847,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "5d72f80d-d526-4052-b779-dab5dd8d0d45",
+          "canvasId": "11fd1ac7-142e-46d6-8728-5206e73fff22"
+        },
+        {
+          "atMs": 1868,
+          "socket": "closed"
+        },
+        {
+          "atMs": 1940,
+          "action": "open from task",
+          "label": "Voice 50 paused"
+        },
+        {
+          "atMs": 2380,
+          "socket": "open"
+        },
+        {
+          "atMs": 2384,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "fa29e19b-fbbf-4eb0-8966-ff92219ef434",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 2384,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "60ff6b36-1368-45f3-bcb9-32d73f207f87",
+          "canvasId": "4e110366-3ecc-413b-b8e4-5ee43ac8f429"
+        },
+        {
+          "atMs": 2384,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "f85ddd38-8576-4613-9d85-ef529da75e49",
+          "canvasId": "c3c368a6-cd92-4a6f-a23e-84e0e0ad4278"
+        },
+        {
+          "atMs": 2384,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "edc52556-9874-4149-a02d-f397869d4609",
+          "canvasId": "11fd1ac7-142e-46d6-8728-5206e73fff22"
+        },
+        {
+          "atMs": 2404,
+          "socket": "closed"
+        },
+        {
+          "atMs": 2913,
+          "socket": "open"
+        },
+        {
+          "atMs": 2917,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "d12e2d6f-54df-4c15-a22b-5f253d7e572c",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 2918,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "eddcd0ee-ea3f-4888-a15b-13d14ceb1411",
+          "canvasId": "4e110366-3ecc-413b-b8e4-5ee43ac8f429"
+        },
+        {
+          "atMs": 2918,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "ef7a4c52-1dec-48f4-bdca-8e748626bf32",
+          "canvasId": "c3c368a6-cd92-4a6f-a23e-84e0e0ad4278"
+        },
+        {
+          "atMs": 2918,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "aaf22f28-0a48-4dca-91f8-58b55f12d9c9",
+          "canvasId": "11fd1ac7-142e-46d6-8728-5206e73fff22"
+        },
+        {
+          "atMs": 2937,
+          "socket": "closed"
+        },
+        {
+          "atMs": 3446,
+          "socket": "open"
+        },
+        {
+          "atMs": 3452,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "62b7d3ce-7619-4a43-a701-632dcac1812b",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 3452,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "b76c07ef-a934-4e85-88ae-96c64192fa76",
+          "canvasId": "4e110366-3ecc-413b-b8e4-5ee43ac8f429"
+        },
+        {
+          "atMs": 3452,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "9fd9a6fa-a8b5-4118-9fac-9d4219da290a",
+          "canvasId": "c3c368a6-cd92-4a6f-a23e-84e0e0ad4278"
+        },
+        {
+          "atMs": 3452,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "70ea3843-e7aa-4e43-9ffe-1d90542cc90f",
+          "canvasId": "11fd1ac7-142e-46d6-8728-5206e73fff22"
+        },
+        {
+          "atMs": 3484,
+          "socket": "closed"
+        },
+        {
+          "atMs": 3979,
+          "socket": "open"
+        },
+        {
+          "atMs": 3986,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "d4af10d2-eda2-4c7c-a056-284e31f63804",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 3986,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "b140b048-487d-48da-8348-ae39202a1b9b",
+          "canvasId": "4e110366-3ecc-413b-b8e4-5ee43ac8f429"
+        },
+        {
+          "atMs": 3986,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "5a978891-04f6-4ae2-89cd-89a4eb22fcff",
+          "canvasId": "c3c368a6-cd92-4a6f-a23e-84e0e0ad4278"
+        },
+        {
+          "atMs": 3986,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "55fa4c06-efbd-47d9-9aa6-a8db61504f38",
+          "canvasId": "11fd1ac7-142e-46d6-8728-5206e73fff22"
+        },
+        {
+          "atMs": 4015,
+          "socket": "closed"
+        },
+        {
+          "atMs": 4513,
+          "socket": "open"
+        },
+        {
+          "atMs": 10159,
+          "socket": "closed"
+        }
+      ],
+      "failures": [
+        {
+          "atMs": 10022,
+          "assertion": "expect(locator).toBeVisible() failed\n\nLocator: getByTestId('canvas-board')\nExpected: visible\nTimeout: 8000ms\nError: element(s) not found"
+        }
+      ],
+      "clientErrors": [
+        {
+          "atMs": 4519,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        },
+        {
+          "atMs": 4520,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        },
+        {
+          "atMs": 4520,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        },
+        {
+          "atMs": 4520,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        }
+      ],
+      "renderedPreviewReports": 0,
+      "successfulCaptures": 0
+    },
+    "voice50-before-restart-light": {
+      "states": [
+        {
+          "atMs": 16187,
+          "scenario": "voice-50-paused",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 50,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 625,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "e21dac6e-36de-4968-bdd3-7bf4ae81c155",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf",
+          "frames": 50,
+          "build": {
+            "building": 2,
+            "pending": 48
+          },
+          "bytes": 20287
+        },
+        {
+          "atMs": 1086,
+          "action": "open from task",
+          "label": "Voice 50 paused"
+        },
+        {
+          "atMs": 1501,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "2b97b595-dbe5-45ce-be29-1aa6c031ce4d",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf",
+          "frames": 50,
+          "build": {
+            "building": 2,
+            "pending": 48
+          },
+          "bytes": 20287
+        }
+      ],
+      "failures": [],
+      "clientErrors": [],
+      "readyFrameUpdates": 50,
+      "renderedPreviewReports": 8,
+      "successfulCaptures": 0
+    },
+    "voice50-after-restart-light": {
+      "states": [
+        {
+          "atMs": 14930,
+          "scenario": "voice-50-paused",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": true,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": "Loading this canvas…",
+          "noWindowCaptureError": false,
+          "conversationVisible": true,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 1131,
+          "socket": "open"
+        },
+        {
+          "atMs": 1161,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "e67b1eb6-9f4f-44f5-866e-58ad75e48ab9",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 1175,
+          "socket": "closed"
+        },
+        {
+          "atMs": 1682,
+          "socket": "open"
+        },
+        {
+          "atMs": 1688,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "8837bb39-9dd4-43b6-baf1-e13aa087229b",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 1705,
+          "socket": "closed"
+        },
+        {
+          "atMs": 2213,
+          "socket": "open"
+        },
+        {
+          "atMs": 2217,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "ecdaed6e-a35f-4290-8e3b-6690803d1c2f",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 2233,
+          "socket": "closed"
+        },
+        {
+          "atMs": 2744,
+          "socket": "open"
+        },
+        {
+          "atMs": 2748,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "81747ee3-c1c2-420c-9673-f07d136eacb5",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 2764,
+          "socket": "closed"
+        },
+        {
+          "atMs": 3263,
+          "socket": "open"
+        },
+        {
+          "atMs": 3267,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "d159a495-af02-4237-9a13-ec7133d50e79",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 3285,
+          "socket": "closed"
+        },
+        {
+          "atMs": 3797,
+          "socket": "open"
+        },
+        {
+          "atMs": 3801,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "cd9034dd-e210-4363-99c0-e9234a9d6ac0",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 3819,
+          "socket": "closed"
+        },
+        {
+          "atMs": 4321,
+          "socket": "open"
+        },
+        {
+          "atMs": 4325,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "d9ae3db9-dbe5-465d-8fcd-6e4266ac0315",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 4339,
+          "socket": "closed"
+        },
+        {
+          "atMs": 4847,
+          "socket": "open"
+        },
+        {
+          "atMs": 4851,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "51c34caf-f172-48df-b2e3-7a5ddf4d31b4",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 4868,
+          "socket": "closed"
+        },
+        {
+          "atMs": 5380,
+          "socket": "open"
+        },
+        {
+          "atMs": 5383,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "a985692d-470f-418b-bade-44ea7c6e10c5",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 5398,
+          "socket": "closed"
+        },
+        {
+          "atMs": 5897,
+          "socket": "open"
+        },
+        {
+          "atMs": 6860,
+          "action": "open from task",
+          "label": "Voice 50 paused"
+        },
+        {
+          "atMs": 15079,
+          "socket": "closed"
+        }
+      ],
+      "failures": [
+        {
+          "atMs": 14923,
+          "assertion": "expect(locator).toBeVisible() failed\n\nLocator: getByTestId('canvas-board')\nExpected: visible\nTimeout: 8000ms\nError: element(s) not found"
+        }
+      ],
+      "clientErrors": [
+        {
+          "atMs": 5925,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        },
+        {
+          "atMs": 6915,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        }
+      ],
+      "renderedPreviewReports": 0,
+      "successfulCaptures": 0
+    },
+    "voice50-matrix-dark": {
+      "states": [
+        {
+          "atMs": 45536,
+          "scenario": "voice-50-paused",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": "Loading this canvas…",
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 2664,
+          "socket": "open"
+        },
+        {
+          "atMs": 2835,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "7fe1872d-1c50-47f0-b75e-b06427893c3e",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 2881,
+          "socket": "closed"
+        },
+        {
+          "atMs": 3381,
+          "socket": "open"
+        },
+        {
+          "atMs": 3383,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "de293d4a-bbef-4322-93cd-3ac152ec5e68",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 3403,
+          "socket": "closed"
+        },
+        {
+          "atMs": 3437,
+          "action": "open from task",
+          "label": "Voice 50 paused"
+        },
+        {
+          "atMs": 3912,
+          "socket": "open"
+        },
+        {
+          "atMs": 3917,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "2acc7e1a-6244-4894-863a-3db153ce3f04",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 3943,
+          "socket": "closed"
+        },
+        {
+          "atMs": 4444,
+          "socket": "open"
+        },
+        {
+          "atMs": 4449,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "84e014d3-4e3a-40d6-8b01-00c0b030be41",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 4472,
+          "socket": "closed"
+        },
+        {
+          "atMs": 4977,
+          "socket": "open"
+        },
+        {
+          "atMs": 4982,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "19ffdd1a-9039-4f26-9869-09e2a4046ec5",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 5001,
+          "socket": "closed"
+        },
+        {
+          "atMs": 5510,
+          "socket": "open"
+        },
+        {
+          "atMs": 5513,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "08092cd9-d698-413a-847a-f1cd0124d3a7",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 5530,
+          "socket": "closed"
+        },
+        {
+          "atMs": 6033,
+          "socket": "open"
+        },
+        {
+          "atMs": 6038,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "5a634bc1-90f0-4503-a882-06ee80b4f064",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 6061,
+          "socket": "closed"
+        },
+        {
+          "atMs": 6560,
+          "socket": "open"
+        },
+        {
+          "atMs": 6565,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "e2512741-30c9-4f89-b191-25c55f1dcfe3",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 6583,
+          "socket": "closed"
+        },
+        {
+          "atMs": 7093,
+          "socket": "open"
+        },
+        {
+          "atMs": 7096,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "148cb365-6fc4-49b6-841b-c7c3156f8b62",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 7111,
+          "socket": "closed"
+        },
+        {
+          "atMs": 7611,
+          "socket": "open"
+        },
+        {
+          "atMs": 7616,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "de79689e-6c64-43b4-b741-729b9deaf168",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 7643,
+          "socket": "closed"
+        },
+        {
+          "atMs": 8143,
+          "socket": "open"
+        },
+        {
+          "atMs": 8147,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "8eec12ce-09fd-40b0-b934-d3874ed625f6",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 8164,
+          "socket": "closed"
+        },
+        {
+          "atMs": 8667,
+          "socket": "open"
+        },
+        {
+          "atMs": 8670,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "b6767e4b-1b44-486b-926e-b515ab354720",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 8689,
+          "socket": "closed"
+        },
+        {
+          "atMs": 9195,
+          "socket": "open"
+        },
+        {
+          "atMs": 45747,
+          "socket": "closed"
+        }
+      ],
+      "failures": [
+        {
+          "atMs": 11526,
+          "assertion": "expect(locator).toBeVisible() failed\n\nLocator: getByTestId('canvas-board')\nExpected: visible\nTimeout: 8000ms\nError: element(s) not found"
+        }
+      ],
+      "clientErrors": [
+        {
+          "atMs": 9202,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        },
+        {
+          "atMs": 32836,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 33393,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 33394,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 33931,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 34448,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 34987,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 35513,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 36037,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 36564,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 37095,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 37619,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 38144,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 38674,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        }
+      ],
+      "renderedPreviewReports": 0,
+      "successfulCaptures": 0
+    },
+    "remote40-matrix-dark": {
+      "states": [
+        {
+          "atMs": 7352,
+          "scenario": "remote-40-finished",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 40,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 4633,
+          "action": "open from task",
+          "label": "Remote 40 finished"
+        },
+        {
+          "atMs": 5547,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "13dee59e-2f9a-46b9-9590-21aeee79ca47",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a",
+          "frames": 40,
+          "build": {
+            "ready": 40
+          },
+          "bytes": 6572272
+        },
+        {
+          "atMs": 6996,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "a5707651-c99c-4ca1-9a01-ff6610e58dd9",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a",
+          "frames": 40,
+          "build": {
+            "ready": 40
+          },
+          "bytes": 6572272
+        }
+      ],
+      "failures": [],
+      "clientErrors": [],
+      "renderedPreviewReports": 6,
+      "successfulCaptures": 0
+    },
+    "remote50-matrix-light": {
+      "states": [
+        {
+          "atMs": 5034,
+          "scenario": "remote-40-finished",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 50,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 3162,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "ca6e0629-7081-4c83-b2a8-93e6ab20fab4",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a",
+          "frames": 50,
+          "build": {
+            "ready": 50
+          },
+          "bytes": 7990957
+        },
+        {
+          "atMs": 4094,
+          "action": "open from task",
+          "label": "Remote 40 finished"
+        },
+        {
+          "atMs": 4931,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "b9d1a2ae-e757-415e-b21c-b7730f5d2336",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a",
+          "frames": 50,
+          "build": {
+            "ready": 50
+          },
+          "bytes": 7990957
+        }
+      ],
+      "failures": [],
+      "clientErrors": [],
+      "renderedPreviewReports": 8,
+      "successfulCaptures": 0
+    },
+    "small4-approve-light": {
+      "states": [
+        {
+          "atMs": 66886,
+          "scenario": "error",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": false,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": true
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 1609,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "485e3457-4229-481c-87c5-3bacc7ad1220",
+          "canvasId": "6dab964a-978f-4992-8311-ca571a3066e3",
+          "frames": 4,
+          "build": {
+            "ready": 4
+          },
+          "bytes": 24421
+        }
+      ],
+      "failures": [
+        {
+          "atMs": 66881,
+          "assertion": "expect(locator).toBeEnabled() failed\n\nLocator: getByRole('button', { name: 'Approve design', exact: true })\nExpected: enabled\nTimeout: 65000ms\nError: element(s) not found"
+        }
+      ],
+      "clientErrors": [],
+      "renderedPreviewReports": 4,
+      "successfulCaptures": 4,
+      "harnessNote": "Four PNGs returned and approval completed. The post-approval wait for the old Approve design button expired because the app removed it."
+    },
+    "combo44-matrix-dark": {
+      "states": [
+        {
+          "atMs": 40860,
+          "scenario": "remote-40-finished",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 44,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        },
+        {
+          "atMs": 67452,
+          "scenario": "approved",
+          "hidden": true,
+          "exits": [],
+          "theme": "dark",
+          "paneMounted": false,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": true
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 7575,
+          "socket": "open"
+        },
+        {
+          "atMs": 8123,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "71d391af-b305-414f-bd2e-78b692a96d40",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 8128,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "af2cbb74-0d7c-44ed-9c78-eccb66ea31a5",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 8208,
+          "socket": "closed"
+        },
+        {
+          "atMs": 8717,
+          "socket": "open"
+        },
+        {
+          "atMs": 8766,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "aae8b9a3-7cd1-4c26-b32f-2c7ff049cd69",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 8766,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "034881e5-216a-4d95-84e5-394ca0953383",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 9099,
+          "socket": "closed"
+        },
+        {
+          "atMs": 9597,
+          "socket": "open"
+        },
+        {
+          "atMs": 9599,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "685a9f48-6e78-4f19-b906-d71032e859f3",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 9600,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "737dd2ff-e76e-4580-afb1-03bd7d4b859f",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 9684,
+          "socket": "closed"
+        },
+        {
+          "atMs": 10218,
+          "socket": "open"
+        },
+        {
+          "atMs": 10265,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "90b35f91-cdd0-4cce-8fd1-ed729d1fd264",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 10268,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "f2c3c548-e9a0-4b8a-ad59-345399f65f27",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 10294,
+          "socket": "closed"
+        },
+        {
+          "atMs": 10796,
+          "socket": "open"
+        },
+        {
+          "atMs": 10800,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "797f5d9a-43eb-4c6c-be9e-696d96a85b7e",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 10800,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "fa0195fe-724a-4279-8b09-3258c3c8d3ff",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 10874,
+          "socket": "closed"
+        },
+        {
+          "atMs": 11373,
+          "socket": "open"
+        },
+        {
+          "atMs": 11375,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "1ff3870f-a79d-41f0-8fbc-963fcc6fb032",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 11375,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "fac26f90-a14b-4859-b6ed-317d9cd63f10",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 11451,
+          "socket": "closed"
+        },
+        {
+          "atMs": 11946,
+          "socket": "open"
+        },
+        {
+          "atMs": 11947,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "31280767-a6ee-42f9-b2f0-19febdd1b7f6",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 11947,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "25f45efb-4b2e-4b0d-bc4b-08b8ec9f87ef",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 11982,
+          "socket": "closed"
+        },
+        {
+          "atMs": 12494,
+          "socket": "open"
+        },
+        {
+          "atMs": 12522,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "07b14621-656e-4c2a-be19-a26570fd7151",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 12522,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "261763d0-8448-4b81-b4b3-f579db48f805",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 12549,
+          "socket": "closed"
+        },
+        {
+          "atMs": 13048,
+          "socket": "open"
+        },
+        {
+          "atMs": 13050,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "27e1fe60-00bf-41ca-8eed-832d873bc799",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 13050,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "b25afcea-99f0-4e73-b029-9759a615805c",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 13092,
+          "socket": "closed"
+        },
+        {
+          "atMs": 13603,
+          "socket": "open"
+        },
+        {
+          "atMs": 13659,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "5636b6c4-67d5-4544-a581-9b53f22ebf48",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 13659,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "b42f77cb-67e3-4e14-ad02-a530d0acea45",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 13674,
+          "socket": "closed"
+        },
+        {
+          "atMs": 14179,
+          "socket": "open"
+        },
+        {
+          "atMs": 14181,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "916c77b3-1f1d-41ca-bdd2-3f1f5b6f8437",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 14181,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "a80e7831-0ee6-41f6-a03f-8f7515055bec",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 14216,
+          "socket": "closed"
+        },
+        {
+          "atMs": 14731,
+          "socket": "open"
+        },
+        {
+          "atMs": 14767,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "b31e1b89-dee8-4b0c-84be-40a480e38d30",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 14769,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "a2bbd6d6-e13b-4a21-8b5b-e10acc6c7173",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 14778,
+          "socket": "closed"
+        },
+        {
+          "atMs": 15279,
+          "socket": "open"
+        },
+        {
+          "atMs": 15282,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "3c3c78a7-3af0-4ff5-8fc2-6f73134b4e3d",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 15283,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "af909135-5ca6-4056-ad0e-47e06be0695d",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 15350,
+          "socket": "closed"
+        },
+        {
+          "atMs": 15833,
+          "socket": "open"
+        },
+        {
+          "atMs": 15836,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "7e71599b-eedb-487f-bc55-ef4d0b3bcc5f",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 15836,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "5894b7b2-486c-4876-902b-8fabe5da40ae",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 15882,
+          "socket": "closed"
+        },
+        {
+          "atMs": 16382,
+          "socket": "open"
+        },
+        {
+          "atMs": 16384,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "698f949c-108f-4e9f-a719-0ef9c3914556",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 16384,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "5821b63c-dd5b-4f1d-90b7-676f65ab84ae",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 16419,
+          "socket": "closed"
+        },
+        {
+          "atMs": 16929,
+          "socket": "open"
+        },
+        {
+          "atMs": 16930,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "2bcd67ee-91b0-452f-bf82-68593e78db16",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 16930,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "4091fee5-9d1c-4f39-93ae-cd59cff7dc5c",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 17130,
+          "socket": "closed"
+        },
+        {
+          "atMs": 17632,
+          "socket": "open"
+        },
+        {
+          "atMs": 38392,
+          "action": "open from task",
+          "label": "Remote 40 finished"
+        },
+        {
+          "atMs": 38823,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "9eeba626-93f9-4d94-a252-2a1f514b5059",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 40274,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "9eeba626-93f9-4d94-a252-2a1f514b5059",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a",
+          "frames": 44,
+          "build": {
+            "ready": 44
+          },
+          "bytes": 7031200
+        },
+        {
+          "atMs": 41648,
+          "action": "approve after board",
+          "label": "Remote 40 finished"
+        },
+        {
+          "atMs": 67673,
+          "socket": "closed"
+        }
+      ],
+      "failures": [],
+      "clientErrors": [
+        {
+          "atMs": 17637,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        },
+        {
+          "atMs": 17638,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        },
+        {
+          "atMs": 38110,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 38111,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 38771,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 38771,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 40314,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 40314,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 40352,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 40352,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 40801,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 40801,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 41381,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 41381,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 41961,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 41963,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 42597,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 42617,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 43131,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 43132,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 43654,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 43654,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 44188,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 44189,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 44734,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 44734,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 45284,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 45285,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 45837,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 45838,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 46384,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 46384,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 46975,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        },
+        {
+          "atMs": 46985,
+          "message": "Canvas could not reload a board: Error: The runtime did not answer that Canvas request."
+        }
+      ],
+      "renderedPreviewReports": 48,
+      "successfulCaptures": 44
+    },
+    "combobuild-matrix-light": {
+      "states": [
+        {
+          "atMs": 9737,
+          "scenario": "remote-40-finished",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": true,
+          "boardMounted": true,
+          "frameCount": 44,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        },
+        {
+          "atMs": 48709,
+          "scenario": "approved",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": false,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": true
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 4543,
+          "socket": "open"
+        },
+        {
+          "atMs": 5169,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "e8cbea16-6f0c-48c7-bf5f-7a5792718cf7",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf"
+        },
+        {
+          "atMs": 5169,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "4e384e89-97bb-4532-a255-e0d9958704d3",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 6400,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "e8cbea16-6f0c-48c7-bf5f-7a5792718cf7",
+          "canvasId": "8d43c80d-4069-40ae-a763-523241950dbf",
+          "frames": 50,
+          "build": {
+            "building": 2,
+            "pending": 48
+          },
+          "bytes": 20287
+        },
+        {
+          "atMs": 6473,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "4e384e89-97bb-4532-a255-e0d9958704d3",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a",
+          "frames": 44,
+          "build": {
+            "ready": 44
+          },
+          "bytes": 7031200
+        },
+        {
+          "atMs": 6771,
+          "action": "open from task",
+          "label": "Remote 40 finished"
+        },
+        {
+          "atMs": 7519,
+          "direction": "out",
+          "type": "canvas.subscribe",
+          "requestId": "3fbf2cb0-1664-4bb3-9eea-1cbf5ac47ff7",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a"
+        },
+        {
+          "atMs": 8946,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "3fbf2cb0-1664-4bb3-9eea-1cbf5ac47ff7",
+          "canvasId": "e02ec886-6e16-47d0-ade4-d078ea409a9a",
+          "frames": 44,
+          "build": {
+            "ready": 44
+          },
+          "bytes": 7031200
+        },
+        {
+          "atMs": 10798,
+          "action": "approve after board",
+          "label": "Remote 40 finished"
+        },
+        {
+          "atMs": 49540,
+          "socket": "closed"
+        }
+      ],
+      "failures": [],
+      "clientErrors": [],
+      "renderedPreviewReports": 48,
+      "successfulCaptures": 44
+    },
+    "cancelled4-approve-light": {
+      "states": [
+        {
+          "atMs": 8834,
+          "scenario": "approval",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": false,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": null,
+          "noWindowCaptureError": false,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": true
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 4050,
+          "direction": "in",
+          "type": "canvas.snapshot",
+          "requestId": "abba344d-bf5b-4fa0-8d28-0d79d77ca12b",
+          "canvasId": "6dab964a-978f-4992-8311-ca571a3066e3",
+          "frames": 4,
+          "build": {
+            "ready": 4
+          },
+          "bytes": 24421
+        },
+        {
+          "atMs": 4415,
+          "action": "approve",
+          "label": "Voice 4 paused",
+          "enabled": true,
+          "cancelledText": true
+        }
+      ],
+      "failures": [],
+      "clientErrors": [],
+      "renderedPreviewReports": 4,
+      "successfulCaptures": 4
+    },
+    "voice50-approve-light": {
+      "states": [
+        {
+          "atMs": 12262,
+          "scenario": "approval",
+          "hidden": true,
+          "exits": [],
+          "theme": "light",
+          "paneMounted": false,
+          "boardMounted": false,
+          "frameCount": null,
+          "loadingMessage": null,
+          "noWindowCaptureError": true,
+          "conversationVisible": false,
+          "retryButtons": 0,
+          "approved": false
+        }
+      ],
+      "wire": [
+        {
+          "atMs": 12155,
+          "action": "approve",
+          "label": "Voice 50 paused",
+          "enabled": true,
+          "cancelledText": false
+        }
+      ],
+      "failures": [],
+      "clientErrors": [
+        {
+          "atMs": 11438,
+          "message": "Canvas could not reload a board: Error: Wait for the current Canvas requests to finish."
+        }
+      ],
+      "renderedPreviewReports": 0,
+      "successfulCaptures": 0
+    }
+  }
+}

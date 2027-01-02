@@ -80,9 +80,9 @@ process.stdin.on('end', () => { child.kill(); });`,
 
 test('Windows retains a worktree while a process uses it', windowsOnly, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'DROIDEX 占用-'));
-  let holder: ReturnType<typeof runNode> | undefined;
+  const holders: ReturnType<typeof runNode>[] = [];
   t.after(async () => {
-    await holder?.stop();
+    for (const holder of holders) await holder.stop();
     await rm(root, { recursive: true, force: true });
   });
   await git(root, ['init', '-b', 'main']);
@@ -98,7 +98,8 @@ test('Windows retains a worktree while a process uses it', windowsOnly, async (t
     'base',
   ]);
   const { cwd } = await createThreadWorkspace({ cwd: root, title: 'occupied' });
-  holder = runNode(t, 'console.log("ready"); setInterval(() => {}, 1000)', cwd, false, false);
+  const holder = runNode(t, 'console.log("ready"); setInterval(() => {}, 1000)', cwd, false, false);
+  holders.push(holder);
   await once(holder.output, 'line');
 
   assert.deepEqual(await removeWorktree(root, { path: cwd }), { ok: false, reason: 'unsafe' });

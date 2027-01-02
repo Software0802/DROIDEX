@@ -63,14 +63,14 @@ export function defaultCommandRunner(
         for (const line of lines) {
           if (/^DROIDEX_TIMING_(POWERSHELL_READY|CIM_START|CIM_END)$/.test(line)) {
             console.info(
-              `[windows-command] ${operation ?? 'process-command'} ${line} elapsedMs=${Math.round(performance.now() - started)}`,
+              `[windows-command] ${operation ?? 'process-command'} ${line} elapsedMs=${String(Math.round(performance.now() - started))}`,
             );
           }
         }
       });
       child.once('close', (code, exitSignal) => {
         console.info(
-          `[windows-command] ${operation ?? 'process-command'} durationMs=${Math.round(performance.now() - started)} code=${code ?? 'null'} signal=${exitSignal ?? 'null'} killed=${child.killed}`,
+          `[windows-command] ${operation ?? 'process-command'} durationMs=${String(Math.round(performance.now() - started))} code=${String(code)} signal=${exitSignal ?? 'null'} killed=${String(child.killed)}`,
         );
       });
     }

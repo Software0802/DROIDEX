@@ -52,7 +52,7 @@ import type {
 } from '@droidex/protocol';
 import { isAbsolute, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { errMsg } from './errors.js';
+import { errMsg, SessionCloseError } from './errors.js';
 import { canonicalPath, pathWithin } from './filesystemPaths.js';
 import { reasoningValue } from './modelCatalog.js';
 import { defaultsModeForSummary, modelDefaultForMode } from './modeDefaults.js';
@@ -2016,13 +2016,7 @@ export class SessionManager {
           await this.retireSession(cmd.appSessionId);
         } catch (error) {
           if (!closing || this.registry.getLive(cmd.appSessionId) !== closing) throw error;
-          console.warn(`Session close failed: ${errMsg(error)}`);
-          this.emitError({
-            appSessionId: cmd.appSessionId,
-            code: 'session.close_failed',
-            message: 'Could not close the session. Please retry.',
-            recoverable: true,
-          });
+          throw new SessionCloseError(errMsg(error), { cause: error });
         }
       },
       'session.processes.stop': async (cmd) => {

@@ -5,6 +5,7 @@ import { WebSocket } from 'ws';
 
 import { assertValidInteractionResponse } from './interactionResponses.js';
 import { startBridgeServer } from './bridgeServer.js';
+import { SessionCloseError } from './errors.js';
 import { emptyRuntimeSnapshot } from './runtimeSnapshot.js';
 import {
   BRIDGE_PROTOCOL_VERSION,
@@ -34,10 +35,11 @@ async function bridgeServer(
     Parameters<typeof startBridgeServer>[0],
     'onChildHistoryWatch' | 'onChildHistoryDisconnect'
   >,
+  requestedPort = 0,
 ): Promise<Harness> {
   const token = 'test-token';
   const server = startBridgeServer({
-    requestedPort: 0,
+    requestedPort,
     token,
     onCommand,
     ...(getSnapshot ? { getSnapshot } : {}),
@@ -290,6 +292,33 @@ test("a command's failure reaches its window with the command's requestId", asyn
     message: 'The chat is busy.',
     requestId: 'settle-1',
   });
+});
+
+test('a failed close gives its requester a recoverable error and accepts a retry', async (t) => {
+  let attempts = 0;
+  const harness = await bridgeServer(
+    t,
+    async (command) => {
+      if (command.type === 'session.close' && ++attempts === 1)
+        throw new SessionCloseError('process scan failed');
+    },
+    undefined,
+    undefined,
+    undefined,
+    Number(process.env.DROIDEX_TEST_BRIDGE_PORT ?? 0),
+  );
+  const { socket, received } = await connect(t, harness);
+  socket.send(JSON.stringify({ type: 'session.close', appSessionId: 'owned' }));
+  await waitFor(() => received.length > 0);
+  assert.deepEqual(JSON.parse(received[0]), {
+    type: 'error',
+    code: 'session.close_failed',
+    appSessionId: 'owned',
+    message: 'Could not close the session. Please retry.',
+    recoverable: true,
+  });
+  socket.send(JSON.stringify({ type: 'session.close', appSessionId: 'owned' }));
+  await waitFor(() => attempts === 2);
 });
 
 test('the socket handshake rejects a wrong token and stale bridge protocols', async (t) => {

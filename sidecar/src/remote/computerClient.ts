@@ -5,12 +5,14 @@ import { z } from 'zod';
 import {
   acceptHostHello,
   COMPUTER_REMOTE_HANDLE,
+  COMPUTER_REMOTE_PROTOCOL_VERSION,
   decodeComputerInvite,
   deriveVerificationCode,
   endpointToWebSocketUrl,
   fingerprint,
   hashComputerMessageContent,
   HOST_SEND_LIMITS,
+  isRecord,
   parseComputerHostMessage,
   SendBudget,
   signIdentity,
@@ -69,9 +71,12 @@ type PersistedComputerClientState = Omit<
   clientPrivateKey?: JsonWebKey;
 };
 
+type HostLink = ComputerRemoteHostLinkView & { errorCode?: string };
+type OutgoingPairing = ComputerRemoteOutgoingPairingView & { errorCode?: string };
+
 export interface ComputerClientSnapshot {
-  pairedHosts: ComputerRemoteHostLinkView[];
-  outgoingPairing: ComputerRemoteOutgoingPairingView | null;
+  pairedHosts: HostLink[];
+  outgoingPairing: OutgoingPairing | null;
 }
 
 interface PendingRequest {
@@ -93,9 +98,11 @@ interface HostConnection {
   status: ComputerRemoteHostLinkView['status'];
   verificationCode?: string;
   error?: string;
+  errorCode?: string;
   offlineReason?: ComputerHostOfflineReason;
   offlineAt?: number;
   pendingRequests: Map<string, PendingRequest>;
+  onClose: (error: Error) => void;
 }
 
 function defaultDeviceName(): string {
@@ -221,7 +228,7 @@ export async function createComputerRemoteClient(options: {
   let clientId = identity ? await fingerprint(identity.publicKey) : '';
   let writes: Promise<void> = Promise.resolve();
   let outgoingConnection: HostConnection | null = null;
-  let outgoingView: ComputerRemoteOutgoingPairingView | null = null;
+  let outgoingView: OutgoingPairing | null = null;
   let closed = false;
   const connections = new Map<string, HostConnection>();
   const autoReconnectPaused = new Set<string>();
@@ -234,6 +241,7 @@ export async function createComputerRemoteClient(options: {
       reconnecting?: boolean;
       reconnectAttempt?: number;
       error?: string;
+      errorCode?: string;
       offlineReason?: ComputerHostOfflineReason;
       offlineAt?: number;
     }
@@ -263,12 +271,10 @@ export async function createComputerRemoteClient(options: {
     );
     const prev = hostStatuses.get(hostPin);
     hostStatuses.set(hostPin, {
+      ...prev,
       status: prev?.status ?? 'disconnected',
       reconnecting: true,
       reconnectAttempt: attempt + 1,
-      ...(prev?.error ? { error: prev.error } : {}),
-      ...(prev?.offlineReason ? { offlineReason: prev.offlineReason } : {}),
-      ...(prev?.offlineAt !== undefined ? { offlineAt: prev.offlineAt } : {}),
     });
     emitChanged();
 
@@ -310,6 +316,7 @@ export async function createComputerRemoteClient(options: {
         const reconnecting = status !== 'connected' ? reported?.reconnecting : undefined;
         const reconnectAttempt = reconnecting ? reported?.reconnectAttempt : undefined;
         const error = live?.error ?? reported?.error;
+        const errorCode = live?.errorCode ?? reported?.errorCode;
         const offlineReason = live?.offlineReason ?? reported?.offlineReason;
         const offlineAt = live?.offlineAt ?? reported?.offlineAt;
         return {
@@ -318,6 +325,7 @@ export async function createComputerRemoteClient(options: {
           ...(reconnecting ? { reconnecting } : {}),
           ...(reconnectAttempt !== undefined ? { reconnectAttempt } : {}),
           ...(error ? { error } : {}),
+          ...(errorCode ? { errorCode } : {}),
           ...(offlineReason ? { offlineReason } : {}),
           ...(offlineAt !== undefined ? { offlineAt } : {}),
         };
@@ -342,11 +350,11 @@ export async function createComputerRemoteClient(options: {
     if (conn.closed) return;
     conn.closed = true;
     conn.authorized = false;
-    rejectPendingRequests(
-      conn,
+    const error =
       reasonError ??
-        new ComputerRemoteRequestError('disconnected', 'Disconnected from host computer.'),
-    );
+      new ComputerRemoteRequestError('disconnected', 'Disconnected from host computer.');
+    conn.onClose(error);
+    rejectPendingRequests(conn, error);
     conn.tunnel?.close();
     if (conn.ws.readyState === WebSocket.OPEN || conn.ws.readyState === WebSocket.CONNECTING) {
       conn.ws.terminate();
@@ -423,25 +431,65 @@ export async function createComputerRemoteClient(options: {
         queue: Promise.resolve(),
         status: 'connecting',
         pendingRequests: new Map(),
+        onClose: (error) => {
+          clearTimeout(handshakeTimer);
+          if (!handshakeDone) {
+            handshakeDone = true;
+            rejectHandshake(error);
+          }
+          if (!settledResolved) {
+            settledResolved = true;
+            rejectSettled(error);
+          }
+        },
       };
       if (params.mode.kind === 'pair') {
         outgoingConnection = conn;
+      } else {
+        connections.set(conn.hostPin, conn);
       }
 
-      const failBeforeReady = (error: Error) => {
-        if (!handshakeDone) {
-          handshakeDone = true;
-          rejectHandshake(error);
+      const connectionFailed = (error: Error) => {
+        if (conn.closed) return;
+        const wasAuthorized = conn.authorized;
+        const errorCode = error instanceof ComputerRemoteRequestError ? error.code : undefined;
+        conn.status = 'error';
+        conn.error = error.message;
+        conn.errorCode = errorCode;
+        if (outgoingConnection === conn && outgoingView) {
+          outgoingView = { ...outgoingView, status: 'error', error: error.message, errorCode };
+        } else {
+          const previous = hostStatuses.get(conn.hostPin);
+          if (errorCode === 'version_mismatch' || errorCode === 'identity_mismatch') {
+            autoReconnectPaused.add(conn.hostPin);
+            clearReconnect(conn.hostPin);
+          }
+          hostStatuses.set(conn.hostPin, {
+            status: 'error',
+            error: error.message,
+            errorCode,
+            ...(!autoReconnectPaused.has(conn.hostPin) && previous?.reconnecting
+              ? { reconnecting: true, reconnectAttempt: previous.reconnectAttempt }
+              : {}),
+            offlineReason: conn.offlineReason ?? previous?.offlineReason,
+            offlineAt: conn.offlineAt ?? previous?.offlineAt,
+          });
         }
-        if (!settledResolved) {
-          settledResolved = true;
-          rejectSettled(error);
-        }
-        closeConnection(conn, error);
+        closeConnection(
+          conn,
+          wasAuthorized ? new ComputerRemoteRequestError('disconnected', error.message) : error,
+        );
+        emitChanged();
+        if (wasAuthorized) scheduleReconnect(conn.hostPin);
       };
 
       const handshakeTimer = setTimeout(() => {
-        failBeforeReady(new Error('Timed out connecting to host computer.'));
+        connectionFailed(
+          new ComputerRemoteRequestError(
+            'port_unreachable',
+            'Timed out connecting to host computer.',
+          ),
+        );
       }, HANDSHAKE_TIMEOUT_MS);
       handshakeTimer.unref();
 
@@ -475,21 +523,19 @@ export async function createComputerRemoteClient(options: {
             conn.status = 'error';
             conn.error = err.message;
             if (outgoingConnection === conn && outgoingView) {
-              outgoingView = { ...outgoingView, status: 'denied', error: err.message };
+              outgoingView = {
+                ...outgoingView,
+                status: 'denied',
+                error: err.message,
+                errorCode: err.code,
+              };
             }
-            failBeforeReady(err);
+            closeConnection(conn, err);
             emitChanged();
             return;
           }
           case 'pair.error': {
-            const err = new ComputerRemoteRequestError(message.code, message.message);
-            conn.status = 'error';
-            conn.error = err.message;
-            if (outgoingConnection === conn && outgoingView) {
-              outgoingView = { ...outgoingView, status: 'error', error: err.message };
-            }
-            failBeforeReady(err);
-            emitChanged();
+            connectionFailed(new ComputerRemoteRequestError(message.code, message.message));
             return;
           }
           case 'auth.revoked': {
@@ -499,7 +545,7 @@ export async function createComputerRemoteClient(options: {
             conn.status = 'revoked';
             conn.error = message.message;
             hostStatuses.set(conn.hostPin, { status: 'revoked', error: message.message });
-            failBeforeReady(err);
+            closeConnection(conn, err);
             options.onHostCleared?.(conn.hostPin, 'revoked');
             emitChanged();
             return;
@@ -510,8 +556,12 @@ export async function createComputerRemoteClient(options: {
             clearReconnect(conn.hostPin);
             conn.status = 'error';
             conn.error = message.message;
-            hostStatuses.set(conn.hostPin, { status: 'error', error: message.message });
-            failBeforeReady(err);
+            hostStatuses.set(conn.hostPin, {
+              status: 'error',
+              error: message.message,
+              errorCode: message.code,
+            });
+            closeConnection(conn, err);
             options.onHostCleared?.(conn.hostPin, 'error');
             emitChanged();
             return;
@@ -522,6 +572,7 @@ export async function createComputerRemoteClient(options: {
             conn.authorized = true;
             conn.status = 'connected';
             conn.error = undefined;
+            conn.errorCode = undefined;
             conn.offlineReason = undefined;
             conn.offlineAt = undefined;
             conn.hostName = message.hostName;
@@ -715,19 +766,37 @@ export async function createComputerRemoteClient(options: {
         if (!isConnLive(conn)) return;
         const parsed: unknown = JSON.parse(rawText(raw));
         if (!conn.channel) {
+          if (
+            isRecord(parsed) &&
+            parsed.type === 'host-hello' &&
+            typeof parsed.version === 'number' &&
+            parsed.version !== COMPUTER_REMOTE_PROTOCOL_VERSION
+          ) {
+            throw new ComputerRemoteRequestError(
+              'version_mismatch',
+              'Incompatible DROIDEX versions.',
+            );
+          }
           const { clientHello, channel } = await acceptHostHello(
             COMPUTER_REMOTE_HANDLE,
             conn.hostPin,
             parsed,
-          );
+          ).catch((error: unknown) => {
+            if (error instanceof Error && error.message.startsWith('Laptop identity changed.')) {
+              throw new ComputerRemoteRequestError('identity_mismatch', error.message);
+            }
+            throw error;
+          });
           if (!isConnLive(conn)) return;
           conn.channel = channel;
           const ensured = await ensureIdentity();
+          if (!isConnLive(conn)) return;
           const verificationCode = await deriveVerificationCode(
             channel.challenge,
             conn.hostPin,
             ensured.clientId,
           );
+          if (!isConnLive(conn)) return;
           conn.verificationCode = verificationCode;
           conn.tunnel = new Tunnel({
             write: async (frame) => {
@@ -740,13 +809,9 @@ export async function createComputerRemoteClient(options: {
               handleHostMessage(parseComputerHostMessage(message));
             },
             fail: (error) => {
-              const err =
-                error instanceof Error ? error : new Error('Encrypted channel integrity failure.');
-              conn.status = 'error';
-              conn.error = err.message;
-              hostStatuses.set(conn.hostPin, { status: 'error', error: err.message });
-              failBeforeReady(err);
-              emitChanged();
+              connectionFailed(
+                error instanceof Error ? error : new Error('Encrypted channel integrity failure.'),
+              );
             },
             budget,
             maxReceiveChars: MAX_HOST_PACKET_CHARS,
@@ -754,6 +819,7 @@ export async function createComputerRemoteClient(options: {
 
           ws.send(JSON.stringify(clientHello));
           const signature = await signIdentity(ensured.identity.privateKey, channel.challenge);
+          if (!isConnLive(conn)) return;
           if (params.mode.kind === 'pair') {
             if (outgoingConnection === conn && outgoingView) {
               outgoingView = { ...outgoingView, verificationCode };
@@ -789,61 +855,25 @@ export async function createComputerRemoteClient(options: {
           .then(() => processRaw(raw))
           .catch((error: unknown) => {
             clearTimeout(handshakeTimer);
-            const err = error instanceof Error ? error : new Error('Encrypted connection failed.');
-            conn.status = 'error';
-            conn.error = err.message;
-            if (outgoingConnection === conn && outgoingView) {
-              outgoingView = { ...outgoingView, status: 'error', error: err.message };
-            } else {
-              hostStatuses.set(conn.hostPin, { status: 'error', error: err.message });
-            }
-            failBeforeReady(err);
-            emitChanged();
+            connectionFailed(
+              error instanceof Error ? error : new Error('Encrypted connection failed.'),
+            );
           });
       });
 
       ws.on('error', (error) => {
-        clearTimeout(handshakeTimer);
-        const wasActive = connections.get(conn.hostPin) === conn;
-        const isOutgoing = outgoingConnection === conn;
-        const err = error instanceof Error ? error : new Error('Could not reach host computer.');
-        conn.status = 'error';
-        conn.error = err.message;
-        if (isOutgoing && outgoingView) {
-          outgoingView = { ...outgoingView, status: 'error', error: err.message };
-        } else {
-          const previous = hostStatuses.get(conn.hostPin);
-          const offlineReason = conn.offlineReason ?? previous?.offlineReason;
-          const offlineAt = conn.offlineAt ?? previous?.offlineAt;
-          const keepReconnecting =
-            !closed &&
-            !autoReconnectPaused.has(conn.hostPin) &&
-            state.pairedHosts.some((item) => item.hostPin === conn.hostPin);
-          hostStatuses.set(conn.hostPin, {
-            status: 'error',
-            error: err.message,
-            ...(keepReconnecting && previous?.reconnecting ? { reconnecting: true } : {}),
-            ...(keepReconnecting && previous?.reconnectAttempt !== undefined
-              ? { reconnectAttempt: previous.reconnectAttempt }
-              : {}),
-            ...(offlineReason ? { offlineReason } : {}),
-            ...(offlineAt !== undefined ? { offlineAt } : {}),
-          });
-        }
-        failBeforeReady(new ComputerRemoteRequestError('disconnected', err.message));
-        emitChanged();
-        if (wasActive && !isOutgoing) {
-          scheduleReconnect(conn.hostPin);
-        }
+        connectionFailed(new ComputerRemoteRequestError('port_unreachable', error.message));
       });
 
       ws.on('close', () => {
         conn.queue = conn.queue.finally(() => {
           clearTimeout(handshakeTimer);
+          if (!conn.closed && outgoingConnection === conn) {
+            connectionFailed(new Error('Connection to host computer closed.'));
+            return;
+          }
           if (!conn.closed) {
-            const wasActive = connections.get(conn.hostPin) === conn;
-            const isOutgoing = outgoingConnection === conn;
-            const wasRevoked = conn.status === 'revoked';
+            const wasAuthorized = conn.authorized;
             if (conn.status !== 'revoked' && conn.status !== 'error') {
               conn.status = 'disconnected';
               const previous = hostStatuses.get(conn.hostPin);
@@ -863,16 +893,15 @@ export async function createComputerRemoteClient(options: {
                 ...(offlineAt !== undefined ? { offlineAt } : {}),
               });
             }
-            failBeforeReady(
+            closeConnection(
+              conn,
               new ComputerRemoteRequestError(
                 'disconnected',
                 conn.error ?? 'Connection to host computer closed.',
               ),
             );
             emitChanged();
-            if (wasActive && !isOutgoing && !wasRevoked) {
-              scheduleReconnect(conn.hostPin);
-            }
+            if (wasAuthorized) scheduleReconnect(conn.hostPin);
           }
         });
       });
@@ -973,12 +1002,6 @@ export async function createComputerRemoteClient(options: {
       state: ComputerClientSnapshot;
     }> {
       const invite = decodeComputerInvite(inviteCode);
-      if (invite.expiresAt <= clock()) {
-        throw new ComputerRemoteRequestError(
-          'invite_expired',
-          'This invite has expired. Create a new invite on the host computer.',
-        );
-      }
       const endpoint = validateComputerRemoteEndpoint(invite.endpoint);
       if (outgoingConnection) {
         closeConnection(outgoingConnection, new Error('Replaced by a new pairing request.'));
@@ -996,50 +1019,40 @@ export async function createComputerRemoteClient(options: {
         verificationCode: '',
         status: 'connecting',
       };
-      emitChanged();
-
-      try {
-        const opened = await openEncryptedSocket({
-          hostPin: invite.hostPin,
-          hostName: invite.hostName,
-          endpoint,
-          mode: {
-            kind: 'pair',
-            inviteId: invite.inviteId,
-            inviteToken: invite.token,
-            deviceName: label,
-          },
-        });
-        outgoingConnection = opened.connection;
+      if (invite.expiresAt <= clock()) {
+        const error = new ComputerRemoteRequestError(
+          'invite_expired',
+          'This invite has expired. Create a new invite on the host computer.',
+        );
         outgoingView = {
-          hostPin: invite.hostPin,
-          hostName: invite.hostName,
-          endpoint,
-          verificationCode: opened.verificationCode,
-          status:
-            opened.connection.status === 'pending_approval' ? 'pending_approval' : 'connecting',
-        };
-        emitChanged();
-        return {
-          verificationCode: opened.verificationCode,
-          hostPin: invite.hostPin,
-          hostName: invite.hostName,
-          approved: opened.settled,
-          state: snapshot(),
-        };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Could not pair with host.';
-        outgoingView = {
-          hostPin: invite.hostPin,
-          hostName: invite.hostName,
-          endpoint,
-          verificationCode: '',
+          ...outgoingView,
           status: 'error',
-          error: message,
+          error: error.message,
+          errorCode: error.code,
         };
         emitChanged();
         throw error;
       }
+      emitChanged();
+
+      const opened = await openEncryptedSocket({
+        hostPin: invite.hostPin,
+        hostName: invite.hostName,
+        endpoint,
+        mode: {
+          kind: 'pair',
+          inviteId: invite.inviteId,
+          inviteToken: invite.token,
+          deviceName: label,
+        },
+      });
+      return {
+        verificationCode: opened.verificationCode,
+        hostPin: invite.hostPin,
+        hostName: invite.hostName,
+        approved: opened.settled,
+        state: snapshot(),
+      };
     },
 
     cancelOutgoingPairing(): ComputerClientSnapshot {

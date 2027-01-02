@@ -979,7 +979,7 @@ export class ModelBenchmarkTracker {
         existingRun.assignmentId !== null &&
         worker.assignmentId !== existingRun.assignmentId;
 
-      if (existingRun.awaitingAutoRetry && worker.state !== 'paused') {
+      if (existingRun.awaitingAutoRetry && assignmentChanged) {
         existingRun.awaitingAutoRetry = undefined;
         existingRun.pendingOutcome = undefined;
         existingRun.reworkCount += 1;

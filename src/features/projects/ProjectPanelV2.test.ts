@@ -685,3 +685,38 @@ test('ProjectPanel detail keyboard return path restores exact remounted trigger 
   assert.equal(backed, 1);
   pop();
 });
+
+test('routing rationale shows recent worker decisions and keeps older records readable', () => {
+  const legacy = sampleProject();
+  const render = (project: typeof legacy) =>
+    renderToStaticMarkup(
+      createElement(RoutingRationaleSection, {
+        project,
+        detail: { value: sampleDetail(), error: null, loading: false, retry: NOOP },
+        cleanup: { value: undefined, error: null, loading: true, retry: NOOP },
+        open: true,
+        onToggle: NOOP,
+      }),
+    );
+  assert.doesNotMatch(render(legacy), /Recent dispatches/);
+  const project = sampleProject();
+  project.tasks[0].workers[0].route = {
+    kind: 'chore',
+    level: 'low',
+    levelBy: 'kind',
+    levelWhy: 'A chore is simple.',
+    model: 'Sonnet 5.6',
+    modelBy: 'level',
+    modelWhy: 'Its allowance resets soon.',
+    allowance: { state: 'near-floor', left: 7, resetsAt: Date.parse('2027-01-02T20:00:00+09:00') },
+    others: [],
+    unplaced: 0,
+    at: 123,
+  };
+  const html = render(project);
+  assert.match(html, /Recent dispatches/);
+  assert.match(html, /Font builder · Sonnet 5\.6/);
+  assert.match(html, /Its allowance resets soon\./);
+  assert.match(html, /7% left/);
+  assert.match(html, /Resets/);
+});

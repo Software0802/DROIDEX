@@ -68,7 +68,16 @@ jobs:
           node tools/preview/build.cjs "$SOURCE_SHA" 0
           node tools/preview/build.cjs "$SOURCE_SHA" 0 --probe
       - name: Verify and rehearse without a checkout
-        run: bash tools/preview/cloud-rehearsal.sh "$SOURCE_SHA" 0
+        run: |
+          version="$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")"
+          test "$version" = 45.8.2
+          name="electron-v${version}-darwin-arm64.zip"
+          base="https://github.com/electron/electron/releases/download/v${version}"
+          curl --fail --location --silent --show-error "$base/$name" -o "$RUNNER_TEMP/$name"
+          curl --fail --location --silent --show-error "$base/SHASUMS256.txt" -o "$RUNNER_TEMP/SHASUMS256.txt"
+          (cd "$RUNNER_TEMP" && grep "  $name\$" SHASUMS256.txt | shasum -a 256 -c -)
+          unzip -p "$RUNNER_TEMP/$name" 'Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework' > "$RUNNER_TEMP/electron-reference"
+          ELECTRON_REFERENCE="$RUNNER_TEMP/electron-reference" bash tools/preview/cloud-rehearsal.sh "$SOURCE_SHA" 0
       - name: Upload verified preview
         if: github.event_name == 'push'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

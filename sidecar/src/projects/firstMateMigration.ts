@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   FIRST_MATE_MEMORY_MAX_CHARS,
@@ -42,6 +42,7 @@ import {
   projectHandoffPath,
   projectLastValidPath,
   projectMigrationScope,
+  privateArchiveDocumentSchema,
   projectPrivateArchivePath,
   readProjectRegistry,
   unassignedArchivePath,
@@ -57,9 +58,10 @@ import type { ProjectRecord } from './types.js';
 
 const SHORT_ID_LENGTHS = [8, 12, 16, 20, 24, 32] as const;
 const LEGACY_HANDOFF_FILE = /^lead-handoff-([a-f0-9]{16})\.md$/;
+const ARCHIVE_BACKUP = 'private-archive.json';
 const LEGACY_FROM_MEMORY_REL = join('notes', 'from-memory.md');
 
-export interface LegacyProjectMigrationItem {
+interface LegacyProjectMigrationItem {
   projectId: string;
   projectName: string;
   legacyProjectDir: string;
@@ -88,8 +90,6 @@ export interface ProjectMemoryMigrationPlan {
   instanceId: string;
   projects: LegacyProjectMigrationItem[];
   unassigned: FirstMateUncertainEntry[];
-  /** Snapshot of `.registry.json` prior to migration, restored on rollback. */
-  priorRegistry?: ProjectRegistryDocument;
   /** Project IDs whose directories were freshly allocated by this migration run. */
   newlyAllocatedProjectIds: string[];
 }
@@ -100,7 +100,7 @@ interface BackupManifest {
 }
 
 /** Optional live coordinator hook so migration retires legacy TEAM.md lines without pausing work. */
-export interface LiveProjectMigrationPort {
+interface LiveProjectMigrationPort {
   retireLegacyLeadMemory(
     projectId: string,
     migratedLeadRules: readonly string[],
@@ -115,7 +115,7 @@ export interface LiveProjectMigrationPort {
 }
 
 /** Optional read-only provider for orphaned Library `team`-scoped entries whose Project is unknown. */
-export interface UnassignedLibraryMemorySource {
+interface UnassignedLibraryMemorySource {
   id: string;
   text: string;
   projectId?: string;
@@ -185,6 +185,34 @@ function parseFirstMateMemoryBackToLeadRules(content: string): string[] {
     entries.push(trimmed.replace(/^[-*+]\s+/, '').trim());
   }
   return entries.filter(Boolean);
+}
+
+/** Puts migrated lead rules back and keeps every shared edit made since. */
+function restoreLeadRules(current: string | undefined, original: string): string {
+  if (current === undefined) return original;
+  const before = parseTeam(original);
+  const now = parseTeam(current);
+  if (!before.ok || !now.ok) return current;
+  const { leadRules = [], ...shared } = before.value;
+  if (current === renderTeam(shared)) return original;
+  const added = (now.value.leadRules ?? []).filter((rule) => !leadRules.includes(rule));
+  const restored = [...leadRules, ...added];
+  return restored.length > 0 ? setTeamSection(current, 'leadRules', restored) : current;
+}
+
+async function readArchiveEntries(projectDir: string): Promise<PrivateArchiveEntry[]> {
+  const raw = await readTextIfRegularFile(projectPrivateArchivePath(projectDir));
+  return raw === undefined ? [] : privateArchiveDocumentSchema.parse(JSON.parse(raw)).entries;
+}
+
+/** A renamed Project's directory has moved since its migration was planned. */
+function currentTargetDir(
+  plan: ProjectMemoryMigrationPlan,
+  item: LegacyProjectMigrationItem,
+  registry: ProjectRegistryDocument | undefined,
+): string {
+  const entry = registry?.entries[item.projectId];
+  return entry ? join(plan.projectsRoot, entry.segment) : item.targetDir;
 }
 
 async function readOccupiedDirectoryKeys(
@@ -290,8 +318,7 @@ async function inspectLegacyMigrationPlan(options: ProjectMemoryMigrationOptions
     profileDir: options.profileDir ?? dirname(options.projectsDataDir),
   });
   const projectsRoot = join(resolution.root, 'project');
-  const priorRegistry = await readProjectRegistry(projectsRoot);
-  const workingRegistry = priorRegistry ? structuredClone(priorRegistry) : emptyProjectRegistry();
+  const workingRegistry = (await readProjectRegistry(projectsRoot)) ?? emptyProjectRegistry();
   const occupied = await readOccupiedDirectoryKeys(projectsRoot, workingRegistry);
 
   const records = await loadKnownProjectRecords(options.projectsDataDir);
@@ -348,7 +375,7 @@ async function inspectLegacyMigrationPlan(options: ProjectMemoryMigrationOptions
             `${existingDedicated.content.trimEnd()}\n\n${formatted}`,
           );
         } else {
-          candidateMemory = formatted || existingDedicated?.content || '';
+          candidateMemory = formatted === '' ? (existingDedicated?.content ?? '') : formatted;
         }
       } else {
         uncertainEntries.push({
@@ -507,7 +534,6 @@ async function inspectLegacyMigrationPlan(options: ProjectMemoryMigrationOptions
       instanceId: resolution.instanceId,
       projects,
       unassigned,
-      ...(priorRegistry ? { priorRegistry } : {}),
       newlyAllocatedProjectIds,
     },
   };
@@ -608,6 +634,10 @@ function createProjectMigrationDriver(
             join('dedicated-before', item.projectId, FIRST_MATE_MEMORY_FILE),
           );
         }
+        await recordBackup(
+          projectPrivateArchivePath(item.targetDir),
+          join('dedicated-before', item.projectId, ARCHIVE_BACKUP),
+        );
       }
 
       if (plan.unassigned.length > 0) {
@@ -655,15 +685,24 @@ function createProjectMigrationDriver(
         }
 
         if (item.uncertainEntries.length > 0) {
-          const archiveEntries: PrivateArchiveEntry[] = item.uncertainEntries.map((entry) => ({
-            id: entry.id,
-            source: entry.source,
-            reason: entry.reason,
-            text: entry.text,
-            archivedAt: now,
-            projectId: item.projectId,
-            projectName: item.projectName,
-          }));
+          const archived = await readArchiveEntries(item.targetDir);
+          const archiveEntries: PrivateArchiveEntry[] = [
+            ...archived,
+            ...item.uncertainEntries
+              .filter(
+                ({ source, text }) =>
+                  !archived.some((entry) => entry.source === source && entry.text === text),
+              )
+              .map((entry) => ({
+                id: entry.id,
+                source: entry.source,
+                reason: entry.reason,
+                text: entry.text,
+                archivedAt: now,
+                projectId: item.projectId,
+                projectName: item.projectName,
+              })),
+          ];
           await writeFileAtomically(
             projectPrivateArchivePath(dir),
             `${JSON.stringify({ version: 1, updatedAt: now, entries: archiveEntries }, null, 2)}\n`,
@@ -715,10 +754,9 @@ function createProjectMigrationDriver(
           }
         }
         if (item.uncertainEntries.length > 0) {
-          const rawArchive = await readFile(projectPrivateArchivePath(dir), 'utf8');
-          const parsed = JSON.parse(rawArchive) as { entries?: unknown[] };
-          if ((parsed.entries?.length ?? 0) !== item.uncertainEntries.length) {
-            throw new Error(`Staged private archive count mismatch for ${item.projectId}.`);
+          const kept = new Set((await readArchiveEntries(dir)).map(({ text }) => text));
+          if (item.uncertainEntries.some(({ text }) => !kept.has(text))) {
+            throw new Error(`Staged private archive is incomplete for ${item.projectId}.`);
           }
         }
       }
@@ -749,58 +787,45 @@ function createProjectMigrationDriver(
         const stagedDir = join(stagedProjectsDir, item.targetSegment);
         const liveDir = join(plan.projectsRoot, item.targetSegment);
 
-        // If the target folder already exists on disk, verify ownership before touching it!
-        if (existsSync(liveDir)) {
-          await assertDirectoryWithinRoot(liveDir, plan.projectsRoot);
-          await verifyOwnerMarker(liveDir, PROJECT_OWNER_MARKER_REL, {
-            kind: 'project',
-            id: item.projectId,
-            channel: plan.channel,
-            instanceId: plan.instanceId,
-          });
-        } else {
-          await mkdir(liveDir, { mode: 0o700 });
-          await ensureProjectStateDir(liveDir);
-          await writeOwnerMarker(liveDir, PROJECT_OWNER_MARKER_REL, {
-            kind: 'project',
-            id: item.projectId,
-            instanceId: plan.instanceId,
-            channel: plan.channel,
-            createdAt: item.createdAt,
-          });
-        }
-
-        const target = await readStrictFirstMateFile(firstMateMemoryPath(liveDir), liveDir);
-        if (target?.version !== item.targetVersion && target?.content !== item.candidateMemory)
-          throw new Error(
-            'First Mate memory changed during migration. The newer text was preserved.',
-          );
-        if (!item.overLimit && item.candidateMemory.trim()) {
-          const content = await readFile(firstMateMemoryPath(stagedDir), 'utf8');
-          const { normalized } = validateFirstMateMemoryContent(content);
-          await writeFileAtomically(firstMateMemoryPath(liveDir), normalized);
-          await writeFileAtomically(projectLastValidPath(liveDir), normalized);
-        }
-
-        for (const handoff of item.privateHandoffs) {
-          const stagedHandoff = projectHandoffPath(stagedDir, handoff.hash);
-          if (existsSync(stagedHandoff)) {
+        // A new directory publishes whole. After an interruption it is already in place.
+        if (!existsSync(liveDir)) await rename(stagedDir, liveDir);
+        await assertDirectoryWithinRoot(liveDir, plan.projectsRoot);
+        await verifyOwnerMarker(liveDir, PROJECT_OWNER_MARKER_REL, {
+          kind: 'project',
+          id: item.projectId,
+          channel: plan.channel,
+          instanceId: plan.instanceId,
+        });
+        if (existsSync(stagedDir)) {
+          const target = await readStrictFirstMateFile(firstMateMemoryPath(liveDir), liveDir);
+          if (target?.version !== item.targetVersion && target?.content !== item.candidateMemory)
+            throw new Error(
+              'First Mate memory changed during migration. The newer text was preserved.',
+            );
+          if (!item.overLimit && item.candidateMemory.trim()) {
+            const { normalized } = validateFirstMateMemoryContent(item.candidateMemory);
+            await writeFileAtomically(firstMateMemoryPath(liveDir), normalized);
+            await writeFileAtomically(projectLastValidPath(liveDir), normalized);
+          }
+          for (const { hash } of item.privateHandoffs) {
+            const handoff = await readTextIfRegularFile(projectHandoffPath(stagedDir, hash));
+            if (handoff !== undefined)
+              await writeFileAtomically(projectHandoffPath(liveDir, hash), handoff);
+          }
+          if (item.uncertainEntries.length > 0) {
             await writeFileAtomically(
-              projectHandoffPath(liveDir, handoff.hash),
-              await readFile(stagedHandoff, 'utf8'),
+              projectPrivateArchivePath(liveDir),
+              await readFile(projectPrivateArchivePath(stagedDir), 'utf8'),
             );
           }
-        }
-
-        if (item.uncertainEntries.length > 0) {
-          const stagedArchive = await readFile(projectPrivateArchivePath(stagedDir), 'utf8');
-          await writeFileAtomically(projectPrivateArchivePath(liveDir), stagedArchive);
         }
 
         registry.entries[item.projectId] = {
           projectId: item.projectId,
           segment: item.targetSegment,
-          createdAt: registry.entries[item.projectId]?.createdAt ?? item.createdAt,
+          createdAt: Object.hasOwn(registry.entries, item.projectId)
+            ? registry.entries[item.projectId].createdAt
+            : item.createdAt,
           updatedAt: now,
         };
         await writeProjectRegistry(plan.projectsRoot, registry);
@@ -827,9 +852,9 @@ function createProjectMigrationDriver(
           const legacy = join(item.legacyProjectDir, LEGACY_FROM_MEMORY_REL);
           const backup = join(backupDir, 'projects', item.projectId, LEGACY_FROM_MEMORY_REL);
           const current = await readTextIfRegularFile(legacy);
-          if (current !== undefined && current !== (await readTextIfRegularFile(backup)))
-            throw new Error('Legacy Project history changed during migration.');
-          retiredHandoffs.push('from-memory.md');
+          // Lines added since the backup stay where they are.
+          if (current === (await readTextIfRegularFile(backup)))
+            retiredHandoffs.push('from-memory.md');
         }
         if (item.migratedLeadRules.length === 0 && retiredHandoffs.length === 0) continue;
 
@@ -872,13 +897,17 @@ function createProjectMigrationDriver(
       }
     },
 
-    async rollback({ plan, backupDir }) {
+    async rollback({ plan, backupDir, committedItems }) {
       if (!plan) return;
+      const registry = (await readProjectRegistry(plan.projectsRoot)) ?? emptyProjectRegistry();
       // 1. Restore every backed-up legacy TEAM.md and handoff note verbatim (verifying SHA-256).
       if (backupDir && existsSync(join(backupDir, 'manifest.json'))) {
         const manifest = JSON.parse(
           await readFile(join(backupDir, 'manifest.json'), 'utf8'),
         ) as BackupManifest;
+        const overLimit = new Set(
+          plan.projects.filter((item) => item.overLimit).map((item) => item.projectId),
+        );
         const restoredByProject = new Map<
           string,
           { team?: string; handoffs: { fileName: string; content: string }[] }
@@ -891,24 +920,31 @@ function createProjectMigrationDriver(
           if (actual !== entry.sha256) {
             throw new Error(`Rollback backup verification failed for ${entry.relPath}.`);
           }
-          if (entry.relPath.startsWith('dedicated-before')) {
-            await mkdir(dirname(entry.sourcePath), { recursive: true, mode: 0o700 });
-            await copyFile(backupPath, entry.sourcePath);
-            continue;
-          }
+          if (entry.relPath.startsWith('dedicated-before')) continue;
           const content = await readFile(backupPath, 'utf8');
           const relParts = entry.relPath.split(/[/\\]/);
           if (relParts[0] === 'projects' && relParts[1]) {
             const projectId = relParts[1];
+            // Sources are untouched until every target is committed.
+            if (!committedItems.includes(`project:${projectId}`) || overLimit.has(projectId))
+              continue;
             const bucket = restoredByProject.get(projectId) ?? { handoffs: [] };
             if (relParts[2] === 'TEAM.md') {
-              bucket.team = content;
+              bucket.team = restoreLeadRules(
+                await readTextIfRegularFile(entry.sourcePath),
+                content,
+              );
             } else if (
               relParts[2] === 'notes' &&
               relParts[3] &&
               (LEGACY_HANDOFF_FILE.test(relParts[3]) || relParts[3] === 'from-memory.md')
             ) {
-              bucket.handoffs.push({ fileName: relParts[3], content });
+              // Tidying may have written new lines to this history since.
+              const added = (await readTextIfRegularFile(entry.sourcePath)) ?? '';
+              bucket.handoffs.push({
+                fileName: relParts[3],
+                content: added.includes(content.trimEnd()) ? added : `${content}${added}`,
+              });
             } else {
               await mkdir(dirname(entry.sourcePath), { recursive: true, mode: 0o700 });
               await writeFileAtomically(entry.sourcePath, content);
@@ -935,13 +971,14 @@ function createProjectMigrationDriver(
         }
       }
 
-      // 2. Remove freshly created dedicated project directories & unassigned archive safely.
+      // 2. Move new directories into the backup. Undo this migration's writes in older ones.
       const newlyAllocated = new Set(plan.newlyAllocatedProjectIds);
       for (const item of plan.projects) {
-        if (!existsSync(item.targetDir)) continue;
+        const targetDir = currentTargetDir(plan, item, registry);
+        if (!existsSync(targetDir)) continue;
         try {
-          await assertDirectoryWithinRoot(item.targetDir, plan.projectsRoot);
-          await verifyOwnerMarker(item.targetDir, PROJECT_OWNER_MARKER_REL, {
+          await assertDirectoryWithinRoot(targetDir, plan.projectsRoot);
+          await verifyOwnerMarker(targetDir, PROJECT_OWNER_MARKER_REL, {
             kind: 'project',
             id: item.projectId,
             channel: plan.channel,
@@ -950,21 +987,28 @@ function createProjectMigrationDriver(
         } catch {
           continue;
         }
-        if (newlyAllocated.has(item.projectId)) {
-          await rm(item.targetDir, { recursive: true, force: true });
-        } else {
-          // Directory existed before migration: remove only files created by this migration if no prior backup.
-          const hadPriorDedicated =
-            backupDir !== undefined &&
-            existsSync(join(backupDir, 'dedicated-before', item.projectId, FIRST_MATE_MEMORY_FILE));
-          if (!hadPriorDedicated) {
-            await rm(firstMateMemoryPath(item.targetDir), { force: true });
-            await rm(projectLastValidPath(item.targetDir), { force: true });
+        if (newlyAllocated.has(item.projectId) && backupDir) {
+          const undone = join(backupDir, 'undone');
+          await mkdir(undone, { recursive: true, mode: 0o700 });
+          await rename(targetDir, join(undone, item.projectId));
+          Reflect.deleteProperty(registry.entries, item.projectId);
+          continue;
+        }
+        const before = join(backupDir ?? '', 'dedicated-before', item.projectId);
+        const memory = await readTextIfRegularFile(firstMateMemoryPath(targetDir));
+        // An edit made since the migration is newer than the backup.
+        if (!item.overLimit && memory !== undefined && memory === item.candidateMemory) {
+          const previous = await readTextIfRegularFile(join(before, FIRST_MATE_MEMORY_FILE));
+          for (const file of [firstMateMemoryPath(targetDir), projectLastValidPath(targetDir)]) {
+            if (previous === undefined) await rm(file, { force: true });
+            else await writeFileAtomically(file, previous);
           }
-          await rm(projectPrivateArchivePath(item.targetDir), { force: true });
-          for (const handoff of item.privateHandoffs) {
-            await rm(projectHandoffPath(item.targetDir, handoff.hash), { force: true });
-          }
+        }
+        const archive = await readTextIfRegularFile(join(before, ARCHIVE_BACKUP));
+        if (archive === undefined) await rm(projectPrivateArchivePath(targetDir), { force: true });
+        else await writeFileAtomically(projectPrivateArchivePath(targetDir), archive);
+        for (const handoff of item.privateHandoffs) {
+          await rm(projectHandoffPath(targetDir, handoff.hash), { force: true });
         }
       }
 
@@ -972,12 +1016,6 @@ function createProjectMigrationDriver(
         await rm(unassignedArchivePath(plan.projectsRoot), { force: true }).catch(() => undefined);
       }
 
-      const registry = (await readProjectRegistry(plan.projectsRoot)) ?? emptyProjectRegistry();
-      for (const item of plan.projects) {
-        const prior = plan.priorRegistry?.entries[item.projectId];
-        if (prior) registry.entries[item.projectId] = prior;
-        else delete registry.entries[item.projectId];
-      }
       await writeProjectRegistry(plan.projectsRoot, registry);
       await options.liveProjects?.refreshFirstMateRegistry();
     },
@@ -1022,6 +1060,20 @@ export async function migrateProjectMemoryToDedicatedRoot(
         );
       }
     }
+    if (
+      existing?.plan &&
+      ['backup', 'stage', 'verify', 'commit'].includes(existing.stage) &&
+      existing.committedItems.length === 0
+    ) {
+      // Nothing is published yet, so memory edited since the interruption starts a new plan.
+      const { plan } = await inspectLegacyMigrationPlan(options);
+      const versions = (items: LegacyProjectMigrationItem[]) =>
+        JSON.stringify(
+          items.map((item) => [item.projectId, item.sourceTeamVersion, item.targetVersion]),
+        );
+      if (versions(plan.projects) !== versions(existing.plan.projects))
+        await migrator.rollback(options.hooks, 'Project memory changed after an interruption');
+    }
     return await migrator.runOrResume({
       hooks: options.hooks,
       rollbackOnError: options.rollbackOnError ?? false,
@@ -1050,46 +1102,19 @@ export async function undoProjectMemoryMigration(
       projectMigrationScope(options.projectId),
     );
     const previous = await migrator.readCheckpoint();
-    if (previous?.stage === 'completed' && previous.plan && previous.backupDir) {
+    if (previous?.stage === 'completed' && previous.plan) {
+      const registry = await readProjectRegistry(join(resolution.root, 'project'));
       for (const item of previous.plan.projects) {
-        if (!existsSync(item.targetDir)) {
-          throw new Error(
-            'The Project memory directory moved. The migration backup is still available.',
-          );
-        }
-        const target = await readStrictFirstMateFile(
-          firstMateMemoryPath(item.targetDir),
-          item.targetDir,
-        );
+        const targetDir = currentTargetDir(previous.plan, item, registry);
+        const target = await readStrictFirstMateFile(firstMateMemoryPath(targetDir), targetDir);
         const expected =
           !item.overLimit && item.candidateMemory.trim()
             ? fileVersion(item.candidateMemory)
             : item.targetVersion;
         if (target?.version !== expected) {
           throw new Error(
-            'First Mate memory was edited after migration. The newer version was preserved.',
+            'First Mate memory was edited after migration. The newer version was preserved. Export a private backup instead.',
           );
-        }
-        if (item.sourceTeamPath) {
-          const original = await readTextIfRegularFile(
-            join(previous.backupDir, 'projects', item.projectId, 'TEAM.md'),
-          );
-          if (original === undefined) throw new Error('The legacy memory backup is missing.');
-          const parsed = parseTeam(original);
-          const retired =
-            !item.overLimit && item.migratedLeadRules.length > 0 && parsed.ok
-              ? renderTeam({
-                  rules: parsed.value.rules,
-                  decisions: parsed.value.decisions,
-                  routing: parsed.value.routing,
-                })
-              : original;
-          const current = await readTextIfRegularFile(item.sourceTeamPath);
-          if (current !== retired) {
-            throw new Error(
-              'Shared Project memory was edited after migration. The newer version was preserved.',
-            );
-          }
         }
       }
     }

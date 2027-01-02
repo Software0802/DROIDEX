@@ -94,6 +94,7 @@ import {
   buildResumedSession,
   createInteractionModeForCommand,
   createFreshProviderSession,
+  onFreshProviderSession,
   createModelDefaultsForProvider,
   requireAutonomyForCommand,
   resumeHandle,
@@ -1203,10 +1204,9 @@ export class SessionLifecycle {
       pendingMcpServers = mcp.servers;
       if (mcp.validateWorkspace) await mcp.validateWorkspace(historical?.cwd ?? '');
       const projectTools = mcp.projectRole && projectToolSet(mcp.projectRole);
-      // A Codex thread keeps the tools it started with, even after its Project
-      // is archived or deleted; with another set it would act on the Project
-      // through tools DROIDEX no longer answers.
       const formerLead = historical && projectToolRole(historical) === 'lead' && !projectTools;
+      // A Codex thread keeps the tools it started with. With another set it would
+      // act on the Project through tools DROIDEX no longer answers.
       if (kind === 'codex' && !formerLead && historical?.projectTools !== projectTools)
         throw new Error(
           historical?.projectTools
@@ -1255,9 +1255,9 @@ export class SessionLifecycle {
       const session = droidSessionOf(providerSession);
       const summary = await this.resumedSummary(session, {
         requireCurrent: requireCurrentResume,
-        historical,
+        historical: formerLead ? onFreshProviderSession(historical, providerSession) : historical,
         appSessionId,
-        providerSessionId: providerSession.providerSessionId,
+        providerSessionId: formerLead ? providerSession.providerSessionId : providerSessionId,
         isCurrent: () => !d.isShutdownStarted() && pendingSession === providerSession,
       });
       // A closed settings write must settle before registration changes its target.

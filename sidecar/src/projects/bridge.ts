@@ -929,7 +929,7 @@ async function runCommand(
         projects.read(command.projectId);
         const preview = await previewProjectMemoryMigration({
           projectsDataDir: projects.firstMate.projectsDataDir(),
-          profileDir: projects.firstMate.directory.resolution.profileDir,
+          ...projects.firstMate.directory.rootOptions,
           projectId: command.projectId,
         });
         return {
@@ -947,7 +947,7 @@ async function runCommand(
           projects.read(command.projectId);
           const options = {
             projectsDataDir: projects.firstMate.projectsDataDir(),
-            ...directory.resolution,
+            ...directory.rootOptions,
             lease,
             projectId: command.projectId,
             liveProjects,
@@ -965,7 +965,7 @@ async function runCommand(
           projects.read(command.projectId);
           return downgradeProjectMemoryToLegacy({
             projectsDataDir: projects.firstMate.projectsDataDir(),
-            profileDir: directory.resolution.profileDir,
+            ...directory.rootOptions,
             lease: directory.activeLease(),
             projectId: command.projectId,
           });

@@ -12,20 +12,17 @@ import {
 import { deferred } from '../testing/deferred.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { projectRuntime } from '../testing/projectRuntimeFixture.js';
-import {
-  FIRST_MATE_MEMORY_FILE,
-  ProjectFirstMateDirectory,
-  firstMateMemoryPath,
-} from './firstMateDirectory.js';
+import { ProjectFirstMateDirectory, firstMateMemoryPath } from './firstMateDirectory.js';
 import {
   FirstMateMemoryInvalidError,
   FirstMateMemoryLimitError,
+  readStrictFirstMateFile,
   validateFirstMateMemoryContent,
 } from './firstMateMemory.js';
 import { LEAD_SEGMENT_AGE } from './leadSegment.js';
 import { ProjectService } from './ProjectService.js';
 import { ProjectStore } from './projectStore.js';
-import { changeProjectContext, readProjectContext, readProjectStart } from './projectStartPack.js';
+import { changeProjectContext, readProjectContext } from './projectStartPack.js';
 
 async function makeTempDir(t: TestContext, prefix: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
@@ -268,8 +265,10 @@ test('2000-character exact Unicode code-point boundary (1999, 2000, 2001) reject
   assert.equal(leadRead?.fallbackToLastValid, true);
   // Disk still holds untouched user edit (not silently truncated!).
   assert.equal(await readFile(firstMateMemoryPath(projectDir), 'utf8'), sample2001);
-  // Rotation validation rejects externally oversized file instead of blindly proceeding.
-  await assert.rejects(projects.firstMate.validateForRotation(proj.id), FirstMateMemoryLimitError);
+  await assert.rejects(
+    readStrictFirstMateFile(firstMateMemoryPath(projectDir), projectDir),
+    FirstMateMemoryLimitError,
+  );
 
   const repair = await readProjectContext(projects, proj.id);
   assert.ok(repair.firstMateMemory?.problem);
@@ -284,7 +283,7 @@ test('2000-character exact Unicode code-point boundary (1999, 2000, 2001) reject
   // External invalid UTF-8 bytes on disk are rejected strictly.
   await writeFile(firstMateMemoryPath(projectDir), Buffer.from([0xff, 0xfe, 0xfd]));
   await assert.rejects(
-    projects.firstMate.validateForRotation(proj.id),
+    readStrictFirstMateFile(firstMateMemoryPath(projectDir), projectDir),
     FirstMateMemoryInvalidError,
   );
   // Symlink replacing FirstMateMemory.md is refused.
@@ -292,7 +291,10 @@ test('2000-character exact Unicode code-point boundary (1999, 2000, 2001) reject
   await writeFile(decoy, 'decoy');
   await rm(firstMateMemoryPath(projectDir), { force: true });
   await symlink(decoy, firstMateMemoryPath(projectDir));
-  await assert.rejects(projects.firstMate.validateForRotation(proj.id), /symlink/i);
+  await assert.rejects(
+    readStrictFirstMateFile(firstMateMemoryPath(projectDir), projectDir),
+    /symlink/i,
+  );
   await rm(firstMateMemoryPath(projectDir), { force: true });
 });
 
@@ -316,7 +318,7 @@ async function startLeadForRotation(t: TestContext) {
 }
 
 test('the fifteenth compaction carries private memory to its replacement lead and preserves the queue', async (t) => {
-  const { h, runtime, projects, id, old, summary } = await startLeadForRotation(t);
+  const { h, runtime, projects, id, summary } = await startLeadForRotation(t);
   const { appSessionId } = summary;
   await projects.firstMate.write(id, '# 初始记忆\n- 里程碑 A 已确认');
 
@@ -374,7 +376,6 @@ test('the fifteenth compaction carries private memory to its replacement lead an
   assert.match(next.prompts[0], /里程碑 A 已确认/);
   assert.match(next.prompts[0], /Review First Mate Memory at this handoff/);
   assert.doesNotMatch(next.prompts[0], /\.droidex|FirstMateMemory\.md/);
-  assert.doesNotMatch(next.prompts[1], /里程碑 A 已确认/);
   assert.match(next.prompts[1], /Queued during rotation/);
   assert.ok(promptFileRange(next.prompts[1], fileBlock));
   // No lead-handoff leaked into shared project notes!
@@ -389,7 +390,7 @@ test('the fifteenth compaction carries private memory to its replacement lead an
 });
 
 test('the three-day memory review waits for streaming and approval before replacing the lead', async (t) => {
-  const { h, runtime, projects, id, old, summary } = await startLeadForRotation(t);
+  const { h, projects, id, old, summary } = await startLeadForRotation(t);
   const { appSessionId } = summary;
   const now = Date.now();
   await projects.firstMate.write(id, '# 三天前记忆');

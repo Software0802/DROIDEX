@@ -13,7 +13,7 @@ import type {
   SessionSummary,
   ProviderKind,
 } from '@droidex/protocol';
-import type { Provider, ProviderResumeInput } from './providers/session.js';
+import type { Provider, ProviderResumeInput, ProviderSession } from './providers/session.js';
 import { DEFAULT_PROVIDER } from './providers/providerKind.js';
 import { normalizeAutonomy, stringValue } from './values.js';
 
@@ -329,7 +329,8 @@ export function createFreshProviderSession(
   settings: ProviderResumeInput,
   mcpServers: Parameters<Provider['create']>[0]['mcpServers'],
 ) {
-  const { resumeId: _resumeId, ...fresh } = settings;
+  const fresh = { ...settings };
+  delete fresh.resumeId;
   return provider.create({
     ...fresh,
     freshConversation: true,
@@ -338,4 +339,26 @@ export function createFreshProviderSession(
     interactionMode: historical.interactionMode,
     mcpServers,
   });
+}
+
+/** Binds the chat to its new conversation, so a later resume never reopens the old one. */
+export function onFreshProviderSession(
+  historical: SessionSummary,
+  session: ProviderSession,
+): SessionSummary {
+  const kept = { ...historical };
+  delete kept.resumeId;
+  delete kept.contextAccuracy;
+  return {
+    ...kept,
+    providerSessionId: session.providerSessionId,
+    ...(session.resumeId ? { resumeId: session.resumeId } : {}),
+    compactedFromProviderSessionIds: [
+      ...new Set([
+        ...(historical.compactedFromProviderSessionIds ?? []),
+        historical.providerSessionId ?? historical.appSessionId,
+      ]),
+    ],
+    contextTokens: 0,
+  };
 }

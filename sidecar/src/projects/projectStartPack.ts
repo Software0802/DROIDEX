@@ -73,7 +73,7 @@ function projectStartItems(content: string | undefined, global: string) {
     item({ kind: 'instructions', title: 'Instructions', text: rules.text }),
     item({ kind: 'memory', title: 'Feature decision titles', text: decisions.text }),
   ];
-  if (lead?.text)
+  if (lead.text)
     items.push(item({ kind: 'instructions', title: 'Lead instructions', text: lead.text }));
   if (global && memoryBytes(global) <= MEMORY_BUDGET.global)
     items.push(item({ kind: 'global', title: 'Global memory', text: global }));
@@ -82,7 +82,7 @@ function projectStartItems(content: string | undefined, global: string) {
       kind: 'index',
       title: 'What it can open',
       text:
-        rules.omitted || lead?.omitted || decisions.omitted
+        rules.omitted || lead.omitted || decisions.omitted
           ? `Project startup memory reached its limit. Before working, use read_team (file: team) to read the full Project instructions and decision titles.\n\n${LOOKUP}`
           : LOOKUP,
     }),
@@ -140,12 +140,12 @@ export async function readProjectContext(
     yours: false,
   };
 
-  const { file, problems, invalid, usage, proposal, cleanup, preview } = memoryState;
+  const { file, problems, usage, proposal, cleanup, preview } = memoryState;
   const parsed = file && parseTeam(file.content);
   const team = parsed?.ok ? parsed.value : undefined;
-  const hasLegacyHandoffs = files.some(({ path }) => isPrivateLegacyProjectNote(path));
+  const hasLegacyHandoffs = files.some(({ path }) => path.startsWith('notes/lead-handoff-'));
   const firstMateMemory = await projects.firstMate?.readForUser(projectId, {
-    migrationNeeded: (team?.leadRules?.length ?? 0) > 0 || hasLegacyHandoffs || invalid,
+    migrationNeeded: (team?.leadRules?.length ?? 0) > 0 || hasLegacyHandoffs,
   });
   const entries = team?.decisions.map(readMemoryEntry) ?? [];
   const memory = entries.map(({ text }) => text);

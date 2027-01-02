@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -19,6 +19,7 @@ import {
 } from './firstMateMigration.js';
 import { renderTeam } from './formats.js';
 import { ProjectService } from './ProjectService.js';
+import { readProjectContext } from './projectStartPack.js';
 
 async function tempEnv(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'droidex-fm-mig-'));
@@ -423,6 +424,7 @@ test('project bridge exposes preview, run, undo, and downgrade migration command
   assert.equal(runReply.type, 'project.memory_migration.result');
   assert.equal(runReply.ok, true);
   assert.equal(runReply.outcome?.status, 'completed');
+  assert.match((await service.firstMate.readForUser(proj.id)).content, /Bridge migration rule/);
 
   const restarted = createProjectCommandHandler(
     async () => ({ projects: service, runtime: {} as never }),
@@ -454,4 +456,120 @@ test('project bridge exposes preview, run, undo, and downgrade migration command
   assert.equal(undoReply.type, 'project.memory_migration.result');
   assert.equal(undoReply.ok, true);
   assert.equal(undoReply.outcome?.status, 'undone');
+});
+
+async function migratable(t: TestContext) {
+  const { home, profileDir, projectsDataDir, workspace } = await tempEnv(t);
+  const dedicatedOpts = { home, platform: 'darwin' as const, env: {}, profileDir };
+  const service = await ProjectService.open(projectsDataDir, () => undefined, undefined, {
+    dedicatedRoot: dedicatedOpts,
+  });
+  const { id } = await service.create({
+    name: 'Synthetic',
+    goal: 'Keep every edit',
+    cwd: workspace,
+    lead: { provider: 'droid' },
+  });
+  // Projects from before private memory have no directory of their own yet.
+  await service.firstMate.onProjectDeleted(id);
+  const folder = join(projectsDataDir, id);
+  const team = (rules: string[], leadRules: string[]) =>
+    writeFile(
+      join(folder, 'TEAM.md'),
+      renderTeam({ rules, leadRules, decisions: [], routing: [] }),
+    );
+  await team(['Shared rule'], ['Private one']);
+  const options = {
+    ...dedicatedOpts,
+    projectsDataDir,
+    projectId: id,
+    liveProjects: service.firstMate.liveMigrationPort(),
+  };
+  const interruptAt = (at: MigrationStage) =>
+    assert.rejects(
+      migrateProjectMemoryToDedicatedRoot({
+        ...options,
+        hooks: {
+          onBeforeStage(stage) {
+            if (stage === at) throw new MigrationInterruptedError(stage);
+          },
+        },
+      }),
+      MigrationInterruptedError,
+    );
+  const teamText = async () => (await service.readFile(id, 'TEAM.md')).content;
+  return { home, service, id, folder, team, options, interruptAt, teamText };
+}
+
+test('an interrupted migration picks up memory edited before it resumes', async (t) => {
+  for (const stage of ['backup', 'stage', 'verify', 'commit', 'retire_source'] as const) {
+    const p = await migratable(t);
+    await p.interruptAt(stage);
+    if (stage !== 'retire_source') await p.team(['Shared rule'], ['Private one', 'Private two']);
+    const run = await migrateProjectMemoryToDedicatedRoot(p.options);
+    assert.equal(run.status, 'completed', stage);
+    const { content } = await p.service.firstMate.readForUser(p.id);
+    assert.match(content, /Private one/, stage);
+    if (stage !== 'retire_source') assert.match(content, /Private two/, stage);
+    assert.doesNotMatch(await p.teamText(), /Private/, stage);
+  }
+});
+
+test('undo works after a rename and keeps shared rules edited since the migration', async (t) => {
+  const p = await migratable(t);
+  await migrateProjectMemoryToDedicatedRoot(p.options);
+  await p.team(['Shared rule', 'Added later'], []);
+  await p.service.rename(p.id, 'Renamed');
+  const undone = await undoProjectMemoryMigration(p.options);
+  assert.equal(undone.status, 'undone');
+  assert.match(await p.teamText(), /Shared rule[^]*Added later[^]*Private one/);
+  assert.equal(await p.service.firstMate.readForLead(p.id), undefined);
+  await p.service.firstMate.write(p.id, 'Written after undo');
+  assert.equal(
+    (await migrateProjectMemoryToDedicatedRoot(p.options)).status,
+    'completed',
+    'migrates again after undo',
+  );
+  assert.match(
+    (await p.service.firstMate.readForUser(p.id)).content,
+    /Written after undo[^]*Private one/,
+  );
+});
+
+test('a second migration adds to the private archive and its undo keeps the first', async (t) => {
+  const p = await migratable(t);
+  const history = join(p.folder, 'notes', 'from-memory.md');
+  const archive = async () => {
+    const { entries = [] } = (await p.service.firstMate.directory.readPrivateArchive(p.id)) ?? {};
+    return entries.map(({ text }) => text);
+  };
+  await mkdir(join(p.folder, 'notes'), { recursive: true });
+  await writeFile(history, '- First archived\n');
+  await migrateProjectMemoryToDedicatedRoot(p.options);
+  assert.deepEqual(await archive(), ['First archived']);
+
+  await writeFile(history, '- Second archived\n');
+  assert.equal(
+    (await readProjectContext(p.service, p.id)).firstMateMemory?.migrationNeeded,
+    undefined,
+  );
+  await p.team(['Shared rule'], ['Private two']);
+  await migrateProjectMemoryToDedicatedRoot(p.options);
+  assert.deepEqual(await archive(), ['First archived', 'Second archived']);
+
+  await writeFile(history, '- Moved out later\n');
+  await undoProjectMemoryMigration(p.options);
+  assert.deepEqual(await archive(), ['First archived']);
+  assert.match(await p.teamText(), /Private two/);
+  assert.equal(await readFile(history, 'utf8'), '- Second archived\n- Moved out later\n');
+  assert.match((await p.service.firstMate.readForUser(p.id)).content, /^- Private one$/);
+});
+
+test('deleting a Project deletes its migration copies too', async (t) => {
+  const p = await migratable(t);
+  await migrateProjectMemoryToDedicatedRoot(p.options);
+  const copies = join(p.home, '.droidex', '.migration');
+  assert.notDeepEqual(await readdir(copies), []);
+  await p.service.delete(p.id);
+  assert.deepEqual(await readdir(copies), []);
 });

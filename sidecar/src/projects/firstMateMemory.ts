@@ -5,7 +5,11 @@ import {
   normalizeFirstMateMemoryText,
   type FirstMateMemoryView,
 } from '@droidex/protocol';
-import { assertRegularFileWithin, migrationStatePath } from '../dedicatedDir/index.js';
+import {
+  assertRegularFileWithin,
+  migrationStatePath,
+  removeMigration,
+} from '../dedicatedDir/index.js';
 import { errMsg } from '../errors.js';
 import { writeFileAtomically } from './atomicWrite.js';
 import { parseTeam, renderTeam, setTeamSection } from './formats.js';
@@ -22,7 +26,7 @@ import { fileVersion, type ProjectFolder } from './projectFolder.js';
 import type { ProjectRecord } from './types.js';
 
 /** Hard byte cap before decoding `FirstMateMemory.md` so adversarial huge files never OOM. */
-export const MAX_FIRST_MATE_READ_BYTES = 64 * 1024;
+const MAX_FIRST_MATE_READ_BYTES = 64 * 1024;
 export const EMPTY_FIRST_MATE_VERSION = fileVersion('');
 
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -192,29 +196,6 @@ export class FirstMateMemoryStore {
   }
 
   /**
-   * Validates that the current on-disk `FirstMateMemory.md` (if present) is owned, valid UTF-8,
-   * and within the 2,000 Unicode code-point ceiling before periodic rotation proceeds.
-   */
-  async validateForRotation(
-    projectId: string,
-    checkCurrent?: () => void,
-  ): Promise<{ content: string; version: string; chars: number }> {
-    checkCurrent?.();
-    this.port.leadRecord(projectId);
-    await this.directory.refreshRegistry();
-    checkCurrent?.();
-    const projectDir = this.directory.projectDirOf(projectId);
-    if (!projectDir) {
-      return { content: '', version: EMPTY_FIRST_MATE_VERSION, chars: 0 };
-    }
-    await this.directory.verifyProjectDirectory(projectId, projectDir);
-    checkCurrent?.();
-    const read = await readStrictFirstMateFile(firstMateMemoryPath(projectDir), projectDir);
-    checkCurrent?.();
-    return read ?? { content: '', version: EMPTY_FIRST_MATE_VERSION, chars: 0 };
-  }
-
-  /**
    * Reads the user-facing Project Memory Settings view (never called by workers, Bots,
    * ordinary chats, or other Projects).
    */
@@ -229,7 +210,7 @@ export class FirstMateMemoryStore {
     const migrationStage = await this.migrationStage(projectId);
     const canUndoMigration = migrationStage === 'completed';
     const migrationNeeded =
-      options?.migrationNeeded ||
+      options?.migrationNeeded === true ||
       (migrationStage !== undefined &&
         migrationStage !== 'completed' &&
         migrationStage !== 'rolled_back');
@@ -462,6 +443,8 @@ export class FirstMateMemoryStore {
 
   async onProjectDeleted(projectId: string): Promise<void> {
     await this.directory.deleteProjectDirectory(projectId);
+    const { root } = this.directory.resolution;
+    await removeMigration(root, 'project', projectMigrationScope(projectId));
   }
 
   private async migrationStage(projectId: string): Promise<string | undefined> {

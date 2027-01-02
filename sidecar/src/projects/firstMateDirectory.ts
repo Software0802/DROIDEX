@@ -23,13 +23,13 @@ import { fileVersion } from './projectFolder.js';
 import { writeFileAtomically } from './atomicWrite.js';
 
 export const FIRST_MATE_MEMORY_FILE = 'FirstMateMemory.md';
-export const PROJECT_STATE_DIR = '.state';
+const PROJECT_STATE_DIR = '.state';
 export const PROJECT_OWNER_MARKER_REL = join(PROJECT_STATE_DIR, 'owner.json');
-export const PROJECT_LAST_VALID_REL = join(PROJECT_STATE_DIR, 'last-valid.md');
-export const PROJECT_PRIVATE_ARCHIVE_REL = join(PROJECT_STATE_DIR, 'private-archive.json');
-export const PROJECT_REGISTRY_FILE = '.registry.json';
+const PROJECT_LAST_VALID_REL = join(PROJECT_STATE_DIR, 'last-valid.md');
+const PROJECT_PRIVATE_ARCHIVE_REL = join(PROJECT_STATE_DIR, 'private-archive.json');
+const PROJECT_REGISTRY_FILE = '.registry.json';
 export const UNASSIGNED_DIR = '.unassigned';
-export const UNASSIGNED_ARCHIVE_FILE = 'unassigned-memory.json';
+const UNASSIGNED_ARCHIVE_FILE = 'unassigned-memory.json';
 
 export function projectMigrationScope(projectId?: string): string | undefined {
   return projectId === undefined ? undefined : fileVersion(projectId);
@@ -71,7 +71,7 @@ const privateArchiveEntrySchema = z
   })
   .strict();
 
-const privateArchiveDocumentSchema = z
+export const privateArchiveDocumentSchema = z
   .object({
     version: z.literal(1),
     updatedAt: z.number().int().nonnegative().safe(),
@@ -85,7 +85,7 @@ export type ProjectRegistryDocument = z.infer<typeof registrySchema>;
 export type PrivateArchiveEntry = z.infer<typeof privateArchiveEntrySchema>;
 export type PrivateArchiveDocument = z.infer<typeof privateArchiveDocumentSchema>;
 
-export const projectStateDir = (projectDir: string) => join(projectDir, PROJECT_STATE_DIR);
+const projectStateDir = (projectDir: string) => join(projectDir, PROJECT_STATE_DIR);
 export const firstMateMemoryPath = (projectDir: string) => join(projectDir, FIRST_MATE_MEMORY_FILE);
 export const projectLastValidPath = (projectDir: string) =>
   join(projectDir, PROJECT_LAST_VALID_REL);
@@ -95,8 +95,7 @@ export const projectHandoffPath = (projectDir: string, hash: string) => {
   if (!/^[a-f0-9]{16}$/.test(hash)) throw new Error('Invalid private handoff identifier.');
   return join(projectDir, PROJECT_STATE_DIR, `handoff-${hash}.md`);
 };
-export const projectRegistryPath = (projectsRoot: string) =>
-  join(projectsRoot, PROJECT_REGISTRY_FILE);
+const projectRegistryPath = (projectsRoot: string) => join(projectsRoot, PROJECT_REGISTRY_FILE);
 export const unassignedArchivePath = (projectsRoot: string) =>
   join(projectsRoot, UNASSIGNED_DIR, UNASSIGNED_ARCHIVE_FILE);
 
@@ -159,18 +158,20 @@ export class ProjectFirstMateDirectory {
     private readonly ownedLease: DedicatedRootLease | undefined,
     private readonly externalLease: DedicatedRootLease | undefined,
     registry: ProjectRegistryDocument,
-    home: string,
+    readonly rootOptions: DedicatedRootOptions,
   ) {
     this.projectsRoot = join(resolution.root, 'project');
     this.registry = registry;
-    this.home = home;
+    this.home = rootOptions.home ?? homedir();
   }
 
   static async open(
     options: ProjectFirstMateDirectoryOptions = {},
   ): Promise<ProjectFirstMateDirectory> {
     const resolution = resolveDedicatedRoot(options);
-    const home = options.home ?? homedir();
+    const rootOptions: ProjectFirstMateDirectoryOptions = { ...options };
+    delete rootOptions.lease;
+    delete rootOptions.holdLock;
     const ownedLease =
       options.holdLock && !options.lease ? await acquireDedicatedRootLock(resolution) : undefined;
     const projectsRoot = join(resolution.root, 'project');
@@ -197,7 +198,13 @@ export class ProjectFirstMateDirectory {
           if (!options.lease && !ownedLease) await lease.release();
         }
       }
-      return new ProjectFirstMateDirectory(resolution, ownedLease, options.lease, registry, home);
+      return new ProjectFirstMateDirectory(
+        resolution,
+        ownedLease,
+        options.lease,
+        registry,
+        rootOptions,
+      );
     } catch (error) {
       await ownedLease?.release();
       throw error;

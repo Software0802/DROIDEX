@@ -175,26 +175,18 @@ export class ProjectLeadContinuity {
             tidyFailure = errMsg(error);
           }
           if (!canRotate()) return;
-          if (tidyFailure) {
-            await this.noteFailure(
-              id,
-              `Project memory could not be tidied; keeping the current session and previous valid memory: ${tidyFailure}`,
-            );
-            // Scheduled rotation aborts on memory organization failure so the original
-            // session and previous valid FirstMateMemory.md remain intact.
-            if (!emergency) return receipt;
-          } else {
-            await this.projects.leadSessions.editLeadSegment(
-              projectId,
-              summary,
-              canRotate,
-              (state) => ({
-                ...state,
-                tidyFinished: true,
-                handoffNote,
-              }),
-            );
-          }
+          await this.projects.leadSessions.editLeadSegment(
+            projectId,
+            summary,
+            canRotate,
+            (state) => ({
+              ...state,
+              tidyFinished: true,
+              handoffNote,
+            }),
+          );
+          if (tidyFailure && canRotate())
+            await this.noteFailure(id, `Project memory could not be tidied: ${tidyFailure}`);
           if (!canRotate()) return;
         }
         try {

@@ -9,7 +9,7 @@ import { objectValue, stringValue } from '../values.js';
 import { gatePrompts, type GateApproval } from './gateApproval.js';
 import { shellCommands, type ShellCommand } from './gateNet.js';
 
-export const FIRST_MATE_BLOCK_REASON =
+const FIRST_MATE_BLOCK_REASON =
   'Blocked: Project private memory is restricted to its active Project lead session.';
 
 export interface FirstMateMemoryBlock {
@@ -89,7 +89,7 @@ function matchesGlob(pattern: string, name: string): boolean {
 
 /**
  * Returns true if `candidate` (including globs and symlink hops) points at or recursively
- * traverses any Project private memory root or `FirstMateMemory.md`.
+ * traverses any Project private memory root.
  */
 export function pathReachesFirstMateMemory(
   candidate: string,
@@ -101,7 +101,6 @@ export function pathReachesFirstMateMemory(
 ): boolean {
   if (!candidate || candidate.length > 4_096 || depth > 8) return false;
   const cleaned = localPath(candidate);
-  if (namesFirstMateFile(cleaned)) return true;
 
   const expanded = cleaned.replace(/^~(?=[\\/]|$)/, home);
   const parts = resolve(from, expanded).split(sep);
@@ -171,6 +170,8 @@ const TAKES_ALL = new Set(
   ),
 );
 const SEARCHES_HERE = new Set(['find', 'fd', 'rg', 'ag', 'ack', 'du', 'tree', 'ls']);
+// These take the file name as text to look for or record.
+const TAKES_TEXT = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'git', 'gh', 'echo']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'eval']);
 const BEFORE_A_PROGRAM = new Set(
   'sudo env command time nohup exec nice caffeinate xargs if then elif else while until do { !'.split(
@@ -229,7 +230,7 @@ function shellReachesFirstMate(
     for (const word of [...expanded, ...expandedTargets]) {
       const [, name, value] = /^([a-z_]\w*)=(.*)$/is.exec(word) ?? [];
       if (name) variables.set(name, value);
-      if (namesFirstMateFile(word)) return true;
+      if (!TAKES_TEXT.has(program) && !/\s/.test(word) && namesFirstMateFile(word)) return true;
       if (
         pathsIn(word).some((candidate) =>
           pathReachesFirstMateMemory(candidate, here, home, deep, worktree),
@@ -249,7 +250,8 @@ function shellReachesFirstMate(
     const searches =
       SEARCHES_HERE.has(program) &&
       (program !== 'ls' || flags.includes('R') || expanded.length <= programAt + 1);
-    if (searches && pathReachesFirstMateMemory('.', here, home, true, worktree)) {
+    const recursive = program !== 'ls' || flags.includes('R');
+    if (searches && pathReachesFirstMateMemory('.', here, home, recursive, worktree)) {
       return true;
     }
 
@@ -271,14 +273,14 @@ function reachesAnyValue(
 ): boolean {
   const visit = (item: unknown, key: string): boolean => {
     if (typeof item === 'string') {
-      if (namesFirstMateFile(item)) return true;
       const isPath =
         (/path|folder|dir|file|root|target/i.test(key) && !/pattern|query|regex/i.test(key)) ||
         /^(\/|~|\.\.?\/|file:)/.test(item);
       return (
         isPath &&
         !item.includes('\n') &&
-        pathReachesFirstMateMemory(localPath(item), cwd, home, deep, worktree)
+        (namesFirstMateFile(item) ||
+          pathReachesFirstMateMemory(localPath(item), cwd, home, deep, worktree))
       );
     }
     if (Array.isArray(item)) return item.some((entry) => visit(entry, key));
@@ -327,9 +329,9 @@ function toolInputsReachFirstMate(
     return patterns.some(
       (pattern) =>
         typeof pattern === 'string' &&
+        /^(glob|find_by_name)/.test(tool) &&
         (namesFirstMateFile(pattern) ||
-          (/^(glob|find_by_name)/.test(tool) &&
-            pathReachesFirstMateMemory(pattern, resolve(cwd, root), home, false, worktree))),
+          pathReachesFirstMateMemory(pattern, resolve(cwd, root), home, false, worktree)),
     );
   });
 }

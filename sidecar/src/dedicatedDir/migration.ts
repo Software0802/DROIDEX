@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { errMsg } from '../errors.js';
 import { writeFileAtomically } from '../projects/atomicWrite.js';
 import type { DedicatedNamespace } from './roots.js';
@@ -114,6 +114,28 @@ export function migrationStatePath(
   scope?: string,
 ): string {
   return join(migrationDir(dedicatedRoot), `${namespace}${scope ? `-${scope}` : ''}-state.json`);
+}
+
+/** Deletes a finished or interrupted migration with its backup and staging copies. */
+export async function removeMigration(
+  dedicatedRoot: string,
+  namespace: DedicatedNamespace,
+  scope?: string,
+): Promise<void> {
+  const stateFile = migrationStatePath(dedicatedRoot, namespace, scope);
+  let checkpoint: MigrationCheckpoint<unknown>;
+  try {
+    checkpoint = JSON.parse(await readFile(stateFile, 'utf8')) as MigrationCheckpoint<unknown>;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+    throw error;
+  }
+  for (const kind of ['backup', 'staging'])
+    await rm(
+      join(migrationDir(dedicatedRoot), `${namespace}-${kind}-${basename(checkpoint.runId)}`),
+      { recursive: true, force: true },
+    );
+  await rm(stateFile, { force: true });
 }
 
 /**

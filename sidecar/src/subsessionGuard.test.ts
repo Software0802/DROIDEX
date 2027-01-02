@@ -5,10 +5,12 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { Autonomy } from '@droidex/protocol';
 import { AGENT_PASSES, allowedMerges } from './bot/childSteps.js';
+import { pathWithin } from './filesystemPaths.js';
 import { git } from './gitWorktrees.js';
+import { evaluateFirstMateMemoryBlock } from './projects/firstMateGuard.js';
 import { classifyApproval, subsessionGateContext } from './projects/gateApproval.js';
 import type { ProviderApprovalRequest } from './providers/interactions.js';
-import { evaluateSubsessionBlock } from './subsessionGuard.js';
+import { evaluateSubsessionBlock, subsessionSandboxPaths } from './subsessionGuard.js';
 import {
   approvalRequests,
   createInteractionsHarness,
@@ -496,4 +498,68 @@ test('ordinary development workflow adds zero extra prompts on Project worker, B
   ]) {
     assert.equal(allowedMerges(execApproval(gated, worktree), own, 'high'), undefined, gated);
   }
+});
+
+test('Project private memory stays closed to every session, and its file name alone blocks nothing', async (t) => {
+  const { root, worktree } = await createSyntheticRepo(t, { email: NOREPLY_EMAIL });
+  const home = join(root, 'home');
+  const memory = join(home, '.droidex', 'project', 'Demo');
+  const devBot = join(home, '.droidex', 'profiles', 'dev', 'bot', 'helper');
+  await mkdir(memory, { recursive: true });
+  await mkdir(devBot, { recursive: true });
+  await writeFile(join(memory, 'FirstMateMemory.md'), 'SYNTHETIC');
+  await symlink(memory, join(worktree, 'linked'));
+  const blocked = (approval: ProviderApprovalRequest, cwd = worktree) =>
+    evaluateFirstMateMemoryBlock(approval, { cwd, homeDir: home }) !== undefined;
+
+  for (const command of [
+    `cat ${memory}/FirstMateMemory.md`,
+    'cat ~/.droidex/project/Demo/FirstMateMemory.md',
+    'cat ~/.droidex/project/*/*.md',
+    'cd ~/.droidex/project/Demo && cat FirstMateMemory.md',
+    'bash -c "cat ~/.droidex/project/Demo/FirstMateMemory.md"',
+    'grep -r SYNTHETIC ~/.droidex',
+    'find ~ -name "*.md"',
+    'cat linked/FirstMateMemory.md',
+  ])
+    assert.equal(blocked(execApproval(command, worktree)), true, command);
+  for (const [tool, input] of [
+    ['Read', { file_path: join(memory, 'FirstMateMemory.md') }],
+    ['Read', { file_path: join(worktree, 'linked', 'FirstMateMemory.md') }],
+    ['Grep', { pattern: 'SYNTHETIC', path: join(home, '.droidex') }],
+    ['Glob', { pattern: '**/*.md', path: home }],
+  ] as const)
+    assert.equal(blocked(toolApproval('other', tool, input, worktree)), true, tool);
+
+  for (const command of [
+    'rg "FirstMateMemory.md" sidecar/src',
+    'git commit -m "docs: explain FirstMateMemory.md"',
+    'npm test',
+  ])
+    assert.equal(blocked(execApproval(command, worktree)), false, command);
+  assert.equal(blocked(execApproval('ls', home), home), false, 'a plain listing of home');
+  const text = 'The lead keeps its notes in FirstMateMemory.md for later.';
+  for (const input of [
+    { file_path: join(worktree, 'README.md'), content: text },
+    { file_path: join(worktree, 'README.md'), old_string: 'FirstMateMemory.md', new_string: text },
+  ])
+    assert.equal(blocked(toolApproval('edit', 'Edit', input, worktree)), false);
+
+  const own = { folder: devBot };
+  const note = join(devBot, 'notes.md');
+  for (const approval of [
+    toolApproval('edit', 'Write', { file_path: note, content: 'hi' }, devBot),
+    execApproval(`cat ${note}`, devBot),
+    execApproval('ls', devBot),
+  ])
+    assert.equal(
+      evaluateSubsessionBlock(approval, { cwd: devBot, own, homeDir: home }),
+      undefined,
+      approval.request.detail,
+    );
+  const { denied } = subsessionSandboxPaths(devBot, own, home);
+  assert.ok(
+    denied.every((path) => !pathWithin(path, devBot)),
+    denied.join('\n'),
+  );
 });

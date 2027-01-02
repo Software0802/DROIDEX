@@ -404,8 +404,16 @@ manager = new SessionManager(
       });
     },
     projectTools: {
-      serve: async (session) =>
-        (await loadProjectRuntime().catch(() => undefined))?.runtime.serve(session),
+      serve: async (session) => {
+        const opened = await loadProjectRuntime().catch((cause: unknown) => {
+          // Without its Project, a current lead would look like a former one and lose its chat.
+          if (manager.registry.getCanonicalSummary(session.id)?.projectTools)
+            throw new Error('Projects could not open, so this chat has to wait. Restart DROIDEX.', {
+              cause,
+            });
+        });
+        return opened?.runtime.serve(session);
+      },
       // A Project chat waits when Projects cannot open to say whether it may run.
       mayContinue: async (appSessionId, projectTools) =>
         (await loadProjectRuntime().catch(() => undefined))?.runtime.mayContinue(

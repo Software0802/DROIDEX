@@ -118,7 +118,6 @@ test('the time boundary survives disk readback and a failed open returns to the 
   const segment = currentLeadSegment(saved.leadSegment, summary, now);
   assert.equal(leadSegmentDue(segment, now - 1000), false);
   assert.equal(leadSegmentDue(segment, now), true);
-  const expire = projects.memory.expireLeadMemory.bind(projects.memory);
   const tidy = t.mock.method(projects.memory, 'expireLeadMemory', () =>
     Promise.reject(new Error('Injected memory save failure')),
   );
@@ -126,13 +125,19 @@ test('the time boundary survives disk readback and a failed open returns to the 
   const attempts = t.mock.method(h.runtime, 'createSession', () =>
     Promise.reject(new Error('Injected launch failure')),
   );
-  // First attempt: memory organization fails -> rotation aborts without opening a replacement,
-  // preserving the original session and previous valid memory.
   await h.handle({ type: 'session.send', appSessionId, text: 'First fallback' });
-  assert.equal(tidy.mock.callCount(), 1);
-  assert.equal(attempts.mock.callCount(), 0);
+  assert.equal(attempts.mock.callCount(), 1);
   assert.match(old.prompts.at(-1) ?? '', /First fallback/);
   assert.equal(h.manager.registry.getCanonicalSummary(appSessionId)?.providerSessionId, 'old-lead');
+
+  attempts.mock.mockImplementation(create);
+  const next = new FakeFactorySession('new-after-failure', {}, h.calls);
+  h.runtime.createQueue.push(next);
+  await h.handle({ type: 'session.send', appSessionId, text: 'Second attempt' });
+  await next.waitForPrompts(1);
+  assert.match(next.prompts[0], /Second attempt/);
+  assert.equal(attempts.mock.callCount(), 2);
+  assert.equal(tidy.mock.callCount(), 1);
   assert.equal(
     h.events.filter(
       (event) =>
@@ -142,30 +147,6 @@ test('the time boundary survives disk readback and a failed open returns to the 
     ).length,
     1,
   );
-
-  // Second attempt: memory organization succeeds, then launch fails -> returns to old binding.
-  tidy.mock.mockImplementation(expire);
-  await h.handle({ type: 'session.send', appSessionId, text: 'Launch fallback' });
-  assert.equal(tidy.mock.callCount(), 2);
-  assert.equal(attempts.mock.callCount(), 1);
-  assert.match(old.prompts.at(-1) ?? '', /Launch fallback/);
-  assert.equal(h.manager.registry.getCanonicalSummary(appSessionId)?.providerSessionId, 'old-lead');
-
-  // Reset attempt counter for retry after launch recovery.
-  await projects.leadSessions.editLeadSegment(
-    id,
-    summary,
-    () => true,
-    (seg) => ({ ...seg, attempts: 0, retryAfterSuccess: undefined }),
-  );
-  attempts.mock.mockImplementation(create);
-  const next = new FakeFactorySession('new-after-failure', {}, h.calls);
-  h.runtime.createQueue.push(next);
-  await h.handle({ type: 'session.send', appSessionId, text: 'Second attempt' });
-  await next.waitForPrompts(1);
-  assert.match(next.prompts[0], /Second attempt/);
-  assert.equal(attempts.mock.callCount(), 2);
-  assert.equal(tidy.mock.callCount(), 2);
 });
 
 test('a context failure uses the replacement once and keeps an unfinished wake across restart', async (t) => {

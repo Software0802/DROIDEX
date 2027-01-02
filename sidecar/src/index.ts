@@ -21,6 +21,7 @@ import type { AutomationManager } from './automations/AutomationManager.js';
 import { registerTerminalAdmission } from './terminalAdmission.js';
 import { sessionFilePath } from './history.js';
 import { SessionManager } from './SessionManager.js';
+import { SharedSessions, connectSharedSessions } from './computerRemote/sharedSessions.js';
 import { startBridgeServer } from './bridgeServer.js';
 import { createDesktopBrowserChannel } from './browser/desktopBrowserChannel.js';
 import { createDesktopSimulatorChannel } from './simulator/desktopSimulatorChannel.js';
@@ -311,6 +312,17 @@ const followOpened = openedPullRequests((appSessionId, prUrl) => {
   });
 });
 const secretsChannel = createSecretsChannel();
+const sharedSessions = process.send
+  ? new SharedSessions({
+      file: join(droidexUserDataDir(), 'shared-chats.json'),
+      ready: () => manager.whenSessionsKnown(),
+      summary: (id) => (manager.isBotSession(id) ? undefined : manager.sessionSummary(id)),
+      waiting: (id) => manager.interactions.isAwaitingAnswer(id),
+      history: (id, cursor) => manager.timeline.page(id, { cursor, limit: 80, fullText: true }),
+      publish: (update) => process.send?.({ type: 'computerRemote.update', update }),
+    })
+  : undefined;
+if (sharedSessions) connectSharedSessions(sharedSessions);
 const agentDesktop = process.env.DROIDEX_AGENT_DESKTOP;
 const cursors = import.meta.url.endsWith('.ts')
   ? '../../src/components/computer-use/cursors'
@@ -318,6 +330,8 @@ const cursors = import.meta.url.endsWith('.ts')
 manager = new SessionManager(
   (event) => {
     if (event.type === 'session.created') void usageSessions.queue([event.session.appSessionId]);
+    if (event.type === 'session.forked') sharedSessions?.created(event.session);
+    sharedSessions?.observe(event);
     manager.chatLaunches.observe(event);
     openBots?.observe(event);
     if (
@@ -345,6 +359,7 @@ manager = new SessionManager(
   },
   {
     loadProjects,
+    onSessionCreated: (session) => sharedSessions?.created(session),
     prWatch,
     initialFactoryApiKey: initialFactoryApiKey ?? undefined,
     canvasTurns,

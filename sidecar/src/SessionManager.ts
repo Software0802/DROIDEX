@@ -265,6 +265,7 @@ export interface SessionManagerDependencies {
 export interface SessionManagerOptions extends CanvasHostOptions {
   loadProjects?: () => Promise<ProjectService>;
   beforeFirstTurn?: SessionLifecycleDependencies['beforeFirstTurn'];
+  onSessionCreated?: SessionLifecycleDependencies['onSessionCreated'];
   /** Explicit Factory key handed down by the desktop parent before adoption can resume sessions. */
   initialFactoryApiKey?: string;
   onUserPrompt?: (appSessionId: string) => void;
@@ -1196,6 +1197,7 @@ export class SessionManager {
     });
     this.lifecycle = new SessionLifecycle({
       whenSessionHistoryReady: whenBootReconciled,
+      onSessionCreated: options.onSessionCreated,
       onUserPrompt: userPrompted,
       refusedTurn: (requestedAppSessionId) => {
         const summary = this.registry.resolveSummary(requestedAppSessionId);

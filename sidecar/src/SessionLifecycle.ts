@@ -176,6 +176,7 @@ export interface SessionLifecycleDependencies {
         admission: SessionCreateAdmission,
       ) => Promise<void>)
     | undefined;
+  onSessionCreated?: (session: SessionSummary) => void;
   onSessionAvailable?: ((appSessionId: string) => void) | undefined;
   onSessionCompacted?: ((appSessionId: string, completionId?: string) => void) | undefined;
   // A scheduled runtime slot was released without a session closing.
@@ -751,6 +752,7 @@ export class SessionLifecycle {
       const publish = () => {
         admission.requireCurrent();
         checkStarter?.();
+        d.onSessionCreated?.(liveSession.summary);
         d.emit({
           type: 'session.created',
           clientRef: command.clientRef,

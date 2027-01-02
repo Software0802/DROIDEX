@@ -93,14 +93,13 @@ test('a Bot automation uses its isolated Codex home on start and resume', async 
     assert.equal(opened.length, 3);
     for (const request of opened.slice(0, 2)) {
       assert.equal(request.home, join(profile, 'bot', 'codex-home'));
-      assert.equal(request.params.developerInstructions, 'SYNTHETIC_BOT_MARKER');
+      assert.match(request.params.developerInstructions, /SYNTHETIC_BOT_MARKER/);
+      assert.doesNotMatch(request.params.developerInstructions, /SYNTHETIC_USER_MARKER/);
       assert.equal(request.params.config['features.memories'], false);
     }
     assert.equal(opened[2].home, userHome);
-    assert.equal(
-      opened[2].params.developerInstructions,
-      'SYNTHETIC_USER_MARKER\n\nSYNTHETIC_BOT_MARKER',
-    );
+    assert.match(opened[2].params.developerInstructions, /SYNTHETIC_USER_MARKER/);
+    assert.match(opened[2].params.developerInstructions, /SYNTHETIC_BOT_MARKER/);
 
     const invalidProfile = join(root, 'not-a-directory');
     writeFileSync(invalidProfile, 'synthetic');

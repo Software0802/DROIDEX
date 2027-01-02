@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Archive,
   ArchiveRestore,
@@ -16,6 +17,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Field, Input } from '../../components/ui/Field';
 import { Tooltip } from '../../components/ui/Tooltip';
+import { useEscapeLayer } from '../../components/ui/useEscapeLayer';
 import { detectSystemTimeZone, supportedLibraryTimeZones } from './libraryFormat';
 import {
   formatMemoryFullDate,
@@ -79,6 +81,22 @@ export function UnifiedMemoryDetail({
 }: UnifiedMemoryDetailProps) {
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
   const [deletingGroup, setDeletingGroup] = useState(false);
+  const [armedDelete, setArmedDelete] = useState<{ selectionKey: string; id: string } | null>(null);
+  const addRuleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
+  const editButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const deleteButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocusAfterDeleteRef = useRef<{
+    deletedId: string;
+    fallbackId: string | null;
+    selectionKey: string;
+    sawBusy: boolean;
+  } | null>(null);
+
+  const selectionKey =
+    selection.kind === 'topic' || selection.kind === 'area'
+      ? `${selection.kind}:${selection.key}`
+      : selection.kind;
 
   const title =
     selection.kind === 'profile'
@@ -98,14 +116,12 @@ export function UnifiedMemoryDetail({
           ? (topic?.updatedAt ?? 0)
           : (area?.updatedAt ?? 0);
 
-  const entries =
-    selection.kind === 'profile'
-      ? profileEntries
-      : selection.kind === 'preferences'
-        ? generalPreferenceEntries
-        : selection.kind === 'topic'
-          ? (topic?.entries ?? [])
-          : (area?.entries ?? []);
+  const entries = useMemo(() => {
+    if (selection.kind === 'profile') return profileEntries;
+    if (selection.kind === 'preferences') return generalPreferenceEntries;
+    if (selection.kind === 'topic') return topic?.entries ?? [];
+    return area?.entries ?? [];
+  }, [selection.kind, profileEntries, generalPreferenceEntries, topic, area]);
 
   const summary =
     selection.kind === 'topic'
@@ -129,6 +145,87 @@ export function UnifiedMemoryDetail({
         : null;
 
   const canDeleteGroup = groupTarget !== null && entries.length > 0;
+
+  const activeArmedDeleteId =
+    armedDelete !== null &&
+    armedDelete.selectionKey === selectionKey &&
+    entries.some((entry) => entry.id === armedDelete.id)
+      ? armedDelete.id
+      : null;
+
+  useEffect(() => {
+    setArmedDelete(null);
+    pendingFocusAfterDeleteRef.current = null;
+  }, [selectionKey]);
+
+  useEffect(() => {
+    const pending = pendingFocusAfterDeleteRef.current;
+    if (!pending) return;
+    if (pending.selectionKey !== selectionKey) {
+      pendingFocusAfterDeleteRef.current = null;
+      return;
+    }
+    if (!entries.some((entry) => entry.id === pending.deletedId)) {
+      const target =
+        (pending.fallbackId !== null
+          ? editButtonRefs.current.get(pending.fallbackId)
+          : undefined) ?? addRuleButtonRef.current;
+      target?.focus();
+      pendingFocusAfterDeleteRef.current = null;
+      return;
+    }
+    if (busyId === pending.deletedId) {
+      pending.sawBusy = true;
+      return;
+    }
+    if (pending.sawBusy) {
+      deleteButtonRefs.current.get(pending.deletedId)?.focus();
+      pendingFocusAfterDeleteRef.current = null;
+    }
+  }, [entries, busyId, selectionKey]);
+
+  const armDelete = (id: string) => {
+    setConfirmDeleteGroup(false);
+    flushSync(() => {
+      setArmedDelete({ selectionKey, id });
+    });
+    cancelDeleteRef.current?.focus();
+  };
+
+  const cancelDelete = (restoreFocus: boolean) => {
+    if (activeArmedDeleteId !== null && busyId === activeArmedDeleteId) return;
+    const id = activeArmedDeleteId;
+    flushSync(() => {
+      setArmedDelete(null);
+    });
+    if (restoreFocus && id !== null) {
+      deleteButtonRefs.current.get(id)?.focus();
+    }
+  };
+
+  useEscapeLayer(activeArmedDeleteId !== null, () => {
+    cancelDelete(true);
+  });
+
+  const handleConfirmDeleteMemory = async (id: string) => {
+    const index = entries.findIndex((entry) => entry.id === id);
+    const nextEntry = index >= 0 && index + 1 < entries.length ? entries[index + 1] : undefined;
+    const prevEntry = index > 0 ? entries[index - 1] : undefined;
+    const fallbackId = nextEntry?.id ?? prevEntry?.id ?? null;
+    pendingFocusAfterDeleteRef.current = {
+      deletedId: id,
+      fallbackId,
+      selectionKey,
+      sawBusy: false,
+    };
+    try {
+      await onDeleteMemory(id);
+    } finally {
+      setArmedDelete((current) =>
+        current?.selectionKey === selectionKey && current.id === id ? null : current,
+      );
+    }
+  };
 
   const handleConfirmDeleteGroup = async () => {
     if (!groupTarget) return;
@@ -157,7 +254,16 @@ export function UnifiedMemoryDetail({
         </div>
         <div className="flex items-center gap-2">
           <Tooltip label="Add a new memory rule or fact" placement="bottom">
-            <Button variant="secondary" size="sm" icon={Plus} onClick={onAddMemory}>
+            <Button
+              ref={addRuleButtonRef}
+              variant="secondary"
+              size="sm"
+              icon={Plus}
+              onClick={() => {
+                setArmedDelete(null);
+                onAddMemory();
+              }}
+            >
               Add rule
             </Button>
           </Tooltip>
@@ -168,6 +274,7 @@ export function UnifiedMemoryDetail({
                 size="sm"
                 icon={Trash}
                 onClick={() => {
+                  setArmedDelete(null);
                   setConfirmDeleteGroup(true);
                 }}
               >
@@ -239,14 +346,32 @@ export function UnifiedMemoryDetail({
                 key={entry.id}
                 entry={entry}
                 busy={busyId === entry.id}
+                confirmingDelete={activeArmedDeleteId === entry.id}
+                cancelDeleteRef={activeArmedDeleteId === entry.id ? cancelDeleteRef : undefined}
+                setEditButtonRef={(node) => {
+                  if (node) editButtonRefs.current.set(entry.id, node);
+                  else editButtonRefs.current.delete(entry.id);
+                }}
+                setDeleteButtonRef={(node) => {
+                  if (node) deleteButtonRefs.current.set(entry.id, node);
+                  else deleteButtonRefs.current.delete(entry.id);
+                }}
                 onEdit={() => {
+                  setArmedDelete(null);
                   onEditMemory(entry);
                 }}
                 onToggleRetire={() => {
+                  setArmedDelete(null);
                   void onToggleRetire(entry);
                 }}
-                onDelete={() => {
-                  void onDeleteMemory(entry.id);
+                onRequestDelete={() => {
+                  armDelete(entry.id);
+                }}
+                onCancelDelete={() => {
+                  cancelDelete(true);
+                }}
+                onConfirmDelete={() => {
+                  void handleConfirmDeleteMemory(entry.id);
                 }}
               />
             ))}
@@ -497,22 +622,34 @@ function PreferencesInlineEditor({
 function MemoryDetailRow({
   entry,
   busy,
+  confirmingDelete,
+  cancelDeleteRef,
+  setEditButtonRef,
+  setDeleteButtonRef,
   onEdit,
   onToggleRetire,
-  onDelete,
+  onRequestDelete,
+  onCancelDelete,
+  onConfirmDelete,
 }: {
   entry: MemoryEntry;
   busy: boolean;
+  confirmingDelete: boolean;
+  cancelDeleteRef?: RefObject<HTMLButtonElement | null>;
+  setEditButtonRef: (node: HTMLButtonElement | null) => void;
+  setDeleteButtonRef: (node: HTMLButtonElement | null) => void;
   onEdit: () => void;
   onToggleRetire: () => void;
-  onDelete: () => void;
+  onRequestDelete: () => void;
+  onCancelDelete: () => void;
+  onConfirmDelete: () => void;
 }) {
   const retired = entry.status === 'retired';
   return (
     <div
-      className={`group -mx-3 flex items-start justify-between gap-4 px-3 py-3 ${rowFill(false)} ${retired ? 'opacity-60' : ''}`}
+      className={`group -mx-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-3 py-3 ${rowFill(confirmingDelete)} ${retired && !confirmingDelete ? 'opacity-60' : ''}`}
     >
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-52 flex-1 space-y-1">
         <p className="whitespace-pre-wrap text-body text-primary">{entry.text}</p>
         {entry.whenCondition && (
           <p className="text-caption text-secondary">
@@ -535,38 +672,72 @@ function MemoryDetailRow({
           <span className="tabular-nums">{formatMemoryUpdatedShort(entry.updatedAt)}</span>
         </div>
       </div>
-      <div className="can-hover:pointer-events-none flex shrink-0 items-center gap-0.5 can-hover:opacity-0 transition-opacity duration-150 ease-out group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
-        <Tooltip label="Edit memory" placement="top">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={Pencil}
-            aria-label="Edit memory"
-            disabled={busy}
-            onClick={onEdit}
-          />
-        </Tooltip>
-        <Tooltip label={retired ? 'Reactivate memory' : 'Retire memory'} placement="top">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={retired ? ArchiveRestore : Archive}
-            aria-label={retired ? 'Reactivate memory' : 'Retire memory'}
-            disabled={busy}
-            onClick={onToggleRetire}
-          />
-        </Tooltip>
-        <Tooltip label="Delete memory" placement="top">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={Trash}
-            aria-label="Delete memory"
-            disabled={busy}
-            onClick={onDelete}
-          />
-        </Tooltip>
-      </div>
+      {confirmingDelete ? (
+        <div
+          role="alertdialog"
+          aria-label="Delete memory"
+          className="flex max-w-full shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-danger-soft px-2.5 py-1"
+        >
+          <span className="text-caption text-danger">Delete permanently?</span>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              ref={cancelDeleteRef}
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={onCancelDelete}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              loading={busy}
+              disabled={busy}
+              onClick={onConfirmDelete}
+            >
+              Delete memory
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="can-hover:pointer-events-none flex shrink-0 items-center gap-3 can-hover:opacity-0 transition-opacity duration-150 ease-out group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+          <div className="flex items-center gap-1">
+            <Tooltip label="Edit memory" placement="top">
+              <Button
+                ref={setEditButtonRef}
+                variant="ghost"
+                size="sm"
+                icon={Pencil}
+                aria-label="Edit memory"
+                disabled={busy}
+                onClick={onEdit}
+              />
+            </Tooltip>
+            <Tooltip label={retired ? 'Reactivate memory' : 'Retire memory'} placement="top">
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={retired ? ArchiveRestore : Archive}
+                aria-label={retired ? 'Reactivate memory' : 'Retire memory'}
+                disabled={busy}
+                onClick={onToggleRetire}
+              />
+            </Tooltip>
+          </div>
+          <Tooltip label="Delete memory" placement="top">
+            <Button
+              ref={setDeleteButtonRef}
+              variant="ghost"
+              size="sm"
+              icon={Trash}
+              aria-label="Delete memory"
+              disabled={busy}
+              onClick={onRequestDelete}
+            />
+          </Tooltip>
+        </div>
+      )}
     </div>
   );
 }

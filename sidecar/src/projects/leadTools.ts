@@ -77,6 +77,7 @@ import {
   workerId,
 } from './projectInputs.js';
 import { localTime } from './localTime.js';
+import type { WorkerLaunchBenchmarkMeta } from './modelBenchmark.js';
 import { cut, errorMessage, minutesAgo, projectTool, tooSoon } from './projectTools.js';
 import { noteList, openNote, readProjectStart } from './projectStartPack.js';
 import type {
@@ -173,9 +174,11 @@ export interface LeadToolPort {
       queue: boolean;
       actionText?: string;
       executionLocation?: 'local' | 'cloud' | 'remote';
+      benchmark?: WorkerLaunchBenchmarkMeta;
     },
     bind: (assignment: Assignment) => Promise<string>,
   ) => Promise<Assignment | null | undefined | 'unknown'>;
+  onWorkerCancelled?(taskId: string, worker: ProjectWorker): void;
   messageWorker(appSessionId: string, message: string): Promise<'now' | 'next-turn' | 'unknown'>;
   answeredRequest(
     appSessionId: string,
@@ -280,6 +283,16 @@ const startInput = z.object({
       'A rule for this brief that ends once the named task is accepted. Use the existing approval system for permissions.',
     ),
   may_touch: z.array(line(200)).max(20).describe('Globs relative to the repository.'),
+  difficulty: z
+    .object({
+      scope: z.number().int().min(0).max(3).optional(),
+      cross_process: z.number().int().min(0).max(3).optional(),
+      unknown: z.number().int().min(0).max(3).optional(),
+      risk: z.number().int().min(0).max(3).optional(),
+    })
+    .strict()
+    .optional()
+    .describe('Optional 0-3 difficulty scores for scope, cross_process, unknown, and risk.'),
   your_words: bounded(4_000)
     .optional()
     .describe('Exact excerpt of one user message on this goal. Omit for the goal.'),
@@ -694,6 +707,16 @@ export function leadTools(
           effort,
           ultracode,
           actionText,
+          benchmark: {
+            taskTitle: spec.title,
+            ...(placed?.shape.kind ? { workKind: placed.shape.kind } : {}),
+            ...(placed?.shape.basis ? { basis: placed.shape.basis } : {}),
+            ...(placed?.route.redo?.count ? { redoCount: placed.route.redo.count } : {}),
+            mayTouch: input.may_touch,
+            assumptions: spec.assumptions,
+            ...(spec.dependsOn?.length ? { dependsOn: spec.dependsOn } : {}),
+            ...(input.difficulty ? { explicitDifficulty: input.difficulty } : {}),
+          },
         },
         reviewBase,
         title: input.title?.trim(),
@@ -951,6 +974,7 @@ export function leadTools(
     if (!attempt || attempt.state === 'stopped') return;
     if (canMessage(attempt) && attempt.appSessionId)
       await port.interruptWorker(attempt.appSessionId, 'end', 'Replaced by a stronger model.');
+    else port.onWorkerCancelled?.(task.id, attempt);
     await projects.releaseWorker(projectId, attempt.id, 'stopped', attempt, {
       checkCurrent: () => {
         current();
@@ -1482,7 +1506,7 @@ export function leadTools(
           if (target.worker.appSessionId) {
             projects.assertWorkerMayEnd(target.worker);
             await port.interruptWorker(target.worker.appSessionId, mode, reason);
-          }
+          } else port.onWorkerCancelled?.(id, target.worker);
           await projects.releaseWorker(projectId, target.worker.id, 'stopped', target.worker, {
             checkCurrent: () => {
               current();

@@ -95,11 +95,22 @@ const assignment = {
       effort: reasoningEffortSchema.optional(),
       ultracode: z.boolean().optional(),
       restart: z.boolean(),
-      moved: z.literal(true).optional(),
+      moved: z.union([z.literal(true), z.literal('automatic')]).optional(),
+      rework: z.literal(true).optional(),
     })
     .strict()
     .optional(),
 };
+
+const workerFailure = z
+  .object({
+    harness: z.enum(PROVIDER_KINDS),
+    summary: text,
+    resetsAt: time.optional(),
+    wakeAt: time.optional(),
+    recovery: z.enum(['allowance', 'retry', 'stronger']).optional(),
+  })
+  .strict();
 
 const worker = z
   .object({
@@ -107,6 +118,9 @@ const worker = z
     title: text.optional(),
     label: boundedText(WORKER_LABEL_LIMIT),
     started: z.literal(true).optional(),
+    failure: workerFailure.optional(),
+    crashRetried: z.literal(true).optional(),
+    reworks: z.number().int().positive().optional(),
     harness: z.enum(PROVIDER_KINDS),
     state: z.enum(PROJECT_WORKER_STATES),
     resumeState: z.enum(['working', 'queued', 'paused']).optional(),
@@ -152,6 +166,8 @@ const worker = z
         previousBriefFrom: workerId.optional(),
         previousBrief: z.string().optional(),
         previousBasis: z.array(projectTaskBasisSchema).optional(),
+        previousRoute: workerRouteSchema.nullable().optional(),
+        rework: z.literal(true).optional(),
         briefVersion: text,
       })
       .strict()
@@ -503,6 +519,7 @@ const earlierRun = z.object({
 });
 const stoppedStart = z.object({
   id: text,
+  queued: z.literal(true).optional(),
   level: z.enum(WORK_LEVELS),
   shape: z.object({
     kind: z.enum(WORK_KINDS),
@@ -618,6 +635,7 @@ const recordShape = {
       .object({
         id: z.string().regex(/^T[1-9]\d*$/),
         title: text.optional(),
+        order: z.number().int().positive().optional(),
         dependsOn: z.array(text).optional(),
         basis: z.array(projectTaskBasisSchema).optional(),
         design: z
@@ -649,14 +667,8 @@ const recordShape = {
             appSessionId: text,
             workerId,
             workerAppSessionId: text,
-            failure: z
-              .object({
-                harness: z.enum(PROVIDER_KINDS),
-                summary: text,
-                resetsAt: time.optional(),
-              })
-              .strict()
-              .optional(),
+            workerAssignmentId: text.optional(),
+            failure: workerFailure.optional(),
           })
           .strict()
           .optional(),
@@ -763,6 +775,8 @@ const recordShape = {
           taskId: text.optional(),
           workerId: workerId.optional(),
           workerAppSessionId: text.optional(),
+          workerAssignmentId: text.optional(),
+          requiresChoice: z.literal(true).optional(),
           options: z.array(z.string()),
           choices: z.array(failureChoice).optional(),
         })

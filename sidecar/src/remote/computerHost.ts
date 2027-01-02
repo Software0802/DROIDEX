@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket, { WebSocketServer, type RawData } from 'ws';
 import { z } from 'zod';
 import { BRIDGE_PROTOCOL_VERSION } from '@droidex/protocol';
@@ -34,6 +35,7 @@ import {
   type ComputerRemotePendingView,
   type ComputerRemotePreviewPortEntry,
   type ComputerRemoteTerminalState,
+  type ComputerReplayGapReason,
   type ComputerSessionEvent,
   type HostHandshake,
   type Identity,
@@ -41,6 +43,7 @@ import {
   type SecureChannel,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/index.js';
+import { createComputerMessageLedger, type LedgerMessageRecord } from './computerMessageLedger.js';
 import { importIdentity, privateKeySchema } from './hostState.js';
 import { rawText } from './relayConnection.js';
 import type { ComputerSessionPolicy } from './computerSessionPolicy.js';
@@ -50,6 +53,13 @@ import {
   type ComputerTerminalBackend,
 } from './computerTerminalHost.js';
 import { createComputerPreviewHost, isComputerPreviewCommand } from './computerPreviewHost.js';
+
+class UnconfirmedMessageError extends Error {}
+
+const MESSAGE_RECEIPT_TIMEOUT_MS = 10_000;
+// A window that closed or hit a usage limit must not hold another computer's message.
+const COMPOSER_QUEUE_TIMEOUT_MS = 10_000;
+const TURN_START_REPORT_MS = 250;
 
 const MAX_CLIENT_PACKET_CHARS = 8 * 1024 * 1024;
 const MAX_PAIRED_DEVICES = 20;
@@ -108,15 +118,18 @@ type PersistedComputerHostState = Omit<
 };
 
 export interface ComputerSessionBackend {
-  listSessions(signal?: AbortSignal): Promise<SharedSessionSummary[]>;
+  listSessions(appSessionIds: string[], signal?: AbortSignal): Promise<SharedSessionSummary[]>;
   hasKnownSession(appSessionId: string, signal?: AbortSignal): Promise<boolean>;
   loadHistory(
     appSessionId: string,
     options: { cursor?: string; limit?: number; signal?: AbortSignal },
   ): Promise<{ transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }>;
+  /** Settles once the host session took the message, and rejects if it did not. */
   sendMessage(appSessionId: string, text: string, signal?: AbortSignal): Promise<void>;
   subscribeEvents?(listener: (appSessionId: string, event: unknown) => void): () => void;
+  subscribeBackendReset?(listener: (generation: string) => void): () => void;
   ensureConnected?(): Promise<void>;
+  waitForIdle?(appSessionId: string, signal: AbortSignal): Promise<void>;
   close?(): void;
 }
 
@@ -126,6 +139,7 @@ export interface ComputerHostSnapshot {
   listenPort: number | null;
   endpointUrl: string;
   status: 'off' | 'listening' | 'error';
+  portInUse?: true;
   error?: string;
   hostPin: string;
   hostName: string;
@@ -216,8 +230,14 @@ export async function createComputerRemoteHost(options: {
   now?: () => number;
   defaultListenHost?: LoopbackListenHost;
   defaultListenPort?: number | null;
+  ledgerPath?: string;
+  promptStorage?: { seal: (text: string) => string; open: (text: string) => string };
 }) {
   const clock = options.now ?? Date.now;
+  const ledger = createComputerMessageLedger({
+    ...(options.ledgerPath ? { filePath: options.ledgerPath } : {}),
+    now: clock,
+  });
   await options.policy.load();
 
   let state: PersistedComputerHostState;
@@ -248,6 +268,7 @@ export async function createComputerRemoteHost(options: {
   let identity: Identity | null = state.privateKey ? await importIdentity(state.privateKey) : null;
   let hostPin = identity ? await fingerprint(identity.publicKey) : '';
   let status: ComputerHostSnapshot['status'] = 'off';
+  let portInUse = false;
   let errorMessage: string | undefined;
   let httpServer: http.Server | null = null;
   let wss: WebSocketServer | null = null;
@@ -259,6 +280,15 @@ export async function createComputerRemoteHost(options: {
   const replayBuffers = new Map<string, SessionReplayBuffer>();
   const pendingApprovalIds = new Map<string, Set<string>>();
   const pendingApprovalCounts = new Map<string, number>();
+  const sessionRunners = new Map<string, Promise<void>>();
+  const admissions = new Map<string, Promise<unknown>>();
+  const dispatching = new Map<string, { item: LedgerMessageRecord; controller: AbortController }>();
+  const receiptWaiters = new Map<string, Set<() => void>>();
+  const composerQueueWaiters = new Set<() => void>();
+  let composerQueues: ReadonlySet<string> = new Set();
+  const shutdownController = new AbortController();
+  let hostGeneration: string = crypto.randomUUID();
+  let ledgerRecovered = false;
   let sessionsBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
   let sessionsBroadcastInFlight = false;
   let sessionsBroadcastQueued = false;
@@ -345,6 +375,7 @@ export async function createComputerRemoteHost(options: {
       listenPort: boundPort ?? state.listenPort,
       endpointUrl: state.endpointUrl,
       status,
+      ...(portInUse ? { portInUse: true } : {}),
       ...(errorMessage ? { error: errorMessage } : {}),
       hostPin,
       hostName: state.hostName || defaultHostName(),
@@ -384,14 +415,15 @@ export async function createComputerRemoteHost(options: {
     return state.enabled;
   }
 
-  function isAborted(controller: AbortController): boolean {
-    return controller.signal.aborted;
-  }
-
   function isPeerAuthorized(peer: LivePeer): boolean {
     if (!state.enabled || !options.policy.isMasterEnabled()) return false;
     if (!peer.authorized || peer.revoked || peer.dismissed || !peer.deviceId) return false;
     return state.devices.some((device) => device.id === peer.deviceId);
+  }
+
+  function sharedSessionIds(): string[] {
+    const { sessions } = options.policy.snapshot();
+    return Object.keys(sessions).filter((id) => sessions[id]);
   }
 
   function canAccessSession(peer: LivePeer, appSessionId: string): boolean {
@@ -603,6 +635,9 @@ export async function createComputerRemoteHost(options: {
         return;
       case 'session.send':
         await handleSessionSend(peer, command);
+        return;
+      case 'session.messageStatus':
+        await handleSessionMessageStatus(peer, command);
         return;
       case 'pair.request':
       case 'auth.connect':
@@ -949,7 +984,7 @@ export async function createComputerRemoteHost(options: {
     }
     sessionsBroadcastInFlight = true;
     try {
-      const allSessions = await options.backend.listSessions();
+      const allSessions = await options.backend.listSessions(sharedSessionIds());
       if (!isHostActive()) return;
       for (const peer of peers.values()) {
         if (!isPeerAuthorized(peer)) continue;
@@ -1022,7 +1057,7 @@ export async function createComputerRemoteHost(options: {
     const controller = new AbortController();
     peer.inFlightReads.set(requestId, { appSessionId: null, controller });
     try {
-      const allSessions = await options.backend.listSessions(controller.signal);
+      const allSessions = await options.backend.listSessions(sharedSessionIds(), controller.signal);
       if (controller.signal.aborted || !isPeerAuthorized(peer)) {
         if (!peer.dismissed) {
           sendRequestError(
@@ -1144,20 +1179,209 @@ export async function createComputerRemoteHost(options: {
     }
   }
 
+  function nextSessionGeneration(): string {
+    return `${hostGeneration}:${crypto.randomUUID().slice(0, 8)}`;
+  }
+
   function bufferFor(appSessionId: string): SessionReplayBuffer {
     let buffer = replayBuffers.get(appSessionId);
     if (!buffer) {
-      buffer = { generation: crypto.randomUUID(), seq: 0, events: [] };
+      buffer = { generation: nextSessionGeneration(), seq: 0, events: [] };
       replayBuffers.set(appSessionId, buffer);
     }
     return buffer;
+  }
+
+  function isClosed(): boolean {
+    return closed;
+  }
+
+  function admitInOrder<T>(appSessionId: string, admit: () => Promise<T>): Promise<T> {
+    const previous = admissions.get(appSessionId) ?? Promise.resolve();
+    const next = previous
+      .catch(() => undefined)
+      .then(admit)
+      .finally(() => {
+        if (admissions.get(appSessionId) === next) admissions.delete(appSessionId);
+      });
+    admissions.set(appSessionId, next);
+    return next;
+  }
+
+  function notifyReceipt(clientMessageId: string): void {
+    for (const resolve of receiptWaiters.get(clientMessageId) ?? []) resolve();
+  }
+
+  async function waitForReceipt(
+    record: LedgerMessageRecord,
+    signal: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<void> {
+    const current = ledger.queryStatus(record.appSessionId, record.clientMessageId);
+    if (signal.aborted || (current.status !== 'queued' && current.status !== 'running')) return;
+    const waiters = receiptWaiters.get(record.clientMessageId) ?? new Set<() => void>();
+    receiptWaiters.set(record.clientMessageId, waiters);
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        waiters.delete(finish);
+        if (waiters.size === 0) receiptWaiters.delete(record.clientMessageId);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = timeoutMs === undefined ? undefined : setTimeout(finish, timeoutMs);
+      timer?.unref();
+      waiters.add(finish);
+      signal.addEventListener('abort', finish, { once: true });
+    });
+  }
+
+  function revokeQueuedRemote(filter?: { appSessionId?: string; deviceId?: string }): void {
+    for (const id of ledger.revokeQueuedRemote(filter)) notifyReceipt(id);
+    for (const { item, controller } of dispatching.values()) {
+      if (
+        item.origin === 'remote' &&
+        (filter?.appSessionId === undefined || item.appSessionId === filter.appSessionId) &&
+        (filter?.deviceId === undefined || item.deviceId === filter.deviceId)
+      ) {
+        ledger.markUnconfirmed(item.clientMessageId, 'Remote access was revoked during delivery.');
+        controller.abort();
+        notifyReceipt(item.clientMessageId);
+      }
+    }
+  }
+
+  function stillAuthorized(item: LedgerMessageRecord): boolean {
+    return (
+      item.origin === 'host' ||
+      (isHostEnabled() &&
+        options.policy.isSessionShared(item.appSessionId) &&
+        state.devices.some((device) => device.id === item.deviceId))
+    );
+  }
+
+  /** True when this computer's composer sent a prompt it queued before the waiting message. */
+  async function composerSentFirst(appSessionId: string): Promise<boolean> {
+    if (!composerQueues.has(appSessionId)) return false;
+    const changed = await new Promise<boolean>((resolve) => {
+      const finish = (sent: boolean) => {
+        clearTimeout(timer);
+        composerQueueWaiters.delete(onChange);
+        shutdownController.signal.removeEventListener('abort', onChange);
+        resolve(sent);
+      };
+      const onChange = () => {
+        finish(true);
+      };
+      const timer = setTimeout(() => {
+        finish(false);
+      }, COMPOSER_QUEUE_TIMEOUT_MS);
+      composerQueueWaiters.add(onChange);
+      shutdownController.signal.addEventListener('abort', onChange);
+    });
+    if (changed) await pause(TURN_START_REPORT_MS);
+    return changed;
+  }
+
+  function pause(ms: number): Promise<void> {
+    return delay(ms, undefined, { signal: shutdownController.signal }).catch(() => undefined);
+  }
+
+  async function drainSessionQueue(appSessionId: string): Promise<void> {
+    try {
+      while (!isClosed() && ledger.listQueuedSessions().includes(appSessionId)) {
+        try {
+          await options.backend.waitForIdle?.(appSessionId, shutdownController.signal);
+        } catch {
+          await pause(1000);
+          continue;
+        }
+        if (await composerSentFirst(appSessionId)) continue;
+        if (isClosed()) return;
+        const item = ledger.claimNextQueued(appSessionId);
+        if (!item) return;
+        if (stillAuthorized(item)) await dispatchMessage(item);
+        else ledger.markFailed(item.clientMessageId, 'Remote access was revoked before sending.');
+        notifyReceipt(item.clientMessageId);
+      }
+    } finally {
+      // In the same step as the last empty check, so a new message starts the next run.
+      sessionRunners.delete(appSessionId);
+    }
+  }
+
+  async function dispatchMessage(item: LedgerMessageRecord): Promise<void> {
+    const controller = new AbortController();
+    dispatching.set(item.appSessionId, { item, controller });
+    try {
+      const text = options.promptStorage ? options.promptStorage.open(item.text) : item.text;
+      await options.backend.sendMessage(
+        item.appSessionId,
+        text,
+        AbortSignal.any([controller.signal, shutdownController.signal]),
+      );
+      if (!isClosed() && !controller.signal.aborted) ledger.markCompleted(item.clientMessageId);
+    } catch (error) {
+      if (isClosed() || controller.signal.aborted) return;
+      if (error instanceof UnconfirmedMessageError) {
+        ledger.markUnconfirmed(item.clientMessageId, error.message);
+      } else {
+        ledger.markFailed(item.clientMessageId, 'The message was rejected by the host.');
+      }
+    } finally {
+      dispatching.delete(item.appSessionId);
+    }
+  }
+
+  function startSessionQueueDrain(appSessionId: string): void {
+    if (!ledgerRecovered || isClosed() || sessionRunners.has(appSessionId)) return;
+    const loop = Promise.resolve()
+      .then(() => drainSessionQueue(appSessionId))
+      .catch((error: unknown) => {
+        console.warn('Computer Remote could not process the message queue:', error);
+      });
+    sessionRunners.set(appSessionId, loop);
+  }
+
+  function recoverLedgerIfNeeded(): void {
+    if (ledgerRecovered || isClosed()) return;
+    ledger.recoverInterrupted();
+    ledgerRecovered = true;
+    for (const sessionId of ledger.listQueuedSessions()) startSessionQueueDrain(sessionId);
+  }
+
+  function handleBackendReset(newGeneration?: string): void {
+    if (isClosed()) return;
+    hostGeneration =
+      newGeneration && newGeneration.trim() ? newGeneration.trim() : crypto.randomUUID();
+    const affected = new Set<string>(replayBuffers.keys());
+    for (const peer of peers.values()) {
+      for (const sessionId of peer.subscriptions) affected.add(sessionId);
+    }
+    replayBuffers.clear();
+    for (const appSessionId of affected) {
+      const freshBuffer = bufferFor(appSessionId);
+      for (const peer of peers.values()) {
+        if (peer.subscriptions.has(appSessionId) && canAccessSession(peer, appSessionId)) {
+          sendMessage(peer, {
+            type: 'session.resync',
+            appSessionId,
+            generation: freshBuffer.generation,
+            seq: freshBuffer.seq,
+            reason: 'generation_changed',
+          });
+        }
+      }
+    }
+    scheduleSessionsBroadcast();
+    for (const sessionId of ledger.listQueuedSessions()) startSessionQueueDrain(sessionId);
   }
 
   async function handleSessionSubscribe(
     peer: LivePeer,
     command: Extract<ComputerClientMessage, { type: 'session.subscribe' }>,
   ): Promise<void> {
-    const { requestId, appSessionId, afterSeq } = command;
+    const { requestId, appSessionId, afterSeq, generation } = command;
     const controller = new AbortController();
     peer.inFlightReads.set(requestId, { appSessionId, controller });
     try {
@@ -1176,8 +1400,31 @@ export async function createComputerRemoteHost(options: {
         return;
       }
       const buffer = bufferFor(appSessionId);
-      const replayed =
-        afterSeq !== undefined ? buffer.events.filter((entry) => entry.seq > afterSeq) : [];
+      let replayed: ComputerSessionEvent[] = [];
+      let needsSnapshot: boolean | undefined;
+      let gapReason: ComputerReplayGapReason | undefined;
+
+      if (afterSeq !== undefined) {
+        if (generation !== undefined && generation !== buffer.generation) {
+          needsSnapshot = true;
+          gapReason = 'generation_changed';
+        } else if (afterSeq > buffer.seq) {
+          needsSnapshot = true;
+          gapReason = 'seq_out_of_range';
+        } else if (afterSeq === buffer.seq) {
+          needsSnapshot = false;
+        } else {
+          const oldestEvent = buffer.events.at(0);
+          if (!oldestEvent || oldestEvent.seq > afterSeq + 1) {
+            needsSnapshot = true;
+            gapReason = 'buffer_overflow';
+          } else {
+            replayed = buffer.events.filter((entry) => entry.seq > afterSeq);
+            needsSnapshot = false;
+          }
+        }
+      }
+
       peer.subscriptions.add(appSessionId);
       sendMessage(peer, {
         type: 'session.subscribed',
@@ -1186,6 +1433,8 @@ export async function createComputerRemoteHost(options: {
         generation: buffer.generation,
         seq: buffer.seq,
         replayed,
+        ...(needsSnapshot !== undefined ? { needsSnapshot } : {}),
+        ...(gapReason !== undefined ? { gapReason } : {}),
         ...(isAwaitingHostApproval(appSessionId) ? { awaitingHostApproval: true } : {}),
       });
     } catch (error) {
@@ -1209,6 +1458,107 @@ export async function createComputerRemoteHost(options: {
     const controller = new AbortController();
     peer.inFlightReads.set(requestId, { appSessionId, controller });
     try {
+      const registered = await admitInOrder(appSessionId, async () => {
+        if (!(await verifySessionAuthorized(peer, requestId, appSessionId, controller.signal))) {
+          return;
+        }
+        if (controller.signal.aborted || !canAccessSession(peer, appSessionId) || !peer.deviceId) {
+          if (!peer.dismissed) {
+            sendRequestError(peer, requestId, 'session_not_shared', 'Remote access was revoked.');
+          }
+          return;
+        }
+        const actualHash = sha256Hex(text);
+        if (!command.contentHash || !command.clientMessageId) {
+          sendRequestError(
+            peer,
+            requestId,
+            'invalid_request',
+            'Update DROIDEX on both computers before sending.',
+          );
+          return;
+        }
+        if (!timingSafeHexEqual(command.contentHash, actualHash)) {
+          sendRequestError(
+            peer,
+            requestId,
+            'invalid_request',
+            'Message content hash does not match text.',
+          );
+          return;
+        }
+        return ledger.registerAndEnqueue({
+          appSessionId,
+          clientMessageId: command.clientMessageId,
+          contentHash: actualHash,
+          text: options.promptStorage ? options.promptStorage.seal(text) : text,
+          origin: 'remote',
+          deviceId: peer.deviceId,
+        });
+      });
+      if (!registered) return;
+      if (registered.outcome === 'conflict') {
+        sendRequestError(
+          peer,
+          requestId,
+          'message_id_conflict',
+          'Message ID was already registered with different content.',
+        );
+        return;
+      }
+      const alreadyDraining = sessionRunners.has(appSessionId);
+      startSessionQueueDrain(appSessionId);
+      if (!alreadyDraining) {
+        await waitForReceipt(registered.record, controller.signal, MESSAGE_RECEIPT_TIMEOUT_MS);
+      }
+      if (controller.signal.aborted || !canAccessSession(peer, appSessionId)) {
+        if (!peer.dismissed) {
+          sendRequestError(peer, requestId, 'session_not_shared', 'Remote access was revoked.');
+        }
+        return;
+      }
+      const { clientMessageId, queueSeq, contentHash } = registered.record;
+      const latest = ledger.queryStatus(appSessionId, clientMessageId, contentHash, peer.deviceId);
+      if (latest.status === 'failed') {
+        sendRequestError(
+          peer,
+          requestId,
+          'failed',
+          latest.error ?? 'The message was rejected by the host.',
+        );
+        return;
+      }
+      sendMessage(peer, {
+        type: 'session.send.result',
+        requestId,
+        appSessionId,
+        ok: true,
+        clientMessageId,
+        status: latest.status,
+        queueSeq,
+        ...(registered.outcome === 'duplicate' ? { duplicate: true } : {}),
+      });
+    } catch (error) {
+      if (peer.dismissed) return;
+      sendRequestError(
+        peer,
+        requestId,
+        controller.signal.aborted ? 'session_not_shared' : 'failed',
+        error instanceof Error ? error.message : 'Could not send message.',
+      );
+    } finally {
+      peer.inFlightReads.delete(requestId);
+    }
+  }
+
+  async function handleSessionMessageStatus(
+    peer: LivePeer,
+    command: Extract<ComputerClientMessage, { type: 'session.messageStatus' }>,
+  ): Promise<void> {
+    const { requestId, appSessionId, clientMessageId, contentHash } = command;
+    const controller = new AbortController();
+    peer.inFlightReads.set(requestId, { appSessionId, controller });
+    try {
       if (!(await verifySessionAuthorized(peer, requestId, appSessionId, controller.signal))) {
         return;
       }
@@ -1223,26 +1573,25 @@ export async function createComputerRemoteHost(options: {
         }
         return;
       }
-      await options.backend.sendMessage(appSessionId, text, controller.signal);
-      if (isAborted(controller) || !canAccessSession(peer, appSessionId)) {
-        if (!peer.dismissed) {
-          sendRequestError(
-            peer,
-            requestId,
-            state.enabled ? 'session_not_shared' : 'remote_disabled',
-            'Remote access to this session was revoked.',
-          );
-        }
-        return;
-      }
-      sendMessage(peer, { type: 'session.send.result', requestId, appSessionId, ok: true });
+      const result = ledger.queryStatus(appSessionId, clientMessageId, contentHash, peer.deviceId);
+      sendMessage(peer, {
+        type: 'session.messageStatus.result',
+        requestId,
+        appSessionId,
+        clientMessageId,
+        status: result.status,
+        ...(result.queueSeq !== undefined ? { queueSeq: result.queueSeq } : {}),
+        ...(result.contentHash !== undefined ? { contentHash: result.contentHash } : {}),
+        ...(result.conflict !== undefined ? { conflict: result.conflict } : {}),
+        ...(result.error !== undefined ? { error: result.error } : {}),
+      });
     } catch (error) {
       if (peer.dismissed) return;
       sendRequestError(
         peer,
         requestId,
         controller.signal.aborted ? 'session_not_shared' : 'failed',
-        error instanceof Error ? error.message : 'Could not send message.',
+        error instanceof Error ? error.message : 'Could not check message status.',
       );
     } finally {
       peer.inFlightReads.delete(requestId);
@@ -1283,8 +1632,12 @@ export async function createComputerRemoteHost(options: {
   const unsubscribeBackendEvents = options.backend.subscribeEvents?.((appSessionId, event) => {
     publishSessionEvent(appSessionId, event);
   });
+  const unsubscribeBackendReset = options.backend.subscribeBackendReset?.((newGeneration) => {
+    handleBackendReset(newGeneration);
+  });
 
   function revokeSessionImmediately(appSessionId: string): void {
+    revokeQueuedRemote({ appSessionId });
     // Clear and rotate replay generation so stale cursors cannot pull old data.
     replayBuffers.delete(appSessionId);
     pendingApprovalIds.delete(appSessionId);
@@ -1355,18 +1708,7 @@ export async function createComputerRemoteHost(options: {
       );
 
     try {
-      const bound = await createAndListen(preferredPort).catch(async (error: unknown) => {
-        if (
-          preferredPort !== 0 &&
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
-        ) {
-          return createAndListen(0);
-        }
-        throw error;
-      });
+      const bound = await createAndListen(preferredPort);
       httpServer = bound.server;
       wss = bound.wsServer;
       boundPort = bound.actualPort;
@@ -1375,11 +1717,23 @@ export async function createComputerRemoteHost(options: {
         await persist();
       }
       status = 'listening';
+      portInUse = false;
       errorMessage = undefined;
     } catch (error) {
       status = 'error';
-      errorMessage = error instanceof Error ? error.message : 'Could not start loopback listener.';
-      throw error;
+      portInUse =
+        preferredPort !== 0 &&
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'EADDRINUSE';
+      errorMessage = portInUse
+        ? `Port ${String(preferredPort)} is in use. Free the port and try again.`
+        : error instanceof Error
+          ? error.message
+          : 'Could not start loopback listener.';
+      emitChanged();
+      throw new Error(errorMessage);
     }
   }
 
@@ -1428,6 +1782,7 @@ export async function createComputerRemoteHost(options: {
     httpServer = null;
     boundPort = null;
     status = 'off';
+    portInUse = false;
     errorMessage = undefined;
     if (currentWss) {
       await new Promise<void>((resolve) => {
@@ -1485,12 +1840,49 @@ export async function createComputerRemoteHost(options: {
     }): ComputerRemotePreviewPortEntry[] => previewHost.registerPort(input),
     unregisterPreviewPort: (port: number): ComputerRemotePreviewPortEntry[] =>
       previewHost.unregisterPort(port),
+    /**
+     * Sends what the user typed on this computer. While a paired computer's
+     * message waits for the same chat, it takes its place behind that one and
+     * settles once sent. Otherwise nothing is queued and the chat's own send applies.
+     */
+    async sendHostMessage(
+      appSessionId: string,
+      text: string,
+    ): Promise<{ status: 'direct' | 'completed' | 'failed' | 'unconfirmed' }> {
+      const record = await admitInOrder(appSessionId, () => {
+        if (isClosed() || !ledger.listQueuedSessions().includes(appSessionId)) {
+          return Promise.resolve(undefined);
+        }
+        return Promise.resolve(
+          ledger.registerAndEnqueue({
+            appSessionId,
+            clientMessageId: crypto.randomUUID(),
+            contentHash: sha256Hex(text),
+            text: options.promptStorage ? options.promptStorage.seal(text) : text,
+            origin: 'host',
+          }).record,
+        );
+      });
+      if (!record) return { status: 'direct' };
+      startSessionQueueDrain(appSessionId);
+      await waitForReceipt(record, shutdownController.signal);
+      if (isClosed()) return { status: 'unconfirmed' };
+      const { status } = ledger.queryStatus(appSessionId, record.clientMessageId);
+      return { status: status === 'completed' || status === 'failed' ? status : 'unconfirmed' };
+    },
+
+    /** The chats whose composer here has queued prompts; repeated as each one is sent. */
+    setComposerQueues(appSessionIds: readonly string[]): void {
+      composerQueues = new Set(appSessionIds);
+      for (const notify of [...composerQueueWaiters]) notify();
+    },
 
     async resume(): Promise<ComputerHostSnapshot> {
       return mutate(async () => {
         if (state.enabled !== options.policy.isMasterEnabled()) {
           await options.policy.setMasterEnabled(state.enabled);
         }
+        recoverLedgerIfNeeded();
         if (state.enabled) {
           await startListener();
         }
@@ -1528,10 +1920,12 @@ export async function createComputerRemoteHost(options: {
         }
 
         state.enabled = enabled;
+        if (!enabled) revokeQueuedRemote();
         await options.policy.setMasterEnabled(enabled);
 
         if (enabled) {
           await ensureIdentity();
+          recoverLedgerIfNeeded();
           await startListener();
         } else {
           await stopListener(true);
@@ -1564,6 +1958,10 @@ export async function createComputerRemoteHost(options: {
 
     async createInvite(input?: {
       endpointUrl?: string;
+      resolveEndpoint?: (listener: {
+        listenHost: LoopbackListenHost;
+        listenPort: number;
+      }) => Promise<string>;
     }): Promise<{ invite: string; view: ComputerRemoteInviteView; state: ComputerHostSnapshot }> {
       return mutate(async () => {
         if (!state.enabled) {
@@ -1577,7 +1975,9 @@ export async function createComputerRemoteHost(options: {
         }
         await ensureIdentity();
 
-        const requestedEndpoint = input?.endpointUrl?.trim();
+        const requestedEndpoint = input?.resolveEndpoint
+          ? await input.resolveEndpoint({ listenHost: state.listenHost, listenPort: boundPort })
+          : input?.endpointUrl?.trim();
         const rawEndpoint =
           (requestedEndpoint && requestedEndpoint.length > 0 ? requestedEndpoint : undefined) ??
           state.endpointUrl.trim();
@@ -1666,6 +2066,7 @@ export async function createComputerRemoteHost(options: {
       return mutate(async () => {
         // Cut off in memory immediately before awaiting persistence.
         state.devices = state.devices.filter((device) => device.id !== deviceId);
+        revokeQueuedRemote({ deviceId });
         terminalHost.onDeviceRevoked(deviceId);
         previewHost.onDeviceRevoked(deviceId);
         for (const peer of [...peers.values()]) {
@@ -1747,12 +2148,26 @@ export async function createComputerRemoteHost(options: {
         );
       }
       closed = true;
+      shutdownController.abort();
       clearInterval(sweep);
       unsubscribeBackendEvents?.();
       previewHost.close();
       await terminalHost.close();
+      unsubscribeBackendReset?.();
       await stopListener();
       options.backend.close?.();
+      if (sessionRunners.size > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          Promise.allSettled([...sessionRunners.values()]),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 500);
+            timer.unref();
+          }),
+        ]);
+        clearTimeout(timer);
+      }
+      ledger.close();
       await writes;
     },
   };
@@ -1769,10 +2184,11 @@ export function createSidecarSessionBackend(options: {
   const knownSessions = new Map<string, SharedSessionSummary>();
   const pendingApprovalsBySession = new Map<string, Set<string>>();
   const eventListeners = new Set<(appSessionId: string, event: unknown) => void>();
-  const listWaiters: {
-    resolve: (sessions: SharedSessionSummary[]) => void;
-    reject: (error: Error) => void;
-  }[] = [];
+  const backendResetListeners = new Set<(generation: string) => void>();
+  const listWaiters = new Map<
+    string,
+    { resolve: (sessions: SharedSessionSummary[]) => void; reject: (error: Error) => void }
+  >();
   const historyWaiters = new Map<
     string,
     {
@@ -1780,11 +2196,29 @@ export function createSidecarSessionBackend(options: {
       reject: (error: Error) => void;
     }[]
   >();
-  const sendErrorWaiters = new Map<string, (error: Error) => void>();
+  const sendWaiters = new Map<
+    string,
+    { appSessionId: string; resolve: () => void; reject: (error: Error) => void }
+  >();
+  const idleWaiters = new Map<
+    string,
+    Set<{ resolve: () => void; reject: (error: Error) => void }>
+  >();
 
   let socket: WebSocket | null = null;
   let connecting: Promise<WebSocket> | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectAttempt = 0;
+  let sidecarGeneration: string | null = null;
+  let sidecarSeq = 0;
   let closed = false;
+
+  function resolveIdleWaiters(appSessionId: string): void {
+    const waiters = idleWaiters.get(appSessionId);
+    if (!waiters) return;
+    idleWaiters.delete(appSessionId);
+    for (const waiter of waiters) waiter.resolve();
+  }
 
   function emitApprovalState(appSessionId: string): void {
     const pendingCount = pendingApprovalsBySession.get(appSessionId)?.size ?? 0;
@@ -1851,7 +2285,7 @@ export function createSidecarSessionBackend(options: {
 
   function handleServerEvent(event: Record<string, unknown>): void {
     const type = event.type;
-    if (type === 'sessions.list' && Array.isArray(event.sessions)) {
+    if (type === 'session.summaries' && Array.isArray(event.sessions)) {
       const summaries: SharedSessionSummary[] = [];
       for (const item of event.sessions) {
         if (item && typeof item === 'object') {
@@ -1862,8 +2296,7 @@ export function createSidecarSessionBackend(options: {
           }
         }
       }
-      const waiters = listWaiters.splice(0);
-      for (const waiter of waiters) waiter.resolve(summaries);
+      if (typeof event.requestId === 'string') listWaiters.get(event.requestId)?.resolve(summaries);
       return;
     }
     if (type === 'session.created' || type === 'session.forked' || type === 'session.updated') {
@@ -1872,6 +2305,7 @@ export function createSidecarSessionBackend(options: {
         const summary = toSharedSummary(session as Record<string, unknown>);
         if (summary) {
           knownSessions.set(summary.appSessionId, summary);
+          if (!summary.streaming) resolveIdleWaiters(summary.appSessionId);
           for (const listener of eventListeners) {
             listener(summary.appSessionId, { type: 'session.updated', session: summary });
           }
@@ -1916,6 +2350,10 @@ export function createSidecarSessionBackend(options: {
       if (pendingApprovalsBySession.delete(event.appSessionId)) {
         emitApprovalState(event.appSessionId);
       }
+      knownSessions.delete(event.appSessionId);
+      const waiters = idleWaiters.get(event.appSessionId);
+      idleWaiters.delete(event.appSessionId);
+      for (const waiter of waiters ?? []) waiter.reject(new Error('Session closed.'));
       return;
     }
     if (
@@ -1961,15 +2399,18 @@ export function createSidecarSessionBackend(options: {
       }
       return;
     }
-    if (type === 'error' && typeof event.requestId === 'string') {
-      const reject = sendErrorWaiters.get(event.requestId);
-      if (reject) {
-        sendErrorWaiters.delete(event.requestId);
-        reject(
+    if (typeof event.requestId === 'string') {
+      const waiter = sendWaiters.get(event.requestId);
+      if (waiter && type === 'session.sendAccepted' && event.appSessionId === waiter.appSessionId) {
+        waiter.resolve();
+        return;
+      }
+      if (waiter && type === 'error') {
+        waiter.reject(
           new Error(typeof event.message === 'string' ? event.message : 'Sidecar command failed.'),
         );
+        return;
       }
-      return;
     }
 
     if (
@@ -1993,6 +2434,12 @@ export function createSidecarSessionBackend(options: {
     if (!parsed || typeof parsed !== 'object') return;
     const message = parsed as Record<string, unknown>;
     if (message.type === 'events.batch' && Array.isArray(message.events)) {
+      if (typeof message.generation === 'string' && message.generation) {
+        sidecarGeneration = message.generation;
+      }
+      if (typeof message.lastSeq === 'number' && Number.isSafeInteger(message.lastSeq)) {
+        sidecarSeq = Math.max(sidecarSeq, message.lastSeq);
+      }
       for (const item of message.events) {
         if (
           item &&
@@ -2010,6 +2457,18 @@ export function createSidecarSessionBackend(options: {
       message.snapshot &&
       typeof message.snapshot === 'object'
     ) {
+      const nextGeneration =
+        typeof message.generation === 'string' && message.generation ? message.generation : null;
+      const generationChanged =
+        nextGeneration !== null &&
+        sidecarGeneration !== null &&
+        sidecarGeneration !== nextGeneration;
+      if (nextGeneration !== null) {
+        sidecarGeneration = nextGeneration;
+      }
+      if (typeof message.lastSeq === 'number' && Number.isSafeInteger(message.lastSeq)) {
+        sidecarSeq = message.lastSeq;
+      }
       const snap = message.snapshot as Record<string, unknown>;
       const previousApprovalSessions = new Set(pendingApprovalsBySession.keys());
       pendingApprovalsBySession.clear();
@@ -2053,6 +2512,7 @@ export function createSidecarSessionBackend(options: {
         }
       }
       if (Array.isArray(snap.sessions)) {
+        knownSessions.clear();
         for (const item of snap.sessions) {
           if (item && typeof item === 'object') {
             const summary = toSharedSummary(item as Record<string, unknown>);
@@ -2062,6 +2522,9 @@ export function createSidecarSessionBackend(options: {
       }
       const affected = new Set([...previousApprovalSessions, ...pendingApprovalsBySession.keys()]);
       for (const appSessionId of affected) emitApprovalState(appSessionId);
+      if (nextGeneration && (generationChanged || message.reason === 'replay_unavailable')) {
+        for (const listener of backendResetListeners) listener(nextGeneration);
+      }
       return;
     }
     handleServerEvent(message);
@@ -2069,13 +2532,33 @@ export function createSidecarSessionBackend(options: {
 
   function failAllWaiters(reason: string): void {
     const error = new Error(reason);
-    for (const waiter of listWaiters.splice(0)) waiter.reject(error);
+    for (const waiter of listWaiters.values()) waiter.reject(error);
+    listWaiters.clear();
     for (const waiters of historyWaiters.values()) {
       for (const waiter of waiters) waiter.reject(error);
     }
     historyWaiters.clear();
-    for (const reject of sendErrorWaiters.values()) reject(error);
-    sendErrorWaiters.clear();
+    for (const waiter of sendWaiters.values()) waiter.reject(new UnconfirmedMessageError(reason));
+    sendWaiters.clear();
+    for (const waiters of idleWaiters.values()) {
+      for (const waiter of waiters) waiter.reject(error);
+    }
+    idleWaiters.clear();
+  }
+
+  function scheduleReconnect(): void {
+    if (closed || reconnectTimer !== null) return;
+    if (eventListeners.size === 0 && backendResetListeners.size === 0) return;
+    const delayMs = Math.min(5_000, 250 * 2 ** reconnectAttempt);
+    reconnectAttempt = Math.min(reconnectAttempt + 1, 6);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (closed) return;
+      void ensureSocket().catch(() => {
+        scheduleReconnect();
+      });
+    }, delayMs);
+    reconnectTimer.unref();
   }
 
   async function ensureSocket(): Promise<WebSocket> {
@@ -2087,6 +2570,8 @@ export function createSidecarSessionBackend(options: {
       const url = new URL(`ws://127.0.0.1:${String(info.port)}`);
       if (info.token) url.searchParams.set('token', info.token);
       url.searchParams.set('bridgeProtocol', String(BRIDGE_PROTOCOL_VERSION));
+      url.searchParams.set('resumeGeneration', sidecarGeneration ?? '__init__');
+      url.searchParams.set('resumeSeq', String(sidecarSeq));
       const ws = new WebSocket(url, { handshakeTimeout: 8_000 });
       await new Promise<void>((resolve, reject) => {
         ws.once('open', () => {
@@ -2097,10 +2582,16 @@ export function createSidecarSessionBackend(options: {
         });
       });
       socket = ws;
+      reconnectAttempt = 0;
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       ws.on('message', handleWireMessage);
       ws.on('close', () => {
         if (socket === ws) socket = null;
         failAllWaiters('Local sidecar bridge disconnected.');
+        scheduleReconnect();
       });
       ws.on('error', () => {
         ws.terminate();
@@ -2134,34 +2625,32 @@ export function createSidecarSessionBackend(options: {
   }
 
   return {
-    async listSessions(signal?: AbortSignal): Promise<SharedSessionSummary[]> {
+    async listSessions(
+      appSessionIds: string[],
+      signal?: AbortSignal,
+    ): Promise<SharedSessionSummary[]> {
+      if (appSessionIds.length === 0) return [];
       const ws = await withAbort(ensureSocket(), signal);
-      const pendingList = new Promise<SharedSessionSummary[]>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          const idx = listWaiters.findIndex((item) => item.resolve === resolve);
-          if (idx >= 0) listWaiters.splice(idx, 1);
-          reject(new Error('Timed out listing sessions.'));
-        }, 10_000);
-        timer.unref();
-        listWaiters.push({
-          resolve: (value) => {
-            clearTimeout(timer);
-            resolve(value);
-          },
-          reject: (error) => {
-            clearTimeout(timer);
-            reject(error);
-          },
-        });
+      const requestId = crypto.randomUUID();
+      const answer = new Promise<SharedSessionSummary[]>((resolve, reject) => {
+        listWaiters.set(requestId, { resolve, reject });
       });
-      ws.send(JSON.stringify({ type: 'sessions.list', includePlainChats: true }));
-      return withAbort(pendingList, signal);
+      const timer = setTimeout(() => {
+        listWaiters.get(requestId)?.reject(new Error('Timed out listing sessions.'));
+      }, 10_000);
+      timer.unref();
+      try {
+        ws.send(JSON.stringify({ type: 'session.summaries', requestId, appSessionIds }));
+        return await withAbort(answer, signal);
+      } finally {
+        clearTimeout(timer);
+        listWaiters.delete(requestId);
+      }
     },
 
     async hasKnownSession(appSessionId: string, signal?: AbortSignal): Promise<boolean> {
       if (knownSessions.has(appSessionId)) return true;
-      const sessions = await this.listSessions(signal);
-      return sessions.some((session) => session.appSessionId === appSessionId);
+      return (await this.listSessions([appSessionId], signal)).length > 0;
     },
 
     async loadHistory(
@@ -2209,30 +2698,51 @@ export function createSidecarSessionBackend(options: {
       return withAbort(pendingHistory, loadOptions.signal);
     },
 
+    async waitForIdle(appSessionId: string, signal: AbortSignal): Promise<void> {
+      await withAbort(ensureSocket(), signal);
+      if (!knownSessions.get(appSessionId)?.streaming) return;
+      const waiters = idleWaiters.get(appSessionId) ?? new Set();
+      idleWaiters.set(appSessionId, waiters);
+      let waiter: { resolve: () => void; reject: (error: Error) => void } | undefined;
+      const idle = new Promise<void>((resolve, reject) => {
+        waiter = { resolve, reject };
+        waiters.add(waiter);
+      });
+      try {
+        await withAbort(idle, signal);
+      } finally {
+        if (waiter) waiters.delete(waiter);
+        if (waiters.size === 0 && idleWaiters.get(appSessionId) === waiters) {
+          idleWaiters.delete(appSessionId);
+        }
+      }
+    },
+
     async sendMessage(appSessionId: string, text: string, signal?: AbortSignal): Promise<void> {
       const ws = await withAbort(ensureSocket(), signal);
+      signal?.throwIfAborted();
+      if (socket !== ws || ws.readyState !== WebSocket.OPEN) {
+        throw new UnconfirmedMessageError('Local sidecar bridge disconnected.');
+      }
       const requestId = `remote-send-${crypto.randomUUID()}`;
-      const errorCheck = new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          sendErrorWaiters.delete(requestId);
-          resolve();
-        }, 150);
-        timer.unref();
-        sendErrorWaiters.set(requestId, (error) => {
-          clearTimeout(timer);
-          reject(error);
-        });
+      const acceptance = new Promise<void>((resolve, reject) => {
+        sendWaiters.set(requestId, { appSessionId, resolve, reject });
       });
-      ws.send(
-        JSON.stringify({
-          type: 'session.send',
-          appSessionId,
-          text,
-          requestId,
-          announce: true,
-        }),
-      );
-      await withAbort(errorCheck, signal);
+      const timer = setTimeout(() => {
+        sendWaiters
+          .get(requestId)
+          ?.reject(new UnconfirmedMessageError('The host could not confirm reception.'));
+      }, 60_000);
+      timer.unref();
+      try {
+        ws.send(
+          JSON.stringify({ type: 'session.send', appSessionId, text, requestId, announce: true }),
+        );
+        await withAbort(acceptance, signal);
+      } finally {
+        clearTimeout(timer);
+        sendWaiters.delete(requestId);
+      }
     },
 
     async ensureConnected(): Promise<void> {
@@ -2246,8 +2756,19 @@ export function createSidecarSessionBackend(options: {
       };
     },
 
+    subscribeBackendReset(listener: (generation: string) => void): () => void {
+      backendResetListeners.add(listener);
+      return () => {
+        backendResetListeners.delete(listener);
+      };
+    },
+
     close(): void {
       closed = true;
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       failAllWaiters('Sidecar backend closed.');
       socket?.terminate();
       socket = null;

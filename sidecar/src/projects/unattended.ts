@@ -31,7 +31,7 @@ export function unattendedWorking(
 
 export function unattendedReset(
   record: Readonly<ProjectRecord> | undefined,
-  failure: HarnessFailure,
+  failure: Pick<HarnessFailure, 'resetsAt' | 'wakeAt'>,
 ) {
   const at = failure.resetsAt;
   return (
@@ -74,6 +74,7 @@ export function waitForReset(
   item: Extract<ProjectWaiting, { kind: 'failure' }>,
   now: number,
 ): Extract<ProjectWake, { kind: 'time' }> | undefined {
+  if (item.requiresChoice) return;
   const wait = item.choices?.find((choice) => choice.kind === 'wait');
   const resumes = item.workerId ? item.workerAppSessionId : record.heldLead;
   if (!wait || !resumes || wait.at > now + MAX_WAIT + MINUTE) return;

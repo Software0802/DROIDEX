@@ -58,11 +58,13 @@ import type { ConversationListHandle } from './ConversationList';
 import { TranscriptReachHost } from '../features/transcript-reach/TranscriptReachHost';
 import { activeProduct, showsTabStrip, viewRowLeadPx } from '../features/tabs/tabStrip';
 import type { TileChrome } from '../features/tabs/TileChrome';
-import { SESSION_CONTROLS_TRAIL_PX } from '../lib/windowChrome';
+import { REMOTE_CONTROLS_TRAIL_PX, SESSION_CONTROLS_TRAIL_PX } from '../lib/windowChrome';
 import { isTextEntry } from './ui/openingFocus';
 import { LazyBoundary } from './ui/LazyBoundary';
 import { toast } from '../lib/toast';
 
+const RemoteChatTail = lazy(() => import('../features/remote/RemoteChatTail'));
+const UnsharedChatNotice = lazy(() => import('../features/remote/UnsharedChatNotice'));
 const NO_LIVE_PROCESSES: readonly AgentProcess[] = [];
 
 // Shown only once a chat this one started asks the user something, so the list
@@ -240,8 +242,8 @@ export default function ChatView({
 
   const activeAppSessionId = activeSession?.appSessionId;
   const isRemoteSession = isRemoteSessionId(activeAppSessionId);
-  const remoteMeta = useStoreSelector((current) =>
-    activeAppSessionId ? current.remoteSessions[activeAppSessionId] : undefined,
+  const unsharedChat = useStoreSelector((current) =>
+    appSessionId === null ? current.unsharedChat : null,
   );
   const editDraft = useEditChatDraft(activeAppSessionId ?? null);
   const openAgent = useOpenAgent();
@@ -535,6 +537,12 @@ export default function ChatView({
     useStoreSelector((current) =>
       appSessionId ? current.agentProcesses[appSessionId] : undefined,
     ) ?? NO_LIVE_PROCESSES;
+  const remoteTail =
+    activeSession && isRemoteSession ? (
+      <Suspense fallback={null}>
+        <RemoteChatTail appSessionId={activeSession.appSessionId} />
+      </Suspense>
+    ) : null;
   let conversationContent: ReactNode;
   if (activeSession && (transcript.length > 0 || feedItems.length > 0)) {
     conversationContent = (
@@ -574,7 +582,9 @@ export default function ChatView({
             inlineDiffs={toolActivity.inlineDiffs}
             {...(openSpecWiki !== undefined ? { onOpenSpecWiki: openSpecWiki } : {})}
             {...(createdWorktreePath !== undefined ? { createdWorktreePath } : {})}
-            pendingSteers={<PendingSteers appSessionId={activeSession.appSessionId} />}
+            pendingSteers={
+              remoteTail ?? <PendingSteers appSessionId={activeSession.appSessionId} />
+            }
             needsYou={
               <Suspense fallback={null}>
                 <NeedsYouList parentAppSessionId={activeSession.appSessionId} />
@@ -611,7 +621,7 @@ export default function ChatView({
   } else if (activeSession && restore?.status === 'loading') {
     conversationContent = <RestoringState />;
   } else if (activeSession) {
-    conversationContent = null;
+    conversationContent = remoteTail && <div className={TRANSCRIPT_FRAME}>{remoteTail}</div>;
   } else if (startingCompose) {
     conversationContent = (
       <TranscriptColumn>
@@ -638,8 +648,8 @@ export default function ChatView({
   const leadPx = rowLeadPx !== null && (!tile || (tile.atTop && tile.atLeft)) ? rowLeadPx : 16;
   // Without a tab strip or a utility pane to hold them, the session controls
   // float at the window's top-right corner, over the header of the view there.
-  const trailPx =
-    !tabStripShown && !besidePane && (!tile || tile.atTop) ? SESSION_CONTROLS_TRAIL_PX : 16;
+  const controlsTrailPx = isRemoteSession ? REMOTE_CONTROLS_TRAIL_PX : SESSION_CONTROLS_TRAIL_PX;
+  const trailPx = !tabStripShown && !besidePane && (!tile || tile.atTop) ? controlsTrailPx : 16;
   // A lone chat in a tab is named by its tab, so it needs a header only for the
   // canvas on its board, whose chats this column's header owns (spec §4).
   const namedByTab = tabStripShown && !tile;
@@ -657,7 +667,7 @@ export default function ChatView({
         />
       </Suspense>
     );
-  } else if (activeSession && (!namedByTab || boardCanvasId !== null || Boolean(remoteMeta))) {
+  } else if (activeSession && (!namedByTab || boardCanvasId !== null || isRemoteSession)) {
     header = (
       <ChatHeader
         // Keyed by chat, so switching chats swaps the title instead of sweeping it.
@@ -667,7 +677,7 @@ export default function ChatView({
         leadPx={leadPx}
         trailPx={trailPx}
         tile={tile}
-        {...(remoteMeta ? { remoteHostName: remoteMeta.hostName } : {})}
+        {...(isRemoteSession ? { remoteAppSessionId: activeSession.appSessionId } : {})}
         {...(titleActions !== undefined ? { actions: titleActions } : {})}
         {...(boardCanvasId !== null
           ? { canvas: { appSessionId: activeSession.appSessionId, canvasId: boardCanvasId } }
@@ -691,6 +701,11 @@ export default function ChatView({
       onKeyDown={columnTabs?.onKeyDown}
     >
       {header}
+      {unsharedChat && !startingCompose && (
+        <Suspense fallback={null}>
+          <UnsharedChatNotice {...unsharedChat} />
+        </Suspense>
+      )}
       {/* Clips the transcript as it rises with the phone's keyboard, so it
         slides under the header instead of over it. */}
       <div className="relative flex-1 min-h-0 min-w-0 flex flex-col phone:overflow-hidden">

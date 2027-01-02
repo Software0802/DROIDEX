@@ -65,6 +65,7 @@ interface InflightRun {
   segmentSince: number | null;
   lastSeenAt: number | null;
   reworkCount: number;
+  qualityReworkCount?: number;
   mistakes: string[];
   pendingOutcome?: ModelBenchmarkOutcome;
   awaitingAutoRetry?: boolean;
@@ -161,6 +162,7 @@ const inflightRunSchema = z.object({
   segmentSince: z.number().int().nonnegative().nullable(),
   lastSeenAt: z.number().int().nonnegative().nullable(),
   reworkCount: z.number().int().nonnegative(),
+  qualityReworkCount: z.number().int().nonnegative().optional(),
   mistakes: z.array(z.string()),
   pendingOutcome: z.enum(['success', 'failed', 'interrupted']).optional(),
   awaitingAutoRetry: z.boolean().optional(),
@@ -303,7 +305,7 @@ export class ModelBenchmarkTracker {
       model: string;
       effort?: ReasoningEffort;
       restart: boolean;
-      moved?: true;
+      moved?: true | 'automatic';
       benchmark?: WorkerLaunchBenchmarkMeta;
     },
   ): void {
@@ -540,6 +542,11 @@ export class ModelBenchmarkTracker {
     if (!result.changed) return;
     this.ledgers.set(projectId, result.ledger);
     this.markArtifactDirty(projectId);
+  }
+
+  entries(projectId: string): readonly ModelBenchmarkEntry[] {
+    this.ensureProjectLoaded(projectId);
+    return this.ensureLedger(projectId).entries;
   }
 
   private seedInitialStates(): void {
@@ -982,7 +989,6 @@ export class ModelBenchmarkTracker {
       if (existingRun.awaitingAutoRetry && assignmentChanged) {
         existingRun.awaitingAutoRetry = undefined;
         existingRun.pendingOutcome = undefined;
-        existingRun.reworkCount += 1;
         this.refreshWorkerRunMetadata(record, task, worker, pending, existingRun);
         const targetSegment = this.workerSegmentForState(worker);
         this.transitionSegment(existingRun, targetSegment, at);
@@ -992,6 +998,7 @@ export class ModelBenchmarkTracker {
           worker.state === 'working';
         if (!wasQueuedPromotion) {
           existingRun.reworkCount += 1;
+          if (existingRun.qualityReworkCount !== undefined) existingRun.qualityReworkCount += 1;
         }
         this.refreshWorkerRunMetadata(record, task, worker, pending, existingRun);
         const targetSegment = this.workerSegmentForState(worker);
@@ -1133,6 +1140,10 @@ export class ModelBenchmarkTracker {
             : null,
         lastSeenAt: at,
         reworkCount: priorForWorker.reworkCount + 1,
+        ...((priorForWorker.qualityReworkCount !== undefined ||
+          priorForWorker.reworkCount === 0) && {
+          qualityReworkCount: (priorForWorker.qualityReworkCount ?? 0) + 1,
+        }),
         mistakes: mergeMistakes(priorForWorker.mistakes, pending?.preMistakes ?? []),
       };
       return reopened;
@@ -1210,6 +1221,7 @@ export class ModelBenchmarkTracker {
       segmentSince,
       lastSeenAt: at,
       reworkCount,
+      qualityReworkCount: reworkCount,
       mistakes: mergeMistakes([], pending?.preMistakes ?? []),
     };
   }
@@ -1425,6 +1437,7 @@ export class ModelBenchmarkTracker {
       activeMs: timing.activeMs,
       outcome,
       reworkCount: run.reworkCount,
+      ...(run.qualityReworkCount !== undefined && { qualityReworkCount: run.qualityReworkCount }),
       mistakes: mergeMistakes([], run.mistakes),
     };
     this.inflight.delete(runMapKey(record.id, run.runKey));

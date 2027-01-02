@@ -1,11 +1,16 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
 import type {
   ComputerHostOfflineReason,
+  ComputerMessageReceipt,
+  ComputerRemoteHostLinkView,
   ComputerRemoteHostSessions,
+  ComputerRemoteOutgoingPairingView,
   ComputerRemotePreviewPortEntry,
   ComputerRemotePreviewProxyClosedEnvelope,
   ComputerRemotePreviewProxyView,
+  ComputerRemoteSendOutcome,
   ComputerRemoteSessionEventEnvelope,
+  ComputerRemoteSessionResyncEvent,
   ComputerRemoteSessionRevokedEvent,
   ComputerRemoteState,
   ComputerRemoteTerminalChunk,
@@ -15,6 +20,7 @@ import type {
   ComputerRemoteTerminalRevokedEnvelope,
   ComputerRemoteTerminalState,
   ComputerRemoteTerminalSummary,
+  ComputerReplayGapReason,
   ComputerSessionEvent,
   LoopbackListenHost,
   LoopbackPreviewTargetHost,
@@ -23,6 +29,7 @@ import type {
   RemoteSetup,
   RemoteState,
 } from '../../packages/remote/src/desktop';
+
 import type { ProfileUsageSnapshot } from '../features/profile/profileShare';
 import type {
   NativeBrowserDesignEvent,
@@ -515,11 +522,13 @@ export interface DictationApi {
 }
 
 export interface HostBackgroundState {
-  /** Whether DROIDEX starts automatically when the user signs in. Defaults to false. */
+  /** Whether Windows starts DROIDEX when the user signs in, as Windows itself reports it. */
   launchAtLogin: boolean;
-  /** Whether updating OS login items is active (packaged non-isolated builds). */
+  /** False in development and isolated builds, which never change what Windows starts. */
   launchAtLoginSupported: boolean;
-  /** Whether closing the main window keeps DROIDEX running in the system tray. Defaults to false. */
+  /** True when Windows refused the last request to start at login. */
+  launchAtLoginBlocked: boolean;
+  /** Whether closing the window keeps DROIDEX in the tray. Follows Remote access until picked. */
   keepInTrayOnClose: boolean;
   /** True when closing the main window currently keeps the host running in the tray. */
   stayInTrayActive: boolean;
@@ -532,6 +541,26 @@ export interface HostBackgroundState {
   /** Last structured offline reason broadcast before sleep, sign-out, or exit; null when online. */
   lastOfflineReason: ComputerHostOfflineReason | null;
 }
+
+export type DesktopComputerRemoteState = Omit<
+  ComputerRemoteState,
+  'pairedHosts' | 'outgoingPairing'
+> & {
+  portInUse?: true;
+  pairedHosts: (ComputerRemoteHostLinkView & { errorCode?: string })[];
+  outgoingPairing: (ComputerRemoteOutgoingPairingView & { errorCode?: string }) | null;
+};
+
+export type ComputerRemoteTailscale =
+  | { status: 'missing' | 'signed_out' | 'unavailable'; message: string }
+  | {
+      status: 'connected';
+      address: string;
+      route:
+        | { status: 'ready'; address: string; port: number; target: string }
+        | { status: 'off' }
+        | { status: 'missing' | 'wrong_target' | 'funnel' | 'ambiguous'; message: string };
+    };
 
 export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
@@ -553,31 +582,28 @@ export interface DroidexApi {
   revokePublicProfile: (payload: string) => Promise<void>;
   remoteQr: (text: string) => Promise<string>;
   onRemoteState: (handler: (state: RemoteState) => void) => () => void;
-  getComputerRemoteState: () => Promise<ComputerRemoteState>;
+  getComputerRemoteState: () => Promise<DesktopComputerRemoteState>;
+  checkComputerRemoteTailscale: () => Promise<ComputerRemoteTailscale>;
   setComputerRemoteEnabled: (options: {
     enabled: boolean;
-    endpointUrl?: string;
     listenHost?: LoopbackListenHost;
     listenPort?: number | null;
-  }) => Promise<ComputerRemoteState>;
-  configureComputerRemote: (patch: {
-    endpointUrl?: string;
-    hostName?: string;
-  }) => Promise<ComputerRemoteState>;
-  createComputerRemoteInvite: (options?: {
-    endpointUrl?: string;
-  }) => Promise<{ invite: string; state: ComputerRemoteState }>;
+  }) => Promise<DesktopComputerRemoteState>;
+  createComputerRemoteInvite: () => Promise<{ invite: string; state: DesktopComputerRemoteState }>;
   decideComputerRemotePairing: (
     pendingId: string,
     approved: boolean,
-  ) => Promise<ComputerRemoteState>;
-  revokeComputerRemoteDevice: (deviceId: string) => Promise<ComputerRemoteState>;
-  pairComputerRemoteInvite: (invite: string, deviceName?: string) => Promise<ComputerRemoteState>;
-  cancelComputerRemotePairing: () => Promise<ComputerRemoteState>;
-  connectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
-  disconnectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
-  removeComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
-  onComputerRemoteState: (handler: (state: ComputerRemoteState) => void) => () => void;
+  ) => Promise<DesktopComputerRemoteState>;
+  revokeComputerRemoteDevice: (deviceId: string) => Promise<DesktopComputerRemoteState>;
+  pairComputerRemoteInvite: (
+    invite: string,
+    deviceName?: string,
+  ) => Promise<DesktopComputerRemoteState>;
+  cancelComputerRemotePairing: () => Promise<DesktopComputerRemoteState>;
+  connectComputerRemoteHost: (hostPin: string) => Promise<DesktopComputerRemoteState>;
+  disconnectComputerRemoteHost: (hostPin: string) => Promise<DesktopComputerRemoteState>;
+  removeComputerRemoteHost: (hostPin: string) => Promise<DesktopComputerRemoteState>;
+  onComputerRemoteState: (handler: (state: DesktopComputerRemoteState) => void) => () => void;
   listComputerRemoteSessions: () => Promise<ComputerRemoteHostSessions[]>;
   loadComputerRemoteHistory: (
     hostPin: string,
@@ -587,11 +613,13 @@ export interface DroidexApi {
   subscribeComputerRemoteSession: (
     hostPin: string,
     appSessionId: string,
-    afterSeq?: number,
+    cursor?: { afterSeq?: number; generation?: string },
   ) => Promise<{
     generation: string;
     seq: number;
     replayed: ComputerSessionEvent[];
+    needsSnapshot?: boolean;
+    gapReason?: ComputerReplayGapReason;
     awaitingHostApproval?: boolean;
   }>;
   unsubscribeComputerRemoteSession: (hostPin: string, appSessionId: string) => Promise<void>;
@@ -599,13 +627,28 @@ export interface DroidexApi {
     hostPin: string,
     appSessionId: string,
     text: string,
-    clientMessageId?: string,
-  ) => Promise<void>;
+    clientMessageId: string,
+  ) => Promise<ComputerRemoteSendOutcome>;
+  queryComputerRemoteMessageStatus: (
+    hostPin: string,
+    appSessionId: string,
+    clientMessageId: string,
+  ) => Promise<ComputerMessageReceipt>;
+  /** `direct`: nothing was waiting, so the chat's own send applies. */
+  sendComputerRemoteHostMessage: (
+    appSessionId: string,
+    text: string,
+  ) => Promise<{ status: 'direct' | 'completed' | 'failed' | 'unconfirmed' }>;
+  /** Names the shared chats whose own queued prompts go before a paired computer's message. */
+  setComputerRemoteComposerQueues: (appSessionIds: string[]) => Promise<void>;
   onComputerRemoteSessions: (
     handler: (hostSessions: ComputerRemoteHostSessions[]) => void,
   ) => () => void;
   onComputerRemoteSessionEvent: (
     handler: (envelope: ComputerRemoteSessionEventEnvelope) => void,
+  ) => () => void;
+  onComputerRemoteSessionResync: (
+    handler: (resync: ComputerRemoteSessionResyncEvent) => void,
   ) => () => void;
   onComputerRemoteSessionRevoked: (
     handler: (revoked: ComputerRemoteSessionRevokedEvent) => void,
@@ -705,6 +748,8 @@ export interface DroidexApi {
     keepInTrayOnClose?: boolean;
   }) => Promise<HostBackgroundState>;
   onHostBackgroundState: (handler: (state: HostBackgroundState) => void) => () => void;
+  /** The tray menu asked for Settings → Remote. */
+  onOpenRemoteSettings: (handler: () => void) => () => void;
   getProfileUsage: () => Promise<ProfileUsageSnapshot>;
   bridgeInfo: () => Promise<BridgeInfo>;
   sidecarStatus: () => Promise<SidecarSupervisorSnapshot>;

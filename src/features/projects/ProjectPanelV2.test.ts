@@ -522,9 +522,17 @@ test('ProjectDetailView renders loading, error retry, four-stage delivery, activ
   );
 });
 
-test('RoutingRationaleSection shows read-only English notice, cleanup preview summary, unknown limit time, and no action buttons', () => {
+test('RoutingRationaleSection explains read-only worker handover, cleanup preview summary, unknown limit time, and no action buttons', () => {
   const project = sampleProject();
   const detail = sampleDetail();
+  const notice = [
+    'Read-only. For Project worker assignments, if the assigned model runs out of allowance,',
+    'DROIDEX automatically hands the assignment to an eligible candidate when one is available.',
+    'If you name a model, DROIDEX asks before switching. After two consecutive crashes, DROIDEX',
+    'can retry at a higher tier if an eligible candidate is available. If no eligible candidate',
+    'is available, the assignment waits.',
+  ].join(' ');
+  const noticePattern = new RegExp(notice.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   assertMatchesAll(
     renderToStaticMarkup(
       createElement(RoutingRationaleSection, {
@@ -535,7 +543,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
         onToggle: NOOP,
       }),
     ),
-    [/Read-only\. Models do not switch automatically\./, /Loading routing rationale/],
+    [noticePattern, /Loading routing rationale/],
   );
   assertMatchesAll(
     renderToStaticMarkup(
@@ -559,7 +567,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
     }),
   );
   assertMatchesAll(loadedHtml, [
-    /Read-only\. Models do not switch automatically\./,
+    noticePattern,
     /Limit reading: Unknown time/,
     /Run locally only and do not push remote branches/,
     /Pending confirmation \(1\)/,
@@ -684,4 +692,39 @@ test('ProjectPanel detail keyboard return path restores exact remounted trigger 
   );
   assert.equal(backed, 1);
   pop();
+});
+
+test('routing rationale shows recent worker decisions and keeps older records readable', () => {
+  const legacy = sampleProject();
+  const render = (project: typeof legacy) =>
+    renderToStaticMarkup(
+      createElement(RoutingRationaleSection, {
+        project,
+        detail: { value: sampleDetail(), error: null, loading: false, retry: NOOP },
+        cleanup: { value: undefined, error: null, loading: true, retry: NOOP },
+        open: true,
+        onToggle: NOOP,
+      }),
+    );
+  assert.doesNotMatch(render(legacy), /Recent dispatches/);
+  const project = sampleProject();
+  project.tasks[0].workers[0].route = {
+    kind: 'chore',
+    level: 'low',
+    levelBy: 'kind',
+    levelWhy: 'A chore is simple.',
+    model: 'Sonnet 5.6',
+    modelBy: 'level',
+    modelWhy: 'Its allowance resets soon.',
+    allowance: { state: 'near-floor', left: 7, resetsAt: Date.parse('2027-01-02T20:00:00+09:00') },
+    others: [],
+    unplaced: 0,
+    at: 123,
+  };
+  const html = render(project);
+  assert.match(html, /Recent dispatches/);
+  assert.match(html, /Font builder · Sonnet 5\.6/);
+  assert.match(html, /Its allowance resets soon\./);
+  assert.match(html, /7% left/);
+  assert.match(html, /Resets/);
 });

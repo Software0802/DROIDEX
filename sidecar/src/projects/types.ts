@@ -33,8 +33,9 @@ export interface QueuedWorkerLaunch {
   effort?: ReasoningEffort;
   ultracode?: boolean;
   restart: boolean;
-  /** A restart on another harness, after the user's move tap. */
-  moved?: true;
+  /** A continuation on another model. Only a user tap bypasses lead confirmation. */
+  moved?: true | 'automatic';
+  rework?: true;
 }
 
 export interface ProjectCommandGrant {
@@ -65,6 +66,7 @@ export interface ProjectTask {
   dependsOn?: string[];
   basis?: ProjectTaskBasis[];
   title?: string;
+  order?: number;
   state: ProjectTaskState;
   workers: ProjectWorker[];
   /** The workers whose BRIEF.md and HANDOFF.md the task folder's copies mirror. */
@@ -100,6 +102,7 @@ export interface ProjectRescue {
   workerId: string;
   /** The stopped run it rescues; a later run of the same worker is not its to read. */
   workerAppSessionId: string;
+  workerAssignmentId?: string;
   /** The failure DROIDEX started it for; its report then offers the user a move. */
   failure?: WorkerFailure;
 }
@@ -108,6 +111,8 @@ export interface WorkerFailure {
   harness: ProviderKind;
   summary: string;
   resetsAt?: number;
+  wakeAt?: number;
+  recovery?: 'allowance' | 'retry' | 'stronger';
 }
 
 /** What tapping one option of a failure item does. */
@@ -132,6 +137,9 @@ export interface ProjectWorker extends Omit<
   title?: string;
   /** At least one launch of this worker took its first turn. */
   started?: true;
+  failure?: WorkerFailure;
+  crashRetried?: true;
+  reworks?: number;
   worktree?: string;
   branch?: string;
   baseCommit?: string;
@@ -161,6 +169,8 @@ export interface ProjectWorker extends Omit<
     previousCanonical?: string;
     previousBriefFrom?: string;
     previousBasis?: ProjectTaskBasis[];
+    previousRoute?: WorkerRoute | null;
+    rework?: true;
     briefVersion: string;
   };
   handoffUpdatedAt?: number;
@@ -229,6 +239,8 @@ export type ProjectWaiting = {
       workerId?: string;
       /** The stopped run a worker's item acts on; a tap does nothing once the worker ran again. */
       workerAppSessionId?: string;
+      workerAssignmentId?: string;
+      requiresChoice?: true;
       options: string[];
       /** What each option does, by index; an item without them takes a reply in the user's words. */
       choices?: FailureChoice[];
@@ -553,6 +565,8 @@ export interface StoppedStart {
   level: WorkLevel;
   shape: WorkShape;
   named?: Named;
+  /** This allowance was checked as an already-queued member was about to start. */
+  queued?: true;
   harness: ProviderKind;
   resetsAt?: number;
   /** The tasks still waiting. */

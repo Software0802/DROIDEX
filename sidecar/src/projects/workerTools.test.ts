@@ -355,25 +355,83 @@ test('only sent reports update state, with one wake each and no slot for done or
   await first('report', done, /no longer the worker/);
 });
 
-test('a provisional worker cannot use tools before its launch is confirmed', async (t) => {
+test('the first worker tools wait for confirmation and save their original input once', async (t) => {
+  const { port, call, bind, service, id, open } = await workers(t, 3);
+  const launch = port.startWorker;
+  const summary = 'The original handoff, with the verification result.';
+  const message = 'Verified the change. The build still needs a dependency.';
+  let replies: Promise<PromiseSettledResult<string>[]> | undefined;
+  port.startWorker = async (input, reserve) => {
+    const assignment = await launch(input, reserve);
+    const member = bind('T3').call;
+    let replied = false;
+    replies = Promise.allSettled([
+      member('report', { status: 'blocked', message, summary }),
+      member('ask', ask),
+      member('request_gate', step),
+    ]).then((results) => {
+      replied = true;
+      return results;
+    });
+    assert.equal(await service.readHandoff(id, 'T3', 'W3'), undefined);
+    assert.equal(replied, false);
+    assert.deepEqual(service.leadRecord(id).inbox, []);
+    assert.deepEqual(service.leadRecord(id).waiting, []);
+    return assignment;
+  };
+  await call('start_agent', { ...start, task: 'T3' });
+  assert.ok(replies);
+  const results = await replies;
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+
+  const reopened = await open();
+  const saved = reopened.leadRecord(id);
+  assert.equal(saved.tasks[2].workers.length, 1);
+  assert.deepEqual(saved.tasks[2].workers[0].pendingQuestion?.options, ask.options);
+  assert.equal(saved.waiting.length, 1);
+  const [gate] = saved.waiting;
+  assert.ok(gate.kind === 'gate');
+  assert.deepEqual(gate.step, step);
+  assert.equal(saved.inbox.length, 2);
+  assert.equal(
+    saved.inbox[0].text,
+    `T3 (W3, builder, Codex) reported blocked: T3 blocked\n${message}`,
+  );
+  assert.ok(saved.inbox[1].text.includes(ask.question));
+  const savedHandoff = await reopened.readHandoff(id, 'T3', 'W3');
+  const parsed = savedHandoff && parseHandoff(savedHandoff.content, 'T3');
+  assert.ok(parsed?.ok);
+  assert.equal(parsed.value.summary, summary);
+});
+
+test('a refused launch releases its waiting tools without saving any of their edits', async (t) => {
   const { port, call, bind, service, id } = await workers(t, 3);
   const launch = port.startWorker;
+  let replies: Promise<PromiseSettledResult<string>[]> | undefined;
   port.startWorker = async (input, reserve) => {
     await launch(input, reserve);
     const worker = bind('T3').call;
-    await worker('read_team', { file: 'brief' }, /still starting/);
-    await worker('write_note', { title: 'Note', text: 'Draft' }, /still starting/);
-    await worker('ask', ask, /still starting/);
-    await worker('report', { status: 'done', message: 'T3 done' }, /still starting/);
+    const refusal = /start was not confirmed/;
+    replies = Promise.allSettled([
+      worker('read_team', { file: 'brief' }, refusal),
+      worker('write_note', { title: 'Note', text: 'Draft' }, refusal),
+      worker('ask', ask, refusal),
+      worker('request_gate', step, refusal),
+      worker('report', { status: 'done', message: 'T3 done' }, refusal),
+    ]);
     throw new Error('Launch cancelled');
   };
   await call('start_agent', { ...start, task: 'T3' }, /Launch cancelled/);
+  assert.ok(replies);
+  for (const result of await replies) if (result.status === 'rejected') throw result.reason;
   const record = service.leadRecord(id);
   assert.deepEqual(record.inbox, []);
+  assert.deepEqual(record.waiting, []);
   assert.equal(await service.readHandoff(id, 'T3', 'W3'), undefined);
   assert.deepEqual(record.tasks[2], {
     id: 'T3',
     title: 'Build T3',
+    order: 1,
     state: 'planned',
     workers: [],
     // What the task was planned as, so a later edit of its done-when outdates its evidence.
@@ -383,10 +441,18 @@ test('a provisional worker cannot use tools before its launch is confirmed', asy
 });
 
 test('an end, a same-session restart, or a removed task invalidates the old tools', async (t) => {
-  const { id, service, read, first, call, bind, root } = await workers(t);
+  const { id, service, read, first, call, bind, root, port } = await workers(t);
   await call('interrupt_agent', { task: 'T1', mode: 'end', reason: 'Reassign' });
   await first('report', done, /no longer the worker/);
+  const launch = port.startWorker;
+  port.startWorker = async (input, reserve) => {
+    const assignment = await launch(input, reserve);
+    await first('report', done, /no longer the worker/);
+    await first('ask', ask, /no longer the worker/);
+    return assignment;
+  };
   await call('start_agent', { ...start, worker: 'W1' });
+  assert.equal(service.leadRecord(id).tasks[0].workers.length, 1);
   await first('report', done, /no longer the worker/);
   await first('ask', ask, /no longer the worker/);
   const next = bind('T1').call;

@@ -6,6 +6,7 @@ import {
   type WorkerRoute,
 } from '@droidex/protocol';
 import { harnessNames as names } from '../providers/harnessNames.js';
+import { reserveLeadAllowance } from './dispatchQuota.js';
 import {
   levelFor,
   offeringKey,
@@ -28,8 +29,9 @@ type Request = Omit<Parameters<typeof routeWork>[0], 'shape'> & {
  * Work that keeps to what the user asked of it, so no other model is offered for
  * it. A Project's setting is a preference the user can set aside for one start.
  */
-const keepsRoute = ({ named, shape }: Pick<StoppedStart, 'named' | 'shape'>) =>
-  (named !== undefined && !named.project) || shape.asked === true || shape.redo !== undefined;
+const keepsRoute = ({ named, shape, queued }: Pick<StoppedStart, 'named' | 'shape' | 'queued'>) =>
+  !queued &&
+  ((named !== undefined && !named.project) || shape.asked === true || shape.redo !== undefined);
 
 /** A model picked for stopped work stands in for that work only, not for another Project setting. */
 const standsFor = (stop: StoppedStart, named: Named | undefined) =>
@@ -37,7 +39,7 @@ const standsFor = (stop: StoppedStart, named: Named | undefined) =>
   stop.named?.harness === named?.harness &&
   stop.named?.model === named?.model;
 
-const groupOf = (stop: Pick<StoppedStart, 'level' | 'named' | 'shape'>) =>
+const groupOf = (stop: Pick<StoppedStart, 'level' | 'named' | 'shape' | 'queued'>) =>
   JSON.stringify([
     stop.level,
     stop.named?.harness,
@@ -46,6 +48,7 @@ const groupOf = (stop: Pick<StoppedStart, 'level' | 'named' | 'shape'>) =>
     stop.shape.asked === true,
     stop.shape.redo?.of,
     stop.named?.project === true,
+    stop.queued === true,
   ]);
 
 const stopsOf = (record: Readonly<ProjectRecord>) => record.dispatch?.stops ?? [];
@@ -70,11 +73,12 @@ export function placeWork(
   { taskId, ...request }: Request,
 ): RouteResult {
   const result = routeKeepingLevel(request);
-  if (result.chosen || result.cause !== 'spent' || keepsRoute(request)) return result;
+  if (result.chosen || result.cause !== 'spent') return result;
   const held = stopsOf(record).find(
     (stop) =>
       stop.level === result.level &&
       !keepsRoute(stop) &&
+      (!keepsRoute(request) || (stop.queued && stop.tasks.includes(taskId))) &&
       standsFor(stop, request.named) &&
       typeof stop.answer === 'object',
   );
@@ -108,7 +112,15 @@ export function addStop(
     named,
     result,
     now,
-  }: { taskId: string; shape: WorkShape; named?: Named; result: Unrouted; now: number },
+    queued,
+  }: {
+    taskId: string;
+    shape: WorkShape;
+    named?: Named;
+    result: Unrouted;
+    now: number;
+    queued?: true;
+  },
 ): ProjectRecord {
   if (!result.spent) return record;
   const room = result.room.slice(0, 3).map((offering) => ({
@@ -121,6 +133,7 @@ export function addStop(
     level: result.level,
     shape,
     ...(named && { named }),
+    ...(queued && { queued }),
     harness: result.spent.harness,
     ...(result.spent.resetsAt !== undefined && { resetsAt: result.spent.resetsAt }),
     tasks: [taskId],
@@ -351,10 +364,26 @@ export function endStops(record: ProjectRecord, isBack: (stop: StoppedStart) => 
 }
 
 /** Whether a start like the stopped ones would find a model now, without the user's stand-in. */
-export const wouldRoute = (
+export function wouldRoute(
   stop: StoppedStart,
+  lead: ProjectRecord['lead'],
   request: Omit<Request, 'taskId' | 'shape' | 'named'>,
-) => routeWork({ ...request, shape: stop.shape, named: stop.named }).chosen !== undefined;
+) {
+  const afterQueue = stop.queued && !stop.named;
+  return (
+    routeWork({
+      ...request,
+      shape: stop.shape,
+      named: stop.named,
+      ...(afterQueue && {
+        otherLevels: true,
+        offerings: reserveLeadAllowance(lead, stop.level, request.offerings).filter(
+          ({ allowance }) => (allowance.left ?? 0) > 0,
+        ),
+      }),
+    }).chosen !== undefined
+  );
+}
 
 /** When each model last took work, over every Project. */
 export function lastUsed(records: readonly Readonly<ProjectRecord>[]): Map<string, number> {

@@ -5,12 +5,14 @@
 //      Mac keeps sending/receiving without disconnect.
 //   3. Reopen window (tray click + second-instance from hidden and destroyed
 //      window) -> same single sidecar PID, same terminal, same remote host.
-//   4. Launch at login defaults to false, never touches real host OS startup in
-//      isolated mode, and preserves settings + paired remote credentials across
-//      a simulated version upgrade and restart.
+//   4. Settings + paired remote credentials survive a simulated version upgrade
+//      and restart. Starting at login is never touched by an isolated profile; on
+//      a disposable CI runner the real Windows setting is turned on, turned off
+//      from outside, refused, and turned off again.
 //   5. Sleep (`suspend` -> `sleeping`), Windows sign-out (`query-session-end`
 //      -> `signed_out`), and explicit tray quit (`app_exited`) each reach the
 //      Mac client over the encrypted tunnel and clear on resume/reconnect.
+//      On Windows these start from the native messages Windows sends.
 //   6. Explicit normal quit stops remote host, sidecar process (verified gone),
 //      terminals, tray icon, and powerMonitor listeners cleanly with exit 0.
 const assert = require('node:assert/strict');
@@ -23,10 +25,12 @@ const { app, BrowserWindow, Menu, nativeImage, powerMonitor, safeStorage, Tray }
   require('electron');
 const { createComputerRemote } = require('../../electron/computerRemote.cjs');
 const { createHostBackground } = require('../../electron/hostBackground.cjs');
-const { createWindowsTray } = require('../../electron/windowsTray.cjs');
+const { createWindowsTray, remoteTrayStatus } = require('../../electron/windowsTray.cjs');
 const { createSidecarSupervisor } = require('../../electron/sidecar.cjs');
 const { createTerminalManager } = require('../../electron/terminal.cjs');
 const { installAppQuit } = require('../../electron/appQuit.cjs');
+const { readLoopbackTailscale } = require('./computerRemoteTailscaleFixture.cjs');
+const { powershell, sendWindowsMessage } = require('./nativeWindowsEvents.cjs');
 
 const hostModule = path.resolve(__dirname, '../../sidecar/dist/remoteHost.mjs');
 const iconPath = path.resolve(__dirname, '../../electron/assets/icon.png');
@@ -69,6 +73,107 @@ async function waitFor(predicate, timeoutMs = 8_000, label = 'condition') {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`Timed out waiting for ${label}.`);
+}
+
+const ELECTRON_EVENT = {
+  lock: (monitor) => monitor.emit('lock-screen'),
+  unlock: (monitor) => monitor.emit('unlock-screen'),
+  suspend: (monitor) => monitor.emit('suspend'),
+  resume: (monitor) => monitor.emit('resume'),
+  askToSignOut: (_monitor, window) => window.emit('query-session-end', { reasons: ['logoff'] }),
+};
+
+// Off Windows only the events Electron would raise are left to stand in.
+async function windowsSays(name, window) {
+  if (process.platform === 'win32') await sendWindowsMessage(name, window);
+  else ELECTRON_EVENT[name](powerMonitor, window);
+}
+
+const RUN_KEY = 'Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const APPROVED_KEY =
+  'Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run';
+
+/** Lets or forbids this account to write what Windows starts at login. */
+function setRunKeyWritable(isWritable) {
+  return powershell(`
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('${RUN_KEY}', 'ReadWriteSubTree', 'ReadPermissions, ChangePermissions')
+$acl = $key.GetAccessControl()
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$deny = New-Object Security.AccessControl.RegistryAccessRule($user, 'SetValue', 'Deny')
+[void]$acl.${isWritable ? 'RemoveAccessRule' : 'AddAccessRule'}($deny)
+$key.SetAccessControl($acl)`);
+}
+
+// Changes the account's real startup entries, so only a runner that is thrown away does it.
+async function checkStartAtLogin(userDataPath) {
+  const name = 'app.droidex.check-host-background';
+  app.setAppUserModelId(name);
+  const background = createHostBackground({
+    app,
+    platform: 'win32',
+    userDataPath,
+    canApplyLoginItem: () => true,
+  });
+  const set = (launchAtLogin) => background.updateSettings({ launchAtLogin });
+  const reported = ({ launchAtLogin, launchAtLoginBlocked }) => ({
+    launchAtLogin,
+    launchAtLoginBlocked,
+  });
+  try {
+    assert.equal((await background.initialize()).launchAtLogin, false);
+    assert.deepEqual(reported(await set(true)), { launchAtLogin: true, launchAtLoginBlocked: false });
+    const entry = await powershell(`(Get-ItemProperty 'HKCU:\\${RUN_KEY}').'${name}'`);
+    assert.ok(entry.toLowerCase().includes(process.execPath.toLowerCase()), entry);
+
+    // As Task Manager does it.
+    await powershell(
+      `Set-ItemProperty 'HKCU:\\${APPROVED_KEY}' '${name}' ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) -Type Binary`,
+    );
+    assert.equal(background.snapshot().launchAtLogin, false, 'turned off in Task Manager');
+    assert.equal((await set(true)).launchAtLogin, true, 'turned on again from DROIDEX');
+    assert.equal((await set(false)).launchAtLogin, false);
+
+    await setRunKeyWritable(false);
+    try {
+      assert.deepEqual(reported(await set(true)), {
+        launchAtLogin: false,
+        launchAtLoginBlocked: true,
+      });
+    } finally {
+      await setRunKeyWritable(true);
+    }
+    assert.deepEqual(reported(await set(true)), { launchAtLogin: true, launchAtLoginBlocked: false });
+    console.log('Start at login: on, off in Task Manager, refused by Windows and retried.');
+  } finally {
+    await set(false);
+    background.dispose();
+  }
+}
+
+// A hidden window is what is left to hear Windows while DROIDEX is in the tray.
+async function checkSignOut() {
+  const window = new BrowserWindow({ show: false, skipTaskbar: true });
+  const heard = [];
+  const background = createHostBackground({
+    app,
+    platform: 'win32',
+    userDataPath: isolatedElectronProfile,
+    isIsolatedProfile: true,
+    isComputerRemoteEnabled: () => true,
+    onNotifyOffline: async (reason) => heard.push(reason),
+    onSessionEnd: () => {
+      heard.push('quit');
+      // Electron ends the process here unless it is already quitting.
+      app.quit();
+    },
+  });
+  app.once('will-quit', (event) => event.preventDefault());
+  background.attachWindow(window);
+  await sendWindowsMessage('askToSignOut', window);
+  await sendWindowsMessage('signOut', window);
+  await waitFor(() => heard.length === 2, 4_000, 'the end of the Windows session');
+  assert.deepEqual(heard, ['signed_out', 'quit']);
+  background.dispose();
 }
 
 function isPidAlive(pid) {
@@ -202,14 +307,6 @@ app.whenReady().then(async () => {
   const backend = createFakeBackend();
   const fakePtyLib = createFakePtyLib();
 
-  // Synthetic powerMonitor mirror so we can drive suspend/resume/lock-screen/session-end
-  // deterministically in real Electron without putting the CI VM to sleep!
-  const testPowerMonitor = new EventEmitter();
-  const forwardPowerEvent = (name) => powerMonitor.on(name, (...args) => testPowerMonitor.emit(name, ...args));
-  for (const name of ['lock-screen', 'unlock-screen', 'suspend', 'resume', 'query-session-end', 'session-end']) {
-    forwardPowerEvent(name);
-  }
-
   let mainWindow = null;
   let hostRemote = null;
   let clientRemote = null;
@@ -267,7 +364,9 @@ app.whenReady().then(async () => {
         hostModule,
         defaultListenPort: listenPort || undefined,
         createBackend: () => backend,
+        readTailscale: readLoopbackTailscale,
         changed: (state) => {
+          windowsTray.setStatus(remoteTrayStatus(state));
           hostBackground?.syncTray({
             hasConnectedDevice: Array.isArray(state.devices) && state.devices.some((d) => d.connected),
           });
@@ -308,6 +407,7 @@ app.whenReady().then(async () => {
         focusable: false,
         webPreferences: { contextIsolation: true, nodeIntegration: false },
       });
+      hostBackground.attachWindow(mainWindow);
       mainWindow.on('close', (event) => {
         hostBackground.handleWindowClose(event, mainWindow);
       });
@@ -326,6 +426,7 @@ app.whenReady().then(async () => {
       Menu: TrayMenu,
       nativeImage,
       openWindow,
+      openRemoteSettings: openWindow,
       quit: () => quitHarnessApp.quit(),
     });
 
@@ -348,7 +449,7 @@ app.whenReady().then(async () => {
           throw new Error('Isolated test must never call real app.setLoginItemSettings!');
         },
       },
-      powerMonitor: testPowerMonitor,
+      powerMonitor,
       platform: 'win32',
       userDataPath: hostProfile,
       isIsolatedProfile: true,
@@ -451,8 +552,8 @@ app.whenReady().then(async () => {
     });
 
     // 2. Lock screen -> service stays online, Mac keeps communicating without disconnect!
-    testPowerMonitor.emit('lock-screen');
-    assert.equal(hostBackground.snapshot().screenLocked, true);
+    await windowsSays('lock');
+    await waitFor(() => hostBackground.snapshot().screenLocked, 4_000, 'lock');
     assert.equal(
       (await clientHandlers.get('computer-remote-state')()).pairedHosts[0]?.status,
       'connected',
@@ -477,8 +578,8 @@ app.whenReady().then(async () => {
       appSessionId: 'bg-session-1',
       text: 'continue-while-locked',
     });
-    testPowerMonitor.emit('unlock-screen');
-    assert.equal(hostBackground.snapshot().screenLocked, false);
+    await windowsSays('unlock');
+    await waitFor(() => !hostBackground.snapshot().screenLocked, 4_000, 'unlock');
 
     // 3. Reopen window (tray restore + second-instance from destroyed window) -> single sidecar & same terminal!
     openWindow();
@@ -509,10 +610,15 @@ app.whenReady().then(async () => {
     assert.equal((await sidecarSupervisor.start()).port, bridgeInfo.port);
     assert.equal(terminalManager.count(), 1);
 
-    // 4. Launch at login default false, persists across simulated upgrade + restart without touching host OS!
+    // 4. Settings survive a simulated upgrade + restart, without touching what the OS starts.
     const initialBgState = await bgHandlers.get('host-background-state')();
     assert.equal(initialBgState.launchAtLogin, false);
-    await bgHandlers.get('host-background-set')({ launchAtLogin: true, keepInTrayOnClose: true });
+    assert.equal(initialBgState.launchAtLoginSupported, false);
+    await bgHandlers.get('host-background-set')({ keepInTrayOnClose: true });
+    await assert.rejects(() => bgHandlers.get('host-background-set')({ launchAtLogin: true }));
+    if (process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true') {
+      await checkStartAtLogin(path.join(root, 'login-profile'));
+    }
 
     // Simulate upgrade & restart on the same hostProfile (verifies both host-background & Computer Remote persistence).
     await hostRemote.close();
@@ -531,7 +637,6 @@ app.whenReady().then(async () => {
       isIsolatedProfile: true,
     });
     const upgradedState = await upgradedBg.initialize();
-    assert.equal(upgradedState.launchAtLogin, true);
     assert.equal(upgradedState.keepInTrayOnClose, true);
     upgradedBg.dispose();
 
@@ -549,7 +654,7 @@ app.whenReady().then(async () => {
     );
 
     // 5. Offline reasons: sleeping -> resume/reconnect clears; signed_out -> reconnect clears; app_exited on clean quit!
-    testPowerMonitor.emit('suspend');
+    await windowsSays('suspend');
     await waitFor(
       async () =>
         (await clientHandlers.get('computer-remote-state')()).pairedHosts[0]?.offlineReason ===
@@ -557,7 +662,7 @@ app.whenReady().then(async () => {
       6_000,
       'Mac receives sleeping offline reason',
     );
-    testPowerMonitor.emit('resume');
+    await windowsSays('resume');
     await waitFor(() => hostBackground.snapshot().lastOfflineReason === null, 4_000, 'host resume');
     await clientHandlers.get('computer-remote-connect-host')({ hostPin });
     assert.equal(
@@ -566,7 +671,7 @@ app.whenReady().then(async () => {
       'reconnect after resume must clear sleeping offlineReason',
     );
 
-    testPowerMonitor.emit('query-session-end');
+    await windowsSays('askToSignOut', mainWindow);
     await waitFor(
       async () =>
         (await clientHandlers.get('computer-remote-state')()).pairedHosts[0]?.offlineReason ===
@@ -574,7 +679,9 @@ app.whenReady().then(async () => {
       6_000,
       'Mac receives signed_out offline reason',
     );
-    // Simulate cancelled Windows sign-out -> Mac reconnects and clears signed_out.
+    // Another app stopped the sign-out: DROIDEX goes on, and the Mac reconnects and clears signed_out.
+    if (process.platform === 'win32') await sendWindowsMessage('signOutCancelled', mainWindow);
+    assert.equal(hostBackground.isSessionEnding(), false);
     await clientHandlers.get('computer-remote-connect-host')({ hostPin });
     assert.equal(
       (await clientHandlers.get('computer-remote-state')()).pairedHosts[0]?.offlineReason,
@@ -597,10 +704,12 @@ app.whenReady().then(async () => {
     assert.equal(hostBackground.hasTrayIcon(), false, 'tray icon must be destroyed on quit');
     assert.equal(hostRemote.isEnabled(), false, 'computer remote must be closed on quit');
     assert.equal(
-      testPowerMonitor.listenerCount('suspend'),
+      powerMonitor.listenerCount('suspend'),
       0,
       'powerMonitor listeners must be detached on quit',
     );
+
+    if (process.platform === 'win32') await checkSignOut();
 
     console.log(
       `Host Background Electron (${process.platform}) check passed: tray close-to-background, lock-screen, single-sidecar reopen, upgrade persistence, sleeping/signed_out/app_exited offline reasons, and clean exit verified.`,

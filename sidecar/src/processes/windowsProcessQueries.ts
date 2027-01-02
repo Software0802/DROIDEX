@@ -5,12 +5,16 @@ function runWindowsPowerShell(
   run: CommandRunner,
   script: string,
   signal?: AbortSignal,
+  operation?: string,
 ): Promise<string> {
-  const { file, args } = powershellCommand(script);
-  return run(file, args, signal);
+  const { file, args } = powershellCommand(
+    `[Console]::Error.WriteLine('DROIDEX_TIMING_POWERSHELL_READY')\n${script}`,
+  );
+  return run(file, args, signal, operation);
 }
 
 const PROCESS_TABLE = `
+[Console]::Error.WriteLine('DROIDEX_TIMING_CIM_START')
 $rows = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate,CommandLine,Name | ForEach-Object {
   if ($_.CreationDate) {
     @{
@@ -21,6 +25,7 @@ $rows = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentPro
     }
   }
 })
+[Console]::Error.WriteLine('DROIDEX_TIMING_CIM_END')
 ConvertTo-Json -InputObject $rows -Compress`;
 
 function isProcessRecord(row: unknown): row is ProcessRecord {
@@ -47,7 +52,9 @@ export async function listWindowsProcesses(
   run: CommandRunner,
   signal?: AbortSignal,
 ): Promise<ProcessRecord[]> {
-  const rows: unknown = JSON.parse(await runWindowsPowerShell(run, PROCESS_TABLE, signal));
+  const rows: unknown = JSON.parse(
+    await runWindowsPowerShell(run, PROCESS_TABLE, signal, signal ? 'close-scan' : 'process-table'),
+  );
   if (!Array.isArray(rows)) throw new Error('Windows returned an invalid process table.');
   return rows.filter(isProcessRecord);
 }
@@ -71,5 +78,7 @@ try {
     $child.Kill()
   }
 } finally { $child.Dispose() }`,
+    undefined,
+    'stop-process',
   );
 }

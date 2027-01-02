@@ -36,7 +36,7 @@ import { PanelHeader } from './ui/PanelHeader';
 import { useViewportLayout } from '../hooks/useViewportLayout';
 import { Switch } from './Switch';
 import { isRemoteClient } from '../lib/desktop';
-import { useRemoteSessionPolicy } from '../features/remote/useComputerRemote';
+import { useComputerRemote, useRemoteSessionPolicy } from '../features/remote/useComputerRemote';
 
 function selectRightPanelState(current: AppState) {
   const activeSession = current.activeAppSessionId
@@ -62,36 +62,31 @@ const equalRightPanelState = shallowEqualExcept<RightPanelState, 'activeSession'
 
 function SessionRemoteSection({ appSessionId }: { appSessionId: string }) {
   const { policy, busy, error, setSessionShared } = useRemoteSessionPolicy();
-  const masterEnabled = policy.masterEnabled;
-  const effectiveEnabled = masterEnabled && policy.sessions[appSessionId] === true;
-  const disabledReason = 'Turn on Computer Remote in Settings to share sessions.';
+  const { state: remote } = useComputerRemote();
+  const { masterEnabled } = policy;
+  let hint: string | undefined;
+  if (!masterEnabled) hint = 'Turn on Remote in Settings.';
+  else if (remote?.devices.length === 0) hint = 'Pair a computer in Settings.';
 
   return (
-    <div data-testid="context-remote-section">
-      <SectionHeader inset title="Remote" />
-      <Row
-        icon={<Remote className="size-icon-md" />}
-        label="Share session"
-        title={masterEnabled ? 'Share this session with paired computers' : disabledReason}
-        trailing={
-          <Switch
-            label="Share session over Remote"
-            description={masterEnabled ? undefined : disabledReason}
-            checked={effectiveEnabled}
-            disabled={!masterEnabled || busy}
-            onChange={(enabled) => {
-              void setSessionShared(appSessionId, enabled);
-            }}
-          />
-        }
-      />
-      {!masterEnabled && (
-        <p className="px-3 pt-1 text-caption text-muted">
-          Turn on Computer Remote in Settings to enable.
-        </p>
-      )}
+    <div data-testid="context-remote-section" className="px-3">
+      <div className="flex min-h-control-md items-center justify-between gap-3">
+        <span className={`text-body ${masterEnabled ? 'text-primary' : 'text-muted opacity-60'}`}>
+          Remote
+        </span>
+        <Switch
+          label="Remote for this chat"
+          description={hint}
+          checked={masterEnabled && policy.sessions[appSessionId] === true}
+          disabled={!masterEnabled || busy}
+          onChange={(enabled) => {
+            void setSessionShared(appSessionId, enabled);
+          }}
+        />
+      </div>
+      {hint && <p className="mt-0.5 text-caption text-muted">{hint}</p>}
       {error !== '' && (
-        <p role="alert" className="px-3 pt-1 text-caption text-danger">
+        <p role="alert" className="mt-0.5 text-caption text-danger">
           {error}
         </p>
       )}
@@ -184,6 +179,11 @@ export default function RightPanel() {
 
   const sections = (
     <>
+      {/* Remote — per-session sharing switch (host only), disabled when Settings master switch is off */}
+      {activeSession && !isRemoteClient() && !isRemoteSession && (
+        <SessionRemoteSection appSessionId={activeSession.appSessionId} />
+      )}
+
       {activeSession && isRemoteSession && remoteSession && (
         <div data-testid="context-remote-host-section">
           <SectionHeader inset title="Remote computer" />
@@ -277,11 +277,6 @@ export default function RightPanel() {
             }
           />
         </div>
-      )}
-
-      {/* Remote — per-session sharing switch (host only), disabled when Settings master switch is off */}
-      {activeSession && !isRemoteClient() && !isRemoteSession && (
-        <SessionRemoteSection appSessionId={activeSession.appSessionId} />
       )}
     </>
   );

@@ -10,6 +10,7 @@ import {
   type AutomaticSessionLaunch,
   type LiveSession,
   type ScheduledTurnOptions,
+  type PromptSender,
   type SessionBranch,
   type SessionCloseOptions,
   type SessionCreateCommand,
@@ -87,7 +88,7 @@ import type { ChildSessions } from './ChildSessions.js';
 import type { AgentProcessMonitor } from './processes/AgentProcessMonitor.js';
 import { OwnedProcessesFoundError } from './processes/processTermination.js';
 import { commandLineContains, type DroidProfile } from '@droidex/protocol';
-import { errMsg } from './errors.js';
+import { errMsg, sessionCloseError } from './errors.js';
 import {
   buildCreatedSessionSummary,
   buildResumedProviderSummary,
@@ -1674,10 +1675,7 @@ export class SessionLifecycle {
     mentions?: ProviderMention[],
     steerId?: string,
     canvasContext?: CanvasTurnContext,
-    sender?: Pick<
-      SessionPrompt,
-      'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks' | 'leadInput' | 'announce'
-    >,
+    sender?: PromptSender,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {
     await this.sendPrompt(requestedAppSessionId, {
@@ -1708,6 +1706,7 @@ export class SessionLifecycle {
     // A Stop can land between admission and this line.
     if (this.stopCount(requestedAppSessionId) !== admitted?.stops) {
       prompt.onQuestionRow?.unsent();
+      prompt.onUnaccepted?.();
       return;
     }
     prompt.onUserAdmission?.(admitted.liveSession.summary.appSessionId);
@@ -2241,8 +2240,8 @@ export class SessionLifecycle {
         }
         liveSession.turn.reopenAfterFailedClose();
         liveSession.closePromise = undefined;
-      }
-      deferred.reject(error);
+        deferred.reject(sessionCloseError(error, !(error instanceof OwnedProcessesFoundError)));
+      } else deferred.reject(error);
     } finally {
       if (deferred.started) {
         this.deferredCloses.delete(liveSession);
@@ -3011,8 +3010,10 @@ export class SessionLifecycle {
         return this.sendPrompt(appSessionId, prompt);
       return Promise.resolve();
     }
-    if (this.refuseTurn(appSessionId, liveSession, delivery)) return Promise.resolve();
-    return this.startDriveTurn(liveSession, appSessionId, prompt, delivery);
+    if (!this.refuseTurn(appSessionId, liveSession, delivery))
+      return this.startDriveTurn(liveSession, appSessionId, prompt, delivery);
+    prompt.onUnaccepted?.();
+    return Promise.resolve();
   }
 
   private async driveAfterPendingChecks(
@@ -3073,6 +3074,7 @@ export class SessionLifecycle {
       onTurnStart: prompt.onUserDelivery,
       onDispatch: prompt.onDispatch,
       onAccepted: prompt.onAccepted,
+      onUnaccepted: prompt.onUnaccepted,
       onSucceeded: prompt.onSucceeded,
       autoFix: prompt.autoFix,
       ...(prompt.mentions ? { mentions: prompt.mentions } : {}),

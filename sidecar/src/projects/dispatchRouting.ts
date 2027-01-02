@@ -64,6 +64,12 @@ interface RouteInput {
   refuse?: (offering: Offering) => string | undefined;
   /** When each model last took work, by its key. */
   lastUsed?: ReadonlyMap<string, number>;
+  /** A worker continuing after an allowance runs out can use other configured levels. */
+  otherLevels?: true;
+  performance?: (
+    offering: Offering,
+    level: WorkLevel,
+  ) => { total: number; success: number } | undefined;
 }
 
 export type RouteResult =
@@ -80,11 +86,17 @@ export type RouteResult =
 
 const STARTING_LEVELS: DispatchSettings['levels'] = {
   premium: ['codex/gpt-6.3-astra', 'claude/claude-fable-5-2'],
-  high: ['codex/gpt-6.2-sol', 'claude/claude-opus-5-6', 'antigravity/gemini-4-carbon'],
+  high: [
+    'codex/gpt-6.2-sol',
+    'claude/claude-opus-5-6',
+    'antigravity/gemini-4-carbon',
+    'antigravity/claude-opus-5-5',
+  ],
   medium: [
     'codex/gpt-6.1-terra',
     'claude/claude-sonnet-5-6',
     'antigravity/gemini-4-neon',
+    'antigravity/claude-sonnet-5-5',
     'grok/grok-4.7',
   ],
   low: ['codex/gpt-6-luna', 'claude/claude-haiku-5-5', 'antigravity/gemini-4-hydrogen'],
@@ -98,9 +110,9 @@ export const STARTING_SETTINGS: DispatchSettings = {
 
 const LADDERS: Record<WorkLevel, readonly WorkLevel[]> = {
   premium: ['premium', 'high', 'medium', 'low'],
-  high: ['high', 'medium'],
+  high: ['premium', 'high', 'medium'],
   medium: ['medium', 'high', 'low'],
-  low: ['low', 'medium', 'high'],
+  low: ['medium', 'low', 'high'],
 };
 
 const EFFORTS = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -108,7 +120,7 @@ const LEVEL_EFFORT: Record<WorkLevel, ReasoningEffort> = {
   premium: 'xhigh',
   high: 'xhigh',
   medium: 'medium',
-  low: 'medium',
+  low: 'low',
 };
 
 export const offeringKey = ({ harness, model }: Pick<Offering, 'harness' | 'model'>) =>
@@ -262,8 +274,15 @@ export function currentLevels(
 
 const bandOf = ({ allowance }: Offering) => ALLOWANCE_BANDS.indexOf(allowance.band);
 
-const spendOrder = (a: Offering, b: Offering) =>
-  bandOf(a) - bandOf(b) || b.allowance.priority - a.allowance.priority;
+const spendOrder = (a: Offering, b: Offering, level?: WorkLevel) =>
+  (level === 'low'
+    ? (a.allowance.expiresAt ?? Infinity) - (b.allowance.expiresAt ?? Infinity)
+    : 0) ||
+  bandOf(a) - bandOf(b) ||
+  (level === 'high' || level === 'premium'
+    ? (b.allowance.left ?? 0) - (a.allowance.left ?? 0)
+    : 0) ||
+  b.allowance.priority - a.allowance.priority;
 
 function allowanceView({ allowance }: Offering): NonNullable<WorkerRoute['allowance']> {
   const { band, spent, left, resetsAt } = allowance;
@@ -278,21 +297,29 @@ function allowanceView({ allowance }: Offering): NonNullable<WorkerRoute['allowa
 function allowanceText({ harness, allowance }: Pick<Offering, 'harness' | 'allowance'>) {
   const { band, left, resetsAt } = allowance;
   const reset = resetsAt === undefined ? '' : `, resets ${localTime(resetsAt)}`;
+  const expiry =
+    allowance.expiresAt !== undefined && allowance.expiresAt !== resetsAt
+      ? `, unused allowance resets ${localTime(allowance.expiresAt)}`
+      : '';
+  if (allowance.spent && left !== undefined && left > 0)
+    return `${String(Math.round(left))}% of ${names[harness]} left, kept for the lead${reset}`;
   if (allowance.spent) return `${names[harness]} allowance spent${reset}`;
   if (band === 'credits') return `${names[harness]} allowance spent, running on extra usage`;
   if (left === undefined) return `No ${names[harness]} allowance reading`;
   const pace = band === 'conserve' ? ', on pace to run out first' : '';
-  return `${String(Math.round(left))}% of ${names[harness]} left${pace}${reset}`;
+  return `${String(Math.round(left))}% of ${names[harness]} left${pace}${reset}${expiry}`;
 }
 
 function pick(
   offerings: readonly Offering[],
   lastUsed: ReadonlyMap<string, number> | undefined,
+  level?: WorkLevel,
+  performance?: (offering: Offering) => { total: number; success: number } | undefined,
 ): { chosen: Offering; why: string } | undefined {
   const used = (offering: Offering) => lastUsed?.get(offeringKey(offering)) ?? 0;
   const ranked = [...offerings].sort(
     (a, b) =>
-      spendOrder(a, b) ||
+      spendOrder(a, b, level) ||
       // Accounts nobody can measure take turns.
       (a.allowance.band === 'unknown' ? used(a) - used(b) : 0) ||
       Number(b.isDefault) - Number(a.isDefault),
@@ -300,15 +327,51 @@ function pick(
   const leader = ranked.at(0);
   if (!leader) return undefined;
   const second = ranked.at(1);
-  const sameBand = ranked.filter((offering) => bandOf(offering) === bandOf(leader));
-  const chosen = sameBand.reduce(
+  const sameBand = ranked.filter((offering) => spendOrder(offering, leader, level) === 0);
+  let chosen = sameBand.reduce(
     (best, next) => (newer(offeringKey(next), offeringKey(best)) > 0 ? next : best),
     leader,
   );
+  const baseline = chosen;
+  const baselineStats = performance?.(baseline);
+  let evidence: string | undefined;
+  if (
+    baselineStats &&
+    baselineStats.total >= 10 &&
+    offerings.every((o) => o.allowance.band === 'room')
+  ) {
+    for (const candidate of ranked) {
+      if (level === 'low' && candidate.allowance.expiresAt !== baseline.allowance.expiresAt)
+        continue;
+      const stats = performance?.(candidate);
+      if (!stats || stats.total < 10) continue;
+      if (
+        5 * (stats.success * baselineStats.total - baselineStats.success * stats.total) <
+        stats.total * baselineStats.total
+      )
+        continue;
+      const best = performance?.(chosen);
+      if (
+        chosen === baseline ||
+        (best && stats.success * best.total > best.success * stats.total)
+      ) {
+        chosen = candidate;
+        evidence = `Its completion without rework was higher (${String(stats.success)}/${String(stats.total)} records versus ${String(baselineStats.success)}/${String(baselineStats.total)}).`;
+      }
+    }
+  }
   let why = 'It comes first in the list among equals.';
-  if (!second) why = 'It was the only model available there.';
+  if (evidence) why = evidence;
+  else if (level === 'low' && chosen.allowance.expiresAt !== undefined)
+    why = 'Its allowance resets soon and would go unused.';
+  else if (!second) why = 'It was the only model available there.';
   else if (chosen !== leader) why = `It is the newer version of ${leader.model.displayName}.`;
   else if (bandOf(second) !== bandOf(leader)) why = 'Its allowance is in the best shape.';
+  else if (
+    (level === 'high' || level === 'premium') &&
+    second.allowance.left !== leader.allowance.left
+  )
+    why = 'It has more allowance left.';
   else if (second.allowance.priority !== leader.allowance.priority)
     why = 'More of its allowance would go unused before it resets.';
   else if (leader.allowance.band === 'unknown' && used(leader) !== used(second))
@@ -351,36 +414,59 @@ export function routeWork(input: RouteInput): RouteResult {
   const { at, fallback } = placements({ settings, offerings: inScope });
   // Asking for the strongest models, or for a redo, is never met with less.
   const holdsLevel = shape.asked === true || shape.redo !== undefined;
+  const ladder = LADDERS[level];
+  const levels = input.otherLevels
+    ? [...ladder, ...WORK_LEVELS.filter((rung) => !ladder.includes(rung))]
+    : ladder;
   const rungs: { level?: WorkLevel; offerings: Offering[] }[] = named?.model
     ? [{ offerings: inScope }]
-    : (holdsLevel && !fallback ? [level] : LADDERS[level]).map((rung) => ({
+    : (holdsLevel && !fallback ? [level] : levels).map((rung) => ({
         level: rung,
         offerings: at(rung),
       }));
-  // The On demand level never opens by itself, and neither does a level the ladder skips.
+  // Try every eligible level before spending the last of an allowance.
   const weighed: Offering[] = [];
-  for (const rung of rungs) {
-    weighed.push(...rung.offerings);
+  const tries = [
+    ...rungs.map((rung) => ({ rung, last: false })),
+    ...rungs.map((rung) => ({ rung, last: true })),
+  ];
+  for (const { rung, last } of tries) {
+    if (!last) weighed.push(...rung.offerings);
+    const rungLevel = rung.level;
     const picked = pick(
-      rung.offerings.filter(({ allowance }) => !allowance.spent),
+      rung.offerings.filter(
+        ({ allowance }) =>
+          !allowance.spent &&
+          (last ||
+            allowance.band !== 'near-floor' ||
+            named !== undefined ||
+            (level === 'low' && allowance.expiresAt !== undefined)),
+      ),
       settings.own ? lastUsed : undefined,
+      level,
+      !named &&
+        (shape.kind === 'implement' || shape.kind === 'fix') &&
+        rungLevel &&
+        input.performance
+        ? (offering) => input.performance?.(offering, rungLevel)
+        : undefined,
     );
     if (!picked) continue;
     const { chosen } = picked;
     let modelBy: WorkerRoute['modelBy'] = 'level';
-    let modelWhy = picked.why;
+    let modelWhy = `${picked.why} ${allowanceText(chosen)}.`;
     if (named?.model) {
       modelBy = 'named-model';
-      modelWhy = 'You asked for this model.';
+      modelWhy = `You asked for this model. ${allowanceText(chosen)}.`;
     } else if (named) {
       modelBy = 'named-harness';
-      modelWhy = `You asked for ${names[chosen.harness]}. ${picked.why}`;
+      modelWhy = `You asked for ${names[chosen.harness]}. ${picked.why} ${allowanceText(chosen)}.`;
     } else if (fallback) {
       modelBy = 'unplaced';
-      modelWhy = `No model you are signed in to is in a level yet. ${picked.why}`;
-    } else if (rung.level && rung.level !== level) {
+      modelWhy = `No model you are signed in to is in a level yet. ${picked.why} ${allowanceText(chosen)}.`;
+    } else if (rung.level && rung !== rungs[0]) {
       modelBy = 'other-level';
-      modelWhy = `No ${WORK_LEVEL_LABELS[level]} model could take it, so it went to ${WORK_LEVEL_LABELS[rung.level]}. ${picked.why}`;
+      modelWhy = `No earlier model could take it, so it went to ${WORK_LEVEL_LABELS[rung.level]}. ${picked.why} ${allowanceText(chosen)}.`;
     }
     const lost = [...new Set([...weighed, ...refused.keys()])].filter((o) => o !== chosen);
     return {
@@ -392,7 +478,7 @@ export function routeWork(input: RouteInput): RouteResult {
         model: chosen.model.displayName,
         modelBy,
         modelWhy,
-        ...(modelBy === 'other-level' && { servedLevel: rung.level }),
+        ...(rung.level && rung.level !== level && { servedLevel: rung.level }),
         allowance: allowanceView(chosen),
         others: lost.slice(0, 8).map((offering) => ({
           model: offering.model.displayName,

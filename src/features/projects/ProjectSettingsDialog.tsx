@@ -391,12 +391,17 @@ export function RoutingRationaleSection({
         onClick={onToggle}
       />
       <p className="px-3 pb-1 text-caption text-muted">
-        Read-only. Models do not switch automatically.
+        Read-only. For Project worker assignments, if the assigned model runs out of allowance,
+        DROIDEX automatically hands the assignment to an eligible candidate when one is available.
+        If you name a model, DROIDEX asks before switching. After two consecutive crashes, DROIDEX
+        can retry at a higher tier if an eligible candidate is available. If no eligible candidate
+        is available, the assignment waits.
       </p>
       <Collapse open={open}>
         <div className="flex min-w-0 flex-col gap-3 px-3 pb-2 pt-1">
           <RoutingRationaleBody
             leadLabel={leadLabel}
+            project={project}
             detail={detail}
             limitTime={limitTime}
             activeRestrictions={activeRestrictions}
@@ -409,14 +414,52 @@ export function RoutingRationaleSection({
   );
 }
 
+function RecentRoutes({ project }: { project: ProjectView }) {
+  const routes = project.tasks
+    .flatMap((task) =>
+      task.workers.flatMap((worker) => (worker.route ? [{ worker, route: worker.route }] : [])),
+    )
+    .sort((a, b) => b.route.at - a.route.at)
+    .slice(0, 5);
+  if (!routes.length) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <p className="text-label text-muted">Recent dispatches</p>
+      <ul className="flex flex-col gap-3">
+        {routes.map(({ worker, route }) => (
+          <li key={worker.id} className="min-w-0 text-body text-secondary">
+            <p className="break-words text-primary">
+              {worker.title} · {route.model}
+            </p>
+            <p className="break-words">{route.modelWhy}</p>
+            {route.allowance &&
+              (route.allowance.left !== undefined || route.allowance.resetsAt !== undefined) && (
+                <p className="break-words tabular-nums text-muted">
+                  {route.allowance.left !== undefined && `${String(route.allowance.left)}% left`}
+                  {route.allowance.left !== undefined &&
+                    route.allowance.resetsAt !== undefined &&
+                    ' · '}
+                  {route.allowance.resetsAt !== undefined &&
+                    `Resets ${new Date(route.allowance.resetsAt).toLocaleString()}`}
+                </p>
+              )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function RoutingRationaleBody({
   leadLabel,
+  project,
   detail,
   limitTime,
   activeRestrictions,
   pendingRestrictions,
 }: {
   leadLabel: string;
+  project: ProjectView;
   detail: ProjectRead<ProjectDetailView>;
   limitTime: string;
   activeRestrictions: ProjectDetailView['restrictions'];
@@ -456,6 +499,7 @@ function RoutingRationaleBody({
         </p>
         <p className="text-caption tabular-nums text-muted">Limit reading: {limitTime}</p>
       </div>
+      <RecentRoutes project={project} />
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-label tabular-nums text-muted">
           Active restrictions ({activeRestrictions.length})

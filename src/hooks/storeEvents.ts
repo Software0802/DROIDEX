@@ -16,6 +16,7 @@ export function toastMessageForEvent(ev: ServerEvent): string | undefined {
       ev.code === 'pr_watch.set_failed' ||
       ev.code === 'history.unflushed_work' ||
       ev.code === 'session.interrupted' ||
+      ev.code === 'session.close_failed' ||
       ev.code === 'session.autonomy_update_failed' ||
       ev.code === 'session.model_update_failed' ||
       ev.code === 'session.create_failed' ||

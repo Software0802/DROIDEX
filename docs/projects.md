@@ -163,12 +163,11 @@ the lead declared, and otherwise the kind of work.
 | Level     | Shown as  | Work that lands there                                | Then tries        |
 | --------- | --------- | ---------------------------------------------------- | ----------------- |
 | `premium` | On demand | only what the user asks for                          | high, medium, low |
-| `high`    | Hard      | plan, research, reproduce, review, implement and fix | medium            |
+| `high`    | Hard      | plan, research, reproduce, review, implement and fix | on demand, medium |
 | `medium`  | Normal    | operation; implement and fix on a finished basis     | high, low         |
-| `low`     | Simple    | retrieval and chore                                  | medium, high      |
+| `low`     | Simple    | retrieval and chore                                  | normal, simple, hard |
 
-Within a level, the model whose allowance has the most to spend before its reset
-goes first. Only models that a signed-in harness reports now take part. The
+Simple work first uses an allowance that would otherwise expire within 12 hours; Hard work starts with the strongest level and favors more remaining allowance. Other work keeps the existing allowance forecast order. Allowances at or below 10% are used last, and the lead’s allowance is reserved except for Simple work close to a weekly or monthly reset. Simple work uses low effort, Normal uses medium, and Hard uses the highest supported effort up to xhigh. Queued tasks follow the plan order, then arrival time. Only models that a signed-in harness reports now take part. The
 levels and their models are one file for every Project, `projects/dispatch.json`;
 it also holds the switch for the review step, which is off to begin with.
 
@@ -181,8 +180,8 @@ The starting levels follow Infinitary's list as of 31 December 2026: the
 | Level     | Starting models                                                          |
 | --------- | ------------------------------------------------------------------------ |
 | `premium` | GPT-6.3 Astra\*, Claude Fable 5.2                                        |
-| `high`    | GPT-6.2 Sol, Claude Opus 5.6\*, Gemini 4 Carbon                          |
-| `medium`  | GPT-6.1 Terra, Claude Sonnet 5.6\*, Gemini 4 Neon, Grok 4.7              |
+| `high`    | GPT-6.2 Sol, Claude Opus 5.6\*, Gemini 4 Carbon, Antigravity Claude Opus 5.5 |
+| `medium`  | GPT-6.1 Terra, Claude Sonnet 5.6\*, Gemini 4 Neon, Antigravity Claude Sonnet 5.5, Grok 4.7 |
 | `low`     | GPT-6 Luna, Claude Haiku 5.5, Gemini 4 Hydrogen                          |
 
 When a harness reports another version of one of these, its newest one takes the
@@ -196,9 +195,20 @@ user gets one card per level with up to two models that have room, and the
 choice to wait. The answer covers later starts at that level until the
 allowance resets, when the lead is told which work can start.
 
-A redo with a stronger model happens only when the user asks. `escalate_from`
-starts a new worker one level up, at most twice for a task, and the earlier
-attempt keeps its branch.
+When a worker runs out of allowance, DROIDEX checks other harnesses with a
+known allowance. A running worker stops before its replacement starts in the
+same checkout and branch, with its uncommitted files. A queued worker is
+checked when its turn comes. DROIDEX refreshes a stale handoff before a
+running worker moves. Work assigned to a named model or harness asks before
+changing, and work waits if no eligible harness has allowance.
+
+After a crash, DROIDEX retries the worker once on the same model. A second
+crash tries one level above the model that actually ran, in the same checkout.
+The lead decides how to continue if there is no stronger eligible model.
+For unsatisfactory work, the lead can redo it on the same worker with
+`start_agent`, `worker` and `rework`, then use `escalate_from` if that redo
+still falls short. The user can request a stronger model immediately.
+Escalation is limited to two steps, and separate attempts keep their branches.
 
 ### A Project's own models and notifications
 

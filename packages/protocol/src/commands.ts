@@ -241,6 +241,9 @@ export type ClientCommand =
   // The latest of these chats, wherever its folder is. The list holds only the
   // chats of open workspaces.
   | { type: 'session.find'; requestId: string; appSessionIds: string[] }
+  // These chats, wherever their folders are. `sessions.list` would change what
+  // the sidebar lists, so a reader beside it asks this way.
+  | { type: 'session.summaries'; requestId: string; appSessionIds: string[] }
   | {
       type: 'session.loadHistory';
       appSessionId: string;

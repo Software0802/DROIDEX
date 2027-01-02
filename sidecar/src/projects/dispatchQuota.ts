@@ -1,7 +1,9 @@
-import type { ModelInfo, ProviderKind } from '@droidex/protocol';
+import type { ModelInfo, ProjectLead, ProviderKind, WorkLevel } from '@droidex/protocol';
 import { droidModelPool } from '../bot/botRouter.js';
 import { STANDARD_POOL } from '../providers/droid/factoryUsage.js';
 import type { HarnessLimitRow } from '../providers/harnessLimits.js';
+
+import type { Offering } from './dispatchRouting.js';
 
 const HOUR = 60 * 60_000;
 const WINDOW_LENGTH: Partial<Record<string, number>> = {
@@ -26,6 +28,7 @@ export interface Allowance {
   priority: number;
   /** When a spent allowance is back, else when the tightest window resets. */
   resetsAt?: number;
+  expiresAt?: number;
 }
 
 type LimitWindow = HarnessLimitRow['windows'][number];
@@ -35,8 +38,13 @@ function bounds(harness: ProviderKind, model: ModelInfo, { pool }: LimitWindow) 
     return (droidModelPool(model) === 'core') === (pool !== null && pool !== STANDARD_POOL);
   if (pool === null) return true;
   const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const name = plain(pool);
-  return name !== '' && (plain(model.id).includes(name) || plain(model.displayName).includes(name));
+  return pool
+    .split(/\band\b|\bmodels\b/i)
+    .map(plain)
+    .some(
+      (name) =>
+        name !== '' && (plain(model.id).includes(name) || plain(model.displayName).includes(name)),
+    );
 }
 
 /** Percent of the cycle still to run, or nothing when the clock cannot be read. */
@@ -72,6 +80,7 @@ export function readAllowance(row: HarnessLimitRow, model: ModelInfo, now: numbe
   let lasts = true;
   let weighted = 0;
   let cycles = 0;
+  let expiresAt: number | undefined;
   for (const window of windows) {
     const remaining = 100 - window.used_pct;
     // A window nothing was spent from has not started, so it holds nothing back.
@@ -86,6 +95,8 @@ export function readAllowance(row: HarnessLimitRow, model: ModelInfo, now: numbe
     const pace = window.used_pct === 0 ? 0 : window.used_pct / Math.max(elapsed, 0.01);
     const unused = remaining - pace * cycle.percent;
     if (unused < -FORECAST_SLACK) lasts = false;
+    if (cycle.length > 24 * HOUR && cycle.reset - now <= 12 * HOUR && unused > 0)
+      expiresAt = Math.min(expiresAt ?? Infinity, cycle.reset);
     weighted += (unused / Math.max(cycle.percent, 0.01)) * cycle.length;
     cycles += cycle.length;
   }
@@ -97,6 +108,7 @@ export function readAllowance(row: HarnessLimitRow, model: ModelInfo, now: numbe
     spent: false,
     left,
     priority,
+    ...(expiresAt !== undefined && { expiresAt }),
     ...(resetsAt !== undefined && { resetsAt }),
   };
 }
@@ -113,4 +125,38 @@ export function limitReset(row: HarnessLimitRow): number | undefined {
     .filter(Number.isFinite);
   if (exhausted.length) return resets.length === exhausted.length ? Math.max(...resets) : undefined;
   return resets.length ? Math.min(...resets) : undefined;
+}
+
+/** Keeps the lead's last allowance in its own login and model pool. */
+export function reserveLeadAllowance(
+  lead: ProjectLead,
+  level: WorkLevel,
+  offerings: readonly Offering[],
+): Offering[] {
+  const leadOffering = offerings.find(
+    (offering) =>
+      offering.harness === lead.provider && offering.model.id === lead.modelId && !offering.profile,
+  );
+  const leadFamily = lead.modelId?.match(/^(gemini|claude|gpt)/i)?.[1]?.toLowerCase();
+  const reserved = (offering: Offering) => {
+    if (offering.harness !== lead.provider || offering.allowance.band !== 'near-floor')
+      return false;
+    if (offering.profile) return false;
+    if (
+      offering.harness === 'droid' &&
+      leadOffering &&
+      droidModelPool(offering.model) !== droidModelPool(leadOffering.model)
+    )
+      return false;
+    if (offering.harness === 'antigravity' && leadFamily) {
+      const family = /^(gemini|claude|gpt)/i.exec(offering.model.id)?.[1]?.toLowerCase();
+      if ((leadFamily === 'gemini') !== (family === 'gemini')) return false;
+    }
+    return !(level === 'low' && offering.allowance.expiresAt !== undefined);
+  };
+  return offerings.map((offering) =>
+    reserved(offering)
+      ? { ...offering, allowance: { ...offering.allowance, spent: true } }
+      : offering,
+  );
 }

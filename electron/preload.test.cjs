@@ -162,9 +162,15 @@ const invokeContract = [
   ],
   [
     'subscribeComputerRemoteSession',
-    ['host-pin-1', 'sess-1', 4],
+    ['host-pin-1', 'sess-1'],
     'computer-remote-session-subscribe',
-    { hostPin: 'host-pin-1', appSessionId: 'sess-1', afterSeq: 4 },
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1' },
+  ],
+  [
+    'subscribeComputerRemoteSession',
+    ['host-pin-1', 'sess-1', { afterSeq: 7, generation: 'gen-1' }],
+    'computer-remote-session-subscribe',
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1', afterSeq: 7, generation: 'gen-1' },
   ],
   [
     'unsubscribeComputerRemoteSession',
@@ -177,6 +183,24 @@ const invokeContract = [
     ['host-pin-1', 'sess-1', '你好', 'msg-1'],
     'computer-remote-session-send',
     { hostPin: 'host-pin-1', appSessionId: 'sess-1', text: '你好', clientMessageId: 'msg-1' },
+  ],
+  [
+    'queryComputerRemoteMessageStatus',
+    ['host-pin-1', 'sess-1', 'msg-1'],
+    'computer-remote-session-message-status',
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1', clientMessageId: 'msg-1' },
+  ],
+  [
+    'sendComputerRemoteHostMessage',
+    ['sess-1', '主机消息'],
+    'computer-remote-host-send',
+    { appSessionId: 'sess-1', text: '主机消息' },
+  ],
+  [
+    'setComputerRemoteComposerQueues',
+    [['sess-1']],
+    'computer-remote-composer-queues',
+    { appSessionIds: ['sess-1'] },
   ],
   ['getRemoteSessionPolicy', [], 'computer-remote-policy-get', undefined],
   [

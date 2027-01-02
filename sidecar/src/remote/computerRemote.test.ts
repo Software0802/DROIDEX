@@ -51,7 +51,7 @@ function createFakeBackend(initial: SharedSessionSummary[]) {
   } | null = null;
 
   const backend: ComputerSessionBackend = {
-    async listSessions(signal?: AbortSignal) {
+    async listSessions(_appSessionIds: string[], signal?: AbortSignal) {
       if (signal?.aborted) throw new Error('Aborted');
       return [...sessions.values()];
     },

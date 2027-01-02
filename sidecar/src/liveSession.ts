@@ -141,6 +141,8 @@ export interface SessionPrompt {
   // Set only on what the user sends from a composer.
   onUserDelivery?: (id: string) => void;
   onUnsent?: () => void;
+  // See PrimaryTurnRequest.onUnaccepted.
+  onUnaccepted?: () => void;
   mentions?: ProviderMention[];
   fileBlocks?: readonly PromptFileBlock[];
   // See PrimaryTurnRequest.appStarted: set for a turn the app owes the chat.
@@ -164,6 +166,19 @@ export interface SessionPrompt {
   attachments?: readonly TurnAttachment[];
   delivery?: SteeredReportDelivery;
 }
+
+/** What a sender adds to its prompt: who it is, and the answers it waits for. */
+export type PromptSender = Pick<
+  SessionPrompt,
+  | 'onUserDelivery'
+  | 'onUnsent'
+  | 'onAccepted'
+  | 'onUnaccepted'
+  | 'isCurrent'
+  | 'fileBlocks'
+  | 'leadInput'
+  | 'announce'
+>;
 
 /** Acceptance settles handoff; acknowledgement only clears the reply's unread flag. */
 export interface SteeredReportDelivery {

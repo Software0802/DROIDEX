@@ -32,6 +32,24 @@ const LINK_STATUS: Record<
   error: { tone: 'danger', label: 'Error' },
 };
 
+function hostLinkSubtitle(host: ComputerRemoteHostLinkView): string {
+  if (host.offlineReason === 'sleeping') return `${host.endpoint} · Host is sleeping`;
+  if (host.offlineReason === 'signed_out') return `${host.endpoint} · Host is signed out`;
+  if (host.offlineReason === 'app_exited') return `${host.endpoint} · Host closed DROIDEX`;
+  if (host.error) return `${host.endpoint} · ${host.error}`;
+  return host.endpoint;
+}
+
+function hostLinkStatus(host: ComputerRemoteHostLinkView): {
+  tone?: 'danger' | 'warning';
+  label: string;
+} {
+  if (host.status !== 'connected' && host.reconnecting) {
+    return { tone: 'warning', label: 'Reconnecting' };
+  }
+  return LINK_STATUS[host.status];
+}
+
 function hostDescription(state: ComputerRemoteState): string {
   if (state.status === 'error' && state.error) return state.error;
   if (!state.enabled) {
@@ -425,12 +443,12 @@ export function ComputerRemoteSection() {
           )}
 
           {state.pairedHosts.map((host) => {
-            const link = LINK_STATUS[host.status];
+            const link = hostLinkStatus(host);
             return (
               <CompactRow
                 key={host.hostPin}
                 title={host.hostName}
-                description={host.error ? `${host.endpoint} · ${host.error}` : host.endpoint}
+                description={hostLinkSubtitle(host)}
               >
                 <StatusText tone={link.tone}>{link.label}</StatusText>
                 {host.status === 'connected' && (

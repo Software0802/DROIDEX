@@ -160,15 +160,17 @@ export async function submitSharedHostPrompt(params: {
   appSessionId: string;
   input: string;
   pastedTexts: readonly ComposerDraftPastedText[];
-  revision: () => number;
-  clearSentPastedTexts: (sent: readonly ComposerDraftPastedText[]) => void;
-  resetSubmittedDraft: () => void;
+  draft: {
+    revision: () => number;
+    clearSentPastedTexts: (sent: readonly ComposerDraftPastedText[]) => void;
+    resetSubmittedDraft: () => void;
+  };
 }): Promise<boolean> {
   const api = desktopApi();
   const sentPastedTexts = params.pastedTexts;
   const text = composeRemoteText(params.input, sentPastedTexts);
   if (!api || !text) return false;
-  const startRevision = params.revision();
+  const startRevision = params.draft.revision();
   const notice = setTimeout(() => {
     toast.info('This sends after the message from your other computer.');
   }, QUEUE_NOTICE_DELAY_MS);
@@ -177,11 +179,11 @@ export async function submitSharedHostPrompt(params: {
     if (status === 'direct') return false;
     if (status === 'completed') {
       resetComposerAfterSubmit({
-        draftUntouched: params.revision() === startRevision,
+        draftUntouched: params.draft.revision() === startRevision,
         clearImages: () => {
-          params.clearSentPastedTexts(sentPastedTexts);
+          params.draft.clearSentPastedTexts(sentPastedTexts);
         },
-        resetDraft: params.resetSubmittedDraft,
+        resetDraft: params.draft.resetSubmittedDraft,
       });
     } else {
       toast.error(

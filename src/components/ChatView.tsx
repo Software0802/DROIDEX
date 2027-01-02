@@ -1,4 +1,3 @@
-import { CircleInfo } from '@droidex/icons';
 import { WindowBar } from './ui/WindowBar';
 import { lazy, useRef, useEffect, useCallback, useState, Suspense, type ReactNode } from 'react';
 import { Button } from './ui/Button';
@@ -65,11 +64,12 @@ import { isTextEntry } from './ui/openingFocus';
 import { LazyBoundary } from './ui/LazyBoundary';
 import { toast } from '../lib/toast';
 
+const RemoteChatTail = lazy(() => import('../features/remote/RemoteChatTail'));
+const UnsharedChatNotice = lazy(() => import('../features/remote/UnsharedChatNotice'));
 const NO_LIVE_PROCESSES: readonly AgentProcess[] = [];
 
 // Shown only once a chat this one started asks the user something, so the list
 // and the question and approval cards it reuses stay off the entry.
-const RemoteChatTail = lazy(() => import('../features/remote/RemoteChatTail'));
 const NeedsYouList = lazy(() => import('./NeedsYouList'));
 const ConversationTimeline = lazy(() =>
   import('./ConversationTimeline').then((module) => ({ default: module.ConversationTimeline })),
@@ -711,13 +711,9 @@ export default function ChatView({
     >
       {header}
       {unsharedChat && !startingCompose && (
-        <p
-          role="status"
-          className="mx-auto flex w-fit max-w-full items-start gap-2 rounded-md bg-surface px-3 py-2 text-body text-secondary"
-        >
-          <CircleInfo className="mt-0.5 size-icon-sm shrink-0 text-muted" aria-hidden="true" />
-          {unsharedChat.hostName} stopped sharing “{unsharedChat.title}”.
-        </p>
+        <Suspense fallback={null}>
+          <UnsharedChatNotice {...unsharedChat} />
+        </Suspense>
       )}
       {/* Clips the transcript as it rises with the phone's keyboard, so it
         slides under the header instead of over it. */}

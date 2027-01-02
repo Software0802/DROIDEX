@@ -167,6 +167,19 @@ export interface SessionPrompt {
   delivery?: SteeredReportDelivery;
 }
 
+/** What a sender adds to its prompt: who it is, and the answers it waits for. */
+export type PromptSender = Pick<
+  SessionPrompt,
+  | 'onUserDelivery'
+  | 'onUnsent'
+  | 'onAccepted'
+  | 'onUnaccepted'
+  | 'isCurrent'
+  | 'fileBlocks'
+  | 'leadInput'
+  | 'announce'
+>;
+
 /** Acceptance settles handoff; acknowledgement only clears the reply's unread flag. */
 export interface SteeredReportDelivery {
   accepted: () => void;

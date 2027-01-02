@@ -1303,11 +1303,7 @@ export default function PromptInput({
       !designComposer &&
       !visualizeSelected &&
       invokedSkills.length === 0 &&
-      attachedFileItems.length === 0 &&
-      imageAttachments.images.length === 0 &&
-      fileAttachments.files.length === 0 &&
-      libraryArtifacts.length === 0 &&
-      designMarks.length === 0 &&
+      chipCount === pastedTexts.length &&
       sideChatReplies.length === 0 &&
       findFastCommand(input.trim()) === undefined
     ) {
@@ -1318,9 +1314,7 @@ export default function PromptInput({
           appSessionId: activeSession.appSessionId,
           input,
           pastedTexts,
-          revision: composerDraft.revision,
-          clearSentPastedTexts: composerDraft.clearSentPastedTexts,
-          resetSubmittedDraft: composerDraft.resetSubmittedDraft,
+          draft: composerDraft,
         });
       } catch (cause) {
         settleSubmit();

@@ -9,6 +9,7 @@ import {
   type AutomaticSessionLaunch,
   type LiveSession,
   type ScheduledTurnOptions,
+  type PromptSender,
   type SessionBranch,
   type SessionCloseOptions,
   type SessionCreateCommand,
@@ -1668,17 +1669,7 @@ export class SessionLifecycle {
     mentions?: ProviderMention[],
     steerId?: string,
     canvasContext?: CanvasTurnContext,
-    sender?: Pick<
-      SessionPrompt,
-      | 'onUserDelivery'
-      | 'onUnsent'
-      | 'onAccepted'
-      | 'onUnaccepted'
-      | 'isCurrent'
-      | 'fileBlocks'
-      | 'leadInput'
-      | 'announce'
-    >,
+    sender?: PromptSender,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {
     await this.sendPrompt(requestedAppSessionId, {
@@ -3013,11 +3004,10 @@ export class SessionLifecycle {
         return this.sendPrompt(appSessionId, prompt);
       return Promise.resolve();
     }
-    if (this.refuseTurn(appSessionId, liveSession, delivery)) {
-      prompt.onUnaccepted?.();
-      return Promise.resolve();
-    }
-    return this.startDriveTurn(liveSession, appSessionId, prompt, delivery);
+    if (!this.refuseTurn(appSessionId, liveSession, delivery))
+      return this.startDriveTurn(liveSession, appSessionId, prompt, delivery);
+    prompt.onUnaccepted?.();
+    return Promise.resolve();
   }
 
   private async driveAfterPendingChecks(

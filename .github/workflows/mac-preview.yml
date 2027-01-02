@@ -18,7 +18,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
-  rehearsal:
+  package:
     if: github.repository == 'Software0802/DROIDEX' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     # macos-26 arm64 repeatedly failed to acquire a runner.
     runs-on: macos-15
@@ -67,7 +67,7 @@ jobs:
         run: |
           node tools/preview/build.cjs "$SOURCE_SHA" 0
           node tools/preview/build.cjs "$SOURCE_SHA" 0 --probe
-      - name: Verify and rehearse without a checkout
+      - name: Verify and package
         run: |
           version="$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")"
           test "$version" = 45.8.2
@@ -87,9 +87,8 @@ jobs:
           ' "$RUNNER_TEMP/SHASUMS256.txt" > "$RUNNER_TEMP/electron-checksum.txt"
           (cd "$RUNNER_TEMP" && shasum -a 256 -c electron-checksum.txt)
           unzip -p "$RUNNER_TEMP/$name" 'Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework' > "$RUNNER_TEMP/electron-reference"
-          ELECTRON_REFERENCE="$RUNNER_TEMP/electron-reference" bash tools/preview/cloud-rehearsal.sh "$SOURCE_SHA" 0
+          ELECTRON_REFERENCE="$RUNNER_TEMP/electron-reference" bash tools/preview/cloud-package.sh "$SOURCE_SHA" 0
       - name: Upload verified preview
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: droidex-dev-macos-arm64-preview
@@ -100,3 +99,29 @@ jobs:
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
+      - name: Upload test-only probe and scripts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-preview-test-only
+          path: release/cloud-test/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  rehearsal:
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: droidex-dev-macos-arm64-preview
+          path: ${{ runner.temp }}/delivery
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-preview-test-only
+          path: ${{ runner.temp }}/test
+      - name: Rehearse in isolation without a checkout
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash "$RUNNER_TEMP/test/cloud-rehearsal.sh" "$RUNNER_TEMP/delivery" "$RUNNER_TEMP/test" "$SOURCE_SHA"

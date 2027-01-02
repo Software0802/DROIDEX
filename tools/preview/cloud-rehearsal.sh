@@ -1,25 +1,20 @@
 #!/bin/bash
 set -euo pipefail
-sha="$1" number="$2"
-root="$PWD"
-version="$(node -p "require('./package.json').version")-preview.$number"
-candidate=(release/stage-"${sha:0:9}"-*/mac-arm64/'DROIDEX Dev.app')
-probe=(release/test-"${sha:0:9}"-*/mac-arm64/'DROIDEX Dev.app')
-test "${#candidate[@]}" -eq 1 && test -d "${candidate[0]}"
-test "${#probe[@]}" -eq 1 && test -d "${probe[0]}"
-candidate="$root/${candidate[0]}"
-probe="$root/${probe[0]}"
+delivery="$1" testfiles="$2" sha="$3"
 work="$(mktemp -d /private/tmp/droidex-cloud-rehearsal-XXXXXXXX)"
-mkdir "$work/scripts" "$work/install" "$work/data"
-cp tools/preview/check.sh tools/preview/replace.sh "$work/scripts/"
+mkdir "$work/install" "$work/data" "$work/unpacked" "$work/probe"
 printf 'synthetic data\n' > "$work/data/sentinel"
-cd "$work"
-ditto -c -k --sequesterRsrc --keepParent "$candidate" candidate.zip
-shasum -a 256 candidate.zip | tee SHA256SUMS
+cd "$delivery"
 shasum -a 256 -c SHA256SUMS
-mkdir unpacked
-ditto -x -k candidate.zip unpacked
+grep -Fx "zip_sha256=$(cut -d ' ' -f 1 SHA256SUMS)" BUILD-INFO.txt
+grep -Fx "source_commit=$sha" BUILD-INFO.txt
+grep -Fx 'scan=passed' BUILD-INFO.txt
+version="$(sed -n 's/^version=//p' BUILD-INFO.txt)"
+test "$version" = '1.8.4-preview.0'
+ditto -x -k candidate.zip "$work/unpacked"
+ditto -x -k "$testfiles/probe.zip" "$work/probe"
 app="$work/unpacked/DROIDEX Dev.app"
+probe="$work/probe/DROIDEX Dev.app"
 test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = app.software0802.droidex.dev
 test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version"
 test "$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")" = 13.0
@@ -27,10 +22,10 @@ test "$(lipo -archs "$app/Contents/MacOS/DROIDEX Dev")" = arm64
 codesign --verify --deep --strict "$app"
 codesign -dv "$app" 2>&1 | grep -F 'Signature=adhoc'
 grep -a -q "\"previewSource\": *\"$sha\"" "$app/Contents/Resources/app.asar"
-bash "$work/scripts/check.sh" "$probe"
+bash "$testfiles/check.sh" "$probe"
 installed="$work/install/DROIDEX Dev.app"
 ditto "$app" "$installed"
-bash "$work/scripts/replace.sh" "$installed" "$app" "$version" "$sha" "$work/data" "$work/replace.log"
+bash "$testfiles/replace.sh" "$installed" "$app" "$version" "$sha" "$work/data" "$work/replace.log"
 grep -q 'DONE:' "$work/replace.log"
 test "$(cat "$work/data/sentinel")" = 'synthetic data'
 previous=("$installed".previous-*)
@@ -47,8 +42,4 @@ mv "${backup[0]}" "$work/data"
 codesign --verify --deep --strict "$installed"
 test "$(cat "$work/data/sentinel")" = 'synthetic data'
 test "$(cat "$work/data.changed/sentinel")" = 'changed after upgrade'
-node "$root/tools/preview/check-delivery.cjs" "$app"
-mkdir -p "$root/release/cloud-delivery"
-cp candidate.zip SHA256SUMS "$root/release/cloud-delivery/"
-printf 'source_commit=%s\nversion=%s\nrun_id=%s\n' "$sha" "$version" "$GITHUB_RUN_ID" > "$root/release/cloud-delivery/BUILD-INFO.txt"
-echo "Rehearsed $version at $sha; ZIP checksum above."
+echo "Rehearsed $version at $sha without a checkout."

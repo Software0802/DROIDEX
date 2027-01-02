@@ -1,5 +1,14 @@
-type Origin = { projectId: string; taskId: string; canvasId: string; sessionId: string };
-type Destination = { projectId: string; taskId?: string; triggerId?: string };
+interface Origin {
+  projectId: string;
+  taskId: string;
+  canvasId: string;
+  sessionId: string;
+}
+interface Destination {
+  projectId: string;
+  taskId?: string;
+  triggerId?: string;
+}
 
 export class TaskCanvasReturn {
   private origin: Origin | null = null;

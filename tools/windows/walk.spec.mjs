@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { passWelcome } from '../linux/app.mjs';
 import { prepareWalkCodex } from './walk-codex.mjs';
@@ -18,8 +20,8 @@ function git(cwd, ...args) {
   });
 }
 
-function recorded(home) {
-  const log = join(home, 'walk-codex.jsonl');
+function recorded(home, file = 'walk-codex.jsonl') {
+  const log = join(home, file);
   return existsSync(log)
     ? readFileSync(log, 'utf8').split('\n').slice(0, -1).filter(Boolean).map((line) => JSON.parse(line))
     : [];
@@ -187,5 +189,279 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       })), null, 2,
     ));
     await app.close();
+  }
+});
+
+const takeoverProject = 'Project allowance takeover';
+const takeoverReport = 'I continued the uncommitted draft in the same checkout.';
+
+// This program is written to the takeover test's scratch directory and run as
+// the second harness. Its only network connection is to the Project MCP server
+// supplied by the real sidecar for this worker.
+async function fakeGrok({ logPath, scenario, clientUrl, transportUrl, report }) {
+  const { appendFileSync } = await import('node:fs');
+  const { createInterface } = await import('node:readline');
+  const log = (entry) => appendFileSync(logPath, `${JSON.stringify(entry)}\n`);
+  if (process.argv.includes('--version')) {
+    console.log('grok 1.0.45');
+    return;
+  }
+  if (process.argv[2] === 'usage') {
+    const usedPercent = 70;
+    log({ allowance: usedPercent });
+    console.log(JSON.stringify({
+      status: 'ok',
+      usedPercent,
+      period: 'five_hour',
+      resetsAt: new Date(scenario.resetsAt * 1000).toISOString(),
+    }));
+    return;
+  }
+  if (!process.argv.includes('stdio')) throw new Error('Expected a synthetic Grok command.');
+
+  const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  const idForSession = `walk-grok-${process.pid}`;
+  const configOptions = [{
+    type: 'select',
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    currentValue: 'grok-4.7',
+    options: [{ value: 'grok-4.7', name: 'Grok 4.7' }],
+  }];
+  let checkout;
+  let projectServer;
+  let permission;
+
+  async function takeOver(prompt) {
+    const text = prompt.map((block) => block.text ?? '').join('\n');
+    if (
+      !projectServer ||
+      !text.includes('You are continuing T1 from another agent.') ||
+      !text.includes(scenario.handoff)
+    ) {
+      throw new Error('The fixture expected a Project takeover prompt.');
+    }
+    const url = new URL(projectServer.url);
+    if (projectServer.type !== 'http' || url.protocol !== 'http:' || url.hostname !== '127.0.0.1')
+      throw new Error('The fixture only calls the supplied loopback MCP server.');
+    log({ takeoverPrompt: idForSession, checkout });
+
+    const input = { status: 'blocked', message: report, summary: report };
+    const update = (body) => send({
+      method: 'session/update',
+      params: { sessionId: idForSession, update: body },
+    });
+    const toolCall = {
+      toolCallId: 'takeover-report',
+      title: 'use_tool',
+      kind: 'other',
+      status: 'pending',
+      rawInput: { tool_name: `${projectServer.name}__report`, tool_input: input },
+      _meta: { 'x.ai/tool': { name: 'use_tool' } },
+    };
+    update({ sessionUpdate: 'tool_call', ...toolCall });
+    const outcome = await new Promise((resolvePermission) => {
+      permission = resolvePermission;
+      send({
+        id: 'report-permission',
+        method: 'session/request_permission',
+        params: {
+          sessionId: idForSession,
+          toolCall,
+          options: [
+            { optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' },
+            { optionId: 'reject_once', kind: 'reject_once', name: 'Deny' },
+          ],
+        },
+      });
+    });
+    if (outcome?.outcome !== 'selected' || outcome.optionId !== 'allow_once')
+      throw new Error('The takeover report was not allowed.');
+
+    const { Client } = await import(clientUrl);
+    const { StreamableHTTPClientTransport } = await import(transportUrl);
+    const client = new Client({ name: 'synthetic-grok', version: '1.0.0' });
+    const headers = Object.fromEntries(projectServer.headers.map(({ name, value }) => [name, value]));
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+      const result = await client.callTool({ name: 'report', arguments: input });
+      const content = result.content[0]?.text;
+      const success = result.isError !== true && JSON.parse(content).sent === true;
+      log({ reported: idForSession, success, content });
+      if (!success) throw new Error('The real Project tools rejected the takeover report.');
+      update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: 'completed' });
+    } finally {
+      await client.close();
+    }
+    return { stopReason: 'end_turn', usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 } };
+  }
+
+  createInterface({ input: process.stdin }).on('line', (line) => {
+    const { id, method, params, result } = JSON.parse(line);
+    if (!method && id === 'report-permission') {
+      permission?.(result?.outcome);
+      return;
+    }
+    if (id === undefined) return;
+    switch (method) {
+      case 'initialize':
+        send({
+          id,
+          result: {
+            protocolVersion: 1,
+            agentInfo: { name: 'Synthetic Grok', version: '1.0.45' },
+            authMethods: [],
+            agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { close: {} } },
+          },
+        });
+        break;
+      case 'session/new':
+        checkout = params.cwd;
+        projectServer = params.mcpServers.find(({ name }) => name.startsWith('droidex-project-'));
+        if (projectServer) log({ takeoverOpened: idForSession, checkout });
+        send({ id, result: { sessionId: idForSession, configOptions } });
+        break;
+      case 'session/set_config_option':
+        send({ id, result: { configOptions } });
+        break;
+      case 'session/close':
+        send({ id, result: {} });
+        break;
+      case 'session/prompt':
+        void takeOver(params.prompt).then(
+          (reply) => send({ id, result: reply }),
+          (error) => {
+            log({ takeoverError: error.message });
+            send({ id, error: { code: -32000, message: error.message } });
+          },
+        );
+        break;
+      default:
+        send({ id, error: { code: -32601, message: `Unexpected fixture method ${method}` } });
+    }
+  });
+}
+
+function prepareWalkGrok(home, scenario) {
+  mkdirSync(home, { recursive: true });
+  const fromSidecar = createRequire(resolve('sidecar/package.json'));
+  const clientModule = (name) =>
+    pathToFileURL(fromSidecar.resolve(`@modelcontextprotocol/sdk/client/${name}.js`)).href;
+  const config = {
+    logPath: join(home, 'walk-grok.jsonl'),
+    scenario,
+    clientUrl: clientModule('index'),
+    transportUrl: clientModule('streamableHttp'),
+    report: takeoverReport,
+  };
+  writeFileSync(join(home, 'grok.mjs'), `await (${fakeGrok.toString()})(${JSON.stringify(config)});\n`);
+  const shim = join(home, 'Grok.CMD');
+  writeFileSync(shim, `@echo off\r\n"${process.execPath}" "%~dp0grok.mjs" %*\r\n`);
+  return shim;
+}
+
+test('Windows Project replaces a spent worker once and keeps its uncommitted draft', async () => {
+  const testInfo = test.info();
+  const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX allowance walk-'));
+  const repo = join(scratch, 'workspace');
+  const home = join(scratch, 'home');
+  const codexHome = join(scratch, 'codex');
+  const grokHome = join(scratch, 'grok');
+  const scenario = {
+    task: 'Preserve the allowance draft',
+    file: 'allowance-draft.txt',
+    draft: 'Uncommitted work from Codex.\n',
+    handoff: 'The draft is ready in the checkout and still uncommitted.',
+    resetsAt: Math.floor(Date.now() / 1000) + 7200,
+  };
+  const codex = prepareWalkCodex(codexHome, repo);
+  const grok = prepareWalkGrok(grokHome, scenario);
+  writeFileSync(join(codexHome, 'walk-allowance.json'), JSON.stringify(scenario));
+  git(repo, 'init', '-b', 'main');
+  git(repo, 'config', 'user.name', 'DROIDEX allowance walkthrough');
+  git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
+  git(repo, 'commit', '--allow-empty', '-m', 'Initial checkout');
+  mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
+  mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(home, 'AppData', 'Local'),
+    DROIDEX_USER_DATA_DIR: join(scratch, 'profile'),
+    DROIDEX_WINDOWS_CODEX_HOME: codexHome,
+    DROIDEX_WINDOWS_CODEX_OFFLINE: '1',
+    CODEX_PATH: codex,
+    GROK_PATH: grok,
+    BRIDGE_PORT: '0',
+  };
+  for (const key of [
+    'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'FACTORY_API_KEY',
+    'GH_TOKEN', 'GITHUB_TOKEN', 'GROK_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY',
+  ])
+    delete env[key];
+
+  const app = await electron.launch({ args: [resolve('electron/main.cjs')], env });
+  const oldLog = () => recorded(codexHome);
+  const nextLog = () => recorded(grokHome, 'walk-grok.jsonl');
+  try {
+    await app.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBox.bind(dialog);
+      dialog.showMessageBox = (...args) =>
+        args.at(-1)?.buttons?.join('|') === 'Cancel|Quit'
+          ? Promise.resolve({ response: 1, checkboxChecked: false })
+          : show(...args);
+    });
+    const page = await app.firstWindow();
+    await passWelcome(page);
+    await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'New project', exact: true });
+    await dialog.getByRole('textbox').first().fill(takeoverProject);
+    await dialog.getByPlaceholder('/path/to/repository').fill(repo);
+    await dialog.getByLabel('Goal').fill('Keep the draft if a worker runs out of allowance.');
+    await dialog.getByText('Lead', { exact: true }).locator('..').getByRole('button').click();
+    const picker = page.getByRole('dialog', { name: 'Lead model' });
+    await picker.getByRole('radio', { name: /^Codex\b/ }).click();
+    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Create project', exact: true }).click();
+
+    await expect.poll(() => oldLog().find(({ takeoverWorktree }) => takeoverWorktree), { timeout: 60_000 }).toBeTruthy();
+    const { takeoverWorktree: checkout, takeoverThread } = oldLog().find(({ takeoverWorktree }) => takeoverWorktree);
+    const branch = git(checkout, 'branch', '--show-current').trim();
+    expect(branch).toBeTruthy();
+    expect(git(checkout, 'status', '--porcelain').trim()).toBe(`?? ${scenario.file}`);
+    expect(oldLog().some(({ allowance }) => allowance === 1)).toBe(true);
+    expect(nextLog().some(({ allowance }) => allowance === 70)).toBe(true);
+    expect(nextLog().filter(({ takeoverOpened }) => takeoverOpened)).toHaveLength(0);
+    writeFileSync(join(codexHome, 'walk-allowance-spent'), '');
+
+    await expect.poll(() => nextLog().filter(({ reported }) => reported), { timeout: 60_000 })
+      .toEqual([expect.objectContaining({ success: true })]);
+    expect(oldLog().filter(({ allowanceExhausted }) => allowanceExhausted))
+      .toEqual([expect.objectContaining({ allowanceExhausted: takeoverThread })]);
+    expect(nextLog().filter(({ takeoverOpened }) => takeoverOpened))
+      .toEqual([expect.objectContaining({ checkout })]);
+    expect(nextLog().filter(({ takeoverPrompt }) => takeoverPrompt))
+      .toEqual([expect.objectContaining({ checkout })]);
+    expect(git(checkout, 'branch', '--show-current').trim()).toBe(branch);
+    expect(git(checkout, 'status', '--porcelain').trim()).toBe(`?? ${scenario.file}`);
+    expect(readFileSync(join(checkout, scenario.file), 'utf8')).toBe(scenario.draft);
+
+    await page.getByRole('button', { name: new RegExp(`^Open ${scenario.task},`, 'i') }).click();
+    const task = page.getByTestId('project-task-view');
+    await expect(task.getByText(takeoverReport, { exact: true })).toBeVisible();
+    await expect(task.getByRole('button', { name: `Open ${scenario.task}`, exact: true })).toHaveCount(1);
+  } finally {
+    try {
+      writeFileSync(testInfo.outputPath('allowance-takeover-activity.json'), JSON.stringify({
+        codex: oldLog().filter(({ allowance, takeoverWorktree, allowanceExhausted }) =>
+          allowance !== undefined || takeoverWorktree || allowanceExhausted),
+        grok: nextLog(),
+      }, null, 2));
+    } finally {
+      await app.close();
+    }
   }
 });

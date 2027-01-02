@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
@@ -6,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import WebSocket, { WebSocketServer, type RawData } from 'ws';
+import type { ClientCommand } from '@droidex/protocol';
 import {
   COMPUTER_REMOTE_PATH,
   hashComputerMessageContent,
@@ -19,6 +21,11 @@ import {
   type ComputerSessionBackend,
 } from './computerHost.js';
 import { createComputerSessionPolicy } from './computerSessionPolicy.js';
+import { writeProviderConversation } from '../testing/historyCharacterizationSupport.js';
+import {
+  createSessionManagerTestContext,
+  historicalSummary,
+} from '../testing/sessionManagerTestContext.js';
 
 function createMemoryVault() {
   let stored: string | null = null;
@@ -70,6 +77,48 @@ test('local bridge waits for a correlated Windows receipt, including a late reje
     /Windows rejected the message/,
   );
   await backend.sendMessage('synthetic-session', 'accepted');
+});
+
+test('a shared chat in a folder reaches the host without changing the sidebar list', async (t) => {
+  const h = createSessionManagerTestContext();
+  writeProviderConversation(h.home, 'provider-1', 'Shared chat');
+  h.fixture.seedHistorySummaries([
+    { ...historicalSummary('in-folder', 'provider-1'), cwd: '/synthetic/Fieldnotes' },
+  ]);
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 4130 });
+  await once(wss, 'listening');
+  const backend = createSidecarSessionBackend({
+    bridgeInfo: async () => ({ port: 4130, token: 'isolated-test' }),
+  });
+  t.after(async () => {
+    backend.close?.();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await h.dispose();
+  });
+  wss.on('connection', (socket) => {
+    socket.on('message', (payload) => {
+      void (async () => {
+        const command = JSON.parse(payload.toString()) as ClientCommand;
+        if (command.type === 'session.summaries') {
+          const { type, requestId, appSessionIds } = command;
+          const sessions = await h.manager.sessionFiles.summariesOf(appSessionIds);
+          socket.send(JSON.stringify({ type, requestId, sessions }));
+          return;
+        }
+        await h.handle(command);
+        for (const event of h.events) socket.send(JSON.stringify(event));
+      })();
+    });
+  });
+  const listed = await backend.listSessions(['in-folder', 'deleted-since']);
+  assert.deepEqual(
+    listed.map(({ appSessionId, cwd }) => ({ appSessionId, cwd })),
+    [{ appSessionId: 'in-folder', cwd: '/synthetic/Fieldnotes' }],
+  );
+  assert.equal(
+    h.events.some((event) => event.type === 'sessions.list'),
+    false,
+  );
 });
 
 function createSignal() {

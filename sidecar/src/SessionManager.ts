@@ -313,7 +313,8 @@ type UpstreamCommand =
   | LibraryCommand
   | ProjectCommand
   | AutomationBridgeCommand
-  | Extract<ClientCommand, { type: 'child.watchHistory' | 'computerUse.picture' }>;
+  | Extract<ClientCommand, { type: 'child.watchHistory' | 'computerUse.picture' }>
+  | Extract<ClientCommand, { type: 'session.summaries' }>;
 
 type HandledCommand = Exclude<ClientCommand, UpstreamCommand>;
 type CommandHandlers = {

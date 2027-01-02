@@ -118,7 +118,7 @@ type PersistedComputerHostState = Omit<
 };
 
 export interface ComputerSessionBackend {
-  listSessions(signal?: AbortSignal): Promise<SharedSessionSummary[]>;
+  listSessions(appSessionIds: string[], signal?: AbortSignal): Promise<SharedSessionSummary[]>;
   hasKnownSession(appSessionId: string, signal?: AbortSignal): Promise<boolean>;
   loadHistory(
     appSessionId: string,
@@ -416,6 +416,11 @@ export async function createComputerRemoteHost(options: {
     if (!state.enabled || !options.policy.isMasterEnabled()) return false;
     if (!peer.authorized || peer.revoked || peer.dismissed || !peer.deviceId) return false;
     return state.devices.some((device) => device.id === peer.deviceId);
+  }
+
+  function sharedSessionIds(): string[] {
+    const { sessions } = options.policy.snapshot();
+    return Object.keys(sessions).filter((id) => sessions[id]);
   }
 
   function canAccessSession(peer: LivePeer, appSessionId: string): boolean {
@@ -976,7 +981,7 @@ export async function createComputerRemoteHost(options: {
     }
     sessionsBroadcastInFlight = true;
     try {
-      const allSessions = await options.backend.listSessions();
+      const allSessions = await options.backend.listSessions(sharedSessionIds());
       if (!isHostActive()) return;
       for (const peer of peers.values()) {
         if (!isPeerAuthorized(peer)) continue;
@@ -1049,7 +1054,7 @@ export async function createComputerRemoteHost(options: {
     const controller = new AbortController();
     peer.inFlightReads.set(requestId, { appSessionId: null, controller });
     try {
-      const allSessions = await options.backend.listSessions(controller.signal);
+      const allSessions = await options.backend.listSessions(sharedSessionIds(), controller.signal);
       if (controller.signal.aborted || !isPeerAuthorized(peer)) {
         if (!peer.dismissed) {
           sendRequestError(
@@ -2169,10 +2174,10 @@ export function createSidecarSessionBackend(options: {
   const pendingApprovalsBySession = new Map<string, Set<string>>();
   const eventListeners = new Set<(appSessionId: string, event: unknown) => void>();
   const backendResetListeners = new Set<(generation: string) => void>();
-  const listWaiters: {
-    resolve: (sessions: SharedSessionSummary[]) => void;
-    reject: (error: Error) => void;
-  }[] = [];
+  const listWaiters = new Map<
+    string,
+    { resolve: (sessions: SharedSessionSummary[]) => void; reject: (error: Error) => void }
+  >();
   const historyWaiters = new Map<
     string,
     {
@@ -2269,7 +2274,7 @@ export function createSidecarSessionBackend(options: {
 
   function handleServerEvent(event: Record<string, unknown>): void {
     const type = event.type;
-    if (type === 'sessions.list' && Array.isArray(event.sessions)) {
+    if (type === 'session.summaries' && Array.isArray(event.sessions)) {
       const summaries: SharedSessionSummary[] = [];
       for (const item of event.sessions) {
         if (item && typeof item === 'object') {
@@ -2280,8 +2285,7 @@ export function createSidecarSessionBackend(options: {
           }
         }
       }
-      const waiters = listWaiters.splice(0);
-      for (const waiter of waiters) waiter.resolve(summaries);
+      if (typeof event.requestId === 'string') listWaiters.get(event.requestId)?.resolve(summaries);
       return;
     }
     if (type === 'session.created' || type === 'session.forked' || type === 'session.updated') {
@@ -2517,7 +2521,8 @@ export function createSidecarSessionBackend(options: {
 
   function failAllWaiters(reason: string): void {
     const error = new Error(reason);
-    for (const waiter of listWaiters.splice(0)) waiter.reject(error);
+    for (const waiter of listWaiters.values()) waiter.reject(error);
+    listWaiters.clear();
     for (const waiters of historyWaiters.values()) {
       for (const waiter of waiters) waiter.reject(error);
     }
@@ -2609,34 +2614,32 @@ export function createSidecarSessionBackend(options: {
   }
 
   return {
-    async listSessions(signal?: AbortSignal): Promise<SharedSessionSummary[]> {
+    async listSessions(
+      appSessionIds: string[],
+      signal?: AbortSignal,
+    ): Promise<SharedSessionSummary[]> {
+      if (appSessionIds.length === 0) return [];
       const ws = await withAbort(ensureSocket(), signal);
-      const pendingList = new Promise<SharedSessionSummary[]>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          const idx = listWaiters.findIndex((item) => item.resolve === resolve);
-          if (idx >= 0) listWaiters.splice(idx, 1);
-          reject(new Error('Timed out listing sessions.'));
-        }, 10_000);
-        timer.unref();
-        listWaiters.push({
-          resolve: (value) => {
-            clearTimeout(timer);
-            resolve(value);
-          },
-          reject: (error) => {
-            clearTimeout(timer);
-            reject(error);
-          },
-        });
+      const requestId = crypto.randomUUID();
+      const answer = new Promise<SharedSessionSummary[]>((resolve, reject) => {
+        listWaiters.set(requestId, { resolve, reject });
       });
-      ws.send(JSON.stringify({ type: 'sessions.list', includePlainChats: true }));
-      return withAbort(pendingList, signal);
+      const timer = setTimeout(() => {
+        listWaiters.get(requestId)?.reject(new Error('Timed out listing sessions.'));
+      }, 10_000);
+      timer.unref();
+      try {
+        ws.send(JSON.stringify({ type: 'session.summaries', requestId, appSessionIds }));
+        return await withAbort(answer, signal);
+      } finally {
+        clearTimeout(timer);
+        listWaiters.delete(requestId);
+      }
     },
 
     async hasKnownSession(appSessionId: string, signal?: AbortSignal): Promise<boolean> {
       if (knownSessions.has(appSessionId)) return true;
-      const sessions = await this.listSessions(signal);
-      return sessions.some((session) => session.appSessionId === appSessionId);
+      return (await this.listSessions([appSessionId], signal)).length > 0;
     },
 
     async loadHistory(

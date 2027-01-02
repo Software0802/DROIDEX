@@ -401,7 +401,15 @@ test(
       message: 'T5 done\nRework complete.',
     });
     w5Gate3.resolve();
-    await h.waitForIdle();
+    const leadAppSessionIdAtT5 = env.projects.leadRecord(id).lead.appSessionId;
+    assert.ok(leadAppSessionIdAtT5);
+    await t.waitFor(
+      () => {
+        assert.equal(h.manager.sessionSummary(leadAppSessionIdAtT5)?.streaming, false);
+        assert.deepEqual(env.projects.find(id)?.inbox, []);
+      },
+      { timeout: 5000 },
+    );
 
     // ── Lead Turn #2: Lead failure + Lead rework retry on the same wake ──
     await h.waitForIdle();

@@ -118,6 +118,27 @@ export const projectWorkerViewSchema = z.object({
     .optional(),
 });
 
+/** A spec document or design canvas this task explicitly builds on. */
+export const projectTaskBasisSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('artifact'),
+      artifactId: nonEmptyStr,
+      title: nonEmptyStr,
+      taskId: nonEmptyStr.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('canvas'),
+      canvasId: nonEmptyStr,
+      title: nonEmptyStr,
+      taskId: nonEmptyStr.optional(),
+      appSessionId: nonEmptyStr.optional(),
+    })
+    .strict(),
+]);
+
 export const projectTaskViewSchema = z.object({
   id: nonEmptyStr,
   title: nonEmptyStr,
@@ -132,6 +153,8 @@ export const projectTaskViewSchema = z.object({
   /** The tasks this one builds on, by id, and those of them still unfinished. */
   dependsOn: z.array(nonEmptyStr).optional(),
   waitsFor: z.array(nonEmptyStr).optional(),
+  /** Explicit spec documents or design canvases this task builds on. */
+  basis: z.array(projectTaskBasisSchema).optional(),
   /** Set on a task that draws the screens the user approves before they are built. */
   design: z
     .object({

@@ -14,6 +14,7 @@ import type {
   ProjectRole,
   ProjectRoleModel,
   StartedLead,
+  ProjectTaskBasis,
   ProjectTaskState,
   ProjectWorkerView,
   ProviderKind,
@@ -62,6 +63,7 @@ export interface ProjectTask {
   id: string;
   design?: TaskDesign;
   dependsOn?: string[];
+  basis?: ProjectTaskBasis[];
   title?: string;
   state: ProjectTaskState;
   workers: ProjectWorker[];
@@ -158,6 +160,7 @@ export interface ProjectWorker extends Omit<
     previousBrief?: string;
     previousCanonical?: string;
     previousBriefFrom?: string;
+    previousBasis?: ProjectTaskBasis[];
     briefVersion: string;
   };
   handoffUpdatedAt?: number;

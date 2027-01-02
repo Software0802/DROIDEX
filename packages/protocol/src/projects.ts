@@ -4,6 +4,7 @@ import type { ProjectMemoryFields } from './projectMemory.js';
 import type {
   projectWorkerViewSchema,
   projectWorkerDiffSchema,
+  projectTaskBasisSchema,
   projectTaskViewSchema,
   projectToldSchema,
   projectWaitingSchema,
@@ -143,6 +144,8 @@ export const PROJECT_WORKER_STATES = [
 export type ProjectWorkerState = (typeof PROJECT_WORKER_STATES)[number];
 
 export type ProjectWorkerView = z.infer<typeof projectWorkerViewSchema>;
+
+export type ProjectTaskBasis = z.infer<typeof projectTaskBasisSchema>;
 
 export type ProjectTaskView = z.infer<typeof projectTaskViewSchema>;
 

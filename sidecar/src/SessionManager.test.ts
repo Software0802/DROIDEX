@@ -420,6 +420,32 @@ test('an interaction-mode change re-arms compaction on the provider and reports 
   }
 });
 
+test('changing chat settings does not move a chat in the activity list', async (t) => {
+  const h = createSessionManagerTestContext();
+  t.after(() => h.dispose());
+  await h.create(chatCommand('activity', { goal: 'go' }));
+  await h.waitForIdle();
+  t.mock.method(h.provider.session('provider-1'), 'renameSession', async () => undefined);
+  await h.handle({
+    type: 'session.updateSettings',
+    appSessionId: 'provider-1',
+    autonomy: 'medium',
+  });
+  const before = sessionUpdates(h.events, 'provider-1').at(-1)?.updatedAt;
+  assert.ok(before, JSON.stringify(h.events));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  for (const command of [
+    { type: 'session.updateSettings', appSessionId: 'provider-1', autonomy: 'high' },
+    { type: 'session.updateSettings', appSessionId: 'provider-1', interactionMode: 'spec' },
+    { type: 'session.rename', appSessionId: 'provider-1', title: 'Renamed' },
+    { type: 'session.updateSettings', appSessionId: 'provider-1', modelId: 'model-other' },
+  ] as const) {
+    await h.handle(command);
+    assert.equal(sessionUpdates(h.events, 'provider-1').at(-1)?.updatedAt, before);
+  }
+  assert.equal(sessionUpdates(h.events, 'provider-1').at(-1)?.modelId, 'model-other');
+});
+
 test('summary patches preserve existing provider transcripts', async () => {
   const h = createSessionManagerTestContext();
 

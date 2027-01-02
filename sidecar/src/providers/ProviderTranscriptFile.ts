@@ -151,7 +151,7 @@ export class ProviderTranscriptFile {
     }
     if (event.spoken) return this.sealThenWrite(spokenLine(event));
     const notice = storedNoticeLine(event);
-    if (notice) return this.sealThenWrite(notice);
+    if (notice) return this.sealThenWrite(notice, Boolean(event.modelSwitch));
     const block = assistantBlock(event);
     if (block) {
       this.pending ??= { id: event.id, ts: event.ts, blocks: [], events: [] };
@@ -264,9 +264,9 @@ export class ProviderTranscriptFile {
     );
   }
 
-  private sealThenWrite(line: object): Promise<void> {
+  private sealThenWrite(line: object, preserveActivity = false): Promise<void> {
     const sealed = this.sealMessage();
-    const written = this.writeLine(line);
+    const written = this.writeLine(line, preserveActivity);
     return sealed ? Promise.all([sealed, written]).then(() => undefined) : written;
   }
 
@@ -277,13 +277,15 @@ export class ProviderTranscriptFile {
   // Resolves when this line is on disk and rejects, for the caller that wrote
   // it, when it is not. The queue carries on either way: one failed line must
   // not cost the session the lines after it, or hold its close.
-  private writeLine(line: object): Promise<void> {
+  private writeLine(line: object, preserveActivity = false): Promise<void> {
     this.positionDue ||= 'message' in line;
     const attempt = this.writes.then(async () => {
       const head = await this.headIfMissing();
       const lineBreak = head || this.headWritten ? '' : await lineBreakIfUnterminated(this.path);
       const anchored = await this.anchors.prepare(line, this.path, head !== '');
+      const previous = preserveActivity ? await stat(this.path) : undefined;
       await appendFile(this.path, head + lineBreak + serialize(anchored.line));
+      if (previous) await utimes(this.path, previous.atime, previous.mtime);
       anchored.commit();
       this.headWritten = true;
     });

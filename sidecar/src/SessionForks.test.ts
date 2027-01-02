@@ -788,6 +788,36 @@ test('a copy taken while the source was replaced is not kept', async (t) => {
   assert.match(h.errors[0].message, /changed while it was being copied/);
 });
 
+test('a copy takes current permissions after indexing and rejects a replaced source', async (t) => {
+  for (const replaced of [false, true]) {
+    const h = harness(t, {
+      onScan: () => {
+        const source = h.stored.get('source');
+        assert.ok(source);
+        h.stored.set('source', {
+          ...source,
+          autonomy: 'low',
+          ...(replaced ? { providerSessionId: 'replacement' } : {}),
+        });
+      },
+    });
+    await h.forks.fork({
+      type: 'session.fork',
+      clientRef: 'late-change',
+      appSessionId: 'source',
+      lineage: 'fork',
+      title: 'Copy',
+    });
+    if (replaced) {
+      assert.equal(h.events.length, 0);
+      assert.match(h.errors[0]?.message ?? '', /changed/);
+    } else {
+      assert.deepEqual(h.errors, []);
+      assert.equal(h.stored.get('copy')?.autonomy, 'low');
+    }
+  }
+});
+
 test('an unreadable lineage file is moved aside instead of overwritten', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'session-lineage-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

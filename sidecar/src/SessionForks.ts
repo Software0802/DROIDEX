@@ -169,7 +169,7 @@ export class SessionForks {
     const seeded = HARNESSES[source.provider].seedsForks
       ? await this.transcriptForkSeed(source, command.forkPointId)
       : undefined;
-    this.requireUnchanged(source, live);
+    this.requireUnchanged(source, live, true);
     let transcript = seeded?.transcript ?? null;
     const handle = await this.d.provider(source.provider).fork({
       providerSessionId: source.providerSessionId ?? source.appSessionId,
@@ -189,10 +189,10 @@ export class SessionForks {
       // Droid writes its copy where its own sessions live. Every other provider's
       // scrollback is DROIDEX's transcript file, which is copied beside it.
       if (source.provider !== 'droid') {
-        this.requireUnchanged(source, live);
+        this.requireUnchanged(source, live, true);
         if (!transcript) {
           const stored = await this.d.readTranscript(source.appSessionId);
-          this.requireUnchanged(source, live);
+          this.requireUnchanged(source, live, true);
           transcript = forkedTranscript(source.appSessionId, stored, command.forkPointId);
         }
       }
@@ -217,11 +217,12 @@ export class SessionForks {
       // already keeps a side chat out of the sidebar.
       this.d.lineage.record(appSessionId, lineage);
       await this.d.indexSessionFiles(change);
+      const current = this.requireUnchanged(source, live, true);
       // The stored row makes the copy a DROIDEX chat and carries the source's
       // settings, which the provider's file does not always hold.
       const stored = await this.d.registry.updateStoredSummary(
         appSessionId,
-        copiedSettings(command, source),
+        copiedSettings(command, current),
         { claimProjectThread: true },
       );
       const session = stored && this.d.registry.resolveSummary(appSessionId);
@@ -328,19 +329,25 @@ export class SessionForks {
   // never had. A relaunch on a new context window keeps the provider session
   // and replaces the runtime, so the runtime itself is compared too, and a
   // turn that started and finished meanwhile moved the chat's activity time.
-  private requireUnchanged(source: SessionSummary, runtime: unknown): void {
+  private requireUnchanged(
+    source: SessionSummary,
+    runtime: unknown,
+    allowSettings = false,
+  ): SessionSummary {
     const current = this.d.registry.resolveSummary(source.appSessionId);
     if (
       this.d.isShutdownStarted() ||
+      !current ||
       current?.providerSessionId !== source.providerSessionId ||
       current?.updatedAt !== source.updatedAt ||
-      current.interactionMode !== source.interactionMode ||
-      current.autonomy !== source.autonomy ||
+      (!allowSettings && current.interactionMode !== source.interactionMode) ||
+      (!allowSettings && current.autonomy !== source.autonomy) ||
       this.d.registry.getLive(source.appSessionId) !== runtime ||
       this.isStreaming(source)
     ) {
       throw new Error('The chat changed while it was being copied. Try again.');
     }
+    return current;
   }
 
   // A chat opened this run is indexed only once it closes, so a missing

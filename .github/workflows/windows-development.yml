@@ -116,9 +116,11 @@ jobs:
         run: |
           npm run sidecar:build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/run-tests.mjs sidecar/src/remote/computerRemote.test.ts electron/computerRemote.test.cjs
+          node tools/run-tests.mjs sidecar/src/remote/computerRemote.test.ts sidecar/src/remote/computerRemoteA4Projects.test.ts sidecar/src/remote/computerRemoteA4Approvals.test.ts electron/computerRemote.test.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx electron tools/windows/check-computer-remote.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron tools/windows/check-computer-remote-a4.cjs
       - name: Check Host Background tray, lifecycle, login autostart, and offline reasons
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
         run: |

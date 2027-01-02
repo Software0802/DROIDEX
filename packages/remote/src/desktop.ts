@@ -15,6 +15,22 @@ export type {
   RemoteSessionSharingState,
   SharedSessionSummary,
 } from './computer';
+export type {
+  AuthorizedDirectoryEntry,
+  ComputerAuthorizedDirsState,
+  RemoteApprovalEvent,
+  RemoteBranchCheckoutResult,
+  RemoteBranchInfo,
+  RemoteInteractionRespondResult,
+  RemoteInteractionSettlement,
+  RemoteProjectBranchesResult,
+  RemoteProjectEntry,
+  RemoteQuestionAnswer,
+  RemoteQuestionEvent,
+  RemoteUploadedAttachment,
+  RemoteWorktreeCreateResult,
+  RemoteWorktreeInfo,
+} from './computerA4';
 
 export interface RemoteProfile {
   displayName: string;

@@ -1,4 +1,5 @@
 export * from './computer';
+export * from './computerA4';
 export * from './crypto';
 export * from './profile';
 export * from './totp';

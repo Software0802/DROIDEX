@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Laptop, Plus, RefreshCw } from '@droidex/icons';
 import { useComputerRemote } from '../features/remote/useComputerRemote';
 import type { ComputerRemoteTailscale, DesktopComputerRemoteState } from '../lib/desktopContract';
-import { hostPlatform } from '../lib/hostComputer';
+import { hostNoun, hostPlatform } from '../lib/hostComputer';
 import type { ComputerRemoteDialogTarget } from './ComputerRemoteDialogs';
 import { SettingRow } from './settingsKit';
 import { Switch } from './Switch';
@@ -200,6 +200,7 @@ export function ComputerRemoteSection() {
     return (
       <Button
         variant={primary ? 'primary' : 'ghost'}
+        className={primary ? undefined : 'self-end'}
         icon={Plus}
         disabled={disabled}
         title={
@@ -234,7 +235,7 @@ export function ComputerRemoteSection() {
       {header}
       <section className="flex flex-col" aria-label="This computer">
         <SectionHeader title="This computer" />
-        <Card>
+        <Card elevation="flat">
           <SettingRow
             switchControl
             label="Remote access"
@@ -320,7 +321,7 @@ export function ComputerRemoteSection() {
           title="Paired computers"
           action={addInHeader ? action(addKind) : undefined}
         />
-        <Card>
+        <Card elevation="flat">
           {state.pending.map((request) => (
             <SettingRow
               key={request.id}
@@ -365,7 +366,7 @@ export function ComputerRemoteSection() {
             const description = revoked
               ? `Get a new invite from ${host.hostName} to see its shared chats again.`
               : incompatible
-                ? `Update DROIDEX on ${host.hostName}, then try again from this computer.`
+                ? `Update DROIDEX on ${host.hostName}, then try again from this ${hostNoun()}.`
                 : (host.error ?? 'Shared chats appear under Workspaces.');
             return (
               <SettingRow

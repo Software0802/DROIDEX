@@ -5,6 +5,7 @@ import {
   isWithdrawn,
   sessionPrompt,
   sessionRuntimeCwd,
+  stdioMcpCommandLines,
   type LocalMcpResource,
   type AutomaticSessionLaunch,
   type LiveSession,
@@ -92,6 +93,8 @@ import {
   buildResumedProviderSummary,
   buildResumedSession,
   createInteractionModeForCommand,
+  createFreshProviderSession,
+  onFreshProviderSession,
   createModelDefaultsForProvider,
   requireAutonomyForCommand,
   resumeHandle,
@@ -1201,10 +1204,10 @@ export class SessionLifecycle {
       pendingMcpServers = mcp.servers;
       if (mcp.validateWorkspace) await mcp.validateWorkspace(historical?.cwd ?? '');
       const projectTools = mcp.projectRole && projectToolSet(mcp.projectRole);
-      // A Codex thread keeps the tools it started with, even after its Project
-      // is archived or deleted; with another set it would act on the Project
-      // through tools DROIDEX no longer answers.
-      if (kind === 'codex' && historical?.projectTools !== projectTools)
+      const formerLead = historical && projectToolRole(historical) === 'lead' && !projectTools;
+      // A Codex thread keeps the tools it started with. With another set it would
+      // act on the Project through tools DROIDEX no longer answers.
+      if (kind === 'codex' && !formerLead && historical?.projectTools !== projectTools)
         throw new Error(
           historical?.projectTools
             ? "This Codex thread holds Project tools its Project no longer gives it, so it can't be resumed."
@@ -1243,15 +1246,18 @@ export class SessionLifecycle {
         mcp,
         extraEnv: workerPorts?.extraEnv ?? mcp.extraEnv ?? restoredContext?.extraEnv,
       });
-      const providerSession = await d.provider(kind).resume(providerSessionId, openInput);
+      // A former lead's provider history contains the Project's private context.
+      const providerSession = formerLead
+        ? await createFreshProviderSession(d.provider(kind), historical, openInput, mcp.configs)
+        : await d.provider(kind).resume(providerSessionId, openInput);
       pendingSession = providerSession;
       requireCurrentResume();
       const session = droidSessionOf(providerSession);
       const summary = await this.resumedSummary(session, {
         requireCurrent: requireCurrentResume,
-        historical,
+        historical: formerLead ? onFreshProviderSession(historical, providerSession) : historical,
         appSessionId,
-        providerSessionId,
+        providerSessionId: formerLead ? providerSession.providerSessionId : providerSessionId,
         isCurrent: () => !d.isShutdownStarted() && pendingSession === providerSession,
       });
       // A closed settings write must settle before registration changes its target.
@@ -3468,14 +3474,6 @@ function assertTranscriptReadable(transcriptPath: string | undefined): void {
       'This chat’s provider transcript is unavailable. Restore the transcript or reconnect the provider account, then try again.',
     );
   }
-}
-
-// The command line `droid` spawns for each stdio MCP server, in the shape a
-// process table prints it.
-function stdioMcpCommandLines(configs: readonly McpServerConfig[]): string[] {
-  return configs.flatMap((config) =>
-    'command' in config ? [[config.command, ...config.args].join(' ')] : [],
-  );
 }
 
 async function runBestEffortAsync(action: () => Promise<void> | void): Promise<void> {

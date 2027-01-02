@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -486,8 +486,10 @@ test('a tidy-up and an automation tool stay out of a Project', async (t) => {
 });
 
 test('Projects saved while loose files started off are switched on once, and stay off when the user says so', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'droidex-access-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = await mkdtemp(join(tmpdir(), 'droidex-access-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const root = join(profile, 'projects');
+  await mkdir(root);
   const open = () => ProjectService.open(root, () => undefined);
   const before = await open();
   const start = {
@@ -506,8 +508,10 @@ test('Projects saved while loose files started off are switched on once, and sta
 });
 
 test('Projects from before grants stay open to the first Bot alone, once', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'droidex-access-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = await mkdtemp(join(tmpdir(), 'droidex-access-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const root = join(profile, 'projects');
+  await mkdir(root);
   const open = () => ProjectService.open(root, () => undefined);
   const start = { goal: 'Ship it', cwd: root, lead: { provider: 'claude' } } as const;
   const before = await open();

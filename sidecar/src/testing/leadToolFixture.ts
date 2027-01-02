@@ -70,8 +70,10 @@ export function projectLibrary(t: TestContext, root: string, port: LeadToolPort 
 }
 
 export async function project(t: TestContext, initialTasks: ProjectTask[] = []) {
-  const root = await mkdtemp(join(tmpdir(), 'project-tools-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = await mkdtemp(join(tmpdir(), 'project-tools-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const root = join(profile, 'projects');
+  await mkdir(root);
   const open = (publish: () => void = () => undefined) => ProjectService.open(root, publish);
   const published = t.mock.fn((): void => undefined);
   let service = await open(published);

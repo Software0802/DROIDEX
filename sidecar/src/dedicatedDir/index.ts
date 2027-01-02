@@ -7,6 +7,7 @@ export {
   MigrationInterruptedError,
   StagedMigrator,
   migrationStatePath,
+  removeMigration,
   type MigrationHooks,
   type MigrationRunOptions,
   type MigrationRunResult,

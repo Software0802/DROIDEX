@@ -322,9 +322,12 @@ legacy Library entry tied to a unique Project counts inside that Project.
 
 | Project layer | Bytes | Entries | Automatic readers |
 | --- | ---: | ---: | --- |
-| Project rules | 2,000 | 10 | Lead and new task chats |
-| Lead rules | 1,400 | 10 | Lead chats when opened |
+| Project rules | 2,000 | 10 | Lead chats when opened |
+| Lead rules from before private memory | 1,400 | 10 | Lead chats when opened |
 | Feature decisions | 2,000 | 16 | Titles only, with the text available by title |
+
+The lead's private `FirstMateMemory.md` has its own limit of 2,000 Unicode
+characters; see [Lead private memory](projects.md#lead-private-memory).
 
 Open Project Settings → Memory to see usage, approve a lead proposal, or review
 a one-time cleanup. The lead can suggest an addition or replacement, or submit

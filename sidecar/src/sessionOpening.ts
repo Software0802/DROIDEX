@@ -13,6 +13,7 @@ import type {
   SessionSummary,
   ProviderKind,
 } from '@droidex/protocol';
+import type { Provider, ProviderResumeInput, ProviderSession } from './providers/session.js';
 import { DEFAULT_PROVIDER } from './providers/providerKind.js';
 import { normalizeAutonomy, stringValue } from './values.js';
 
@@ -319,4 +320,45 @@ function exposedCompaction(init: SessionInitResult): CompactionTokenLimitPatch {
 
 function firstNonEmpty(...values: (string | undefined)[]): string {
   return values.find(Boolean) ?? '';
+}
+
+/** Opens a new conversation for the app chat while keeping its selected launch settings. */
+export function createFreshProviderSession(
+  provider: Provider,
+  historical: SessionSummary,
+  settings: ProviderResumeInput,
+  mcpServers: Parameters<Provider['create']>[0]['mcpServers'],
+) {
+  const fresh = { ...settings };
+  delete fresh.resumeId;
+  return provider.create({
+    ...fresh,
+    freshConversation: true,
+    title: historical.title,
+    autonomy: historical.autonomy,
+    interactionMode: historical.interactionMode,
+    mcpServers,
+  });
+}
+
+/** Binds the chat to its new conversation, so a later resume never reopens the old one. */
+export function onFreshProviderSession(
+  historical: SessionSummary,
+  session: ProviderSession,
+): SessionSummary {
+  const kept = { ...historical };
+  delete kept.resumeId;
+  delete kept.contextAccuracy;
+  return {
+    ...kept,
+    providerSessionId: session.providerSessionId,
+    ...(session.resumeId ? { resumeId: session.resumeId } : {}),
+    compactedFromProviderSessionIds: [
+      ...new Set([
+        ...(historical.compactedFromProviderSessionIds ?? []),
+        historical.providerSessionId ?? historical.appSessionId,
+      ]),
+    ],
+    contextTokens: 0,
+  };
 }

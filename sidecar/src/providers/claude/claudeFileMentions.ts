@@ -38,16 +38,18 @@ export function claudeUserContent(
           );
           return mention;
         }
+        // Claude Code opens a picture a message names only up to 256 KB, and only in a message that
+        // starts a turn, not one steered into it. So a picture goes with the message itself.
+        const image = imageBlock(file);
+        images.push(...image);
+        if (image.length > 0) return mention;
         // Claude Code stops at a space outside quotes, and at "#" even inside them.
         const hasSpace = /\s/.test(path);
         if (!path.includes('#') && !(hasSpace && path.includes('"')))
           return hasSpace ? `@"${path}"` : mention;
-        const image = imageBlock(file);
-        if (image.length === 0)
-          unsent.push(
-            `Only the path of "${basename(path)}" was sent, because Claude Code cannot open a path with # or a quote mark in it. Rename the file or its folder, then attach it again.`,
-          );
-        images.push(...image);
+        unsent.push(
+          `Only the path of "${basename(path)}" was sent, because Claude Code cannot open a path with # or a quote mark in it. Rename the file or its folder, then attach it again.`,
+        );
         return mention;
       })
       .join(' ');
@@ -56,9 +58,11 @@ export function claudeUserContent(
   const built = buildClaudeUserMessageContent(text, attachments);
   const { content } = built;
   const notices = [...unsent, ...built.notices];
-  if (images.length === 0) return { content, notices };
-  const blocks = typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content;
-  return { content: [...blocks, ...images], notices };
+  const [words, ...pictures] =
+    typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content;
+  if (images.length + pictures.length === 0) return { content, notices };
+  // It opens the other files only when the message ends in its words.
+  return { content: [...images, ...pictures, words], notices };
 }
 
 function isReadable(file: string): boolean {

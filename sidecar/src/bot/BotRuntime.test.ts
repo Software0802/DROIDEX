@@ -32,6 +32,7 @@ import {
   withoutContext,
   homeHostOf,
 } from './watchesTestSupport.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 
 const catalog: ProviderStatus[] = [
   {
@@ -221,6 +222,7 @@ test('bot.open gives Home a segment on the first signed-in harness without a mod
 });
 
 test('Home passes over a Droid older than 1.38.0, which cannot hold a Bot chat to its folder', async (t) => {
+  allowDroidBot(t);
   const folder = await mkdtemp(join(tmpdir(), 'droidex-old-droid-'));
   const droid = join(folder, 'droid');
   const previous = process.env.DROID_PATH;

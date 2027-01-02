@@ -1,4 +1,5 @@
 import { automationFilesSchema, automationTargetSchema } from '@droidex/protocol/wire';
+import { botAutomationRefusal } from '../bot/botRoles.js';
 import { clip } from '../clipText.js';
 import { randomUUID } from 'node:crypto';
 import { assertTimeZone, nextAutomationRun, validateSchedule } from './schedule.js';
@@ -124,6 +125,16 @@ export function assertBotMayRun({
     throw new Error(
       'Only the user can set, change or start an automation that runs at High or writes into an existing chat, in Automations.',
     );
+}
+
+/** Why this automation is kept but not run: it is a Bot's, and those do not run now. */
+export function stoppedReason({ botId }: Pick<Automation, 'botId'>): string | undefined {
+  return botId === undefined ? undefined : botAutomationRefusal();
+}
+
+export function assertNotStopped(automation: Pick<Automation, 'botId'>): void {
+  const reason = stoppedReason(automation);
+  if (reason) throw new Error(reason);
 }
 
 export function assertModelSelection(value: ModelSelection): asserts value is {

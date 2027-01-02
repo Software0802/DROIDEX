@@ -61,9 +61,15 @@ export function AutomationRow({
     automation.target.kind === 'existing-session'
       ? automation.target.appSessionId
       : run?.appSessionId;
-  const needsSetup = !isDelivery && modelIssue !== null;
-  const status = needsSetup && !active ? 'Setup required' : formatAutomationRunStatus(run, now);
-  const error = run?.status === 'failed' ? run.error : modelIssue;
+  const stopped = stoppedReason(automation);
+  const needsSetup = stopped !== null || (!isDelivery && modelIssue !== null);
+  const status =
+    needsSetup && !active
+      ? stopped
+        ? 'Not running'
+        : 'Setup required'
+      : formatAutomationRunStatus(run, now);
+  const error = stopped ?? (run?.status === 'failed' ? run.error : modelIssue);
   const statusContent = (
     <span
       aria-live="polite"
@@ -122,8 +128,8 @@ export function AutomationRow({
           ) : (
             statusContent
           )}
-          <span className="truncate tabular-nums text-muted">
-            {rowHint(automation, run, active, needsSetup)}
+          <span className={stopped ? 'text-muted' : 'truncate tabular-nums text-muted'}>
+            {stopped ?? rowHint(automation, run, active, needsSetup)}
           </span>
         </div>
       </button>
@@ -147,13 +153,14 @@ export function AutomationRow({
         <RowAction
           icon={Play}
           label={
-            needsSetup
+            stopped ??
+            (needsSetup
               ? 'Choose a model and reasoning before running'
               : active
                 ? 'This automation is already active'
                 : isDelivery
                   ? 'Send now and open conversation'
-                  : 'Run now and open its chat'
+                  : 'Run now and open its chat')
           }
           onClick={onRun}
           disabled={active || needsSetup}
@@ -182,6 +189,11 @@ export function AutomationRow({
       </div>
     </div>
   );
+}
+
+/** Why DROIDEX keeps a Bot's automation without running it: the sidecar gives it no next run, and says why. */
+function stoppedReason({ botId, nextRunAt, completedAt, lastRunError }: Automation): string | null {
+  return botId && nextRunAt === null && completedAt === null ? lastRunError : null;
 }
 
 /**

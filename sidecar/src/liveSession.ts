@@ -7,11 +7,13 @@ import type {
   ProviderMention,
   SessionLineage,
   SessionSummary,
+  ProviderKind,
 } from '@droidex/protocol';
 import type { AutomationDeliveryReceipt } from './automations/types.js';
 import type { CanvasTurnLeases } from './canvas/canvasTurnContext.js';
 import type { ChatConnectors } from './connectors/chatConnectors.js';
 import type { FactorySession } from './DroidRuntime.js';
+import { botAutomationRefusal, botIsolationRefusal } from './bot/botRoles.js';
 import { PrimaryTurnState } from './PrimaryTurnState.js';
 import type { ProjectRole } from './projects/projectMcpPolicy.js';
 import type { LeadTurnInput, WorkerPortUse } from './projects/projectSessionTools.js';
@@ -50,8 +52,12 @@ export function isBotScopedMcp(
 
 export function botScopedProviderFlags(
   mcp: Pick<StartedLocalMcpResources, 'botTools' | 'automationBotId'>,
+  provider: ProviderKind,
   disableNativeMemory?: boolean,
 ): { botTools?: BotToolSet; botAutomation?: true; disableNativeMemory?: true } {
+  // Every Bot chat, question, child, automation and resume opens through here.
+  const refusal = isBotScopedMcp(mcp) ? botIsolationRefusal(provider) : undefined;
+  if (refusal) throw new Error((mcp.automationBotId && botAutomationRefusal()) ?? refusal);
   return {
     ...(mcp.botTools ? { botTools: mcp.botTools } : {}),
     ...(mcp.automationBotId ? { botAutomation: true as const } : {}),

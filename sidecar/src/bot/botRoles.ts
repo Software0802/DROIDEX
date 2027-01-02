@@ -8,6 +8,7 @@ import {
   type BotToolRole,
   type ProviderKind,
 } from '@droidex/protocol';
+import { DEFAULT_PROVIDER } from '../providers/providerKind.js';
 import { DEVIN_SUBSESSION_REFUSAL } from '../subsessionGuard.js';
 
 type ChildRole = Exclude<BotToolRole, 'home'>;
@@ -27,6 +28,28 @@ function roleScope(provider: ProviderKind, role: BotToolRole): string | undefine
   const bot = harnessDefinition(provider).bot;
   if (role === 'home') return bot?.home?.scope;
   return role === 'reader' ? bot?.readerScope : bot?.writerScope;
+}
+
+// The agents whose real CLI was seen to leave the user's native memory and instruction files out
+// of a Bot session. The user's own chats and Projects run the others too. Tests of Droid's Bot
+// mechanics add it back.
+export const KEEPS_MEMORY_APART = new Set<ProviderKind>(['claude', 'codex']);
+
+/** Why no Bot session may open on the agent, or undefined. */
+export function botIsolationRefusal(provider: ProviderKind): string | undefined {
+  if (KEEPS_MEMORY_APART.has(provider)) return undefined;
+  return `Bot can’t use ${harnessDefinition(provider).name} yet: DROIDEX can’t confirm it keeps memory apart between Bots. Choose another agent in Customize.`;
+}
+
+/**
+ * Why no automation of a Bot runs, or undefined. Every automation runs on the default agent,
+ * whatever its Bot runs on. Once they may run, `stoppedReason` in AutomationRow.tsx goes too: a
+ * paused automation that had failed would match it.
+ */
+export function botAutomationRefusal(): string | undefined {
+  if (!botIsolationRefusal(DEFAULT_PROVIDER)) return undefined;
+  const agent = harnessDefinition(DEFAULT_PROVIDER).name;
+  return `Bots can’t run automations yet. Automations use ${agent}, and DROIDEX can’t confirm it keeps memory apart between Bots.`;
 }
 
 export const NO_HOME_HERE = 'Bot itself cannot run on this agent yet. Its children can.';

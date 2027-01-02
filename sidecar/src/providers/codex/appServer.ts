@@ -74,7 +74,11 @@ export class AppServerClient {
     ]);
     const command =
       process.platform === 'win32'
-        ? sandboxedCodexCommand(invocation, cwd === tmpdir() ? undefined : cwd)
+        ? sandboxedCodexCommand(
+            invocation,
+            cwd === tmpdir() ? undefined : cwd,
+            extraEnv?.CODEX_HOME,
+          )
         : { ...invocation, env: { ...invocation.env, ...extraEnv } };
     const launch = backgroundInvocation(command.command, command.args, {
       cwd,

@@ -231,7 +231,8 @@ export class CodexProvider implements Provider {
     forkClient?: AppServerClient,
   ): Promise<ProviderSession> {
     // A Bot chat runs in DROIDEX's rule-free Codex home, signed in as the user.
-    const env = input.botTools ? { ...extraEnv, CODEX_HOME: await botCodexHome() } : extraEnv;
+    const botScoped = input.botTools !== undefined || input.botAutomation === true;
+    const env = botScoped ? { ...extraEnv, CODEX_HOME: await botCodexHome() } : extraEnv;
     const client = forkClient ?? new AppServerClient(requireCodexExecutable(), input.cwd, env);
     // New clients need handlers before initialize; a fork client has already
     // initialized and keeps its process for the copy's resume.
@@ -241,7 +242,7 @@ export class CodexProvider implements Provider {
       ...(this.onUsage ? { onUsage: this.onUsage } : {}),
     });
     try {
-      if (forkClient && input.botTools)
+      if (forkClient && botScoped)
         throw new Error('A Bot cannot open a Codex fork outside its isolated home.');
       const initialized = !forkClient ? await initialize(client) : undefined;
       if (!input.model.modelId) {

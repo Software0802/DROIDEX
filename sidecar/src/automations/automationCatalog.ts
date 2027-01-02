@@ -3,6 +3,7 @@ import {
   assertBotMayRun,
   assertEnabledScheduleHasNextRun,
   assertModelSelection,
+  assertNotStopped,
   createAutomationRecord,
   normalizeAutomationInput,
 } from './automationInput.js';
@@ -151,6 +152,7 @@ export class AutomationCatalog {
         autonomy: patch.autonomy ?? current.autonomy,
       });
       if (byBot) for (const version of [current, normalized]) assertBotMayRun(version);
+      if (normalized.enabled) assertNotStopped(current);
       if (bot) {
         this.options.validateBotPaths?.(bot.botId, {
           workspaceCwd: normalized.workspaceCwd,
@@ -207,6 +209,7 @@ export class AutomationCatalog {
   }
 
   private async createRecord(input: AutomationInput, botId?: string): Promise<Automation> {
+    assertNotStopped({ botId });
     const normalized = normalizeAutomationInput(input);
     if (botId) {
       this.options.validateBotPaths?.(botId, {

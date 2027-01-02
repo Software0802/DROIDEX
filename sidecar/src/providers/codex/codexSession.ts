@@ -454,6 +454,7 @@ export class CodexSession implements ProviderSession {
       ...(!windows ? givenServers(config, this.mcpServers) : {}),
       ...skillsOff(this.cwd),
       ...(windows || isBotScoped ? BOT_THREAD_CONFIG : {}),
+      ...(isBotScoped ? { 'features.memories': false } : {}),
       ...(windows ? { 'windows.sandbox': 'unelevated', web_search: 'disabled' } : {}),
       ...(paths ? subsessionProfileConfig(paths, this.botProfiles) : {}),
     };
@@ -503,9 +504,18 @@ export class CodexSession implements ProviderSession {
       }
     }
     if (this.disableNativeMemory) {
-      void this.client
-        .request('thread/memoryMode/set', { threadId: this.threadId, mode: 'disabled' })
-        .catch(() => undefined);
+      const off = this.client.request('thread/memoryMode/set', {
+        threadId: this.threadId,
+        mode: 'disabled',
+      });
+      // A Bot chat must not run with a memory other Bots wrote to; an ordinary chat carries on.
+      if (isBotScoped)
+        await off.catch(() => {
+          throw new Error(
+            'Codex did not turn off its memory for this Bot, so the chat was not started.',
+          );
+        });
+      else void off.catch(() => undefined);
     }
     this.publishModel();
     this.catalog ??= new CodexCatalog(this.client, [this.cwd]);

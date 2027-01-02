@@ -21,6 +21,7 @@ import {
   pass,
   home,
 } from './homeTestSupport.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 
 /** Runs `react` inside each store write, after the record is on disk and before Bot hears it is. */
 function duringSave(t: TestContext, react: (bot: BotRecord) => void): void {
@@ -476,6 +477,7 @@ test("background work on a Droid Core model keeps to the user's line for the Cor
 });
 
 test('an Alt account runs a model Droid lists for it, whatever default its settings name', async (t) => {
+  allowDroidBot(t);
   const alt = { login: { provider: 'droid', droidProfile: 'alt2' } } as const;
   const main = { login: { provider: 'droid' }, reasoningEffort: 'low' } as const;
   const altDefault = { ...alt, modelId: 'alt-default', reasoningEffort: 'medium' } as const;
@@ -563,6 +565,36 @@ test('a Home session that fails to close is closed again', async (t) => {
   await pass(t, 5_000);
   await until(() => !live.has(OLD_HOME));
   assert.equal(attempts, 2);
+});
+
+test('a Home saved on an agent Bot cannot use is left unopened and can move off it', async (t) => {
+  const saved = { login: { provider: 'antigravity' }, modelId: 'opus' } as const;
+  const { service, runtime, live, calls, update, settled } = await home(t, { settings: saved });
+  live.delete(OLD_HOME);
+  await runtime.open();
+  assert.deepEqual(calls.resumed, []);
+  assert.deepEqual(service.readRecord().home.settings, saved);
+  await update(toCodex);
+  await settled();
+  assert.equal(service.readRecord().home.settings?.login.provider, 'codex');
+});
+
+test('a Bot left on Droid is sent nothing and keeps its message for the agent it moves to', async (t) => {
+  const saved = { login: { provider: 'droid' }, modelId: 'glm' } as const;
+  const { service, runtime, live, turns, created, update, settled } = await home(t, {
+    settings: saved,
+  });
+  live.delete(OLD_HOME);
+  await runtime.open();
+  const asked = await runtime.send('Ship it');
+  await until(() => service.snapshot().home.queued.length === 1);
+  assert.deepEqual([created, turns.length], [[], 0]);
+  assert.deepEqual(service.readRecord().home.settings, saved);
+  await update(toCodex);
+  await settled();
+  await until(() => turns.length === 1);
+  assert.match(turns[0]?.prompt ?? '', /Ship it/);
+  assert.deepEqual(service.snapshot().home.answering, [asked]);
 });
 
 test('an account Home cannot run on is refused before anything opens', async (t) => {

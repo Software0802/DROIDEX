@@ -6,7 +6,12 @@ import type {
   AutomationRun,
   AutomationRunStatus,
 } from '@droidex/protocol';
-import { assertBotMayRun, assertModelSelection, PAUSED_AFTER_FAILURES } from './automationInput.js';
+import {
+  assertBotMayRun,
+  assertModelSelection,
+  assertNotStopped,
+  PAUSED_AFTER_FAILURES,
+} from './automationInput.js';
 import { clip } from '../clipText.js';
 import { errMsg } from '../errors.js';
 import {
@@ -154,6 +159,7 @@ export class AutomationRuns {
       const automation = this.automationFor(automationId);
       if (!automation) throw new Error('Automation not found.');
       if (byBot) assertBotMayRun(automation);
+      assertNotStopped(automation);
       if (automation.target.kind === 'new-session') {
         assertModelSelection(automation);
         await this.options.validateSelection(automation.modelId, automation.reasoningEffort);

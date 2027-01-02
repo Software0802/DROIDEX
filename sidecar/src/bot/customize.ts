@@ -18,7 +18,7 @@ import type { HarnessLimitRow } from '../providers/harnessLimits.js';
 import { STANDARD_POOL } from '../providers/droid/factoryUsage.js';
 import { harnessNames } from '../providers/harnessNames.js';
 import { bindingWindowOf, evaluateLoginQuota, labelForLogin, supportsEffort } from './botRouter.js';
-import { harnessRoles, sameLogin } from './botRoles.js';
+import { botIsolationRefusal, harnessRoles, sameLogin } from './botRoles.js';
 import type { BotHomeHost } from './BotRuntime.js';
 import { folderKind } from './childFolder.js';
 import {
@@ -88,6 +88,8 @@ async function readHarnesses(
         (await host.canRunHome(provider));
       const accounts = known.map(({ login, status: { readiness, models: offered, message } }) => {
         const account = { login, models: offered };
+        const refusal = botIsolationRefusal(provider);
+        if (refusal) return { ...account, reason: refusal };
         if (readiness !== 'ready') return { ...account, reason: message ?? NOT_READY[readiness] };
         return usable ? account : { ...account, reason: cannotSignIn(harnessNames[provider]) };
       });

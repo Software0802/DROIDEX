@@ -355,6 +355,7 @@ function claudeSessionInput(
     sessionPurpose: input.sessionPurpose,
     projectRole: input.projectRole,
     botTools: input.botTools,
+    ...(input.botAutomation ? { botAutomation: true } : {}),
     appDesignSystem: input.appDesignSystem,
     ...(input.systemPromptAppend ? { systemPromptAppend: input.systemPromptAppend } : {}),
     ...(input.disableNativeMemory ? { disableNativeMemory: true } : {}),

@@ -325,8 +325,9 @@ function containsPath(root, candidate) {
 /**
  * @param {{ command: string, args: string[] }} invocation
  * @param {string} [cwd]
+ * @param {string} [codexHome] A home of its own inside the configured one, where the AppContainer has access.
  */
-function sandboxedCodexCommand(invocation, cwd) {
+function sandboxedCodexCommand(invocation, cwd, codexHome) {
   const configuredHome = process.env.DROIDEX_WINDOWS_CODEX_HOME;
   if (!configuredHome || !isAbsolute(configuredHome))
     throw new Error(
@@ -340,6 +341,10 @@ function sandboxedCodexCommand(invocation, cwd) {
   const hostProfile = realpathSync.native(configuredProfile);
   if (containsPath(home, hostProfile) || containsPath(hostProfile, home)) {
     throw new Error('The Windows Codex home must be separate from the DROIDEX profile.');
+  }
+  const ownHome = codexHome === undefined ? home : realpathSync.native(codexHome);
+  if (!containsPath(home, ownHome)) {
+    throw new Error('A Windows Codex session can only use a home inside the configured one.');
   }
   const directory = cwd === undefined ? home : realpathSync.native(cwd);
   if (containsPath(directory, hostProfile) || containsPath(hostProfile, directory)) {
@@ -364,7 +369,7 @@ function sandboxedCodexCommand(invocation, cwd) {
   Object.assign(env, {
     HOME: home,
     USERPROFILE: home,
-    CODEX_HOME: home,
+    CODEX_HOME: ownHome,
     LOCALAPPDATA: localAppData,
     TEMP: temp,
     TMP: temp,

@@ -8,6 +8,7 @@ import { droidexUserDataDir } from '../droidexPaths.js';
 import { createSessionManagerTestContext } from '../testing/sessionManagerTestContext.js';
 import { botToolSet } from './botMcpServer.js';
 import { homeHostOf } from './watchesTestSupport.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 
 /** Opens a Bot chat on Droid through the real session manager, with its first prompt tracked. */
 async function openDroidBotChat(
@@ -15,6 +16,7 @@ async function openDroidBotChat(
   chat: 'home' | 'child',
   beforeOpen: () => void = () => undefined,
 ) {
+  allowDroidBot(t);
   const h = createSessionManagerTestContext({ realSessionTools: true });
   t.after(() => h.dispose());
   beforeOpen();

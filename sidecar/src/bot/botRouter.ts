@@ -31,7 +31,7 @@ import {
   type BotService,
   unreadUsage,
 } from './BotService.js';
-import { childRole, sameLogin } from './botRoles.js';
+import { childRole, sameLogin, botIsolationRefusal } from './botRoles.js';
 import type { BotChildLaunch, BotRecord } from './botStore.js';
 import { localTime } from './reminders.js';
 
@@ -706,6 +706,9 @@ function checkLoginEligibility(params: {
   const { input, pin, multipleDroidLogins } = ctx;
   if (input.paused)
     return { ok: false, skipped: skipEntry(login, label, 'paused', 'Bot is paused.') };
+  const refusal = botIsolationRefusal(login.provider);
+  if (refusal)
+    return { ok: false, skipped: skipEntry(login, label, 'provider-unavailable', refusal) };
   if (pin?.login && !sameLogin(login, pin.login)) {
     const pinnedLabel = labelForLogin(pin.login, multipleDroidLogins);
     return {

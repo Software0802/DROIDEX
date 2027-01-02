@@ -70,7 +70,7 @@ import {
   type BotService,
   type NewInboxItem,
 } from './BotService.js';
-import { childRole, HOME_AUTONOMY } from './botRoles.js';
+import { childRole, HOME_AUTONOMY, botIsolationRefusal } from './botRoles.js';
 import {
   COALESCE_MS,
   activeChild,
@@ -312,6 +312,7 @@ export function sessionManagerHomeHost(
     whenSessionsKnown: () => manager.whenSessionsKnown(),
     catalog: () => botCatalog(manager),
     canRunHome: (provider) => {
+      if (botIsolationRefusal(provider)) return Promise.resolve(false);
       if (provider === 'codex') return codexBotSignedIn();
       if (provider === 'droid') return droidRunsBot();
       return Promise.resolve(true);
@@ -1571,7 +1572,11 @@ export class BotRuntime {
   private async readLogin(
     settings: BotHomeSettings | undefined,
   ): Promise<HomeLoginStatus | undefined> {
-    return settings && this.host.loginStatus(settings.login);
+    if (!settings) return undefined;
+    // A Home saved on such an agent stays as it is, unopened, until the user picks another.
+    if (botIsolationRefusal(settings.login.provider))
+      return { readiness: 'unsupported', models: [] };
+    return this.host.loginStatus(settings.login);
   }
 
   /** Closes chats whose binding a committed stop already ended. One that will not close can no longer act. */
@@ -1875,7 +1880,12 @@ export class BotRuntime {
         if (login?.readiness === 'unauthenticated')
           return { status: 'unavailable', error: 'Its account is not signed in.' };
         if (login?.readiness !== 'ready')
-          return { status: 'unavailable', error: 'Its agent is not ready.' };
+          return {
+            status: 'unavailable',
+            error:
+              (bot.home.settings && botIsolationRefusal(bot.home.settings.login.provider)) ??
+              'Its agent is not ready.',
+          };
       }
       if (this.host.exists(segment)) {
         if (!this.host.isLive(segment)) await this.host.resume(segment);

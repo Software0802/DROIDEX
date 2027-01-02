@@ -7,7 +7,8 @@ import { SPRING, TRANSITION } from '../../../lib/motion';
 import { resetsWhen } from '../../../lib/usageLimit';
 import { Button } from '../../ui/Button';
 import { Popover } from '../../ui/Popover';
-import { accountName, shareReached, signedIn } from '../accounts';
+import { PROVIDER_LABELS } from '../../../features/providers/providerIdentity';
+import { accountName, shareReached, signedIn, whyNotThinking } from '../accounts';
 import { nameOf } from '../botView';
 import { attempt } from './act';
 import { setPanel } from './botUi';
@@ -19,12 +20,20 @@ const isAlone = ({ customize }: BotSnapshot) =>
   customize.length > 0 &&
   !BOT_HOME_HARNESSES.some((agent) => signedIn(customize, agent).length > 0);
 
+/** The agent it is set to think with, when that one cannot be used. */
+function unusableAgent({ customize, home }: BotSnapshot) {
+  const agent = BOT_HOME_HARNESSES.find((one) => one === home.settings?.login.provider);
+  const reason = agent && customize.length > 0 ? whyNotThinking(customize, agent) : null;
+  return agent && reason ? { label: PROVIDER_LABELS[agent], reason } : undefined;
+}
+
 /** Whether something keeps the bot from its work. */
 export const isHeld = (snapshot: BotSnapshot) =>
   snapshot.paused ||
   shareReached(snapshot) !== undefined ||
   snapshot.home.waiting?.what === 'updates' ||
-  isAlone(snapshot);
+  isAlone(snapshot) ||
+  unusableAgent(snapshot) !== undefined;
 
 /**
  * Over the field for as long as something holds the bot up: why, and the way
@@ -35,6 +44,7 @@ export function Held({ snapshot, holdsPage }: { snapshot: BotSnapshot; holdsPage
   const { paused, home, customize, delegation } = snapshot;
   const name = nameOf(snapshot);
   const reached = shareReached(snapshot);
+  const unusable = unusableAgent(snapshot);
   const news = home.waiting?.what === 'updates' && home.waiting;
   // Its last turn failed: the chat ends with why, and it tries again by itself.
   const failure = useBot(({ homeMessages }) => {
@@ -94,6 +104,12 @@ export function Held({ snapshot, holdsPage }: { snapshot: BotSnapshot; holdsPage
       </Notice>
     );
   } else if (isAlone(snapshot)) notice = <NobodyToThinkWith key="alone" name={name} />;
+  else if (unusable)
+    notice = (
+      <Notice key="agent" title={`${name} can’t use ${unusable.label}`} detail={unusable.reason}>
+        <SeeAgents />
+      </Notice>
+    );
   // Asking again would only meet the same limit.
   else if (news && failure?.limit)
     notice = (
@@ -154,18 +170,24 @@ function NobodyToThinkWith({ name }: { name: string }) {
   return (
     <Notice
       title={`${name} has nothing to think with yet`}
-      detail="Sign in to Codex, Claude Code or Droid, and it answers you."
+      detail="Sign in to Codex or Claude Code, and it answers you."
     >
-      <Button
-        variant="raised"
-        shape="round"
-        onClick={() => {
-          setPanel({ open: true, tab: 'customize', page: { kind: 'about' } });
-        }}
-      >
-        See agents
-      </Button>
+      <SeeAgents />
     </Notice>
+  );
+}
+
+function SeeAgents() {
+  return (
+    <Button
+      variant="raised"
+      shape="round"
+      onClick={() => {
+        setPanel({ open: true, tab: 'customize', page: { kind: 'about' } });
+      }}
+    >
+      See agents
+    </Button>
   );
 }
 

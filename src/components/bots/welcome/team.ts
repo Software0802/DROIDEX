@@ -32,7 +32,7 @@ function stillLooking(statuses: AgentStatuses): boolean {
 export function nothingToThinkWithLine(statuses: AgentStatuses): string {
   return stillLooking(statuses)
     ? LOOKING
-    : 'I can think with Codex, Claude Code or Droid. Sign in to one when you can.';
+    : 'I can think with Codex or Claude Code. Sign in to one when you can.';
 }
 
 const COUNT = ['Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'];

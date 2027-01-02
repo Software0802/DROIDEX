@@ -4,6 +4,13 @@ import { join } from 'node:path';
 import { droidexUserDataDir } from '../../droidexPaths.js';
 import { codexHome } from './codexHarnessProcesses.js';
 
+/** Where the Bots' Codex home is. Codex on Windows reaches only its own home, so it is inside that one. */
+export function botCodexHomePath(): string {
+  return process.platform === 'win32'
+    ? join(codexHome(), 'droidex-bot')
+    : join(droidexUserDataDir(), 'bot', 'codex-home');
+}
+
 /**
  * The Codex home every Bot chat runs in. Codex runs a command its execution
  * rules allow outside the sandbox without asking, and loads rules, hooks,
@@ -17,7 +24,7 @@ import { codexHome } from './codexHarnessProcesses.js';
  * the chat closed.
  */
 export async function botCodexHome(): Promise<string> {
-  const home = join(droidexUserDataDir(), 'bot', 'codex-home');
+  const home = botCodexHomePath();
   await mkdir(home, { recursive: true });
   for (const name of ['auth.json', 'auth.lock']) {
     await linkInto(home, name);

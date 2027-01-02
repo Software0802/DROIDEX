@@ -35,6 +35,7 @@ import { devinAcpCli, writeDevinTestCredentials } from './testing/devinAcpCli.js
 import { SessionContext } from './SessionContext.js';
 import { providerIdentityCli } from './testing/providerIdentityCli.js';
 import { botToolRole, botToolSet } from './bot/botMcpServer.js';
+import { allowDroidBot } from './bot/droidBotTestSupport.js';
 import { DroidProvider } from './providers/droid/DroidProvider.js';
 import { DroidProviderSession } from './providers/droid/DroidProviderSession.js';
 import {
@@ -2838,7 +2839,8 @@ test('a late steer cannot lease the next turn', async () => {
   await live.turn.turnPromise;
 });
 
-test('a Bot chat is recorded at the autonomy its provider holds it to, not the one asked for', async () => {
+test('a Bot chat is recorded at the autonomy its provider holds it to, not the one asked for', async (t) => {
+  allowDroidBot(t);
   const h = createHarness();
   queueCreate(h, 'held-off');
   // As Droid does for a Bot session: whatever is asked, it runs at Off.
@@ -2864,7 +2866,8 @@ test('a Bot chat is recorded at the autonomy its provider holds it to, not the o
   await h.lifecycle.closeAll();
 });
 
-test('a resumed Droid Bot chat keeps its tool set, which its approvals key on, and a reader runs at Off', async () => {
+test('a resumed Droid Bot chat keeps its tool set, which its approvals key on, and a reader runs at Off', async (t) => {
+  allowDroidBot(t);
   for (const [role, level] of [
     ['home', 'medium'],
     ['reader', 'off'],

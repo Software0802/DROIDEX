@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
-import type { Automation } from '@droidex/protocol';
+import { BOT_HARNESSES, type Automation } from '@droidex/protocol';
 import { AutomationManager } from '../automations/AutomationManager.js';
 import { configureAutomationLookup } from '../automations/automationSessionLookup.js';
 import { droidexUserDataDir } from '../droidexPaths.js';
@@ -9,6 +9,7 @@ import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { createLibraryMcpServer } from '../library/libraryMcpServer.js';
 import { BotTasks } from '../suggestions/botTasks/BotTasks.js';
 import { SuggestedTasks } from '../suggestions/tasks/SuggestedTasks.js';
+import { botScopedProviderFlags, type SessionCreateCommand } from '../liveSession.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { createCommand, createHarness, summary } from '../testing/sessionLifecycleHarness.js';
 import {
@@ -19,6 +20,7 @@ import {
 } from './anotherBots.js';
 import { sessionManagerHomeHost } from './BotRuntime.js';
 import { botToolSet } from './botMcpServer.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 import { helpGuidance } from './helpRun.js';
 import { homeToolHandlers } from './botTools.js';
 import { chatNewsHost } from './chatNews.js';
@@ -205,12 +207,17 @@ test('Entry 5 (Delegation / Spawned Child): child gets no Bot private memory and
 
 test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolated from other Bots and closed Projects', async (t) => {
   const w = await buildIsolationWorld(t);
-  const launched: { runBotId: string | undefined; files: string[] }[] = [];
+  const launched: {
+    command: SessionCreateCommand;
+    runBotId: string | undefined;
+    files: string[];
+  }[] = [];
   const automations = new AutomationManager({
     dataDir: w.actualUserData,
     emit: () => undefined,
-    launchSession: (_command, run) => {
-      launched.push({ runBotId: run.automation.botId, files: [...run.automation.files] });
+    launchSession: (command, run) => {
+      const { botId, files } = run.automation;
+      launched.push({ command, runBotId: botId, files: [...files] });
       return Promise.resolve();
     },
     resolveSessionContext: () =>
@@ -251,6 +258,19 @@ test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolate
   const botBCaller = { botId: w.botBId, isFirst: false };
   const schedule = { kind: 'once' as const, runAt: Date.now() + 3_600_000 };
 
+  // As shipped, a Bot is told at once, rather than that a run is scheduled which cannot start.
+  await assert.rejects(
+    automations.createFromSession(
+      { title: 'Bot A Daily', prompt: 'Check Bot A', workspaceCwd: w.folderA, schedule },
+      'home-a',
+      botACaller,
+    ),
+    /^Error: Bots can’t run automations yet\./,
+  );
+  assert.deepEqual((await automations.snapshot()).automations, []);
+
+  // The rest holds for when Bot may use Droid, which every automation runs on.
+  allowDroidBot(t);
   await assert.rejects(
     automations.createFromSession(
       { title: 'B dir', prompt: 'x', workspaceCwd: w.folderB, schedule },
@@ -349,7 +369,7 @@ test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolate
     all: () => Promise.resolve([autoA, autoB]),
   });
   const autoLifecycleH = createHarness(
-    [summary(autoChatId, autoChatId, { provider: 'droid', cwd: w.folderA })],
+    [summary(autoChatId, autoChatId, { cwd: w.folderA })],
     undefined,
     {
       library: w.library,
@@ -367,7 +387,7 @@ test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolate
   );
   const autoOpened = captureLifecycleProvider('droid', autoLifecycleH);
   await autoLifecycleH.lifecycle.create(
-    { ...createCommand(), cwd: w.folderA, provider: 'droid', automationBotId: w.botAId },
+    { ...launched[0]!.command, automationBotId: w.botAId },
     undefined,
     autoChatId,
   );
@@ -691,4 +711,33 @@ test('Entries 7 & 8 (Memory search, Session search, File/Artifact/Image/Canvas r
       return true;
     },
   );
+});
+
+test('Bot sessions are refused on agents whose memory cannot be kept apart, ordinary chats are not', () => {
+  const refused = BOT_HARNESSES.filter((provider) =>
+    [{ botTools: botToolSet('home') }, { automationBotId: 'bot-a' }].every((bot) => {
+      try {
+        assert.equal(botScopedProviderFlags(bot, provider).disableNativeMemory, true);
+        return false;
+      } catch (error) {
+        assert.match(
+          String(error),
+          'automationBotId' in bot
+            ? /Bots can’t run automations yet/
+            : /Bot can’t use .* Choose another agent/,
+        );
+        return true;
+      }
+    }),
+  );
+  assert.deepEqual([...refused].sort(), [
+    'antigravity',
+    'copilot',
+    'devin',
+    'droid',
+    'grok',
+    'opencode',
+  ]);
+  // The user's own chats and Projects are untouched.
+  for (const provider of refused) assert.deepEqual(botScopedProviderFlags({}, provider), {});
 });

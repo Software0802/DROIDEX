@@ -1,6 +1,7 @@
 import { PERMISSION_SEMANTICS_REVISION } from '../permissionSemantics.js';
 import { errMsg } from '../errors.js';
 
+import { stoppedReason } from './automationInput.js';
 import { automationStoreVersion, parseAutomationStore } from './automationStoreParsing.js';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -158,7 +159,13 @@ export function buildAutomationSnapshot(
     .sort((left, right) => right.updatedAt - left.updatedAt)
     .slice(0, SNAPSHOT_PROPOSALS);
   return {
-    automations: structuredClone(store.automations),
+    // Said here only, so the stored record of a stopped automation stays as it was.
+    automations: structuredClone(store.automations).map((automation) => ({
+      ...automation,
+      lastRunError:
+        (automation.completedAt === null ? stoppedReason(automation) : undefined) ??
+        automation.lastRunError,
+    })),
     runs: structuredClone(runs),
     proposals: structuredClone(proposals),
     sessionOrigins: structuredClone(store.sessionOrigins),

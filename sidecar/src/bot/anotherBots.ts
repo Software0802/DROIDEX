@@ -10,6 +10,7 @@ import { droidexHistoryDir, droidexUserDataDir } from '../droidexPaths.js';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { gatePrompts, type GateApproval } from '../projects/gateApproval.js';
 import { shellCommands, type ShellCommand } from '../projects/gateNet.js';
+import { botCodexHomePath } from '../providers/codex/botCodexHome.js';
 import { isPathInside } from '../usage/isPathInside.js';
 import { objectValue, stringValue } from '../values.js';
 import { BOT_STATE_DIR } from './botDirectory.js';
@@ -50,6 +51,7 @@ function deniedRoots(): string[] {
     botFolder(),
     legacyBotHomeFolder(),
     join(userData, 'bot'),
+    botCodexHomePath(),
     join(userData, 'projects'),
     join(userData, 'library'),
     join(userData, 'provider-sessions'),

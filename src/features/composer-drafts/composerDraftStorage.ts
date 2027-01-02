@@ -149,9 +149,19 @@ function cleanRemoteSend(value: unknown): RemoteSend | null {
   ) {
     return null;
   }
+  let attachments: RemoteSend['attachments'];
+  if (value.attachments !== undefined) {
+    if (!isRecord(value.attachments)) return null;
+    const attachedFiles = cleanArray(value.attachments.attachedFiles, cleanPathItem);
+    const images = cleanArray(value.attachments.images, cleanImage);
+    const pastedFiles = cleanArray(value.attachments.pastedFiles, cleanPastedFile);
+    if (!attachedFiles || !images || !pastedFiles) return null;
+    attachments = { attachedFiles, images, pastedFiles };
+  }
   return {
     clientMessageId: value.clientMessageId,
     text: value.text,
+    ...(attachments ? { attachments } : {}),
     // The window that was waiting for this answer is gone.
     state: value.state === 'sending' ? 'dropped' : value.state,
   };

@@ -11,6 +11,7 @@ export interface LedgerMessageRecord {
   clientMessageId: string;
   contentHash: string;
   text: string;
+  payloadKind: 'text' | 'attachments-v1';
   origin: LedgerMessageOrigin;
   deviceId?: string;
   status: Exclude<ComputerMessageDeliveryStatus, 'unknown'>;
@@ -40,6 +41,7 @@ export interface ComputerMessageLedger {
     clientMessageId: string;
     contentHash: string;
     text: string;
+    payloadKind?: 'text' | 'attachments-v1';
     origin: LedgerMessageOrigin;
     deviceId?: string;
   }): LedgerRegisterResult;
@@ -65,6 +67,7 @@ interface RawRow {
   client_message_id: string;
   content_hash: string;
   text: string;
+  payload_kind: string;
   origin: string;
   device_id: string | null;
   status: string;
@@ -97,6 +100,7 @@ function asRawRow(value: unknown): RawRow | null {
     client_message_id: row.client_message_id,
     content_hash: row.content_hash,
     text: row.text,
+    payload_kind: row.payload_kind === 'attachments-v1' ? 'attachments-v1' : 'text',
     origin: row.origin,
     device_id: typeof row.device_id === 'string' ? row.device_id : null,
     status: row.status,
@@ -124,6 +128,7 @@ function toRecord(raw: RawRow): LedgerMessageRecord {
     clientMessageId: raw.client_message_id,
     contentHash: raw.content_hash,
     text: raw.text,
+    payloadKind: raw.payload_kind === 'attachments-v1' ? 'attachments-v1' : 'text',
     origin,
     ...(raw.device_id !== null ? { deviceId: raw.device_id } : {}),
     status,
@@ -174,35 +179,46 @@ export function createComputerMessageLedger(options: {
     );
     CREATE INDEX IF NOT EXISTS idx_rmq_session_status_seq
       ON remote_message_queue (app_session_id, status, queue_seq);
+    CREATE TABLE IF NOT EXISTS remote_message_attachments_v1 (
+      client_message_id TEXT PRIMARY KEY,
+      sealed_payload TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'unconfirmed'))
+    );
     UPDATE remote_message_queue
        SET text = ''
      WHERE status NOT IN ('queued', 'running') AND text <> '';
   `);
 
   const selectById = db.prepare(`
-    SELECT queue_seq, app_session_id, client_message_id, content_hash, text, origin,
-           device_id, status, error_message, created_at, updated_at, started_at, completed_at
-      FROM remote_message_queue
-     WHERE client_message_id = ?
+    SELECT q.queue_seq, q.app_session_id, q.client_message_id, q.content_hash,
+           COALESCE(a.sealed_payload, q.text) AS text, q.origin, q.device_id,
+           COALESCE(a.status, q.status) AS status, q.error_message, q.created_at,
+           q.updated_at, q.started_at, q.completed_at,
+           CASE WHEN a.client_message_id IS NULL THEN 'text' ELSE 'attachments-v1' END AS payload_kind
+      FROM remote_message_queue q LEFT JOIN remote_message_attachments_v1 a ON a.client_message_id = q.client_message_id
+     WHERE q.client_message_id = ?
   `);
   const insertQueued = db.prepare(`
     INSERT INTO remote_message_queue (
       app_session_id, client_message_id, content_hash, text, origin, device_id,
       status, error_message, created_at, updated_at, started_at, completed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, NULL, NULL)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, NULL)
   `);
+  const insertAttachment = db.prepare(`INSERT INTO remote_message_attachments_v1 (client_message_id, sealed_payload, status) VALUES (?, ?, 'queued')`);
   const selectRunningForSession = db.prepare(`
-    SELECT queue_seq
-      FROM remote_message_queue
-     WHERE app_session_id = ? AND status = 'running'
+    SELECT q.queue_seq FROM remote_message_queue q LEFT JOIN remote_message_attachments_v1 a ON a.client_message_id = q.client_message_id
+     WHERE q.app_session_id = ? AND COALESCE(a.status, q.status) = 'running'
      LIMIT 1
   `);
   const selectNextQueuedForSession = db.prepare(`
-    SELECT queue_seq, app_session_id, client_message_id, content_hash, text, origin,
-           device_id, status, error_message, created_at, updated_at, started_at, completed_at
-      FROM remote_message_queue
-     WHERE app_session_id = ? AND status = 'queued'
-     ORDER BY queue_seq ASC
+    SELECT q.queue_seq, q.app_session_id, q.client_message_id, q.content_hash,
+           COALESCE(a.sealed_payload, q.text) AS text, q.origin, q.device_id,
+           COALESCE(a.status, q.status) AS status, q.error_message, q.created_at,
+           q.updated_at, q.started_at, q.completed_at,
+           CASE WHEN a.client_message_id IS NULL THEN 'text' ELSE 'attachments-v1' END AS payload_kind
+      FROM remote_message_queue q LEFT JOIN remote_message_attachments_v1 a ON a.client_message_id = q.client_message_id
+     WHERE q.app_session_id = ? AND COALESCE(a.status, q.status) = 'queued'
+     ORDER BY q.queue_seq ASC
      LIMIT 1
   `);
   const updateToRunning = db.prepare(`
@@ -210,6 +226,9 @@ export function createComputerMessageLedger(options: {
        SET status = 'running', started_at = ?, updated_at = ?, error_message = NULL
      WHERE queue_seq = ? AND status = 'queued'
   `);
+  const updateAttachmentRunning = db.prepare(`UPDATE remote_message_attachments_v1 SET status = 'running' WHERE client_message_id = ? AND status = 'queued'`);
+  const updateAttachmentStartMetadata = db.prepare(`UPDATE remote_message_queue SET started_at = ?, updated_at = ?, error_message = NULL WHERE client_message_id = ?`);
+  const updateAttachmentTerminal = db.prepare(`UPDATE remote_message_attachments_v1 SET status = ?, sealed_payload = '' WHERE client_message_id = ?`);
   const updateToCompleted = db.prepare(`
     UPDATE remote_message_queue
        SET status = 'completed', completed_at = ?, updated_at = ?, error_message = NULL, text = ''
@@ -234,12 +253,18 @@ export function createComputerMessageLedger(options: {
        AND (? IS NULL OR device_id = ?)
     RETURNING client_message_id
   `);
+  const selectQueuedAttachments = db.prepare(`
+    SELECT q.client_message_id FROM remote_message_queue q JOIN remote_message_attachments_v1 a ON a.client_message_id = q.client_message_id
+     WHERE a.status = 'queued' AND q.origin = 'remote' AND (? IS NULL OR q.app_session_id = ?) AND (? IS NULL OR q.device_id = ?)
+  `);
   const recoverRunning = db.prepare(`
     UPDATE remote_message_queue
        SET status = 'unconfirmed', updated_at = ?, text = '',
            error_message = 'The host restarted before confirming this message.'
      WHERE status = 'running'
   `);
+  const recoverAttachmentRunning = db.prepare(`UPDATE remote_message_attachments_v1 SET status = 'unconfirmed', sealed_payload = '' WHERE status = 'running'`);
+  const recoverAttachmentMarkers = db.prepare(`UPDATE remote_message_queue SET updated_at = ?, error_message = 'The host restarted before confirming this message.' WHERE client_message_id IN (SELECT client_message_id FROM remote_message_attachments_v1 WHERE status = 'running')`);
   // The composer on this computer still holds what its user typed.
   const recoverHostQueued = db.prepare(`
     UPDATE remote_message_queue
@@ -248,11 +273,10 @@ export function createComputerMessageLedger(options: {
      WHERE status = 'queued' AND origin = 'host'
   `);
   const selectQueuedSessions = db.prepare(`
-    SELECT app_session_id
-      FROM remote_message_queue
-     WHERE status = 'queued'
-     GROUP BY app_session_id
-     ORDER BY MIN(queue_seq) ASC
+    SELECT q.app_session_id FROM remote_message_queue q LEFT JOIN remote_message_attachments_v1 a ON a.client_message_id = q.client_message_id
+     WHERE COALESCE(a.status, q.status) = 'queued'
+     GROUP BY q.app_session_id
+     ORDER BY MIN(q.queue_seq) ASC
   `);
   let closed = false;
 
@@ -283,23 +307,27 @@ export function createComputerMessageLedger(options: {
             existing.contentHash !== input.contentHash ||
             existing.appSessionId !== input.appSessionId ||
             existing.origin !== input.origin ||
-            existing.deviceId !== input.deviceId
+            existing.deviceId !== input.deviceId ||
+            existing.payloadKind !== (input.payloadKind ?? 'text')
           ) {
             return { outcome: 'conflict', record: existing };
           }
           return { outcome: 'duplicate', record: existing };
         }
         const now = clock();
+        const isAttachment = input.payloadKind === 'attachments-v1';
         insertQueued.run(
           input.appSessionId,
           input.clientMessageId,
           input.contentHash,
-          input.text,
+          isAttachment ? '' : input.text,
           input.origin,
           input.deviceId ?? null,
+          isAttachment ? 'unconfirmed' : 'queued',
           now,
           now,
         );
+        if (isAttachment) insertAttachment.run(input.clientMessageId, input.text);
         const insertedRaw = asRawRow(selectById.get(input.clientMessageId));
         if (!insertedRaw) {
           throw new Error('Failed to persist queued remote message.');
@@ -314,7 +342,10 @@ export function createComputerMessageLedger(options: {
         const candidate = asRawRow(selectNextQueuedForSession.get(appSessionId));
         if (!candidate) return null;
         const now = clock();
-        updateToRunning.run(now, now, candidate.queue_seq);
+        if (candidate.payload_kind === 'attachments-v1') {
+          updateAttachmentRunning.run(candidate.client_message_id);
+          updateAttachmentStartMetadata.run(now, now, candidate.client_message_id);
+        } else updateToRunning.run(now, now, candidate.queue_seq);
         const updated = asRawRow(selectById.get(candidate.client_message_id));
         return updated ? toRecord(updated) : null;
       });
@@ -325,6 +356,7 @@ export function createComputerMessageLedger(options: {
       return inTransaction(() => {
         const now = clock();
         updateToCompleted.run(now, now, clientMessageId);
+        updateAttachmentTerminal.run('completed', clientMessageId);
         const updated = asRawRow(selectById.get(clientMessageId));
         return updated ? toRecord(updated) : null;
       });
@@ -335,6 +367,7 @@ export function createComputerMessageLedger(options: {
       return inTransaction(() => {
         const now = clock();
         updateToFailed.run(now, now, errorMessage, clientMessageId);
+        updateAttachmentTerminal.run('failed', clientMessageId);
         const updated = asRawRow(selectById.get(clientMessageId));
         return updated ? toRecord(updated) : null;
       });
@@ -349,6 +382,7 @@ export function createComputerMessageLedger(options: {
           errorMessage ?? 'Host restarted before confirming execution.',
           clientMessageId,
         );
+        updateAttachmentTerminal.run('unconfirmed', clientMessageId);
         const updated = asRawRow(selectById.get(clientMessageId));
         return updated ? toRecord(updated) : null;
       });
@@ -393,19 +427,25 @@ export function createComputerMessageLedger(options: {
     },
 
     revokeQueuedRemote(filter = {}): string[] {
-      const { appSessionId = null, deviceId = null } = filter;
-      const now = clock();
-      return revokeQueuedRemote
-        .all(now, now, appSessionId, appSessionId, deviceId, deviceId)
-        .flatMap(({ client_message_id }) =>
-          typeof client_message_id === 'string' ? [client_message_id] : [],
-        );
+      return inTransaction(() => {
+        const { appSessionId = null, deviceId = null } = filter;
+        const now = clock();
+        const attachments = selectQueuedAttachments.all(appSessionId, appSessionId, deviceId, deviceId).flatMap(({ client_message_id }) => typeof client_message_id === 'string' ? [client_message_id] : []);
+        const text = revokeQueuedRemote.all(now, now, appSessionId, appSessionId, deviceId, deviceId).flatMap(({ client_message_id }) => typeof client_message_id === 'string' ? [client_message_id] : []);
+        for (const id of attachments) {
+          updateToFailed.run(now, now, 'Remote access was revoked before sending.', id);
+          updateAttachmentTerminal.run('failed', id);
+        }
+        return [...text, ...attachments];
+      });
     },
 
     recoverInterrupted(): void {
       inTransaction(() => {
         const now = clock();
         recoverRunning.run(now);
+        recoverAttachmentMarkers.run(now);
+        recoverAttachmentRunning.run();
         recoverHostQueued.run(now);
       });
     },

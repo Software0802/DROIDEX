@@ -730,6 +730,9 @@ export interface DroidexApi {
       sha256?: string;
     },
   ) => Promise<RemoteUploadedAttachment>;
+  uploadComputerRemoteLocalAttachment: (
+    hostPin: string, appSessionId: string, path: string, name?: string,
+  ) => Promise<RemoteUploadedAttachment>;
   respondComputerRemoteApproval: (
     hostPin: string,
     input: {

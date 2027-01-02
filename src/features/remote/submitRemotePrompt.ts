@@ -51,7 +51,15 @@ function settleRemoteSend(
         case 'dismissed':
           return { remoteSends: others };
         case 'rejected':
-          return { remoteSends: others, ...withTextBack(draft, send.text) };
+          return {
+            remoteSends: others,
+            ...withTextBack(draft, send.text),
+            ...(send.attachments ? {
+              attachedFiles: [...send.attachments.attachedFiles, ...draft.attachedFiles],
+              images: [...send.attachments.images, ...draft.images],
+              pastedFiles: [...send.attachments.pastedFiles, ...draft.pastedFiles],
+            } : {}),
+          };
         default:
           // An unconfirmed one may have arrived, so Enter must not be able to send it again.
           return {
@@ -76,8 +84,16 @@ export async function submitRemoteSessionPrompt(params: {
     toast.error('Desktop remote connection is unavailable.');
     return;
   }
+  const draft = params.readDrafts()[`chat:${appSessionId}`];
+  const attachments = {
+    attachedFiles: [...(draft?.attachedFiles ?? [])],
+    images: [...(draft?.images ?? [])],
+    pastedFiles: [...(draft?.pastedFiles ?? [])],
+  };
+  const files = [...attachments.attachedFiles, ...attachments.images, ...attachments.pastedFiles]
+    .sort((left, right) => left.sequence - right.sequence);
   const text = composeRemoteText(params.input, params.pastedTexts);
-  if (!text) return;
+  if (!text && files.length === 0) return;
   const clientMessageId = crypto.randomUUID();
   dispatch({
     type: 'COMPOSER_EDIT',
@@ -85,17 +101,37 @@ export async function submitRemoteSessionPrompt(params: {
     update: ({ remoteSends = [] }) => ({
       text: '',
       pastedTexts: [],
-      remoteSends: [...remoteSends, { clientMessageId, text, state: 'sending' }],
+      attachedFiles: [],
+      images: [],
+      pastedFiles: [],
+      remoteSends: [...remoteSends, { clientMessageId, text, state: 'sending', ...(files.length ? { attachments } : {}) }],
     }),
   });
   // On disk before it leaves, so a restart can ask what became of it.
   flushComposerDrafts(params.readDrafts());
+  const attachmentIds: string[] = [];
+  try {
+    for (const file of files) {
+      const uploaded = await api.uploadComputerRemoteLocalAttachment(
+        remoteSession.hostPin,
+        remoteSession.remoteAppSessionId,
+        file.path,
+        'name' in file && typeof file.name === 'string' ? file.name : undefined,
+      );
+      attachmentIds.push(uploaded.attachmentId);
+    }
+  } catch {
+    settleRemoteSend(dispatch, appSessionId, clientMessageId, 'rejected');
+    toast.error('Attachments could not be sent. Your message and attachments are still in the composer.');
+    return;
+  }
   try {
     const result = await api.sendComputerRemoteMessage(
       remoteSession.hostPin,
       remoteSession.remoteAppSessionId,
       text,
       clientMessageId,
+      attachmentIds.length ? attachmentIds : undefined,
     );
     if (result.outcome === 'confirmed') {
       settleRemoteSend(dispatch, appSessionId, clientMessageId, 'received');

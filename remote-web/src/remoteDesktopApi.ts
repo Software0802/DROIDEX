@@ -214,6 +214,7 @@ export function createRemoteDesktopApi(
     createComputerRemoteWorktree: laptopOnly('Computer Remote'),
     createComputerRemoteSession: laptopOnly('Computer Remote'),
     uploadComputerRemoteAttachment: laptopOnly('Computer Remote'),
+    uploadComputerRemoteLocalAttachment: laptopOnly('Computer Remote'),
     respondComputerRemoteApproval: laptopOnly('Computer Remote'),
     respondComputerRemoteQuestion: laptopOnly('Computer Remote'),
     stopComputerRemoteSession: laptopOnly('Computer Remote'),

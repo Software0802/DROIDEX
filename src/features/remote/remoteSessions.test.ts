@@ -12,6 +12,7 @@ import {
   composerDraftKey,
   EMPTY_COMPOSER_DRAFT,
   remoteSendPending,
+  allComposerDraftAttachmentPaths,
 } from '../composer-drafts/composerDrafts';
 import { loadComposerDrafts } from '../composer-drafts/composerDraftStorage';
 import { serializeComposerDrafts } from '../composer-drafts/composerDraftWriter';
@@ -55,6 +56,7 @@ test('a message to another computer is never lost and never sent twice by itself
     configurable: true,
     value: {
       droidex: {
+        async uploadComputerRemoteLocalAttachment() { throw new Error('Synthetic upload failure'); },
         async sendComputerRemoteMessage(
           _hostPin: string,
           _sessionId: string,
@@ -192,6 +194,44 @@ test('a message to another computer is never lost and never sent twice by itself
   await check();
   assert.deepEqual(sends(), []);
   assert.equal(draft()?.text, 'sixth');
+
+  // Upload failure keeps both text and file in the composer.
+  dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ attachedFiles: [{ path: '/synthetic/example.txt', sequence: 0 }] }) });
+  await submit();
+  assert.equal(sendIds.length, 4);
+  assert.equal(draft()?.text, 'sixth');
+  assert.equal(draft()?.attachedFiles[0]?.path, '/synthetic/example.txt');
+});
+
+test('a late attachment rejection restores the durable draft without resending', async (t) => {
+  const appSessionId = makeRemoteSessionId(HOST_PIN_A, 'attachment-chat');
+  const key = `chat:${appSessionId}` as const;
+  const remoteSession = { hostPin: HOST_PIN_A, hostName: 'Windows', remoteAppSessionId: 'attachment-chat', awaitingHostApproval: false };
+  let state = initialState;
+  const dispatch = (action: Parameters<typeof reducer>[1]) => { state = reducer(state, action); };
+  dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text: 'synthetic prompt', attachedFiles: [{ path: '/synthetic/file.txt', sequence: 0 }], nextSequence: 1 }) });
+  let calls = 0;
+  let sentId = '';
+  const values = new Map<string, string>();
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    localStorage: { getItem: (name: string) => values.get(name) ?? null, setItem: (name: string, value: string) => values.set(name, value) },
+    droidex: {
+      async uploadComputerRemoteLocalAttachment(_host: string, _session: string, file: string) { assert.equal(file, '/synthetic/file.txt'); return { attachmentId: 'attachment' }; },
+      async sendComputerRemoteMessage(_host: string, _session: string, _text: string, id: string, attachments: string[]) { calls++; sentId = id; assert.deepEqual(attachments, ['attachment']); return { outcome: 'unconfirmed', clientMessageId: id, reason: 'queued' }; },
+      async queryComputerRemoteMessageStatus() { return { clientMessageId: sentId, status: 'failed', error: 'Synthetic late rejection' }; },
+    },
+  } });
+  t.after(() => { if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow); else Reflect.deleteProperty(globalThis, 'window'); });
+  await submitRemoteSessionPrompt({ appSessionId, remoteSession, input: 'synthetic prompt', pastedTexts: [], readDrafts: () => state.composerDrafts, dispatch });
+  assert.deepEqual(allComposerDraftAttachmentPaths(state.composerDrafts), ['/synthetic/file.txt']);
+  values.set('droid-composer-drafts', serializeComposerDrafts(state.composerDrafts));
+  state = { ...state, composerDrafts: loadComposerDrafts() };
+  dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text: 'typed meanwhile' }) });
+  await checkRemoteDelivery(dispatch, appSessionId, { ...remoteSession, clientMessageId: sentId });
+  assert.equal(state.composerDrafts[key]?.text, 'synthetic prompt\n\ntyped meanwhile');
+  assert.equal(state.composerDrafts[key]?.attachedFiles[0]?.path, '/synthetic/file.txt');
+  assert.equal(calls, 1);
 });
 
 function sharedSummary(

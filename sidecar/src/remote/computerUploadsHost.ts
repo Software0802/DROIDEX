@@ -236,6 +236,7 @@ export interface ComputerUploadsHost {
     appSessionId: string | undefined,
     attachmentIds: readonly string[],
   ): Promise<ResolvedRemoteAttachment[]>;
+  verifyQueuedAttachments(value: unknown): Promise<string[]>;
   revokeDevice(deviceId: string): void;
   revokeSession(appSessionId: string): void;
   getRecordForTest?(attachmentId: string): ResolvedRemoteAttachment | undefined;
@@ -397,6 +398,24 @@ export function createComputerUploadsHost(
     return resolved;
   }
 
+  async function verifyQueuedAttachments(value: unknown): Promise<string[]> {
+    if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REMOTE_ATTACHMENTS_PER_MESSAGE) throw new ComputerUploadError('Stored attachments are invalid.');
+    const objectsDir = await ensureObjectsDir();
+    const paths: string[] = [];
+    for (const item of value) {
+      if (!item || typeof item !== 'object' || typeof item.hostPath !== 'string' || typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256) || !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes < 1 || item.sizeBytes > maxFileBytes) throw new ComputerUploadError('Stored attachment metadata is invalid.');
+      if (path.dirname(path.resolve(item.hostPath)) !== objectsDir || !path.basename(item.hostPath).startsWith(`${item.sha256}.`)) throw new ComputerUploadError('Stored attachment escaped controlled storage.');
+      const stat = await fs.lstat(item.hostPath).catch(() => null);
+      if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size !== item.sizeBytes) throw new ComputerUploadError('Stored attachment is missing or invalid.');
+      const realPath = await fs.realpath(item.hostPath);
+      if (path.dirname(realPath) !== objectsDir) throw new ComputerUploadError('Stored attachment escaped controlled storage.');
+      const bytes = await fs.readFile(realPath);
+      if (crypto.createHash('sha256').update(bytes).digest('hex') !== item.sha256) throw new ComputerUploadError('Stored attachment failed integrity verification.');
+      paths.push(realPath);
+    }
+    return paths;
+  }
+
   function revokeDevice(deviceId: string): void {
     for (const [id, record] of records) {
       if (record.deviceId === deviceId) records.delete(id);
@@ -412,6 +431,7 @@ export function createComputerUploadsHost(
   return {
     upload,
     resolveForSend,
+    verifyQueuedAttachments,
     revokeDevice,
     revokeSession,
     getRecordForTest(attachmentId: string): ResolvedRemoteAttachment | undefined {

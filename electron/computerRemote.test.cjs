@@ -468,6 +468,14 @@ test('computerRemote A4 IPC guards local-only authorized dirs against remote sen
   // Remote sender MUST be rejected from adding/removing authorized dirs or calling host-local approval resolution.
   const remoteSender = { id: 'remote:peer-1' };
   await assert.rejects(
+    () => handlers.get('computer-remote-local-attachment-upload')({ path: path.join(dir, 'synthetic.txt') }, remoteSender),
+    /locally on the host/i,
+  );
+  const syntheticAttachment = path.join(dir, 'synthetic.txt');
+  await fs.writeFile(syntheticAttachment, 'synthetic');
+  const uploadedLocal = await handlers.get('computer-remote-local-attachment-upload')({ hostPin: 'host-pin', appSessionId: 's1', path: syntheticAttachment });
+  assert.equal(uploadedLocal.fileName, 'synthetic.txt');
+  await assert.rejects(
     () =>
       handlers.get('computer-remote-authorized-dirs-add')(
         { path: '/evil', label: 'Evil' },

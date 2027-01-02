@@ -157,6 +157,8 @@ function createDesktopApi({ invoke, on }) {
         ...(clientMessageId !== undefined ? { clientMessageId } : {}),
         ...(attachmentIds !== undefined ? { attachmentIds } : {}),
       }),
+    uploadComputerRemoteLocalAttachment: (hostPin, appSessionId, path, name) =>
+      invoke('computer-remote-local-attachment-upload', { hostPin, appSessionId, path, name }),
     listComputerRemoteAuthorizedDirs: () => invoke('computer-remote-authorized-dirs-list'),
     addComputerRemoteAuthorizedDir: (dirPath, label) =>
       invoke('computer-remote-authorized-dirs-add', {

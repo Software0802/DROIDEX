@@ -654,6 +654,43 @@ function createComputerRemote(options) {
           ...(payload?.sha256 !== undefined ? { sha256: payload.sha256 } : {}),
         });
       },
+      'computer-remote-local-attachment-upload': async (payload, sender) => {
+        assertLocalHostSender(sender);
+        if (typeof payload?.path !== 'string' || !path.isAbsolute(payload.path)) {
+          throw new Error('Attachment path is invalid.');
+        }
+        const handle = await fs.open(payload.path, 'r');
+        try {
+          const stat = await handle.stat();
+          if (!stat.isFile() || stat.size < 1 || stat.size > 10 * 1024 * 1024) {
+            throw new Error('Attachment is empty, unavailable, or exceeds the size limit.');
+          }
+          const bytes = Buffer.alloc(stat.size);
+          let offset = 0;
+          while (offset < bytes.length) {
+            const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+            if (!bytesRead) throw new Error('Attachment changed while reading.');
+            offset += bytesRead;
+          }
+          if ((await handle.stat()).size !== stat.size) throw new Error('Attachment changed while reading.');
+          const imageType = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png'
+            : bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) ? 'image/jpeg'
+            : /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString('ascii')) ? 'image/gif'
+            : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP' ? 'image/webp'
+            : null;
+          const fileName = typeof payload.name === 'string' && payload.name ? payload.name : path.basename(payload.path);
+          const runtime = await getRuntime();
+          return runtime.client.uploadAttachment(payload.hostPin, {
+            appSessionId: payload.appSessionId,
+            kind: imageType ? 'image' : 'file',
+            fileName,
+            mimeType: imageType ?? 'application/octet-stream',
+            dataBase64: bytes.toString('base64'),
+          });
+        } finally {
+          await handle.close();
+        }
+      },
       'computer-remote-approval-respond': async (payload) => {
         const runtime = await getRuntime();
         try {

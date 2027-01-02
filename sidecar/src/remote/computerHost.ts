@@ -15,6 +15,7 @@ import {
   deriveVerificationCode,
   encodeBase64,
   encodeComputerInvite,
+  encodeComputerMessageContent,
   fingerprint,
   finishHostHello,
   HOST_SEND_LIMITS,
@@ -1361,11 +1362,24 @@ export async function createComputerRemoteHost(options: {
     const controller = new AbortController();
     dispatching.set(item.appSessionId, { item, controller });
     try {
-      const text = options.promptStorage ? options.promptStorage.open(item.text) : item.text;
+      const payload = options.promptStorage ? options.promptStorage.open(item.text) : item.text;
+      let text = payload;
+      let fileBlock: { paths: string[]; after: number } | undefined;
+      if (item.payloadKind === 'attachments-v1') {
+        if (!options.promptStorage || !options.uploadsHost) throw new Error('Attachment delivery is unavailable.');
+        const parsed: unknown = JSON.parse(payload);
+        if (!parsed || typeof parsed !== 'object' || !('version' in parsed) || parsed.version !== 1 || !('text' in parsed) || typeof parsed.text !== 'string' || !('attachments' in parsed)) throw new Error('Stored attachment payload is invalid.');
+        const paths = await options.uploadsHost.verifyQueuedAttachments(parsed.attachments);
+        if (!stillAuthorized(item) || controller.signal.aborted || isClosed()) throw new Error('Remote access was revoked before sending.');
+        const formatted = formatPromptWithAttachments(parsed.text, paths);
+        text = formatted.text;
+        fileBlock = formatted.fileBlock;
+      }
       await options.backend.sendMessage(
         item.appSessionId,
         text,
         AbortSignal.any([controller.signal, shutdownController.signal]),
+        ...(fileBlock ? [{ fileBlock }] : []),
       );
       if (!isClosed() && !controller.signal.aborted) ledger.markCompleted(item.clientMessageId);
     } catch (error) {
@@ -1532,10 +1546,6 @@ export async function createComputerRemoteHost(options: {
     command: Extract<ComputerClientMessage, { type: 'session.send' }>,
   ): Promise<void> {
     const { requestId, appSessionId, text, attachmentIds } = command;
-    if (attachmentIds?.length) {
-      sendRequestError(peer, requestId, 'upload_rejected', 'Attachments cannot be queued yet.');
-      return;
-    }
     const controller = new AbortController();
     peer.inFlightReads.set(requestId, { appSessionId, controller });
     try {
@@ -1549,7 +1559,7 @@ export async function createComputerRemoteHost(options: {
           }
           return;
         }
-        const actualHash = sha256Hex(text);
+        const actualHash = sha256Hex(encodeComputerMessageContent(text, attachmentIds));
         if (!command.contentHash || !command.clientMessageId) {
           sendRequestError(
             peer,
@@ -1568,11 +1578,24 @@ export async function createComputerRemoteHost(options: {
           );
           return;
         }
+        const payloadKind = attachmentIds?.length ? 'attachments-v1' : 'text';
+        const prior = ledger.queryStatus(appSessionId, command.clientMessageId, actualHash, peer.deviceId);
+        let payload = '';
+        if (prior.status === 'unknown') {
+          if (payloadKind === 'attachments-v1') {
+            if (!options.uploadsHost || !options.promptStorage || !attachmentIds) throw new Error('Attachment delivery is unavailable.');
+            const resolved = await options.uploadsHost.resolveForSend(peer.deviceId, appSessionId, attachmentIds);
+            if (controller.signal.aborted || !canAccessSession(peer, appSessionId)) throw new Error('Remote access was revoked.');
+            payload = JSON.stringify({ version: 1, text, attachments: resolved.map(({ hostPath, sha256, sizeBytes }) => ({ hostPath, sha256, sizeBytes })) });
+          } else payload = text;
+          payload = options.promptStorage ? options.promptStorage.seal(payload) : payload;
+        }
         return ledger.registerAndEnqueue({
           appSessionId,
           clientMessageId: command.clientMessageId,
           contentHash: actualHash,
-          text: options.promptStorage ? options.promptStorage.seal(text) : text,
+          text: payload,
+          payloadKind,
           origin: 'remote',
           deviceId: peer.deviceId,
         });
@@ -1624,7 +1647,7 @@ export async function createComputerRemoteHost(options: {
       sendRequestError(
         peer,
         requestId,
-        controller.signal.aborted ? 'session_not_shared' : 'failed',
+        controller.signal.aborted ? 'session_not_shared' : errorCodeFrom(error),
         error instanceof Error ? error.message : 'Could not send message.',
       );
     } finally {

@@ -28,6 +28,11 @@ export const REMOTE_SEND_STATES = ['sending', 'queued', 'dropped', 'unconfirmed'
 export interface RemoteSend {
   clientMessageId: string;
   text: string;
+  attachments?: {
+    attachedFiles: ComposerDraftPath[];
+    images: ComposerDraftImage[];
+    pastedFiles: ComposerDraftPastedFile[];
+  };
   /** `dropped` lost its answer and holds the next send; `unconfirmed` may never get one. */
   state: (typeof REMOTE_SEND_STATES)[number];
 }
@@ -176,7 +181,12 @@ export function rekeyComposerDraft(
 export function allComposerDraftAttachmentPaths(drafts: ComposerDrafts): string[] {
   return Object.values(drafts).flatMap((draft) =>
     draft
-      ? [...draft.attachedFiles, ...draft.images, ...draft.pastedFiles].map((item) => item.path)
+      ? [
+          ...draft.attachedFiles, ...draft.images, ...draft.pastedFiles,
+          ...(draft.remoteSends ?? []).flatMap((send) => send.attachments
+            ? [...send.attachments.attachedFiles, ...send.attachments.images, ...send.attachments.pastedFiles]
+            : []),
+        ].map((item) => item.path)
       : [],
   );
 }

@@ -1,9 +1,9 @@
 #!/bin/bash
 # Hands replace.sh to launchd, so it outlives the app that asked for it.
-# start-replace.sh <installed .app> <new .app> <version> <commit> <data folder> <log file>
+# start-replace.sh <installed .app> <new .app> <version> <commit> <data folder> <log file> [asar-sha256]
 # The log's folder also takes the job file. The job runs once.
 set -eu
-[ "$#" -eq 6 ] || { echo "usage: start-replace.sh app new-app version commit data log" >&2; exit 2; }
+[ "$#" -eq 6 ] || [ "$#" -eq 7 ] || { echo "usage: start-replace.sh app new-app version commit data log [asar-sha256]" >&2; exit 2; }
 for path in "$1" "$2" "$5" "$6"; do
   case "$path" in /*) ;; *) echo "paths must be absolute: $path" >&2; exit 2 ;; esac
 done

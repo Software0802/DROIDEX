@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collect, fixture } from '../../testing/devinProviderFixture.js';
-import { projectWorkerRecovery } from '../../testing/projectWorkerRecovery.js';
 import { projectRuntime } from '../../testing/projectRuntimeFixture.js';
 import { sessionSummary } from '../../testing/sessionSummaryFixture.js';
 import { ProviderTranscriptFile } from '../ProviderTranscriptFile.js';
@@ -42,9 +41,9 @@ for (const revoke of [false, true]) {
   );
 }
 
-test('archiving during Devin Auto-fix setup cancels a done worker before dispatch', async (t) => {
+test('Devin refuses reopening a done Project worker for Auto-fix because it cannot reliably guard subsessions', async (t) => {
   const appSessionId = 'finished';
-  const { h, runtime, projects, id } = await projectRuntime([
+  const { h, runtime, id } = await projectRuntime([
     {
       id: 'T1',
       title: 'Build the release',
@@ -73,28 +72,13 @@ test('archiving during Devin Auto-fix setup cancels a done worker before dispatc
   h.fixture.seedHistorySummaries([summary]);
   await h.whenSessionHistoryReady();
 
-  const resume = DevinProvider.prototype.resume;
-  t.mock.method(
-    DevinProvider.prototype,
-    'resume',
-    async function (this: DevinProvider, ...args: Parameters<typeof resume>) {
-      const session = await resume.apply(this, args);
-      const setAutoFix = session['setAutoFix'].bind(session);
-      session['setAutoFix'] = async (active) => {
-        await setAutoFix(active);
-        if (active) await projects.archive(id, true);
-      };
-      return session;
-    },
-  );
   const receipt = await runtime.autoFix(appSessionId, 'Fix CI', () => true);
-  if (receipt.status === 'accepted') await receipt.settled;
-  assert.ok(projects.find(id)?.archivedAt);
+  assert.notEqual(receipt.status, 'accepted');
+  assert.ok(id);
   assert.deepEqual(
     (await devin.requests()).filter((r) => r.method === 'session/prompt'),
     [],
   );
-  assert.equal(receipt.status, 'cancelled');
   assert.equal(h.manager.isSessionLive(appSessionId), false);
 });
 
@@ -135,18 +119,17 @@ test('Auto-fix clamps bypass before a queued Devin downgrade can take effect', a
   assert.equal(session.autonomy, 'low');
 });
 
-test(
-  'Devin sends Project worker guidance for recovery and normal turns without recording it',
-  { timeout: 12_000 },
-  async (t) => {
-    const recovery = projectWorkerRecovery();
-    try {
-      const h = await fixture(t);
-      const session = await h.create();
-      await session.close();
-      await recovery.verify('devin', session.providerSessionId, h.cwd, h.requests);
-    } finally {
-      await recovery.close();
-    }
-  },
-);
+test('Devin refuses resuming a Project worker session with an explicit reason', async (t) => {
+  const h = await fixture(t);
+  const session = await h.create();
+  await session.close();
+  const provider = new DevinProvider();
+  await assert.rejects(
+    provider.resume(session.providerSessionId, {
+      ...h.input,
+      appSessionId: 'worker-devin',
+      projectRole: 'worker',
+    }),
+    /Devin cannot run guarded subsessions/,
+  );
+});

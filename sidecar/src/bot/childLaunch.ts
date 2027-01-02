@@ -22,6 +22,7 @@ import {
   openThreadWorkspace,
   threadWorkspaceTarget,
 } from '../projects/threadWorkspace.js';
+import { configureMemberGit } from '../projects/memberGitIdentity.js';
 import { repositoryHome } from '../repositoryHome.js';
 import type { BotHomeHost } from './BotRuntime.js';
 import { botToolSet } from './botMcpServer.js';
@@ -741,7 +742,10 @@ export class BotChildLauncher {
     try {
       if (!resumable) {
         await checkWorkspaceGrant(child);
-        if ('branch' in child.workspace) await openThreadWorkspace(child.workspace, requireCurrent);
+        if ('branch' in child.workspace) {
+          await openThreadWorkspace(child.workspace, requireCurrent);
+          await configureMemberGit(child.workspace.cwd, isCurrent, requireCurrent);
+        }
       }
       await checkChildWorkspace(child);
       requireCurrent();

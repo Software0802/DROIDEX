@@ -32,9 +32,20 @@ import {
   type PlanRequest,
 } from './acpHarness.js';
 import { allowOnce, harnessPermission, roleDecision } from './acpHarnessPermissions.js';
-import { drawnCall, harnessCall, valueAt, type HarnessCall } from './acpHarnessTools.js';
+import {
+  callInput,
+  drawnCall,
+  harnessCall,
+  harnessToolName,
+  valueAt,
+  type HarnessCall,
+} from './acpHarnessTools.js';
 import type { StartedAcpMcp } from './acpMcp.js';
-import { ACP_CANCELLED_PERMISSION, rejectAcpPermission } from './acpPermissions.js';
+import {
+  ACP_CANCELLED_PERMISSION,
+  acpPermissionKind,
+  rejectAcpPermission,
+} from './acpPermissions.js';
 import { AcpSession, type AcpClientHandlers, type AcpSessionInput } from './acpSession.js';
 
 const ACTING = new Set<ToolKind>(['edit', 'delete', 'move', 'execute']);
@@ -249,6 +260,21 @@ export class AcpHarnessSession extends AcpSession {
     if (this.isClosed || this.lostControl || isStale) return ACP_CANCELLED_PERMISSION;
     const call = this.callOf(request.toolCall);
     this.asked.add(request.toolCall.toolCallId);
+    // Hard-blocked subsession categories (running app & live data, held-out dirs, non-noreply push)
+    // must refuse even read/search/inner tools before roleDecision can auto-run them.
+    if (
+      this.input.interactions.subsessionBlockReason?.(acpPermissionKind(call.kind), {
+        ...request.toolCall,
+        kind: call.kind,
+        name: harnessToolName(call),
+        title: call.title,
+        content: call.content,
+        locations: call.locations,
+        rawInput: callInput(call) ?? call.change,
+      })
+    ) {
+      return this.refuse(request);
+    }
     // Writing over a file reads it first, and the harness alone would not ask about that.
     const decision =
       !isGated(this.input) && raised && call.kind === 'read'

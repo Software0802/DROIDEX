@@ -30,11 +30,11 @@ export type PlanRequest = z.infer<typeof planRequestSchema>;
 
 const VERSION = /\d+\.\d+\.\d+(?:[-+][\w.-]+)?/;
 
-export type HarnessRole = Pick<ProviderOpenInput, 'projectRole' | 'botTools'>;
+export type HarnessRole = Pick<ProviderOpenInput, 'projectRole' | 'botTools' | 'subsession'>;
 
-/** Whether a chat has a role in a Project or Bot, so that every step of it is DROIDEX's to decide. */
-export const isGated = ({ projectRole, botTools }: HarnessRole): boolean =>
-  projectRole !== undefined || botTools !== undefined;
+/** Whether a chat has a role in a Project, Bot, or delegated subsession, so every step is DROIDEX's to decide. */
+export const isGated = ({ projectRole, botTools, subsession }: HarnessRole): boolean =>
+  projectRole !== undefined || botTools !== undefined || subsession === true;
 
 /** Whether a chat only reads, whatever it is asked to do. */
 export const isReadOnlyRole = ({ projectRole, botTools }: HarnessRole): boolean =>

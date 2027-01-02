@@ -68,6 +68,7 @@ import { isTurnPicture, type TurnAttachment } from './providers/turnAttachments.
 import { launchGuidance, toolGuide } from './toolGuide.js';
 import { MANAGED_BY_BOT } from './ownedSession.js';
 import { isCurrentBotToolSet } from './bot/botMcpServer.js';
+import { subsessionLaunchFields } from './subsessionGuard.js';
 
 import type { LibraryService } from './library/LibraryService.js';
 import type { SessionRegistry } from './SessionRegistry.js';
@@ -495,10 +496,11 @@ export class SessionLifecycle {
     compactionModel: string;
     compactionTokenLimit: number;
     mcp: StartedLocalMcpResources;
+    startedBy?: SessionSummary['startedBy'];
     extraEnv?: Readonly<Record<string, string>>;
   }): Parameters<Provider['create']>[0] {
     const d = this.dependencies;
-    const { command, kind, launchContext, mcp, primary } = input;
+    const { command, kind, launchContext, mcp, primary, startedBy } = input;
     return {
       appSessionId: input.requestedAppSessionId,
       ...(command.droidProfile ? { droidProfile: command.droidProfile } : {}),
@@ -506,8 +508,7 @@ export class SessionLifecycle {
       ...(command.title.trim() ? { title: command.title.trim() } : {}),
       sessionPurpose: command.sessionPurpose,
       appDesignSystem: input.appDesignSystem,
-      projectRole: mcp.projectRole,
-      ...(mcp.botTools ? { botTools: mcp.botTools } : {}),
+      ...subsessionLaunchFields(mcp, startedBy),
       ...withGuidance(launchContext?.systemPromptAppend, toolGuide(mcp), mcp.guidance),
       memoryHeader: launchContext?.systemPromptAppend,
       extraEnv: input.extraEnv,
@@ -690,6 +691,7 @@ export class SessionLifecycle {
         appDesignSystem,
         launchContext,
         mcp,
+        startedBy,
         extraEnv: workerPorts?.extraEnv ?? launchContext?.extraEnv,
       });
       const providerSession = await launch.provider.create(openInput);
@@ -1051,9 +1053,8 @@ export class SessionLifecycle {
       : {};
     return {
       appSessionId,
-      projectRole: mcp.projectRole,
-      // A resumed Bot session keeps its launch role's scope.
-      ...(mcp.botTools ? { botTools: mcp.botTools } : {}),
+      // A resumed Bot or subsession keeps its launch role's scope.
+      ...subsessionLaunchFields(mcp, historical?.startedBy),
       appDesignSystem: input.appDesignSystem,
       ...withGuidance(restoredContext?.systemPromptAppend, toolGuide(mcp), mcp.guidance),
       memoryHeader: restoredContext?.systemPromptAppend,

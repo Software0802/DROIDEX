@@ -65,5 +65,8 @@ test("Droid asks about every step of a Project worker, whatever the worker's lev
   runtime.loadQueue.set('worker-1', [stored]);
   const resumed = await provider.resume('worker-1', { ...worker, appSessionId: 'worker-1' });
   assert.equal(resumed.autonomy, 'medium');
-  assert.deepEqual(stored.settings, [{ autonomyLevel: 'off' }]);
+  assert.deepEqual(stored.settings, [
+    { autonomyLevel: 'off' },
+    { disabledToolIds: ['Read', 'Grep', 'Glob', 'LS'] },
+  ]);
 });

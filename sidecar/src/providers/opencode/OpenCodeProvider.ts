@@ -17,6 +17,7 @@ import { unavailableStatus } from '../providerStatus.js';
 import { configModelCatalog, effortMetadata } from '../acp/acpModels.js';
 import { acpFork, acpProbeInput, scanAcpModels, scanModelIds } from '../acp/acpProvider.js';
 import { inQuestionFolder } from '../questionFolder.js';
+import { isSubsessionLaunch, openCodeSubsessionVersionRefusal } from '../../subsessionGuard.js';
 import {
   openCodeExecutableCandidates,
   parseOpenCodeVersion,
@@ -76,8 +77,12 @@ export class OpenCodeProvider implements ProbedProvider {
   private async session(executable: string, input: ProviderOpenInput | ProviderResumeInput) {
     const version = await this.version(executable);
     // Older ones run a checkout's plugins whatever OPENCODE_DISABLE_PROJECT_CONFIG says.
-    if (input.botTools && version && /^(0|1\.[01])\./.test(version))
-      throw new Error(`Bot needs OpenCode 1.2 or newer, and this is ${version}. Update OpenCode.`);
+    if ((input.botTools || isSubsessionLaunch(input)) && version && /^(0|1\.[01])\./.test(version))
+      throw new Error(
+        input.botTools
+          ? `Bot needs OpenCode 1.2 or newer, and this is ${version}. Update OpenCode.`
+          : openCodeSubsessionVersionRefusal(version),
+      );
     return new OpenCodeSession(executable, input, version);
   }
 

@@ -5,8 +5,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { createComputerRemote } = require('./computerRemote.cjs');
 
-const hostModule = path.resolve(__dirname, '../sidecar/dist/remoteHost.mjs');
-
 function makeSafeStorage({ available = true, backend = 'keychain' } = {}) {
   let isAvailable = available;
   let selectedBackend = backend;
@@ -19,30 +17,156 @@ function makeSafeStorage({ available = true, backend = 'keychain' } = {}) {
     },
     isEncryptionAvailable: () => isAvailable,
     getSelectedStorageBackend: () => selectedBackend,
-    // Reversible obfuscated bytes so raw file inspection catches any accidental plaintext!
+    // Reversible obfuscated bytes so raw file inspection catches any accidental plaintext.
     encryptString: (text) => Buffer.from(Buffer.from(text, 'utf8').map((byte) => byte ^ 0x5a)),
     decryptString: (bytes) => Buffer.from(bytes.map((byte) => byte ^ 0x5a)).toString('utf8'),
   };
 }
 
-function makeFakeBackend() {
-  const sessions = [
-    {
-      appSessionId: 'chat-1',
-      title: 'Windows Chat',
-      cwd: '/repo',
-      provider: 'codex',
-      phase: 'intake',
-      createdAt: 1,
-      updatedAt: 2,
-    },
-  ];
+// Self-contained stub module so `npm run test:electron` never depends on a prior
+// sidecar bundle build (matching electron/remoteAccess.test.cjs).
+async function writeStubHostModule(dir) {
+  const file = path.join(dir, 'stub-remote-host.mjs');
+  await fs.writeFile(
+    file,
+    `import fs from 'node:fs/promises';
+export function createComputerSessionPolicy({ filePath, onChanged, onSessionRevoked }) {
+  let masterEnabled = false;
+  let sessions = {};
+  let loaded = false;
+  const snap = () => ({ masterEnabled, sessions: { ...sessions } });
+  const write = () => fs.writeFile(filePath, JSON.stringify({ version: 1, masterEnabled, sessions }));
   return {
-    listSessions: async () => sessions,
-    hasKnownSession: async (id) => sessions.some((s) => s.appSessionId === id),
-    loadHistory: async () => ({ transcripts: [{ id: 'm1', text: 'hello' }] }),
-    sendMessage: async () => undefined,
+    async load() {
+      if (loaded) return snap();
+      loaded = true;
+      try {
+        const parsed = JSON.parse(await fs.readFile(filePath, 'utf8'));
+        masterEnabled = Boolean(parsed.masterEnabled);
+        sessions = { ...(parsed.sessions ?? {}) };
+      } catch {}
+      return snap();
+    },
+    snapshot: snap,
+    isMasterEnabled: () => masterEnabled,
+    isSessionShared: (id) => masterEnabled && sessions[id] === true,
+    async setMasterEnabled(enabled) {
+      await this.load();
+      masterEnabled = enabled;
+      await write();
+      onChanged?.(snap());
+      return snap();
+    },
+    async onSessionCreated(id) {
+      await this.load();
+      if (!(id in sessions)) sessions[id] = masterEnabled;
+      await write();
+      onChanged?.(snap());
+      return snap();
+    },
+    async setSessionShared(id, enabled) {
+      await this.load();
+      if (!masterEnabled) throw new Error('Turn on Remote in Settings first.');
+      const prev = sessions[id] === true;
+      sessions[id] = enabled;
+      if (prev && !enabled) onSessionRevoked?.(id);
+      await write();
+      onChanged?.(snap());
+      return snap();
+    },
+    flush: async () => {},
   };
+}
+
+export async function createComputerRemoteHost({ load, save, policy, changed }) {
+  const stored = await load();
+  const state = stored
+    ? JSON.parse(stored)
+    : { enabled: false, listenHost: '127.0.0.1', listenPort: 4202, endpointUrl: '', hostPin: 'host-pin', hostName: 'WinHost', privateKey: 'secret-host-key', devices: [] };
+  const snap = () => ({
+    enabled: state.enabled,
+    listenHost: state.listenHost,
+    listenPort: state.enabled ? state.listenPort : null,
+    endpointUrl: state.endpointUrl,
+    status: state.enabled ? 'listening' : 'off',
+    hostPin: state.hostPin,
+    hostName: state.hostName,
+    activeInvite: null,
+    pending: [],
+    devices: state.devices,
+  });
+  return {
+    snapshot: snap,
+    revokeSessionImmediately() {},
+    async resume() {
+      await policy.setMasterEnabled(state.enabled);
+      changed?.(snap());
+      return snap();
+    },
+    async setEnabled(enabled) {
+      state.enabled = enabled;
+      await policy.setMasterEnabled(enabled);
+      await save(JSON.stringify(state));
+      changed?.(snap());
+      return snap();
+    },
+    async configure(patch) {
+      Object.assign(state, patch);
+      await save(JSON.stringify(state));
+      changed?.(snap());
+      return snap();
+    },
+    async createInvite() {
+      if (!state.enabled) throw new Error('Turn on Computer Remote first.');
+      return { invite: 'droidex-pair:v1:stub', state: snap() };
+    },
+    async decidePairing(pendingId, approved) {
+      if (approved) state.devices.push({ id: pendingId, name: 'Mac Test', pairedAt: 1, lastSeenAt: 1, connected: true });
+      await save(JSON.stringify(state));
+      changed?.(snap());
+      return snap();
+    },
+    async revokeDevice(deviceId) {
+      state.devices = state.devices.filter((d) => d.id !== deviceId);
+      await save(JSON.stringify(state));
+      changed?.(snap());
+      return snap();
+    },
+    async close() {},
+  };
+}
+
+export async function createComputerRemoteClient({ load, save, changed }) {
+  const stored = await load();
+  const state = stored ? JSON.parse(stored) : { clientPrivateKey: 'secret-client-key', pairedHosts: [] };
+  const snap = () => ({ pairedHosts: state.pairedHosts, outgoingPairing: null });
+  return {
+    snapshot: snap,
+    async pairWithInvite(invite) {
+      state.pairedHosts.push({ hostPin: 'host-pin', hostName: 'WinHost', endpoint: invite, pairedAt: 1, lastConnectedAt: 1, status: 'connected' });
+      await save(JSON.stringify(state));
+      changed?.(snap());
+      return snap();
+    },
+    cancelOutgoingPairing: snap,
+    async connectHost() { return snap(); },
+    async resumeHosts() {},
+    async removeHost(hostPin) {
+      state.pairedHosts = state.pairedHosts.filter((h) => h.hostPin !== hostPin);
+      await save(JSON.stringify(state));
+      changed?.(snap());
+      return snap();
+    },
+    async close() {},
+  };
+}
+
+export function createSidecarSessionBackend() {
+  return { listSessions: async () => [], hasKnownSession: async () => false, loadHistory: async () => ({ transcripts: [] }), sendMessage: async () => {} };
+}
+`,
+  );
+  return file;
 }
 
 function createSignal() {
@@ -74,6 +198,7 @@ function createSignal() {
 test('computerRemote refuses plaintext fallback when safeStorage is unavailable or basic_text', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-comp-lock-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const hostModule = await writeStubHostModule(dir);
 
   const safeStorage = makeSafeStorage({ available: false });
   const handlers = new Map();
@@ -81,7 +206,6 @@ test('computerRemote refuses plaintext fallback when safeStorage is unavailable 
     app: { getPath: () => dir },
     safeStorage,
     hostModule,
-    createBackend: makeFakeBackend,
   });
   t.after(() => remote.close());
   remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
@@ -101,33 +225,20 @@ test('computerRemote refuses plaintext fallback when safeStorage is unavailable 
   await assert.rejects(() => fs.access(path.join(dir, 'remote-pairing.bin')));
 });
 
-test('two isolated Electron-main instances pair, encrypt credentials, restart without re-pairing, and revoke', async (t) => {
-  const winDir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-win-host-'));
-  const macDir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-mac-client-'));
-  t.after(() =>
-    Promise.all([
-      fs.rm(winDir, { recursive: true, force: true }),
-      fs.rm(macDir, { recursive: true, force: true }),
-    ]),
-  );
+test('computerRemote encrypts vault via safeStorage, persists across restart, and applies session creation defaults', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-comp-vault-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const hostModule = await writeStubHostModule(dir);
+  const safeStorage = makeSafeStorage({ backend: 'dpapi' });
 
-  const winStorage = makeSafeStorage({ backend: 'dpapi' });
-  const macStorage = makeSafeStorage({ backend: 'keychain' });
-
-  const createInstance = (dir, safeStorage) => {
+  const createInstance = () => {
     const handlers = new Map();
     const signal = createSignal();
-    let latestState = null;
     let latestPolicy = null;
     const remote = createComputerRemote({
       app: { getPath: () => dir },
       safeStorage,
       hostModule,
-      createBackend: makeFakeBackend,
-      changed: (state) => {
-        latestState = state;
-        signal.notify();
-      },
       policyChanged: (policy) => {
         latestPolicy = policy;
         signal.notify();
@@ -137,71 +248,67 @@ test('two isolated Electron-main instances pair, encrypt credentials, restart wi
     return {
       remote,
       handlers,
-      waitState: (pred) => signal.wait(() => latestState !== null && pred(latestState)),
       waitPolicy: (pred) => signal.wait(() => latestPolicy !== null && pred(latestPolicy)),
     };
   };
 
-  let win = createInstance(winDir, winStorage);
-  let mac = createInstance(macDir, macStorage);
-  t.after(() => Promise.all([win.remote.close(), mac.remote.close()]));
+  let instance = createInstance();
+  t.after(() => instance.remote.close());
 
-  // Enable host and verify sidecar sessionCreated follows master switch!
-  const enabledState = await win.handlers.get('computer-remote-set-enabled')({ enabled: true });
-  assert.equal(enabledState.enabled, true);
-  assert.equal(enabledState.listenHost, '127.0.0.1');
-  assert.ok(enabledState.listenPort > 0);
-
+  // Session created while master is OFF defaults to OFF.
   assert.equal(
-    win.remote.handleSidecarMessage({ type: 'remote.sessionCreated', appSessionId: 'chat-1' }),
+    instance.remote.handleSidecarMessage({
+      type: 'remote.sessionCreated',
+      appSessionId: 'chat-before',
+    }),
     true,
   );
-  await win.waitPolicy((p) => p.sessions['chat-1'] === true);
+  await instance.waitPolicy((p) => p.sessions['chat-before'] === false);
 
-  // Generate 10-minute invite on Windows and pair from Mac.
-  const { invite } = await win.handlers.get('computer-remote-create-invite')();
-  const macPairingState = await mac.handlers.get('computer-remote-pair-invite')({
-    invite,
-    deviceName: 'Mac Test',
+  // Enable master switch, pair device & host, create session while master is ON.
+  const enabledState = await instance.handlers.get('computer-remote-set-enabled')({
+    enabled: true,
   });
-  await win.waitState((s) => s.pending.length === 1);
-  const winState = await win.handlers.get('computer-remote-state')();
+  assert.equal(enabledState.enabled, true);
+  assert.equal(enabledState.listenHost, '127.0.0.1');
+
   assert.equal(
-    winState.pending[0].verificationCode,
-    macPairingState.outgoingPairing.verificationCode,
+    instance.remote.handleSidecarMessage({
+      type: 'remote.sessionCreated',
+      appSessionId: 'chat-after',
+    }),
+    true,
   );
+  await instance.waitPolicy((p) => p.sessions['chat-after'] === true);
 
-  // Approve on Windows -> Mac becomes connected.
-  await win.handlers.get('computer-remote-decide')({
-    pendingId: winState.pending[0].id,
-    approved: true,
+  await instance.handlers.get('computer-remote-decide')({ pendingId: 'dev-1', approved: true });
+  await instance.handlers.get('computer-remote-pair-invite')({
+    invite: 'https://win.tailnet.ts.net',
   });
-  await mac.waitState((s) => s.pairedHosts[0]?.status === 'connected');
 
-  // Confirm encrypted vaults on disk contain zero plaintext private keys or device names.
-  const winBytes = await fs.readFile(path.join(winDir, 'remote-pairing.bin'), 'utf8');
-  const macBytes = await fs.readFile(path.join(macDir, 'remote-pairing.bin'), 'utf8');
-  assert.ok(!winBytes.includes('Mac Test'));
-  assert.ok(!winBytes.includes('"privateKey"'));
-  assert.ok(!macBytes.includes('"clientPrivateKey"'));
+  // Confirm raw ciphertext on disk contains zero plaintext keys or names.
+  const rawVault = await fs.readFile(path.join(dir, 'remote-pairing.bin'), 'utf8');
+  assert.ok(!rawVault.includes('secret-host-key'));
+  assert.ok(!rawVault.includes('secret-client-key'));
+  assert.ok(!rawVault.includes('Mac Test'));
 
-  // Restart BOTH instances -> Mac reconnects automatically without re-pairing!
-  await mac.remote.close();
-  await win.remote.close();
+  // Restart and verify vault & policy restore cleanly.
+  await instance.remote.close();
+  instance = createInstance();
+  await instance.remote.resume();
 
-  win = createInstance(winDir, winStorage);
-  mac = createInstance(macDir, macStorage);
-  await win.remote.resume();
-  await mac.remote.resume();
+  const restoredState = await instance.handlers.get('computer-remote-state')();
+  assert.equal(restoredState.enabled, true);
+  assert.equal(restoredState.devices.length, 1);
+  assert.equal(restoredState.pairedHosts.length, 1);
 
-  const macAfterRestart = await mac.handlers.get('computer-remote-state')();
-  assert.equal(macAfterRestart.pairedHosts.length, 1);
-  assert.equal(macAfterRestart.pairedHosts[0].status, 'connected');
+  const restoredPolicy = await instance.handlers.get('computer-remote-policy-get')();
+  assert.equal(restoredPolicy.masterEnabled, true);
+  assert.equal(restoredPolicy.sessions['chat-before'], false);
+  assert.equal(restoredPolicy.sessions['chat-after'], true);
 
-  // Revoke Mac on Windows -> immediately disconnected & removed!
-  const winAfterRestart = await win.handlers.get('computer-remote-state')();
-  await win.handlers.get('computer-remote-revoke-device')({
-    deviceId: winAfterRestart.devices[0].id,
-  });
-  await mac.waitState((s) => s.pairedHosts[0]?.status === 'revoked');
+  // Revoke device removes it and persists.
+  await instance.handlers.get('computer-remote-revoke-device')({ deviceId: 'dev-1' });
+  const afterRevoke = await instance.handlers.get('computer-remote-state')();
+  assert.equal(afterRevoke.devices.length, 0);
 });

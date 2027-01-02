@@ -290,13 +290,14 @@ test('full lifecycle: invite -> verification code -> approve -> restart reconnec
   // 4. Revoke Mac while a history read is IN FLIGHT -> aborted immediately, reconnect rejected!
   const gate = fake.blockNextHistory('session-shared');
   const inFlight = restartedClient.loadHistory(pairing.hostPin, 'session-shared');
+  const inFlightRejected = assert.rejects(() => inFlight);
   await gate.started;
 
   const deviceId = restartedHost.snapshot().devices[0]?.id;
   assert.ok(deviceId);
   await restartedHost.revokeDevice(deviceId);
 
-  await assert.rejects(() => inFlight);
+  await inFlightRejected;
   assert.equal(gate.wasAborted(), true);
   gate.release();
 
@@ -670,11 +671,12 @@ test('master switch & per-session switch combinations persist across restart and
   await client.subscribeSession(pair.hostPin, 's-before');
   const gate = fake.blockNextHistory('s-before');
   const pendingRead = client.loadHistory(pair.hostPin, 's-before');
+  const pendingReadRejected = assert.rejects(() => pendingRead, /revoked|not shared/i);
   await gate.started;
 
   await policy.setSessionShared('s-before', false);
 
-  await assert.rejects(() => pendingRead, /revoked|not shared/i);
+  await pendingReadRejected;
   assert.equal(gate.wasAborted(), true);
   gate.release();
   await signal.wait(() => revokedNotices.some((item) => item.appSessionId === 's-before'));
@@ -688,10 +690,11 @@ test('master switch & per-session switch combinations persist across restart and
   // Turn master OFF while an in-flight read on s-keep is running -> immediate abort & disconnect!
   const keepGate = fake.blockNextHistory('s-keep');
   const keepRead = client.loadHistory(pair.hostPin, 's-keep');
+  const keepReadRejected = assert.rejects(() => keepRead);
   await keepGate.started;
 
   await host.setEnabled(false);
-  await assert.rejects(() => keepRead);
+  await keepReadRejected;
   assert.equal(keepGate.wasAborted(), true);
   keepGate.release();
   assert.equal(host.getListenUrl(), null);

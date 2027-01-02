@@ -2011,7 +2011,19 @@ export class SessionManager {
         this.lifecycle.resume(cmd.appSessionId, false, this.stillOrdinary(cmd.appSessionId)),
       'session.close': async (cmd) => {
         this.prWatch?.remove(cmd.appSessionId);
-        await this.retireSession(cmd.appSessionId);
+        const closing = this.registry.getLive(cmd.appSessionId);
+        try {
+          await this.retireSession(cmd.appSessionId);
+        } catch (error) {
+          if (!closing || this.registry.getLive(cmd.appSessionId) !== closing) throw error;
+          console.warn(`Session close failed: ${errMsg(error)}`);
+          this.emitError({
+            appSessionId: cmd.appSessionId,
+            code: 'session.close_failed',
+            message: 'Could not close the session. Please retry.',
+            recoverable: true,
+          });
+        }
       },
       'session.processes.stop': async (cmd) => {
         await this.agentProcesses.stop(cmd.appSessionId, cmd.pid, cmd.managedId);

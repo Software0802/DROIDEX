@@ -229,6 +229,7 @@ const gateActions = {
   spend: 'spend money',
   'send-outside': 'send a message outside the team',
   'change-goal': 'change the goal',
+  'sign-in': 'sign in to an account',
 };
 
 /** Who asks for which kind of step, out of a gate's text. The command after it can hold a secret. */

@@ -313,7 +313,10 @@ type UpstreamCommand =
   | LibraryCommand
   | ProjectCommand
   | AutomationBridgeCommand
-  | Extract<ClientCommand, { type: 'child.watchHistory' | 'computerUse.picture' }>;
+  | Extract<
+      ClientCommand,
+      { type: 'child.watchHistory' | 'computerUse.picture' | 'session.summaries' }
+    >;
 
 type HandledCommand = Exclude<ClientCommand, UpstreamCommand>;
 type CommandHandlers = {
@@ -1807,6 +1810,19 @@ export class SessionManager {
     cmd: Extract<ClientCommand, { type: 'computerUse.picture' }>,
   ): Promise<ComputerUsePictureEvent> {
     return this.computerUse.picture(cmd);
+  }
+
+  async sessionSummaries({
+    requestId,
+    appSessionIds,
+  }: Extract<ClientCommand, { type: 'session.summaries' }>): Promise<
+    Extract<ServerEvent, { type: 'session.summaries' }>
+  > {
+    await this.sessionFiles.whenBootReconciled();
+    const sessions = appSessionIds.flatMap((id) =>
+      this.isBotSession(id) ? [] : (this.sessionSummary(id) ?? []),
+    );
+    return { type: 'session.summaries', requestId, sessions };
   }
 
   /** Starts a chat. DROIDEX's own, such as an automation's, come straight here: nobody typed their prompt. */

@@ -235,6 +235,10 @@ const server = startBridgeServer({
       reply?.(await manager.computerUsePicture(command));
       return;
     }
+    if (command.type === 'session.summaries') {
+      reply?.(await manager.sessionSummaries(command));
+      return;
+    }
     await manager.handle(command);
   },
   getSnapshot: async (reason) => ({

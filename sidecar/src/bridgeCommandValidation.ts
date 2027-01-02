@@ -232,11 +232,13 @@ function assertValidSearchCommand(command: object): void {
 }
 
 function assertValidFindCommand(command: object): void {
-  if (!('type' in command) || command.type !== 'session.find') return;
+  if (!('type' in command)) return;
+  const { type } = command;
+  if (type !== 'session.find' && type !== 'session.summaries') return;
   const cmd = command as Record<string, unknown>;
-  assertValidRequestId(cmd.requestId, 'session.find');
+  assertValidRequestId(cmd.requestId, type);
   if (!Array.isArray(cmd.appSessionIds) || !cmd.appSessionIds.every((id) => typeof id === 'string'))
-    throw new Error('session.find appSessionIds must be a list of chat ids.');
+    throw new Error(`${type} appSessionIds must be a list of chat ids.`);
 }
 
 function assertValidListNativeCommand(cmd: Record<string, unknown>): void {

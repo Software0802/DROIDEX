@@ -217,6 +217,8 @@ export type ServerEvent =
     }
   // Null when none of the chats asked for is on this computer any more.
   | { type: 'session.found'; requestId: string; session: SessionSummary | null }
+  // Only the client that asked gets it.
+  | { type: 'session.summaries'; requestId: string; sessions: SessionSummary[] }
   // "Copy as Markdown" reply: success and failure carry disjoint payloads.
   | {
       type: 'session.markdownExported';
@@ -448,6 +450,7 @@ export type ServerWireMessage =
   | Extract<ServerEvent, { type: 'error' }>
   | Extract<CanvasEvent, { type: 'canvas.snapshot' | 'canvas.result' }>
   | ComputerUsePictureEvent
+  | Extract<ServerEvent, { type: 'session.summaries' }>
   | LibraryEvent
   | BotReply
   | ServerEventBatch

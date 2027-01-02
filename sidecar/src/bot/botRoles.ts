@@ -41,7 +41,11 @@ export function botIsolationRefusal(provider: ProviderKind): string | undefined 
   return `Bot can’t use ${harnessDefinition(provider).name} yet: DROIDEX can’t confirm it keeps memory apart between Bots. Choose another agent in Customize.`;
 }
 
-/** Why no automation of a Bot runs, or undefined. Every automation runs on the default agent, whatever its Bot runs on. */
+/**
+ * Why no automation of a Bot runs, or undefined. Every automation runs on the default agent,
+ * whatever its Bot runs on. Once they may run, `stoppedReason` in AutomationRow.tsx goes too: a
+ * paused automation that had failed would match it.
+ */
 export function botAutomationRefusal(): string | undefined {
   if (!botIsolationRefusal(DEFAULT_PROVIDER)) return undefined;
   const agent = harnessDefinition(DEFAULT_PROVIDER).name;

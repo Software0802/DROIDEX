@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -675,6 +683,8 @@ test('a Bot chat and its resume receive only their own memory, and a Bot’s aut
   }
 
   const entries = recorded(home);
+  // Codex is given the long form of this path, and the temporary folder may be named in the short one.
+  const userHome = realpathSync.native(home);
   const received = Object.fromEntries(
     Object.entries({
       projectLead: 'SYNTHETIC_PROJECT_SEED',
@@ -688,7 +698,7 @@ test('a Bot chat and its resume receive only their own memory, and a Bot’s aut
         session,
         {
           resumed: open.resumed,
-          sharesUserHome: open.codexHome === home,
+          sharesUserHome: open.codexHome === userHome,
           nativeMemory: open.nativeMemory,
           markers: [
             'SYNTHETIC_USER_GUIDANCE',

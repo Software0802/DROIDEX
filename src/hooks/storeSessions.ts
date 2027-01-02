@@ -1,4 +1,5 @@
 import type { SessionSummary } from '@droidex/protocol';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { showChat, showNewChat } from '../features/tabs/tabNavigation';
 import { chatsOnScreen, isChatInView, newDraft, withoutChats } from '../features/tabs/tabStrip';
 import { isChatHidden } from '../lib/chatMetadata';
@@ -132,14 +133,18 @@ function reduceSessionList(
   incoming.forEach((id) => localSessionsAwaitingCatalog.delete(id));
   // A complete catalog is both an ordinary session-list update and the
   // authority that prunes drafts and queued prompts. Locally created chats survive
-  // catalogs that raced their create.
+  // catalogs that raced their create; remote sessions belong to their paired host.
   const isGone = (id: string) =>
-    action.catalogComplete === true && !incoming.has(id) && !localSessionsAwaitingCatalog.has(id);
+    action.catalogComplete === true &&
+    !isRemoteSessionId(id) &&
+    !incoming.has(id) &&
+    !localSessionsAwaitingCatalog.has(id);
   const composerDrafts = action.catalogComplete
     ? withoutChatComposerDrafts(state.composerDrafts, isGone)
     : state.composerDrafts;
   const confirmed = new Set(state.listConfirmedSessionIds);
-  const isConfirmedGone = (id: string) => confirmed.has(id) && !incoming.has(id);
+  const isConfirmedGone = (id: string) =>
+    !isRemoteSessionId(id) && confirmed.has(id) && !incoming.has(id);
   const map: Record<string, SessionSummary> = {};
   for (const [id, summary] of Object.entries(state.sessions)) {
     if (isConfirmedGone(id)) continue;

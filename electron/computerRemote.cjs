@@ -11,6 +11,19 @@ function createComputerRemote(options) {
   let enabled = false;
   let writes = Promise.resolve();
   let vaultCache = null; // { host: string | null, client: string | null }
+  const remoteSessionsByHost = new Map(); // hostPin -> { hostPin, hostName, sessions }
+
+  function listAllRemoteSessions() {
+    return [...remoteSessionsByHost.values()].map((entry) => ({
+      hostPin: entry.hostPin,
+      hostName: entry.hostName,
+      sessions: [...entry.sessions],
+    }));
+  }
+
+  function emitRemoteSessionsChanged() {
+    options.sessionsChanged?.(listAllRemoteSessions());
+  }
 
   function assertEncryptionAvailable() {
     if (
@@ -90,6 +103,11 @@ function createComputerRemote(options) {
             filePath: policyFile,
             onChanged: (state) => {
               options.policyChanged?.(state);
+              void runtimePromise
+                ?.then((runtime) => {
+                  runtime.host.notifySessionsChanged?.();
+                })
+                .catch(() => {});
             },
             onSessionRevoked: (appSessionId) => {
               void runtimePromise
@@ -157,6 +175,41 @@ function createComputerRemote(options) {
             load: async () => vault.client,
             save: (value) => saveVaultSection('client', value),
             changed: notify,
+            onSessionsChanged: (hostPin, hostName, sessions) => {
+              remoteSessionsByHost.set(hostPin, { hostPin, hostName, sessions });
+              emitRemoteSessionsChanged();
+            },
+            onHostCleared: (hostPin) => {
+              if (remoteSessionsByHost.delete(hostPin)) {
+                emitRemoteSessionsChanged();
+              }
+            },
+            onSessionEvent: (hostPin, appSessionId, entry) => {
+              options.sessionEvent?.({
+                hostPin,
+                appSessionId,
+                seq: entry.seq,
+                generation: entry.generation,
+                event: entry.event,
+              });
+            },
+            onSessionRevoked: (hostPin, appSessionId, reason) => {
+              const current = remoteSessionsByHost.get(hostPin);
+              if (current) {
+                if (reason === 'remote_disabled') {
+                  remoteSessionsByHost.delete(hostPin);
+                } else {
+                  remoteSessionsByHost.set(hostPin, {
+                    ...current,
+                    sessions: current.sessions.filter(
+                      (session) => session.appSessionId !== appSessionId,
+                    ),
+                  });
+                }
+                emitRemoteSessionsChanged();
+              }
+              options.sessionRevoked?.({ hostPin, appSessionId, reason });
+            },
             now: options.now,
           });
           enabled = runtime.host.snapshot().enabled;
@@ -223,10 +276,49 @@ function createComputerRemote(options) {
         await runtime.client.connectHost(payload?.hostPin);
         return combinedSnapshot(runtime);
       },
+      'computer-remote-disconnect-host': async (payload) => {
+        const runtime = await getRuntime();
+        runtime.client.disconnectHost(payload?.hostPin);
+        return combinedSnapshot(runtime);
+      },
       'computer-remote-remove-host': async (payload) => {
         const runtime = await getRuntime();
         await runtime.client.removeHost(payload?.hostPin);
         return combinedSnapshot(runtime);
+      },
+      'computer-remote-sessions-list': async () => {
+        if (!runtimePromise) return [];
+        await runtimePromise.catch(() => null);
+        return listAllRemoteSessions();
+      },
+      'computer-remote-session-history': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.client.loadHistory(payload?.hostPin, payload?.appSessionId, {
+          ...(payload?.cursor !== undefined ? { cursor: payload.cursor } : {}),
+          ...(payload?.limit !== undefined ? { limit: payload.limit } : {}),
+        });
+      },
+      'computer-remote-session-subscribe': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.client.subscribeSession(
+          payload?.hostPin,
+          payload?.appSessionId,
+          payload?.afterSeq,
+        );
+      },
+      'computer-remote-session-unsubscribe': async (payload) => {
+        if (!runtimePromise) return;
+        const runtime = await runtimePromise.catch(() => null);
+        runtime?.client.unsubscribeSession(payload?.hostPin, payload?.appSessionId);
+      },
+      'computer-remote-session-send': async (payload) => {
+        const runtime = await getRuntime();
+        await runtime.client.sendMessage(
+          payload?.hostPin,
+          payload?.appSessionId,
+          payload?.text,
+          payload?.clientMessageId,
+        );
       },
       'computer-remote-policy-get': async () => (await getPolicy()).snapshot(),
       'computer-remote-session-set': async (payload) =>

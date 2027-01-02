@@ -1,3 +1,5 @@
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
+import { withoutChats } from '../features/tabs/tabStrip';
 import { saveDraftProvider } from '../features/providers/providerDraft';
 import { saveFoundTasks } from '../features/suggestions/taskStorage';
 import { saveTabStrip } from '../features/tabs/tabStorage';
@@ -108,7 +110,15 @@ function saveTabsOnChange(previous: AppState, next: AppState) {
     next.activeAppSessionId !== previous.activeAppSessionId ||
     next.draftChat !== previous.draftChat
   ) {
-    saveTabStrip(next);
+    const activeAppSessionId =
+      next.activeAppSessionId && !isRemoteSessionId(next.activeAppSessionId)
+        ? next.activeAppSessionId
+        : null;
+    saveTabStrip({
+      ...next,
+      activeAppSessionId,
+      tabStrip: withoutChats(next.tabStrip, isRemoteSessionId),
+    });
   }
 }
 
@@ -120,6 +130,12 @@ function saveTabsOnChange(previous: AppState, next: AppState) {
 export function persistStoreChanges(previous: AppState, next: AppState): void {
   for (const save of FIELD_SAVERS) save(previous, next);
   if (UI_STATE_FIELDS.some((field) => next[field] !== previous[field])) {
-    savePersistedUiState(next);
+    savePersistedUiState({
+      ...next,
+      activeAppSessionId:
+        next.activeAppSessionId && !isRemoteSessionId(next.activeAppSessionId)
+          ? next.activeAppSessionId
+          : null,
+    });
   }
 }

@@ -14,6 +14,8 @@ import { useScrolling } from './ui/useScrolling';
 import { useViewportLayout } from '../hooks/useViewportLayout';
 import { UnreadFilterButton } from './UnreadFilterButton';
 import { buildWorkspaceSections, resolveNewChatCwd, type WorkspaceScope } from '../lib/workspaces';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
+import { buildRemoteWorkspaceSections } from '../features/remote/remoteSessions';
 import { SidebarCustomize } from './SidebarCustomize';
 import { useSidebarActivity } from '../hooks/useSidebarActivity';
 import { compareSidebarSessions } from '../lib/sidebarActivity';
@@ -105,6 +107,7 @@ function selectSidebarState(current: AppState) {
     sessionLastSeen: current.sessionLastSeen,
     sessionOrder: current.sessionOrder,
     sessions: current.sessions,
+    remoteSessions: current.remoteSessions,
   };
 }
 
@@ -131,6 +134,7 @@ function equalSidebarState(previous: SidebarState, next: SidebarState): boolean 
     Object.is(previous.pendingSecrets, next.pendingSecrets) &&
     Object.is(previous.sessionLastSeen, next.sessionLastSeen) &&
     Object.is(previous.sessionOrder, next.sessionOrder) &&
+    Object.is(previous.remoteSessions, next.remoteSessions) &&
     sameSessionsExceptTelemetry(previous.sessions, next.sessions)
   );
 }
@@ -217,9 +221,13 @@ export default function Sidebar({
   };
 
   // New chat follows the active session: workspace chats stay in that folder,
-  // folder-less Chats stay folder-less. Draft cwd is only used when nothing is
-  // selected (see resolveNewChatCwd).
+  // folder-less Chats stay folder-less. A remote session's cwd lives on another
+  // computer, so New chat from one starts a plain local chat.
   const newChat = () => {
+    if (activeSession && isRemoteSessionId(activeSession.appSessionId)) {
+      startChat('');
+      return;
+    }
     startChat(resolveNewChatCwd(activeSession, state.draftChat));
   };
 
@@ -256,13 +264,17 @@ export default function Sidebar({
     now,
   ]);
   const { takenOut, unfolded } = preferences;
-  // Every listed chat in its open folder, before any is nested.
+  // Every listed local chat in its open folder, before any is nested.
+  // Remote sessions live in their own host-scoped workspace groups below.
   const sections = useMemo(
     () =>
       view === 'workspaces'
         ? buildWorkspaceSections(
             workspaceScopes.map((scope) => scope.cwd),
-            visibleSessions.filter((m) => !isChatPinned(chatMetadata[m.appSessionId])),
+            visibleSessions.filter(
+              (m) =>
+                !isRemoteSessionId(m.appSessionId) && !isChatPinned(chatMetadata[m.appSessionId]),
+            ),
             {
               executionCwds: new Map(
                 workspaceScopes.map((scope) => [scope.cwd, scope.executionCwds]),
@@ -318,20 +330,30 @@ export default function Sidebar({
       compareRows(newest(a), newest(b));
     return { rows: nesting.rows.sort(compareGroups), nested: nesting.nested, compareGroups };
   }, [visibleSessions, takenOut, canStandAlone, hasOwnPlace, order, compareRows]);
-  const { pinnedSessions, chatSessions, workspaces } = useMemo(() => {
-    if (view !== 'workspaces') return { pinnedSessions: [], chatSessions: [], workspaces: [] };
+  const { pinnedSessions, chatSessions, workspaces, remoteWorkspaces } = useMemo(() => {
+    if (view !== 'workspaces') {
+      return { pinnedSessions: [], chatSessions: [], workspaces: [], remoteWorkspaces: [] };
+    }
     const listed = new Set(rows);
+    const localRows = rows.filter((m) => !isRemoteSessionId(m.appSessionId));
+    const remoteRows = rows.filter((m) => isRemoteSessionId(m.appSessionId));
     return {
-      pinnedSessions: pinnedChats(rows, chatMetadata),
-      chatSessions: rows.filter((m) => !m.cwd && !isChatPinned(chatMetadata[m.appSessionId])),
+      pinnedSessions: pinnedChats(localRows, chatMetadata),
+      chatSessions: localRows.filter((m) => !m.cwd && !isChatPinned(chatMetadata[m.appSessionId])),
       workspaces: sections
         .map((ws) => ({
           ...ws,
           sessions: ws.sessions.filter((m) => listed.has(m)).sort(compareGroups),
         }))
         .filter((ws) => (!unreadOnly && filter === 'all') || ws.sessions.length > 0),
+      remoteWorkspaces: buildRemoteWorkspaceSections(remoteRows, state.remoteSessions).map(
+        (ws) => ({
+          ...ws,
+          sessions: [...ws.sessions].sort(compareGroups),
+        }),
+      ),
     };
-  }, [view, rows, sections, chatMetadata, compareGroups, unreadOnly, filter]);
+  }, [view, rows, sections, chatMetadata, compareGroups, unreadOnly, filter, state.remoteSessions]);
 
   const withNested = (row: SessionSummary) => [row, ...(nested.get(row.appSessionId) ?? [])];
   // The row a chat is on: its own, or the one it is nested under.
@@ -456,6 +478,15 @@ export default function Sidebar({
       models: state.models,
       providerStatuses: state.providerStatuses,
     });
+    const remoteMeta = state.remoteSessions[m.appSessionId];
+    const baseAttention = sessionAttention(
+      m.appSessionId,
+      state.pendingPermissions,
+      state.pendingQuestions,
+      state.pendingSecrets,
+      sessionIsLive(m),
+    );
+    const attention = remoteMeta?.awaitingHostApproval ? 'approval' : baseAttention;
     return (
       <SessionRow
         key={m.appSessionId}
@@ -470,6 +501,7 @@ export default function Sidebar({
         modelReasoningEffort={model.reasoningEffort}
         modelUltracode={model.ultracode}
         workspace={workspaceContextForCwd(m.cwd)}
+        {...(remoteMeta ? { remoteHostName: remoteMeta.hostName } : {})}
         inbox={inbox}
         detail={twoLine ? reasonFor(m, status) || ACTIVITY_LABELS[status] : undefined}
         actionable={section === 'attention' || section === 'review'}
@@ -483,13 +515,7 @@ export default function Sidebar({
         design={isDesignChat(chatMetadata[m.appSessionId])}
         forkNumber={forkNumberById.get(m.appSessionId)}
         needsYouCount={needsYouCounts.get(m.appSessionId) ?? 0}
-        attention={sessionAttention(
-          m.appSessionId,
-          state.pendingPermissions,
-          state.pendingQuestions,
-          state.pendingSecrets,
-          sessionIsLive(m),
-        )}
+        attention={attention}
         {...nesting}
         renaming={renamingId === m.appSessionId}
         now={now}
@@ -637,7 +663,9 @@ export default function Sidebar({
         onChange={activity.update}
         onMarkAllRead={markAllSessionsRead}
         inHeading={
-          view === 'workspaces' && !unreadOnly && (filter === 'all' || workspaces.length > 0)
+          view === 'workspaces' &&
+          !unreadOnly &&
+          (filter === 'all' || workspaces.length > 0 || remoteWorkspaces.length > 0)
         }
         headingSlot={optionsSlot}
       />
@@ -660,6 +688,7 @@ export default function Sidebar({
                 key={preferences.limit}
                 limit={preferences.limit}
                 workspaces={workspaces}
+                remoteWorkspaces={remoteWorkspaces}
                 chatSessions={chatSessions}
                 pinnedSessions={pinnedSessions}
                 isFiltered={unreadOnly || filter !== 'all'}
@@ -737,6 +766,7 @@ export default function Sidebar({
             open={rowMenu !== null}
             anchorRef={menuTarget.anchorRef}
             anchorPoint={menuTarget.anchorPoint}
+            remoteOnly={isRemoteSessionId(menuTarget.appSessionId)}
             settled={rowMenuSession ? statusFor(rowMenuSession) === 'settled' : false}
             onToggleSettled={
               rowMenuSession && canSettleSession(statusFor(rowMenuSession))

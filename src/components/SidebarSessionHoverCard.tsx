@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { FolderOpen, Worktree } from '@droidex/icons';
+import { FolderOpen, Remote, Worktree } from '@droidex/icons';
 import type { ProviderKind, ReasoningEffort } from '@droidex/protocol';
 import type { SessionWorkspaceContext } from '../lib/workspaces';
 import { ACTIVITY_LABELS, type ActivityStatus } from '../lib/sidebarActivity';
@@ -32,6 +32,7 @@ export function SidebarSessionHoverCard({
   fastMode,
   activityStatus,
   workspace,
+  remoteHostName,
 }: {
   provider: ProviderKind;
   title: string;
@@ -42,6 +43,7 @@ export function SidebarSessionHoverCard({
   fastMode: boolean;
   activityStatus: ActivityStatus;
   workspace: SessionWorkspaceContext;
+  remoteHostName?: string;
 }) {
   const runsOn = [
     PROVIDER_LABELS[provider],
@@ -54,6 +56,13 @@ export function SidebarSessionHoverCard({
   // worth a word the row has no room for.
   const showsStatus = activityStatus !== 'ready' && activityStatus !== 'settled';
   const facts = [];
+  if (remoteHostName) {
+    facts.push(
+      <HoverCardFact key="remote-host" icon={<Remote className="size-icon-sm shrink-0" />}>
+        {remoteHostName}
+      </HoverCardFact>,
+    );
+  }
   if (workspace.kind !== 'none') {
     facts.push(
       <HoverCardFact key="workspace" icon={<FolderOpen className="size-icon-sm shrink-0" />}>

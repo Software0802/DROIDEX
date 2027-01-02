@@ -123,8 +123,36 @@ function createDesktopApi({ invoke, on }) {
       invoke('computer-remote-pair-invite', { invite, deviceName }),
     cancelComputerRemotePairing: () => invoke('computer-remote-cancel-pairing'),
     connectComputerRemoteHost: (hostPin) => invoke('computer-remote-connect-host', { hostPin }),
+    disconnectComputerRemoteHost: (hostPin) =>
+      invoke('computer-remote-disconnect-host', { hostPin }),
     removeComputerRemoteHost: (hostPin) => invoke('computer-remote-remove-host', { hostPin }),
     onComputerRemoteState: (handler) => on('computer-remote-state-changed', handler),
+    listComputerRemoteSessions: () => invoke('computer-remote-sessions-list'),
+    loadComputerRemoteHistory: (hostPin, appSessionId, options) =>
+      invoke('computer-remote-session-history', {
+        hostPin,
+        appSessionId,
+        ...(options?.cursor !== undefined ? { cursor: options.cursor } : {}),
+        ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+      }),
+    subscribeComputerRemoteSession: (hostPin, appSessionId, afterSeq) =>
+      invoke('computer-remote-session-subscribe', {
+        hostPin,
+        appSessionId,
+        ...(afterSeq !== undefined ? { afterSeq } : {}),
+      }),
+    unsubscribeComputerRemoteSession: (hostPin, appSessionId) =>
+      invoke('computer-remote-session-unsubscribe', { hostPin, appSessionId }),
+    sendComputerRemoteMessage: (hostPin, appSessionId, text, clientMessageId) =>
+      invoke('computer-remote-session-send', {
+        hostPin,
+        appSessionId,
+        text,
+        ...(clientMessageId !== undefined ? { clientMessageId } : {}),
+      }),
+    onComputerRemoteSessions: (handler) => on('computer-remote-sessions-changed', handler),
+    onComputerRemoteSessionEvent: (handler) => on('computer-remote-session-event', handler),
+    onComputerRemoteSessionRevoked: (handler) => on('computer-remote-session-revoked', handler),
     getRemoteSessionPolicy: () => invoke('computer-remote-policy-get'),
     setRemoteSessionShared: (appSessionId, enabled) =>
       invoke('computer-remote-session-set', { appSessionId, enabled }),

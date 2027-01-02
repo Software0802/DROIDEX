@@ -160,6 +160,9 @@ import { useSessionWorkingDirectory } from '../hooks/useSessionWorkingDirectory'
 import { useRuntimeHealth } from '../hooks/useRuntimeHealth';
 import { toast } from '../lib/toast';
 import { supportsMacFeatures, useHostPlatform } from '../lib/hostComputer';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
+import { withPastedTexts } from '../lib/pastedText';
+import { ipcErrorMessage } from '../lib/ipcError';
 
 // The live-markdown editor is a heavy chunk of the bundle, so it loads on
 // first composer paint rather than blocking the app's initial JavaScript.
@@ -424,6 +427,7 @@ export default function PromptInput({
   const state = useStoreSelector(
     (current) => ({
       activeSession: appSessionId ? current.sessions[appSessionId] : null,
+      remoteSession: appSessionId ? current.remoteSessions[appSessionId] : undefined,
       activeDraftTileId: appSessionId ? null : activeDraftTileId(current),
       harnessModel:
         current.harnessModels[
@@ -661,7 +665,11 @@ export default function PromptInput({
   const seedToSend = useRef<string | null>(null);
 
   const activeSession = state.activeSession;
-  const sharesSimulator = useSimulatorShared(activeSession?.appSessionId);
+  const remoteSession = state.remoteSession;
+  const isRemoteSession = isRemoteSessionId(appSessionId);
+  const sharesSimulator = useSimulatorShared(
+    isRemoteSession ? undefined : activeSession?.appSessionId,
+  );
   // A Project hands its chats tools of its own.
   const hostTools = supportsMacFeatures(useHostPlatform()) ? APP_TOOLS : PORTABLE_APP_TOOLS;
   const appTools = activeSession?.projectTools ? NO_APP_TOOLS : hostTools;
@@ -879,7 +887,7 @@ export default function PromptInput({
   // The CLI harnesses publish theirs with their probe status and with their
   // session, so opening a menu on one of them stays a read of what the
   // renderer already holds.
-  const listsSkills = trigger?.kind === 'slash' || addMenuOpen;
+  const listsSkills = !isRemoteSession && (trigger?.kind === 'slash' || addMenuOpen);
   useEffect(() => {
     if (!listsSkills || composerProvider !== 'droid') {
       pendingSkillsRequest.current = null;
@@ -954,7 +962,7 @@ export default function PromptInput({
 
   // Each opening of the @ menu lists the folder again, so it offers the files an
   // agent just wrote; typing in the open menu does not.
-  const fileTriggerStart = trigger?.kind === 'file' ? trigger.start : null;
+  const fileTriggerStart = !isRemoteSession && trigger?.kind === 'file' ? trigger.start : null;
   useEffect(() => {
     if (fileTriggerStart === null || !cwd) return;
     let cancelled = false;
@@ -1238,6 +1246,51 @@ export default function PromptInput({
   const handleSubmit = async (mode: SubmitMode = 'queue') => {
     const settleSubmit = store.submissions.begin(draftKey);
     if (!settleSubmit) return;
+    if (isRemoteSession) {
+      try {
+        if (!remoteSession) {
+          toast.error('This remote session is no longer available.');
+          return;
+        }
+        const api = desktopApi();
+        if (!api) {
+          toast.error('Desktop remote connection is unavailable.');
+          return;
+        }
+        const trimmed = input.trim();
+        const pastedWords = pastedTexts
+          .filter((pasted) => !pasted.quoted)
+          .map((pasted) => pasted.text);
+        const quotes = pastedTexts.filter((pasted) => pasted.quoted);
+        const combined = [trimmed, ...pastedWords].filter(Boolean).join('\n\n');
+        const textToSend = withPastedTexts(combined, quotes).trim();
+        if (!textToSend) return;
+        const startRevision = composerDraft.revision();
+        const sentPastedTexts = pastedTexts;
+        setRecalled();
+        startTurnStarting();
+        await api.sendComputerRemoteMessage(
+          remoteSession.hostPin,
+          remoteSession.remoteAppSessionId,
+          textToSend,
+          crypto.randomUUID(),
+        );
+        resetComposerAfterSubmit({
+          draftUntouched: composerDraft.revision() === startRevision,
+          clearImages: () => {
+            composerDraft.clearSentPastedTexts(sentPastedTexts);
+          },
+          resetDraft: composerDraft.resetSubmittedDraft,
+        });
+        armTurnStartingTimeout();
+      } catch (cause) {
+        stopTurnStarting();
+        toast.error(ipcErrorMessage(cause));
+      } finally {
+        settleSubmit();
+      }
+      return;
+    }
     // Only a send without a chat creates one, so only it needs a place held.
     const originHoldId = activeSession ? null : holdComposeOrigin();
     const preparation = activeSession ? store.preparations.start(activeSession) : null;
@@ -1512,7 +1565,7 @@ export default function PromptInput({
   };
 
   const stopTurn = () => {
-    if (!activeSession) return;
+    if (!activeSession || isRemoteSession) return;
     store.preparations.cancel(activeSession.appSessionId);
     dispatch({ type: 'HOLD_QUEUE', appSessionId: activeSession.appSessionId });
     interruptSession(activeSession.appSessionId);
@@ -1671,12 +1724,14 @@ export default function PromptInput({
   // new chat; it renders as the top section of the composer card.
   const showStartIn = !activeSession && (!!cwd || designComposer);
   const enterSteers = state.liveEnterBehavior === 'steer';
-  const promptPlaceholder = resolvePromptPlaceholder({
-    isSpecMode,
-    designComposer,
-    phone,
-    placeholder,
-  });
+  const promptPlaceholder = isRemoteSession
+    ? `Message on ${remoteSession?.hostName ?? 'remote computer'}…`
+    : resolvePromptPlaceholder({
+        isSpecMode,
+        designComposer,
+        phone,
+        placeholder,
+      });
   const hasContent =
     input.trim().length > 0 ||
     pastedTexts.length > 0 ||
@@ -1695,9 +1750,9 @@ export default function PromptInput({
   // orb is offered only where this chat's harness can hold a conversation and
   // none is running anywhere; the chat that owns one gets its controls instead.
   const voice = useVoiceControls();
-  const voiceHere = voice.view === 'dock';
-  const voiceCoversComposer = voice.view === 'full';
-  const canStartVoice = canUseVoice(composerProvider) && !voiceHere;
+  const voiceHere = !isRemoteSession && voice.view === 'dock';
+  const voiceCoversComposer = !isRemoteSession && voice.view === 'full';
+  const canStartVoice = !isRemoteSession && canUseVoice(composerProvider) && !voiceHere;
   // The chat currently being talked to, when it is not this one.
   const voiceRunningOn = useStoreSelector((state) => {
     const owner =
@@ -1827,14 +1882,23 @@ export default function PromptInput({
     setSendHintOpen(false);
   }, [isLive, turnStarting]);
 
+  const effectiveSendDisabled = isRemoteSession
+    ? appUpdateInstalling || !remoteSession
+    : runtimeActionsBlocked;
+  const effectiveSendTitle = isRemoteSession
+    ? remoteSession
+      ? 'Installing DROIDEX update'
+      : 'Remote host is disconnected'
+    : resolveSendButtonTitle(appUpdateInstalling);
+
   const sendButton = (
     <ComposerSendButton
       parked={!showSendAction}
       starting={turnStarting}
-      live={isLive}
+      live={isRemoteSession ? false : isLive}
       hasContent={hasContent}
-      disabled={runtimeActionsBlocked}
-      title={resolveSendButtonTitle(appUpdateInstalling)}
+      disabled={effectiveSendDisabled}
+      title={effectiveSendTitle}
       enterSteers={enterSteers}
       hintOpen={sendHintOpen}
       touch={touch}
@@ -1842,7 +1906,7 @@ export default function PromptInput({
       onSend={() => void handleSubmit(enterSteers ? 'steer' : 'queue')}
       onSubmitMode={(mode) => void handleSubmit(mode)}
       onStop={() => {
-        if (!activeSession) return;
+        if (!activeSession || isRemoteSession) return;
         returnSteersOnStop(dispatch, activeSession.appSessionId, activeSession.pendingSteers);
         stopTurn();
       }}
@@ -1874,8 +1938,8 @@ export default function PromptInput({
       cancelled = true;
     };
   }, [needsPreview, chipCount]);
-  const stopBesideSend = isLive && hasContent && !turnStarting && !voiceHere;
-  const showDictation = Boolean(dictationApi());
+  const stopBesideSend = !isRemoteSession && isLive && hasContent && !turnStarting && !voiceHere;
+  const showDictation = !isRemoteSession && Boolean(dictationApi());
   // Reserve room for both actions so the draft and chips don't sit under them.
   const actionsWide = stopBesideSend || voiceHere;
   let fieldStyle = ROW_FIELD;
@@ -1892,6 +1956,10 @@ export default function PromptInput({
   } else if (voiceHere || stopBesideSend) {
     fieldStyle = TWO_ACTION_ROW_FIELD;
     fieldInsets = TWO_ACTION_ROW_FIELD_INSETS;
+  }
+  if (isRemoteSession && !phone && !centered && !hasTiles) {
+    fieldInsets = { ...fieldInsets, leadPx: HOME_FIELD_INSETS.leadPx };
+    fieldStyle = { ...fieldStyle, '--composer-lead': `${String(HOME_FIELD_INSETS.leadPx)}px` };
   }
   if (showDictation && (fieldStyle === ROW_FIELD || fieldStyle === TWO_ACTION_ROW_FIELD)) {
     fieldStyle = {
@@ -2160,7 +2228,7 @@ export default function PromptInput({
 
         {/* The usage tabs share this slot with StartInBar, which only shows
             before a chat exists and steps aside while /usage is open. */}
-        {(Boolean(activeSession) || usageOpen) && (
+        {!isRemoteSession && (Boolean(activeSession) || usageOpen) && (
           <Suspense fallback={null}>
             <UsageTabs
               provider={composerProvider}
@@ -2338,54 +2406,59 @@ export default function PromptInput({
             {/* On a phone the chips share the +'s row under the draft, up to the
                 send; a narrow row drops the autonomy label first, then the
                 model name truncates. */}
-            <div
-              className={cn(
-                'absolute bottom-0 left-2 flex min-w-0 items-center gap-1',
-                phone && (actionsWide ? 'right-24' : 'right-12'),
-              )}
-              style={{
-                height: ROW_HEIGHT,
-                right:
-                  phone && showDictation
-                    ? `calc(${actionsWide ? '6rem' : '3rem'} + var(--size-control-md) + 8px)`
-                    : undefined,
-              }}
-            >
-              <AddMenu
-                open={addMenuOpen}
-                onOpenChange={setAddMenuOpen}
-                draftKey={draftKey}
-                appSessionId={appSessionId}
-                workspaceCwd={cwd}
-                visualizeSelected={visualizeSelected || visualizeInline}
-                specMode={isSpecMode}
-                onAttachFiles={() => {
-                  void handleAttachFiles();
+            {!isRemoteSession && (
+              <div
+                className={cn(
+                  'absolute bottom-0 left-2 flex min-w-0 items-center gap-1',
+                  phone && (actionsWide ? 'right-24' : 'right-12'),
+                )}
+                style={{
+                  height: ROW_HEIGHT,
+                  right:
+                    phone && showDictation
+                      ? `calc(${actionsWide ? '6rem' : '3rem'} + var(--size-control-md) + 8px)`
+                      : undefined,
                 }}
-                onToggleVisualize={toggleVisualize}
-                commands={slashCommands}
-                catalog={catalog}
-                appTools={appTools}
-                connectors={connectors.tags}
-                // What it adds lands at the caret, as if typed there.
-                onPickRow={(row) => {
-                  // A harness reads a command only at the start of the prompt.
-                  runCatalogRow(row, row.kind === 'command' ? { start: 0, end: 0 } : caretRange());
-                }}
-                onReturnFocus={() => {
-                  editorRef.current?.focus();
-                }}
-                composerRef={editorCardRef}
-                placement={`${pickerSide}-start`}
-              />
-              {phone && (
-                <>
-                  {autonomyControl}
-                  {modelControl ?? modelPicker}
-                  {reasoningChip}
-                </>
-              )}
-            </div>
+              >
+                <AddMenu
+                  open={addMenuOpen}
+                  onOpenChange={setAddMenuOpen}
+                  draftKey={draftKey}
+                  appSessionId={appSessionId}
+                  workspaceCwd={cwd}
+                  visualizeSelected={visualizeSelected || visualizeInline}
+                  specMode={isSpecMode}
+                  onAttachFiles={() => {
+                    void handleAttachFiles();
+                  }}
+                  onToggleVisualize={toggleVisualize}
+                  commands={slashCommands}
+                  catalog={catalog}
+                  appTools={appTools}
+                  connectors={connectors.tags}
+                  // What it adds lands at the caret, as if typed there.
+                  onPickRow={(row) => {
+                    // A harness reads a command only at the start of the prompt.
+                    runCatalogRow(
+                      row,
+                      row.kind === 'command' ? { start: 0, end: 0 } : caretRange(),
+                    );
+                  }}
+                  onReturnFocus={() => {
+                    editorRef.current?.focus();
+                  }}
+                  composerRef={editorCardRef}
+                  placement={`${pickerSide}-start`}
+                />
+                {phone && (
+                  <>
+                    {autonomyControl}
+                    {modelControl ?? modelPicker}
+                    {reasoningChip}
+                  </>
+                )}
+              </div>
+            )}
             {actionSlot}
           </div>
         </div>
@@ -2394,21 +2467,35 @@ export default function PromptInput({
             model's name gives way first, so how far the agent may act stays readable. */}
         {!phone && (
           <div className="flex min-w-0 items-center gap-1 pl-2.5 pt-2 text-label font-normal">
-            <AccountMark profile={activeSession?.droidProfile} className="px-2" />
-            {autonomyControl}
-            {references.canvasKey && (
-              <Suspense fallback={null}>
-                <CanvasDesignSystem canvasKey={references.canvasKey} appSessionId={appSessionId} />
-              </Suspense>
+            {isRemoteSession ? (
+              <span
+                data-testid="remote-composer-host-label"
+                className="truncate px-1 text-caption text-muted"
+              >
+                Running on {remoteSession?.hostName ?? 'remote computer'}
+              </span>
+            ) : (
+              <>
+                <AccountMark profile={activeSession?.droidProfile} className="px-2" />
+                {autonomyControl}
+                {references.canvasKey && (
+                  <Suspense fallback={null}>
+                    <CanvasDesignSystem
+                      canvasKey={references.canvasKey}
+                      appSessionId={appSessionId}
+                    />
+                  </Suspense>
+                )}
+                {designTools}
+                <div
+                  ref={modelControlsRef}
+                  className="composer-model-controls flex min-w-36 flex-1 items-center justify-end gap-1"
+                >
+                  {modelControl ?? modelPicker}
+                  {reasoningChip}
+                </div>
+              </>
             )}
-            {designTools}
-            <div
-              ref={modelControlsRef}
-              className="composer-model-controls flex min-w-36 flex-1 items-center justify-end gap-1"
-            >
-              {modelControl ?? modelPicker}
-              {reasoningChip}
-            </div>
           </div>
         )}
       </div>

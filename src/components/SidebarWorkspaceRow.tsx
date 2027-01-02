@@ -46,6 +46,10 @@ export function SidebarWorkspaceRow({
   open,
   working = false,
   unread = false,
+  sourceLabel,
+  sourceTooltip,
+  readOnly = false,
+  rowTestId,
   onToggle,
   onNewChat,
   onRemove,
@@ -59,9 +63,15 @@ export function SidebarWorkspaceRow({
   // Shown only while folded, for the chats the folder hides.
   working?: boolean;
   unread?: boolean;
+  /** Identifies a remote host computer for a shared workspace group. */
+  sourceLabel?: string;
+  sourceTooltip?: string;
+  /** Remote workspace rows are read-only on Mac: no local new-chat or remove actions. */
+  readOnly?: boolean;
+  rowTestId?: string;
   onToggle: () => void;
-  onNewChat: () => void;
-  onRemove: () => void;
+  onNewChat?: () => void;
+  onRemove?: () => void;
   dragControls?: DragControls;
   onMove?: (step: -1 | 1) => void;
   reorderHelpId?: string;
@@ -72,24 +82,25 @@ export function SidebarWorkspaceRow({
   const closeMenu = useCallback(() => {
     setMenuPoint(null);
   }, []);
-  const reorderable = dragControls !== undefined && onMove !== undefined;
+  const reorderable = !readOnly && dragControls !== undefined && onMove !== undefined;
   const longPress = useLongPress((point) => {
+    if (readOnly || !onRemove) return;
     setMenuPoint({ x: point.clientX, y: point.clientY });
   });
 
   return (
-    <div>
+    <div data-testid={rowTestId} data-remote-host={sourceLabel}>
       <div className="group relative flex min-h-control-md items-center gap-2 px-3">
         <button
           ref={rowButtonRef}
           type="button"
           onClick={onToggle}
-          {...longPress}
+          {...(readOnly ? {} : longPress)}
           aria-expanded={open}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md text-left active:bg-raised-hover"
         >
           <WorkspaceFolderIcon open={open} reorderable={reorderable} />
-          <Tooltip label={name} className="min-w-0 flex-1">
+          <Tooltip label={sourceTooltip ?? name} className="min-w-0 flex-1">
             <span
               className={`min-w-0 flex-1 truncate text-body text-primary${!open && unread ? ' font-semibold' : ''}`}
             >
@@ -97,6 +108,14 @@ export function SidebarWorkspaceRow({
               {name}
             </span>
           </Tooltip>
+          {sourceLabel && (
+            <span
+              data-testid="remote-workspace-host"
+              className="max-w-28 shrink-0 truncate text-caption text-muted"
+            >
+              {sourceLabel}
+            </span>
+          )}
           {!open && working && (
             <Spinner
               className="size-icon-sm shrink-0 text-muted motion-safe:animate-spin-slow"
@@ -138,33 +157,37 @@ export function SidebarWorkspaceRow({
           </Tooltip>
         )}
         {/* The same pen as New chat, so it never reads as Add workspace above it. */}
-        <Tooltip label={`New chat in ${name}`}>
-          <button
-            type="button"
-            onClick={onNewChat}
-            aria-label={`New chat in ${name}`}
-            className="touch-target -m-1.5 flex size-control-sm shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors can-hover:text-muted/0 focus-visible:text-primary group-hover:text-muted hover:text-primary"
-          >
-            <SquarePen className="size-icon-md" />
-          </button>
-        </Tooltip>
+        {!readOnly && onNewChat && (
+          <Tooltip label={`New chat in ${name}`}>
+            <button
+              type="button"
+              onClick={onNewChat}
+              aria-label={`New chat in ${name}`}
+              className="touch-target -m-1.5 flex size-control-sm shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors can-hover:text-muted/0 focus-visible:text-primary group-hover:text-muted hover:text-primary"
+            >
+              <SquarePen className="size-icon-md" />
+            </button>
+          </Tooltip>
+        )}
       </div>
       {children}
-      <Menu
-        open={menuPoint !== null}
-        onClose={closeMenu}
-        anchorRef={rowButtonRef}
-        {...(menuPoint ? { anchorPoint: menuPoint } : {})}
-        label={`${name} workspace`}
-        width={MENU_WIDTH}
-        onContextMenu={(event) => {
-          event.preventDefault();
-        }}
-      >
-        <Menu.Item icon={Minus} onSelect={onRemove}>
-          Remove workspace
-        </Menu.Item>
-      </Menu>
+      {!readOnly && onRemove && (
+        <Menu
+          open={menuPoint !== null}
+          onClose={closeMenu}
+          anchorRef={rowButtonRef}
+          {...(menuPoint ? { anchorPoint: menuPoint } : {})}
+          label={`${name} workspace`}
+          width={MENU_WIDTH}
+          onContextMenu={(event) => {
+            event.preventDefault();
+          }}
+        >
+          <Menu.Item icon={Minus} onSelect={onRemove}>
+            Remove workspace
+          </Menu.Item>
+        </Menu>
+      )}
     </div>
   );
 }

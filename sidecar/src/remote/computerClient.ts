@@ -123,6 +123,11 @@ export async function createComputerRemoteClient(options: {
   load: () => Promise<string | null>;
   save: (serialized: string) => Promise<void>;
   changed?: (snapshot: ComputerClientSnapshot) => void;
+  onSessionsChanged?: (hostPin: string, hostName: string, sessions: SharedSessionSummary[]) => void;
+  onHostCleared?: (
+    hostPin: string,
+    reason: 'disconnected' | 'revoked' | 'error' | 'removed',
+  ) => void;
   onSessionEvent?: (hostPin: string, appSessionId: string, event: ComputerSessionEvent) => void;
   onSessionRevoked?: (
     hostPin: string,
@@ -344,6 +349,7 @@ export async function createComputerRemoteClient(options: {
             conn.error = message.message;
             hostStatuses.set(conn.hostPin, { status: 'revoked', error: message.message });
             failBeforeReady(err);
+            options.onHostCleared?.(conn.hostPin, 'revoked');
             emitChanged();
             return;
           }
@@ -353,6 +359,7 @@ export async function createComputerRemoteClient(options: {
             conn.error = message.message;
             hostStatuses.set(conn.hostPin, { status: 'error', error: message.message });
             failBeforeReady(err);
+            options.onHostCleared?.(conn.hostPin, 'error');
             emitChanged();
             return;
           }
@@ -393,10 +400,26 @@ export async function createComputerRemoteClient(options: {
                 resolveSettled();
               }
               emitChanged();
+              if (options.onSessionsChanged && connections.get(conn.hostPin) === conn) {
+                void request(
+                  conn.hostPin,
+                  { type: 'sessions.list', requestId: crypto.randomUUID() },
+                  'sessions.list.result',
+                )
+                  .then((reply) => {
+                    if (connections.get(conn.hostPin) === conn && !conn.closed) {
+                      options.onSessionsChanged?.(conn.hostPin, conn.hostName, reply.sessions);
+                    }
+                  })
+                  .catch(() => undefined);
+              }
             });
             return;
           }
           case 'pong':
+            return;
+          case 'sessions.changed':
+            options.onSessionsChanged?.(conn.hostPin, conn.hostName, message.sessions);
             return;
           case 'session.event':
             options.onSessionEvent?.(conn.hostPin, message.appSessionId, {
@@ -525,6 +548,7 @@ export async function createComputerRemoteClient(options: {
 
       ws.on('error', (error) => {
         clearTimeout(handshakeTimer);
+        const wasActive = connections.get(conn.hostPin) === conn;
         const err = error instanceof Error ? error : new Error('Could not reach host computer.');
         conn.status = 'error';
         conn.error = err.message;
@@ -534,6 +558,7 @@ export async function createComputerRemoteClient(options: {
           hostStatuses.set(conn.hostPin, { status: 'error', error: err.message });
         }
         failBeforeReady(err);
+        if (wasActive) options.onHostCleared?.(conn.hostPin, 'error');
         emitChanged();
       });
 
@@ -541,11 +566,19 @@ export async function createComputerRemoteClient(options: {
         conn.queue = conn.queue.finally(() => {
           clearTimeout(handshakeTimer);
           if (!conn.closed) {
+            const wasActive = connections.get(conn.hostPin) === conn;
+            const reason: 'disconnected' | 'revoked' | 'error' =
+              conn.status === 'revoked'
+                ? 'revoked'
+                : conn.status === 'error'
+                  ? 'error'
+                  : 'disconnected';
             if (conn.status !== 'revoked' && conn.status !== 'error') {
               conn.status = 'disconnected';
               hostStatuses.set(conn.hostPin, { status: 'disconnected' });
             }
             failBeforeReady(new Error(conn.error ?? 'Connection to host computer closed.'));
+            if (wasActive) options.onHostCleared?.(conn.hostPin, reason);
             emitChanged();
           }
         });
@@ -711,12 +744,22 @@ export async function createComputerRemoteClient(options: {
       }
     },
 
+    disconnectHost(hostPin: string): ComputerClientSnapshot {
+      const existing = connections.get(hostPin);
+      if (existing) closeConnection(existing, new Error('Disconnected from host computer.'));
+      hostStatuses.set(hostPin, { status: 'disconnected' });
+      options.onHostCleared?.(hostPin, 'disconnected');
+      emitChanged();
+      return snapshot();
+    },
+
     async removeHost(hostPin: string): Promise<ComputerClientSnapshot> {
       const existing = connections.get(hostPin);
       if (existing) closeConnection(existing, new Error('Removed paired host.'));
       hostStatuses.delete(hostPin);
       state.pairedHosts = state.pairedHosts.filter((item) => item.hostPin !== hostPin);
       await persist();
+      options.onHostCleared?.(hostPin, 'removed');
       emitChanged();
       return snapshot();
     },
@@ -757,7 +800,12 @@ export async function createComputerRemoteClient(options: {
       hostPin: string,
       appSessionId: string,
       afterSeq?: number,
-    ): Promise<{ generation: string; seq: number; replayed: ComputerSessionEvent[] }> {
+    ): Promise<{
+      generation: string;
+      seq: number;
+      replayed: ComputerSessionEvent[];
+      awaitingHostApproval?: boolean;
+    }> {
       const reply = await request(
         hostPin,
         {
@@ -768,7 +816,14 @@ export async function createComputerRemoteClient(options: {
         },
         'session.subscribed',
       );
-      return { generation: reply.generation, seq: reply.seq, replayed: reply.replayed };
+      return {
+        generation: reply.generation,
+        seq: reply.seq,
+        replayed: reply.replayed,
+        ...(reply.awaitingHostApproval !== undefined
+          ? { awaitingHostApproval: reply.awaitingHostApproval }
+          : {}),
+      };
     },
 
     unsubscribeSession(hostPin: string, appSessionId: string): void {
@@ -778,7 +833,12 @@ export async function createComputerRemoteClient(options: {
       }
     },
 
-    async sendMessage(hostPin: string, appSessionId: string, text: string): Promise<void> {
+    async sendMessage(
+      hostPin: string,
+      appSessionId: string,
+      text: string,
+      clientMessageId?: string,
+    ): Promise<void> {
       await request(
         hostPin,
         {
@@ -786,6 +846,7 @@ export async function createComputerRemoteClient(options: {
           requestId: crypto.randomUUID(),
           appSessionId,
           text,
+          ...(clientMessageId !== undefined ? { clientMessageId } : {}),
         },
         'session.send.result',
       );

@@ -1,5 +1,6 @@
 import { useLayoutEffect } from 'react';
-import { shallowEqual, useStoreDispatch, useStoreSelector } from './useStore';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
+import { shallowEqual, useStoreApi, useStoreDispatch, useStoreSelector } from './useStore';
 import { loadSessionHistory } from '../lib/commands';
 import { transcriptRehydrationLimit } from '../lib/transcriptStoreMemory';
 
@@ -14,6 +15,7 @@ const pendingInitialHistory = new Set<string>();
 // frame first.
 export function useSessionHistory(appSessionId: string | null): void {
   const dispatch = useStoreDispatch();
+  const store = useStoreApi();
   const { loaded, restore } = useStoreSelector(
     (state) => ({
       loaded: appSessionId ? state.historyLoaded[appSessionId] : false,
@@ -30,6 +32,17 @@ export function useSessionHistory(appSessionId: string | null): void {
     pendingInitialHistory.add(appSessionId);
     queueMicrotask(() => pendingInitialHistory.delete(appSessionId));
     dispatch({ type: 'SESSION_RESTORE_START', appSessionId });
-    loadSessionHistory(appSessionId, undefined, transcriptRehydrationLimit(restore));
-  }, [appSessionId, loaded, restore, dispatch]);
+    const limit = transcriptRehydrationLimit(restore);
+    if (isRemoteSessionId(appSessionId)) {
+      void import('../features/remote/remoteHistory').then(({ loadRemoteSessionHistoryPage }) =>
+        loadRemoteSessionHistoryPage(dispatch, appSessionId, {
+          ...(limit !== undefined ? { limit } : {}),
+          mode: 'replace',
+          isCurrent: () => Object.hasOwn(store.getState().remoteSessions, appSessionId),
+        }),
+      );
+      return;
+    }
+    loadSessionHistory(appSessionId, undefined, limit);
+  }, [appSessionId, loaded, restore, dispatch, store]);
 }

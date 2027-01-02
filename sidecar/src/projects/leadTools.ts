@@ -906,6 +906,9 @@ export function leadTools(
         `No signed-in harness offers ${model}. check_limits lists each one’s models.`,
       );
     const record = current();
+    const workers = new Map(
+      record.tasks.flatMap(({ workers }) => workers.map((worker) => [worker.id, worker] as const)),
+    );
     const placed = placeWork(record, {
       taskId: task.id,
       shape,
@@ -918,9 +921,12 @@ export function leadTools(
       performance: (offering, level) => {
         const entries = (port.benchmarkEntries?.() ?? []).filter((entry) => {
           const route = entry.workerId ? record.dispatch?.routes[entry.workerId] : undefined;
+          const worker = entry.workerId ? workers.get(entry.workerId) : undefined;
+          if (worker && (worker.harness !== entry.agent || worker.modelId !== entry.model))
+            return false;
           return comparableBenchmark(
             entry,
-            route,
+            route && { ...route, assignmentId: worker?.assignmentId },
             shape.kind,
             level,
             offering.harness,

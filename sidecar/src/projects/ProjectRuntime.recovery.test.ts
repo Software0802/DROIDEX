@@ -15,6 +15,7 @@ import {
 import { testLimits, toolCaller } from '../testing/leadToolFixture.js';
 import { initWorktreeRepo, projectRuntime } from '../testing/projectRuntimeFixture.js';
 import { createProjectCommandHandler } from './bridge.js';
+import { comparableBenchmark } from './modelBenchmark.js';
 
 const goal = 'Add a CHANGELOG entry and a test for it';
 const task = {
@@ -237,7 +238,7 @@ test('after two crashes at the strongest level the lead decides how to continue'
 
 test('a worker that crashes twice retries once, then a stronger model takes over after rescue', async (t) => {
   const p = await twoHarnessProject(t);
-  const { h, call, lead, first, record, worker, workerTools } = p;
+  const { h, call, lead, first, record, runtime, id, worker, workerTools } = p;
   const t1 = worker('T1');
   assert.ok(t1.worktree && t1.appSessionId);
   await (
@@ -347,6 +348,35 @@ test('a worker that crashes twice retries once, then a stronger model takes over
     status: 'done',
     message: 'T1 done',
   });
+  const [crashed, upgraded] = runtime.benchmarks
+    .entries(id)
+    .filter((entry) => entry.taskId === 'T1');
+  assert.ok(crashed && upgraded);
+  assert.deepEqual(
+    [
+      crashed.agent,
+      crashed.model,
+      crashed.outcome,
+      crashed.reworkCount,
+      crashed.qualityReworkCount,
+    ],
+    ['codex', 'test-model', 'failed', 0, 0],
+  );
+  assert.deepEqual(
+    [upgraded.agent, upgraded.model, upgraded.outcome, upgraded.reworkCount],
+    ['droid', 'model-default', 'success', 0],
+  );
+  const savedRoute = record().dispatch?.routes[resumed.id];
+  const route = savedRoute && { ...savedRoute, assignmentId: resumed.assignmentId };
+  assert.equal(
+    comparableBenchmark(crashed, route, 'implement', 'high', 'codex', 'test-model'),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(upgraded, route, 'implement', 'high', 'droid', 'model-default'),
+    true,
+    JSON.stringify({ upgraded, route }),
+  );
   await (
     await workerTools(worker('T2').appSessionId)
   )('report', {
@@ -460,8 +490,37 @@ test('running out of allowance continues once in the same checkout even if the o
     /Continued the release notes\./,
   );
   assert.equal(record().tasks[0].workers.length, 1);
-  assert.match(record().dispatch?.routes[current.id]?.modelWhy ?? '', /Codex ran out of allowance/);
+  const savedRoute = record().dispatch?.routes[current.id];
+  const route = savedRoute && { ...savedRoute, assignmentId: current.assignmentId };
+  assert.match(route?.modelWhy ?? '', /Codex ran out of allowance/);
+  assert.equal(route?.level, 'medium');
+  assert.equal(route?.servedLevel, 'high');
   assert.deepEqual(record().waiting, []);
+  await (
+    await workerTools(current.appSessionId)
+  )('report', { status: 'done', message: 'T1 done' });
+  const [spent, continued] = runtime.benchmarks
+    .entries(id)
+    .filter((entry) => entry.taskId === 'T1');
+  assert.ok(spent && continued);
+  assert.deepEqual([spent.agent, spent.model, spent.reworkCount], ['codex', 'test-model', 0]);
+  assert.deepEqual(
+    [continued.agent, continued.model, continued.outcome, continued.reworkCount],
+    ['droid', 'model-default', 'success', 0],
+  );
+  assert.equal(
+    comparableBenchmark(spent, route, 'implement', 'high', 'codex', 'test-model'),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(continued, route, 'implement', 'medium', 'droid', 'model-default'),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(continued, route, 'implement', 'high', 'droid', 'model-default'),
+    true,
+    JSON.stringify({ continued, route }),
+  );
 });
 
 test('ending a paused worker while its replacement is being selected cancels the replacement', async (t) => {
@@ -499,10 +558,8 @@ test('ending a paused worker while its replacement is being selected cancels the
 });
 
 test('a queued restart with spent allowance keeps its branch and starts a single replacement', async (t) => {
-  const { h, runtime, projects, id, call, worker, spendCodex, record } = await twoHarnessProject(
-    t,
-    { named: false },
-  );
+  const { h, runtime, projects, id, call, worker, workerTools, spendCodex, record } =
+    await twoHarnessProject(t, { named: false });
   const before = worker('T1');
   const { worktree, branch } = before;
   assert.ok(worktree && branch);
@@ -542,6 +599,19 @@ test('a queued restart with spent allowance keeps its branch and starts a single
   assert.equal(worker('T1').worktree, worktree);
   assert.equal(await readFile(path, 'utf8'), 'Queued uncommitted release notes');
   assert.equal(record().tasks[0].workers.length, 1);
+  await (
+    await workerTools(worker('T1').appSessionId)
+  )('report', { status: 'done', message: 'T1 done' });
+  const continued = runtime.benchmarks.entries(id).findLast((entry) => entry.taskId === 'T1');
+  const savedRoute = record().dispatch?.routes[before.id];
+  const route = savedRoute && { ...savedRoute, assignmentId: worker('T1').assignmentId };
+  assert.ok(continued);
+  assert.equal(continued.outcome, 'success');
+  assert.equal(
+    comparableBenchmark(continued, route, 'implement', 'high', 'droid', 'model-default'),
+    true,
+    JSON.stringify({ continued, route }),
+  );
 });
 
 test('a rescue that ends its turn without a report is closed, and a move that cannot start leaves the worker as it was', async (t) => {

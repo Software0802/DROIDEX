@@ -954,6 +954,7 @@ export async function createComputerRemoteHost(options: {
         canDecide:
           peer.deviceId !== undefined &&
           (await options.canDecide?.(peer.deviceId, session.cwd)) === true,
+        hostGeneration: approvalHost.hostGeneration,
       })),
     );
     // Checked after the await, so a session unshared meanwhile is not listed.

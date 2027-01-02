@@ -537,8 +537,8 @@ function createComputerRemote(options) {
               : {}),
           });
         } catch (error) {
-          if (error?.code === 'decision_authorization_required')
-            return { authorizationRequired: true };
+          // An error keeps only its message over IPC, so the host's reason goes back as data.
+          if (error?.code) return { refused: error.code };
           throw error;
         }
       },
@@ -553,8 +553,8 @@ function createComputerRemote(options) {
             answers: Array.isArray(payload?.answers) ? payload.answers : [],
           });
         } catch (error) {
-          if (error?.code === 'decision_authorization_required')
-            return { authorizationRequired: true };
+          // An error keeps only its message over IPC, so the host's reason goes back as data.
+          if (error?.code) return { refused: error.code };
           throw error;
         }
       },

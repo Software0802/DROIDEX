@@ -117,7 +117,14 @@ function privateConnection(
   };
 }
 
-export function ComputerRemoteSection() {
+export function ComputerRemoteSection({
+  returnFocusTo,
+  onWorkspaceAccess,
+}: {
+  /** The paired computer whose access page was just left. */
+  returnFocusTo?: string | undefined;
+  onWorkspaceAccess: (device: { id: string; name: string }) => void;
+}) {
   const { state, busy, error, run, setError } = useComputerRemote();
   const [dialog, setDialog] = useState<ComputerRemoteDialogTarget | null>(null);
   const [tailscale, setTailscale] = useState<ComputerRemoteTailscale | null>(null);
@@ -357,6 +364,18 @@ export function ComputerRemoteSection() {
                 label={device.name}
                 description={lastConnected(device.lastSeenAt, device.pairedAt)}
               >
+                {windows && (
+                  <Button
+                    size="sm"
+                    autoFocus={returnFocusTo === device.id}
+                    aria-label={`Workspace access for ${device.name}`}
+                    onClick={() => {
+                      onWorkspaceAccess(device);
+                    }}
+                  >
+                    Workspace access
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   aria-label={`Revoke ${device.name}`}

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { RemoteState } from '../../packages/remote/src/desktop';
 import { RemoteIntro } from '../features/remote/RemoteIntro';
 import { useRemoteAccess } from '../features/remote/useRemoteAccess';
@@ -12,6 +12,8 @@ import { RelaySection } from './RemoteRelay';
 import { SettingFold } from './settingsKit';
 import { Card } from './ui/Card';
 import { SectionHeader } from './ui/SectionHeader';
+
+const ComputerRemoteWorkspaceAccess = lazy(() => import('./ComputerRemoteWorkspaceAccess'));
 
 type RemoteView = 'intro' | 'setup' | 'management';
 
@@ -35,10 +37,30 @@ export function RemoteSettings() {
   );
   const [started, setStarted] = useState(deepLinked);
   const [introOpen, setIntroOpen] = useState(false);
+  const [access, setAccess] = useState<{ id: string; name: string; open: boolean } | null>(null);
+  if (access?.open)
+    return (
+      <Suspense fallback={null}>
+        <ComputerRemoteWorkspaceAccess
+          device={access}
+          onBack={() => {
+            setAccess({ ...access, open: false });
+          }}
+        />
+      </Suspense>
+    );
+  const computers = (
+    <ComputerRemoteSection
+      returnFocusTo={access?.id}
+      onWorkspaceAccess={(device) => {
+        setAccess({ ...device, open: true });
+      }}
+    />
+  );
   if (!state)
     return (
       <div className="relative flex flex-col gap-6">
-        <ComputerRemoteSection />
+        {computers}
         {error && (
           <p className="text-body text-danger" role="alert">
             {error}
@@ -55,7 +77,7 @@ export function RemoteSettings() {
   else if (isNew) view = 'intro';
   return (
     <div className="relative flex flex-col gap-6">
-      <ComputerRemoteSection />
+      {computers}
       {view !== 'intro' && <SectionHeader title="Phone & browser" />}
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.div

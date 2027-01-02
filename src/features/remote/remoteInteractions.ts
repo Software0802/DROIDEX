@@ -1,16 +1,34 @@
 import type {
+  ComputerA4ErrorCode,
   RemoteApprovalEvent,
-  RemoteQuestionEvent,
+  RemoteInteractionRespondResult,
   RemoteInteractionSettlement,
+  RemoteQuestionAnswer,
+  RemoteQuestionEvent,
 } from '../../../packages/remote/src/computerA4';
+import { desktopApi } from '../../lib/desktop';
+
+/** What this computer sent, kept so the receipt can say it. */
+export type RemoteReply =
+  | { decision: 'allow_once' | 'deny' }
+  | { answers: RemoteQuestionAnswer[]; text: string };
 
 export type RemoteInteraction = (RemoteApprovalEvent | RemoteQuestionEvent) & {
   settlement?: RemoteInteractionSettlement;
+  /** A reply on its way to the host. */
+  sending?: RemoteReply;
+  /** The reply the host applied. */
+  applied?: RemoteReply;
+  /** The host could not confirm the last reply; the request may still be open. */
+  failed?: true;
+  /** The host says this computer may not decide. */
+  denied?: true;
 };
+
 const empty: readonly RemoteInteraction[] = [];
 const entries = new Map<string, readonly RemoteInteraction[]>();
 const listeners = new Set<() => void>();
-type AnswerDraft = Record<number, { selected: string[]; custom: string }>;
+export type AnswerDraft = Record<number, { selected: string[]; custom: string }>;
 const answerDrafts = new Map<string, AnswerDraft>();
 const answerKey = (key: string, item: RemoteInteraction) =>
   JSON.stringify([key, item.hostGeneration, item.requestId]);
@@ -28,7 +46,9 @@ const notify = () => {
 };
 export const subscribeRemoteInteractions = (listener: () => void) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 };
 export const getRemoteInteractions = (key: string) => entries.get(key) ?? empty;
 
@@ -72,43 +92,60 @@ function isInteraction(value: unknown, session: string): value is RemoteInteract
     );
   return false;
 }
+
+const sameRequest = (a: RemoteInteraction, b: { requestId: string; hostGeneration: string }) =>
+  a.requestId === b.requestId && a.hostGeneration === b.hostGeneration;
+
+/** A request the host no longer lists, closed while this computer was not told how. */
+function closed(item: RemoteInteraction, status: 'expired' | 'cancelled'): RemoteInteraction {
+  return {
+    ...item,
+    settlement: {
+      appSessionId: item.appSessionId,
+      requestId: item.requestId,
+      hostGeneration: item.hostGeneration,
+      status,
+      settledBy: 'system',
+      decision: status,
+      settledAt: status === 'expired' ? item.expiresAt : Date.now(),
+    },
+  };
+}
+
 export function replaceRemoteInteractions(
   key: string,
   session: string,
   approvals: unknown[],
   questions: unknown[],
 ) {
-  const next = [...approvals, ...questions].filter((item): item is RemoteInteraction =>
+  const pending = [...approvals, ...questions].filter((item): item is RemoteInteraction =>
     isInteraction(item, session),
   );
-  const preserved = getRemoteInteractions(key).filter(
-    (item) =>
-      item.type === 'remote.question.requested' &&
-      !next.some(
-        (pending) =>
-          pending.requestId === item.requestId && pending.hostGeneration === item.hostGeneration,
-      ) &&
-      Object.values(getRemoteAnswerDraft(key, item)).some(
-        (answer) => answer.selected.length > 0 || answer.custom.trim(),
-      ),
-  );
+  const previous = getRemoteInteractions(key);
+  const gone = previous
+    .filter((item) => !pending.some((next) => sameRequest(next, item)))
+    .map((item) =>
+      item.settlement ? item : closed(item, item.expiresAt <= Date.now() ? 'expired' : 'cancelled'),
+    );
   entries.set(key, [
-    ...next,
-    ...preserved.map((item) => ({
-      ...item,
-      settlement: item.settlement ?? {
-        appSessionId: session,
-        requestId: item.requestId,
-        hostGeneration: item.hostGeneration,
-        status: 'cancelled' as const,
-        settledBy: 'system' as const,
-        decision: 'closed',
-        settledAt: Date.now(),
-      },
-    })),
+    ...gone,
+    ...pending.map((item) => ({ ...previous.find((old) => sameRequest(old, item)), ...item })),
   ]);
   notify();
 }
+
+function update(
+  key: string,
+  request: { requestId: string; hostGeneration: string },
+  change: (item: RemoteInteraction) => RemoteInteraction,
+): void {
+  entries.set(
+    key,
+    getRemoteInteractions(key).map((item) => (sameRequest(item, request) ? change(item) : item)),
+  );
+  notify();
+}
+
 export function applyRemoteInteraction(key: string, session: string, value: unknown): void {
   if (isInteraction(value, session)) {
     const old = getRemoteInteractions(key);
@@ -142,13 +179,66 @@ export function applyRemoteInteraction(key: string, session: string, value: unkn
     typeof settlement.settledAt !== 'number'
   )
     return;
-  entries.set(
-    key,
-    getRemoteInteractions(key).map((item) =>
-      item.requestId === settlement.requestId && item.hostGeneration === settlement.hostGeneration
-        ? { ...item, settlement: settlement as RemoteInteractionSettlement }
-        : item,
-    ),
-  );
+  const settled = settlement as RemoteInteractionSettlement;
+  update(key, settled, (item) => ({ ...item, settlement: settled }));
+}
+
+/** Drops receipts once the chat has moved on, keeping what is still open. */
+export function clearRemoteReceipts(key: string): void {
+  const items = getRemoteInteractions(key);
+  const open = items.filter((item) => !item.settlement);
+  if (open.length === items.length) return;
+  entries.set(key, open);
   notify();
+}
+
+type Refusal = { refused: ComputerA4ErrorCode };
+
+export async function respondToRemoteInteraction(
+  key: string,
+  hostPin: string,
+  item: RemoteInteraction,
+  reply: RemoteReply,
+): Promise<void> {
+  const api = desktopApi();
+  const current = getRemoteInteractions(key).find((entry) => sameRequest(entry, item));
+  if (!api || !current || current.sending || current.settlement) return;
+  update(key, item, (entry) => ({ ...entry, sending: reply, failed: undefined }));
+  const target = {
+    appSessionId: item.appSessionId,
+    interactionRequestId: item.requestId,
+    hostGeneration: item.hostGeneration,
+  };
+  let result: RemoteInteractionRespondResult | Refusal | null = null;
+  try {
+    result =
+      'decision' in reply
+        ? await api.respondComputerRemoteApproval(hostPin, {
+            ...target,
+            decision: reply.decision,
+          })
+        : await api.respondComputerRemoteQuestion(hostPin, {
+            ...target,
+            cancelled: false,
+            answers: reply.answers,
+          });
+  } catch {
+    // Unknown whether it reached the host: offer it again, which settles only once.
+  }
+  update(key, item, (entry) => {
+    const idle = { ...entry, sending: undefined };
+    if (!result) return { ...idle, failed: true };
+    if ('refused' in result) {
+      if (result.refused === 'decision_authorization_required') return { ...idle, denied: true };
+      if (result.refused === 'interaction_expired') return closed(idle, 'expired');
+      if (result.refused === 'interaction_replaced' || result.refused === 'interaction_not_found')
+        return idle.settlement ? idle : closed(idle, 'cancelled');
+      return { ...idle, failed: true };
+    }
+    return {
+      ...idle,
+      settlement: result.settlement,
+      ...(result.applied ? { applied: reply } : {}),
+    };
+  });
 }

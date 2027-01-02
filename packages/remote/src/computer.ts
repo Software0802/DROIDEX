@@ -163,6 +163,8 @@ export interface SharedSessionSummary {
   awaitingSignIn?: boolean;
   /** Whether the host currently lets this computer approve and answer in this chat. */
   canDecide?: boolean;
+  /** The host's run, which ends every grant; sent with `canDecide`. */
+  hostGeneration?: string;
   updatedAt: number;
   createdAt: number;
 }

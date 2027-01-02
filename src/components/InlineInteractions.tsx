@@ -1,5 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { isRemoteSessionId } from '../../packages/remote/src/computer';
+import {
+  getRemoteInteractions,
+  subscribeRemoteInteractions,
+} from '../features/remote/remoteInteractions';
 import { useStoreSelector } from '../hooks/useStore';
 import type { QuestionSurface } from './AskUserInline';
 
@@ -8,6 +12,7 @@ const PermissionInline = lazy(() => import('./PermissionInline'));
 const AskUserInline = lazy(() => import('./AskUserInline'));
 const SecretInline = lazy(() => import('./secrets/SecretInline'));
 const RemoteConnectionBand = lazy(() => import('../features/remote/RemoteConnectionBand'));
+const RemoteInteractionCards = lazy(() => import('../features/remote/RemoteInteractionCards'));
 
 /**
  * The cards a chat shows while it is blocked on the user: a plan to approve, an
@@ -37,12 +42,16 @@ export default function InlineInteractions({
   questionSurface?: QuestionSurface;
 }) {
   const remoteSession = isRemoteSessionId(appSessionId);
-  const pending = useStoreSelector((current) => {
+  // A request on another computer can arrive with no change to the store.
+  const remoteAsked = useSyncExternalStore(subscribeRemoteInteractions, () =>
+    remoteSession && appSessionId ? getRemoteInteractions(appSessionId).length > 0 : false,
+  );
+  const blocked = useStoreSelector((current) => {
     if (!appSessionId) return false;
     if (remoteSession) {
       const remote = current.remoteSessions[appSessionId];
       const hostLink = remote ? current.remoteHosts[remote.hostPin] : undefined;
-      return Boolean(hostLink && hostLink.status !== 'connected');
+      return Boolean(remote?.awaitingHostApproval || (hostLink && hostLink.status !== 'connected'));
     }
     return (
       Boolean(current.pendingPermissions[appSessionId]?.length) ||
@@ -50,6 +59,7 @@ export default function InlineInteractions({
       Boolean(current.pendingSecrets[appSessionId]?.length)
     );
   });
+  const pending = blocked || remoteAsked;
   const [askedSessionId, setAskedSessionId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,6 +72,7 @@ export default function InlineInteractions({
     return (
       <Suspense fallback={null}>
         <RemoteConnectionBand appSessionId={appSessionId} />
+        <RemoteInteractionCards appSessionId={appSessionId} />
       </Suspense>
     );
   }

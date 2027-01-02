@@ -1,6 +1,7 @@
 import type {
   RemoteApprovalEvent,
   RemoteQuestionEvent,
+  ComputerA4ErrorCode,
   RemoteInteractionRespondResult,
   RemoteQuestionAnswer,
 } from '../../packages/remote/src/computerA4';
@@ -665,7 +666,7 @@ export interface DroidexApi {
       decision: string;
       persistRule?: boolean;
     },
-  ) => Promise<RemoteInteractionRespondResult | { authorizationRequired: true }>;
+  ) => Promise<RemoteInteractionRespondResult | { refused: ComputerA4ErrorCode }>;
   respondComputerRemoteQuestion: (
     hostPin: string,
     input: {
@@ -675,7 +676,7 @@ export interface DroidexApi {
       cancelled: boolean;
       answers: RemoteQuestionAnswer[];
     },
-  ) => Promise<RemoteInteractionRespondResult | { authorizationRequired: true }>;
+  ) => Promise<RemoteInteractionRespondResult | { refused: ComputerA4ErrorCode }>;
   onComputerRemoteSessions: (
     handler: (hostSessions: ComputerRemoteHostSessions[]) => void,
   ) => () => void;

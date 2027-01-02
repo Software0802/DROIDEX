@@ -1,6 +1,6 @@
 import { ProjectLeadContinuity } from './ProjectLeadContinuity.js';
 import { randomUUID } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -17,7 +17,6 @@ import {
   type ProviderStatus,
   type ServerEvent,
   type SessionQuestion,
-  type SessionSummary,
   type TranscriptEvent,
   type WorkerRoute,
 } from '@droidex/protocol';
@@ -33,16 +32,18 @@ import type { PrWatchPort } from '../pullRequests/prWatchTools.js';
 import type { PrWatchService } from '../pullRequests/PrWatchService.js';
 import { sessionFilePath } from '../history.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
-import { readProviderTranscript } from '../providers/ProviderTranscriptFile.js';
 import type { ProjectReview } from '../SessionInteractions.js';
 import type { SessionManager } from '../SessionManager.js';
-import { parseTranscriptLines } from '../sessionTranscript.js';
 import { DispatchDesk } from './DispatchDesk.js';
 import { limitReset } from './dispatchQuota.js';
 import { drawingCanvas, ProjectDesigns, type DesignStudio } from './designTasks.js';
-import { roomFor } from './dispatchRouting.js';
-import { addStop } from './dispatchStops.js';
-import { failureOffer, moveChoices, moveTargets } from './failureOffers.js';
+import {
+  failureOffer,
+  moveChoices,
+  movedWorkerRoute,
+  moveTargets,
+  queuedStopRecord,
+} from './failureOffers.js';
 import { parseBrief, parsePlan, PROJECT_PROSE_GUIDE } from './formats.js';
 import { modelChoice } from './leadModel.js';
 import {
@@ -71,7 +72,9 @@ import {
   workerModel,
   type LeadToolPort,
 } from './leadTools.js';
-import { leadWords } from './leadWords.js';
+import { leadWords, questionSummary, readWorkerTranscript } from './leadWords.js';
+import { workerLaunchBenchmark } from './modelBenchmark.js';
+import { ModelBenchmarkTracker } from './ModelBenchmarkTracker.js';
 import { mergesElsewhere } from './mergeBases.js';
 import { parsePortRange, portRangeEnv, PortRanges, type PortRange } from './portRanges.js';
 import { cleanupResourceEnv, registerProjectCheckout } from './projectCleanupResources.js';
@@ -94,7 +97,6 @@ import {
   type NewProject,
   type ProjectService,
 } from './ProjectService.js';
-import { fromProject } from './projectPreferences.js';
 import { errorMessage } from './projectTools.js';
 import { privateState, TIDY_HEADING, type LeadStatePacket } from './projectMessages.js';
 import { readProjectStart } from './projectStartPack.js';
@@ -229,6 +231,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   >();
   private readonly gh: GhRunner = ghRunner();
   readonly designs: ProjectDesigns;
+  readonly benchmarks: ModelBenchmarkTracker;
 
   constructor(
     private readonly projects: ProjectService,
@@ -246,6 +249,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     prWatch?.setProjectCurrent?.(continuation.current);
     prWatch?.setProjectHead?.(continuation.head);
     this.designs = new ProjectDesigns(projects, studio, library);
+    this.benchmarks = new ModelBenchmarkTracker(projects, () => this.sessions, library);
     this.mergedWorktrees = new MergedWorktreeCleanup({
       projects,
       removeProjectWorktree: (cwd, root, check) => manager.removeProjectWorktree(cwd, root, check),
@@ -304,6 +308,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   async start(): Promise<void> {
     // Until history has loaded, a chat that ran looks like one that never existed.
     await this.manager.whenSessionsKnown();
+    this.benchmarks.start();
     await this.projects.reconcileStarts((task) => this.startEvidence(task));
     for (const { id } of this.projects.list()) {
       for (const task of workersOf(this.projects.find(id)?.tasks ?? []))
@@ -395,6 +400,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     this.unsubscribeLeads();
     this.queue.close();
     this.desk.close();
+    this.benchmarks.close();
     for (const key of this.portRanges.keys()) this.releaseUnusedRange(key, false);
   }
 
@@ -495,6 +501,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       generation: this.leadGeneration(projectId) + (replaced ? 1 : 0),
     });
     if (!previous?.appSessionId || previous.appSessionId === lead.appSessionId) return;
+    this.benchmarks.noteLeadReplaced(projectId, previous.appSessionId);
     this.prWatch?.remove(previous.appSessionId);
     // The interrupt drops what the user typed and the old lead has not taken, so the new lead gets it.
     for (const text of this.sessions.pendingSteers(previous.appSessionId))
@@ -529,6 +536,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   /** Session events that free a lead for its next wake or change what a worker is asking. */
   observe(event: ServerEvent): void {
     if (this.closed) return;
+    this.benchmarks.observe(event);
     switch (event.type) {
       case 'session.closed':
         this.retireReviews(event.appSessionId);
@@ -1360,6 +1368,12 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
               label: task.label,
               queue: false,
               actionText: brief.content,
+              benchmark: workerLaunchBenchmark(
+                spec.title,
+                parsedBrief.value.fields['may touch'],
+                spec.assumptions,
+                spec.dependsOn,
+              ),
             },
             previous: task,
             planVersion: plan.version,
@@ -1375,8 +1389,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         if (!isCurrent()) return;
         this.failed(projectId, `Could not start queued worker ${id}: ${String(error)}`);
         const reason = errorMessage(error);
+        const failReason = `Could not start after waiting in the queue: ${reason}`;
+        this.benchmarks.noteWorkerFailure(projectId, id, workerId, assignmentId, failReason);
         await this.projects.releaseWorker(projectId, workerId, 'paused', task, {
-          pauseReason: `Could not start after waiting in the queue: ${reason}`,
+          pauseReason: failReason,
         });
         const paused = this.pausedWorker(projectId, id, workerId);
         if (!isCurrent() || paused?.assignmentId !== assignmentId) return;
@@ -1398,40 +1414,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   ): Promise<void> {
     const offerings = await this.desk.offerings();
     const settings = await this.projects.dispatch.read(offerings);
-    const record = this.projects.find(projectId);
-    const route = record?.dispatch?.routes[worker.id];
-    const { kind = 'implement', level = 'high', levelBy, modelBy, basis, redo } = route ?? {};
-    const { harness, modelId, queuedLaunch } = worker;
-    const design = record?.tasks.find((t) => t.id === taskId)?.design && (true as const);
     await this.projects.releaseWorker(projectId, worker.id, 'stopped', worker);
     await this.projects.changeStops(projectId, (record) => ({
-      record: addStop(record, {
-        taskId,
-        shape: {
-          kind,
-          level,
-          ...(basis && { basis }),
-          ...(levelBy === 'strongest-asked' && { asked: true }),
-          ...(redo && { redo: { ...redo, level } }),
-          ...(design && { design }),
-        },
-        // Without a route it was queued by 1.8.4 or earlier, which was told where to run it.
-        ...((!route || modelBy === 'named-model' || modelBy === 'named-harness') && {
-          named: {
-            harness,
-            ...(modelBy !== 'named-harness' && { model: modelId }),
-            profile: queuedLaunch?.profile,
-            ...fromProject(record, { kind, design }, harness, modelId),
-          },
-        }),
-        result: {
-          level,
-          cause: 'spent',
-          spent: { harness, resetsAt },
-          room: roomFor(level, settings.levels, offerings),
-        },
-        now: Date.now(),
-      }),
+      record: queuedStopRecord(record, { taskId, worker, resetsAt, settings, offerings }),
     }));
   }
 
@@ -2152,6 +2137,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           (nativeRequest &&
             this.reviews.get(nativeRequest.requestId)?.appSessionId === nativeRequest.appSessionId),
       );
+    this.benchmarks.noteLeadDeliver(projectId, wakes, autoFix);
     const receipt = await this.wakeLead(
       projectId,
       record.lead,
@@ -2162,6 +2148,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       wakes,
     );
     const boundId = this.noteLeadBinding(projectId);
+    this.benchmarks.noteLeadDeliverResult(projectId, receipt);
     if (receipt.status === 'unknown' && boundId && record.lead.appSessionId === boundId)
       await this.manager.appendStoredStatus(boundId, receipt.error).catch((error: unknown) => {
         this.failed(projectId, errorMessage(error));
@@ -2307,6 +2294,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       worker: (workerId, appSessionId) => this.worker(projectId, workerId, appSessionId),
       workerChanges: readWorktreeChanges,
       startWorker: (input, bind) => this.startWorker(projectId, input, bind, isCurrent),
+      onWorkerCancelled: (taskId, worker) => {
+        this.benchmarks.noteWorkerCancelled(projectId, taskId, worker);
+      },
       messageWorker: (appSessionId, message) => {
         const assignmentId = this.findWorker(appSessionId)?.worker.assignmentId;
         return this.messageWorker(
@@ -2456,6 +2446,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       throw new Error(`Close ${input.taskId}'s previous worker chat before restarting.`);
     const task = record.tasks.find((t) => t.id === input.taskId);
     const existing = task?.workers.find((w) => w.id === input.workerId);
+    this.benchmarks.noteWorkerLaunch(projectId, input);
     let created: Awaited<ReturnType<typeof createMemberWorkspace>> | undefined;
     let worktreeRegistration: Awaited<ReturnType<typeof registerProjectCheckout>> | undefined;
     let started = false;
@@ -2489,6 +2480,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         // Cut the branch after its prerequisites land, from the updated integration checkout.
         const queued = { ports: null };
         await bindWorkspace(queued);
+        started = true;
         return queued;
       }
       if (existing?.worktree || input.restart) {
@@ -2568,7 +2560,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     } finally {
       this.startingWorkers.delete(key);
       this.releaseUnusedPorts(projectId);
-      if (!started) await removeUnstartedWorktree();
+      if (!started) {
+        this.benchmarks.noteWorkerLaunchAborted(projectId, input.workerId);
+        await removeUnstartedWorktree();
+      }
     }
   }
 
@@ -2827,6 +2822,13 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     const { appSessionId, modelId } = worker;
     const wakeAt = unattendedReset(this.projects.find(projectId), failure);
     if (wakeAt !== undefined) {
+      this.benchmarks.noteWorkerWaitingOnLimit(
+        projectId,
+        taskId,
+        worker.id,
+        worker.assignmentId,
+        failure.summary,
+      );
       const taskName = taskTitle ? `${taskTitle} (${taskId})` : taskId;
       const title = worker.title ?? taskTitle;
       const workerName = title ? `${title} (${worker.id})` : worker.id;
@@ -2845,6 +2847,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
     }
     const key = workspaceKey(projectId, worker.id);
     const retry = failure.kind === 'crash' && !this.retried.has(key);
+    this.benchmarks.noteWorkerFailure(
+      projectId,
+      taskId,
+      worker.id,
+      worker.assignmentId,
+      failure.summary,
+      retry && Boolean(modelId),
+    );
     await this.endWorker(projectId, worker, failure.summary);
     if (retry && modelId) {
       this.retried.add(key);
@@ -2860,6 +2870,14 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         // The task still pauses for the user, who sees why it stopped.
         console.warn(`Could not restart ${taskId} after it crashed:`, error);
       }
+      this.benchmarks.noteWorkerFailure(
+        projectId,
+        taskId,
+        worker.id,
+        worker.assignmentId,
+        failure.summary,
+        false,
+      );
     }
     const stopped: WorkerFailure = {
       harness: failure.harness,
@@ -2976,6 +2994,12 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
           ...launch,
           queue: isBlocked(tasks, task, latestRecord.conditions),
           restart: true,
+          benchmark: workerLaunchBenchmark(
+            task.title,
+            parsed.value.fields['may touch'],
+            task.assumptionsSnapshot,
+            task.dependsOn,
+          ),
         },
         previous: worker,
         route,
@@ -3218,34 +3242,17 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       taskId,
       run,
       launch,
-      this.movedRoute(projectId, workerId, info, launch.model),
+      movedWorkerRoute(
+        this.projects.find(projectId),
+        workerId,
+        info.available ? info.models : undefined,
+        launch.model,
+      ),
     );
     if (!started) throw new Error(`${taskId} could not start on ${name} now. Try again.`);
     this.retried.delete(workspaceKey(projectId, workerId));
     await this.projects.settleWaiting(projectId, waitingId);
     await this.projects.movePlannedHarness(projectId, taskId, harness);
-  }
-
-  private movedRoute(
-    projectId: string,
-    workerId: string,
-    info: Awaited<ReturnType<ProjectRuntime['harness']>>,
-    modelId: string,
-  ): WorkerRoute | undefined {
-    const before = this.projects.find(projectId)?.dispatch?.routes[workerId];
-    if (!before) return undefined;
-    const model = info.available ? catalogModel(info.models, modelId)?.displayName : undefined;
-    const modelWhy = `You moved it here after it stopped on ${before.model}.`;
-    return {
-      ...before,
-      allowance: undefined,
-      servedLevel: undefined,
-      modelBy: 'moved',
-      model: model ?? modelId,
-      modelWhy,
-      others: [],
-      at: Date.now(),
-    };
   }
 
   private rescueOf(appSessionId: string) {
@@ -3399,7 +3406,10 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   ): Promise<void> {
     if (!isCurrent()) throw new Error('This lead was replaced. Nothing was stopped.');
     const turn = this.workerTurns.get(appSessionId);
-    if (mode === 'end') this.markWorkerInterrupted(appSessionId);
+    if (mode === 'end') {
+      this.markWorkerInterrupted(appSessionId);
+      this.benchmarks.noteWorkerInterrupted(appSessionId);
+    }
     const settle =
       mode === 'turn' && turn && !turn.ended ? this.beginTurnAction(appSessionId, turn) : undefined;
     this.projects.interruptGateRequests(appSessionId);
@@ -3461,33 +3471,6 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
   private isClosed(): boolean {
     return this.closed;
   }
-}
-
-function questionSummary({ questions }: SessionQuestion) {
-  return questions
-    .map(({ question, options }, i) => {
-      const prefix = questions.length > 1 ? `${String(i + 1)}. ` : '';
-      const choices = options.map(({ label }) => label).join(', ');
-      return `${prefix}${question}${choices ? ` (${choices})` : ''}`;
-    })
-    .join('\n');
-}
-
-/** A stopped worker's last session, from DROIDEX's copy or, for Droid, its own session file. */
-async function readWorkerTranscript(session: SessionSummary): Promise<TranscriptEvent[]> {
-  const { appSessionId, provider, providerSessionId } = session;
-  let stored: string;
-  if (provider === 'droid') {
-    const path = providerSessionId && sessionFilePath(providerSessionId);
-    if (!path) return [];
-    stored = await readFile(path, 'utf8');
-  } else stored = await readProviderTranscript(appSessionId);
-  return parseTranscriptLines(
-    appSessionId,
-    providerSessionId ?? appSessionId,
-    stored.split('\n'),
-    'primary',
-  );
 }
 
 function workspaceKey(projectId: string, workerId: string): string {

@@ -31,7 +31,6 @@ import TurnSteps from './transcript/TurnSteps';
 import { usePullRequestTurns } from './pullRequestTurn';
 import { loadSessionHistory, organizeChat } from '../lib/commands';
 import { isRemoteSessionId } from '../../packages/remote/src/computer';
-import { remoteLinkState } from '../features/remote/remoteSessions';
 import { chatDisplayTitle, linkedPr } from '../lib/chatMetadata';
 import { chatPrUrls } from '../lib/shownPullRequest';
 import { useForkChat, useForkPending, useOpenForkSource } from '../hooks/useForkChat';
@@ -243,14 +242,6 @@ export default function ChatView({
 
   const activeAppSessionId = activeSession?.appSessionId;
   const isRemoteSession = isRemoteSessionId(activeAppSessionId);
-  const remoteMeta = useStoreSelector((current) =>
-    activeAppSessionId ? current.remoteSessions[activeAppSessionId] : undefined,
-  );
-  const remoteOnline = useStoreSelector(
-    (current) =>
-      remoteMeta !== undefined &&
-      remoteLinkState(current.remoteHosts[remoteMeta.hostPin]) === 'online',
-  );
   const unsharedChat = useStoreSelector((current) =>
     appSessionId === null ? current.unsharedChat : null,
   );
@@ -676,7 +667,7 @@ export default function ChatView({
         />
       </Suspense>
     );
-  } else if (activeSession && (!namedByTab || boardCanvasId !== null || Boolean(remoteMeta))) {
+  } else if (activeSession && (!namedByTab || boardCanvasId !== null || isRemoteSession)) {
     header = (
       <ChatHeader
         // Keyed by chat, so switching chats swaps the title instead of sweeping it.
@@ -686,7 +677,7 @@ export default function ChatView({
         leadPx={leadPx}
         trailPx={trailPx}
         tile={tile}
-        {...(remoteMeta ? { remoteHost: { name: remoteMeta.hostName, online: remoteOnline } } : {})}
+        {...(isRemoteSession ? { remoteAppSessionId: activeSession.appSessionId } : {})}
         {...(titleActions !== undefined ? { actions: titleActions } : {})}
         {...(boardCanvasId !== null
           ? { canvas: { appSessionId: activeSession.appSessionId, canvasId: boardCanvasId } }

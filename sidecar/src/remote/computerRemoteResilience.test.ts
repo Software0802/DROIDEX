@@ -292,7 +292,6 @@ async function pairClientToHost(
 
 test('network drop mid-stream triggers exponential backoff reconnect and exact seq replay with no duplicates or gaps', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-a3-netdrop-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const signal = createSignal();
   const hostVault = createMemoryVault();
@@ -361,6 +360,7 @@ test('network drop mid-stream triggers exponential backoff reconnect and exact s
     },
   });
   t.after(() => client.close());
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const pair = await pairClientToHost(host, client, signal, proxy.url);
   const sub1 = await client.subscribeSession(pair.hostPin, 'stream-1');
@@ -425,7 +425,6 @@ test('network drop mid-stream triggers exponential backoff reconnect and exact s
 
 test('lost ACK after host commit reconciles via status check with execution count strictly 1, and same ID with different content is rejected', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-a3-ackloss-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const signal = createSignal();
   const hostVault = createMemoryVault();
@@ -465,6 +464,7 @@ test('lost ACK after host commit reconciles via status check with execution coun
     changed: () => signal.notify(),
   });
   t.after(() => client.close());
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const pair = await pairClientToHost(host, client, signal, proxy.url);
   const fixedId = 'client-msg-fixed-001';
@@ -536,7 +536,6 @@ test('lost ACK after host commit reconciles via status check with execution coun
 
 test('sidecar restart changing generation and large history overflow (>500 events) both trigger snapshot resync with exact alignment', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-a3-snapshot-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const signal = createSignal();
   const hostVault = createMemoryVault();
@@ -606,6 +605,7 @@ test('sidecar restart changing generation and large history overflow (>500 event
     },
   });
   t.after(() => client.close());
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const pair = await pairClientToHost(host, client, signal, proxy.url);
   const sub1 = await client.subscribeSession(pair.hostPin, 'big-sess');

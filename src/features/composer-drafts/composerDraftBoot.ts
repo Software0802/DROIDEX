@@ -29,9 +29,10 @@ function mergeHydratedComposerDrafts(
     const sent = existing.remoteSends ?? [];
     const sentIds = new Set(sent.map(({ clientMessageId }) => clientMessageId));
     const earlier = draft.remoteSends?.filter((send) => !sentIds.has(send.clientMessageId)) ?? [];
+    const remoteSends = [...earlier, ...sent];
     merged[key] = {
       ...(scope === undefined ? {} : { scope }),
-      remoteSends: [...earlier, ...sent],
+      ...(remoteSends.length > 0 && { remoteSends }),
       text: pick('text'),
       pastedTexts: pick('pastedTexts'),
       attachedFiles: pick('attachedFiles'),

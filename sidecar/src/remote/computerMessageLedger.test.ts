@@ -118,7 +118,6 @@ async function pairClientToHost(
 
 test('concurrent Mac and Windows inputs serialize strictly by Windows persistent queue order with identical transcripts on both ends', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-a3-concurrent-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const signal = createSignal();
   const hostVault = createMemoryVault();
@@ -218,6 +217,7 @@ test('concurrent Mac and Windows inputs serialize strictly by Windows persistent
     },
   });
   t.after(() => client.close());
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const pair = await pairClientToHost(host, client, signal);
   await client.subscribeSession(pair.hostPin, 'shared-concurrent');
@@ -256,7 +256,6 @@ test('concurrent Mac and Windows inputs serialize strictly by Windows persistent
 
 test('a host restart before completion recovers without loss or duplicate execution', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-a3-crash-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   const ledgerPath = path.join(dir, 'ledger.sqlite');
   const policyFile = path.join(dir, 'policy.json');
@@ -345,6 +344,7 @@ test('a host restart before completion recovers without loss or duplicate execut
     changed: () => signal.notify(),
   });
   t.after(() => host2.close());
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
   await host2.resume();
 
   await signal.wait(() => executedAfter.length === 2);

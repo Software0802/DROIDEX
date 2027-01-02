@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { AcpRuntime, HarnessDefinition, ModelInfo, SkillInfo } from '@droidex/protocol';
 import { resolveHarnessCli } from '../../Environment.js';
 import { requireInertCheckout } from '../inertCheckout.js';
+import { isSubsessionLaunch } from '../../subsessionGuard.js';
 import type { ProbeStatus } from '../providerProbes.js';
 import { unavailableStatus } from '../providerStatus.js';
 import { inQuestionFolder } from '../questionFolder.js';
@@ -225,7 +226,7 @@ export class AcpHarnessProvider implements ProbedProvider {
       if (isGated(role)) throw new Error(`${definition.name} cannot run Bot or Project work.`);
       return harness;
     }
-    if (role.botTools && approvals.actsByItself)
+    if ((role.botTools || isSubsessionLaunch(role)) && approvals.actsByItself)
       await requireInertCheckout(cwd, definition.name, approvals.actsByItself);
     const start = await approvals.start(role);
     return startedWith(

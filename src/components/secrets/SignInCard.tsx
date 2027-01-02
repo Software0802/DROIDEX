@@ -10,7 +10,7 @@ import { Switch } from '../Switch';
 import { Button } from '../ui/Button';
 import { ChoiceRow } from '../ui/Choice';
 import { Input } from '../ui/Field';
-import { AnswerOnMac } from './SecretApprovalAnswers';
+import { AnswerOnHost } from './SecretApprovalAnswers';
 import { SecretInput } from './SecretInput';
 import { useVaultAction } from './useVaultAction';
 
@@ -56,7 +56,7 @@ export function SignInCard({ signIn, agent }: { signIn: SignInRequest; agent: st
       }
     >
       {!vault ? (
-        <AnswerOnMac />
+        <AnswerOnHost />
       ) : (
         <>
           {protocol === 'http:' && !isLocal && way !== 'page' && (

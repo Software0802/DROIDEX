@@ -1,5 +1,28 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
-import type { RemoteState, RemoteSettings, RemoteSetup } from '../../packages/remote/src/desktop';
+import type {
+  ComputerHostOfflineReason,
+  ComputerRemoteHostSessions,
+  ComputerRemotePreviewPortEntry,
+  ComputerRemotePreviewProxyClosedEnvelope,
+  ComputerRemotePreviewProxyView,
+  ComputerRemoteSessionEventEnvelope,
+  ComputerRemoteSessionRevokedEvent,
+  ComputerRemoteState,
+  ComputerRemoteTerminalChunk,
+  ComputerRemoteTerminalEnableInput,
+  ComputerRemoteTerminalExitEnvelope,
+  ComputerRemoteTerminalOutputEnvelope,
+  ComputerRemoteTerminalRevokedEnvelope,
+  ComputerRemoteTerminalState,
+  ComputerRemoteTerminalSummary,
+  ComputerSessionEvent,
+  LoopbackListenHost,
+  LoopbackPreviewTargetHost,
+  RemoteSessionSharingState,
+  RemoteSettings,
+  RemoteSetup,
+  RemoteState,
+} from '../../packages/remote/src/desktop';
 import type { ProfileUsageSnapshot } from '../features/profile/profileShare';
 import type {
   NativeBrowserDesignEvent,
@@ -491,6 +514,25 @@ export interface DictationApi {
   cancelTranscription(requestId: string): Promise<void>;
 }
 
+export interface HostBackgroundState {
+  /** Whether DROIDEX starts automatically when the user signs in. Defaults to false. */
+  launchAtLogin: boolean;
+  /** Whether updating OS login items is active (packaged non-isolated builds). */
+  launchAtLoginSupported: boolean;
+  /** Whether closing the main window keeps DROIDEX running in the system tray. Defaults to false. */
+  keepInTrayOnClose: boolean;
+  /** True when closing the main window currently keeps the host running in the tray. */
+  stayInTrayActive: boolean;
+  /** True while the host system tray icon is present. */
+  trayActive: boolean;
+  /** True while the OS screen is locked (remote host and tasks continue running). */
+  screenLocked: boolean;
+  /** True on platforms that host a Windows-style background tray controller. */
+  traySupported: boolean;
+  /** Last structured offline reason broadcast before sleep, sign-out, or exit; null when online. */
+  lastOfflineReason: ComputerHostOfflineReason | null;
+}
+
 export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
   remoteBrowser?: RemoteBrowserControls;
@@ -511,6 +553,158 @@ export interface DroidexApi {
   revokePublicProfile: (payload: string) => Promise<void>;
   remoteQr: (text: string) => Promise<string>;
   onRemoteState: (handler: (state: RemoteState) => void) => () => void;
+  getComputerRemoteState: () => Promise<ComputerRemoteState>;
+  setComputerRemoteEnabled: (options: {
+    enabled: boolean;
+    endpointUrl?: string;
+    listenHost?: LoopbackListenHost;
+    listenPort?: number | null;
+  }) => Promise<ComputerRemoteState>;
+  configureComputerRemote: (patch: {
+    endpointUrl?: string;
+    hostName?: string;
+  }) => Promise<ComputerRemoteState>;
+  createComputerRemoteInvite: (options?: {
+    endpointUrl?: string;
+  }) => Promise<{ invite: string; state: ComputerRemoteState }>;
+  decideComputerRemotePairing: (
+    pendingId: string,
+    approved: boolean,
+  ) => Promise<ComputerRemoteState>;
+  revokeComputerRemoteDevice: (deviceId: string) => Promise<ComputerRemoteState>;
+  pairComputerRemoteInvite: (invite: string, deviceName?: string) => Promise<ComputerRemoteState>;
+  cancelComputerRemotePairing: () => Promise<ComputerRemoteState>;
+  connectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
+  disconnectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
+  removeComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
+  onComputerRemoteState: (handler: (state: ComputerRemoteState) => void) => () => void;
+  listComputerRemoteSessions: () => Promise<ComputerRemoteHostSessions[]>;
+  loadComputerRemoteHistory: (
+    hostPin: string,
+    appSessionId: string,
+    options?: { cursor?: string; limit?: number },
+  ) => Promise<{ transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }>;
+  subscribeComputerRemoteSession: (
+    hostPin: string,
+    appSessionId: string,
+    afterSeq?: number,
+  ) => Promise<{
+    generation: string;
+    seq: number;
+    replayed: ComputerSessionEvent[];
+    awaitingHostApproval?: boolean;
+  }>;
+  unsubscribeComputerRemoteSession: (hostPin: string, appSessionId: string) => Promise<void>;
+  sendComputerRemoteMessage: (
+    hostPin: string,
+    appSessionId: string,
+    text: string,
+    clientMessageId?: string,
+  ) => Promise<void>;
+  onComputerRemoteSessions: (
+    handler: (hostSessions: ComputerRemoteHostSessions[]) => void,
+  ) => () => void;
+  onComputerRemoteSessionEvent: (
+    handler: (envelope: ComputerRemoteSessionEventEnvelope) => void,
+  ) => () => void;
+  onComputerRemoteSessionRevoked: (
+    handler: (revoked: ComputerRemoteSessionRevokedEvent) => void,
+  ) => () => void;
+  getRemoteSessionPolicy: () => Promise<RemoteSessionSharingState>;
+  setRemoteSessionShared: (
+    appSessionId: string,
+    enabled: boolean,
+  ) => Promise<RemoteSessionSharingState>;
+  onRemoteSessionPolicy: (handler: (policy: RemoteSessionSharingState) => void) => () => void;
+  getComputerRemoteTerminalState: () => Promise<ComputerRemoteTerminalState>;
+  setComputerRemoteTerminalEnabled: (
+    options: ComputerRemoteTerminalEnableInput,
+  ) => Promise<ComputerRemoteTerminalState>;
+  onComputerRemoteTerminalState: (
+    handler: (state: ComputerRemoteTerminalState) => void,
+  ) => () => void;
+  listComputerRemoteTerminals: (
+    hostPin: string,
+  ) => Promise<{ enabled: boolean; terminals: ComputerRemoteTerminalSummary[] }>;
+  openComputerRemoteTerminal: (
+    hostPin: string,
+    options?: { cwd?: string; cols?: number; rows?: number },
+  ) => Promise<{
+    terminal: ComputerRemoteTerminalSummary;
+    generation: string;
+    seq: number;
+    replay: ComputerRemoteTerminalChunk[];
+    truncated?: boolean;
+  }>;
+  subscribeComputerRemoteTerminal: (
+    hostPin: string,
+    terminalId: string,
+    afterSeq?: number,
+  ) => Promise<{
+    terminal: ComputerRemoteTerminalSummary;
+    generation: string;
+    seq: number;
+    replayed: ComputerRemoteTerminalChunk[];
+    truncated?: boolean;
+  }>;
+  unsubscribeComputerRemoteTerminal: (hostPin: string, terminalId: string) => Promise<void>;
+  sendComputerRemoteTerminalInput: (
+    hostPin: string,
+    terminalId: string,
+    data: string,
+  ) => Promise<void>;
+  resizeComputerRemoteTerminal: (
+    hostPin: string,
+    terminalId: string,
+    cols: number,
+    rows: number,
+  ) => Promise<{ cols: number; rows: number }>;
+  closeComputerRemoteTerminal: (hostPin: string, terminalId: string) => Promise<void>;
+  onComputerRemoteTerminalOutput: (
+    handler: (envelope: ComputerRemoteTerminalOutputEnvelope) => void,
+  ) => () => void;
+  onComputerRemoteTerminalExit: (
+    handler: (envelope: ComputerRemoteTerminalExitEnvelope) => void,
+  ) => () => void;
+  onComputerRemoteTerminalRevoked: (
+    handler: (envelope: ComputerRemoteTerminalRevokedEnvelope) => void,
+  ) => () => void;
+  listComputerRemotePreviewPorts: () => Promise<ComputerRemotePreviewPortEntry[]>;
+  registerComputerRemotePreviewPort: (options: {
+    port: number;
+    targetHost?: LoopbackPreviewTargetHost;
+    label?: string;
+  }) => Promise<ComputerRemotePreviewPortEntry[]>;
+  unregisterComputerRemotePreviewPort: (port: number) => Promise<ComputerRemotePreviewPortEntry[]>;
+  onComputerRemotePreviewPorts: (
+    handler: (ports: ComputerRemotePreviewPortEntry[]) => void,
+  ) => () => void;
+  listComputerRemoteHostPreviewPorts: (
+    hostPin: string,
+  ) => Promise<ComputerRemotePreviewPortEntry[]>;
+  onComputerRemoteHostPreviewPorts: (
+    handler: (payload: { hostPin: string; ports: ComputerRemotePreviewPortEntry[] }) => void,
+  ) => () => void;
+  startComputerRemotePreviewProxy: (options: {
+    hostPin: string;
+    remotePort: number;
+    preferredLocalPort?: number;
+    label?: string;
+  }) => Promise<ComputerRemotePreviewProxyView>;
+  stopComputerRemotePreviewProxy: (proxyId: string) => Promise<boolean>;
+  listComputerRemotePreviewProxies: () => Promise<ComputerRemotePreviewProxyView[]>;
+  onComputerRemotePreviewProxies: (
+    handler: (proxies: ComputerRemotePreviewProxyView[]) => void,
+  ) => () => void;
+  onComputerRemotePreviewProxyClosed: (
+    handler: (envelope: ComputerRemotePreviewProxyClosedEnvelope) => void,
+  ) => () => void;
+  getHostBackgroundState: () => Promise<HostBackgroundState>;
+  setHostBackgroundSettings: (patch: {
+    launchAtLogin?: boolean;
+    keepInTrayOnClose?: boolean;
+  }) => Promise<HostBackgroundState>;
+  onHostBackgroundState: (handler: (state: HostBackgroundState) => void) => () => void;
   getProfileUsage: () => Promise<ProfileUsageSnapshot>;
   bridgeInfo: () => Promise<BridgeInfo>;
   sidecarStatus: () => Promise<SidecarSupervisorSnapshot>;

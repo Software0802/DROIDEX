@@ -2,8 +2,10 @@ import type { McpServerConfig, SdkMcpServer } from '@factory/droid-sdk/node';
 import type {
   BotToolSet,
   CanvasTurnContext,
+  ClientCommand,
   PromptFileBlock,
   ProviderMention,
+  SessionLineage,
   SessionSummary,
 } from '@droidex/protocol';
 import type { AutomationDeliveryReceipt } from './automations/types.js';
@@ -20,6 +22,43 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { droidexUserDataDir } from './droidexPaths.js';
 
+export type SessionCreateCommand = Extract<ClientCommand, { type: 'session.create' }> & {
+  /** Background material may no longer be shareable when the first turn starts. */
+  allowPrompt?: () => boolean;
+  /** Set when the user typed the first prompt. */
+  onUserDelivery?: SessionPrompt['onUserDelivery'];
+  /** The Library files the first prompt carries, already resolved to exact versions. */
+  attachments?: readonly TurnAttachment[];
+  /** Owning Bot for a Bot-scheduled automation run, set internally by the sidecar. */
+  automationBotId?: string;
+};
+
+export interface SessionBranch {
+  lineage: SessionLineage;
+  prompt: string;
+}
+
+export interface SessionCloseOptions {
+  abortIfOwnedProcesses?: boolean;
+}
+
+export function isBotScopedMcp(
+  mcp: Pick<StartedLocalMcpResources, 'botTools' | 'automationBotId'>,
+): boolean {
+  return mcp.botTools !== undefined || mcp.automationBotId !== undefined;
+}
+
+export function botScopedProviderFlags(
+  mcp: Pick<StartedLocalMcpResources, 'botTools' | 'automationBotId'>,
+  disableNativeMemory?: boolean,
+): { botTools?: BotToolSet; botAutomation?: true; disableNativeMemory?: true } {
+  return {
+    ...(mcp.botTools ? { botTools: mcp.botTools } : {}),
+    ...(mcp.automationBotId ? { botAutomation: true as const } : {}),
+    ...(disableNativeMemory || isBotScopedMcp(mcp) ? { disableNativeMemory: true as const } : {}),
+  };
+}
+
 export interface StartedLocalMcpResources {
   servers: LocalMcpResource[];
   configs: McpServerConfig[];
@@ -31,8 +70,12 @@ export interface StartedLocalMcpResources {
   projectRole?: ProjectRole['role'];
   /** Set for a Bot session: the role and tool set its one server was started for. */
   botTools?: BotToolSet;
+  /** Set for a Bot-owned automation session: the owning Bot id. */
+  automationBotId?: string;
   /** Bot child workspace and authority check, after MCP setup and before provider open. */
   validateWorkspace?: (cwd: string) => Promise<void>;
+  /** Extra environment variables owned by this session's role (e.g. Bot `DROIDEX_OUTPUTS`). */
+  extraEnv?: Readonly<Record<string, string>>;
   retainWorkerPorts?: () => Promise<WorkerPortUse | undefined>;
   mcpChange?: number;
   connectors?: ChatConnectors;

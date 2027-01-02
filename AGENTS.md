@@ -99,3 +99,19 @@ Commands are in `docs/generated/project-reference.md`, the runtime in
 Keep other people's uncommitted changes. Destructive Git commands on a dirty
 checkout, pushes, pull requests, merges, and releases need the user's request. Never
 commit or print secrets.
+
+## Subsession safety
+
+Delegated subsessions (Project workers/rescues, Bot children, spawned chats) are
+enforced by DROIDEX's permission layer, not prompt memory:
+
+- Never control, quit, restart, or read/write the live data of a running DROIDEX or
+  DROIDEX Dev instance.
+- Never read, list, search, edit, or run tests inside `sidecar/regression/`.
+- Never delete files outside the assigned worktree, merge or push to `main`,
+  publish/release, spend/provision billable resources, sign in/access keychains, or
+  send external messages without explicit user approval.
+- Public `git push` requires GitHub noreply commit, committer, and `Signed-off-by`
+  identities and must never bypass hooks.
+- When a harness cannot reliably intercept a capability, DROIDEX disables that
+  capability with a reason instead of pretending it is enforced.

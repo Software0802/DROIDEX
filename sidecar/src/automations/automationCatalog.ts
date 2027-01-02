@@ -36,10 +36,21 @@ export interface AutomationCatalogOptions {
   commit: <T>(apply: () => T | Promise<T>) => Promise<T>;
   /** Rejects a model and reasoning pair DROIDEX cannot run. */
   validateSelection: (modelId: string, reasoningEffort: AutomationReasoningEffort) => Promise<void>;
+  /** Rejects workspace or attachment paths that reach another Bot, a closed Project or DROIDEX private storage. */
+  validateBotPaths?: (
+    botId: string,
+    input: {
+      workspaceCwd: string | null;
+      files: readonly string[];
+      existingFiles?: readonly string[];
+    },
+  ) => void;
   /** Settings an automation inherits from the chat that asked for it. */
   sessionContext: (appSessionId: string) => Promise<AutomationSessionContext | null>;
   runs: AutomationRunCascade;
   attachments: AutomationAttachments;
+  /** Optional per-Bot attachment store selector; falls back to `attachments`. */
+  attachmentsFor?: (botId?: string) => Pick<AutomationAttachments, 'snapshot'>;
 }
 
 /**
@@ -140,12 +151,21 @@ export class AutomationCatalog {
         autonomy: patch.autonomy ?? current.autonomy,
       });
       if (byBot) for (const version of [current, normalized]) assertBotMayRun(version);
+      if (bot) {
+        this.options.validateBotPaths?.(bot.botId, {
+          workspaceCwd: normalized.workspaceCwd,
+          files: normalized.files,
+          existingFiles: current.files,
+        });
+      }
       if (normalized.enabled && normalized.target.kind === 'new-session') {
         assertModelSelection(normalized);
         await this.options.validateSelection(normalized.modelId, normalized.reasoningEffort);
       }
-      if (patch.files !== undefined)
-        normalized.files = await this.options.attachments.snapshot(normalized.files);
+      if (patch.files !== undefined) {
+        const store = this.options.attachmentsFor?.(current.botId) ?? this.options.attachments;
+        normalized.files = await store.snapshot(normalized.files);
+      }
       const now = this.options.now();
       const scheduleChanged = patch.schedule !== undefined || patch.timezone !== undefined;
       const enabledChanged = patch.enabled !== undefined;
@@ -188,11 +208,18 @@ export class AutomationCatalog {
 
   private async createRecord(input: AutomationInput, botId?: string): Promise<Automation> {
     const normalized = normalizeAutomationInput(input);
+    if (botId) {
+      this.options.validateBotPaths?.(botId, {
+        workspaceCwd: normalized.workspaceCwd,
+        files: normalized.files,
+      });
+    }
     if (normalized.target.kind === 'new-session') {
       assertModelSelection(normalized);
       await this.options.validateSelection(normalized.modelId, normalized.reasoningEffort);
     }
-    normalized.files = await this.options.attachments.snapshot(normalized.files);
+    const store = this.options.attachmentsFor?.(botId) ?? this.options.attachments;
+    normalized.files = await store.snapshot(normalized.files);
     const automation = {
       ...createAutomationRecord(normalized, this.options.now()),
       ...(botId && { botId }),

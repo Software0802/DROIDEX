@@ -270,6 +270,8 @@ export function chatNewsHost(
     chatSaid: (appSessionId: string) => Promise<string>;
     /** What a Project's lead last told the user. */
     leadSaid: (appSessionId: string) => Promise<string>;
+    /** Owning Bot of an automation run chat, so other Bots do not hear news of it. */
+    automationBotId?: (appSessionId: string) => string | undefined;
   },
 ): ChatNewsHost {
   const mayRead = (id: string) => {
@@ -327,6 +329,8 @@ export function chatNewsHost(
   };
   const newsId = (chat: string) => {
     if (manager.isBotSession(chat)) return undefined;
+    const autoBot = chats.automationBotId?.(chat);
+    if (autoBot !== undefined && autoBot !== botId) return undefined;
     const projectId = allProjects()?.projectIdOfChat(chat);
     if (projectId === undefined) return chat;
     return leadOf(projectId) === chat ? projectId : undefined;

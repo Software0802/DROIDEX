@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { loadSessionHistory } from '../lib/commands';
 import {
   captureViewportAnchor,
@@ -281,6 +282,16 @@ export function useConversationScrollWindow({
       pendingHistoryPrepend.current = null;
     }
     dispatch({ type: 'SESSION_HISTORY_LOADING_OLDER', appSessionId: activeAppSessionId });
+    if (isRemoteSessionId(activeAppSessionId)) {
+      void import('../features/remote/remoteHistory').then(({ loadRemoteSessionHistoryPage }) =>
+        loadRemoteSessionHistoryPage(dispatch, activeAppSessionId, {
+          cursor: olderCursor,
+          limit: CONVERSATION_OLDER_HISTORY_PAGE_EVENT_LIMIT,
+          mode: 'prepend',
+        }),
+      );
+      return;
+    }
     loadSessionHistory(
       activeAppSessionId,
       olderCursor,

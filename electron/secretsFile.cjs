@@ -10,6 +10,8 @@ const { canDefer, rememberIdle } = require('./credentialStartup.cjs');
 class SecretsRefusal extends Error {}
 
 function keychainProblem(safeStorage) {
+  if (process.platform === 'win32')
+    return 'Saved service and browser secrets are unavailable in Windows development.';
   if (
     !safeStorage.isEncryptionAvailable() ||
     safeStorage.getSelectedStorageBackend?.() === 'basic_text'
@@ -33,6 +35,7 @@ function createSecretsFile({ filePath, safeStorage, empty, isValid, unreadable, 
   let writes = Promise.resolve();
 
   async function read() {
+    if (process.platform === 'win32') return empty();
     let bytes;
     try {
       bytes = await fs.readFile(filePath());

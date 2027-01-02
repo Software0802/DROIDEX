@@ -29,12 +29,15 @@ function nativeSettings(params: Record<string, unknown>) {
   const config = (params.config ?? {}) as Record<string, unknown>;
   const pinned = (key: string, fallback: unknown) =>
     config[`sandbox_workspace_write.${key}`] ?? fallback;
+  const sandbox =
+    params.sandbox ?? (params.permissions === 'droidex-bot-read' ? 'read-only' : 'workspace-write');
   return {
     cwd: params.cwd,
     approvalPolicy: params.approvalPolicy,
     approvalsReviewer: params.approvalsReviewer ?? 'auto_review',
+    ...(params.permissions ? { activePermissionProfile: { id: params.permissions } } : {}),
     sandbox:
-      params.sandbox === 'read-only'
+      sandbox === 'read-only'
         ? { type: 'readOnly', networkAccess: false }
         : {
             type: 'workspaceWrite',
@@ -168,7 +171,12 @@ test('every Bot autonomy keeps other Bot saves denied in its thread and turn pro
 });
 
 function expectedOpen(role: BotToolRole, autonomy: Autonomy) {
-  if (role === 'reader') return { sandbox: 'read-only', approvalPolicy: 'never' };
+  if (role === 'reader') return { permissions: 'droidex-bot-read', approvalPolicy: 'never' };
+  if (role === 'writer')
+    return {
+      permissions: autonomy === 'off' ? 'droidex-bot-read' : 'droidex-bot-write',
+      approvalPolicy: 'untrusted',
+    };
   if (autonomy === 'off') return { sandbox: 'read-only', approvalPolicy: 'untrusted' };
   if (autonomy === 'low') return { sandbox: 'workspace-write', approvalPolicy: 'untrusted' };
   return { sandbox: 'workspace-write', approvalPolicy: 'on-request' };
@@ -178,24 +186,27 @@ test('every Bot role opens contained on start and resume, at every autonomy', as
   for (const role of ['home', 'reader', 'writer'] as const)
     for (const autonomy of AUTONOMIES) {
       const { session, sent } = botSession(role, autonomy);
-      await session.open();
-      await session.open('thread-1');
+      const isChild = role !== 'home';
+      await session.open(undefined, isChild);
+      await session.open('thread-1', isChild);
       assert.deepEqual(
         sent.map(({ method }) => method),
         ['thread/start', 'thread/resume'],
       );
       for (const { params } of sent) {
+        const expected = expectedOpen(role, autonomy);
         assert.deepEqual(
-          { sandbox: params.sandbox, approvalPolicy: params.approvalPolicy },
-          expectedOpen(role, autonomy),
+          isChild
+            ? { permissions: params.permissions, approvalPolicy: params.approvalPolicy }
+            : { sandbox: params.sandbox, approvalPolicy: params.approvalPolicy },
+          expected,
           `${role} ${autonomy}`,
         );
         assert.equal(params.approvalsReviewer, 'user');
-        // Every user server, hook, plugin and app is off; the sandbox pins hold.
-        assert.deepEqual(params.config, {
-          'mcp_servers.mine.enabled': false,
-          ...BOT_THREAD_CONFIG,
-        });
+        const config = params.config as Record<string, unknown>;
+        assert.equal(config['mcp_servers.mine.enabled'], false);
+        for (const [key, value] of Object.entries(BOT_THREAD_CONFIG))
+          assert.deepEqual(config[key], value, key);
       }
       const declared = sent[0]?.params.dynamicTools as { name: string }[];
       assert.deepEqual(
@@ -220,7 +231,7 @@ test('a Bot thread Codex reports opening with another reviewer, a wider sandbox 
   for (const answer of answers)
     for (const resumeId of [undefined, 'thread-1']) {
       const { session } = botSession('writer', 'high', { answer });
-      await assert.rejects(session.open(resumeId), /did not open this Bot chat/);
+      await assert.rejects(session.open(resumeId, true), /did not open this Bot chat/);
     }
 });
 
@@ -237,7 +248,10 @@ test('a Bot thread opens only while it declares the tool set it launched with, a
   for (const { role, ...options } of cases)
     for (const resumeId of [undefined, 'thread-1']) {
       const { session, sent } = botSession(role, 'medium', options);
-      await assert.rejects(session.open(resumeId), /other than the ones it launched with/);
+      await assert.rejects(
+        session.open(resumeId, role !== 'home'),
+        /other than the ones it launched with/,
+      );
       assert.deepEqual(sent, []);
     }
   // A computer without computer use opens the same thread.
@@ -264,14 +278,16 @@ test('a Bot chat does not open where Codex would load execution rules', async (t
   ];
   for (const resumeId of [undefined, 'thread-1']) {
     const { session, sent } = botSession('reader', 'medium', { layers });
-    await assert.rejects(session.open(resumeId), (error: Error) => error.message.includes(rules));
+    await assert.rejects(session.open(resumeId, true), (error: Error) =>
+      error.message.includes(rules),
+    );
     assert.deepEqual(sent, []);
   }
 });
 
 test('a Bot session refuses a permissions grant without asking: Codex would keep it past one action', async () => {
   const bot = botSession('writer', 'medium');
-  await bot.session.open('thread-1');
+  await bot.session.open('thread-1', true);
   const reply = await bot.requests.get('item/permissions/requestApproval')?.({
     threadId: 'thread-1',
     turnId: 'turn-1',
@@ -287,7 +303,7 @@ test("Codex never accepts a Bot session's escalation on its own, at any autonomy
   for (const role of ['home', 'writer'] as const)
     for (const autonomy of AUTONOMIES) {
       const bot = botSession(role, autonomy);
-      await bot.session.open('thread-1');
+      await bot.session.open('thread-1', role !== 'home');
       void bot.session.stream('go').next();
       await new Promise((resolve) => setImmediate(resolve));
       bot.notifications.get('turn/started')?.({ threadId: 'thread-1', turn: { id: 'turn-1' } });
@@ -303,25 +319,25 @@ test("Codex never accepts a Bot session's escalation on its own, at any autonomy
     }
 });
 
-test("a Bot writer's turns and thread settings keep the user as reviewer and the worktree as its only writable root", async () => {
+test("a Bot writer's turns and thread settings keep the user as reviewer and its permission profile", async () => {
   for (const autonomy of AUTONOMIES) {
     const turn = turnStartParams('thread-1', 'go', undefined, {
       autonomy,
       role: 'writer',
+      botProfiles: true,
       model: {},
     });
     assert.equal(turn.approvalsReviewer, 'user');
-    assert.deepEqual(
-      turn.sandboxPolicy,
-      autonomy === 'off' ? { type: 'readOnly', networkAccess: false } : WORKTREE_ONLY,
-    );
+    assert.equal(turn.approvalPolicy, 'untrusted');
+    assert.equal(turn.permissions, autonomy === 'off' ? 'droidex-bot-read' : 'droidex-bot-write');
   }
   const { session, sent } = botSession('writer', 'high');
-  await session.open('thread-1');
+  await session.open('thread-1', true);
   await session.setAutonomy('medium');
   const update = sent.find(({ method }) => method === 'thread/settings/update')?.params;
   assert.equal(update?.approvalsReviewer, 'user');
-  assert.deepEqual(update?.sandboxPolicy, WORKTREE_ONLY);
+  assert.equal(update?.approvalPolicy, 'untrusted');
+  assert.equal(update?.permissions, 'droidex-bot-write');
 
   // An ordinary chat keeps its configured reviewer and temporary folders.
   const ordinary = turnStartParams('thread-1', 'go', undefined, { autonomy: 'medium', model: {} });

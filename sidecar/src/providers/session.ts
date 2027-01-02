@@ -41,8 +41,9 @@ import type { ProviderProbe } from './providerProbes.js';
 export function asksFirst({
   projectRole,
   botTools,
-}: Pick<ProviderOpenInput, 'projectRole' | 'botTools'>): boolean {
-  return projectRole === 'worker' || botTools !== undefined;
+  subsession,
+}: Pick<ProviderOpenInput, 'projectRole' | 'botTools' | 'subsession'>): boolean {
+  return projectRole === 'worker' || botTools !== undefined || subsession === true;
 }
 
 export interface ProviderOpenInput {
@@ -78,6 +79,10 @@ export interface ProviderOpenInput {
   projectRole?: ProjectRole['role'];
   /** Set for a Bot session; its role decides the harness tools and sandbox. */
   botTools?: BotToolSet;
+  /** True for an automation run owned by a Bot, which uses Bot containment without Bot Home tools. */
+  botAutomation?: boolean;
+  /** True for delegated subsessions (Project workers/rescues, Bot children, spawned chats). */
+  subsession?: boolean;
   /** Claude's session-local PreToolUse binds each Canvas call to this turn's lease. */
   canvasActiveScope?: () => string | undefined;
   interactions: ProviderInteractions;
@@ -107,6 +112,8 @@ export interface ProviderResumeInput {
   inAppMcpServers?: SdkMcpServer[];
   projectRole?: ProjectRole['role'];
   botTools?: BotToolSet;
+  botAutomation?: boolean;
+  subsession?: boolean;
   canvasActiveScope?: () => string | undefined;
   // The stored launch settings, for a provider that keeps no session file of
   // its own and therefore cannot read them back. Droid reads its own.

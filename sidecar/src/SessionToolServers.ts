@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import { PROJECT_LIBRARY_TOOL_NAMES } from './projects/projectMcpPolicy.js';
 import type { McpServerConfig } from '@factory/droid-sdk';
 import type { SdkMcpServer } from '@factory/droid-sdk/node';
@@ -14,6 +15,9 @@ import {
   normalizeMcpServerName,
   shouldAttachAutomationMcp,
 } from './automations/permissionPolicy.js';
+import type { BotChats } from './BotChats.js';
+import { pathReachesAnotherBot, type BotData } from './bot/anotherBots.js';
+import { botOutputDir } from './bot/botDirectory.js';
 import type { BotSessionServe, ServeBotSession } from './bot/botMcpServer.js';
 import { usesAgentTools } from './bot/botRoles.js';
 import type { BrowserSessionManager } from './browser/BrowserSessionManager.js';
@@ -90,6 +94,8 @@ export interface SessionToolServersDependencies {
   isOwnedSession: (id: string) => boolean;
   isBotSession: (id: string) => boolean;
   serveBot: () => ServeBotSession | undefined;
+  botChats?: Pick<BotChats, 'serveAutomation' | 'ownFolder'>;
+  botData?: (id: string) => BotData | undefined;
   projectFolder: (id: string) => string | null;
   summary: (id: string) => SessionSummary | undefined;
 }
@@ -111,7 +117,8 @@ export class SessionToolServers {
 
   /** Starts the servers a session opens with, by what it is: the Bot's, a Project's or an ordinary chat. */
   async start(
-    ref: ProjectSessionRef & Pick<SessionSummary, 'botTools'> & { purpose?: SessionPurpose },
+    ref: ProjectSessionRef &
+      Pick<SessionSummary, 'botTools'> & { purpose?: SessionPurpose; automationBotId?: string },
     kind: ProviderKind,
     cwd?: string,
   ): Promise<StartedLocalMcpResources> {
@@ -140,6 +147,9 @@ export class SessionToolServers {
         cwd,
       );
       return { ...mcp, retainWorkerPorts: project.retainWorkerPorts };
+    }
+    if (ref.automationBotId) {
+      return this.startBotAutomationMcpServers(ref.automationBotId, kind, ref);
     }
     // Asked now, since the app takes a moment to look the first time.
     const simulatorTools = this.d.simulatorFor(ref.id);
@@ -260,17 +270,34 @@ export class SessionToolServers {
   ): Promise<StartedLocalMcpResources> {
     const appSessionId = () => ref.id;
     // No window lists a Bot chat, so a sign-in card in it would never be seen.
+    const extraEnv = role === 'home' && home ? this.botOutputsEnv(home.botId) : undefined;
     const servers = [botServer, ...(home ? await this.homeAppServers(ref, home) : [])];
     if (kind === 'codex')
       return {
         servers: [],
         configs: [],
         inAppServers: [...servers, ...(await this.agentToolServers(appSessionId, false))],
+        ...(extraEnv ? { extraEnv } : {}),
       };
     const agentTools = usesAgentTools(kind, role)
       ? await this.localAgentToolServers(kind, appSessionId, false)
       : [];
-    return this.startListeners([...servers, ...agentTools], []);
+    return {
+      ...(await this.startListeners([...servers, ...agentTools], [])),
+      ...(extraEnv ? { extraEnv } : {}),
+    };
+  }
+
+  private botOutputsEnv(botId: string): Readonly<Record<string, string>> | undefined {
+    const folder = this.d.botChats?.ownFolder?.(botId);
+    if (!folder) return undefined;
+    const output = botOutputDir(folder);
+    try {
+      mkdirSync(output, { recursive: true, mode: 0o700 });
+    } catch {
+      // Directory creation failure is surfaced when a tool actually writes.
+    }
+    return { DROIDEX_OUTPUTS: output };
   }
 
   /** The user's chats, secrets, Library and automations, for Bot to see and manage. */
@@ -308,6 +335,52 @@ export class SessionToolServers {
     ];
   }
 
+  /**
+   * A Bot-owned automation runs with that Bot's role, memory and pinned skills,
+   * read-only Library access scoped to that Bot, and no user-configured servers.
+   */
+  private async startBotAutomationMcpServers(
+    botId: string,
+    kind: ProviderKind,
+    ref: ProjectSessionRef & { purpose?: SessionPurpose },
+  ): Promise<StartedLocalMcpResources> {
+    const serve = this.d.botChats?.serveAutomation;
+    if (!serve) throw new Error('Bot is not running, so this Bot automation was not opened.');
+    const { guidance } = serve(botId);
+    const extraEnv = this.botOutputsEnv(botId);
+    const appSessionId = () => ref.id;
+    const libraryServer = await this.libraryMcpServer(ref, botId);
+    const canvas = await this.canvasMcpServer(kind, ref);
+    if (kind === 'codex') {
+      const inAppServers = [
+        ...(libraryServer ? [libraryServer] : []),
+        canvas,
+        ...(await this.agentToolServers(appSessionId, false)),
+      ];
+      requireUniqueMcpNames(inAppServers.map((server) => server.name));
+      return {
+        servers: [],
+        configs: [],
+        inAppServers,
+        guidance,
+        automationBotId: botId,
+        ...(extraEnv ? { extraEnv } : {}),
+      };
+    }
+    const { describedMcpServer } = await import('./onDemandMcpServer.js');
+    const servers: StartableLocalMcpResource[] = [
+      canvas,
+      ...(await this.localAgentToolServers(kind, appSessionId, false)),
+      ...(libraryServer ? [describedMcpServer(libraryServer)] : []),
+    ];
+    return {
+      ...(await this.startListeners(servers, [])),
+      guidance,
+      automationBotId: botId,
+      ...(extraEnv ? { extraEnv } : {}),
+    };
+  }
+
   /** What the chat's Library tools see now: a Bot's Home comes with its Bot. */
   private libraryReach(id: string, botId?: string): LibraryReach {
     const projects = this.d.projects();
@@ -328,17 +401,30 @@ export class SessionToolServers {
       () => ref.id,
       (sessionId) => {
         const summary = this.d.summary(sessionId);
-        return summary
-          ? {
-              memoryReadOnly: this.d.isBotSession(sessionId),
-              cwd: this.d.projectFolder(sessionId) ?? undefined,
-              title: summary.title,
-              provider: summary.provider,
-              modelId: summary.modelId,
-              everywhere: this.d.isBotSession(sessionId),
-              unknownTarget: !ref.isCurrent(),
-            }
-          : undefined;
+        if (!summary) return undefined;
+        const isBot = this.d.isBotSession(sessionId) || botId !== undefined;
+        return {
+          memoryReadOnly: isBot,
+          cwd: this.d.projectFolder(sessionId) ?? undefined,
+          title: summary.title,
+          provider: summary.provider,
+          modelId: summary.modelId,
+          everywhere: isBot,
+          ...(isBot
+            ? {
+                hiddenWorkspace: (workspaceKey: string) => {
+                  const ownFolder =
+                    (botId ? this.d.botChats?.ownFolder?.(botId) : undefined) ??
+                    this.d.botData?.(sessionId)?.folder;
+                  return pathReachesAnotherBot(
+                    workspaceKey,
+                    ownFolder ? { folder: ownFolder } : {},
+                  );
+                },
+              }
+            : {}),
+          unknownTarget: !ref.isCurrent(),
+        };
       },
       () => this.libraryReach(ref.id, botId),
       ref.clientRef,

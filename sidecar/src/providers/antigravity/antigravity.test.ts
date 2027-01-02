@@ -252,7 +252,7 @@ test('Antigravity asks about every step of a role, in words the gates can read',
   const asks = ['acp', '--process-per-session', '--add-dir'];
   const folder = join(cwd, 'data', 'antigravity-approvals');
   assert.deepEqual(await sent('argv'), [
-    [...asks, folder],
+    [...asks, folder, '--agent', 'droidex'],
     [...asks, folder, '--agent', 'droidex'],
   ]);
 

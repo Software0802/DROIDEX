@@ -34,6 +34,7 @@ import { useModelName, useTaskPullRequest } from './TaskBadges';
 import { shownTaskState, type ShownTaskState } from './taskGroups';
 import type { ContextRead } from './projectContext';
 import { StartsWith } from './StartsWith';
+import { TaskBasisSection } from './TaskBasisSection';
 import { reportLine, taskSteps } from './taskSteps';
 import { TaskOutputs } from './TaskOutputs';
 import { useProjectRead, type ProjectRead } from './useProjectRead';
@@ -49,6 +50,10 @@ export function TaskView({
   plan,
   task,
   artifacts,
+  projectArtifacts,
+  outputsLoading = false,
+  outputsError = null,
+  onRetryOutputs,
   screensOpen,
   onToggleScreens,
   onOpenWorker,
@@ -56,6 +61,7 @@ export function TaskView({
   onOpenBrief,
   onOpenHandoff,
   onOpenArtifact,
+  onOpenBasisArtifact,
   onOpenDoc,
   onOpenConditions,
   context,
@@ -66,6 +72,11 @@ export function TaskView({
   task: ProjectTaskView;
   /** The Library outputs this task's workers saved. */
   artifacts: readonly ArtifactRecord[];
+  /** All live Library outputs in the Project, for resolving explicit task basis links. */
+  projectArtifacts?: readonly ArtifactRecord[];
+  outputsLoading?: boolean;
+  outputsError?: string | null;
+  onRetryOutputs?: () => void;
   screensOpen: boolean;
   onToggleScreens: () => void;
   onOpenWorker: (workerId: string) => void;
@@ -73,6 +84,7 @@ export function TaskView({
   onOpenBrief: () => void;
   onOpenHandoff: (path: string) => void;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
+  onOpenBasisArtifact?: (artifact: ArtifactRecord, triggerId: string) => void;
   onOpenDoc: (id: string) => void;
   /** Absent for a Project that keeps no acceptance conditions. */
   onOpenConditions?: () => void;
@@ -130,6 +142,21 @@ export function TaskView({
             <PausedWorker key={worker.id} project={project} task={task} worker={worker} />
           ))}
       <DesignSection key={task.id} project={project} task={task} />
+      <TaskBasisSection
+        key={`basis:${task.id}`}
+        project={project}
+        task={task}
+        projectArtifacts={projectArtifacts ?? artifacts}
+        outputsLoading={outputsLoading}
+        outputsError={outputsError}
+        onRetryOutputs={onRetryOutputs}
+        onOpenArtifact={
+          onOpenBasisArtifact ??
+          ((artifact) => {
+            onOpenArtifact(artifact);
+          })
+        }
+      />
       <TaskOutputs
         task={task}
         artifacts={artifacts}

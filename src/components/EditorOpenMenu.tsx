@@ -5,7 +5,7 @@ import { toast } from '../lib/toast';
 import { EditorIcon } from './EditorIcon';
 import { Menu } from './ui/Menu';
 import {
-  EDITOR_OPTIONS,
+  editorOptions,
   editorLabel,
   getDefaultEditor,
   setDefaultEditor,
@@ -41,8 +41,7 @@ export default function EditorOpenMenu({ cwd, hasRepo }: { cwd: string; hasRepo:
 
   // Only offer editors that are actually present on this machine. If detection
   // returns nothing (e.g. running in a browser), fall back to the full list.
-  const options =
-    installed.length > 0 ? EDITOR_OPTIONS.filter((o) => installed.includes(o.id)) : EDITOR_OPTIONS;
+  const options = editorOptions().filter((o) => installed.length === 0 || installed.includes(o.id));
 
   useEffect(() => {
     let cancelled = false;

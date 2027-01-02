@@ -3,7 +3,7 @@ import { ChevronDown } from '@droidex/icons';
 import { PROVIDER_LABELS, PROVIDER_MARKS } from '../../features/providers/providerIdentity';
 import { isRemoteClient } from '../../lib/desktop';
 import { usePrivacyMode } from '../../lib/privacyMode';
-import { EDITOR_OPTIONS, type EditorId } from '../../lib/editorOpen';
+import { editorOptions, type EditorId } from '../../lib/editorOpen';
 import type { ProviderKind } from '@droidex/protocol';
 import { EditorIcon } from '../EditorIcon';
 import { ModelIcon } from '../ModelIcon';
@@ -13,7 +13,7 @@ import { Button } from '../ui/Button';
 import { Menu } from '../ui/Menu';
 import { canStartChats, type AgentStatus, type AgentStatuses } from './agents';
 import { StepHeader } from './StepHeader';
-import { hostNoun } from '../../lib/hostComputer';
+import { hostNoun, usesManualAppUpdates } from '../../lib/hostComputer';
 
 export interface Defaults {
   editor: EditorId;
@@ -164,7 +164,7 @@ export function DefaultsStep({
           <DefaultPicker
             label={OPEN_FILES_IN}
             value={values.editor}
-            options={EDITOR_OPTIONS.map(({ id, label }) => ({
+            options={editorOptions().map(({ id, label }) => ({
               value: id,
               label,
               icon: (size) => <EditorIcon editor={id} size={size} />,
@@ -209,19 +209,21 @@ export function DefaultsStep({
             />
           </SettingRow>
         )}
-        <SettingRow
-          switchControl
-          label="Keep DROIDEX up to date"
-          description="Off by default in this local version. An official release replaces it when you restart or quit."
-        >
-          <Switch
+        {!usesManualAppUpdates() && (
+          <SettingRow
+            switchControl
             label="Keep DROIDEX up to date"
-            checked={values.localAppAutoUpdate}
-            onChange={(localAppAutoUpdate) => {
-              onChange({ localAppAutoUpdate });
-            }}
-          />
-        </SettingRow>
+            description="Off by default in this local version. An official release replaces it when you restart or quit."
+          >
+            <Switch
+              label="Keep DROIDEX up to date"
+              checked={values.localAppAutoUpdate}
+              onChange={(localAppAutoUpdate) => {
+                onChange({ localAppAutoUpdate });
+              }}
+            />
+          </SettingRow>
+        )}
       </div>
     </div>
   );

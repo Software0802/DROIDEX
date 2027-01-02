@@ -142,6 +142,7 @@ export const automationSchema = normalizedAutomationInputSchema.extend({
 
 export const automationRunSnapshotSchema = z.object({
   id: nonEmptyStr,
+  botId: nonEmptyStr.optional(),
   ...draftSharedFields,
 });
 
@@ -184,6 +185,7 @@ export const automationSessionOriginSchema = z.object({
   automationTitle: z.string(),
   runId: nonEmptyStr,
   trigger: automationTriggerSchema,
+  botId: nonEmptyStr.optional(),
 });
 
 export const automationSchedulerStatusSchema = z.object({

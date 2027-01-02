@@ -6,6 +6,8 @@ const { expandHome, repoRootOf, cachedRead, invalidateReads } = require('./gitRe
 const { rememberBase, resolvesToCommit, worktreeCleanupSafety } = require('./gitEnvironment.cjs');
 const { validBranchName } = require('./gitBranches.cjs');
 const { instanceIdentity, isInstanceId } = require('./instanceIdentity.cjs');
+const { requireRealDirectoryPath } = require('./filesPathSecurity.cjs');
+const { windowsWorktreeOccupant } = require('./windowsWorktreeOccupancy.cjs');
 
 const WORKTREE_ADD_TIMEOUT = 45000;
 // The sidecar's shutdown (sidecar.cjs) waits only this long for a committed
@@ -13,6 +15,10 @@ const WORKTREE_ADD_TIMEOUT = 45000;
 const TEMPORARY_REMOVE_TIMEOUT = 6000;
 
 const TEMPORARY_WORKTREE_MARKER = 'droidex-temporary';
+
+function sameWorktreePath(left, right) {
+  return left === right || (process.platform === 'win32' && path.relative(left, right) === '');
+}
 
 async function temporaryMarkerPath(worktreePath) {
   try {
@@ -72,7 +78,11 @@ function parseWorktrees(stdout, currentRoot, separator) {
       else if (line === 'detached') entry.detached = true;
       else if (line.startsWith('locked')) entry.locked = true;
     }
-    if (entry.path && currentRoot && path.resolve(entry.path) === path.resolve(currentRoot))
+    if (
+      entry.path &&
+      currentRoot &&
+      sameWorktreePath(path.resolve(entry.path), path.resolve(currentRoot))
+    )
       entry.isCurrent = true;
     return entry;
   });
@@ -151,7 +161,11 @@ async function ensureDefaultWorktreeIgnored(root) {
 }
 
 async function createWorktree(dir, options = {}) {
-  const root = await repoRootOf(dir);
+  const reported = await repoRootOf(dir);
+  const root =
+    reported && process.platform === 'win32'
+      ? await fsp.realpath(reported).catch(() => null)
+      : reported;
   if (!root) return { ok: false, reason: 'not_a_repo' };
   const detached = options.detached === true;
   const branch = options.branch;
@@ -179,6 +193,8 @@ async function createWorktree(dir, options = {}) {
       : `${defaultWorktreeLocation(root, worktreeName)}-${String(n)}`;
   }
   try {
+    if (process.platform === 'win32')
+      await requireRealDirectoryPath(root, target, 'A worktree must stay inside the repository.');
     await ensureDefaultWorktreeIgnored(root);
     await fsp.mkdir(path.dirname(target), { recursive: true });
     // Only fork a new worktree branch from a base that resolves to a commit
@@ -217,12 +233,14 @@ async function createWorktree(dir, options = {}) {
   }
 }
 
-async function removeWorktree(
-  dir,
-  { path: target, force = false, deleteBranch = false, timeout = WRITE_TIMEOUT } = {},
-  beforeRemove,
-  checkProcesses,
-) {
+/**
+ * @param {string} dir
+ * @param {{ path?: string, force?: boolean, deleteBranch?: boolean, timeout?: number }} [options]
+ * @param {() => void} [beforeRemove]
+ * @param {() => Promise<boolean>} [checkProcesses]
+ */
+async function removeWorktree(dir, options = {}, beforeRemove, checkProcesses) {
+  const { path: target, force = false, deleteBranch = false, timeout = WRITE_TIMEOUT } = options;
   const root = await repoRootOf(dir);
   if (!root) return { ok: false, reason: 'not_a_repo' };
   if (!target)
@@ -232,7 +250,9 @@ async function removeWorktree(
   // wipe the primary checkout.
   const resolvedTarget = path.resolve(root, expandHome(target));
   const registered = await worktrees(root);
-  const match = registered.find((wt) => wt.path && path.resolve(wt.path) === resolvedTarget);
+  const match = registered.find(
+    (wt) => wt.path && sameWorktreePath(path.resolve(wt.path), resolvedTarget),
+  );
   if (!match)
     return {
       ok: false,
@@ -246,6 +266,12 @@ async function removeWorktree(
       message: 'Cannot remove the main worktree',
     };
   try {
+    if (process.platform === 'win32') {
+      const real = await fsp.realpath(resolvedTarget);
+      if (!sameWorktreePath(real, resolvedTarget)) return { ok: false, reason: 'unsafe' };
+      if (!checkProcesses && (await windowsWorktreeOccupant(real)) !== null)
+        return { ok: false, reason: 'unsafe' };
+    }
     if (checkProcesses && !(await checkProcesses())) return { ok: false, reason: 'unsafe' };
     beforeRemove?.();
     await run(root, ['worktree', 'remove', ...(force ? ['--force'] : []), '--', resolvedTarget], {
@@ -297,7 +323,9 @@ async function removeFinishedWorktree(dir, target, beforeRemove, checkProcesses)
   // Looking for processes takes a while, so the worktree itself is read after it.
   const isFree = async () => {
     if (!(await checkProcesses())) return false;
-    const now = (await worktrees(dir, { live: true })).find((entry) => entry.path === target);
+    const now = (await worktrees(dir, { live: true })).find(
+      (entry) => entry.path && sameWorktreePath(entry.path, target),
+    );
     return now !== undefined && !(await finishedWorktree(now)).keep;
   };
   return removeWorktree(dir, { path: target }, beforeRemove, isFree);
@@ -306,7 +334,9 @@ async function removeFinishedWorktree(dir, target, beforeRemove, checkProcesses)
 // The sidecar supplies the final fence: no async work may separate admission
 // commit from spawning Git. These Node-only helpers are bundled into the sidecar.
 async function removeTemporaryWorktree(dir, target, beforeRemove, checkProcesses) {
-  const match = (await worktrees(dir, { live: true })).find((entry) => entry.path === target);
+  const match = (await worktrees(dir, { live: true })).find(
+    (entry) => entry.path && sameWorktreePath(entry.path, target),
+  );
   if (!match?.detached || !match.droidexTemporary || (await finishedWorktree(match)).keep)
     return { ok: false, reason: 'unsafe' };
   // Deletion authority and admission fencing enforce one shape invariant:

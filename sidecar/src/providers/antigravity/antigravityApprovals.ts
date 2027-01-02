@@ -4,6 +4,7 @@ import type { RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable
 import { objectValue } from '../../values.js';
 import { isGated, type HarnessApprovals } from '../acp/acpHarness.js';
 import { approvalsFolder } from '../acp/approvalsFolder.js';
+import { isSubsessionLaunch } from '../../subsessionGuard.js';
 
 const ANSWER = JSON.stringify({ decision: 'force_ask', reason: 'DROIDEX decides' });
 const AGENT = 'droidex';
@@ -36,6 +37,12 @@ const FIELDS: Readonly<Record<string, string>> = {
   CommandLine: 'command',
   Cwd: 'cwd',
   Path: 'file_path',
+  TargetFile: 'file_path',
+  AbsolutePath: 'file_path',
+  Directory: 'path',
+  DirectoryPath: 'path',
+  SearchPath: 'path',
+  SearchDirectory: 'path',
 };
 
 /** The request with the fields every other harness uses. */
@@ -68,7 +75,7 @@ export const antigravityApprovals: HarnessApprovals = {
         '--process-per-session',
         '--add-dir',
         folder,
-        ...(role.botTools ? ['--agent', AGENT] : []),
+        ...(role.botTools || isSubsessionLaunch(role) ? ['--agent', AGENT] : []),
       ],
       // The version this was checked with.
       minimumVersion: '1.6.4',

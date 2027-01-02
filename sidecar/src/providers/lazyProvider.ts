@@ -21,6 +21,7 @@ import type {
   SavedChatReplay,
   UsageReading,
 } from './session.js';
+import { unavailableStatus } from './providerStatus.js';
 
 // A provider whose module loads with its first probe or session, never at
 // sidecar start: the agent SDK behind Claude Code alone is a 60 ms parse, and
@@ -61,6 +62,8 @@ export class LazyProvider implements ProbedProvider {
     publishItems: (items: SkillInfo[]) => void,
     publishModels?: (models: ModelInfo[]) => void,
   ): Promise<ProviderStatus> {
+    if (process.platform === 'win32' && this.kind !== 'codex')
+      return unavailableStatus(this.kind, 'error', 'Windows development supports Codex.');
     return (await this.provider()).probe(signal, publishItems, publishModels);
   }
 
@@ -85,6 +88,8 @@ export class LazyProvider implements ProbedProvider {
   }
 
   private provider(): Promise<ProbedProvider> {
+    if (process.platform === 'win32' && this.kind !== 'codex')
+      return Promise.reject(new Error('Windows development supports Codex.'));
     return (this.loading ??= this.load());
   }
 }

@@ -30,6 +30,7 @@ import { JumpToLatest } from './transcript/JumpToLatest';
 import TurnSteps from './transcript/TurnSteps';
 import { usePullRequestTurns } from './pullRequestTurn';
 import { loadSessionHistory, organizeChat } from '../lib/commands';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { chatDisplayTitle, linkedPr } from '../lib/chatMetadata';
 import { chatPrUrls } from '../lib/shownPullRequest';
 import { useForkChat, useForkPending, useOpenForkSource } from '../hooks/useForkChat';
@@ -238,18 +239,23 @@ export default function ChatView({
   const visibleConversationKey = activeSession ? `${activeSession.appSessionId}:primary` : null;
 
   const activeAppSessionId = activeSession?.appSessionId;
+  const isRemoteSession = isRemoteSessionId(activeAppSessionId);
+  const remoteMeta = useStoreSelector((current) =>
+    activeAppSessionId ? current.remoteSessions[activeAppSessionId] : undefined,
+  );
   const editDraft = useEditChatDraft(activeAppSessionId ?? null);
   const openAgent = useOpenAgent();
 
-  const cwd = activeSession?.cwd;
+  const cwd = isRemoteSession ? undefined : activeSession?.cwd;
   const openReviewFile = useCallback<OpenReviewFileHandler>(
     (path, change) => {
+      if (isRemoteSession) return;
       // A captured change carries its own diff and opens anywhere; a bare path
       // has to be read from the workspace, so a folderless chat has nothing.
       if (!change && !cwd) return;
       dispatch(openReviewAt(path, change));
     },
-    [cwd, dispatch],
+    [cwd, dispatch, isRemoteSession],
   );
   const openDiff = useCallback(
     (change: FileChange) => {
@@ -268,6 +274,12 @@ export default function ChatView({
   const retryRestore = useCallback(() => {
     if (!activeAppSessionId) return;
     dispatch({ type: 'SESSION_RESTORE_START', appSessionId: activeAppSessionId });
+    if (isRemoteSessionId(activeAppSessionId)) {
+      void import('../features/remote/remoteHistory').then(({ loadRemoteSessionHistoryPage }) =>
+        loadRemoteSessionHistoryPage(dispatch, activeAppSessionId, { mode: 'replace' }),
+      );
+      return;
+    }
     loadSessionHistory(activeAppSessionId);
   }, [activeAppSessionId, dispatch]);
   const live = useSessionLive(activeAppSessionId ?? null);
@@ -444,13 +456,14 @@ export default function ChatView({
   const blockedOnUser = useStoreSelector(
     (current) =>
       appSessionId !== null &&
-      sessionAttention(
-        appSessionId,
-        current.pendingPermissions,
-        current.pendingQuestions,
-        current.pendingSecrets,
-        live,
-      ) !== null,
+      (current.remoteSessions[appSessionId]?.awaitingHostApproval === true ||
+        sessionAttention(
+          appSessionId,
+          current.pendingPermissions,
+          current.pendingQuestions,
+          current.pendingSecrets,
+          live,
+        ) !== null),
   );
   const working = live && !blockedOnUser;
   const forkChat = useForkChat();
@@ -458,18 +471,21 @@ export default function ChatView({
   const displayTitle = activeSession
     ? chatDisplayTitle(activeSession, state.chatMetadata[activeSession.appSessionId])
     : '';
-  const forkActiveChat = activeSession
-    ? (forkPointId?: string) => {
-        forkChat(activeSession.appSessionId, displayTitle, forkPointId);
-      }
-    : undefined;
+  const forkActiveChat =
+    activeSession && !isRemoteSession
+      ? (forkPointId?: string) => {
+          forkChat(activeSession.appSessionId, displayTitle, forkPointId);
+        }
+      : undefined;
   const renameChat = useRenameChat();
   const providerSessionId =
-    activeSession?.provider === 'droid' ? activeSession.providerSessionId : undefined;
+    !isRemoteSession && activeSession?.provider === 'droid'
+      ? activeSession.providerSessionId
+      : undefined;
   // The title's menu acts on the chat itself, so a crumb or a tile's handle
-  // (which the title already is) gets none.
+  // (which the title already is) gets none. Remote chats stay read-only here.
   const titleActions: ChatTitleActions | undefined =
-    activeSession && !tile
+    activeSession && !tile && !isRemoteSession
       ? {
           onRename: (title) => {
             renameChat(activeSession.appSessionId, title);
@@ -641,7 +657,7 @@ export default function ChatView({
         />
       </Suspense>
     );
-  } else if (activeSession && (!namedByTab || boardCanvasId !== null)) {
+  } else if (activeSession && (!namedByTab || boardCanvasId !== null || Boolean(remoteMeta))) {
     header = (
       <ChatHeader
         // Keyed by chat, so switching chats swaps the title instead of sweeping it.
@@ -651,6 +667,7 @@ export default function ChatView({
         leadPx={leadPx}
         trailPx={trailPx}
         tile={tile}
+        {...(remoteMeta ? { remoteHostName: remoteMeta.hostName } : {})}
         {...(titleActions !== undefined ? { actions: titleActions } : {})}
         {...(boardCanvasId !== null
           ? { canvas: { appSessionId: activeSession.appSessionId, canvasId: boardCanvasId } }

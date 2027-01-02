@@ -14,7 +14,7 @@ import {
 } from '@droidex/icons';
 import type { UtilityTool } from '../../lib/utilityPanel';
 import { formatChord } from '../../lib/shortcuts';
-import { isLinuxHost } from '../../lib/hostComputer';
+import { supportsMacFeatures } from '../../lib/hostComputer';
 
 interface UtilityToolOption {
   label: string;
@@ -101,7 +101,7 @@ const NOT_ON_PHONE: ReadonlySet<UtilityTool> = new Set([
 /** Whether the tool can open, or show an open tab, on this host. */
 export function toolAvailable(tool: UtilityTool, host: ToolHost): boolean {
   if (host.phone && NOT_ON_PHONE.has(tool)) return false;
-  if (tool === 'simulator' && isLinuxHost()) return false;
+  if (tool === 'simulator' && !supportsMacFeatures()) return false;
   return !(host.remote && (tool === 'browser' || tool === 'simulator'));
 }
 

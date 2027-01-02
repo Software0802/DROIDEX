@@ -65,6 +65,7 @@ export function userChatStarter(
     'chatLaunches' | 'chatOrganization' | 'chatProviderCatalog' | 'readAltCatalog'
   >,
   canvases: () => Promise<Pick<CanvasWorkspace, 'listCanvases'>>,
+  canSeeCanvas?: (attachedChats: readonly string[]) => boolean,
 ): StartUserChat {
   const isOpen = (folder: string) =>
     manager.chatOrganization.workspaces().some((path) => canonicalPath(path) === folder);
@@ -74,7 +75,8 @@ export function userChatStarter(
       throw new Error(
         `${folder} is not open in the user’s sidebar, so they would not see the session there. Leave folder out, or ask them to open it.`,
       );
-    const canvasId = canvas?.name === undefined ? null : canvasNamed(await canvases(), canvas.name);
+    const canvasId =
+      canvas?.name === undefined ? null : canvasNamed(await canvases(), canvas.name, canSeeCanvas);
     const { provider: harness, droidProfile: profile } = login;
     const settings = await chatSettings(
       { autonomy, folder: '' },
@@ -125,8 +127,14 @@ export function userChatStarter(
   };
 }
 
-function canvasNamed(workspace: Pick<CanvasWorkspace, 'listCanvases'>, wanted: string): string {
-  const canvases = workspace.listCanvases();
+function canvasNamed(
+  workspace: Pick<CanvasWorkspace, 'listCanvases'>,
+  wanted: string,
+  canSeeCanvas?: (attachedChats: readonly string[]) => boolean,
+): string {
+  const canvases = workspace
+    .listCanvases()
+    .filter(({ attachedAppSessionIds }) => !canSeeCanvas || canSeeCanvas(attachedAppSessionIds));
   const named = canvases.filter(({ name }) => name.toLowerCase() === wanted.toLowerCase());
   if (named.length === 1) return named[0].canvasId;
   const names = canvases.map(({ name }) => name).join(', ');

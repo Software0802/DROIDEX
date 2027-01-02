@@ -1,11 +1,16 @@
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { HARNESSES } from '@droidex/protocol';
 import { childEnv } from '../../childEnv.js';
-import { isExecutable, resolveCliExecutable, resolveOnPathSync } from '../../Environment.js';
+import {
+  isExecutable,
+  isRunnableFile,
+  resolveCliExecutable,
+  resolveOnPathSync,
+} from '../../Environment.js';
 
 // The ChatGPT desktop app ships its own Codex CLI and keeps it current. It is
 // the last resort, so a CLI the user installed always wins over it.
@@ -13,8 +18,19 @@ const CHATGPT_BUNDLED_CLIS = ['/Applications', join(homedir(), 'Applications')].
   join(folder, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'),
 );
 
+// Node's loader otherwise stats every parent up to the drive root, which an
+// AppContainer cannot read even when it can read the launcher itself.
+const WINDOWS_NODE_ARGS = ['--preserve-symlinks', '--preserve-symlinks-main'];
+
 export function resolveCodexPath(): string | undefined {
   const { command, pathEnv } = HARNESSES.codex.cli;
+  if (process.platform === 'win32') {
+    return resolveCliExecutable(command, pathEnv, {
+      pathFirst: true,
+      afterLocalBin: process.env.APPDATA ? [join(process.env.APPDATA, 'npm', command)] : [],
+      canRun: isRunnableFile,
+    });
+  }
   const find = (canRun: (path: string) => boolean) =>
     resolveCliExecutable(command, pathEnv, { after: CHATGPT_BUNDLED_CLIS, canRun });
   // With no complete install, the incomplete one still says how to repair it.
@@ -28,6 +44,15 @@ function isCompleteInstall(path: string): boolean {
   return !isNpmShim || nativeCodexBinary(path) !== undefined;
 }
 
+/** The package entry an npm-generated Codex batch shim runs on Windows. */
+export function windowsCodexNpmLauncher(shim: string): string | undefined {
+  const folder = dirname(shim);
+  const modules =
+    basename(folder).toLowerCase() === '.bin' ? dirname(folder) : join(folder, 'node_modules');
+  const launcher = join(modules, '@openai', 'codex', 'bin', 'codex.js');
+  return isRunnableFile(launcher) ? launcher : undefined;
+}
+
 // The npm package's JavaScript shim only picks the native binary for this
 // platform and hands off to it. The Node runtime on PATH, which owns the
 // installation, runs the shim when there is one; without it, DROIDEX picks the
@@ -35,17 +60,42 @@ function isCompleteInstall(path: string): boolean {
 export function wrapCodexInvocation(
   executable: string,
   args: string[],
-): { execPath: string; execArgs: string[]; env: Record<string, string> } {
+): {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+} {
   const env = childEnv();
-  if (!isJavaScriptLauncher(executable)) return { execPath: executable, execArgs: args, env };
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable)) {
+    const launcher = windowsCodexNpmLauncher(executable);
+    if (!launcher) throw new Error(`The npm Codex launcher at ${executable} is incomplete.`);
+    const bundledNode = join(dirname(executable), 'node.exe');
+    if (isRunnableFile(bundledNode))
+      return {
+        command: realpathSync.native(bundledNode),
+        args: [...WINDOWS_NODE_ARGS, realpathSync.native(launcher), ...args],
+        env,
+      };
+    executable = launcher;
+  }
+  if (!isJavaScriptLauncher(executable)) return { command: executable, args, env };
   const node = resolveOnPathSync('node');
-  if (node) return { execPath: resolve(node), execArgs: [executable, ...args], env };
+  if (node) {
+    if (process.platform === 'win32') {
+      return {
+        command: realpathSync.native(node),
+        args: [...WINDOWS_NODE_ARGS, realpathSync.native(executable), ...args],
+        env,
+      };
+    }
+    return { command: resolve(node), args: [executable, ...args], env };
+  }
   const binary = nativeCodexBinary(executable);
   if (!binary)
     throw new Error(
       `Codex at ${executable} needs Node.js, and there is no node on PATH. Install Node.js or the native Codex CLI.`,
     );
-  return { execPath: binary, execArgs: args, env };
+  return { command: binary, args, env };
 }
 
 const NATIVE_TARGETS: Record<string, string> = {

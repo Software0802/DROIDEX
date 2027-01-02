@@ -34,6 +34,8 @@ interface SessionContextMenuProps {
   // Either way the anchor takes focus back when the menu closes.
   anchorRef: RefObject<HTMLElement | null>;
   anchorPoint?: AnchorPoint;
+  /** Remote sessions hosted on another computer only expose safe read/navigation actions. */
+  remoteOnly?: boolean;
   pinned: boolean;
   settled?: boolean;
   onToggleSettled?: () => void;
@@ -68,6 +70,7 @@ export default function SessionContextMenu({
   open,
   anchorRef,
   anchorPoint,
+  remoteOnly = false,
   pinned,
   settled,
   onToggleSettled,
@@ -106,31 +109,35 @@ export default function SessionContextMenu({
           Open in new tab
         </Menu.Item>
       )}
-      <Menu.Item icon={pinned ? PinOff : Pin} onSelect={onTogglePin}>
-        {pinned ? 'Unpin chat' : 'Pin chat'}
-      </Menu.Item>
-      {onToggleTakenOut && (
-        <Menu.Item icon={Hierarchy} onSelect={onToggleTakenOut}>
-          {takenOut ? 'Put back in group' : 'Take out of group'}
-        </Menu.Item>
+      {!remoteOnly && (
+        <>
+          <Menu.Item icon={pinned ? PinOff : Pin} onSelect={onTogglePin}>
+            {pinned ? 'Unpin chat' : 'Pin chat'}
+          </Menu.Item>
+          {onToggleTakenOut && (
+            <Menu.Item icon={Hierarchy} onSelect={onToggleTakenOut}>
+              {takenOut ? 'Put back in group' : 'Take out of group'}
+            </Menu.Item>
+          )}
+          <Menu.Item icon={Pencil} onSelect={onRename}>
+            Rename chat
+          </Menu.Item>
+          {onFork && (
+            <Menu.Item icon={GitFork} onSelect={onFork}>
+              Fork chat
+            </Menu.Item>
+          )}
+          {onToggleSettled && (
+            <Menu.Item icon={settled ? RotateCcw : CircleCheck} onSelect={onToggleSettled}>
+              {settled ? 'Reopen task' : 'Mark as settled'}
+            </Menu.Item>
+          )}
+          <Menu.Item icon={Archive} onSelect={onArchive}>
+            Archive chat
+          </Menu.Item>
+          <Menu.Divider />
+        </>
       )}
-      <Menu.Item icon={Pencil} onSelect={onRename}>
-        Rename chat
-      </Menu.Item>
-      {onFork && (
-        <Menu.Item icon={GitFork} onSelect={onFork}>
-          Fork chat
-        </Menu.Item>
-      )}
-      {onToggleSettled && (
-        <Menu.Item icon={settled ? RotateCcw : CircleCheck} onSelect={onToggleSettled}>
-          {settled ? 'Reopen task' : 'Mark as settled'}
-        </Menu.Item>
-      )}
-      <Menu.Item icon={Archive} onSelect={onArchive}>
-        Archive chat
-      </Menu.Item>
-      <Menu.Divider />
       {phone && <Menu.Label>Copy</Menu.Label>}
       {cwd && (
         <Menu.Item
@@ -142,7 +149,7 @@ export default function SessionContextMenu({
           Copy working directory
         </Menu.Item>
       )}
-      {resumeSessionId && (
+      {!remoteOnly && resumeSessionId && (
         <Menu.Item
           icon={Copy}
           // Sessions are filed per working directory, so the reliable resume
@@ -160,7 +167,7 @@ export default function SessionContextMenu({
           Copy session ID
         </Menu.Item>
       )}
-      {provider === 'droid' && providerSessionId && (
+      {!remoteOnly && provider === 'droid' && providerSessionId && (
         <Menu.Item
           icon={Link}
           onSelect={() => {
@@ -170,9 +177,11 @@ export default function SessionContextMenu({
           Copy session link
         </Menu.Item>
       )}
-      <Menu.Item icon={ClipboardCopy} onSelect={onCopyMarkdown}>
-        Copy as Markdown
-      </Menu.Item>
+      {!remoteOnly && (
+        <Menu.Item icon={ClipboardCopy} onSelect={onCopyMarkdown}>
+          Copy as Markdown
+        </Menu.Item>
+      )}
     </Menu>
   );
 }

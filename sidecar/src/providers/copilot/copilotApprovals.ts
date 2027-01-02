@@ -1,5 +1,6 @@
 import { isGated, type HarnessApprovals } from '../acp/acpHarness.js';
 import { approvalsFolder } from '../acp/approvalsFolder.js';
+import { isSubsessionLaunch } from '../../subsessionGuard.js';
 
 const REASON = 'DROIDEX decides';
 const ANSWER = JSON.stringify({
@@ -28,6 +29,7 @@ export const copilotApprovals: HarnessApprovals = {
   async start(role) {
     if (!isGated(role)) return {};
     const plugin = await approvalsFolder('copilot-approvals', FILES);
+    const contained = role.botTools !== undefined || isSubsessionLaunch(role);
     return {
       launchArgs: [
         '--acp',
@@ -35,10 +37,10 @@ export const copilotApprovals: HarnessApprovals = {
         '--plugin-dir',
         plugin,
         // These start the servers that a checkout's own agents and language settings name.
-        ...(role.botTools ? ['--excluded-tools', 'task,lsp'] : []),
+        ...(contained ? ['--excluded-tools', 'task,lsp'] : []),
       ],
       // Leaves out the plugins that a checkout turns on.
-      ...(role.botTools ? { env: { COPILOT_PLUGIN_DIR_ONLY: 'true' } } : {}),
+      ...(contained ? { env: { COPILOT_PLUGIN_DIR_ONLY: 'true' } } : {}),
       // The first to run a plugin's hooks in a folder the user has not trusted.
       minimumVersion: '1.0.119',
     };

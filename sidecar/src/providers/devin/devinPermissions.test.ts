@@ -230,18 +230,14 @@ test('Devin grants isolate inference tool identities even when display titles ma
   assert.deepEqual(await different, { outcome: { outcome: 'selected', optionId: 'no' } });
 });
 
-test("Devin asks before the commands of a Project worker, whatever the worker's level", async (t) => {
+test('Devin disables guarded Project workers because it edits and reads files without asking DROIDEX', async (t) => {
   const h = await fixture(t);
-  const session = await h.provider.create({
-    ...h.input,
-    projectRole: 'worker',
-    autonomy: 'medium',
-  });
-  h.sessions.push(session);
-  assert.equal(session.autonomy, 'medium');
-  const modes = (await h.requests()).filter((request) => request.params?.configId === 'mode');
-  assert.deepEqual(
-    modes.map((request) => request.params?.value),
-    ['accept-edits'],
+  await assert.rejects(
+    h.provider.create({
+      ...h.input,
+      projectRole: 'worker',
+      autonomy: 'medium',
+    }),
+    /Devin cannot run guarded subsessions/,
   );
 });

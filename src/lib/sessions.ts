@@ -1,4 +1,5 @@
 import type { ChildSessionSummary, SessionSummary } from '@droidex/protocol';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { childSessionIsLive } from './childSessions';
 
 // Runtime-only create/fork arrivals that no session list has vouched for yet.
@@ -196,7 +197,7 @@ export function activeSessionCwds(opts: {
     for (const cwd of opts.pinnedCwds) if (cwd) cwds.push(cwd);
   }
   for (const m of opts.sessions) {
-    if (!m.cwd) continue;
+    if (!m.cwd || isRemoteSessionId(m.appSessionId)) continue;
     const hasRunningChildSession = Object.entries(opts.childSessions?.[m.appSessionId] ?? {}).some(
       ([childSessionId, childSession]) =>
         childSessionIsLive(childSession, opts.childRuntime?.[m.appSessionId]?.[childSessionId]),

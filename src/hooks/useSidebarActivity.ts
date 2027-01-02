@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import type { AppState } from './useStore';
 import type { SessionSummary } from '@droidex/protocol';
 import type { GitDiffStat } from '../types/vcs';
@@ -54,6 +55,7 @@ export function useSidebarActivity(
     | 'activeAppSessionId'
     | 'sessionLastSeen'
     | 'sessions'
+    | 'remoteSessions'
     | 'sessionOrder'
     | 'chatMetadata'
     | 'prWatches'
@@ -97,7 +99,10 @@ export function useSidebarActivity(
       .map((id) => known[id])
       .filter(
         (session): session is SessionSummary =>
-          session !== undefined && Boolean(session.cwd) && isListedChat(session),
+          session !== undefined &&
+          !isRemoteSessionId(session.appSessionId) &&
+          Boolean(session.cwd) &&
+          isListedChat(session),
       )
       .sort((a, b) => b.updatedAt - a.updatedAt || a.appSessionId.localeCompare(b.appSessionId));
     for (const session of sessions) {
@@ -123,6 +128,7 @@ export function useSidebarActivity(
     pendingPermissions,
     pendingQuestions,
     pendingSecrets,
+    remoteSessions,
     activeAppSessionId,
     sessionLastSeen,
     chatMetadata,
@@ -170,8 +176,10 @@ export function useSidebarActivity(
         },
         { settled: preferences.settled, reopened: preferences.reopened },
       );
+      const remote = remoteSessions[session.appSessionId];
       return {
         ...signals,
+        ...(remote?.awaitingHostApproval ? { attention: 'approval' as const } : {}),
         awaitingReply: freshDigest(digests, session)?.awaitingReply ?? false,
         uncommitted: (changesFor(session)?.files ?? 0) > 0,
         unread: signals.unread || session.appSessionId === heldId,
@@ -183,6 +191,7 @@ export function useSidebarActivity(
       pendingPermissions,
       pendingQuestions,
       pendingSecrets,
+      remoteSessions,
       activeAppSessionId,
       sessionLastSeen,
       chatMetadata,
@@ -206,15 +215,20 @@ export function useSidebarActivity(
   );
 
   const reasonFor = useCallback(
-    (session: SessionSummary, status: ActivityStatus) =>
-      activityReason(status, {
+    (session: SessionSummary, status: ActivityStatus) => {
+      const remote = remoteSessions[session.appSessionId];
+      if (remote?.awaitingHostApproval) {
+        return `Waiting for approval on ${remote.hostName}`;
+      }
+      return activityReason(status, {
         session,
         permission: pendingPermissions[session.appSessionId]?.[0],
         question: pendingQuestions[session.appSessionId]?.[0],
         secret: pendingSecrets[session.appSessionId]?.[0],
         digest: freshDigest(digests, session),
-      }),
-    [digests, pendingPermissions, pendingQuestions, pendingSecrets],
+      });
+    },
+    [digests, pendingPermissions, pendingQuestions, pendingSecrets, remoteSessions],
   );
 
   const inScope = useCallback(

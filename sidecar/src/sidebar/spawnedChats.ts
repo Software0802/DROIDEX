@@ -7,6 +7,7 @@ import {
   removeThreadWorkspace,
   type ThreadWorkspace,
 } from '../projects/threadWorkspace.js';
+import { configureMemberGit } from '../projects/memberGitIdentity.js';
 import {
   AUTONOMY_ORDER,
   chatSettings,
@@ -92,8 +93,10 @@ export class SpawnedChats {
       const settings = await chatSettings(starter.defaults, requested, this.sessions);
       checkOwner();
       folder = settings.cwd;
-      if (requested.worktree)
+      if (requested.worktree) {
         workspace = await cutWorktree(folder, requested.title, requested.worktree);
+        await configureMemberGit(workspace.cwd, () => !start.stopped, checkOwner);
+      }
       checkOwner();
       const input: ChatLaunch = {
         ...settings,

@@ -230,6 +230,7 @@ function parseRunAutomationSnapshot(value: unknown): AutomationRun['automation']
   const files = automationFilesSchema.safeParse(storedFiles ?? []);
   if (!target.success || !files.success) return null;
   return {
+    ...(typeof raw.botId === 'string' && raw.botId.trim() ? { botId: raw.botId.trim() } : {}),
     target: target.data,
     files: files.data,
     id: raw.id,
@@ -262,6 +263,9 @@ function parseSessionOrigins(value: unknown): AutomationStore['sessionOrigins'] 
       automationTitle: origin.automationTitle,
       runId: origin.runId,
       trigger: origin.trigger === 'manual' ? 'manual' : 'schedule',
+      ...(typeof origin.botId === 'string' && origin.botId.trim()
+        ? { botId: origin.botId.trim() }
+        : {}),
     };
   }
   return sessionOrigins;

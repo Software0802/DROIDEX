@@ -18,6 +18,8 @@ interface LibrarySessionContextLookup {
   modelId?: string;
   /** Finds the memories of every workspace. */
   everywhere?: boolean;
+  /** Excludes workspace memories scoped to another Bot or closed Project store. */
+  hiddenWorkspace?: (workspaceKey: string) => boolean;
   unknownTarget?: boolean;
   /** A Bot's chat, which reads shared memory and writes none of it. */
   memoryReadOnly?: boolean;
@@ -198,6 +200,7 @@ export function createLibraryMcpServer(
       projectTitle: reach.project?.title,
       workspaceKey,
       everywhere: info?.everywhere,
+      hiddenWorkspace: info?.hiddenWorkspace,
       memoryReadOnly: info?.memoryReadOnly,
       shareGlobal:
         reach.personalMemory &&
@@ -208,12 +211,20 @@ export function createLibraryMcpServer(
   };
 
   /** The entry, unless this chat may not read it, which it hears as there being none. */
-  const visible = (id: string, { shareGlobal, reach }: ReturnType<typeof ctx>) => {
+  const visible = (id: string, { shareGlobal, reach, hiddenWorkspace }: ReturnType<typeof ctx>) => {
     const entry = library.memory.find(id);
     if (!entry) return undefined;
     let isShown = shareGlobal;
     if (isProjectEntry(entry)) isShown = reach.projectIds.includes(entry.projectId ?? '');
-    else if (!isGlobal(entry)) isShown = reach.workspaceMemory;
+    else if (!isGlobal(entry)) {
+      isShown =
+        reach.workspaceMemory &&
+        !(
+          entry.scope === 'workspace' &&
+          entry.workspaceKey &&
+          hiddenWorkspace?.(entry.workspaceKey)
+        );
+    }
     return isShown ? entry : undefined;
   };
   /** A Project's team memory is changed only from that Project, which changes no other. */
@@ -355,6 +366,7 @@ export function createLibraryMcpServer(
             reason: args.reason,
             limit: args.limit,
             everywhere: info.everywhere,
+            hiddenWorkspace: info.hiddenWorkspace,
             shareGlobal: info.shareGlobal,
             projectIds: info.reach.projectIds,
             workspaceKey: info.reach.workspaceMemory ? info.workspaceKey : undefined,

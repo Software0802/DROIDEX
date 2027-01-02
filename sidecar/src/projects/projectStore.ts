@@ -20,6 +20,7 @@ import {
   projectUnattendedSchema,
   projectMarkSchema,
   projectMemoryProposalSchema,
+  projectTaskBasisSchema,
   reasoningEffortSchema,
   workerRouteSchema,
 } from '@droidex/protocol/wire';
@@ -150,6 +151,7 @@ const worker = z
         previousCanonical: z.string().optional(),
         previousBriefFrom: workerId.optional(),
         previousBrief: z.string().optional(),
+        previousBasis: z.array(projectTaskBasisSchema).optional(),
         briefVersion: text,
       })
       .strict()
@@ -617,6 +619,7 @@ const recordShape = {
         id: z.string().regex(/^T[1-9]\d*$/),
         title: text.optional(),
         dependsOn: z.array(text).optional(),
+        basis: z.array(projectTaskBasisSchema).optional(),
         design: z
           .object({
             workerId,
@@ -1077,6 +1080,27 @@ function buildReconciliationRow(
   };
 }
 
+function toLegacyCompatiblePendingStart(
+  pendingStart: NonNullable<ProjectRecord['tasks'][number]['workers'][number]['pendingStart']>,
+) {
+  return {
+    ...(pendingStart.clearCheckout !== undefined
+      ? { clearCheckout: pendingStart.clearCheckout }
+      : {}),
+    ...(pendingStart.previous !== undefined ? { previous: pendingStart.previous } : {}),
+    ...(pendingStart.previousBrief !== undefined
+      ? { previousBrief: pendingStart.previousBrief }
+      : {}),
+    ...(pendingStart.previousCanonical !== undefined
+      ? { previousCanonical: pendingStart.previousCanonical }
+      : {}),
+    ...(pendingStart.previousBriefFrom !== undefined
+      ? { previousBriefFrom: pendingStart.previousBriefFrom }
+      : {}),
+    briefVersion: pendingStart.briefVersion,
+  };
+}
+
 function toLegacyCompatibleWorker(entry: ProjectRecord['tasks'][number]['workers'][number]) {
   return {
     id: entry.id,
@@ -1096,7 +1120,9 @@ function toLegacyCompatibleWorker(entry: ProjectRecord['tasks'][number]['workers
     ...(entry.ports !== undefined ? { ports: entry.ports } : {}),
     ...(entry.queuedLaunch !== undefined ? { queuedLaunch: entry.queuedLaunch } : {}),
     ...(entry.commandGrants !== undefined ? { commandGrants: entry.commandGrants } : {}),
-    ...(entry.pendingStart !== undefined ? { pendingStart: entry.pendingStart } : {}),
+    ...(entry.pendingStart !== undefined
+      ? { pendingStart: toLegacyCompatiblePendingStart(entry.pendingStart) }
+      : {}),
     ...(entry.handoffUpdatedAt !== undefined ? { handoffUpdatedAt: entry.handoffUpdatedAt } : {}),
     ...(entry.lastReport !== undefined ? { lastReport: entry.lastReport } : {}),
     ...(entry.reportedAt !== undefined ? { reportedAt: entry.reportedAt } : {}),
@@ -1197,6 +1223,7 @@ const TASK_FIELDS_LEGACY_DROPS = [
   'cancelled',
   'unaccepted',
   'design',
+  'basis',
 ] as const;
 
 function copyMissing<T>(to: T, from: T, key: keyof T) {

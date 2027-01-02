@@ -77,7 +77,7 @@ import { SECTION_GAP, SidebarHeading } from './SidebarSectionHeading';
 import { Row } from './ui/Row';
 import { Card } from './ui/Card';
 import { SectionHeader } from './ui/SectionHeader';
-import { useLinuxHost } from '../lib/hostComputer';
+import { supportsMacFeatures, useHostPlatform } from '../lib/hostComputer';
 
 interface NavItem {
   label: SettingsTab;
@@ -251,8 +251,8 @@ export default function SettingsPanel() {
   const q = query.trim();
   const remote = isRemoteClient();
   const desktopDictation = !remote && Boolean(desktopApi()?.dictation);
-  const linux = useLinuxHost();
-  const hiddenTabs = hiddenSettingsTabs(remote, touch, linux);
+  const macFeatures = supportsMacFeatures(useHostPlatform());
+  const hiddenTabs = hiddenSettingsTabs(remote, touch, macFeatures);
   const showsTab = (label: SettingsTab) => !hiddenTabs.has(label);
   const groups = searchSettings(q, hiddenTabs, desktopDictation);
 
@@ -516,13 +516,13 @@ export default function SettingsPanel() {
 function hiddenSettingsTabs(
   remote: boolean,
   touch: boolean,
-  linux: boolean,
+  macFeatures: boolean,
 ): ReadonlySet<SettingsTab> {
-  if (!remote && !touch && !linux) return NO_HIDDEN_TABS;
+  if (!remote && !touch && macFeatures) return NO_HIDDEN_TABS;
   return new Set([
     ...(remote ? LAPTOP_ONLY_TABS : []),
     ...(touch ? TOUCH_HIDDEN_TABS : []),
-    ...(linux ? MAC_ONLY_TABS : []),
+    ...(macFeatures ? [] : MAC_ONLY_TABS),
   ]);
 }
 

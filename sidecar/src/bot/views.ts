@@ -8,11 +8,13 @@ import type {
   BotFileRow,
 } from '@droidex/protocol';
 import { botActivityRowSchema } from '@droidex/protocol/wire';
+import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import type { LibraryService } from '../library/LibraryService.js';
 import {
   LibraryAuthorizationError,
   resolveAndReadAllowedArtifactPath,
 } from '../library/librarySourcePath.js';
+import { botOutputDir } from './botDirectory.js';
 import { childRole } from './botRoles.js';
 import {
   isActiveChildIntent,
@@ -340,6 +342,25 @@ function locate(
 ): { availability: BotFileRow['availability']; file?: { path: string; cwd: string } } {
   if (ref.kind === 'library') {
     return { availability: inLibrary(library, ref) ? 'available' : 'missing' };
+  }
+  // Local files delivered into this Bot's dedicated `output/` folder remain available
+  // directly from that folder without needing a project workspace grant.
+  if (bot.homeFolder) {
+    const outputRoot = botOutputDir(bot.homeFolder);
+    if (pathWithin(canonicalPath(outputRoot), canonicalPath(ref.path))) {
+      try {
+        const { sourcePath: path } = resolveAndReadAllowedArtifactPath(
+          ref.path,
+          [outputRoot],
+          false,
+        );
+        return statSync(path).isFile()
+          ? { availability: 'available', file: { path, cwd: outputRoot } }
+          : { availability: 'missing' };
+      } catch (error) {
+        return { availability: error instanceof LibraryAuthorizationError ? 'revoked' : 'missing' };
+      }
+    }
   }
   const child = bot.intents.find((intent) => intent.child?.appSessionId === chat)?.child;
   if (!child || !bot.delegation.workspaces.includes(child.workspaceGrant))

@@ -57,14 +57,17 @@ export function codexAutonomy(
   autonomy: Autonomy,
   role?: LaunchRole,
   asksFirst = false,
+  subsession = false,
 ): {
   approvalPolicy: AskForApproval;
   sandbox: SandboxMode;
 } {
   if (role === 'rescue' || role === 'reader') return READ_ONLY;
-  if (asksFirst && (role === 'lead' || role === 'worker'))
+  if (process.platform === 'win32') return autonomy === 'off' ? AUTONOMY.off : AUTONOMY.low;
+  if (subsession || role === 'worker' || role === 'writer')
     return autonomy === 'off' ? AUTONOMY.off : AUTONOMY.low;
-  // Home and a Bot writer never lose their sandbox. From medium DROIDEX lets them out for any step it does not gate.
+  if (asksFirst && role === 'lead') return autonomy === 'off' ? AUTONOMY.off : AUTONOMY.low;
+  // Home never loses its sandbox. From medium DROIDEX lets it out for any step it does not gate.
   if (isBotRole(role) && (autonomy === 'high' || autonomy === 'bypass')) return AUTONOMY.medium;
   return AUTONOMY[autonomy];
 }
@@ -85,33 +88,46 @@ export function codexSandboxPolicy(sandbox: SandboxMode, role?: LaunchRole): San
   };
 }
 
-/** The two Bot profiles have the same write scope as the existing Bot sandboxes. */
-export function botProfile(sandbox: SandboxMode): string {
-  return sandbox === 'read-only' ? 'droidex-bot-read' : 'droidex-bot-write';
+/** The read/write Codex permission profile name for a Bot or guarded subsession. */
+export function subsessionProfile(sandbox: SandboxMode, isBot: boolean): string {
+  if (isBot) return sandbox === 'read-only' ? 'droidex-bot-read' : 'droidex-bot-write';
+  return sandbox === 'read-only' ? 'droidex-subsession-read' : 'droidex-subsession-write';
 }
 
-export function botProfileConfig(paths: { denied: string[]; readable: string[] }) {
+export function subsessionProfileConfig(
+  paths: { denied: string[]; readable: string[] },
+  isBot: boolean,
+) {
   const files: Record<string, 'read' | 'deny'> = { '/': 'read' };
   for (const path of paths.denied) files[path] = 'deny';
   for (const path of paths.readable) files[path] = 'read';
+  const readName = subsessionProfile('read-only', isBot);
+  const writeName = subsessionProfile('workspace-write', isBot);
   return {
-    default_permissions: 'droidex-bot-read',
-    'permissions.droidex-bot-read.filesystem': files,
-    'permissions.droidex-bot-write.filesystem': { ...files, ':workspace_roots': 'write' },
+    default_permissions: readName,
+    [`permissions.${readName}.filesystem`]: files,
+    [`permissions.${writeName}.filesystem`]: { ...files, ':workspace_roots': 'write' },
   };
 }
 
 /**
- * Who answers the approvals of a Bot session or a Project member: DROIDEX, which
- * holds the steps only the user may allow. Codex would otherwise let its own
- * reviewer model approve eligible escalations. Other chats keep the reviewer the
- * user configured.
+ * Who answers the approvals of a Bot session, a Project member, or a delegated
+ * subsession: DROIDEX, which holds the steps only the user may allow. Codex
+ * would otherwise let its own reviewer model approve eligible escalations.
  */
 export function codexReviewer(
   role: LaunchRole | undefined,
   asksFirst = false,
+  subsession = false,
 ): { approvalsReviewer?: 'user' } {
-  return isBotRole(role) || role === 'worker' || asksFirst ? { approvalsReviewer: 'user' } : {};
+  return process.platform === 'win32' ||
+    isBotRole(role) ||
+    role === 'worker' ||
+    role === 'rescue' ||
+    subsession ||
+    asksFirst
+    ? { approvalsReviewer: 'user' }
+    : {};
 }
 
 /**

@@ -1,5 +1,7 @@
 import {
+  botScopedProviderFlags,
   createLiveSession,
+  isBotScopedMcp,
   isWithdrawn,
   sessionPrompt,
   sessionRuntimeCwd,
@@ -7,6 +9,9 @@ import {
   type AutomaticSessionLaunch,
   type LiveSession,
   type ScheduledTurnOptions,
+  type SessionBranch,
+  type SessionCloseOptions,
+  type SessionCreateCommand,
   type SessionPrompt,
   type StartedLocalMcpResources,
   type SteeredReportDelivery,
@@ -15,6 +20,9 @@ export type {
   AutomaticSessionLaunch,
   LiveSession,
   ScheduledTurnOptions,
+  SessionBranch,
+  SessionCloseOptions,
+  SessionCreateCommand,
   SessionPrompt,
   StartedLocalMcpResources,
   SteeredReportDelivery,
@@ -38,7 +46,6 @@ import {
   botSessionMetadataValid,
   type BotToolSet,
   type CanvasTurnContext,
-  type ClientCommand,
   type FactoryDefaultSettings,
   type PromptFileBlock,
   type ProviderMention,
@@ -68,6 +75,7 @@ import { isTurnPicture, type TurnAttachment } from './providers/turnAttachments.
 import { launchGuidance, toolGuide } from './toolGuide.js';
 import { MANAGED_BY_BOT } from './ownedSession.js';
 import { isCurrentBotToolSet } from './bot/botMcpServer.js';
+import { subsessionLaunchFields } from './subsessionGuard.js';
 
 import type { LibraryService } from './library/LibraryService.js';
 import type { SessionRegistry } from './SessionRegistry.js';
@@ -118,20 +126,6 @@ const MAX_RECENT_STEER_OUTCOMES = 64;
 // answers it must not leave the chat busy for good.
 const SEND_NOW_INTERRUPT_WAIT_MS = 5_000;
 
-export type SessionCreateCommand = Extract<ClientCommand, { type: 'session.create' }> & {
-  /** Background material may no longer be shareable when the first turn starts. */
-  allowPrompt?: () => boolean;
-  /** Set when the user typed the first prompt. */
-  onUserDelivery?: SessionPrompt['onUserDelivery'];
-  /** The Library files the first prompt carries, already resolved to exact versions. */
-  attachments?: readonly TurnAttachment[];
-};
-
-export interface SessionBranch {
-  lineage: SessionLineage;
-  prompt: string;
-}
-
 interface AdmittedPrompt {
   liveSession: LiveSession;
   stops: number;
@@ -144,9 +138,6 @@ interface DeferredClose {
   abortIfOwnedProcesses: boolean;
   retryOnFailure?: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
-}
-export interface SessionCloseOptions {
-  abortIfOwnedProcesses?: boolean;
 }
 interface CloseOperation {
   deferred: DeferredClose;
@@ -191,10 +182,15 @@ export interface SessionLifecycleDependencies {
   getFactoryDefaults: () => Promise<FactoryDefaultSettings>;
   maxContextTokensForModel: (modelId?: string) => number | undefined;
   startLocalMcpServers: (
-    ref: ProjectSessionRef & { purpose?: SessionPurpose; botTools?: BotToolSet },
+    ref: ProjectSessionRef & {
+      purpose?: SessionPurpose;
+      botTools?: BotToolSet;
+      automationBotId?: string;
+    },
     kind: ProviderKind,
     cwd?: string,
   ) => Promise<StartedLocalMcpResources>;
+  automationBotId?: (appSessionId: string) => Promise<string | undefined>;
   interactionsFor: (ref: { id: string }) => ProviderInteractions;
   compaction: Pick<
     SessionCompaction,
@@ -495,10 +491,11 @@ export class SessionLifecycle {
     compactionModel: string;
     compactionTokenLimit: number;
     mcp: StartedLocalMcpResources;
+    startedBy?: SessionSummary['startedBy'];
     extraEnv?: Readonly<Record<string, string>>;
   }): Parameters<Provider['create']>[0] {
     const d = this.dependencies;
-    const { command, kind, launchContext, mcp, primary } = input;
+    const { command, kind, launchContext, mcp, primary, startedBy } = input;
     return {
       appSessionId: input.requestedAppSessionId,
       ...(command.droidProfile ? { droidProfile: command.droidProfile } : {}),
@@ -506,12 +503,11 @@ export class SessionLifecycle {
       ...(command.title.trim() ? { title: command.title.trim() } : {}),
       sessionPurpose: command.sessionPurpose,
       appDesignSystem: input.appDesignSystem,
-      projectRole: mcp.projectRole,
-      ...(mcp.botTools ? { botTools: mcp.botTools } : {}),
+      ...subsessionLaunchFields(mcp, startedBy),
+      ...botScopedProviderFlags(mcp, launchContext?.disableNativeMemory),
       ...withGuidance(launchContext?.systemPromptAppend, toolGuide(mcp), mcp.guidance),
       memoryHeader: launchContext?.systemPromptAppend,
       extraEnv: input.extraEnv,
-      ...(launchContext?.disableNativeMemory ? { disableNativeMemory: true } : {}),
       interactionMode: input.interactionMode,
       autonomy: input.autonomy,
       ...primary,
@@ -640,6 +636,7 @@ export class SessionLifecycle {
       clientRef: command.clientRef,
       purpose: command.sessionPurpose,
       botTools,
+      automationBotId: command.automationBotId,
       isCurrent: () =>
         !pendingLiveSession?.toolGeneration &&
         this.isCurrentToolSession(ref.id, pendingLiveSession),
@@ -668,9 +665,9 @@ export class SessionLifecycle {
       this.requireOpenAdmission();
       workerPorts = await mcp.retainWorkerPorts?.();
       this.requireOpenAdmission();
-      // Project and Bot roles receive their own tools and guidance instead of Library memory.
+      // Project, Bot and Bot-automation sessions receive their own guidance instead of Library memory.
       const launchContext =
-        mcp.projectRole || mcp.botTools
+        mcp.projectRole || isBotScopedMcp(mcp)
           ? undefined
           : withoutUnusableMemory(
               launch.kind,
@@ -690,7 +687,8 @@ export class SessionLifecycle {
         appDesignSystem,
         launchContext,
         mcp,
-        extraEnv: workerPorts?.extraEnv ?? launchContext?.extraEnv,
+        startedBy,
+        extraEnv: workerPorts?.extraEnv ?? mcp.extraEnv ?? launchContext?.extraEnv,
       });
       const providerSession = await launch.provider.create(openInput);
       pendingSession = providerSession;
@@ -1051,14 +1049,13 @@ export class SessionLifecycle {
       : {};
     return {
       appSessionId,
-      projectRole: mcp.projectRole,
-      // A resumed Bot session keeps its launch role's scope.
-      ...(mcp.botTools ? { botTools: mcp.botTools } : {}),
+      // A resumed Bot or subsession keeps its launch role's scope.
+      ...subsessionLaunchFields(mcp, historical?.startedBy),
+      ...botScopedProviderFlags(mcp, restoredContext?.disableNativeMemory),
       appDesignSystem: input.appDesignSystem,
       ...withGuidance(restoredContext?.systemPromptAppend, toolGuide(mcp), mcp.guidance),
       memoryHeader: restoredContext?.systemPromptAppend,
       extraEnv: input.extraEnv,
-      ...(restoredContext?.disableNativeMemory ? { disableNativeMemory: true } : {}),
       ...resumeHandle(historical),
       interactions: connectorInteractions(d.interactionsFor(input.ref), mcp.connectors),
       cwd: input.runtimeCwd,
@@ -1185,6 +1182,7 @@ export class SessionLifecycle {
       id: appSessionId,
       purpose: historical?.sessionPurpose,
       botTools: historical?.botTools,
+      automationBotId: undefined as string | undefined,
       isCurrent: () =>
         !pendingLiveSession?.toolGeneration &&
         this.isCurrentToolSession(appSessionId, pendingLiveSession),
@@ -1195,6 +1193,7 @@ export class SessionLifecycle {
       // this build cannot route fails before it costs anything. A summary that
       // predates the binding has none and resumes on the default provider.
       const kind = requireProviderKind(historical?.provider);
+      if (!ref.botTools) ref.automationBotId = await d.automationBotId?.(appSessionId);
       // A chat saved as a family ("opus") or on the default takes its exact version here.
       if (historical && kind === 'claude')
         Object.assign(historical, modelToRun(d.providerStatus?.(kind), historical));
@@ -1222,7 +1221,7 @@ export class SessionLifecycle {
       workerPorts = await mcp.retainWorkerPorts?.();
       requireCurrentResume();
       const restoredContext =
-        mcp.projectRole || mcp.botTools
+        mcp.projectRole || isBotScopedMcp(mcp)
           ? undefined
           : withoutUnusableMemory(
               kind,
@@ -1242,7 +1241,7 @@ export class SessionLifecycle {
         appDesignSystem,
         restoredContext,
         mcp,
-        extraEnv: workerPorts?.extraEnv ?? restoredContext?.extraEnv,
+        extraEnv: workerPorts?.extraEnv ?? mcp.extraEnv ?? restoredContext?.extraEnv,
       });
       const providerSession = await d.provider(kind).resume(providerSessionId, openInput);
       pendingSession = providerSession;
@@ -1671,7 +1670,7 @@ export class SessionLifecycle {
     canvasContext?: CanvasTurnContext,
     sender?: Pick<
       SessionPrompt,
-      'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks' | 'leadInput'
+      'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks' | 'leadInput' | 'announce'
     >,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {

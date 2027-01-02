@@ -27,6 +27,8 @@ function harness(children, extras = {}) {
     cwd: () => '/app',
     userData: () => '/profiles/droidex',
     historyDir: extras.historyDir,
+    profileChannel: extras.profileChannel,
+    dataRoot: extras.dataRoot,
     canvasRuntimeDir: extras.canvasRuntimeDir,
     stdout: new PassThrough(),
     stderr: extras.stderr || new PassThrough(),
@@ -95,9 +97,11 @@ test('sidecar binds an OS-assigned port and shares one concurrent startup', asyn
 });
 
 test('launcher-owned directories reach the sidecar, and ambient overrides are stripped otherwise', async (t) => {
-  for (const [variable, option] of [
-    ['DROIDEX_HISTORY_DIR', 'historyDir'],
-    ['DROIDEX_CANVAS_RUNTIME_DIR', 'canvasRuntimeDir'],
+  for (const [variable, option, ownedValue] of [
+    ['DROIDEX_HISTORY_DIR', 'historyDir', '/owned/directory'],
+    ['DROIDEX_CANVAS_RUNTIME_DIR', 'canvasRuntimeDir', '/owned/directory'],
+    ['DROIDEX_PROFILE_CHANNEL', 'profileChannel', 'dev'],
+    ['DROIDEX_DATA_ROOT', 'dataRoot', '/owned/dedicated-root'],
   ]) {
     const previous = process.env[variable];
     t.after(() => {
@@ -105,11 +109,11 @@ test('launcher-owned directories reach the sidecar, and ambient overrides are st
       else process.env[variable] = previous;
     });
     process.env[variable] = '/ambient/directory';
-    for (const directory of [undefined, () => '/owned/directory']) {
+    for (const value of [undefined, () => ownedValue]) {
       const child = fakeChild();
-      const { supervisor, calls } = harness([child], { [option]: directory });
+      const { supervisor, calls } = harness([child], { [option]: value });
       const started = supervisor.start();
-      assert.equal(calls[0].options.env[variable], directory?.(), variable);
+      assert.equal(calls[0].options.env[variable], value?.(), variable);
       child.stdout.write('SIDECAR_READY 43123\n');
       await started;
     }

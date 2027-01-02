@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { Badge } from './ui/Badge';
 import { TitleSweep } from './ui/TitleSweep';
 import { ChatTitleMenu, type ChatTitleActions } from './ChatTitleMenu';
 import { LazyAttachedChatsMenu } from '../lib/lazySurfaces';
@@ -52,6 +53,7 @@ export function ChatHeader({
   canvas,
   actions,
   tile,
+  remoteHostName,
 }: {
   title: string;
   live: boolean;
@@ -66,6 +68,8 @@ export function ChatHeader({
   actions?: ChatTitleActions;
   // In a split tab the title is the tile's drag handle and close button.
   tile: TileChrome | undefined;
+  /** Host computer name when viewing a remote session shared from another computer. */
+  remoteHostName?: string;
 }) {
   return (
     <div
@@ -86,6 +90,11 @@ export function ChatHeader({
         } ${tile && !tile.focused ? 'opacity-60' : ''}`}
       >
         <HeaderTitle title={title} live={live} canvas={canvas} actions={actions} />
+        {remoteHostName && (
+          <Badge data-testid="remote-session-host-badge" className="shrink-0">
+            {remoteHostName}
+          </Badge>
+        )}
         {tile && <CloseTileButton tileId={tile.id} title={title} />}
       </div>
     </div>

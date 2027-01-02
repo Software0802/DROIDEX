@@ -6,6 +6,7 @@ import {
   type ProjectLead,
   type ProjectOverviewView,
   type ProjectPlan,
+  type ProjectTaskBasis,
   type ProjectTaskState,
   type ProjectView,
   type ProviderKind,
@@ -76,6 +77,7 @@ export interface WorkerLaunchInput {
   expectedWorker?: ProjectWorker;
   moved?: boolean;
   route?: WorkerRoute;
+  basis?: readonly ProjectTaskBasis[];
   checkCurrent: () => void;
 }
 
@@ -986,6 +988,7 @@ export function projectView(
         resolvedSummary,
         resolvedAt,
         dependsOn,
+        basis,
         design,
         cancelled,
         unaccepted,
@@ -1004,6 +1007,7 @@ export function projectView(
           ...(cancelled && { cancelled }),
           ...(unaccepted && { unaccepted }),
           ...(dependsOn?.length && { dependsOn }),
+          ...(basis?.length && { basis }),
           ...(design && {
             design: {
               workerId: design.workerId,
@@ -1363,12 +1367,34 @@ export function validateAndBuildWorkerAdmission(params: {
   };
 }
 
+function taskBasisKey(entry: ProjectTaskBasis): string {
+  return entry.kind === 'artifact' ? `artifact:${entry.artifactId}` : `canvas:${entry.canvasId}`;
+}
+
+/** Merges explicit basis entries into a task; returns undefined when nothing new was added. */
+export function mergeTaskBasis(
+  existing: readonly ProjectTaskBasis[] | undefined,
+  incoming: readonly ProjectTaskBasis[] | undefined,
+): ProjectTaskBasis[] | undefined {
+  if (!incoming?.length) return undefined;
+  const seen = new Set((existing ?? []).map(taskBasisKey));
+  const added = incoming.filter((entry) => {
+    const key = taskBasisKey(entry);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (!added.length) return undefined;
+  return [...(existing ?? []), ...added];
+}
+
 export function buildPendingWorkerStart(params: {
   previous: ProjectWorker | undefined;
   bound: ProjectWorker;
   oldBriefContent: string | undefined;
   latestCanonicalContent: string | undefined;
   previousBriefFrom: string | undefined;
+  previousBasis?: ProjectTaskBasis[];
   briefVersion: string;
 }): NonNullable<ProjectWorker['pendingStart']> {
   const {
@@ -1377,6 +1403,7 @@ export function buildPendingWorkerStart(params: {
     oldBriefContent,
     latestCanonicalContent,
     previousBriefFrom,
+    previousBasis,
     briefVersion,
   } = params;
   return {
@@ -1399,6 +1426,7 @@ export function buildPendingWorkerStart(params: {
     previousBrief: oldBriefContent,
     previousCanonical: latestCanonicalContent,
     previousBriefFrom,
+    ...(previousBasis !== undefined && { previousBasis }),
     briefVersion,
   };
 }
@@ -1517,7 +1545,7 @@ export function buildFinishedWorkerStartTasks(params: {
   const { tasks, taskId, worker, admitted, briefFromRestored, now } = params;
   const { pendingStart, ...settled } = worker;
   if (!pendingStart) return { tasks: [...tasks], removed: false };
-  const { previous, previousBriefFrom } = pendingStart;
+  const { previous, previousBriefFrom, previousBasis } = pendingStart;
   if (admitted) {
     delete settled.pauseReason;
     if (holdsSlot(worker)) settled.started = true;
@@ -1546,10 +1574,16 @@ export function buildFinishedWorkerStartTasks(params: {
     settled.label.toLowerCase() !== 'qa';
   const nextTasks = tasks.map((t) => {
     if (t.id !== taskId) return t;
-    const { briefFrom, ...rest } = t;
+    const { briefFrom, basis: currentBasis, ...rest } = t;
     const workers = t.workers.flatMap((w) => (w === worker ? (removed ? [] : [settled]) : [w]));
     const rolledBack = briefFrom === worker.id && (briefFromRestored || removed);
     const owner = rolledBack ? previousBriefFrom : briefFrom;
+    const basis =
+      !admitted && previousBasis !== undefined
+        ? previousBasis.length
+          ? previousBasis
+          : undefined
+        : currentBasis;
     let authorChain = t.authorChain;
     if (admitted && settled.started && isAuthorRole) {
       const existingChain = t.authorChain ?? [];
@@ -1586,6 +1620,7 @@ export function buildFinishedWorkerStartTasks(params: {
     }
     return {
       ...rest,
+      ...(basis?.length && { basis }),
       ...(owner && workers.some((w) => w.id === owner) && { briefFrom: owner }),
       ...(authorChain?.length ? { authorChain } : {}),
       workers,

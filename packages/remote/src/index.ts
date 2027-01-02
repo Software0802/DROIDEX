@@ -1,3 +1,5 @@
+export * from './computer';
+export * from './computerTerminalPreview';
 export * from './crypto';
 export * from './profile';
 export * from './totp';

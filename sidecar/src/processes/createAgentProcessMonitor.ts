@@ -1,4 +1,4 @@
-import { listWorkingDirectories } from './processWorkingDirectories.js';
+import { windowsWorktreeOccupant } from '../../../electron/windowsWorktreeOccupancy.cjs';
 import type { AgentProcess } from '@droidex/protocol';
 import {
   AgentProcessMonitor,
@@ -6,6 +6,8 @@ import {
 } from './AgentProcessMonitor.js';
 import { listListeningPorts } from './listeningPorts.js';
 import { defaultCommandRunner, listProcesses, tolerantCommandRunner } from './processTree.js';
+import { listWorkingDirectories } from './processWorkingDirectories.js';
+import { stopWindowsProcess } from './windowsProcessQueries.js';
 
 // The OS surface the monitor drives. Overridable so integration tests can
 // script a process table instead of reading the host's real `ps` and `lsof` —
@@ -38,13 +40,18 @@ export function createAgentProcessMonitor(
     listProcesses:
       options.listProcesses ?? ((signal) => listProcesses(defaultCommandRunner, Date.now, signal)),
     listWorkingDirectories: options.listWorkingDirectories ?? listWorkingDirectories,
+    ...(process.platform === 'win32' && !options.listWorkingDirectories
+      ? { probeWorktreeUse: async (cwd: string) => (await windowsWorktreeOccupant(cwd)) !== null }
+      : {}),
     listListeningPorts:
       options.listListeningPorts ?? (() => listListeningPorts(tolerantCommandRunner)),
     kill:
       options.kill ??
-      ((pid, signal) => {
-        process.kill(pid, signal);
-      }),
+      (process.platform === 'win32'
+        ? (pid, _signal, startedAt) => stopWindowsProcess(defaultCommandRunner, pid, startedAt)
+        : (pid, signal) => {
+            process.kill(pid, signal);
+          }),
     emit: options.emit,
     onSnapshotChanged: options.onSnapshotChanged,
     hasActiveTurns: options.hasActiveTurns,

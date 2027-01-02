@@ -1,16 +1,21 @@
 import { existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { dedicatedBotsRoot, dedicatedDataRoot } from '../dedicatedDir/index.js';
 import { droidexHistoryDir, droidexUserDataDir } from '../droidexPaths.js';
 import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { repositoryRoot } from '../gitWorktrees.js';
 import { repositoryHome } from '../repositoryHome.js';
 import { isPathInside } from '../usage/isPathInside.js';
+import { BOT_STATE_DIR } from './botDirectory.js';
 
 // The folders a child may work in, each named by its canonical path.
 
-/** Holds each Bot's own folder, named after it. */
-export const botFolder = () => canonicalPath(join(droidexUserDataDir(), 'bot', 'home'));
+/** Holds each Bot's dedicated folder (`~/.droidex/bot/` or `~/.droidex/profiles/dev/bot/`). */
+export const botFolder = () => canonicalPath(dedicatedBotsRoot());
+
+/** Pre-B3 legacy home root, retained for migration and containment checks. */
+export const legacyBotHomeFolder = () => canonicalPath(join(droidexUserDataDir(), 'bot', 'home'));
 
 /** The user has to let Bot work in this folder, by answering a card or in Customize. */
 export class FolderGrantError extends Error {
@@ -27,10 +32,19 @@ export function isScratchFolder(folder: string, own: string | undefined): boolea
   );
 }
 
-/** Refuses the folder another Bot works in, and the one that holds them all. */
+/** Refuses the folder another Bot works in, the root holding them all, and any `.state/` folder. */
 export function requireNotAnotherBots(folder: string, own: string | undefined): void {
-  const isOwn = own !== undefined && pathWithin(canonicalPath(own), folder);
-  if (!isOwn && pathWithin(botFolder(), folder))
+  const canonical = canonicalPath(folder);
+  const canonicalOwn = own !== undefined ? canonicalPath(own) : undefined;
+  const ownState =
+    canonicalOwn !== undefined ? canonicalPath(join(canonicalOwn, BOT_STATE_DIR)) : undefined;
+  if (ownState !== undefined && pathWithin(ownState, canonical))
+    throw new Error(`${folder} holds DROIDEX's internal Bot state, so no agent may work in it.`);
+  const isOwn = canonicalOwn !== undefined && pathWithin(canonicalOwn, canonical);
+  if (
+    !isOwn &&
+    (pathWithin(botFolder(), canonical) || pathWithin(legacyBotHomeFolder(), canonical))
+  )
     throw new Error(`${folder} belongs to another Bot. Work in your own folder.`);
 }
 
@@ -38,10 +52,24 @@ export function requireNotAnotherBots(folder: string, own: string | undefined): 
 export async function folderKind(folder: string): Promise<'checkout' | 'plain'> {
   if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
     throw new Error(`There is no folder ${folder}.`);
-  const holdsOurData = [droidexUserDataDir(), droidexHistoryDir()]
+  const canonical = canonicalPath(folder);
+  const botsRoot = botFolder();
+  const legacyRoot = legacyBotHomeFolder();
+  const inBotHomes = isPathInside(botsRoot, canonical) || isPathInside(legacyRoot, canonical);
+  // Even inside a Bot's own folder, `.state` is sidecar-only.
+  if (inBotHomes) {
+    const root = isPathInside(botsRoot, canonical) ? botsRoot : legacyRoot;
+    const relParts = canonical.slice(root.length).split(/[\\/]/).filter(Boolean);
+    if (relParts[1] === BOT_STATE_DIR) {
+      throw new Error(
+        `${folder} holds DROIDEX's internal Bot state, so no agent may work anywhere in it.`,
+      );
+    }
+  }
+  const holdsOurData = [droidexUserDataDir(), droidexHistoryDir(), dedicatedDataRoot().root]
     .map((path) => canonicalPath(path))
-    .some((data) => pathWithin(folder, data) || pathWithin(data, folder));
-  if (holdsOurData && !isPathInside(botFolder(), folder))
+    .some((data) => pathWithin(canonical, data) || pathWithin(data, canonical));
+  if (holdsOurData && !inBotHomes)
     throw new Error(
       `${folder} holds DROIDEX's own data, so no agent may work anywhere in it. Choose another folder.`,
     );

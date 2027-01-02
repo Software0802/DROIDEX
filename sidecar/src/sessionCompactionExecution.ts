@@ -4,6 +4,10 @@ import { runCompaction } from './compaction.js';
 import { connectorInteractions } from './connectors/chatConnectors.js';
 import type { FactoryRuntime, FactorySession } from './DroidRuntime.js';
 import type { ServerEvent, SessionSummary } from '@droidex/protocol';
+import {
+  containDroidBotAutomation,
+  containDroidBotSession,
+} from './providers/droid/droidBotContainment.js';
 import { droidInteractionHandlers } from './providers/droid/droidInteractions.js';
 import { limitToRole } from './providers/droid/droidRoleTools.js';
 import {
@@ -201,6 +205,9 @@ export class SessionCompactionExecution {
     };
     const oldSession = liveSession.session;
     const target = this.effects.primaryTarget(liveSession);
+    const isBotDroid =
+      liveSession.summary.botTools !== undefined ||
+      liveSession.extraEnv?.FACTORY_REQUIRE_FOLDER_TRUST === '1';
     const replacement = await this.dependencies.runtime.loadSession(providerSessionId, {
       ...droidInteractionHandlers(
         ref,
@@ -209,6 +216,7 @@ export class SessionCompactionExecution {
       cwd: liveSession.summary.cwd,
       mcpServers: liveSession.mcpConfigs,
       extraEnv: liveSession.extraEnv,
+      ...(isBotDroid && liveSession.summary.cwd ? { fencedFolder: liveSession.summary.cwd } : {}),
       systemPromptAppend: chatGuidance(
         liveSession.summary,
         liveSession.told,
@@ -228,13 +236,16 @@ export class SessionCompactionExecution {
         asksFirst({
           projectRole: projectToolRole(liveSession.summary),
           botTools: liveSession.summary.botTools,
-        }),
+        }) || isBotDroid,
       );
       const autonomy = liveSession.summary.autonomy;
       await provider.setAutonomy(autonomy);
       if (!target.isCurrent()) return;
       // A replacement opens with every built-in tool, whatever its role may use.
-      await limitToRole(replacement, projectToolRole(liveSession.summary));
+      if (liveSession.summary.botTools)
+        await containDroidBotSession(replacement, liveSession.summary.botTools);
+      else if (isBotDroid) await containDroidBotAutomation(replacement, liveSession.mcpConfigs);
+      else await limitToRole(replacement, projectToolRole(liveSession.summary));
       if (!target.isCurrent()) return;
       // The replacement speaks for this chat from here on, so the leases the
       // old provider session could still have served end before it closes.

@@ -2,7 +2,6 @@ import './utilityParent.js';
 import { openedPullRequests } from './pullRequests/openedPullRequests.js';
 import { PrWatchService } from './pullRequests/PrWatchService.js';
 import { PrWatchStore } from './pullRequests/prWatchStore.js';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +27,9 @@ import { startOutsideEndpoint } from './secrets/outsideEndpoint.js';
 import { createSecretsChannel } from './secrets/secretsChannel.js';
 import { createDesktopImageChannel } from './canvas/desktopImageChannel.js';
 import { canvasDir, droidexHistoryDir, droidexUserDataDir } from './droidexPaths.js';
+import { canonicalPath, pathWithin } from './filesystemPaths.js';
+import { pathReachesAnotherBot } from './bot/anotherBots.js';
+import type { BotDirectoryManager } from './bot/botDirectory.js';
 import type { BotCommandHandler } from './bot/bridge.js';
 import type { Bots } from './bot/Bots.js';
 import { readRemovalIntents } from './worktreeRemovalIntents.js';
@@ -318,6 +320,15 @@ const cursors = import.meta.url.endsWith('.ts')
 manager = new SessionManager(
   (event) => {
     if (event.type === 'session.created') void usageSessions.queue([event.session.appSessionId]);
+    if (
+      (event.type === 'session.created' || event.type === 'session.forked') &&
+      !manager.isBotSession(event.session.appSessionId)
+    ) {
+      process.send?.({
+        type: 'remote.sessionCreated',
+        appSessionId: event.session.appSessionId,
+      });
+    }
     manager.chatLaunches.observe(event);
     openBots?.observe(event);
     if (
@@ -554,6 +565,8 @@ function ownerOf(id: string): ArtifactOwner {
   const projectId = openProjects?.projectIdOfChat(id);
   if (projectId !== undefined)
     return { projectId, projectTitle: openProjects?.find(projectId)?.name };
+  const automationBotId = manager.botChats.automationBotIdOf(id);
+  if (automationBotId !== undefined) return { botId: automationBotId };
   if (!manager.isBotSession(id)) return {};
   const startedBy = manager.sessionSummary(id)?.startedBy;
   return {
@@ -566,6 +579,7 @@ async function backfillLibrary() {
   const [projects] = await Promise.all([
     loadProjects(),
     loadBots(),
+    loadedAutomations().catch(() => null),
     manager.whenSessionHistoryReady(),
   ]).catch((error: unknown) => {
     console.warn('Library backfill waits for the next start:', errMsg(error));
@@ -705,36 +719,119 @@ async function handleCanvasCommand(
   return bridge.handle(command, pageId, respond);
 }
 
+let botDirManagerReady: Promise<BotDirectoryManager> | null = null;
+
+/**
+ * Runs or resumes legacy Bot migration ONCE and acquires the dedicated root writer
+ * lease before either Bots or AutomationManager reads any store or arms any timer,
+ * guaranteeing strict single-active scheduling across upgrades.
+ */
+function ensureBotDirectoryReady(): Promise<BotDirectoryManager> {
+  if (!botDirManagerReady) {
+    const opening = (async () => {
+      const [
+        { acquireDedicatedRootLock, resolveDedicatedRoot },
+        { migrateBotsToDedicatedRoot },
+        { BotDirectoryManager },
+      ] = await Promise.all([
+        import('./dedicatedDir/index.js'),
+        import('./bot/botMigration.js'),
+        import('./bot/botDirectory.js'),
+      ]);
+      const userDataDir = droidexUserDataDir();
+      const resolution = resolveDedicatedRoot({ profileDir: userDataDir });
+      const lease = await acquireDedicatedRootLock(resolution);
+      try {
+        const result = await migrateBotsToDedicatedRoot({
+          historyDirectory: droidexHistoryDir(),
+          userDataDirectory: userDataDir,
+          profileDir: userDataDir,
+          lease,
+        });
+        if (result.status === 'rolled-back') {
+          throw new Error(`Bot migration failed and rolled back cleanly: ${result.error}`);
+        }
+        return await BotDirectoryManager.open({ profileDir: userDataDir, lease });
+      } catch (error) {
+        await lease.release();
+        throw error;
+      }
+    })();
+    botDirManagerReady = opening;
+    void opening.catch((error: unknown) => {
+      if (botDirManagerReady === opening) botDirManagerReady = null;
+      console.error('Bot dedicated directory failed to initialize:', error);
+    });
+  }
+  return botDirManagerReady;
+}
+
 let automationReady: Promise<AutomationManager> | null = null;
 
 function loadAutomationManager(): Promise<AutomationManager> {
   if (!automationReady) {
-    const opening = import('./automations/AutomationManager.js').then(
-      ({ configureAutomationManager }) => {
-        const automations = configureAutomationManager({
-          dataDir: droidexUserDataDir(),
-          emit: (event) => {
-            server.broadcast(event);
-          },
-          launchSession: (command) => manager.startChat(command),
-          deliverMessage: (id, prompt, isCurrent, files) =>
-            manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
-              fileBlocks: files.length ? [{ paths: files, after: 0 }] : undefined,
-            }),
-          closeSession: (appSessionId) => manager.handle({ type: 'session.close', appSessionId }),
-          resolveSessionContext: (appSessionId) => manager.automationSessionContext(appSessionId),
-          isProjectChat: (appSessionId) =>
-            openProjects?.projectIdOfChat(appSessionId) !== undefined ||
-            manager.sessionSummary(appSessionId)?.projectTools !== undefined,
-          validateSelection: async (modelId, reasoningEffort) => {
-            assertAutomationSelectionSupported(modelId, reasoningEffort, await manager.getModels());
-          },
-        });
-        automationManager = automations;
-        if (shuttingDown) void automations.shutdown();
-        return automations;
-      },
-    );
+    const opening = Promise.all([
+      import('./automations/AutomationManager.js'),
+      ensureBotDirectoryReady().catch(() => null),
+    ]).then(([{ configureAutomationManager }, botDirs]) => {
+      const automations = configureAutomationManager({
+        dataDir: droidexUserDataDir(),
+        botShards: botDirs?.shards(),
+        emit: (event) => {
+          server.broadcast(event);
+        },
+        launchSession: (command, run) =>
+          manager.startChat(
+            command,
+            run.automation.botId
+              ? { botId: run.automation.botId, files: run.automation.files }
+              : undefined,
+          ),
+        deliverMessage: (id, prompt, isCurrent, files) =>
+          manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
+            fileBlocks: files.length ? [{ paths: files, after: 0 }] : undefined,
+          }),
+        closeSession: (appSessionId) => manager.handle({ type: 'session.close', appSessionId }),
+        resolveSessionContext: (appSessionId) => manager.automationSessionContext(appSessionId),
+        isProjectChat: (appSessionId) =>
+          openProjects?.projectIdOfChat(appSessionId) !== undefined ||
+          manager.sessionSummary(appSessionId)?.projectTools !== undefined,
+        validateSelection: async (modelId, reasoningEffort) => {
+          assertAutomationSelectionSupported(modelId, reasoningEffort, await manager.getModels());
+        },
+        validateBot: async (botId) => {
+          (await loadBots()).automationGuidance(botId);
+        },
+        validateBotPaths: (botId, { workspaceCwd, files, existingFiles }) => {
+          const folder = openBots?.ownFolderOf(botId);
+          const own = folder ? { folder } : {};
+          if (workspaceCwd !== null) {
+            const target = canonicalPath(workspaceCwd);
+            const inOwn = folder !== undefined && pathWithin(canonicalPath(folder), target);
+            const inUserData = pathWithin(canonicalPath(droidexUserDataDir()), target);
+            if (pathReachesAnotherBot(target, own) || (inUserData && !inOwn)) {
+              throw new Error(
+                `${workspaceCwd} belongs to another Bot or DROIDEX private storage. Choose your own folder or a workspace.`,
+              );
+            }
+          }
+          const allowedExisting = new Set((existingFiles ?? []).map(canonicalPath));
+          for (const file of files) {
+            if (allowedExisting.has(canonicalPath(file))) continue;
+            if (pathReachesAnotherBot(file, own)) {
+              throw new Error(
+                `${file} belongs to another Bot or DROIDEX private storage and cannot be attached.`,
+              );
+            }
+          }
+        },
+      });
+      automationManager = automations;
+      manager.botChats.automationOwner = (id) => automations.botIdOfRunSession(id);
+      manager.botChats.automationFiles = (id) => automations.filesOfRunSession(id);
+      if (shuttingDown) void automations.shutdown();
+      return automations;
+    });
     automationReady = opening;
     void opening.catch((error: unknown) => {
       if (automationReady === opening) automationReady = null;
@@ -753,11 +850,10 @@ async function loadedAutomations(): Promise<AutomationManager | null> {
 configureAutomationLookup({
   isRunSession: async (appSessionId) =>
     (await loadedAutomations())?.isRunSession(appSessionId) ?? false,
+  botIdOfRunSession: async (appSessionId) =>
+    (await loadedAutomations())?.botIdOfRunSession(appSessionId),
   all: async () => (await (await loadedAutomations())?.snapshot())?.automations ?? [],
 });
-if (existsSync(join(droidexUserDataDir(), 'automations.json'))) {
-  void loadAutomationManager().catch(() => undefined);
-}
 
 server.ready
   .then(() => {
@@ -827,6 +923,7 @@ async function startBots(): Promise<Bots> {
 }
 
 async function createBots(): Promise<Bots> {
+  const directoryManager = await ensureBotDirectoryReady();
   const [{ Bots }, { BotRuntime, sessionManagerHomeHost, sessionManagerInteractions }] =
     await Promise.all([
       import('./bot/Bots.js'),
@@ -837,6 +934,8 @@ async function createBots(): Promise<Bots> {
     ]);
   const bots = await Bots.load({
     historyDirectory: droidexHistoryDir(),
+    userDataDirectory: droidexUserDataDir(),
+    directoryManager,
     publish: (event) => {
       server.broadcast(event);
     },
@@ -860,6 +959,15 @@ async function createBots(): Promise<Bots> {
     disableAutomations: async (botId) => {
       await (await loadAutomationManager()).disableOfBot(botId);
     },
+    onBotCreated: async (botId, dir) => {
+      await (await loadAutomationManager()).registerBotShard(botId, dir);
+    },
+    onBotMoved: async (botId, fromDir, toDir) => {
+      await (await loadAutomationManager()).moveBotShard(botId, fromDir, toDir);
+    },
+    onBotRemoved: async (botId) => {
+      await (await loadAutomationManager()).removeOfBot(botId);
+    },
     // The desktop app holds it for as long as this process runs.
     keepAwake: (isOn) => {
       process.send?.({ type: 'bot.keepAwake', isOn });
@@ -868,13 +976,25 @@ async function createBots(): Promise<Bots> {
   // A Bot that could not be read keeps Projects from before grants closed until it can be.
   if (bots.first) await openProjects?.upgradeAccess(bots.first);
   manager.serveBot = (appSessionId, role) => bots.serve(appSessionId, role);
+  manager.botChats.serveAutomation = (botId) => ({ guidance: bots.automationGuidance(botId) });
+  manager.botChats.ownFolder = (botId) => bots.ownFolderOf(botId);
+  manager.botChats.ownerOf = (appSessionId) => bots.ownerOf(appSessionId);
   manager.botTurnEnded = (appSessionId, reply, error) => {
     bots.chatTurnEnded(appSessionId, reply, error);
   };
   manager.chatsSeen = (chats) => {
     bots.chatsSeen(chats);
   };
-  manager.projectInteractions.botData = (chat) => bots.dataOf(chat);
+  manager.projectInteractions.botData = (chat) => {
+    const direct = bots.dataOf(chat);
+    if (direct) return direct;
+    const autoBot = manager.botChats.automationBotIdOf(chat);
+    return autoBot
+      ? bots.automationData(autoBot, manager.botChats.automationFilesOf(chat))
+      : undefined;
+  };
+  manager.projectInteractions.isBotAutomation = (chat) =>
+    manager.botChats.automationBotIdOf(chat) !== undefined;
   manager.projectInteractions.botAutonomy = (chat) => bots.autonomyOf(chat);
   manager.projectInteractions.allowBotStep = (chat, approval) => bots.allowStep(chat, approval);
   manager.projectInteractions.consumeBotGrant = (chat, approval) =>
@@ -930,6 +1050,9 @@ async function shutdown(): Promise<void> {
         // Closing Home's session settles what was being handed to it.
         await Promise.race([openBots?.settled(), delay(2_000)]);
         await openBots?.idle();
+        if (botDirManagerReady) {
+          await botDirManagerReady.then((dirs) => dirs.close()).catch(() => undefined);
+        }
       },
       shutdownAutomations: async () => {
         const running = automationReady;

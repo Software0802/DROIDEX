@@ -1,7 +1,7 @@
 import { SessionOutsideTurns } from './SessionOutsideTurns.js';
 import { runProjectLeadTurn } from './projects/runProjectLeadTurn.js';
 import { BotChats } from './BotChats.js';
-import { botRefusal, commandTarget, isUserControl, MANAGED_BY_BOT } from './ownedSession.js';
+import { MANAGED_BY_BOT } from './ownedSession.js';
 import type { ServeBotSession } from './bot/botMcpServer.js';
 import type { PrWatchService } from './pullRequests/PrWatchService.js';
 import { hasProjectRemovalIntent, ProjectRemovalFence } from './projects/projectRemovalFence.js';
@@ -130,6 +130,7 @@ import {
 import { DesignReferences } from './design/designReferences.js';
 import { BrowserSessionManager } from './browser/BrowserSessionManager.js';
 import {
+  automationBotIdForSession,
   isUnattendedAutomationSession,
   knownAutomations,
 } from './automations/automationSessionLookup.js';
@@ -423,10 +424,6 @@ export class SessionManager {
     return (this.windowOpen?.() ?? true) && this.context.backgroundTier() === 'interactive';
   }
 
-  // Apart from the others on screen: Bot opens and closes its chats itself, so
-  // that the user looks at one must neither warm it up nor keep it open.
-  private botChatsOnScreen: ReadonlySet<string> = new Set();
-
   chatsSeen?: (appSessionIds: readonly string[]) => void;
   serveBot?: ServeBotSession; // Set once Bot runs; without it no Bot chat opens.
   botTurnEnded?: (appSessionId: string, reply: string, error?: string) => void;
@@ -489,7 +486,7 @@ export class SessionManager {
     // Whether or not its runtime was released meanwhile. A voice conversation
     // covers the composer.
     inFront: () =>
-      [...this.seenChats(), ...(this.isWindowSeen() ? this.botChatsOnScreen : [])].filter(
+      [...this.seenChats(), ...(this.isWindowSeen() ? this.botChats.onScreenIds : [])].filter(
         (id) => !this.sessionVoice.isLive(id),
       ),
     history: () => this.history,
@@ -535,6 +532,9 @@ export class SessionManager {
       canOpenSessionInBackground(summary, this.registry, this.lineage),
     generation: (id) => this.chatGeneration(id),
     isOwnedSession: (id) => this.isOwnedSession(id),
+    automationBotId: (id) => this.botChats.automationBotIdOf(id),
+    botIdOfCaller: (id) => this.botChats.ownerOf?.(id),
+    botData: (id) => this.interactions.botData?.(id),
     whenChatsKnown: () => this.sessionFiles.whenBootReconciled(),
     coPilot: (id, starter) => {
       const binding = this.sessionSummary(id)?.startedBy;
@@ -565,13 +565,8 @@ export class SessionManager {
     isAutomationRun: (appSessionId) => isUnattendedAutomationSession(appSessionId),
     isBlocked: (appSessionId) => this.interactions.hasPending(appSessionId),
     transcriptPage: (appSessionId, options) => this.timeline.page(appSessionId, options),
-    searchChats: (query, shown) =>
-      this.history.searchSessions(query, undefined, undefined, [
-        ...this.botChats.aliases(),
-        ...this.registry
-          .listSummaries()
-          .sessions.flatMap(({ appSessionId }) => (shown.has(appSessionId) ? [] : [appSessionId])),
-      ]),
+    searchChats: (q, shown) =>
+      this.history.searchSessions(q, undefined, undefined, this.botChats.hiddenFromSearch(shown)),
     steerRunningTurn: (appSessionId, prompt, isCurrent, fileBlocks) =>
       this.lifecycle.steerRunningTurn(
         appSessionId,
@@ -1225,6 +1220,7 @@ export class SessionManager {
       getFactoryDefaults,
       maxContextTokensForModel,
       startLocalMcpServers: (ref, kind, cwd) => this.toolServers.start(ref, kind, cwd),
+      automationBotId: (id) => this.botChats.resolveAutomationBotId(id, automationBotIdForSession),
       interactionsFor: (ref) => this.interactions.interactionsFor(ref),
       compaction: this.compaction,
       isShutdownStarted,
@@ -1524,6 +1520,8 @@ export class SessionManager {
       isOwnedSession: (id) => this.isOwnedSession(id),
       isBotSession: (id) => this.isBotSession(id),
       serveBot: () => this.serveBot,
+      botChats: this.botChats,
+      botData: (id) => this.interactions.botData?.(id),
       projectFolder: (id) => this.projectFolder(id),
       summary: (id) => this.sessionSummary(id),
     });
@@ -1801,21 +1799,8 @@ export class SessionManager {
     return { ...settled, reanchored: true };
   }
 
-  /**
-   * Throws when a command from a window or ordinary tool names a Bot chat: the
-   * Bot reaches its chats itself, and the user has only a few controls. Synchronous
-   * for a known chat, so the command's own effect starts in the same tick.
-   */
   refuseBotTarget(cmd: ClientCommand): Promise<void> | undefined {
-    const target = commandTarget(cmd);
-    if (target === undefined || isUserControl(cmd)) return;
-    const refuse = () => {
-      if (this.isBotSession(target)) throw new Error(botRefusal(cmd));
-    };
-    // A chat restored only from its transcript is known once boot reconciles.
-    // A browser can open beside a chat not created yet, so it does not wait.
-    if (this.sessionSummary(target) || cmd.type.startsWith('browser.')) refuse();
-    else return this.sessionFiles.whenBootReconciled().then(refuse);
+    return this.botChats.refuseTarget(cmd, () => this.sessionFiles.whenBootReconciled());
   }
 
   computerUsePicture(
@@ -1825,10 +1810,15 @@ export class SessionManager {
   }
 
   /** Starts a chat. DROIDEX's own, such as an automation's, come straight here: nobody typed their prompt. */
-  async startChat(command: SessionCreateCommand): Promise<void> {
+  async startChat(
+    command: SessionCreateCommand,
+    bot?: { botId: string; files?: readonly string[] },
+  ): Promise<void> {
     if (this.shutdownStarted) throw new Error('Session manager is shutting down.');
     const { text: goal, fileBlock } = sessionPrompt(undefined, command.goal, command);
-    await this.lifecycle.create({ ...command, goal, fileBlock });
+    return this.botChats.startChat({ ...command, goal, fileBlock }, bot, (cmd, id) =>
+      this.lifecycle.create(cmd, undefined, id),
+    );
   }
 
   async handle(cmd: ClientCommand): Promise<void> {
@@ -1976,6 +1966,7 @@ export class SessionManager {
             },
             isCurrent: this.stillOrdinary(cmd.appSessionId),
             leadInput,
+            ...(cmd.announce ? { announce: true as const } : {}),
             ...unsentPromptReporter(cmd, this.emit),
           },
           resolved.attachments,
@@ -2237,10 +2228,7 @@ export class SessionManager {
     const previouslyOnScreen = this.context.onScreenSessions();
     const previouslyInteractive = this.context.backgroundTier() === 'interactive';
     const seenUntilNow = this.seenChats();
-    const botChats = new Set(cmd.visibleAppSessionIds.filter((id) => this.isBotSession(id)));
-    const focused = botChats.has(cmd.focusedAppSessionId ?? '') ? null : cmd.focusedAppSessionId;
-    const visible = cmd.visibleAppSessionIds.filter((id) => !botChats.has(id));
-    this.botChatsOnScreen = botChats;
+    const { focused, visible } = this.botChats.splitVisible(cmd);
     this.context.setBackgroundWork(cmd.tier, focused, visible);
     this.chatsSeen?.([...seenUntilNow, ...this.seenChats()]);
     this.runtimeRetirement.noteOnScreen(previouslyOnScreen);
@@ -2640,6 +2628,7 @@ export class SessionManager {
     phase: 'install' | 'update',
     cmd: ReturnType<typeof buildInstallCommand>,
   ): Promise<void> {
+    if (process.platform === 'win32') throw new Error('Windows development supports Codex.');
     const exitCode = await runStreaming(cmd, ({ stream, line }) => {
       this.emit({ type: 'cli.install.progress', phase, stream, line });
     });
@@ -3137,7 +3126,11 @@ export class SessionManager {
       !session.isClosed;
     const publishAutonomy = () => {
       if (liveSession.summary.autonomy === session.autonomy) return;
-      this.registry.updateSummary(appSessionId, { autonomy: session.autonomy });
+      this.registry.updateSummary(
+        appSessionId,
+        { autonomy: session.autonomy },
+        { touchActivity: false },
+      );
     };
     try {
       const applied = session.setAutonomy(nextAutonomy);
@@ -3200,7 +3193,11 @@ export class SessionManager {
         await liveSession.droid.updateSettings(specSettings);
       }
       if (!stillThisSession()) return;
-      this.registry.updateSummary(stableAppSessionId, { interactionMode: mode });
+      this.registry.updateSummary(
+        stableAppSessionId,
+        { interactionMode: mode },
+        { touchActivity: false },
+      );
       // The mode determines the default model when none is pinned, so the
       // auto-compaction threshold must be recomputed for the new mode.
       const compactionTarget = this.primaryCompactionTarget(liveSession);
@@ -3234,7 +3231,8 @@ export class SessionManager {
     const appSessionId =
       this.registry.getLive(requestedAppSessionId)?.summary.appSessionId ??
       this.registry.resolveSummary(requestedAppSessionId)?.appSessionId;
-    if (appSessionId) this.registry.updateSummary(appSessionId, { title: safeTitle });
+    if (appSessionId)
+      this.registry.updateSummary(appSessionId, { title: safeTitle }, { touchActivity: false });
   }
 
   private sessionProvider(appSessionId: string): ProviderKind {

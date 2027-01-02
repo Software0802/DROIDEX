@@ -1,3 +1,38 @@
+export type {
+  ComputerHostApprovalEvent,
+  ComputerHostOfflineReason,
+  ComputerRemoteDeviceView,
+  ComputerRemoteHostLinkView,
+  ComputerRemoteHostSessions,
+  ComputerRemoteInviteView,
+  ComputerRemoteOutgoingPairingView,
+  ComputerRemotePendingView,
+  ComputerRemoteSessionEventEnvelope,
+  ComputerRemoteSessionRevokedEvent,
+  ComputerRemoteState,
+  ComputerSessionEvent,
+  LoopbackListenHost,
+  RemoteSessionSharingState,
+  SharedSessionSummary,
+} from './computer';
+export {
+  COMPUTER_REMOTE_TERMINAL_RISK_COPY,
+  COMPUTER_REMOTE_TERMINAL_RISK_NOTICE,
+  type ComputerRemotePreviewPortEntry,
+  type ComputerRemotePreviewProxyClosedEnvelope,
+  type ComputerRemotePreviewProxyView,
+  type ComputerRemoteTerminalChunk,
+  type ComputerRemoteTerminalEnableInput,
+  type ComputerRemoteTerminalExitEnvelope,
+  type ComputerRemoteTerminalOutputEnvelope,
+  type ComputerRemoteTerminalRevokedEnvelope,
+  type ComputerRemoteTerminalRevokedReason,
+  type ComputerRemoteTerminalRiskNotice,
+  type ComputerRemoteTerminalState,
+  type ComputerRemoteTerminalSummary,
+  type LoopbackPreviewTargetHost,
+} from './computerTerminalPreview';
+
 export interface RemoteProfile {
   displayName: string;
   username: string;

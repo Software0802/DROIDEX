@@ -132,7 +132,9 @@ test('Copilot asks about every step of a worker, and names the tool in the title
   t.after(() => session.close());
   await collect(session.stream('say'));
   const plugin = ['--plugin-dir', join(cwd, 'data', 'copilot-approvals')];
-  assert.deepEqual(await sent('argv'), [['--acp', '--stdio', ...plugin]]);
+  assert.deepEqual(await sent('argv'), [
+    ['--acp', '--stdio', ...plugin, '--excluded-tools', 'task,lsp'],
+  ]);
   assert.deepEqual(
     asked.map(({ request }) => objectValue(request.raw)?.rawInput),
     [{ command: 'git push' }],

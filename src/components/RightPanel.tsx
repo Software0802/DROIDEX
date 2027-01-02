@@ -13,7 +13,8 @@ import { usePullRequest } from '../hooks/usePullRequest';
 import { useGithubSetup } from '../hooks/useGithubSetup';
 import { sessionModelDisplay } from '../features/providers/sessionModelDisplay';
 import { PROVIDER_MARKS } from '../features/providers/providerIdentity';
-import { ChevronRight, FileText } from '@droidex/icons';
+import { ChevronRight, FileText, Folder, Remote } from '@droidex/icons';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import {
   ModelIcon,
   DroidProxyMark,
@@ -33,6 +34,9 @@ import { uiSizePx } from '../lib/theme';
 import { Card } from './ui/Card';
 import { PanelHeader } from './ui/PanelHeader';
 import { useViewportLayout } from '../hooks/useViewportLayout';
+import { Switch } from './Switch';
+import { isRemoteClient } from '../lib/desktop';
+import { useRemoteSessionPolicy } from '../features/remote/useComputerRemote';
 
 function selectRightPanelState(current: AppState) {
   const activeSession = current.activeAppSessionId
@@ -40,6 +44,9 @@ function selectRightPanelState(current: AppState) {
     : null;
   return {
     activeSession,
+    remoteSession: current.activeAppSessionId
+      ? current.remoteSessions[current.activeAppSessionId]
+      : undefined,
     models: current.models,
     providerStatuses: current.providerStatuses,
     sessionSpecs: current.sessionSpecs,
@@ -53,12 +60,53 @@ const equalRightPanelState = shallowEqualExcept<RightPanelState, 'activeSession'
   sameSessionExceptTelemetry,
 );
 
+function SessionRemoteSection({ appSessionId }: { appSessionId: string }) {
+  const { policy, busy, error, setSessionShared } = useRemoteSessionPolicy();
+  const masterEnabled = policy.masterEnabled;
+  const effectiveEnabled = masterEnabled && policy.sessions[appSessionId] === true;
+  const disabledReason = 'Turn on Computer Remote in Settings to share sessions.';
+
+  return (
+    <div data-testid="context-remote-section">
+      <SectionHeader inset title="Remote" />
+      <Row
+        icon={<Remote className="size-icon-md" />}
+        label="Share session"
+        title={masterEnabled ? 'Share this session with paired computers' : disabledReason}
+        trailing={
+          <Switch
+            label="Share session over Remote"
+            description={masterEnabled ? undefined : disabledReason}
+            checked={effectiveEnabled}
+            disabled={!masterEnabled || busy}
+            onChange={(enabled) => {
+              void setSessionShared(appSessionId, enabled);
+            }}
+          />
+        }
+      />
+      {!masterEnabled && (
+        <p className="px-3 pt-1 text-caption text-muted">
+          Turn on Computer Remote in Settings to enable.
+        </p>
+      )}
+      {error !== '' && (
+        <p role="alert" className="px-3 pt-1 text-caption text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function RightPanel() {
   const dispatch = useStoreDispatch();
   const iconSize = useStoreSelector((current) => uiSizePx('icon-md', current.theme.spacing));
   const openAgent = useOpenAgent();
   const state = useStoreSelector(selectRightPanelState, equalRightPanelState);
   const activeSession = state.activeSession;
+  const remoteSession = state.remoteSession;
+  const isRemoteSession = isRemoteSessionId(activeSession?.appSessionId);
   const cwd = useSessionWorkingDirectory(activeSession);
   // On a phone the panel is the body of a Context sheet, which names and scrolls it.
   const { phone } = useViewportLayout();
@@ -136,8 +184,26 @@ export default function RightPanel() {
 
   const sections = (
     <>
-      {/* Environment — git-backed rows only exist for folder-backed chats */}
-      {activeSession && hasFolder && (
+      {activeSession && isRemoteSession && remoteSession && (
+        <div data-testid="context-remote-host-section">
+          <SectionHeader inset title="Remote computer" />
+          <Row
+            icon={<Remote className="size-icon-md" />}
+            label={remoteSession.hostName}
+            title={`Hosted on ${remoteSession.hostName}`}
+          />
+          {activeSession.cwd && (
+            <Row
+              icon={<Folder className="size-icon-md" />}
+              label={activeSession.cwd}
+              title={activeSession.cwd}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Environment — git-backed rows only exist for folder-backed local chats */}
+      {activeSession && !isRemoteSession && hasFolder && (
         <div>
           <SectionHeader inset title="Environment" />
           <EnvironmentSection
@@ -180,9 +246,9 @@ export default function RightPanel() {
         </div>
       )}
 
-      {/* Folderless chats skip the git rows entirely — no perpetual
-              "Loading environment…" for a folder that doesn't exist. */}
-      {activeSession && !hasFolder && (
+      {/* Folderless and remote chats skip the local git rows — no perpetual
+              "Loading environment…" for a folder that doesn't exist locally. */}
+      {activeSession && (!hasFolder || isRemoteSession) && (
         <div>
           <SectionHeader inset title="Model" />
           {modelRow}
@@ -211,6 +277,11 @@ export default function RightPanel() {
             }
           />
         </div>
+      )}
+
+      {/* Remote — per-session sharing switch (host only), disabled when Settings master switch is off */}
+      {activeSession && !isRemoteClient() && !isRemoteSession && (
+        <SessionRemoteSection appSessionId={activeSession.appSessionId} />
       )}
     </>
   );

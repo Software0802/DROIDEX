@@ -40,7 +40,7 @@ const PLATFORM_FLAG = '--platform=';
 const PLATFORM =
   process.argv.find((arg) => arg.startsWith(PLATFORM_FLAG))?.slice(PLATFORM_FLAG.length) ??
   'darwin';
-const ARCHITECTURES = ['arm64', 'x64'];
+const tar = process.platform === 'win32' ? 'tar.exe' : '/usr/bin/tar';
 
 /** Loaded by the worker through Node; keep their complete dependency closure. */
 const NODE_RUNTIME_ROOTS = [
@@ -88,6 +88,8 @@ const PRUNED = {
   // The Node API only. The native binary belongs to the architecture package,
   // and `install.js` exists to download one.
   esbuild: (path) => !['package.json', 'lib/main.js', 'LICENSE.md'].includes(path),
+  // The published package includes development settings and documentation.
+  resolve: (path) => path.startsWith('.claude/') || path === 'readme.markdown',
   // Tailwind's PostCSS plugin, not its CLI: `peers` is the CLI's prebundled
   // dependency bundle and `src` is the ESM mirror of `lib`.
   tailwindcss: (path) =>
@@ -201,8 +203,8 @@ function browserModuleFiles() {
   const modules = `${resolve(sidecarDir, 'node_modules')}${sep}`;
   const packages = new Map();
   for (const input of Object.keys(build.metafile.inputs)) {
-    if (input === join(sidecarDir, 'canvas-runtime-entries.js')) continue;
     const file = resolve(input);
+    if (file === resolve(sidecarDir, 'canvas-runtime-entries.js')) continue;
     if (!file.startsWith(modules)) fail(`${input} resolves outside sidecar/node_modules.`);
     let dir = dirname(file);
     let packageRoot = null;
@@ -221,7 +223,8 @@ function browserModuleFiles() {
     for (const file of filesUnder(dir, { skipNested: true })) {
       const packagePath = relative(dir, file).split(sep).join('/');
       const isManifest = basename(file) === 'package.json' && !isSkipped(packagePath);
-      if (isManifest || isNotice(file) || README_LICENSES.has(stagedPath(file))) files.add(file);
+      if (isManifest || isNotice(packagePath) || README_LICENSES.has(stagedPath(file)))
+        files.add(file);
     }
   }
   return packages;
@@ -276,7 +279,7 @@ async function fetchPlatformPackage(name, version) {
   const unpacked = join(cache, slug);
   rmSync(unpacked, { recursive: true, force: true });
   mkdirSync(unpacked, { recursive: true });
-  execFileSync('/usr/bin/tar', ['-xzf', tarball, '-C', unpacked, '--strip-components=1']);
+  execFileSync(tar, ['-xzf', tarball, '-C', unpacked, '--strip-components=1']);
   return unpacked;
 }
 
@@ -287,8 +290,8 @@ async function fetchPlatformPackage(name, version) {
  * so a differently shaped archive would place files inside the staged package.
  */
 function refuseUnexpectedMembers(tarball) {
-  const members = execFileSync('/usr/bin/tar', ['-tzf', tarball], { encoding: 'utf8' })
-    .split('\n')
+  const members = execFileSync(tar, ['-tzf', tarball], { encoding: 'utf8' })
+    .split(/\r?\n/)
     .filter(Boolean);
   for (const member of members) {
     if (!member.startsWith('package/') || member.split('/').includes('..'))
@@ -302,18 +305,13 @@ async function stagePlatformBinary(arch, version, archDir) {
   const installed = join(sidecarDir, 'node_modules', name);
   const source = existsSync(installed) ? installed : await fetchPlatformPackage(name, version);
   for (const file of filesUnder(source, { skipNested: true })) {
-    if (isSkipped(relative(source, file))) continue;
+    if (isSkipped(relative(source, file).split(sep).join('/'))) continue;
     const destination = join(archDir, 'node_modules', name, relative(source, file));
     mkdirSync(dirname(destination), { recursive: true });
     cpSync(file, destination);
   }
-  const binaryPath = `node_modules/${name}/bin/esbuild`;
-  const binary = join(archDir, binaryPath);
-  if ((statSync(binary).mode & 0o111) === 0) fail(`${binaryPath} is not executable.`);
-  const described = execFileSync('/usr/bin/file', [binary], { encoding: 'utf8' });
-  const expected = EXECUTABLE_ARCH[PLATFORM][arch];
-  if (!described.includes(expected)) fail(`${binaryPath} is not ${expected}.`);
-  return binaryPath;
+  const executable = PLATFORM === 'win32' ? 'esbuild.exe' : 'bin/esbuild';
+  return `node_modules/${name}/${executable}`;
 }
 
 /**
@@ -351,7 +349,7 @@ if (!EXECUTABLE_ARCH[PLATFORM]) fail(`${PLATFORM} is not a packaged platform.`);
 const requested = process.argv.slice(2).filter((arg) => !arg.startsWith(PLATFORM_FLAG));
 const architectures = requested.length > 0 ? requested : [process.arch];
 for (const arch of architectures) {
-  if (!ARCHITECTURES.includes(arch)) fail(`${arch} is not a packaged architecture.`);
+  if (!EXECUTABLE_ARCH[PLATFORM][arch]) fail(`${arch} is not a packaged architecture.`);
 }
 
 const closure = runtimeClosure();

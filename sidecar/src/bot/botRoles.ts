@@ -1,5 +1,4 @@
 import {
-  HARNESSES,
   harnessDefinition,
   BOT_TOOL_ROLES,
   type Autonomy,
@@ -9,6 +8,7 @@ import {
   type BotToolRole,
   type ProviderKind,
 } from '@droidex/protocol';
+import { DEVIN_SUBSESSION_REFUSAL } from '../subsessionGuard.js';
 
 type ChildRole = Exclude<BotToolRole, 'home'>;
 
@@ -57,11 +57,10 @@ export function autonomyRefusal(
   provider: ProviderKind,
   autonomy: Autonomy,
 ): string | undefined {
+  if (provider === 'devin') return DEVIN_SUBSESSION_REFUSAL;
   if (kind !== 'implement')
     return autonomy === 'off' ? undefined : 'This child only reads, so leave its autonomy out.';
-  const { name, autonomy: modes } = HARNESSES[provider];
-  if (!modes.asksBeforeEdits && autonomy === 'off')
-    return `${name} edits files without asking first, so low is the least it can run at.`;
+  return undefined;
 }
 
 export function harnessRoles(provider: ProviderKind): BotHarnessOption['roles'] {

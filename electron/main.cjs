@@ -56,6 +56,8 @@ const localImages = require('./localImages.cjs');
 const favicons = require('./favicons.cjs');
 const { createKeepAwake } = require('./keepAwake.cjs');
 const { createBackgroundTray } = require('./tray.cjs');
+const { createWindowsTray } = require('./windowsTray.cjs');
+const { createHostBackground } = require('./hostBackground.cjs');
 const { createLinkPreviews } = require('./linkPreviews.cjs');
 const canvasPreview = require('./canvasPreview.cjs');
 const { createCanvasPreviewHosts } = require('./canvasPreviewHosts.cjs');
@@ -74,6 +76,7 @@ const { createDiagnostics } = require('./diagnostics.cjs');
 const { createPrivacyMode } = require('./privacyMode.cjs');
 const { createUsageAnalytics } = require('./usageAnalytics.cjs');
 const { createRemoteAccess } = require('./remoteAccess.cjs');
+const { createComputerRemote } = require('./computerRemote.cjs');
 const { createAgentSecrets } = require('./agentSecrets.cjs');
 const { registerAgentSecretsIpc } = require('./agentSecretsIpc.cjs');
 const { createBrowserSignInImport } = require('./browserSignInImport.cjs');
@@ -134,6 +137,18 @@ const userDataOverride = configuredUserData?.trim() ? configuredUserData : undef
 if (userDataOverride && !path.isAbsolute(userDataOverride)) {
   throw new Error('DROIDEX_USER_DATA_DIR must be an absolute path.');
 }
+const configuredDataRoot = process.env.DROIDEX_DATA_ROOT;
+const dataRootOverride = configuredDataRoot?.trim() ? configuredDataRoot : undefined;
+if (dataRootOverride && !path.isAbsolute(dataRootOverride)) {
+  throw new Error('DROIDEX_DATA_ROOT must be an absolute path.');
+}
+const configuredProfileChannel = process.env.DROIDEX_PROFILE_CHANNEL?.trim().toLowerCase();
+const explicitProfileChannel =
+  configuredProfileChannel === 'prod' ||
+  configuredProfileChannel === 'dev' ||
+  configuredProfileChannel === 'custom'
+    ? configuredProfileChannel
+    : undefined;
 // Dev builds all show in the Dock as the same "Electron" tile; the window title
 // (listed in the tile's menu) and the Dock badge say which one this is.
 const devInstance = app.isPackaged ? null : describeDevInstance();
@@ -141,6 +156,10 @@ const devInstance = app.isPackaged ? null : describeDevInstance();
 let quitReason = null;
 const buildMetadata = readBuildMetadata();
 const appName = buildMetadata.appName || APP_NAME;
+const profileChannel =
+  appName === 'DROIDEX Dev' || path.basename(userDataOverride || '').toLowerCase() === 'droidex dev'
+    ? 'dev'
+    : (explicitProfileChannel ?? (userDataOverride ? 'custom' : 'prod'));
 const terminalManager = createTerminalManager({
   acquireAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
   defaultCwd: async () => {
@@ -232,6 +251,8 @@ const sidecarSupervisor = createSidecarSupervisor({
   cwd: sidecarCwd,
   userData: () => app.getPath('userData'),
   historyDir: () => (userDataOverride ? path.join(userDataOverride, 'history') : undefined),
+  profileChannel: () => profileChannel,
+  dataRoot: () => dataRootOverride,
   readFactoryApiKey: getApiKey,
   onUnexpectedExit: (error) => diagnostics.captureException(error, { process: 'sidecar' }),
   onMessage: (message, reply, runEnded) => {
@@ -244,6 +265,7 @@ const sidecarSupervisor = createSidecarSupervisor({
       return;
     }
     if (agentSecrets.handleSidecarMessage(message, reply, runEnded)) return;
+    if (computerRemote.handleSidecarMessage(message)) return;
     if (simulatorRequests.handle(message, reply, runEnded)) return;
     if (!projectImageRequests(message, reply, runEnded))
       void nativeBrowserRequests.handle(message, reply, runEnded);
@@ -326,6 +348,8 @@ const powerTier = createPowerTier({
 });
 
 app.setName(appName);
+if (process.platform === 'win32' && buildMetadata.appUserModelId)
+  app.setAppUserModelId(buildMetadata.appUserModelId);
 // Must run before the app is ready: the renderer loads transcript images through
 // this scheme, and Chromium only treats it as a normal, fetchable origin when it
 // is declared up front.
@@ -385,8 +409,8 @@ if (!app.requestSingleInstanceLock()) {
 // Startup makes the first window; one made here before it would be a second.
 app.on('second-instance', () => {
   if (getMainWindow()) focusMainWindow();
-  // Left running behind its top bar icon, so open the window that was closed.
-  else if (tray?.hasIcon()) reopenMainWindow();
+  // Left running behind its tray/top bar icon, so open the window that was closed.
+  else if (tray?.hasIcon() || hostBackground.hasTrayIcon()) reopenMainWindow();
 });
 const hardwareAccelerationPreferencePath = hardwareAccelerationPreferenceFilePath(
   app.getPath('userData'),
@@ -418,6 +442,122 @@ const remoteAccess = createRemoteAccess({
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('remote-state-changed', state);
   },
+});
+const computerRemote = createComputerRemote({
+  app,
+  safeStorage,
+  hostModule: path.join(
+    app.isPackaged ? process.resourcesPath : appRoot(),
+    'sidecar/dist/remoteHost.mjs',
+  ),
+  bridgeInfo: () => sidecarSupervisor.getBridgeInfo(),
+  acquireTerminalAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
+  defaultTerminalCwd: async () => {
+    const chatCwd = path.join(app.getPath('userData'), 'chats');
+    await fsp.mkdir(chatCwd, { recursive: true });
+    return chatCwd;
+  },
+  changed: (state) => {
+    hostBackground.syncTray({
+      hasConnectedDevice: Array.isArray(state.devices) && state.devices.some((d) => d.connected),
+    });
+    const mainWindow = getMainWindow();
+    const needsWindow =
+      !isWindowUsable(mainWindow) ||
+      (!mainWindow.isVisible() && !hostBackground.snapshot().screenLocked);
+    if (state.pending.length && needsWindow) void openMainWindow();
+    if (isWindowUsable(mainWindow))
+      mainWindow.webContents.send('computer-remote-state-changed', state);
+  },
+  policyChanged: (policy) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-policy-changed', policy);
+  },
+  sessionsChanged: (hostSessions) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-sessions-changed', hostSessions);
+  },
+  sessionEvent: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-session-event', envelope);
+  },
+  sessionRevoked: (revoked) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-session-revoked', revoked);
+  },
+  terminalStateChanged: (state) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-state-changed', state);
+  },
+  terminalOutput: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-output', envelope);
+  },
+  terminalExit: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-exit', envelope);
+  },
+  terminalRevoked: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-terminal-revoked', envelope);
+  },
+  hostPreviewPortsChanged: (ports) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-ports-changed', ports);
+  },
+  remotePreviewPortsChanged: (payload) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-host-ports-changed', payload);
+  },
+  previewProxiesChanged: (proxies) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-proxies-changed', proxies);
+  },
+  previewProxyClosed: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-preview-proxy-closed', envelope);
+  },
+});
+const windowsTray =
+  process.platform === 'win32'
+    ? createWindowsTray({
+        appName,
+        iconPath: path.join(__dirname, 'assets', 'icon.png'),
+        Tray,
+        Menu,
+        nativeImage,
+        openWindow: () => reopenMainWindow(),
+        quit: () => {
+          quitReason = 'tray menu';
+          app.quit();
+        },
+        logError: (message, error) => console.error('[tray] %s:', message, error),
+      })
+    : null;
+const hostBackground = createHostBackground({
+  app,
+  powerMonitor,
+  platform: process.platform,
+  userDataPath,
+  isIsolatedProfile: Boolean(userDataOverride),
+  tray: windowsTray,
+  isComputerRemoteEnabled: () => computerRemote.isEnabled(),
+  isExiting: () => appQuit.isExiting(),
+  isMainWindowVisible: () => {
+    const window = getMainWindow();
+    return Boolean(isWindowUsable(window) && window.isVisible());
+  },
+  onNotifyOffline: (reason) => computerRemote.notifyHostOffline(reason, { disconnect: true }),
+  onNotifyOnline: () => computerRemote.notifyHostOnline(),
+  onSessionEnd: () => {
+    quitReason = 'windows session ended';
+    app.quit();
+  },
+  onChanged: (state) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('host-background-state-changed', state);
+  },
+  logError: (message, error) => console.error('[host-background] %s:', message, error),
 });
 const profileUsage = createProfileUsage({ bridgeInfo: () => sidecarSupervisor.getBridgeInfo() });
 
@@ -464,15 +604,20 @@ const { createMainWindow, reloadFromMenu } = createMainWindowController({
   forgetBrowserWatchers: nativeBrowserManager.forgetWatchers,
   forgetShownSimulators,
   cleanupClosedWindow: () => {
+    const keepBackgroundWork = hostBackground.shouldStayInTray() && !appQuit.isExiting();
     nativeBrowserManager.closeAll();
-    terminalManager.closeAll();
+    if (!keepBackgroundWork) terminalManager.closeAll();
     terminalSubscriptions.clear();
     filesRootAccess.clear();
     canvasPreviewHosts.clear();
     forgetShownSimulators();
   },
   attachPowerTier: powerTier.attachWindow,
-  onClose: tray?.handleClose,
+  onClose: (event, window) => {
+    if (hostBackground.handleWindowClose(event, window)) return;
+    tray?.handleClose(event, window);
+  },
+  onShow: () => hostBackground.syncTray(),
   getInitialWindowAppearance: () => updateWindowAppearance.getCurrent(),
 });
 // Startup and activation wait for the preview guest session's network to be off.
@@ -505,6 +650,11 @@ app.whenReady().then(async () => {
     logError: (message) => console.error('[menu] %s', message),
   });
   remoteAccess.registerIpc(desktopIpc);
+  computerRemote.registerIpc(desktopIpc);
+  hostBackground.registerIpc(desktopIpc);
+  void hostBackground
+    .initialize()
+    .catch((error) => console.error('[host-background] initialization failed:', error));
   registerAgentSecretsIpc({ ipcMain, assertRenderer: assertMainRenderer, agentSecrets });
   void agentSecrets.startConnections();
   registerBrowserSignInsIpc({
@@ -630,12 +780,20 @@ app.whenReady().then(async () => {
     .catch(() =>
       console.error('[remote] Could not resume. Open Remote settings to review configuration.'),
     );
+  void computerRemote
+    .resume()
+    .catch(() =>
+      console.error(
+        '[computer-remote] Could not resume. Open Remote settings to review configuration.',
+      ),
+    );
   // The relay socket rarely survives sleep, and it can look open long after.
   powerMonitor.on('resume', () => remoteAccess.reconnect());
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !tray?.hasIcon()) quitReason = 'all windows closed';
+  if (process.platform !== 'darwin' && !tray?.hasIcon() && !hostBackground.hasTrayIcon())
+    quitReason = 'all windows closed';
 });
 
 const DOCUMENT_SAVE_MS = 2000;
@@ -649,8 +807,8 @@ const appQuit = installAppQuit({
   sidecar: sidecarSupervisor,
   getMainWindow: () => (isWindowUsable(getMainWindow()) ? getMainWindow() : null),
   openMainWindow,
-  keepsSidecarWithoutWindows: () => remoteAccess.isEnabled(),
-  hasTrayIcon: () => Boolean(tray?.hasIcon()),
+  keepsSidecarWithoutWindows: () => remoteAccess.isEnabled() || computerRemote.isEnabled(),
+  hasTrayIcon: () => Boolean(tray?.hasIcon() || hostBackground.hasTrayIcon()),
   hideWindows: () => {
     cancelMainWindowReveal();
     for (const window of BrowserWindow.getAllWindows()) {
@@ -658,12 +816,28 @@ const appQuit = installAppQuit({
     }
   },
   isRestartConfirmed: isRestartingToUpdate,
+  isForcedQuit: () => hostBackground.isSessionEnding(),
+  needsAsyncQuit: () => remoteAccess.isEnabled() || computerRemote.isEnabled(),
+  prepareQuit: async () => {
+    await hostBackground.prepareForQuit();
+    await Promise.all([
+      remoteAccess.close().catch(() => console.error('[remote] Could not flush local state')),
+      computerRemote
+        .close()
+        .catch(() => console.error('[computer-remote] Could not flush local state')),
+    ]);
+    hostBackground.dispose();
+  },
   saveDocuments,
   closeSimulators,
   closeServices: () => {
     if (isRestartingToUpdate()) quitReason = 'restarting into an update';
     logExit(quitReason ?? 'Quit from the app menu, the Dock, or a signal logged above');
+    hostBackground.dispose();
     void remoteAccess.close().catch(() => console.error('[remote] Could not flush local state'));
+    void computerRemote
+      .close()
+      .catch(() => console.error('[computer-remote] Could not flush local state'));
     githubVcs.cancelSetup();
     closeAllDesktopNotifications();
     terminalManager.closeAll();
@@ -686,6 +860,13 @@ function reopenMainWindow() {
     .resume()
     .catch(() =>
       console.error('[remote] Could not resume. Open Remote settings to review configuration.'),
+    );
+  void computerRemote
+    .resume()
+    .catch(() =>
+      console.error(
+        '[computer-remote] Could not resume. Open Remote settings to review configuration.',
+      ),
     );
 }
 

@@ -114,6 +114,8 @@ export interface SessionRowProps {
   modelReasoningEffort?: ReasoningEffort;
   modelUltracode?: boolean;
   workspace: SessionWorkspaceContext;
+  /** Host computer name when this session is hosted on another paired computer. */
+  remoteHostName?: string;
   // Activity view: the row leads with its status mark.
   inbox: boolean;
   // Activity view only: a second line saying why the chat is listed.
@@ -167,6 +169,7 @@ export function areSessionRowPropsEqual(prev: SessionRowProps, next: SessionRowP
     prev.modelReasoningEffort === next.modelReasoningEffort &&
     prev.modelUltracode === next.modelUltracode &&
     prev.workspace === next.workspace &&
+    prev.remoteHostName === next.remoteHostName &&
     prev.inbox === next.inbox &&
     prev.detail === next.detail &&
     prev.actionable === next.actionable &&
@@ -220,6 +223,7 @@ export const SessionRow = memo(function SessionRow({
   modelReasoningEffort,
   modelUltracode = false,
   workspace,
+  remoteHostName,
   inbox,
   detail,
   actionable = false,
@@ -520,6 +524,7 @@ export const SessionRow = memo(function SessionRow({
               fastMode={session.fastMode ?? false}
               activityStatus={activityStatus}
               workspace={workspace}
+              {...(remoteHostName ? { remoteHostName } : {})}
             />
           </Suspense>
         }
@@ -528,6 +533,7 @@ export const SessionRow = memo(function SessionRow({
           ref={rowButtonRef}
           data-testid="session-row"
           data-app-session-id={session.appSessionId}
+          data-remote-host={remoteHostName}
           aria-current={active ? 'true' : undefined}
           // Dropped on the chat area, a chat splits a tile or takes its place.
           // A finger's hold opens the row's menu instead.

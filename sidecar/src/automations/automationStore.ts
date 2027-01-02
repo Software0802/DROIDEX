@@ -116,6 +116,8 @@ export class AutomationStoreFile {
       await temporary.close();
     }
     await rename(temporaryPath, this.filePath);
+    // The replacement file is synced above. Windows cannot fsync a directory.
+    if (process.platform === 'win32') return;
     const directory = await open(dirname(this.filePath), 'r');
     try {
       await directory.sync();

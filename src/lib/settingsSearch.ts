@@ -8,7 +8,7 @@ import {
   FINISH_NOTIFICATION_TOGGLES,
 } from './finishNotificationControls';
 import { SHORTCUT_DEFINITIONS } from './shortcuts';
-import { isLinuxHost } from '../lib/hostComputer';
+import { supportsMacFeatures, usesManualAppUpdates } from './hostComputer';
 
 export type SettingsTab =
   | 'General'
@@ -42,6 +42,7 @@ interface SettingsSearchEntry {
   desktopDictation?: boolean;
   /** A setting only a macOS window has. */
   macWindow?: boolean;
+  automaticAppUpdates?: boolean;
 }
 
 function e(tab: SettingsTab, label: string, keywords: string[] = []): SettingsSearchEntry {
@@ -78,6 +79,10 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   e('Personalisation', 'Memory upkeep', ['learn', 'finished chats', 'tidy', 'small model']),
   e('Remote', 'Remote', [
     'remote access',
+    'computer remote',
+    'tailscale',
+    'invite',
+    'verification code',
     'phone',
     'pair',
     'authenticator',
@@ -248,12 +253,15 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     'check for updates',
     'update check',
   ]),
-  e('Setup & updates', 'Keep DROIDEX up to date', [
-    'app update',
-    'auto update',
-    'download update',
-    'version',
-  ]),
+  {
+    ...e('Setup & updates', 'Keep DROIDEX up to date', [
+      'app update',
+      'auto update',
+      'download update',
+      'version',
+    ]),
+    automaticAppUpdates: true,
+  },
   e('Setup & updates', 'Run setup again', ['onboarding', 'first run', 'setup tour', 'wizard']),
 
   // ── Configuration ────────────────────────────────────────────────────────
@@ -462,7 +470,8 @@ export function searchSettings(
   const pages = new Map<SettingsTab, { group: SettingsSearchGroup; score: number }>();
   for (const entry of SETTINGS_SEARCH_ENTRIES) {
     if (entry.desktopDictation && !desktopDictation) continue;
-    if (entry.macWindow && isLinuxHost()) continue;
+    if (entry.macWindow && !supportsMacFeatures()) continue;
+    if (entry.automaticAppUpdates && usesManualAppUpdates()) continue;
     const { tab, label } = entry;
     const match = hiddenTabs.has(tab) ? null : matchEntry(entry, words);
     if (!match) continue;

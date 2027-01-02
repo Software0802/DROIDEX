@@ -20,6 +20,7 @@
 const fsp = require('node:fs/promises');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
+const { powershellCommand } = require('./windowsPowerShell.cjs');
 const { childEnv } = require('./childEnv.cjs');
 const { ReplayBuffer } = require('./replayBuffer.cjs');
 
@@ -71,7 +72,19 @@ function buildPtyEnv(env) {
 // failure (ENOENT, EPERM) is not an answer — reject so the caller can arm the
 // confirmation rather than close a busy shell outright.
 function defaultListChildPids(pid) {
-  if (process.platform === 'win32') return Promise.resolve([pid]);
+  if (process.platform === 'win32') {
+    if (!Number.isSafeInteger(pid) || pid <= 0)
+      return Promise.reject(new Error('Invalid terminal PID.'));
+    const { file, args } = powershellCommand(
+      `Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${pid}' | ForEach-Object ProcessId`,
+    );
+    return new Promise((resolve, reject) => {
+      execFile(file, args, { timeout: 4_000, windowsHide: true }, (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout.split(/\s+/).filter(Boolean).map(Number));
+      });
+    });
+  }
   return new Promise((resolve, reject) => {
     execFile('pgrep', ['-P', String(pid)], (error, stdout) => {
       if (error && error.code === 1) return resolve([]);

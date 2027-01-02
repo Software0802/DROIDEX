@@ -1,0 +1,190 @@
+name: Windows development
+
+on:
+  pull_request:
+    branches: ['integration/**']
+    paths:
+      - .github/workflows/windows-development.yml
+      - electron/**
+      - sidecar/src/**
+      - tools/**
+      - tests/**
+      - packages/**
+      - src/**
+      - '**/package.json'
+      - '**/package-lock.json'
+
+permissions:
+  contents: read
+
+env:
+  CI: true
+  HUSKY: '0'
+  PLAYWRIGHT_SKIP_BROWSER_GC: '1'
+
+jobs:
+  credential-isolation:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    concurrency:
+      group: windows-credential-isolation-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /electron/windowsCodexSandbox.cjs
+            /electron/windowsPowerShell.cjs
+            /tools/windows/check-codex-isolation.mjs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Check Windows Codex credential isolation
+        run: |
+          $profileRoot = Join-Path $env:RUNNER_TEMP 'DROIDEX 密钥隔离'
+          $env:HOME = $profileRoot
+          $env:USERPROFILE = $profileRoot
+          $env:APPDATA = Join-Path $profileRoot 'roaming'
+          $env:LOCALAPPDATA = Join-Path $profileRoot 'local'
+          New-Item -ItemType Directory -Force -Path $env:APPDATA, $env:LOCALAPPDATA | Out-Null
+          node tools/windows/check-codex-isolation.mjs
+
+  development:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    concurrency:
+      group: windows-development-walkthrough-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/sidecar/regression/
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Isolate development data
+        run: |
+          $profileRoot = Join-Path $env:RUNNER_TEMP 'DROIDEX 开发测试'
+          $folders = @{
+            HOME = 'home'
+            USERPROFILE = 'home'
+            APPDATA = 'roaming'
+            LOCALAPPDATA = 'local'
+            CODEX_HOME = 'codex'
+            GH_CONFIG_DIR = 'gh'
+            DROIDEX_USER_DATA_DIR = 'profile'
+            npm_config_cache = 'npm-cache'
+          }
+          foreach ($key in $folders.Keys) {
+            $path = Join-Path $profileRoot $folders[$key]
+            New-Item -ItemType Directory -Force -Path $path | Out-Null
+            "$key=$path" >> $env:GITHUB_ENV
+          }
+          'DROIDEX_DISABLE_USAGE_ANALYTICS=1' >> $env:GITHUB_ENV
+          'GIT_TERMINAL_PROMPT=0' >> $env:GITHUB_ENV
+          'GIT_CONFIG_NOSYSTEM=1' >> $env:GITHUB_ENV
+      - name: Install desktop dependencies
+        id: desktop
+        run: npm ci
+      - name: Install sidecar dependencies
+        id: sidecar
+        if: ${{ !cancelled() && steps.desktop.outcome != 'skipped' }}
+        run: npm ci --prefix sidecar
+      - name: Check renderer types
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        run: npm run typecheck
+      - name: Check sidecar types
+        if: ${{ !cancelled() && steps.sidecar.outcome == 'success' }}
+        run: npm run sidecar:typecheck
+      - name: Check worktree paths and process ownership
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        run: node tools/run-tests.mjs sidecar/src/projects/threadWorkspace.test.ts sidecar/src/processes/windowsProcessLifecycle.test.ts
+      - name: Check ConPTY interruption
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        run: node tools/run-tests.mjs electron/windowsTerminal.test.cjs
+      - name: Check Computer Remote host, authorization, and DPAPI pairing
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        run: |
+          npm run sidecar:build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/run-tests.mjs sidecar/src/remote/computerRemote.test.ts electron/computerRemote.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron tools/windows/check-computer-remote.cjs
+      - name: Check Remote Terminal and Loopback Preview Proxy on Windows
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        run: |
+          node tools/run-tests.mjs sidecar/src/remote/computerTerminalHost.test.ts sidecar/src/remote/computerPreviewHost.test.ts electron/computerPreviewProxy.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron tools/windows/check-computer-terminal-preview.cjs
+      - name: Check Host Background tray, lifecycle, login autostart, and offline reasons
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        run: |
+          node tools/run-tests.mjs electron/hostBackground.test.cjs electron/appQuit.test.cjs electron/preload.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron tools/windows/check-host-background.cjs
+      - name: Start the Electron development app
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          $env:ELECTRON_START_URL = 'http://127.0.0.1:4160'
+          $app = Start-Process -FilePath $env:ComSpec -ArgumentList '/d', '/c', 'npm run electron' -NoNewWindow -PassThru
+          try {
+            $deadline = (Get-Date).AddMinutes(3)
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw "npm run electron exited with code $($app.ExitCode)" }
+              $vite = Test-NetConnection 127.0.0.1 -Port 4160 -InformationLevel Quiet -WarningAction SilentlyContinue
+              if ($vite -and (Get-Process electron -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0)) {
+                Write-Host 'Electron opened a development window.'
+                return
+              }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            throw 'Timed out waiting for the Electron development window.'
+          } finally {
+            $app.Refresh()
+            if (-not $app.HasExited) { taskkill.exe /pid $app.Id /t /f }
+          }
+      - name: Walk through the Windows Project
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          npm run build:renderer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm exec -- playwright test --config tools/windows/playwright.config.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: windows-development-evidence
+          path: windows-evidence/
+          retention-days: 7
+
+  standard-user:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    concurrency:
+      group: windows-standard-user-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/sidecar/regression/
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install and start as a standard user
+        run: ./tools/windows/check-standard-user.ps1

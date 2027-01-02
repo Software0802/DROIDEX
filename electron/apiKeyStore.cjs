@@ -4,6 +4,7 @@ const path = require('node:path');
 const { keychainProblem, SecretsRefusal } = require('./secretsFile.cjs');
 
 async function getApiKey() {
+  if (process.platform === 'win32') return null;
   try {
     const encrypted = await fsp.readFile(apiKeyPath());
     return safeStorage.decryptString(encrypted);

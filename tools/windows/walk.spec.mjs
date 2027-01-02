@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { passWelcome } from '../linux/app.mjs';
+import { passWelcome, settle } from '../linux/app.mjs';
 import { clickOnScreen } from './nativeWindowsEvents.cjs';
 import { prepareWalkCodex } from './walk-codex.mjs';
 
@@ -130,8 +130,15 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await expect(page.getByText('Only the installed app can start at login.')).toBeVisible();
       await keepRunning.click();
       await expect(keepRunning).toHaveAttribute('aria-checked', 'true');
-      await keepRunning.scrollIntoViewIfNeeded();
-      await shot('3-availability');
+      for (const theme of ['Light', 'Dark']) {
+        await click('button', 'Appearance');
+        await click('button', theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
+        await click('button', 'Remote');
+        await keepRunning.scrollIntoViewIfNeeded();
+        await settle(page);
+        await shot(`3-availability-${theme.toLowerCase()}`);
+      }
       await click('button', 'Back to app');
 
       const isVisible = () =>

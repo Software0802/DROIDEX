@@ -18,6 +18,7 @@ import {
   signIdentity,
   Tunnel,
   validateComputerRemoteEndpoint,
+  type AuthorizedDirectoryEntry,
   type ComputerClientMessage,
   type ComputerHostMessage,
   type ComputerHostOfflineReason,
@@ -35,6 +36,15 @@ import {
   type ComputerReplayGapReason,
   type ComputerSessionEvent,
   type Identity,
+  type RemoteApprovalEvent,
+  type RemoteBranchCheckoutResult,
+  type RemoteInteractionRespondResult,
+  type RemoteProjectBranchesResult,
+  type RemoteProjectEntry,
+  type RemoteQuestionAnswer,
+  type RemoteQuestionEvent,
+  type RemoteUploadedAttachment,
+  type RemoteWorktreeCreateResult,
   type SecureChannel,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/index.js';
@@ -690,7 +700,16 @@ export async function createComputerRemoteClient(options: {
           case 'terminal.input.result':
           case 'terminal.resize.result':
           case 'terminal.close.result':
-          case 'preview.ports.list.result': {
+          case 'preview.ports.list.result':
+          case 'projects.list.result':
+          case 'project.branches.result':
+          case 'project.branch.checkout.result':
+          case 'project.worktree.create.result':
+          case 'session.create.result':
+          case 'attachment.upload.result':
+          case 'approval.respond.result':
+          case 'question.respond.result':
+          case 'session.stop.result': {
             const pending = conn.pendingRequests.get(message.requestId);
             if (pending) {
               conn.pendingRequests.delete(message.requestId);
@@ -1144,6 +1163,9 @@ export async function createComputerRemoteClient(options: {
       needsSnapshot?: boolean;
       gapReason?: ComputerReplayGapReason;
       awaitingHostApproval?: boolean;
+      hostGeneration?: string;
+      pendingApprovals?: RemoteApprovalEvent[];
+      pendingQuestions?: RemoteQuestionEvent[];
     }> {
       const afterSeq = typeof cursor === 'number' ? cursor : cursor?.afterSeq;
       const generation = typeof cursor === 'object' ? cursor.generation : undefined;
@@ -1167,6 +1189,13 @@ export async function createComputerRemoteClient(options: {
         ...(reply.awaitingHostApproval !== undefined
           ? { awaitingHostApproval: reply.awaitingHostApproval }
           : {}),
+        ...(reply.hostGeneration !== undefined ? { hostGeneration: reply.hostGeneration } : {}),
+        ...(reply.pendingApprovals !== undefined
+          ? { pendingApprovals: reply.pendingApprovals }
+          : {}),
+        ...(reply.pendingQuestions !== undefined
+          ? { pendingQuestions: reply.pendingQuestions }
+          : {}),
       };
     },
 
@@ -1183,6 +1212,7 @@ export async function createComputerRemoteClient(options: {
       text: string,
       clientMessageId?: string,
       contentHash?: string,
+      attachmentIds?: string[],
     ): Promise<ComputerMessageReceipt> {
       const id =
         clientMessageId && clientMessageId.trim() ? clientMessageId.trim() : crypto.randomUUID();
@@ -1196,6 +1226,7 @@ export async function createComputerRemoteClient(options: {
           text,
           clientMessageId: id,
           contentHash: hash,
+          ...(attachmentIds !== undefined ? { attachmentIds } : {}),
         },
         'session.send.result',
       );
@@ -1217,12 +1248,13 @@ export async function createComputerRemoteClient(options: {
       text: string,
       clientMessageId?: string,
       contentHash?: string,
+      attachmentIds?: string[],
     ): Promise<ComputerRemoteSendOutcome> {
       const id =
         clientMessageId && clientMessageId.trim() ? clientMessageId.trim() : crypto.randomUUID();
       const hash = contentHash ?? (await hashComputerMessageContent(text));
       try {
-        const receipt = await this.sendMessage(hostPin, appSessionId, text, id, hash);
+        const receipt = await this.sendMessage(hostPin, appSessionId, text, id, hash, attachmentIds);
         if (receipt.status !== 'completed') {
           const queued = receipt.status === 'queued' || receipt.status === 'running';
           return {
@@ -1559,6 +1591,274 @@ export async function createComputerRemoteClient(options: {
           ...(payload.reason !== undefined ? { reason: payload.reason } : {}),
         });
       }
+    },
+
+    async listProjects(
+      hostPin: string,
+      rootPath?: string,
+    ): Promise<{
+      authorizedDirs: AuthorizedDirectoryEntry[];
+      projects: RemoteProjectEntry[];
+    }> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'projects.list',
+          requestId: crypto.randomUUID(),
+          ...(rootPath !== undefined ? { rootPath } : {}),
+        },
+        'projects.list.result',
+      );
+      return {
+        authorizedDirs: reply.authorizedDirs,
+        projects: reply.projects,
+      };
+    },
+
+    async getProjectBranches(
+      hostPin: string,
+      projectPath: string,
+    ): Promise<RemoteProjectBranchesResult> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'project.branches',
+          requestId: crypto.randomUUID(),
+          projectPath,
+        },
+        'project.branches.result',
+      );
+      return {
+        projectPath: reply.projectPath,
+        isGitRepo: reply.isGitRepo,
+        currentBranch: reply.currentBranch,
+        detached: reply.detached,
+        localBranches: reply.localBranches,
+        remoteBranches: reply.remoteBranches,
+        worktrees: reply.worktrees,
+      };
+    },
+
+    async checkoutBranch(
+      hostPin: string,
+      input: {
+        projectPath: string;
+        branch: string;
+        create?: boolean;
+        base?: string;
+        allowDirty?: boolean;
+      },
+    ): Promise<RemoteBranchCheckoutResult> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'project.branch.checkout',
+          requestId: crypto.randomUUID(),
+          projectPath: input.projectPath,
+          branch: input.branch,
+          ...(input.create !== undefined ? { create: input.create } : {}),
+          ...(input.base !== undefined ? { base: input.base } : {}),
+          ...(input.allowDirty !== undefined ? { allowDirty: input.allowDirty } : {}),
+        },
+        'project.branch.checkout.result',
+      );
+      return {
+        projectPath: reply.projectPath,
+        currentBranch: reply.currentBranch,
+        detached: reply.detached,
+        ok: true,
+      };
+    },
+
+    async createWorktree(
+      hostPin: string,
+      input: {
+        projectPath: string;
+        branch?: string;
+        base?: string;
+        newBranch?: boolean;
+        detached?: boolean;
+        name?: string;
+      },
+    ): Promise<RemoteWorktreeCreateResult> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'project.worktree.create',
+          requestId: crypto.randomUUID(),
+          projectPath: input.projectPath,
+          ...(input.branch !== undefined ? { branch: input.branch } : {}),
+          ...(input.base !== undefined ? { base: input.base } : {}),
+          ...(input.newBranch !== undefined ? { newBranch: input.newBranch } : {}),
+          ...(input.detached !== undefined ? { detached: input.detached } : {}),
+          ...(input.name !== undefined ? { name: input.name } : {}),
+        },
+        'project.worktree.create.result',
+      );
+      return {
+        projectPath: reply.projectPath,
+        worktreePath: reply.worktreePath,
+        ...(reply.branch !== undefined ? { branch: reply.branch } : {}),
+      };
+    },
+
+    async createSession(
+      hostPin: string,
+      input: {
+        clientRequestId: string;
+        cwd: string;
+        title?: string;
+        goal?: string;
+        provider?: string;
+        modelId?: string;
+        reasoningEffort?: string;
+        interactionMode?: 'auto' | 'spec';
+        autonomy?: string;
+        attachmentIds?: string[];
+      },
+    ): Promise<{
+      clientRequestId: string;
+      session: SharedSessionSummary;
+      deduplicated: boolean;
+    }> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'session.create',
+          requestId: crypto.randomUUID(),
+          clientRequestId: input.clientRequestId,
+          cwd: input.cwd,
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.goal !== undefined ? { goal: input.goal } : {}),
+          ...(input.provider !== undefined ? { provider: input.provider } : {}),
+          ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+          ...(input.reasoningEffort !== undefined
+            ? { reasoningEffort: input.reasoningEffort }
+            : {}),
+          ...(input.interactionMode !== undefined
+            ? { interactionMode: input.interactionMode }
+            : {}),
+          ...(input.autonomy !== undefined ? { autonomy: input.autonomy } : {}),
+          ...(input.attachmentIds !== undefined ? { attachmentIds: input.attachmentIds } : {}),
+        },
+        'session.create.result',
+      );
+      return {
+        clientRequestId: reply.clientRequestId,
+        session: reply.session,
+        deduplicated: reply.deduplicated,
+      };
+    },
+
+    async uploadAttachment(
+      hostPin: string,
+      input: {
+        appSessionId?: string;
+        kind: 'image' | 'file';
+        fileName: string;
+        mimeType: string;
+        dataBase64: string;
+        sha256?: string;
+      },
+    ): Promise<RemoteUploadedAttachment> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'attachment.upload',
+          requestId: crypto.randomUUID(),
+          ...(input.appSessionId !== undefined ? { appSessionId: input.appSessionId } : {}),
+          kind: input.kind,
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+          dataBase64: input.dataBase64,
+          ...(input.sha256 !== undefined ? { sha256: input.sha256 } : {}),
+        },
+        'attachment.upload.result',
+      );
+      return reply.attachment;
+    },
+
+    async respondApproval(
+      hostPin: string,
+      input: {
+        appSessionId: string;
+        interactionRequestId: string;
+        hostGeneration: string;
+        decision: string;
+        persistRule?: boolean;
+      },
+    ): Promise<RemoteInteractionRespondResult> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'approval.respond',
+          requestId: crypto.randomUUID(),
+          appSessionId: input.appSessionId,
+          interactionRequestId: input.interactionRequestId,
+          hostGeneration: input.hostGeneration,
+          decision: input.decision,
+          ...(input.persistRule !== undefined ? { persistRule: input.persistRule } : {}),
+        },
+        'approval.respond.result',
+      );
+      return {
+        appSessionId: reply.appSessionId,
+        interactionRequestId: reply.interactionRequestId,
+        applied: reply.applied,
+        alreadySettled: reply.alreadySettled,
+        settlement: reply.settlement,
+      };
+    },
+
+    async respondQuestion(
+      hostPin: string,
+      input: {
+        appSessionId: string;
+        interactionRequestId: string;
+        hostGeneration: string;
+        cancelled: boolean;
+        answers: RemoteQuestionAnswer[];
+      },
+    ): Promise<RemoteInteractionRespondResult> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'question.respond',
+          requestId: crypto.randomUUID(),
+          appSessionId: input.appSessionId,
+          interactionRequestId: input.interactionRequestId,
+          hostGeneration: input.hostGeneration,
+          cancelled: input.cancelled,
+          answers: input.answers,
+        },
+        'question.respond.result',
+      );
+      return {
+        appSessionId: reply.appSessionId,
+        interactionRequestId: reply.interactionRequestId,
+        applied: reply.applied,
+        alreadySettled: reply.alreadySettled,
+        settlement: reply.settlement,
+      };
+    },
+
+    async stopSession(hostPin: string, appSessionId: string): Promise<void> {
+      await request(
+        hostPin,
+        {
+          type: 'session.stop',
+          requestId: crypto.randomUUID(),
+          appSessionId,
+        },
+        'session.stop.result',
+      );
+    },
+
+    async sendRawRequestForTest(
+      hostPin: string,
+      payload: Extract<ComputerClientMessage, { requestId: string }>,
+    ): Promise<ComputerHostMessage> {
+      return request(hostPin, payload, 'session.stop.result');
     },
 
     async close(): Promise<void> {

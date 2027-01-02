@@ -41,6 +41,10 @@ export { createComputerRemoteHost, createSidecarSessionBackend } from './compute
 export { createComputerRemoteClient } from './computerClient.js';
 export { createComputerSessionPolicy } from './computerSessionPolicy.js';
 export { COMPUTER_REMOTE_TERMINAL_RISK_NOTICE } from '../../../packages/remote/src/index.js';
+export { createComputerAuthorizedDirs } from './computerAuthorizedDirs.js';
+export { createComputerProjectsHost } from './computerProjectsHost.js';
+export { createComputerUploadsHost } from './computerUploadsHost.js';
+export { createComputerApprovalHost } from './computerApprovalHost.js';
 
 interface Peer {
   id: string;

@@ -143,14 +143,113 @@ function createDesktopApi({ invoke, on }) {
       }),
     unsubscribeComputerRemoteSession: (hostPin, appSessionId) =>
       invoke('computer-remote-session-unsubscribe', { hostPin, appSessionId }),
-    sendComputerRemoteMessage: (hostPin, appSessionId, text, clientMessageId) =>
-      invoke('computer-remote-session-send', { hostPin, appSessionId, text, clientMessageId }),
     queryComputerRemoteMessageStatus: (hostPin, appSessionId, clientMessageId) =>
       invoke('computer-remote-session-message-status', { hostPin, appSessionId, clientMessageId }),
     sendComputerRemoteHostMessage: (appSessionId, text) =>
       invoke('computer-remote-host-send', { appSessionId, text }),
     setComputerRemoteComposerQueues: (appSessionIds) =>
       invoke('computer-remote-composer-queues', { appSessionIds }),
+    sendComputerRemoteMessage: (hostPin, appSessionId, text, clientMessageId, attachmentIds) =>
+      invoke('computer-remote-session-send', {
+        hostPin,
+        appSessionId,
+        text,
+        ...(clientMessageId !== undefined ? { clientMessageId } : {}),
+        ...(attachmentIds !== undefined ? { attachmentIds } : {}),
+      }),
+    listComputerRemoteAuthorizedDirs: () => invoke('computer-remote-authorized-dirs-list'),
+    addComputerRemoteAuthorizedDir: (dirPath, label) =>
+      invoke('computer-remote-authorized-dirs-add', {
+        path: dirPath,
+        ...(label !== undefined ? { label } : {}),
+      }),
+    removeComputerRemoteAuthorizedDir: (pathOrId) =>
+      invoke('computer-remote-authorized-dirs-remove', { pathOrId }),
+    onComputerRemoteAuthorizedDirs: (handler) =>
+      on('computer-remote-authorized-dirs-changed', handler),
+    listComputerRemoteProjects: (hostPin, rootPath) =>
+      invoke('computer-remote-projects-list', {
+        hostPin,
+        ...(rootPath !== undefined ? { rootPath } : {}),
+      }),
+    getComputerRemoteProjectBranches: (hostPin, projectPath) =>
+      invoke('computer-remote-project-branches', { hostPin, projectPath }),
+    checkoutComputerRemoteBranch: (hostPin, projectPath, options) =>
+      invoke('computer-remote-project-branch-checkout', {
+        hostPin,
+        projectPath,
+        branch: options?.branch,
+        ...(options?.create !== undefined ? { create: options.create } : {}),
+        ...(options?.base !== undefined ? { base: options.base } : {}),
+        ...(options?.allowDirty !== undefined ? { allowDirty: options.allowDirty } : {}),
+      }),
+    createComputerRemoteWorktree: (hostPin, projectPath, options) =>
+      invoke('computer-remote-project-worktree-create', {
+        hostPin,
+        projectPath,
+        ...(options?.branch !== undefined ? { branch: options.branch } : {}),
+        ...(options?.base !== undefined ? { base: options.base } : {}),
+        ...(options?.newBranch !== undefined ? { newBranch: options.newBranch } : {}),
+        ...(options?.detached !== undefined ? { detached: options.detached } : {}),
+        ...(options?.name !== undefined ? { name: options.name } : {}),
+      }),
+    createComputerRemoteSession: (hostPin, input) =>
+      invoke('computer-remote-session-create', {
+        hostPin,
+        clientRequestId: input?.clientRequestId,
+        cwd: input?.cwd,
+        ...(input?.title !== undefined ? { title: input.title } : {}),
+        ...(input?.goal !== undefined ? { goal: input.goal } : {}),
+        ...(input?.provider !== undefined ? { provider: input.provider } : {}),
+        ...(input?.modelId !== undefined ? { modelId: input.modelId } : {}),
+        ...(input?.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+        ...(input?.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),
+        ...(input?.autonomy !== undefined ? { autonomy: input.autonomy } : {}),
+        ...(input?.attachmentIds !== undefined ? { attachmentIds: input.attachmentIds } : {}),
+      }),
+    uploadComputerRemoteAttachment: (hostPin, input) =>
+      invoke('computer-remote-attachment-upload', {
+        hostPin,
+        ...(input?.appSessionId !== undefined ? { appSessionId: input.appSessionId } : {}),
+        kind: input?.kind,
+        fileName: input?.fileName,
+        mimeType: input?.mimeType,
+        dataBase64: input?.dataBase64,
+        ...(input?.sha256 !== undefined ? { sha256: input.sha256 } : {}),
+      }),
+    respondComputerRemoteApproval: (hostPin, input) =>
+      invoke('computer-remote-approval-respond', {
+        hostPin,
+        appSessionId: input?.appSessionId,
+        interactionRequestId: input?.interactionRequestId,
+        hostGeneration: input?.hostGeneration,
+        decision: input?.decision,
+        ...(input?.persistRule !== undefined ? { persistRule: input.persistRule } : {}),
+      }),
+    respondComputerRemoteQuestion: (hostPin, input) =>
+      invoke('computer-remote-question-respond', {
+        hostPin,
+        appSessionId: input?.appSessionId,
+        interactionRequestId: input?.interactionRequestId,
+        hostGeneration: input?.hostGeneration,
+        cancelled: Boolean(input?.cancelled),
+        answers: Array.isArray(input?.answers) ? input.answers : [],
+      }),
+    stopComputerRemoteSession: (hostPin, appSessionId) =>
+      invoke('computer-remote-session-stop', { hostPin, appSessionId }),
+    resolveComputerRemoteHostApproval: (appSessionId, interactionRequestId, decision) =>
+      invoke('computer-remote-host-approval-resolve', {
+        appSessionId,
+        interactionRequestId,
+        decision,
+      }),
+    resolveComputerRemoteHostQuestion: (appSessionId, interactionRequestId, cancelled, answers) =>
+      invoke('computer-remote-host-question-resolve', {
+        appSessionId,
+        interactionRequestId,
+        cancelled: Boolean(cancelled),
+        answers: Array.isArray(answers) ? answers : [],
+      }),
     onComputerRemoteSessions: (handler) => on('computer-remote-sessions-changed', handler),
     onComputerRemoteSessionEvent: (handler) => on('computer-remote-session-event', handler),
     onComputerRemoteSessionResync: (handler) => on('computer-remote-session-resync', handler),

@@ -521,6 +521,10 @@ const computerRemote = createComputerRemote({
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-preview-proxy-closed', envelope);
   },
+  authorizedDirsChanged: (dirs) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-authorized-dirs-changed', dirs);
+  },
 });
 const windowsTray =
   process.platform === 'win32'

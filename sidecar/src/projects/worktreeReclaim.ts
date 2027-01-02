@@ -115,7 +115,8 @@ export class MergedWorktreeCleanup {
       const live = projects.find(projectId);
       return (
         !this.host.isClosed() &&
-        live?.cleanupAuthorization?.id === authorization.id &&
+        live &&
+        projects.effectiveCleanupAuthorization(projectId)?.id === authorization.id &&
         live.archivedAt === undefined &&
         live.cwd === record.cwd &&
         live.integrationBranch === record.integrationBranch &&

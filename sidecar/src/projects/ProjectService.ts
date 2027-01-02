@@ -309,6 +309,7 @@ export class ProjectService {
   private readonly deliveredAnswers = new Set<string>();
   private readonly gateStops = new WeakMap<ProjectWorker, symbol>();
   private readonly gateDeliveries = new Map<Gate, AbortController>();
+  private readonly cleanupRevocations = new Map<string, { grantId?: string }>();
   private readonly restrictionCoordinator = new ProjectRestrictionCoordinator();
   private readonly recoveryCoordinator = new ProjectRecoveryCoordinator();
   /** The Project of every session in `records`, read once per save since a list asks for each chat. */
@@ -1331,29 +1332,41 @@ export class ProjectService {
     });
   }
 
+  effectiveCleanupAuthorization(projectId: string): ProjectRecord['cleanupAuthorization'] {
+    const authorization = this.find(projectId)?.cleanupAuthorization;
+    const revocation = this.cleanupRevocations.get(projectId);
+    return !revocation || revocation.grantId === authorization?.id ? authorization : undefined;
+  }
+
   setAutoCleanup(
     projectId: string,
     enabled: boolean,
     scope?: 'merged-task-resources-v1' | 'merged-task-resources-v2',
   ): Promise<ProjectView> {
+    // A failed save must leave cleanup blocked until a later grant is saved.
+    if (!enabled) this.cleanupRevocations.set(projectId, {});
+    const revocation = this.cleanupRevocations.get(projectId);
     return this.change(async () => {
       const record = this.record(projectId);
       if (enabled && !scope) return this.view(record);
       const target = enabled ? await cleanupTarget(record) : undefined;
       if (enabled && !target)
         throw new Error('Set a GitHub integration repository before authorizing cleanup.');
-      return this.view(
-        await this.replace({
-          ...record,
-          autoCleanup: enabled ? undefined : false,
-          cleanupAuthorization: target && {
-            id: randomUUID(),
-            repository: target.repository,
-            branch: target.branch,
-            ...(scope === 'merged-task-resources-v2' && { remote: true }),
-          },
-        }),
-      );
+      const cleanupAuthorization: ProjectRecord['cleanupAuthorization'] = target && {
+        id: randomUUID(),
+        repository: target.repository,
+        branch: target.branch,
+        ...(scope === 'merged-task-resources-v2' && { remote: true }),
+      };
+      if (revocation && cleanupAuthorization) revocation.grantId = cleanupAuthorization.id;
+      const saved = await this.replace({
+        ...record,
+        autoCleanup: enabled ? undefined : false,
+        cleanupAuthorization,
+      });
+      if (revocation && this.cleanupRevocations.get(projectId) === revocation)
+        this.cleanupRevocations.delete(projectId);
+      return this.view(saved);
     });
   }
 

@@ -120,6 +120,66 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await shot('3-terminal-interrupt');
     });
 
+    await test.step('keep the terminal running while the window is closed, and come back to it', async () => {
+      await page.keyboard.press('Control+,');
+      await click('button', 'Remote');
+      const keepRunning = page.getByRole('switch', { name: 'Keep running when the window closes' });
+      await expect(keepRunning).toHaveAttribute('aria-checked', 'false');
+      await expect(page.getByRole('switch', { name: 'Start DROIDEX at login' })).toBeDisabled();
+      await keepRunning.click();
+      await expect(keepRunning).toHaveAttribute('aria-checked', 'true');
+      await keepRunning.scrollIntoViewIfNeeded();
+      await shot('3-availability');
+      await page.keyboard.press('Escape');
+
+      const isVisible = () =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()));
+      const { input, screen } = terminal(page);
+      await input.pressSequentially('node -e "setTimeout(()=>console.log(6*7+\'-while-closed\'),4000)"');
+      await input.press('Enter');
+      const bridge = await page.evaluate(() => window.droidex.bridgeInfo());
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+      await expect.poll(isVisible).toEqual([false]);
+      await new Promise((done) => setTimeout(done, 6_000));
+      // Starting DROIDEX again is how it comes back without the tray.
+      execFileSync(app.process().spawnfile, [resolve('electron/main.cjs')], {
+        env: { ...process.env, DROIDEX_USER_DATA_DIR: profile },
+        timeout: 30_000,
+        windowsHide: true,
+      });
+      await expect.poll(isVisible).toEqual([true]);
+      await expect(screen.locator('> div').filter({ hasText: /^42-while-closed\s*$/ })).toHaveCount(1);
+      expect(await page.evaluate(() => window.droidex.bridgeInfo())).toEqual(bridge);
+      await shot('3-back-from-the-tray');
+
+      const menu = await app.evaluate(async ({ desktopCapturer, Menu, nativeImage, Tray }) => {
+        const { createWindowsTray, remoteTrayStatus } = process.mainModule.require('./windowsTray.cjs');
+        let icon;
+        const tray = createWindowsTray({
+          appName: 'DROIDEX',
+          iconPath: process.mainModule.require.resolve('./assets/icon.png'),
+          Tray: function OpenTray(image) {
+            icon = new Tray(image);
+            return icon;
+          },
+          Menu,
+          nativeImage,
+        });
+        tray.setStatus(remoteTrayStatus({ enabled: true, status: 'listening', hostName: 'Cedar Studio' }));
+        tray.ensureIcon();
+        icon.popUpContextMenu();
+        await new Promise((done) => setTimeout(done, 1_500));
+        const [source] = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: { width: 1920, height: 1080 },
+        });
+        icon.closeContextMenu();
+        tray.destroy();
+        return source?.thumbnail.toPNG().toString('base64') ?? '';
+      });
+      writeFileSync(testInfo.outputPath('3-tray-menu.png'), Buffer.from(menu, 'base64'));
+    });
+
     await test.step('create a Project and let its worker write in its branch', async () => {
       await page.getByRole('button', { name: 'New project', exact: true }).first().click();
       const dialog = page.getByRole('dialog');

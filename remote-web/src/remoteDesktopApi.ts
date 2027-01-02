@@ -235,6 +235,7 @@ export function createRemoteDesktopApi(
     getHostBackgroundState: laptopOnly('Background host settings'),
     setHostBackgroundSettings: laptopOnly('Background host settings'),
     onHostBackgroundState: noSubscription,
+    onOpenRemoteSettings: noSubscription,
     getPublishedProfile: laptopOnly('Your profile'),
     publishPublicProfile: laptopOnly('Your profile'),
     revokePublicProfile: laptopOnly('Your profile'),

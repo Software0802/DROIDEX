@@ -210,6 +210,7 @@ function createDesktopApi({ invoke, on }) {
     getHostBackgroundState: () => invoke('host-background-state'),
     setHostBackgroundSettings: (patch) => invoke('host-background-set', patch),
     onHostBackgroundState: (handler) => on('host-background-state-changed', handler),
+    onOpenRemoteSettings: (handler) => on('open-remote-settings', handler),
     getProfileUsage: () => invoke('profile-usage-get'),
     getPrivacyMode: () => invoke('privacy-mode-get'),
     setPrivacyMode: (enabled) => invoke('privacy-mode-set', { enabled }),

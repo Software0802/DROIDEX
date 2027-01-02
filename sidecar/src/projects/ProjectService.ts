@@ -48,7 +48,7 @@ import {
   previewProjectWorktreesReadOnly,
   type WorktreeCleanupPreviewResult,
 } from './projectCleanupPreview.js';
-import { cleanupTarget } from './cleanupLanding.js';
+import { createCleanupAuthorization } from './cleanupLanding.js';
 import {
   inspectProjectCleanup,
   precedingRegistration,
@@ -1332,10 +1332,9 @@ export class ProjectService {
     });
   }
 
-  effectiveCleanupAuthorization(projectId: string): ProjectRecord['cleanupAuthorization'] {
-    const authorization = this.find(projectId)?.cleanupAuthorization;
+  isCleanupRevoked(projectId: string, authorizationId: string): boolean {
     const revocation = this.cleanupRevocations.get(projectId);
-    return !revocation || revocation.grantId === authorization?.id ? authorization : undefined;
+    return revocation !== undefined && revocation.grantId !== authorizationId;
   }
 
   setAutoCleanup(
@@ -1349,15 +1348,9 @@ export class ProjectService {
     return this.change(async () => {
       const record = this.record(projectId);
       if (enabled && !scope) return this.view(record);
-      const target = enabled ? await cleanupTarget(record) : undefined;
-      if (enabled && !target)
-        throw new Error('Set a GitHub integration repository before authorizing cleanup.');
-      const cleanupAuthorization: ProjectRecord['cleanupAuthorization'] = target && {
-        id: randomUUID(),
-        repository: target.repository,
-        branch: target.branch,
-        ...(scope === 'merged-task-resources-v2' && { remote: true }),
-      };
+      const cleanupAuthorization = enabled
+        ? await createCleanupAuthorization(record, scope === 'merged-task-resources-v2')
+        : undefined;
       if (revocation && cleanupAuthorization) revocation.grantId = cleanupAuthorization.id;
       const saved = await this.replace({
         ...record,

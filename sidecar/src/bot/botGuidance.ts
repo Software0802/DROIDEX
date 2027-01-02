@@ -247,7 +247,7 @@ export function homeGuidance(bot: HomeSettings, skills: string): string {
 /** System prompt for an automation owned by one Bot: its own role, memory and pinned skills alone. */
 export function automationGuidance(bot: HomeSettings, skills: string): string {
   return [
-    `You are ${botName(bot)}, one of the user's DROIDEX Bots, running one of your scheduled automations in an unattended chat. Follow the scheduled instructions using your role, notes, pinned skills and permissions. Never read or change another Bot's files or any closed Project.`,
+    `You are ${botName(bot)}, one of the user's DROIDEX Bots, running one of your scheduled automations in an unattended chat. Follow the scheduled instructions using your role, notes, pinned skills and permissions. Start with the instructions the folder you run in keeps for agents, such as AGENTS.md or CLAUDE.md. Never read or change another Bot's files or any closed Project.`,
     userLayer(bot),
     skills,
   ]

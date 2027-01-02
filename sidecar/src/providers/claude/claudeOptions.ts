@@ -229,6 +229,8 @@ function roleScope(
       settingSources: [],
     };
   }
+  // A Bot's automation has no Bot tools, but is held apart from those files the same way.
+  if (input.botAutomation) return { mcpServers, strictMcpConfig: true, settingSources: [] };
   const settingSources: Options['settingSources'] = ['user', 'project', 'local'];
   // A Project lead works only through its Project tools: no built-in tools, and
   // none of the MCP servers the user's own Claude Code config would add.

@@ -68,6 +68,7 @@ export interface ClaudeSessionInput {
   appDesignSystem?: DesignSystemRef;
   projectRole?: ProjectRole['role'];
   botTools?: BotToolSet;
+  botAutomation?: boolean;
   systemPromptAppend?: string;
   disableNativeMemory?: boolean;
   extraEnv?: Readonly<Record<string, string>>;

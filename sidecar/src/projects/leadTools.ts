@@ -30,7 +30,7 @@ import { WORKER_REPORT_GUIDE } from '../sessionGuidance.js';
 import type { HarnessLimits } from '../providers/harnessLimits.js';
 import type { LibraryService } from '../library/LibraryService.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
-import { comparableBenchmark } from './modelBenchmark.js';
+import { comparableBenchmark, type ModelBenchmarkEntry } from './modelBenchmark.js';
 import { workerFolder } from './projectFolder.js';
 import {
   buildingNote,
@@ -143,7 +143,7 @@ export interface LeadToolPort {
   > & {
     memory: Pick<LibraryService['memory'], 'search' | 'sharesGlobal'>;
   };
-  benchmarkEntries?(): readonly import('./modelBenchmark.js').ModelBenchmarkEntry[];
+  benchmarkEntries?(): readonly ModelBenchmarkEntry[];
   /** What a Project's lead last told the user. */
   leadSaid(appSessionId: string): Promise<string>;
   isCurrent(): boolean;
@@ -932,10 +932,10 @@ export function leadTools(
       lastUsed: projects.modelsLastUsed(),
       performance: (offering, level) => {
         const entries = (port.benchmarkEntries?.() ?? []).filter((entry) => {
-          const route = entry.workerId && record.dispatch?.routes[entry.workerId];
+          const route = entry.workerId ? record.dispatch?.routes[entry.workerId] : undefined;
           return comparableBenchmark(
             entry,
-            route || undefined,
+            route,
             shape.kind,
             level,
             offering.harness,

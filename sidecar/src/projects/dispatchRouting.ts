@@ -354,7 +354,7 @@ function pick(
         (best && stats.success * best.total > best.success * stats.total)
       ) {
         chosen = candidate;
-        evidence = `Its completion without rework was higher (${stats.success}/${stats.total} records versus ${baselineStats.success}/${baselineStats.total}).`;
+        evidence = `Its completion without rework was higher (${String(stats.success)}/${String(stats.total)} records versus ${String(baselineStats.success)}/${String(baselineStats.total)}).`;
       }
     }
   }

@@ -337,7 +337,7 @@ test(
     const content = library.readArtifact(modelBenchmarkArtifactId(id)).content ?? '';
     assert.ok(
       content.includes(
-        '| worker | T9 · Legacy task (W9) |  |  |  |  | droid |  |  |  | 2023-11-14T22:13:22.000Z |  |  | success | 0 |  |',
+        '| worker | T9 · Legacy task (W9) | — | — | — | — | droid | — | — | — | 2023-11-14T22:13:22.000Z | — | — | success | 0 | — |',
       ),
     );
   },

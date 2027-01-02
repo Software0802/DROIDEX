@@ -14,6 +14,7 @@ import {
   normalizeMcpServerName,
   shouldAttachAutomationMcp,
 } from './automations/permissionPolicy.js';
+import type { BotChats } from './BotChats.js';
 import { pathReachesAnotherBot, type BotData } from './bot/anotherBots.js';
 import type { BotSessionServe, ServeBotSession } from './bot/botMcpServer.js';
 import { usesAgentTools } from './bot/botRoles.js';
@@ -91,9 +92,8 @@ export interface SessionToolServersDependencies {
   isOwnedSession: (id: string) => boolean;
   isBotSession: (id: string) => boolean;
   serveBot: () => ServeBotSession | undefined;
-  serveBotAutomation?: () => ((botId: string) => { guidance: string }) | undefined;
+  botChats?: Pick<BotChats, 'serveAutomation' | 'ownFolder'>;
   botData?: (id: string) => BotData | undefined;
-  ownBotFolder?: (botId: string) => string | undefined;
   projectFolder: (id: string) => string | null;
   summary: (id: string) => SessionSummary | undefined;
 }
@@ -325,7 +325,7 @@ export class SessionToolServers {
     kind: ProviderKind,
     ref: ProjectSessionRef & { purpose?: SessionPurpose },
   ): Promise<StartedLocalMcpResources> {
-    const serve = this.d.serveBotAutomation?.();
+    const serve = this.d.botChats?.serveAutomation;
     if (!serve) throw new Error('Bot is not running, so this Bot automation was not opened.');
     const { guidance } = serve(botId);
     const appSessionId = () => ref.id;
@@ -386,7 +386,7 @@ export class SessionToolServers {
             ? {
                 hiddenWorkspace: (workspaceKey: string) => {
                   const ownFolder =
-                    (botId ? this.d.ownBotFolder?.(botId) : undefined) ??
+                    (botId ? this.d.botChats?.ownFolder?.(botId) : undefined) ??
                     this.d.botData?.(sessionId)?.folder;
                   return pathReachesAnotherBot(
                     workspaceKey,

@@ -1,6 +1,8 @@
-import type { SessionSummary } from '@droidex/protocol';
+import { randomUUID } from 'node:crypto';
+import type { ClientCommand, SessionSummary } from '@droidex/protocol';
 import { isBotTranscriptFile } from './history.js';
-import { isBotSummary } from './ownedSession.js';
+import type { SessionCreateCommand } from './liveSession.js';
+import { botRefusal, commandTarget, isBotSummary, isUserControl } from './ownedSession.js';
 import type { LiveSession } from './SessionLifecycle.js';
 import type { SessionRegistry } from './SessionRegistry.js';
 
@@ -8,6 +10,8 @@ import type { SessionRegistry } from './SessionRegistry.js';
 export class BotChats {
   /** Ids held before their session exists. */
   private readonly reserved = new Set<string>();
+  /** Bot chats on screen: kept apart from ordinary chats so viewing one neither warms nor holds it open. */
+  private onScreen: ReadonlySet<string> = new Set();
   /** Keeps Bot automation ownership available from session creation before adoptSession persists it. */
   private readonly pendingAutomations = new Map<
     string,
@@ -29,7 +33,18 @@ export class BotChats {
   }
 
   /** Tracks a Bot-owned automation session while it opens; dropped if the session never registers. */
-  async withTrackedAutomation(
+  startChat(
+    command: SessionCreateCommand,
+    bot: { botId: string; files?: readonly string[] } | undefined,
+    create: (cmd: SessionCreateCommand, id?: string) => Promise<void>,
+  ): Promise<void> {
+    if (!bot) return create(command);
+    const id = randomUUID();
+    const cmd = { ...command, automationBotId: bot.botId };
+    return this.withTrackedAutomation(id, bot.botId, bot.files, () => create(cmd, id));
+  }
+
+  private async withTrackedAutomation(
     id: string,
     botId: string,
     files: readonly string[] | undefined,
@@ -41,6 +56,35 @@ export class BotChats {
     } finally {
       if (!this.registry.resolveSummary(id)) this.pendingAutomations.delete(id);
     }
+  }
+
+  /** Bot chats currently visible in the window. */
+  get onScreenIds(): ReadonlySet<string> {
+    return this.onScreen;
+  }
+
+  /** Separates Bot chats from ordinary visible/focused chats for background work accounting. */
+  splitVisible(cmd: Extract<ClientCommand, { type: 'app.backgroundWork' }>) {
+    const botChats = new Set(cmd.visibleAppSessionIds.filter((id) => this.has(id)));
+    this.onScreen = botChats;
+    return {
+      focused: botChats.has(cmd.focusedAppSessionId ?? '') ? null : cmd.focusedAppSessionId,
+      visible: cmd.visibleAppSessionIds.filter((id) => !botChats.has(id)),
+    };
+  }
+
+  /** Throws when a command from a window or ordinary tool names a Bot chat. */
+  refuseTarget(
+    cmd: ClientCommand,
+    whenBootReconciled: () => Promise<void>,
+  ): Promise<void> | undefined {
+    const target = commandTarget(cmd);
+    if (target === undefined || isUserControl(cmd)) return;
+    const refuse = () => {
+      if (this.has(target)) throw new Error(botRefusal(cmd));
+    };
+    if (this.registry.resolveSummary(target) || cmd.type.startsWith('browser.')) refuse();
+    else return whenBootReconciled().then(refuse);
   }
 
   /** Resolves the owning Bot of an automation run session, checking persisted origins if needed. */

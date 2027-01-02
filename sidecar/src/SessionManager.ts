@@ -1,7 +1,7 @@
 import { SessionOutsideTurns } from './SessionOutsideTurns.js';
 import { runProjectLeadTurn } from './projects/runProjectLeadTurn.js';
 import { BotChats } from './BotChats.js';
-import { botRefusal, commandTarget, isUserControl, MANAGED_BY_BOT } from './ownedSession.js';
+import { MANAGED_BY_BOT } from './ownedSession.js';
 import type { ServeBotSession } from './bot/botMcpServer.js';
 import type { PrWatchService } from './pullRequests/PrWatchService.js';
 import { hasProjectRemovalIntent, ProjectRemovalFence } from './projects/projectRemovalFence.js';
@@ -424,10 +424,6 @@ export class SessionManager {
     return (this.windowOpen?.() ?? true) && this.context.backgroundTier() === 'interactive';
   }
 
-  // Apart from the others on screen: Bot opens and closes its chats itself, so
-  // that the user looks at one must neither warm it up nor keep it open.
-  private botChatsOnScreen: ReadonlySet<string> = new Set();
-
   chatsSeen?: (appSessionIds: readonly string[]) => void;
   serveBot?: ServeBotSession; // Set once Bot runs; without it no Bot chat opens.
   botTurnEnded?: (appSessionId: string, reply: string, error?: string) => void;
@@ -490,7 +486,7 @@ export class SessionManager {
     // Whether or not its runtime was released meanwhile. A voice conversation
     // covers the composer.
     inFront: () =>
-      [...this.seenChats(), ...(this.isWindowSeen() ? this.botChatsOnScreen : [])].filter(
+      [...this.seenChats(), ...(this.isWindowSeen() ? this.botChats.onScreenIds : [])].filter(
         (id) => !this.sessionVoice.isLive(id),
       ),
     history: () => this.history,
@@ -1524,9 +1520,8 @@ export class SessionManager {
       isOwnedSession: (id) => this.isOwnedSession(id),
       isBotSession: (id) => this.isBotSession(id),
       serveBot: () => this.serveBot,
-      serveBotAutomation: () => this.botChats.serveAutomation,
+      botChats: this.botChats,
       botData: (id) => this.interactions.botData?.(id),
-      ownBotFolder: (botId) => this.botChats.ownFolder?.(botId),
       projectFolder: (id) => this.projectFolder(id),
       summary: (id) => this.sessionSummary(id),
     });
@@ -1804,21 +1799,8 @@ export class SessionManager {
     return { ...settled, reanchored: true };
   }
 
-  /**
-   * Throws when a command from a window or ordinary tool names a Bot chat: the
-   * Bot reaches its chats itself, and the user has only a few controls. Synchronous
-   * for a known chat, so the command's own effect starts in the same tick.
-   */
   refuseBotTarget(cmd: ClientCommand): Promise<void> | undefined {
-    const target = commandTarget(cmd);
-    if (target === undefined || isUserControl(cmd)) return;
-    const refuse = () => {
-      if (this.isBotSession(target)) throw new Error(botRefusal(cmd));
-    };
-    // A chat restored only from its transcript is known once boot reconciles.
-    // A browser can open beside a chat not created yet, so it does not wait.
-    if (this.sessionSummary(target) || cmd.type.startsWith('browser.')) refuse();
-    else return this.sessionFiles.whenBootReconciled().then(refuse);
+    return this.botChats.refuseTarget(cmd, () => this.sessionFiles.whenBootReconciled());
   }
 
   computerUsePicture(
@@ -1833,12 +1815,8 @@ export class SessionManager {
     bot?: { botId: string; files?: readonly string[] },
   ): Promise<void> {
     if (this.shutdownStarted) throw new Error('Session manager is shutting down.');
-    const prompt = sessionPrompt(undefined, command.goal, command);
-    const next = { ...command, goal: prompt.text, fileBlock: prompt.fileBlock };
-    if (!bot) return this.lifecycle.create(next);
-    const id = randomUUID();
-    const cmd = { ...next, automationBotId: bot.botId };
-    return this.botChats.withTrackedAutomation(id, bot.botId, bot.files, () =>
+    const { text: goal, fileBlock } = sessionPrompt(undefined, command.goal, command);
+    return this.botChats.startChat({ ...command, goal, fileBlock }, bot, (cmd, id) =>
       this.lifecycle.create(cmd, undefined, id),
     );
   }
@@ -2249,10 +2227,7 @@ export class SessionManager {
     const previouslyOnScreen = this.context.onScreenSessions();
     const previouslyInteractive = this.context.backgroundTier() === 'interactive';
     const seenUntilNow = this.seenChats();
-    const botChats = new Set(cmd.visibleAppSessionIds.filter((id) => this.isBotSession(id)));
-    const focused = botChats.has(cmd.focusedAppSessionId ?? '') ? null : cmd.focusedAppSessionId;
-    const visible = cmd.visibleAppSessionIds.filter((id) => !botChats.has(id));
-    this.botChatsOnScreen = botChats;
+    const { focused, visible } = this.botChats.splitVisible(cmd);
     this.context.setBackgroundWork(cmd.tier, focused, visible);
     this.chatsSeen?.([...seenUntilNow, ...this.seenChats()]);
     this.runtimeRetirement.noteOnScreen(previouslyOnScreen);

@@ -1,0 +1,435 @@
+{
+ "fix-row-only": {
+  "0-project-only": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "11-tab-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "12-tab-project": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Automations": [
+   {
+    "row": "Automations",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Bot": [
+   {
+    "row": "Bot",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": null,
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Library": [
+   {
+    "row": "Library",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Profile": [
+   {
+    "row": "",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Pull-requests": [
+   {
+    "row": "Pull requests",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "14-read-reply-then-project": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "4-chat-design-open": [
+   {
+    "row": "Design the landing page",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "4-chat-loose-open": [
+   {
+    "row": "Ask about a spare PC",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "6-project-then-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "7-between-projects": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "9-keys-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": true
+   }
+  ]
+ },
+ "fix-shared-id": {
+  "0-project-only": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "11-tab-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "12-tab-project": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Automations": [
+   {
+    "row": "Automations",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Bot": [
+   {
+    "row": "Bot",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": null,
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Library": [
+   {
+    "row": "Library",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Profile": [
+   {
+    "row": "",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Pull-requests": [
+   {
+    "row": "Pull requests",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "14-read-reply-then-project": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "4-chat-design-open": [
+   {
+    "row": "Design the landing page",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "4-chat-loose-open": [
+   {
+    "row": "Ask about a spare PC",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "6-project-then-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "7-between-projects": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "9-keys-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": true
+   }
+  ]
+ },
+ "reported": {
+  "0-project-only": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "11-tab-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "12-tab-project": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   },
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Automations": [
+   {
+    "row": "Automations",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   },
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Bot": [
+   {
+    "row": "Bot",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": null,
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Library": [
+   {
+    "row": "Library",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   },
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Profile": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   },
+   {
+    "row": "",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "13-Pull-requests": [
+   {
+    "row": "Pull requests",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   },
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "14-read-reply-then-project": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   },
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "4-chat-design-open": [
+   {
+    "row": "Design the landing page",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "4-chat-loose-open": [
+   {
+    "row": "Ask about a spare PC",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "6-project-then-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "7-between-projects": [
+   {
+    "row": "Parser rewrite",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "page",
+    "hovered": false,
+    "focused": false
+   },
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": false
+   }
+  ],
+  "9-keys-chat": [
+   {
+    "row": "Fix the import dialog",
+    "fill": "color(srgb 0.14902 0.14902 0.14902)",
+    "ariaCurrent": "true",
+    "hovered": false,
+    "focused": true
+   }
+  ]
+ }
+}

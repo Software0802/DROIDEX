@@ -25,8 +25,14 @@ function mergeHydratedComposerDrafts(
     const pick = <Field extends keyof ComposerDraftPatch>(field: Field): ComposerDraft[Field] =>
       Object.hasOwn(fields, field) ? existing[field] : draft[field];
     const scope = pick('scope');
+    // A message sent before the drafts loaded joins the ones from before, never replaces them.
+    const sent = existing.remoteSends ?? [];
+    const sentIds = new Set(sent.map(({ clientMessageId }) => clientMessageId));
+    const earlier = draft.remoteSends?.filter((send) => !sentIds.has(send.clientMessageId)) ?? [];
+    const remoteSends = [...earlier, ...sent];
     merged[key] = {
       ...(scope === undefined ? {} : { scope }),
+      ...(remoteSends.length > 0 && { remoteSends }),
       text: pick('text'),
       pastedTexts: pick('pastedTexts'),
       attachedFiles: pick('attachedFiles'),

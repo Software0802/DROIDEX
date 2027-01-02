@@ -39,6 +39,12 @@ const HOST_STATUS = {
   error: 'Could not connect',
 } as const;
 
+const HOST_OFFLINE_REASON = {
+  sleeping: 'Host is sleeping',
+  signed_out: 'Host is signed out',
+  app_exited: 'Host closed DROIDEX',
+} as const;
+
 function TailnetIcon() {
   return (
     <svg className="size-icon-md shrink-0 text-muted" viewBox="0 0 24 24" aria-hidden="true">
@@ -362,12 +368,17 @@ export function ComputerRemoteSection() {
           {clientLinks.map((host) => {
             const revoked = host.status === 'revoked';
             const incompatible = host.status === 'error' && host.errorCode === 'version_mismatch';
+            const reconnecting = host.reconnecting && !incompatible;
             const canReconnect = host.status === 'disconnected' || host.status === 'error';
+            const offline = host.offlineReason
+              ? HOST_OFFLINE_REASON[host.offlineReason]
+              : undefined;
+            const status = incompatible ? 'Incompatible versions' : HOST_STATUS[host.status];
             const description = revoked
               ? `Get a new invite from ${host.hostName} to see its shared chats again.`
               : incompatible
                 ? `Update DROIDEX on ${host.hostName}, then try again from this ${hostNoun()}.`
-                : (host.error ?? 'Shared chats appear under Workspaces.');
+                : (offline ?? host.error ?? 'Shared chats appear under Workspaces.');
             return (
               <SettingRow
                 key={host.hostPin}
@@ -376,9 +387,15 @@ export function ComputerRemoteSection() {
                 description={description}
               >
                 <StatusText
-                  tone={revoked ? 'danger' : host.status === 'error' ? 'warning' : 'neutral'}
+                  tone={
+                    revoked
+                      ? 'danger'
+                      : reconnecting || host.status === 'error'
+                        ? 'warning'
+                        : 'neutral'
+                  }
                 >
-                  {incompatible ? 'Incompatible versions' : HOST_STATUS[host.status]}
+                  {reconnecting ? 'Reconnecting' : status}
                 </StatusText>
                 {canReconnect && (
                   <Button

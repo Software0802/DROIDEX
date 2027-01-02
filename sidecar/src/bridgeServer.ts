@@ -6,6 +6,7 @@ import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import { createServer } from 'node:http';
 
 import { assertValidBridgeCommand } from './bridgeCommandValidation.js';
+import { SessionCloseError } from './errors.js';
 import { CanvasCommandError } from './canvas/canvasError.js';
 import { BridgeEventBatcher, type BridgeEventBatchMetadata } from './bridgeEventBatcher.js';
 import { BridgeReplayBuffer, type SerializedEventBatch } from './bridgeReplayBuffer.js';
@@ -407,7 +408,20 @@ export function startBridgeServer(options: {
           batcher.flush();
           sendDirectWire(ws, message);
         };
-        void options.onCommand(command, pageId, reply).catch(reportFailure);
+        void options.onCommand(command, pageId, reply).catch((error: unknown) => {
+          if (command.type !== 'session.close' || !(error instanceof SessionCloseError)) {
+            reportFailure(error);
+            return;
+          }
+          sendDirectWire(ws, {
+            type: 'error',
+            code: 'session.close_failed',
+            appSessionId: command.appSessionId,
+            message: 'Could not close the session. Please retry.',
+            recoverable: true,
+            ...(requestId !== undefined ? { requestId } : {}),
+          });
+        });
       }
     } catch (error) {
       reportFailure(error);

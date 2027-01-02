@@ -27,3 +27,6 @@ const SESSION_CONTROLS_PX = 128;
 
 // Where a view's top row must end while those controls float over it.
 export const SESSION_CONTROLS_TRAIL_PX = SESSION_CONTROLS_PX + TOP_ROW_GUTTER_PX;
+
+// A chat on another computer has only the Context toggle there.
+export const REMOTE_CONTROLS_TRAIL_PX = 40 + TOP_ROW_GUTTER_PX;

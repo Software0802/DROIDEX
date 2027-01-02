@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createComputerRemote } = require('./computerRemote.cjs');
+const { readComputerRemoteTailscale } = require('./computerRemoteTailscale.cjs');
 
 function makeSafeStorage({ available = true, backend = 'keychain' } = {}) {
   let isAvailable = available;
@@ -116,9 +117,9 @@ export async function createComputerRemoteHost({ load, save, policy, changed }) 
       changed?.(snap());
       return snap();
     },
-    async createInvite() {
+    async createInvite({ resolveEndpoint }) {
       if (!state.enabled) throw new Error('Turn on Computer Remote first.');
-      return { invite: 'droidex-pair:v1:stub', state: snap() };
+      return { invite: await resolveEndpoint(snap()), state: snap() };
     },
     async decidePairing(pendingId, approved) {
       if (approved) state.devices.push({ id: pendingId, name: 'Mac Test', pairedAt: 1, lastSeenAt: 1, connected: true });
@@ -205,6 +206,64 @@ function createSignal() {
     },
   };
 }
+
+test('creating an invite requires a fresh, unambiguous private TCP route', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-comp-serve-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const hostModule = await writeStubHostModule(dir);
+  const address = 'cedar.tailnet.ts.net';
+  let status = { BackendState: 'Running', Self: { DNSName: `${address}.` } };
+  const route = { TCP: { 7443: { TCPForward: '127.0.0.1:4202' } } };
+  let serve = route;
+  const handlers = new Map();
+  const remote = createComputerRemote({
+    app: { getPath: () => dir },
+    safeStorage: makeSafeStorage(),
+    hostModule,
+    readTailscale: (listener) =>
+      readComputerRemoteTailscale(listener, async (_command, args) => {
+        if (args.join(' ') === 'status --json') {
+          if (!status) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+          return { stdout: JSON.stringify(status) };
+        }
+        assert.deepEqual(args, ['serve', 'status', '--json']);
+        return { stdout: JSON.stringify(serve) };
+      }),
+  });
+  t.after(() => remote.close());
+  remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
+  const check = handlers.get('computer-remote-tailscale');
+  const invite = handlers.get('computer-remote-create-invite');
+  await handlers.get('computer-remote-set-enabled')({ enabled: true });
+  assert.deepEqual(await check(), {
+    status: 'connected',
+    address,
+    route: { status: 'ready', address, port: 7443, target: '127.0.0.1:4202' },
+  });
+  assert.equal((await invite()).invite, `http://${address}:7443`);
+
+  // A previous successful check must not let a later unsafe rule create an invite.
+  const manual = { endpointUrl: 'https://manual.tailnet.ts.net' };
+  serve = { ...route, Foreground: { instance: { AllowFunnel: { [`${address}:7443`]: true } } } };
+  await assert.rejects(() => invite(manual), /Funnel is on/);
+  serve = {
+    ...route,
+    Foreground: { instance: { TCP: { 7443: { TCPForward: '127.0.0.1:8080' } } } },
+  };
+  await assert.rejects(() => invite(manual), /could not verify/);
+  serve = { TCP: { 7443: { TCPForward: '127.0.0.1:4203' } } };
+  await assert.rejects(() => invite(manual), /No Serve rule/);
+  serve = { TCP: { 7443: { TCPForward: '127.0.0.1:4202', TerminateTLS: address } } };
+  await assert.rejects(() => invite(manual), /without TLS termination/);
+  serve = null;
+  await assert.rejects(() => invite(manual), /Set up a Tailscale Serve TCP route/);
+  status = { BackendState: 'NeedsLogin' };
+  assert.equal((await check()).status, 'signed_out');
+  await assert.rejects(() => invite(manual), /Sign in to Tailscale/);
+  status = null;
+  assert.equal((await check()).status, 'missing');
+  await assert.rejects(() => invite(manual), /Install Tailscale/);
+});
 
 test('computerRemote refuses plaintext fallback when safeStorage is unavailable or basic_text', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-comp-lock-'));

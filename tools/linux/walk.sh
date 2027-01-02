@@ -100,6 +100,20 @@ git -C "$DROIDEX_WALK_REPOSITORY" worktree list | tee "$EVIDENCE_DIR/worktrees.t
 new_profile
 HOME=$(mktemp -d) run background background.spec.mjs
 
+# Reuse the installed app in another profile with two offline providers.
+new_profile
+allowance_home=$(mktemp -d)
+allowance_repo="$allowance_home/repository"
+HOME="$allowance_home" "$here/fake-grok.mjs" --prepare
+HOME="$allowance_home" git init -q -b main "$allowance_repo"
+HOME="$allowance_home" git -C "$allowance_repo" -c user.name=walk -c user.email=walk@example.invalid \
+  commit -q --allow-empty -m first
+HOME="$allowance_home" CODEX_HOME="$allowance_home/.codex" \
+  XDG_DATA_HOME="$allowance_home/data" XDG_CACHE_HOME="$allowance_home/cache" \
+  XDG_STATE_HOME="$allowance_home/state" DROIDEX_WALK_REPOSITORY="$allowance_repo" \
+  GROK_PATH="$here/fake-grok.mjs" GROK_API_KEY= XAI_API_KEY= OPENAI_API_KEY= \
+  run allowance allowance.spec.mjs
+
 # The Factory API key: saved and read back with the keyring, refused without one.
 export DROID_PATH="$here/fake-droid.sh"
 export DROIDEX_WALK_KEY=fk-walk-not-a-real-key

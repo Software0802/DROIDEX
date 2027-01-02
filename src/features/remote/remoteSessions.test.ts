@@ -4,16 +4,195 @@ import {
   isRemoteSessionId,
   makeRemoteSessionId,
   parseRemoteSessionId,
+  type ComputerMessageReceipt,
+  type ComputerRemoteSendOutcome,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/computer';
-import { composerDraftKey } from '../composer-drafts/composerDrafts';
+import {
+  composerDraftKey,
+  EMPTY_COMPOSER_DRAFT,
+  remoteSendPending,
+} from '../composer-drafts/composerDrafts';
+import { loadComposerDrafts } from '../composer-drafts/composerDraftStorage';
+import { serializeComposerDrafts } from '../composer-drafts/composerDraftWriter';
 import { initialState, reducer } from '../../hooks/useStore';
 import { sessionSummary } from '../../test/sessionSummary';
+import { dismissToast, subscribeToasts } from '../../lib/toast';
 import { rewriteRemoteTranscriptEvent } from './remoteHistory';
 import { buildRemoteWorkspaceSections } from './remoteSessions';
+import {
+  checkRemoteDelivery,
+  dismissRemoteSend,
+  submitRemoteSessionPrompt,
+} from './submitRemotePrompt';
 
 const HOST_PIN_A = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const HOST_PIN_B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+
+test('a message to another computer is never lost and never sent twice by itself', async (t) => {
+  const appSessionId = makeRemoteSessionId(HOST_PIN_A, 'shared');
+  const key = `chat:${appSessionId}` as const;
+  const remoteSession = {
+    hostPin: HOST_PIN_A,
+    hostName: 'Windows',
+    remoteAppSessionId: 'shared',
+    awaitingHostApproval: false,
+  };
+  let state = initialState;
+  const dispatch = (action: Parameters<typeof reducer>[1]) => {
+    state = reducer(state, action);
+  };
+  const type = (text: string) => {
+    dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text }) });
+  };
+  const draft = () => state.composerDrafts[key];
+  const sends = () => (draft()?.remoteSends ?? []).map((send) => `${send.text} ${send.state}`);
+  const sendIds: string[] = [];
+  let answer: (clientMessageId: string) => ComputerRemoteSendOutcome | Promise<never>;
+  let status: ComputerMessageReceipt['status'] | undefined = 'unknown';
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      droidex: {
+        async sendComputerRemoteMessage(
+          _hostPin: string,
+          _sessionId: string,
+          _text: string,
+          clientMessageId: string,
+        ) {
+          sendIds.push(clientMessageId);
+          await Promise.resolve();
+          return answer(clientMessageId);
+        },
+        queryComputerRemoteMessageStatus(
+          _hostPin: string,
+          _sessionId: string,
+          clientMessageId: string,
+        ) {
+          return status
+            ? Promise.resolve({ clientMessageId, status })
+            : Promise.reject(new Error('Timed out'));
+        },
+      },
+    },
+  });
+  const shown: { id: number; message: string }[] = [];
+  const unsubscribe = subscribeToasts((toasts) => {
+    shown.splice(0, shown.length, ...toasts);
+  });
+  t.after(() => {
+    unsubscribe();
+    for (const { id } of [...shown]) dismissToast(id);
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  const submit = () =>
+    submitRemoteSessionPrompt({
+      appSessionId,
+      remoteSession,
+      input: draft()?.text ?? '',
+      pastedTexts: [],
+      readDrafts: () => state.composerDrafts,
+      dispatch,
+    });
+  const check = () =>
+    checkRemoteDelivery(dispatch, appSessionId, {
+      ...remoteSession,
+      clientMessageId: sendIds.at(-1) ?? '',
+    });
+  const unconfirmed =
+    (reason: 'disconnected' | 'host_unconfirmed') =>
+    (clientMessageId: string): ComputerRemoteSendOutcome => ({
+      outcome: 'unconfirmed',
+      clientMessageId,
+      contentHash: '',
+      reason,
+      message: reason,
+    });
+
+  // A late rejection puts the words back, ahead of what was typed meanwhile.
+  type('first');
+  answer = (clientMessageId) => {
+    type('second');
+    return { outcome: 'rejected', clientMessageId, code: 'failed', message: 'Rejected by Windows' };
+  };
+  await submit();
+  assert.equal(draft()?.text, 'first\n\nsecond');
+  assert.deepEqual(sends(), []);
+  assert.equal(shown[0]?.message, 'Rejected by Windows');
+
+  // A lost answer holds the message apart, through a restart, until Windows says it has it.
+  type('third');
+  answer = unconfirmed('disconnected');
+  await submit();
+  assert.equal(draft()?.text, '');
+  assert.deepEqual(sends(), ['third dropped']);
+  assert.equal(remoteSendPending(state.composerDrafts[key] ?? EMPTY_COMPOSER_DRAFT), true);
+  const values = new Map<string, string>();
+  Object.assign(window, { localStorage: { getItem: (name: string) => values.get(name) ?? null } });
+  const restart = () => {
+    values.set('droid-composer-drafts', serializeComposerDrafts(state.composerDrafts));
+    state = { ...state, composerDrafts: loadComposerDrafts() };
+  };
+  restart();
+  assert.deepEqual(sends(), ['third dropped']);
+  status = 'completed';
+  await check();
+  assert.deepEqual(sends(), []);
+  assert.equal(draft()?.text, '');
+
+  // One Windows cannot vouch for stays out of the composer, where Enter would send it again,
+  // and the next one joins it. Neither holds the chat or touches what was typed meanwhile.
+  type('fourth');
+  answer = unconfirmed('host_unconfirmed');
+  await submit();
+  assert.equal(draft()?.text, '');
+  type('fifth');
+  answer = (clientMessageId) => {
+    type('sixth');
+    return unconfirmed('disconnected')(clientMessageId);
+  };
+  await submit();
+  status = undefined;
+  await check();
+  assert.equal(draft()?.text, 'sixth');
+  assert.equal(remoteSendPending(state.composerDrafts[key] ?? EMPTY_COMPOSER_DRAFT), false);
+  assert.deepEqual(sends(), ['fourth unconfirmed', 'fifth unconfirmed']);
+
+  // Both outlive a restart and a chat that is shared again, and neither is sent again.
+  const sessionsSync = () => {
+    dispatch({
+      type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+      hostSessions: [
+        {
+          hostPin: HOST_PIN_A,
+          hostName: 'Windows',
+          sessions: [sharedSummary('shared')],
+        },
+      ],
+    });
+  };
+  sessionsSync();
+  dispatch({
+    type: 'REMOTE_SESSION_REVOKED',
+    hostPin: HOST_PIN_A,
+    appSessionId: 'shared',
+    reason: 'session_unshared',
+  });
+  restart();
+  sessionsSync();
+  assert.deepEqual(sends(), ['fourth unconfirmed', 'fifth unconfirmed']);
+  assert.equal(sendIds.length, 4);
+
+  // Only the user deletes one, and a late answer still settles the other.
+  dismissRemoteSend(dispatch, appSessionId, sendIds[2]);
+  assert.deepEqual(sends(), ['fifth unconfirmed']);
+  status = 'completed';
+  await check();
+  assert.deepEqual(sends(), []);
+  assert.equal(draft()?.text, 'sixth');
+});
 
 function sharedSummary(
   appSessionId: string,
@@ -165,6 +344,7 @@ test('revoking a viewed remote session or switching hosts returns cleanly to New
   assert.equal(state.activeAppSessionId, null);
   assert.equal(state.draftChat, null);
   assert.equal(state.mainView, 'session');
+  assert.deepEqual(state.unsharedChat, { hostName: 'Windows-A', title: 'Shared Task' });
 
   // Switch from host A to host B -> no stale sessions or transcripts leak across hosts.
   state = reducer(state, {
@@ -208,4 +388,51 @@ test('revoking a viewed remote session or switching hosts returns cleanly to New
   assert.equal(state.draftChat, null);
   assert.ok(state.sessions[remoteIdB]);
   assert.equal(state.remoteSessions[remoteIdB]?.hostName, 'Windows-B');
+});
+
+test('transient host offline preserves the remote session and its draft', () => {
+  const remoteId = makeRemoteSessionId(HOST_PIN_A, 'win-chat-offline');
+  const draftKey = composerDraftKey(remoteId, null)!;
+
+  let state = reducer(initialState, {
+    type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+    hostSessions: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        sessions: [sharedSummary('win-chat-offline')],
+      },
+    ],
+  });
+  state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: remoteId });
+  state = reducer(state, {
+    type: 'COMPOSER_EDIT',
+    key: draftKey,
+    update: () => ({ text: '断线期间保留的草稿内容' }),
+  });
+
+  // Host goes offline / sleeping -> session, active selection, and draft all remain intact.
+  state = reducer(state, {
+    type: 'REMOTE_HOSTS_STATE_SYNC',
+    hosts: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        endpoint: 'http://127.0.0.1:4205',
+        pairedAt: 1_000,
+        lastConnectedAt: 2_000,
+        status: 'disconnected',
+        reconnecting: true,
+        reconnectAttempt: 2,
+        offlineReason: 'sleeping',
+        offlineAt: 3_000,
+      },
+    ],
+  });
+
+  assert.equal(state.activeAppSessionId, remoteId);
+  assert.equal(state.composerDrafts[draftKey]?.text, '断线期间保留的草稿内容');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.status, 'disconnected');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.offlineReason, 'sleeping');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.reconnecting, true);
 });

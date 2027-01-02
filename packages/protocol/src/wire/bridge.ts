@@ -710,6 +710,7 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
       .object({ paths: z.array(z.string()), after: z.number().int().nonnegative() })
       .optional(),
   }),
+  'session.sendAccepted': appAndRequestId,
   'session.model_update_applied': appAndRequestId,
   'session.autonomy_update_applied': appAndRequestId,
   'session.closed': appSessionIdOnly,
@@ -728,6 +729,7 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
     }),
   }),
   'session.found': z.object({ requestId: z.string(), session: sessionSummarySchema.nullable() }),
+  'session.summaries': z.object({ requestId: z.string(), sessions: z.array(sessionSummarySchema) }),
   'session.markdownExported': z.discriminatedUnion('ok', [
     z.object({ requestId: z.string(), ok: z.literal(true), markdown: z.string() }),
     z.object({ requestId: z.string(), ok: z.literal(false), message: z.string() }),

@@ -6,7 +6,7 @@
 //
 // It writes what it was asked to ~/walk-codex.jsonl. While ~/walk-hold exists, a
 // worker waits before it reports, so a walkthrough can close the window first.
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -27,9 +27,20 @@ const log = (entry) =>
     `${JSON.stringify({ time: Date.now(), pid: process.pid, ...entry })}\n`,
   );
 const hold = join(homedir(), 'walk-hold');
+const allowanceFile = join(homedir(), 'walk-allowance.json');
+const allowance = existsSync(allowanceFile)
+  ? JSON.parse(readFileSync(allowanceFile, 'utf8'))
+  : undefined;
+const spent = join(homedir(), 'walk-allowance-spent');
+const modelId = allowance ? 'gpt-6.1-terra' : 'gpt-walk';
+const performanceCase = join(homedir(), 'walk-performance.json');
+const performance = () =>
+  !allowance && existsSync(performanceCase)
+    ? JSON.parse(readFileSync(performanceCase, 'utf8'))
+    : undefined;
 const model = {
-  id: 'gpt-walk',
-  model: 'gpt-walk',
+  id: modelId,
+  model: modelId,
   displayName: 'Walk',
   description: '',
   supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: '' }],
@@ -40,6 +51,18 @@ const model = {
 };
 const threads = new Map();
 let turns = 0;
+
+function rateLimits() {
+  const limited = performance()?.limited === true;
+  return {
+    limitId: 'codex',
+    primary: {
+      usedPercent: allowance && existsSync(spent) ? 100 : limited ? 70 : 1,
+      windowDurationMins: 300,
+      resetsAt: allowance?.resetsAt ?? Date.now() / 1000 + (limited ? 14400 : 3600),
+    },
+  };
+}
 
 // The sandbox Codex says it opened a thread with, which a Bot chat checks.
 function sandboxOf({ sandbox, permissions }) {
@@ -66,7 +89,7 @@ function openThread(params) {
   threads.set(id, { given, cwd: params.cwd });
   return {
     thread: { id },
-    model: model.id,
+    model: performance() ? (params.model ?? model.id) : model.id,
     cwd: params.cwd,
     approvalPolicy: params.approvalPolicy,
     approvalsReviewer: 'user',
@@ -84,10 +107,11 @@ function answer(method, params) {
     };
   // Bot waits for a usage reading before it does scheduled work.
   if (method === 'account/rateLimits/read') {
-    const window = { usedPercent: 1, windowDurationMins: 300, resetsAt: Date.now() / 1000 + 3600 };
-    return { rateLimitsByLimitId: { codex: { limitId: 'codex', primary: window } } };
+    const bucket = rateLimits();
+    if (allowance) log({ allowance: bucket.primary.usedPercent });
+    return { rateLimitsByLimitId: { codex: bucket } };
   }
-  if (method === 'model/list') return { data: [model], nextCursor: null };
+  if (method === 'model/list') return { data: performance() ? [model, { ...model, id: 'gpt-walk-b', model: 'gpt-walk-b', displayName: 'Walk B', isDefault: false }] : [model], nextCursor: null };
   if (method === 'thread/start' || method === 'thread/resume') return openThread(params);
   if (method === 'plugin/installed') return { marketplaces: [] };
   if (method === 'config/read') return { config: {}, layers: [] };
@@ -134,7 +158,10 @@ async function work(thread, text) {
     });
   }
   else if (names.includes('start_agent')) await lead(thread, text);
-  else if (names.includes('report')) await worker(thread);
+  else if (names.includes('report')) {
+    if (allowance) return exhaustAllowance(thread);
+    await worker(thread);
+  }
   else if (text === 'Request the Windows walkthrough approval.') {
     await ask('item/commandExecution/requestApproval', {
       threadId: thread.id,
@@ -204,13 +231,26 @@ async function lead(thread, text) {
   // The goal reaches a new Project's lead as the user's own message. Every wake
   // also explains that heading, in quotes, so only the heading itself counts.
   if (/^The user sent a message \(wake /m.test(text)) {
+    if (text.includes('Windows sign-in approval walkthrough')) {
+      writeFileSync(join(homedir(), 'walk-sign-in'), 'synthetic');
+      await call(thread, 'update_plan', {
+        reason: 'sign-in approval walkthrough',
+        tasks: [{ id: 'T1', title: 'Check sign-in approval', owner: 'Writer', order: 1, assumptions: [], done_when: 'The synthetic request is declined.', depends_on: [] }],
+      });
+      await call(thread, 'start_agent', {
+        task: 'T1', task_text: 'Request the synthetic sign-in approval.', may_touch: [],
+        kind: 'research', harness: 'codex', model: model.id,
+      });
+      return;
+    }
     const windows = text.includes('Windows Project walkthrough');
+    const performanceWalk = text.includes('Windows performance dispatch');
     await call(thread, 'update_plan', {
       reason: 'walkthrough',
       tasks: [
         {
           id: 'T1',
-          title: 'Write the walkthrough note',
+          title: allowance?.task ?? 'Write the walkthrough note',
           owner: 'Writer',
           order: 1,
           assumptions: [],
@@ -219,21 +259,64 @@ async function lead(thread, text) {
         },
       ],
     });
+    const start = allowance
+      ? {
+          task_text: 'Draft the handoff file in the assigned checkout and report progress.',
+          may_touch: [allowance.file],
+          kind: 'implement',
+          level: 'medium',
+        }
+      : windows
+        ? {
+            task_text: 'Write and check walkthrough.mjs in the assigned checkout.',
+            may_touch: ['walkthrough.mjs'],
+            kind: 'implement',
+            harness: 'codex',
+            model: model.id,
+          }
+        : { task_text: 'Report done. Change nothing.', may_touch: [], kind: 'research' };
     await call(thread, 'start_agent', {
       task: 'T1',
-      task_text: windows ? 'Write and check walkthrough.mjs in the assigned checkout.' : 'Report done. Change nothing.',
-      may_touch: windows ? ['walkthrough.mjs'] : [],
-      kind: windows ? 'implement' : 'research',
-      ...(windows ? { harness: 'codex', model: model.id } : {}),
+      ...start,
+      ...(performanceWalk ? { kind: 'implement', level: 'medium', title: 'Performance worker' } : {}),
     });
   } else if (/^T1 \(W\d+,[^\n]*reported done/m.test(text)) {
     await call(thread, 'resolve_task', { task: 'T1', summary: 'The worker reported done.' });
   }
 }
 
+async function exhaustAllowance(thread) {
+  const draft = join(thread.cwd, allowance.file);
+  writeFileSync(draft, allowance.draft, 'utf8');
+  const beforeHandoff = new Date(Date.now() - 60_000);
+  utimesSync(draft, beforeHandoff, beforeHandoff);
+  const reported = await call(thread, 'report', {
+    status: 'working',
+    summary: allowance.handoff,
+  });
+  if (!reported.success) throw new Error('The draft handoff was rejected.');
+  log({ takeoverWorktree: thread.cwd, takeoverThread: thread.id });
+  while (!existsSync(spent)) await sleep(50);
+  write({ method: 'account/rateLimits/updated', params: { rateLimits: rateLimits() } });
+  log({ allowanceExhausted: thread.id });
+  return { message: 'Codex usage limit reached.', codexErrorInfo: 'usageLimitExceeded' };
+}
+
 async function worker(thread) {
   while (existsSync(hold)) await sleep(500);
-  if (process.platform === 'win32') {
+  if (existsSync(join(homedir(), 'walk-sign-in'))) {
+    log({ signInRequest: 'gh auth login' });
+    await ask('item/commandExecution/requestApproval', {
+      threadId: thread.id,
+      turnId: thread.turnId,
+      itemId: 'windows-sign-in',
+      command: 'gh auth login',
+      reason: 'Synthetic sign-in approval',
+    }, 'windows-sign-in');
+    await call(thread, 'report', { status: 'done', message: 'The synthetic request is finished.' });
+    return;
+  }
+  if (process.platform === 'win32' && !performance()) {
     const file = join(thread.cwd, 'walkthrough.mjs');
     writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');
     const source = openSync(file, 'r');
@@ -286,8 +369,14 @@ async function reply(threadId, turnId, text) {
     params: { threadId, turnId, itemId: item.id, delta: said },
   });
   // A real CLI has said something before it calls a tool.
-  await work(thread, text);
+  const failure = await work(thread, text);
   write({ method: 'item/completed', params: { threadId, turnId, item: { ...item, text: said } } });
-  write({ method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'completed' } } });
+  write({
+    method: 'turn/completed',
+    params: {
+      threadId,
+      turn: { ...turn, ...(failure ? { status: 'failed', error: failure } : { status: 'completed' }) },
+    },
+  });
   log({ completed: threadId });
 }

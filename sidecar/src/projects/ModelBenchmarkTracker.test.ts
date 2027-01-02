@@ -304,7 +304,7 @@ test(
     const t6End = clock.now();
     await callLead('interrupt_agent', { task: 'T6', mode: 'end', reason: 'No longer needed' });
 
-    // ── Scenario 5: Worker 返工 (crash auto-retry + post-done in-place restart -> reworkCount = 2) ──
+    // ── Scenario 5: Worker 返工 (crash auto-retry + post-done in-place restart -> reworkCount = 1) ──
     const w5Attempt1 = configuredSession('w5-a1', h.calls, {
       modelId: 'gpt-6.2-sol',
       reasoningEffort: 'xhigh',
@@ -372,6 +372,11 @@ test(
     w5Gate2.resolve();
     await w5SecondClosed;
     await h.waitForIdle();
+
+    const afterCrash = env.runtime.benchmarks.entries(id).find((entry) => entry.taskId === 'T5');
+    assert.equal(afterCrash?.outcome, 'success');
+    assert.equal(afterCrash?.reworkCount, 0);
+    assert.equal(afterCrash?.qualityReworkCount, 0);
 
     // Settled gap while done (must NOT inflate waitMs when later restarted for rework).
     clock.advance(5_000);
@@ -585,7 +590,7 @@ test(
     assert.equal(e4.reworkCount, 0);
     assert.deepEqual(e4.mistakes, []);
 
-    // 5. Rework worker (T5) — crash auto-retry + post-done restart = reworkCount 2, 1 row total
+    // 5. Crash retry is not rework; the post-done restart is one rework.
     assert.equal(byTask('T5').length, 1);
     const [e5] = byTask('T5');
     assert.equal(e5.outcome, 'success');
@@ -593,7 +598,8 @@ test(
     assert.equal(e5.endedAt, t5End);
     assert.equal(e5.activeMs, 2_200);
     assert.equal(e5.waitMs, 0);
-    assert.equal(e5.reworkCount, 2);
+    assert.equal(e5.reworkCount, 1);
+    assert.equal(e5.qualityReworkCount, 1);
     assert.equal(e5.mistakes.length, 1);
     assert.match(e5.mistakes[0], /Codex crashed/);
 

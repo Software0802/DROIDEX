@@ -11,7 +11,7 @@ const {
   parseHostBackgroundPreferences,
   preferenceFilePath,
 } = require('./hostBackground.cjs');
-const { createWindowsTray } = require('./windowsTray.cjs');
+const { createWindowsTray, remoteTrayStatus } = require('./windowsTray.cjs');
 const { installAppQuit } = require('./appQuit.cjs');
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -53,6 +53,10 @@ function createFakeTrayClass() {
   return { FakeTray, Menu, nativeImage, instances };
 }
 
+/** The menu of a tray as its labels, and a way to pick one of them. */
+const labels = (tray) => tray.menu.template.map((item) => item.label ?? item.type);
+const pick = (tray, label) => tray.menu.template.find((item) => item.label === label).click();
+
 function createFakeWindow() {
   let visible = true;
   let destroyed = false;
@@ -79,9 +83,10 @@ function createFakeWindow() {
   };
 }
 
-test('windowsTray creates icon with Open/Quit menu, restores on click/double-click/menu, and destroys cleanly', () => {
+test('the tray menu says what Remote is doing, opens the window, Remote settings or quits, and destroys cleanly', () => {
   const { FakeTray, Menu, nativeImage, instances } = createFakeTrayClass();
   let opened = 0;
+  let settingsOpened = 0;
   let quitCalls = 0;
   const controller = createWindowsTray({
     appName: 'DROIDEX',
@@ -91,6 +96,9 @@ test('windowsTray creates icon with Open/Quit menu, restores on click/double-cli
     nativeImage,
     openWindow: () => {
       opened += 1;
+    },
+    openRemoteSettings: () => {
+      settingsOpened += 1;
     },
     quit: () => {
       quitCalls += 1;
@@ -104,15 +112,30 @@ test('windowsTray creates icon with Open/Quit menu, restores on click/double-cli
   assert.equal(controller.hasIcon(), true);
   assert.equal(instances[0].toolTip, 'DROIDEX');
 
-  const menuLabels = instances[0].menu.template.map((item) => item.label ?? item.type);
-  assert.deepEqual(menuLabels, ['Open DROIDEX', 'separator', 'Quit DROIDEX']);
+  const actions = ['separator', 'Open DROIDEX', 'Remote settings', 'Quit DROIDEX'];
+  assert.deepEqual(labels(instances[0]), ['DROIDEX', 'Remote access is off', ...actions]);
+
+  controller.setStatus(
+    remoteTrayStatus({ enabled: true, status: 'listening', hostName: 'Cedar Studio' }),
+  );
+  assert.deepEqual(labels(instances[0]), [
+    'DROIDEX',
+    'Remote host running',
+    'Cedar Studio · Signed in to Windows',
+    ...actions,
+  ]);
+  controller.setStatus(remoteTrayStatus({ enabled: true, status: 'error', hostName: 'Cedar' }));
+  assert.deepEqual(labels(instances[0]), ['DROIDEX', 'Remote host not running', ...actions]);
 
   instances[0].emit('click');
   instances[0].emit('double-click');
-  instances[0].menu.template[0].click();
+  pick(instances[0], 'Open DROIDEX');
   assert.equal(opened, 3);
 
-  instances[0].menu.template[2].click();
+  pick(instances[0], 'Remote settings');
+  assert.equal(settingsOpened, 1);
+
+  pick(instances[0], 'Quit DROIDEX');
   assert.equal(quitCalls, 1);
 
   controller.destroy();
@@ -121,7 +144,7 @@ test('windowsTray creates icon with Open/Quit menu, restores on click/double-cli
   controller.destroy(); // idempotent
 });
 
-test('closing main window stays in tray when Computer Remote or tray residency is on, and exits normally when both are off', async (t) => {
+test('closing the window follows Remote access until the user picks, and then their pick', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-host-bg-tray-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
@@ -193,7 +216,16 @@ test('closing main window stays in tray when Computer Remote or tray residency i
   bg.syncTray();
   assert.equal(bg.hasTrayIcon(), false);
 
-  // Explicitly enabling keepInTrayOnClose works even when Computer Remote is off.
+  // Turned off, it lets the window close even with Remote access on.
+  remoteEnabled = true;
+  assert.equal(bg.snapshot().keepInTrayOnClose, true);
+  await bg.updateSettings({ keepInTrayOnClose: false });
+  assert.equal(bg.snapshot().keepInTrayOnClose, false);
+  assert.equal(bg.hasTrayIcon(), false);
+  assert.equal(bg.handleWindowClose({ preventDefault: () => assert.fail() }, win), false);
+  remoteEnabled = false;
+
+  // Turned on, it works even with Remote access off.
   await bg.updateSettings({ keepInTrayOnClose: true });
   assert.equal(bg.shouldStayInTray(), true);
   assert.equal(bg.hasTrayIcon(), true);
@@ -203,7 +235,7 @@ test('closing main window stays in tray when Computer Remote or tray residency i
   assert.equal(win.isVisible(), false);
 
   // Tray quit triggers quit callback.
-  instances.at(-1).menu.template[2].click();
+  pick(instances.at(-1), 'Quit DROIDEX');
   assert.equal(quitCalls, 1);
 });
 
@@ -246,6 +278,8 @@ test('lock-screen keeps service online; suspend, session-end, and explicit quit 
     },
   });
   await bg.initialize();
+  const window = new EventEmitter();
+  bg.attachWindow(window);
 
   // Lock screen MUST NOT send any offline reason or drop tray/service.
   powerMonitor.emit('lock-screen');
@@ -272,30 +306,23 @@ test('lock-screen keeps service online; suspend, session-end, and explicit quit 
   assert.equal(bg.snapshot().lastOfflineReason, null);
 
   // query-session-end + session-end sends 'signed_out' ONCE and triggers onSessionEnd.
-  powerMonitor.emit('query-session-end');
+  window.emit('query-session-end', { reasons: ['logoff'] });
   await settle();
   assert.deepEqual(offlineReasons, ['sleeping', 'signed_out']);
   assert.equal(bg.isSessionEnding(), false);
 
-  powerMonitor.emit('session-end');
+  window.emit('session-end', { reasons: ['logoff'] });
   await settle();
   assert.equal(bg.isSessionEnding(), true);
   assert.equal(sessionEndCalls, 1);
   // Ensuing prepareForQuit() MUST NOT overwrite 'signed_out' with 'app_exited'.
-  assert.equal(await bg.prepareForQuit(), 'signed_out');
+  await bg.prepareForQuit();
   assert.deepEqual(offlineReasons, ['sleeping', 'signed_out']);
 
   // Dispose removes every powerMonitor listener and destroys the tray icon.
   bg.dispose();
   assert.equal(bg.hasTrayIcon(), false);
-  for (const event of [
-    'lock-screen',
-    'unlock-screen',
-    'suspend',
-    'resume',
-    'query-session-end',
-    'session-end',
-  ]) {
+  for (const event of ['lock-screen', 'unlock-screen', 'suspend', 'resume']) {
     assert.equal(powerMonitor.listenerCount(event), 0, `leaked listener for ${event}`);
   }
 });
@@ -510,7 +537,10 @@ test('Windows session-end skips interactive quit dialogs and sends signed_out wi
   });
 
   await bg.initialize();
-  powerMonitor.emit('session-end');
+  const window = new EventEmitter();
+  bg.attachWindow(window);
+  window.emit('query-session-end', { reasons: ['shutdown'] });
+  window.emit('session-end', { reasons: ['shutdown'] });
   await settle();
   await settle();
   assert.equal(dialogShown, 0, 'OS session-end must not block on confirmation dialogs');
@@ -520,110 +550,76 @@ test('Windows session-end skips interactive quit dialogs and sends signed_out wi
   assert.deepEqual(offlineReasons, ['signed_out']);
 });
 
-test('launchAtLogin defaults to false, never touches host OS in dev/isolated mode, applies setLoginItemSettings in packaged mode, and survives upgrades', async (t) => {
+test('starting at login is what Windows says it is, never touched in dev or isolated builds, and says when Windows refuses', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-host-bg-login-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const calls = [];
+  const windows = { startsApp: false, refuses: false };
+  const create = (overrides) => {
+    const bg = createHostBackground({
+      app: {
+        isPackaged: true,
+        getLoginItemSettings: () => ({ executableWillLaunchAtLogin: windows.startsApp }),
+        setLoginItemSettings: (settings) => {
+          calls.push(settings);
+          if (!windows.refuses) windows.startsApp = settings.openAtLogin;
+        },
+      },
+      powerMonitor: new EventEmitter(),
+      platform: 'win32',
+      userDataPath: dir,
+      ...overrides,
+    });
+    t.after(() => bg.dispose());
+    return bg;
+  };
 
-  // 1. Fresh isolated / dev instance -> default false, NEVER calls app.setLoginItemSettings.
-  const devLoginCalls = [];
-  const devBg = createHostBackground({
-    app: {
-      isPackaged: false,
-      getPath: () => 'C:\\Users\\test\\AppData\\Local\\Programs\\DROIDEX\\DROIDEX.exe',
-      setLoginItemSettings: (settings) => devLoginCalls.push(settings),
-    },
-    powerMonitor: new EventEmitter(),
-    platform: 'win32',
-    userDataPath: dir,
-    isIsolatedProfile: true,
-  });
-  t.after(() => devBg.dispose());
+  const isolated = create({ isIsolatedProfile: true });
+  assert.equal((await isolated.initialize()).launchAtLoginSupported, false);
+  await assert.rejects(() => isolated.updateSettings({ launchAtLogin: true }), /installed app/);
+  assert.deepEqual(calls, []);
 
-  const initial = await devBg.initialize();
+  const bg = create();
+  const initial = await bg.initialize();
   assert.equal(initial.launchAtLogin, false);
-  assert.equal(initial.keepInTrayOnClose, false);
-  assert.equal(initial.launchAtLoginSupported, false);
-  assert.deepEqual(devLoginCalls, []);
+  assert.equal(initial.launchAtLoginBlocked, false);
+  assert.deepEqual(calls, [], 'starting the app changes nothing in Windows');
 
-  // Even after enabling in isolated dev mode, preference persists to disk WITHOUT calling host OS API.
-  const updatedDev = await devBg.updateSettings({ launchAtLogin: true, keepInTrayOnClose: true });
-  assert.equal(updatedDev.launchAtLogin, true);
-  assert.equal(updatedDev.keepInTrayOnClose, true);
-  assert.deepEqual(devLoginCalls, []);
-  const rawSaved = JSON.parse(await fs.readFile(path.join(dir, PREFERENCE_FILENAME), 'utf8'));
-  assert.deepEqual(rawSaved, { version: 1, launchAtLogin: true, keepInTrayOnClose: true });
-  devBg.dispose();
+  windows.refuses = true;
+  const refused = await bg.updateSettings({ launchAtLogin: true });
+  assert.equal(refused.launchAtLogin, false);
+  assert.equal(refused.launchAtLoginBlocked, true);
 
-  // 2. Simulate upgrade to a packaged build at a new binary path -> preserves settings AND re-applies login item!
-  const packagedCallsV1 = [];
-  const packagedV1 = createHostBackground({
-    app: {
-      isPackaged: true,
-      getVersion: () => '1.9.0',
-      getPath: (name) => (name === 'exe' ? 'C:\\Program Files\\DROIDEX-1.9.0\\DROIDEX.exe' : dir),
-      setLoginItemSettings: (settings) => packagedCallsV1.push(settings),
-    },
-    powerMonitor: new EventEmitter(),
-    platform: 'win32',
-    userDataPath: dir,
-    isIsolatedProfile: false,
-  });
-  const afterUpgrade = await packagedV1.initialize();
-  assert.equal(afterUpgrade.launchAtLogin, true);
-  assert.equal(afterUpgrade.keepInTrayOnClose, true);
-  assert.equal(afterUpgrade.launchAtLoginSupported, true);
-  assert.deepEqual(packagedCallsV1, [
-    { openAtLogin: true, path: 'C:\\Program Files\\DROIDEX-1.9.0\\DROIDEX.exe' },
-  ]);
+  windows.refuses = false;
+  const retried = await bg.updateSettings({ launchAtLogin: true });
+  assert.equal(retried.launchAtLogin, true);
+  assert.equal(retried.launchAtLoginBlocked, false);
 
-  // Turning launchAtLogin off updates the OS login item with openAtLogin: false and persists.
-  await packagedV1.updateSettings({ launchAtLogin: false });
-  assert.deepEqual(packagedCallsV1, [
-    { openAtLogin: true, path: 'C:\\Program Files\\DROIDEX-1.9.0\\DROIDEX.exe' },
-    { openAtLogin: false, path: 'C:\\Program Files\\DROIDEX-1.9.0\\DROIDEX.exe' },
-  ]);
-  packagedV1.dispose();
+  // Turned off in Task Manager: the app shows it, and does not turn it back on.
+  windows.startsApp = false;
+  calls.length = 0;
+  const reopened = await create().initialize();
+  assert.equal(reopened.launchAtLogin, false);
+  assert.deepEqual(calls, []);
+});
 
-  // 3. Upgrade again while launchAtLogin is false -> keeps launchAtLogin false, keepInTrayOnClose true, and does NOT call setLoginItemSettings on boot.
-  const packagedCallsV2 = [];
-  const packagedV2 = createHostBackground({
-    app: {
-      isPackaged: true,
-      getVersion: () => '2.0.0',
-      getPath: (name) => (name === 'exe' ? 'C:\\Program Files\\DROIDEX-2.0.0\\DROIDEX.exe' : dir),
-      setLoginItemSettings: (settings) => packagedCallsV2.push(settings),
-    },
-    powerMonitor: new EventEmitter(),
-    platform: 'win32',
-    userDataPath: dir,
-    isIsolatedProfile: false,
-  });
-  t.after(() => packagedV2.dispose());
-  const afterUpgrade2 = await packagedV2.initialize();
-  assert.equal(afterUpgrade2.launchAtLogin, false);
-  assert.equal(afterUpgrade2.keepInTrayOnClose, true);
-  assert.deepEqual(packagedCallsV2, []);
+test('preferences keep an unmade choice unmade, load files older versions saved, and reject bad values', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-host-bg-prefs-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const filePath = preferenceFilePath(dir);
+  assert.deepEqual(await loadHostBackgroundPreferences({ filePath }), { keepInTrayOnClose: null });
 
-  // 4. Backward compatibility: partial v1 file with only launchAtLogin loads cleanly.
-  const legacyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-host-bg-legacy-'));
-  t.after(() => fs.rm(legacyDir, { recursive: true, force: true }));
   await fs.writeFile(
-    preferenceFilePath(legacyDir),
-    JSON.stringify({ version: 1, launchAtLogin: true }),
+    path.join(dir, PREFERENCE_FILENAME),
+    JSON.stringify({ version: 1, launchAtLogin: true, keepInTrayOnClose: true }),
   );
-  const loadedLegacy = await loadHostBackgroundPreferences({
-    filePath: preferenceFilePath(legacyDir),
-  });
-  assert.deepEqual(loadedLegacy, {
-    launchAtLogin: true,
-    keepInTrayOnClose: false,
-    persisted: true,
-  });
+  assert.deepEqual(await loadHostBackgroundPreferences({ filePath }), { keepInTrayOnClose: true });
 
-  // 5. Validation rejects malformed files and non-boolean IPC patches.
-  assert.equal(parseHostBackgroundPreferences('{"version":2,"launchAtLogin":true}'), null);
-  assert.equal(parseHostBackgroundPreferences('{"version":1,"launchAtLogin":"yes"}'), null);
-  await assert.rejects(() => packagedV2.updateSettings({ launchAtLogin: 'yes' }), /boolean/i);
-  await assert.rejects(() => packagedV2.updateSettings({ keepInTrayOnClose: 1 }), /boolean/i);
-  await assert.rejects(() => packagedV2.updateSettings(null), /object/i);
+  assert.equal(parseHostBackgroundPreferences('{"version":2,"keepInTrayOnClose":true}'), null);
+  assert.equal(parseHostBackgroundPreferences('{"version":1,"keepInTrayOnClose":"yes"}'), null);
+  const bg = createHostBackground({ app: {}, userDataPath: dir, platform: 'win32' });
+  t.after(() => bg.dispose());
+  await assert.rejects(() => bg.updateSettings({ launchAtLogin: 'yes' }), /boolean/i);
+  await assert.rejects(() => bg.updateSettings({ keepInTrayOnClose: 1 }), /boolean/i);
+  await assert.rejects(() => bg.updateSettings(null), /object/i);
 });

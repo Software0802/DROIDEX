@@ -36,6 +36,45 @@ function createMemoryVault() {
   };
 }
 
+test('a busy saved port stays unchanged and can be retried after release', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-port-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const vault = createMemoryVault();
+  const policy = createComputerSessionPolicy({ filePath: path.join(dir, 'policy.json') });
+  const options = {
+    load: vault.load,
+    save: vault.save,
+    policy,
+    backend: createFakeBackend([]).backend,
+    defaultListenPort: 4160,
+  };
+  const host = await createComputerRemoteHost(options);
+  await host.setEnabled(true);
+  await host.close();
+  const blocker = http.createServer();
+  await new Promise<void>((resolve, reject) =>
+    blocker.once('error', reject).listen(4160, '127.0.0.1', resolve),
+  );
+  t.after(() => blocker.close());
+  const restarted = await createComputerRemoteHost(options);
+  t.after(() => restarted.close());
+  await assert.rejects(restarted.resume(), /4160/);
+  assert.equal(restarted.snapshot().portInUse, true);
+  await assert.rejects(
+    restarted.createInvite({ resolveEndpoint: async () => assert.fail('listener is not bound') }),
+    /4160/,
+  );
+  const stored = vault.raw();
+  assert.ok(stored);
+  assert.equal(JSON.parse(stored).listenPort, 4160);
+  await new Promise<void>((resolve, reject) =>
+    blocker.close((error) => (error ? reject(error) : resolve())),
+  );
+  await restarted.resume();
+  assert.equal(restarted.snapshot().listenPort, 4160);
+  assert.equal(restarted.snapshot().portInUse, undefined);
+});
+
 function createFakeBackend(initial: SharedSessionSummary[]) {
   const sessions = new Map<string, SharedSessionSummary>(
     initial.map((item) => [item.appSessionId, item]),
@@ -51,7 +90,7 @@ function createFakeBackend(initial: SharedSessionSummary[]) {
   } | null = null;
 
   const backend: ComputerSessionBackend = {
-    async listSessions(signal?: AbortSignal) {
+    async listSessions(_appSessionIds: string[], signal?: AbortSignal) {
       if (signal?.aborted) throw new Error('Aborted');
       return [...sessions.values()];
     },
@@ -217,6 +256,12 @@ test('full lifecycle: invite -> verification code -> approve -> restart reconnec
     now: () => now,
   });
   t.after(() => client.close());
+
+  const cancelled = client.pairWithInvite(created.invite, 'Mac Studio');
+  assert.equal(client.snapshot().outgoingPairing?.status, 'connecting');
+  client.cancelOutgoingPairing();
+  await assert.rejects(cancelled, /Pairing cancelled/);
+  assert.equal(client.snapshot().outgoingPairing, null);
 
   // 1. Pair using the one-time invite; both sides derive the exact same verification code.
   const pairing = await client.pairWithInvite(created.invite, 'Mac Studio');
@@ -419,6 +464,7 @@ test('negative security cases: expired invite, reused invite, wrong host identit
   });
   t.after(() => expiredClient.close());
   await assert.rejects(() => expiredClient.pairWithInvite(expiring.invite), /expired/i);
+  assert.equal(expiredClient.snapshot().outgoingPairing?.errorCode, 'invite_expired');
 
   // Spoof client clock back before expiry so the expired invite actually reaches the server.
   const spoofedClient = await createComputerRemoteClient({
@@ -428,6 +474,7 @@ test('negative security cases: expired invite, reused invite, wrong host identit
   });
   t.after(() => spoofedClient.close());
   await assert.rejects(() => spoofedClient.pairWithInvite(expiring.invite), /expired/i);
+  assert.equal(spoofedClient.snapshot().outgoingPairing?.errorCode, 'invite_expired');
 
   // 2. Reused invite -> second use fails immediately!
   const singleUse = await host.createInvite();
@@ -479,6 +526,7 @@ test('negative security cases: expired invite, reused invite, wrong host identit
     () => wrongHostClient.pairWithInvite(wrongPinInvite, 'Mac'),
     /identity changed/i,
   );
+  assert.equal(wrongHostClient.snapshot().outgoingPairing?.errorCode, 'identity_mismatch');
 
   // 4. Tampered encrypted frame -> server rejects and closes socket immediately!
   const ws = new WebSocket(endpointToWebSocketUrl(listenUrl));
@@ -805,13 +853,14 @@ test('host broadcasts structured offline reasons (sleeping, signed_out, app_exit
   assert.equal(client.snapshot().pairedHosts[0]?.offlineAt, undefined);
 
   // 2. Sleep with disconnect -> preserved across socket close, cleared upon reconnect (auth.ok).
-  now += 1_000;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   await host.notifyOffline('sleeping', { disconnect: true });
-  await signal.wait(
-    () =>
-      client.snapshot().pairedHosts[0]?.offlineReason === 'sleeping' &&
-      client.snapshot().pairedHosts[0]?.status === 'disconnected',
-  );
+  await signal.wait(() => client.snapshot().pairedHosts[0]?.reconnecting === true);
+  // The host still answers until it is asleep; reconnecting to it would lose the reason.
+  t.mock.timers.tick(5_000);
+  assert.equal(client.snapshot().pairedHosts[0]?.status, 'disconnected');
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineReason, 'sleeping');
+  t.mock.timers.reset();
   // Listener stayed up for wake-up reconnect.
   await host.notifyOnline();
   await client.connectHost(pair.hostPin);

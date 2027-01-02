@@ -43,9 +43,11 @@ import type {
   ProjectWaiting,
   ProjectWake,
   ProjectWorker,
+  QueuedWorkerLaunch,
   TrackedActionOutcome,
   UserDecision,
   WakeRequest,
+  WorkerFailure,
   WorktreeRegistration,
 } from './types.js';
 import { isUnattended, waitForReset } from './unattended.js';
@@ -75,10 +77,18 @@ export interface WorkerLaunchInput {
   baseVersion?: string;
   planVersion: string;
   expectedWorker?: ProjectWorker;
-  moved?: boolean;
+  moved?: QueuedWorkerLaunch['moved'];
+  rework?: true;
   route?: WorkerRoute;
   basis?: readonly ProjectTaskBasis[];
   checkCurrent: () => void;
+}
+
+export interface ReleaseWorkerOptions {
+  checkCurrent?: () => void;
+  pauseReason?: string;
+  preserveFailure?: true;
+  onRelease?: (record: ProjectRecord) => ProjectRecord;
 }
 
 export interface ProjectStorageDiagnostics {
@@ -170,6 +180,7 @@ export function applyWorkerReport(
     delete worker.resumeState;
     delete worker.pendingQuestion;
     delete worker.ports;
+    delete worker.failure;
   }
   return { worker, next };
 }
@@ -178,6 +189,7 @@ export function releasedWorker(
   worker: ProjectWorker,
   state: 'paused' | 'done' | 'stopped',
   pauseReason?: string,
+  preserveFailure?: true,
 ): ProjectWorker {
   const released = { ...worker, state };
   delete released.pendingStart;
@@ -185,11 +197,37 @@ export function releasedWorker(
   delete released.queuedAt;
   delete released.ports;
   delete released.resumeState;
+  if (!preserveFailure) delete released.failure;
   if (state === 'paused' && pauseReason) released.pauseReason = pauseReason;
   else delete released.pauseReason;
   // A failed queued start can be retried with the same launch settings.
   if (state !== 'paused' || worker.state !== 'queued') delete released.queuedLaunch;
   return released;
+}
+
+export function buildWorkerFailure(
+  record: ProjectRecord | undefined,
+  taskId: string,
+  expected: ProjectWorker,
+  failure: WorkerFailure | undefined,
+) {
+  const task = record?.tasks.find((entry) => entry.id === taskId);
+  const worker = task?.workers.find((entry) => entry.id === expected.id);
+  if (
+    !record ||
+    !task ||
+    task.state === 'done' ||
+    !worker ||
+    worker.assignmentId !== expected.assignmentId ||
+    worker.appSessionId !== expected.appSessionId ||
+    worker.state !== expected.state ||
+    worker.failure !== expected.failure
+  )
+    return undefined;
+  const next = { ...worker, failure };
+  if (failure?.recovery === 'retry') next.crashRetried = true;
+  const tasks = mapWorkers(record.tasks, (entry) => (entry === worker ? next : entry));
+  return { record: { ...record, tasks }, worker: next };
 }
 
 export function requeuePausedWorker(
@@ -362,6 +400,27 @@ export function startItemId(task: ProjectWorker): string {
   return `start-${task.assignmentId ?? task.id}`;
 }
 
+export function buildUnsettledWorkerStart(
+  record: ProjectRecord,
+  taskId: string,
+  worker: ProjectWorker,
+  text: string,
+  createdAt: number,
+) {
+  const id = startItemId(worker);
+  if (record.waiting.some((item) => item.id === id)) return;
+  const item: Failure = {
+    id,
+    kind: 'failure',
+    taskId,
+    workerId: worker.id,
+    text,
+    options: [],
+    createdAt,
+  };
+  return { ...record, waiting: [...record.waiting, item] };
+}
+
 export function holdsSlot(task: ProjectWorker): boolean {
   return (task.resumeState ?? task.state) === 'working';
 }
@@ -383,6 +442,16 @@ export function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false
         (a.queuedAt ?? 0) - (b.queuedAt ?? 0),
     )
     .map((worker) => worker.id);
+}
+
+export function readyQueuedWorkerIds(record: Readonly<ProjectRecord> | undefined): string[] {
+  if (!record || record.archivedAt !== undefined) return [];
+  return queuedWorkers(
+    record.tasks.filter(
+      (task) => !task.pendingQuestion && !isBlocked(record.tasks, task, record.conditions),
+    ),
+    true,
+  );
 }
 
 /**
@@ -1288,6 +1357,15 @@ export function validateAndBuildWorkerAdmission(params: {
   const { workerId, label, harness, model, worktree, branch, baseCommit, appSessionId, ports } =
     launch;
   const previous = task.workers.find((w) => w.id === workerId);
+  const redoOf = launch.route?.redo?.of;
+  if (
+    !previous &&
+    redoOf &&
+    Object.entries(record.dispatch?.routes ?? {}).some(
+      ([id, route]) => id !== redoOf && route?.redo?.of === redoOf,
+    )
+  )
+    throw new Error(`${redoOf} already has a stronger replacement.`);
   if (previous) assertWorkerSettled(previous);
   const others = tasks.map((t) =>
     t === task ? { ...t, workers: t.workers.filter((w) => w !== previous) } : t,
@@ -1546,20 +1624,32 @@ export function validateTaskResolution(params: {
   return task;
 }
 
-export function buildFinishedWorkerStartTasks(params: {
-  tasks: readonly ProjectTask[];
-  taskId: string;
-  worker: ProjectWorker;
-  admitted: boolean;
-  briefFromRestored: boolean;
-  now?: number;
-}): { tasks: ProjectTask[]; removed: boolean } {
-  const { tasks, taskId, worker, admitted, briefFromRestored, now } = params;
+export function buildFinishedWorkerStartRecord(
+  record: ProjectRecord,
+  {
+    taskId,
+    worker,
+    admitted,
+    briefFromRestored,
+    now,
+    registration,
+  }: {
+    taskId: string;
+    worker: ProjectWorker;
+    admitted: boolean;
+    briefFromRestored: boolean;
+    now?: number;
+    registration?: WorktreeRegistration;
+  },
+): ProjectRecord {
   const { pendingStart, ...settled } = worker;
-  if (!pendingStart) return { tasks: [...tasks], removed: false };
-  const { previous, previousBriefFrom, previousBasis } = pendingStart;
+  if (!pendingStart) return record;
+  const { previous, previousBriefFrom, previousBasis, previousRoute } = pendingStart;
   if (admitted) {
     delete settled.pauseReason;
+    if (settled.failure?.recovery === 'stronger') delete settled.crashRetried;
+    delete settled.failure;
+    if (pendingStart.rework) settled.reworks = (settled.reworks ?? 0) + 1;
     if (holdsSlot(worker)) settled.started = true;
   }
   if (!admitted && previous) {
@@ -1584,7 +1674,7 @@ export function buildFinishedWorkerStartTasks(params: {
     settled.label.toLowerCase() !== 'reviewer' &&
     settled.label.toLowerCase() !== 'tester' &&
     settled.label.toLowerCase() !== 'qa';
-  const nextTasks = tasks.map((t) => {
+  const tasks = record.tasks.map((t) => {
     if (t.id !== taskId) return t;
     const { briefFrom, basis: currentBasis, ...rest } = t;
     const workers = t.workers.flatMap((w) => (w === worker ? (removed ? [] : [settled]) : [w]));
@@ -1638,7 +1728,22 @@ export function buildFinishedWorkerStartTasks(params: {
       workers,
     };
   });
-  return { tasks: nextTasks, removed };
+  const worktreeRegistrations = registration
+    ? [
+        ...(record.worktreeRegistrations ?? []).filter(
+          (item) => item.canonicalPath !== registration.canonicalPath,
+        ),
+        { ...registration, assignmentId: worker.assignmentId },
+      ]
+    : record.worktreeRegistrations;
+  let dispatch = record.dispatch;
+  if (!admitted && previousRoute !== undefined && dispatch) {
+    const routes = previousRoute
+      ? { ...dispatch.routes, [worker.id]: previousRoute }
+      : Object.fromEntries(Object.entries(dispatch.routes).filter(([id]) => id !== worker.id));
+    dispatch = { ...dispatch, routes };
+  }
+  return { ...record, dispatch, tasks, ...(worktreeRegistrations && { worktreeRegistrations }) };
 }
 
 export function buildUpdatedConditionsWithRevision(
@@ -1770,6 +1875,7 @@ export function buildFailureOffer(
   offer: Omit<Extract<ProjectWaiting, { kind: 'failure' }>, 'id' | 'kind' | 'createdAt'>,
   id: string,
   now: number,
+  clearWorkerRecovery = false,
 ): ProjectRecord {
   const prior = record.waiting.find(
     (item) =>
@@ -1782,10 +1888,20 @@ export function buildFailureOffer(
     createdAt: prior?.createdAt ?? now,
   };
   const waiting = record.waiting.filter((entry) => entry !== prior);
+  // The card can be tapped as soon as this save publishes it.
+  const tasks = clearWorkerRecovery
+    ? mapWorkers(record.tasks, (worker) =>
+        worker.id === offer.workerId &&
+        worker.appSessionId === offer.workerAppSessionId &&
+        worker.assignmentId === offer.workerAssignmentId
+          ? { ...worker, failure: undefined }
+          : worker,
+      )
+    : record.tasks;
   const wake = isUnattended(record) ? waitForReset(record, item, now) : undefined;
-  if (!wake) return { ...record, waiting: [...waiting, item] };
+  if (!wake) return { ...record, tasks, waiting: [...waiting, item] };
   const wakes = record.wakes.filter(
     (known) => known.kind !== 'time' || known.resumes !== wake.resumes,
   );
-  return { ...record, waiting, wakes: [...wakes, wake] };
+  return { ...record, tasks, waiting, wakes: [...wakes, wake] };
 }

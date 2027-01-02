@@ -8,12 +8,95 @@ import {
 } from '@droidex/protocol';
 
 import { harnessNames as names } from '../providers/harnessNames.js';
-import { roomFor, type Offering } from './dispatchRouting.js';
+import { reserveLeadAllowance } from './dispatchQuota.js';
+import {
+  levelFor,
+  nextLevelUp,
+  offeringKey,
+  roomFor,
+  routeWork,
+  type Offering,
+  type WorkShape,
+} from './dispatchRouting.js';
 import { addStop, moveOffers } from './dispatchStops.js';
 import { fromProject } from './projectPreferences.js';
 import { MAX_WAKE_MINUTES, reviewConflict } from './ProjectService.js';
 import { localTime } from './localTime.js';
 import type { FailureChoice, ProjectRecord, ProjectWorker } from './types.js';
+
+interface WorkerRouting {
+  plan: ProjectPlan;
+  spec: ProjectPlan['tasks'][number];
+  worker: ProjectWorker;
+  settings: DispatchSettings;
+  offerings: readonly Offering[];
+}
+
+export function keepsWorkerModel(route: WorkerRoute | undefined) {
+  return (
+    !route ||
+    route.modelBy === 'named-model' ||
+    route.modelBy === 'named-harness' ||
+    route.modelBy === 'stop-choice' ||
+    route.modelBy === 'moved' ||
+    route.levelBy === 'strongest-asked'
+  );
+}
+
+/** Routes another run of the same worker, retaining its work level on an allowance change. */
+export function recoveryRoute(
+  record: Readonly<ProjectRecord>,
+  { plan, spec, worker, settings, offerings }: WorkerRouting,
+  recovery: 'allowance' | 'stronger',
+  lastUsed: ReadonlyMap<string, number>,
+) {
+  const before = record.dispatch?.routes[worker.id];
+  if (recovery === 'allowance' && keepsWorkerModel(before)) return;
+  const shape: WorkShape = { kind: before?.kind ?? 'implement', basis: before?.basis };
+  if (before) shape.level = before.level;
+  if (before?.redo) shape.redo = { ...before.redo, level: before.level };
+  if (recovery === 'stronger') {
+    const count = (before?.redo?.count ?? 0) + 1;
+    const level = nextLevelUp(before?.servedLevel ?? before?.level ?? 'high');
+    if (!level || count > 2) return;
+    shape.redo = { of: worker.id, count, level };
+  }
+  // Premium can be the actual level of a redo, which is carried by shape.redo.
+  const { level } = levelFor(shape);
+  const open = reserveLeadAllowance(record.lead, level, offerings).filter((offering) => {
+    const { harness, model, allowance } = offering;
+    if (recovery === 'allowance')
+      return harness !== worker.harness && !allowance.spent && (allowance.left ?? 0) > 0;
+    return (
+      settings.levels[level].includes(offeringKey(offering)) &&
+      (harness !== worker.harness || model.id !== worker.modelId)
+    );
+  });
+  const placement = routeWork({
+    shape,
+    settings,
+    offerings: open,
+    lastUsed,
+    ...(recovery === 'allowance' && { otherLevels: true }),
+    refuse: ({ harness, model }) =>
+      reviewConflict(record.tasks, plan, spec, { label: worker.label, harness, modelId: model.id }),
+  });
+  if (!placement.chosen) return;
+  const why =
+    recovery === 'allowance'
+      ? `${names[worker.harness]} ran out of allowance, so DROIDEX continued here.`
+      : `${names[worker.harness]} crashed twice, so DROIDEX tried a stronger model.`;
+  return {
+    ...placement,
+    route: {
+      ...placement.route,
+      ...(recovery === 'allowance' &&
+        before && { levelBy: before.levelBy, levelWhy: before.levelWhy }),
+      modelWhy: `${why} ${placement.route.modelWhy}`,
+      at: Date.now(),
+    },
+  };
+}
 
 /** A failure item's one-tap options and what each does: up to four models, the wait, then keeping it paused. */
 export function failureOffer(
@@ -50,14 +133,7 @@ export function moveTargets(
     from = worker.harness,
     settings,
     offerings,
-  }: {
-    plan: ProjectPlan;
-    spec: ProjectPlan['tasks'][number];
-    worker: ProjectWorker;
-    from?: ProviderKind;
-    settings: DispatchSettings;
-    offerings: readonly Offering[];
-  },
+  }: WorkerRouting & { from?: ProviderKind },
 ): Offering[] {
   const { label } = worker;
   const open = offerings.filter(
@@ -118,20 +194,26 @@ export function queuedStopRecord(
     resetsAt,
     settings,
     offerings,
+    plan,
+    spec,
   }: {
     taskId: string;
     worker: ProjectWorker;
     resetsAt: number | undefined;
     settings: DispatchSettings;
     offerings: readonly Offering[];
+    plan: ProjectPlan;
+    spec: ProjectPlan['tasks'][number];
   },
 ): ProjectRecord {
   const route = record.dispatch?.routes[worker.id];
+  const pinned = keepsWorkerModel(route);
   const { kind = 'implement', level = 'high', levelBy, modelBy, basis, redo } = route ?? {};
   const { harness, modelId, queuedLaunch } = worker;
   const design = record.tasks.find((t) => t.id === taskId)?.design && (true as const);
   return addStop(record, {
     taskId,
+    queued: true,
     shape: {
       kind,
       level,
@@ -141,7 +223,7 @@ export function queuedStopRecord(
       ...(design && { design }),
     },
     // Without a route it was queued by 1.8.4 or earlier, which was told where to run it.
-    ...((!route || modelBy === 'named-model' || modelBy === 'named-harness') && {
+    ...(pinned && {
       named: {
         harness,
         ...(modelBy !== 'named-harness' && { model: modelId }),
@@ -153,7 +235,7 @@ export function queuedStopRecord(
       level,
       cause: 'spent',
       spent: { harness, resetsAt },
-      room: roomFor(level, settings.levels, offerings),
+      room: pinned ? moveTargets(record, { plan, spec, worker, settings, offerings }) : [],
     },
     now: Date.now(),
   });

@@ -142,7 +142,8 @@ test('tunnel rejects a frame that skips the sequence', async () => {
   );
 });
 
-test('flush resolves only after the last message is written, so a closing reason reaches the browser', async () => {
+test('flush resolves only after the last message is written, so a closing reason reaches the browser', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const written: TunnelFrame[] = [];
   let finishWrite = () => {};
   const tunnel = new Tunnel({
@@ -173,6 +174,14 @@ test('flush resolves only after the last message is written, so a closing reason
     ['[{"type":"denied"}]'],
   );
   await tunnel.flush();
+
+  // Windows can end the process before the next packet would be due.
+  tunnel.send({ type: 'host.offline' });
+  const closing = tunnel.flush();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  finishWrite();
+  await closing;
+  assert.equal(written.length, 2);
 });
 
 test('send budget waits once a second of frames is spent', () => {

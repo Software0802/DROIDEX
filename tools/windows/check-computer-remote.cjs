@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { app, safeStorage } = require('electron');
 const { createComputerRemote } = require('../../electron/computerRemote.cjs');
+const { readLoopbackTailscale } = require('./computerRemoteTailscaleFixture.cjs');
 
 const hostModule = path.resolve(__dirname, '../../sidecar/dist/remoteHost.mjs');
 
@@ -81,6 +82,7 @@ app.whenReady().then(async () => {
       safeStorage,
       hostModule,
       createBackend: () => backend,
+      readTailscale: readLoopbackTailscale,
     });
     remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
     return { remote, handlers };
@@ -151,8 +153,25 @@ app.whenReady().then(async () => {
     );
     await assert.rejects(() => client.loadHistory(hostPin, 'win-private'), /not shared/i);
     await assert.rejects(() => client.sendMessage(hostPin, 'forged-id', 'no'), /not found/i);
-    await client.sendMessage(hostPin, 'win-shared', 'hello from mac');
+    const sentReceipt = await client.sendMessage(
+      hostPin,
+      'win-shared',
+      'hello from mac',
+      'dpapi-msg-1',
+    );
+    assert.equal(sentReceipt.clientMessageId, 'dpapi-msg-1');
     assert.deepEqual(backend.sent, [{ appSessionId: 'win-shared', text: 'hello from mac' }]);
+    const statusAfterSend = await client.queryMessageStatus(hostPin, 'win-shared', 'dpapi-msg-1');
+    assert.equal(statusAfterSend.status, 'completed');
+    const conflictOutcome = await client.sendMessageSafe(
+      hostPin,
+      'win-shared',
+      'different body with same id',
+      'dpapi-msg-1',
+    );
+    assert.equal(conflictOutcome.outcome, 'rejected');
+    assert.equal(conflictOutcome.code, 'message_id_conflict');
+    assert.equal(backend.sent.length, 1);
 
     // Verify host strips raw approval arguments before sending over the encrypted channel.
     const sub = await client.subscribeSession(hostPin, 'win-shared');

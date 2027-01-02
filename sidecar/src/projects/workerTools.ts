@@ -4,6 +4,7 @@ import { isAbsolute, resolve, sep } from 'node:path';
 import type { ProviderKind } from '@droidex/protocol';
 import { z } from 'zod';
 import type { LibraryService } from '../library/LibraryService.js';
+import type { ServedTool } from '../mcpToolUtils.js';
 import { prWatchTools, type PrWatchPort } from '../pullRequests/prWatchTools.js';
 import { resolveAndReadAllowedArtifactPath } from '../library/libraryMcpServer.js';
 
@@ -23,7 +24,7 @@ import { type ProjectService } from './ProjectService.js';
 import { bounded, gateInput, savableArtifactKind, text } from './projectInputs.js';
 import { localTime } from './localTime.js';
 import { noteList, openNote } from './projectStartPack.js';
-import { cut, minutesAgo, projectTool } from './projectTools.js';
+import { cut, errorMessage, minutesAgo, projectTool } from './projectTools.js';
 import type { ProjectWorker } from './types.js';
 import { harnessNames as names } from '../providers/harnessNames.js';
 
@@ -120,7 +121,9 @@ export function workerTools(
   projects: ProjectService,
   port: WorkerToolPort,
 ) {
-  function current(access: 'task' | 'watch' = 'task') {
+  const replaced = () =>
+    new Error(`You are no longer the worker on ${taskId}. Nothing was changed.`);
+  function assigned(access: 'task' | 'watch') {
     const record = projects.leadRecord(projectId);
     const worker = record.tasks
       .find((t) => t.id === taskId)
@@ -135,9 +138,14 @@ export function workerTools(
       worker.appSessionId !== attempt.appSessionId ||
       worker.harness !== attempt.harness
     )
-      throw new Error(`You are no longer the worker on ${taskId}. Nothing was changed.`);
-    projects.assertWorkerSettled(worker);
+      throw replaced();
     return { worker, attempt };
+  }
+
+  function current(access: 'task' | 'watch' = 'task') {
+    const active = assigned(access);
+    projects.assertWorkerSettled(active.worker);
+    return active;
   }
 
   async function edit(worker: ProjectWorker, checkGate?: () => void) {
@@ -203,7 +211,7 @@ export function workerTools(
       }
     : undefined;
 
-  return [
+  const tools: ServedTool[] = [
     ...prWatchTools(
       () => current('watch').attempt.appSessionId,
       undefined,
@@ -397,6 +405,30 @@ export function workerTools(
       },
     ),
   ];
+  return tools.map(
+    (tool): ServedTool => ({
+      ...tool,
+      async handler(input, signal) {
+        try {
+          signal?.throwIfAborted();
+          const access =
+            tool.name === 'pr_watch_set' || tool.name === 'pr_watch_status' ? 'watch' : 'task';
+          const { worker } = assigned(access);
+          const confirmation = projects.workerStartConfirmation(worker, signal);
+          if (confirmation) {
+            // Start confirmation writes Project state, so wait before entering any tool's write.
+            const confirmed = await confirmation;
+            signal?.throwIfAborted();
+            if (!confirmed) throw new Error('Your start was not confirmed. Nothing was changed.');
+            if (current(access).worker.assignmentId !== worker.assignmentId) throw replaced();
+          }
+        } catch (error) {
+          return { isError: true, content: [{ type: 'text', text: errorMessage(error) }] };
+        }
+        return tool.handler(input, signal);
+      },
+    }),
+  );
 }
 
 async function readTeam(

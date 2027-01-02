@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { passWelcome, setTheme } from '../linux/app.mjs';
+import { passWelcome, setTheme, settle } from '../linux/app.mjs';
+import { clickOnScreen } from './nativeWindowsEvents.cjs';
 import { prepareWalkCodex } from './walk-codex.mjs';
 
 const project = 'Windows Project walkthrough';
@@ -27,6 +29,26 @@ function recorded(home) {
 
 function terminal(page) {
   return { input: page.locator('.xterm-helper-textarea'), screen: page.locator('.xterm-rows') };
+}
+
+// Keeps hold of the tray the app makes for itself, and of what its menu says.
+function watchTray(app) {
+  return app.evaluate(({ Tray }) => {
+    const { setContextMenu } = Tray.prototype;
+    Tray.prototype.setContextMenu = function (menu) {
+      globalThis.shownTray = { icon: this, labels: menu.items.map(({ label }) => label) };
+      return setContextMenu.call(this, menu);
+    };
+  });
+}
+
+// Opening the menu stands in for the right click on the icon; the rest is the app's own.
+async function pickFromTray(app, text, picture) {
+  const pid = await app.evaluate(() => process.pid);
+  await Promise.all([
+    app.evaluate(() => globalThis.shownTray.icon.popUpContextMenu()),
+    clickOnScreen(pid, text, picture),
+  ]);
 }
 
 test('Windows opens, edits, commits and reopens a real Project', async () => {
@@ -119,6 +141,56 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await shot('3-terminal-interrupt');
     });
 
+    await test.step('keep the terminal running while the window is closed, and come back to it', async () => {
+      await click('button', 'Settings');
+      await click('button', 'Remote');
+      const keepRunning = page.getByRole('switch', { name: 'Keep running when the window closes' });
+      await expect(keepRunning).toHaveAttribute('aria-checked', 'false');
+      await expect(page.getByRole('switch', { name: 'Start DROIDEX at login' })).toBeDisabled();
+      const whyNot = page.getByText('Only the installed app can start at login.');
+      await expect(whyNot).toBeVisible();
+      await watchTray(app);
+      await keepRunning.click();
+      await expect(keepRunning).toHaveAttribute('aria-checked', 'true');
+      for (const theme of ['Light', 'Dark']) {
+        await click('button', 'Appearance');
+        await click('button', theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
+        await click('button', 'Remote');
+        await whyNot.scrollIntoViewIfNeeded();
+        await settle(page);
+        await shot(`3-availability-${theme.toLowerCase()}`);
+      }
+      await click('button', 'Back to app');
+
+      const isVisible = () =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()));
+      const { input, screen } = terminal(page);
+      const marker = `droidex-while-closed-${process.pid}`;
+      await input.pressSequentially(
+        `node -e "setTimeout(()=>{console.log(6*7+'-while-closed');require('fs').writeFileSync(require('os').tmpdir()+'/${marker}','')},4000)"`,
+      );
+      await input.press('Enter');
+      const bridge = await page.evaluate(() => window.droidex.bridgeInfo());
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+      await expect.poll(isVisible).toEqual([false]);
+      await expect.poll(() => existsSync(join(tmpdir(), marker)), { timeout: 30_000 }).toBe(true);
+      expect(await isVisible()).toEqual([false]);
+      // Starting DROIDEX again is how it comes back without the tray.
+      execFileSync(await app.evaluate(() => process.execPath), [resolve('electron/main.cjs')], {
+        env: { ...process.env, DROIDEX_USER_DATA_DIR: profile },
+        timeout: 30_000,
+        windowsHide: true,
+      });
+      await expect.poll(isVisible).toEqual([true]);
+      await expect(screen.locator('> div').filter({ hasText: /^42-while-closed\s*$/ })).toHaveCount(1);
+      expect(await page.evaluate(() => window.droidex.bridgeInfo())).toEqual(bridge);
+      await shot('3-back-from-the-tray');
+      await pickFromTray(app, 'Remote settings', testInfo.outputPath('3-tray-menu.png'));
+      await expect(keepRunning).toBeVisible();
+      await click('button', 'Back to app');
+    });
+
     await test.step('create a Project and let its worker write in its branch', async () => {
       await page.getByRole('button', { name: 'New project', exact: true }).first().click();
       const dialog = page.getByRole('dialog');
@@ -189,6 +261,238 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
     await app.close();
   }
 });
+
+test('a Project member sign-in request explains the step and stops on denial', async () => {
+  const testInfo = test.info();
+  const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX 登录走查-'));
+  const repo = join(scratch, '开发仓库');
+  const home = join(scratch, 'Codex 工具');
+  const profile = join(scratch, '桌面资料');
+  const shim = prepareWalkCodex(home, repo);
+  const env = { ...process.env, USERPROFILE: home, PATH: `${repo};${process.env.PATH}` };
+  writeFileSync(join(repo, 'gh.cmd'), [
+    '@echo off',
+    'if "%1"=="probe" (echo probe>"%USERPROFILE%\\gh-probe" & exit /b 0)',
+    'echo invoked>"%USERPROFILE%\\gh-sign-in-invoked"',
+    'exit /b 91',
+    '',
+  ].join('\r\n'));
+  execFileSync(process.env.ComSpec, ['/d', '/c', 'gh probe'], { cwd: repo, env, windowsHide: true });
+  expect(existsSync(join(home, 'gh-probe'))).toBe(true);
+  git(repo, 'init', '-b', 'main');
+  git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');
+  git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
+  git(repo, 'add', 'gh.cmd');
+  git(repo, 'commit', '-m', 'Synthetic fixture');
+  const app = await electron.launch({
+    args: [resolve('electron/main.cjs')],
+    env: {
+      ...env,
+      CODEX_PATH: shim,
+      DROIDEX_USER_DATA_DIR: profile,
+      DROIDEX_WINDOWS_CODEX_HOME: home,
+      DROIDEX_WINDOWS_CODEX_OFFLINE: '1',
+      BRIDGE_PORT: '0',
+    },
+  });
+  try {
+    await app.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBox.bind(dialog);
+      dialog.showMessageBox = (...args) =>
+        args.at(-1)?.buttons?.join('|') === 'Cancel|Quit'
+          ? Promise.resolve({ response: 1, checkboxChecked: false })
+          : show(...args);
+    });
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(30000);
+    await passWelcome(page);
+    await page.evaluate(() => {
+      for (const card of ['bot-welcome', 'bot', 'sign-ins', 'suggestions', 'remote-launch'])
+        localStorage.setItem(`droid-sidebar-card-seen:${card}`, '1');
+    });
+    await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox').first().fill('Windows sign-in approval walkthrough');
+    await dialog.getByPlaceholder('/path/to/repository').fill(repo);
+    await dialog.getByLabel('Goal').fill('Windows sign-in approval walkthrough. Check the synthetic approval.');
+    await page.getByRole('button', { name: 'Create project', exact: true }).click();
+    await page.getByRole('button', { name: 'Project options', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings…', exact: true }).click();
+    await page.getByRole('switch', { name: 'Unattended mode' }).click();
+    await page.keyboard.press('Escape');
+    const card = page.getByTestId('project-prompt');
+    await expect(card).toContainText('Wants to sign in to an account, which only you can allow.', { timeout: 60000 });
+    await expect(card).toContainText('gh auth login');
+    await expect.poll(() => recorded(home).some(({ signInRequest }) => signInRequest === 'gh auth login')).toBe(true);
+    for (const theme of ['Light', 'Dark']) {
+      await setTheme(page, theme);
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('Wants to sign in to an account, which only you can allow.');
+      await expect(card).toContainText('gh auth login');
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`sign-in-${theme.toLowerCase()}.png`) });
+    }
+    expect(existsSync(join(home, 'gh-sign-in-invoked'))).toBe(false);
+    await card.getByRole('button', { name: 'Deny', exact: true }).click();
+    await expect.poll(() => recorded(home).find(({ tool }) => tool === 'windows-sign-in')?.result?.decision).toBe('decline');
+    expect(existsSync(join(home, 'gh-sign-in-invoked'))).toBe(false);
+    writeFileSync(testInfo.outputPath('sign-in-result.json'), JSON.stringify({
+      requested: recorded(home).some(({ signInRequest }) => signInRequest === 'gh auth login'),
+      decision: recorded(home).find(({ tool }) => tool === 'windows-sign-in')?.result?.decision,
+      sentinelProbe: existsSync(join(home, 'gh-probe')),
+      sentinelInvoked: existsSync(join(home, 'gh-sign-in-invoked')),
+    }, null, 2));
+  } finally {
+    await app.close();
+  }
+});
+
+test('Windows asks in its own dialog before the tray ends remote access', async () => {
+  const testInfo = test.info();
+  const app = await electron.launch({
+    args: [resolve('electron/main.cjs')],
+    env: {
+      ...process.env,
+      DROIDEX_USER_DATA_DIR: mkdtempSync(join(tmpdir(), 'DROIDEX 托盘走查-')),
+      BRIDGE_PORT: '0',
+    },
+  });
+  let isOpen = true;
+  app.once('close', () => {
+    isOpen = false;
+  });
+  const pid = await app.evaluate(() => process.pid);
+  mkdirSync(testInfo.outputDir, { recursive: true });
+  const isVisible = () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()));
+  const quitFromTray = async (answer) => {
+    const picture = (name) => testInfo.outputPath(`${answer}-${name}.png`);
+    await pickFromTray(app, 'Quit DROIDEX', picture('tray-menu'));
+    await clickOnScreen(pid, answer, picture('question'));
+  };
+  try {
+    const page = await app.firstWindow();
+    await watchTray(app);
+    // Quitting asks about agents instead while the sidecar cannot say that none is working.
+    await page.evaluate(() => window.droidex.bridgeInfo());
+    await page.evaluate(() => window.droidex.setComputerRemoteEnabled({ enabled: true }));
+    await expect.poll(() => app.evaluate(() => globalThis.shownTray?.labels)).toEqual([
+      'DROIDEX',
+      'Remote host running',
+      expect.stringMatching(/ · Signed in to Windows$/),
+      '',
+      'Open DROIDEX',
+      'Remote settings',
+      'Quit DROIDEX',
+    ]);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await expect.poll(isVisible).toEqual([false]);
+
+    await quitFromTray('Cancel');
+    await expect.poll(isVisible).toEqual([true]);
+    expect(await page.evaluate(async () => (await window.droidex.getComputerRemoteState()).status)).toBe('listening');
+
+    await quitFromTray('Quit');
+    await expect.poll(() => isOpen).toBe(false);
+  } finally {
+    if (isOpen) process.kill(pid);
+  }
+});
+
+// Seed only the isolated test profile, before its sidecar starts. The real
+// Project service then reads these records and makes the dispatch itself.
+const performanceCases = [
+  { name: 'nine records', a: [0, 9], b: [7, 10], chosen: 'Walk' },
+  { name: 'ten records and twenty points', a: [5, 10], b: [7, 10], chosen: 'Walk B', evidence: '7/10 records versus 5/10' },
+  { name: 'nineteen points', a: [50, 100], b: [69, 100], chosen: 'Walk' },
+  { name: 'twenty points', a: [50, 100], b: [70, 100], chosen: 'Walk B', evidence: '70/100 records versus 50/100' },
+  { name: 'allowance is not room', a: [5, 10], b: [7, 10], limited: true, chosen: 'Walk' },
+];
+
+function seedPerformance(profile, repo, sample, scratch) {
+  const fixture = join(scratch, 'seed-performance.mjs');
+  const service = new URL('../../sidecar/src/projects/ProjectService.ts', import.meta.url).href;
+  const library = new URL('../../sidecar/src/library/LibraryService.ts', import.meta.url).href;
+  writeFileSync(fixture, `
+import { ProjectService } from ${JSON.stringify(service)};
+import { LibraryService } from ${JSON.stringify(library)};
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const [profile, repo, sampleJson] = process.argv.slice(2);
+const sample = JSON.parse(sampleJson);
+const root = join(profile, 'projects');
+const projects = await ProjectService.open(root, () => {});
+const project = await projects.create({ name: 'Windows performance dispatch', goal: 'Windows performance dispatch', cwd: repo, lead: { provider: 'codex', modelId: 'gpt-walk' } });
+const routes = {};
+const entries = [];
+let next = 100;
+const at = Date.now() - 10000;
+for (const [model, [success, total]] of [['gpt-walk', sample.a], ['gpt-walk-b', sample.b]]) {
+  for (let i = 0; i < total; i += 1) {
+    const workerId = 'W' + String(next++);
+    routes[workerId] = { kind: 'implement', level: 'medium', levelBy: 'lead', levelWhy: 'Synthetic normal work.', model, modelBy: 'level', modelWhy: 'Synthetic route.', others: [], unplaced: 0, at };
+    entries.push({ runKey: 'synthetic:' + workerId, lastSettlementKey: 'done:' + workerId, role: 'worker', taskId: 'T1', workerId, taskTitle: 'Synthetic task', workKind: 'implement', difficulty: { scope: null, crossProcess: null, unknown: null, risk: null }, agent: 'codex', model, effort: 'medium', startedAt: at + 1, endedAt: at + 2, waitMs: 0, activeMs: 1, outcome: i < success ? 'success' : 'failed', reworkCount: 0, mistakes: [] });
+  }
+}
+await projects.replace({ ...projects.leadRecord(project.id), dispatch: { routes, stops: [] } });
+const lib = new LibraryService(profile);
+lib.setMetaKey('model_benchmark:ledger:' + project.id, JSON.stringify({ version: 1, projectId: project.id, projectTitle: 'Windows performance dispatch', updatedAt: at, entries }));
+lib.close();
+mkdirSync(root, { recursive: true });
+writeFileSync(join(root, 'dispatch.json'), JSON.stringify({ own: true, review: false, levels: { premium: [], high: [], medium: ['codex/gpt-walk', 'codex/gpt-walk-b'], low: [] }, seen: ['codex/gpt-walk', 'codex/gpt-walk-b'] }));
+await projects.queueWake(project.id, { kind: 'message', text: 'Windows performance dispatch', messageId: 'synthetic-goal' });
+`);
+  execFileSync(process.execPath, ['--import', pathToFileURL(resolve('node_modules/tsx/dist/loader.mjs')).href, fixture, profile, repo, JSON.stringify(sample)], {
+    cwd: resolve('.'),
+    env: { ...process.env, HOME: scratch, USERPROFILE: scratch, DROIDEX_USER_DATA_DIR: profile, DROIDEX_DATA_ROOT: join(scratch, 'dedicated') },
+    encoding: 'utf8', timeout: 60_000, windowsHide: true,
+  });
+}
+
+for (const sample of performanceCases) {
+  test(`Windows dispatch rationale: ${sample.name}`, async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX performance-'));
+    const repo = join(scratch, 'repo');
+    const home = join(scratch, 'codex');
+    const profile = join(scratch, 'profile');
+    const shim = prepareWalkCodex(home, repo);
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');
+    git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
+    git(repo, 'commit', '--allow-empty', '-m', 'First commit');
+    writeFileSync(join(home, 'walk-performance.json'), JSON.stringify(sample));
+    seedPerformance(profile, repo, sample, scratch);
+    const app = await electron.launch({
+      args: [resolve('electron/main.cjs')],
+      env: { ...process.env, HOME: scratch, USERPROFILE: scratch, CODEX_PATH: shim, DROIDEX_USER_DATA_DIR: profile, DROIDEX_DATA_ROOT: join(scratch, 'dedicated'), DROIDEX_WINDOWS_CODEX_HOME: home, DROIDEX_WINDOWS_CODEX_OFFLINE: '1', BRIDGE_PORT: '0' },
+    });
+    try {
+      await app.evaluate(({ dialog }) => {
+        const show = dialog.showMessageBox.bind(dialog);
+        dialog.showMessageBox = (...args) => args.at(-1)?.buttons?.join('|') === 'Cancel|Quit'
+          ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(...args);
+      });
+      const page = await app.firstWindow();
+      page.setDefaultTimeout(30_000);
+      await passWelcome(page);
+      await expect.poll(() => recorded(home).some(({ tool, result }) => tool === 'start_agent' && result?.success), { timeout: 90_000 }).toBe(true);
+      await page.getByTestId('sidebar-project').filter({ hasText: 'Windows performance dispatch' }).click();
+      await page.getByRole('button', { name: 'Project options', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Settings…', exact: true }).click();
+      const rationale = page.getByTestId('project-routing-rationale');
+      const toggle = rationale.getByText('Routing rationale', { exact: true });
+      await toggle.click();
+      await toggle.click();
+      const dispatch = rationale.locator('li').filter({ hasText: 'Performance worker' }).first();
+      await expect(dispatch.getByText(new RegExp(` · ${sample.chosen}$`))).toBeVisible();
+      if (sample.evidence) await expect(dispatch.getByText(sample.evidence, { exact: false })).toBeVisible();
+      else await expect(dispatch.getByText('completion without rework', { exact: false })).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath('dispatch-rationale.png') });
+    } finally {
+      await app.close();
+    }
+  });
+}
 
 test('Windows returns from a task design by keyboard', async () => {
   test.setTimeout(300_000);
@@ -266,6 +570,8 @@ test('Windows returns from a task design by keyboard', async () => {
       const basis = page.getByRole('button', { name: /^Open design / });
       await expect(basis).toBeVisible();
       await basis.focus();
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`basis-entry-${theme.toLowerCase()}.png`) });
       await page.keyboard.press('Enter');
       const board = page.getByTestId('canvas-board');
       await expect(board).toBeVisible();
@@ -287,12 +593,15 @@ test('Windows returns from a task design by keyboard', async () => {
       await expect(board).toBeVisible();
       await expect(frame).toHaveAttribute('aria-pressed', 'false');
       await page.keyboard.press('Escape');
-      await page.screenshot({ path: testInfo.outputPath(`basis-return-${theme.toLowerCase()}.png`) });
+      const after = testInfo.outputPath(`basis-return-${theme.toLowerCase()}.png`);
       try {
         await expect(page.getByTestId('project-task-view')).toBeVisible({ timeout: 5_000 });
         await expect(basis).toBeFocused();
+        await settle(page);
+        await page.screenshot({ path: after });
         await page.keyboard.press('Escape');
       } catch (error) {
+        await page.screenshot({ path: after });
         failures.push(`${theme}: ${String(error)}`);
         await page.getByTestId('sidebar-project').filter({ hasText: 'Windows basis walkthrough' }).click();
       }

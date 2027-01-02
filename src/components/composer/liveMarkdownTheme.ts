@@ -134,6 +134,8 @@ export const markdownStyles = EditorView.theme({
     fontSize: 'calc(var(--font-size-body) * var(--doc-scale, 1))',
     lineHeight: '1.5',
   },
+  '.cm-md-benchmark-runs table': { width: 'max-content' },
+  '.cm-md-benchmark-runs td': { whiteSpace: 'nowrap' },
   '.cm-md-tableframe th, .cm-md-tableframe td': {
     outline: 'none',
     cursor: 'text',

@@ -1,6 +1,23 @@
 import { useRef } from 'react';
 import { Button } from '../ui/Button';
 import { Dialog, DialogActions, DialogTitle } from '../ui/Dialog';
+import { bridge } from '../../lib/bridge';
+import { closeSession, organizeChat } from '../../lib/commands';
+
+export function closeSideChatSession(appSessionId: string, onClosed: () => void): () => void {
+  const unsubscribe = bridge.subscribe((event) => {
+    if (!('appSessionId' in event) || event.appSessionId !== appSessionId) return;
+    if (event.type === 'session.closed') {
+      unsubscribe();
+      organizeChat(appSessionId, { kind: 'delete' });
+      onClosed();
+    } else if (event.type === 'error' && event.code === 'session.close_failed') {
+      unsubscribe();
+    }
+  });
+  closeSession(appSessionId);
+  return unsubscribe;
+}
 
 /* Closing a side chat deletes it, so it asks first. Minimizing is the way to
    put one away and come back to it. */

@@ -182,8 +182,9 @@ function Group({
    started or is done says so by its group, so it takes one line. The row shows
    who has the task now, describes the newest of them and opens the newest with
    a chat; each face opens its own worker. Earlier runs open from the lead's
-   chat. A task that waits on the user shows its card in the lead's chat
-   instead. A task no worker has started opens nothing and only shows its card. */
+   chat. A task that waits on the user shows its card in the lead's chat, and
+   opens the worker who asks, if one does. A task no worker has started opens
+   nothing and only shows its card. */
 function TaskRow({
   task,
   spec,
@@ -336,8 +337,9 @@ function rowWorkers(task: ProjectTaskView) {
 }
 
 /* What a row says and what it opens. A task that waits on the user shows its
-   card in the lead's chat, and says the same as the card while the answer is
-   on its way; any other opens the row's current worker. */
+   card in the lead's chat and opens the worker who asks, if one does, and says
+   the same as the card while the answer is on its way; any other opens the
+   row's current worker. */
 function useRowAction({
   task,
   need,
@@ -372,6 +374,7 @@ function useRowAction({
       status,
       open: () => {
         answers.reveal(need.key);
+        if (need.workerId) onOpenWorker(need.workerId);
       },
       opens: sent ? 'Open' : 'Answer',
     };

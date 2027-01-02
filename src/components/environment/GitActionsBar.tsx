@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { Row, rowFill } from '../ui/Row';
 import { CommitSheet } from './CommitSheet';
 import { CreatePrSheet } from './CreatePrSheet';
+import { gitDraftBranch } from './gitDrafts';
 import { gitPush } from '../../lib/git';
 import { toast } from '../../lib/toast';
 import { prKind } from '../../lib/github';
@@ -124,6 +125,7 @@ export function GitActionsBar({
       {sheet === 'commit' && (
         <CommitSheet
           cwd={cwd}
+          branch={gitDraftBranch(env)}
           onDone={() => {
             setSheet('none');
             onChanged();

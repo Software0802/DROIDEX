@@ -1,27 +1,48 @@
-import { useState } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import { Button } from '../ui/Button';
 import { gitCommit } from '../../lib/git';
 import { toast } from '../../lib/toast';
 import { useBusyAction } from '../../hooks/useBusyAction';
+import {
+  clearCommitDraft,
+  getCommitDraft,
+  gitDraftKey,
+  setCommitDraft,
+  subscribeGitDrafts,
+} from './gitDrafts';
 
 // Inline commit form shown beneath the git actions row.
-export function CommitSheet({ cwd, onDone }: { cwd: string; onDone: () => void }) {
-  const [message, setMessage] = useState('');
-  const [stageAll, setStageAll] = useState(true);
+export function CommitSheet({
+  cwd,
+  branch,
+  onDone,
+}: {
+  cwd: string;
+  branch: string | null;
+  onDone: () => void;
+}) {
+  const key = gitDraftKey(cwd, branch);
+  const currentKeyRef = useRef(key);
+  currentKeyRef.current = key;
+  const draft = useSyncExternalStore(subscribeGitDrafts, () => getCommitDraft(key));
+  const { message, stageAll } = draft;
   // run() guards against a second Cmd/Ctrl+Enter (the button is disabled,
   // but the keyboard shortcut isn't) firing a duplicate in-flight commit.
   const { busy, run } = useBusyAction();
 
   const doCommit = () =>
     run(async () => {
-      const text = message.trim();
+      const submitKey = key;
+      const submittedMessage = message;
+      const text = submittedMessage.trim();
       if (!text) return;
       try {
         const res = await gitCommit(cwd, { message: text, all: stageAll });
         if (res.ok) {
           toast.success(`Committed ${res.head ?? ''}`.trim());
-          setMessage('');
-          onDone();
+          // Keep any edits typed while the commit was in flight.
+          clearCommitDraft(submitKey, submittedMessage);
+          if (currentKeyRef.current === submitKey) onDone();
         } else if (res.reason === 'nothing_to_commit') {
           toast.info('Nothing to commit');
         } else {
@@ -40,10 +61,12 @@ export function CommitSheet({ cwd, onDone }: { cwd: string; onDone: () => void }
         autoFocus
         value={message}
         onChange={(e) => {
-          setMessage(e.target.value);
+          setCommitDraft(key, { message: e.target.value });
         }}
         onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') void doCommit();
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            void doCommit();
+          }
         }}
         rows={3}
         placeholder="Commit message"
@@ -55,7 +78,7 @@ export function CommitSheet({ cwd, onDone }: { cwd: string; onDone: () => void }
             type="checkbox"
             checked={stageAll}
             onChange={(e) => {
-              setStageAll(e.target.checked);
+              setCommitDraft(key, { stageAll: e.target.checked });
             }}
             className="accent-accent"
           />

@@ -98,6 +98,9 @@ export async function createComputerRemoteHost({ load, save, policy, changed }) 
   });
   return {
     snapshot: snap,
+    refreshSessions() {},
+    getDeviceConnectionId() {},
+    getDeviceConnectionId() { return undefined; },
     revokeSessionImmediately() {},
     async resume() {
       await policy.setMasterEnabled(state.enabled);
@@ -132,6 +135,12 @@ export async function createComputerRemoteHost({ load, save, policy, changed }) 
       await save(JSON.stringify(state));
       changed?.(snap());
       return snap();
+    },
+    async resolveApprovalLocal(params) {
+      return { appSessionId: params.appSessionId, interactionRequestId: params.interactionRequestId, applied: true, alreadySettled: false, settlement: { requestId: params.interactionRequestId, appSessionId: params.appSessionId, hostGeneration: 'g1', status: 'settled', settledBy: 'host', decision: params.decision, settledAt: 1 } };
+    },
+    async resolveQuestionLocal(params) {
+      return { appSessionId: params.appSessionId, interactionRequestId: params.interactionRequestId, applied: true, alreadySettled: false, settlement: { requestId: params.interactionRequestId, appSessionId: params.appSessionId, hostGeneration: 'g1', status: 'settled', settledBy: 'host', decision: params.cancelled ? 'cancelled' : 'answered', settledAt: 1 } };
     },
     async close() {},
   };
@@ -169,6 +178,8 @@ export async function createComputerRemoteClient({ load, save, changed, onSessio
     async subscribeSession() { return { generation: 'g1', seq: 0, replayed: [], awaitingHostApproval: false }; },
     unsubscribeSession() {},
     async sendMessage() {},
+    async respondApproval(_hostPin, input) { return { appSessionId: input.appSessionId, interactionRequestId: input.interactionRequestId, applied: true, alreadySettled: false, settlement: { requestId: input.interactionRequestId, appSessionId: input.appSessionId, hostGeneration: input.hostGeneration, status: 'settled', settledBy: 'remote', decision: input.decision, settledAt: 1 } }; },
+    async respondQuestion(_hostPin, input) { return { appSessionId: input.appSessionId, interactionRequestId: input.interactionRequestId, applied: true, alreadySettled: false, settlement: { requestId: input.interactionRequestId, appSessionId: input.appSessionId, hostGeneration: input.hostGeneration, status: 'settled', settledBy: 'remote', decision: input.cancelled ? 'cancelled' : 'answered', settledAt: 1 } }; },
     async close() {},
   };
 }
@@ -390,4 +401,78 @@ test('computerRemote encrypts vault via safeStorage, persists across restart, an
   await instance.handlers.get('computer-remote-revoke-device')({ deviceId: 'dev-1' });
   const afterRevoke = await instance.handlers.get('computer-remote-state')();
   assert.equal(afterRevoke.devices.length, 0);
+});
+
+test('failed session-sharing save cannot restore remote approval access after restart', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-decision-restart-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const hostModule = await writeStubHostModule(dir);
+  const run = {};
+  function createInstance() {
+    const handlers = new Map();
+    const remote = createComputerRemote({
+      app: { getPath: () => dir },
+      safeStorage: makeSafeStorage({ backend: 'dpapi' }),
+      hostModule,
+      platform: 'win32',
+      computerAuthorityRun: () => run,
+      computerAuthority: async () => undefined,
+    });
+    remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
+    return { remote, handlers };
+  }
+  let instance = createInstance();
+  await instance.handlers.get('computer-remote-set-enabled')({ enabled: true });
+  await instance.handlers.get('computer-remote-decide')({ pendingId: 'dev-1', approved: true });
+  await instance.handlers.get('computer-remote-session-set')({
+    appSessionId: 'session',
+    enabled: true,
+  });
+  const access = await instance.handlers.get('computer-remote-decision-access-set')({
+    deviceId: 'dev-1',
+    workspace: dir,
+    enabled: true,
+  });
+  assert.equal(access.length, 1);
+  const policyFile = path.join(dir, 'remote-session-policy.json');
+  const backup = path.join(dir, 'synthetic-policy-before-failure.json');
+  await fs.rename(policyFile, backup);
+  await fs.mkdir(policyFile);
+  await assert.rejects(
+    instance.handlers.get('computer-remote-session-set')({
+      appSessionId: 'session',
+      enabled: false,
+    }),
+  );
+  await fs.rmdir(policyFile);
+  await fs.rename(backup, policyFile);
+  await instance.remote.close();
+  instance = createInstance();
+  t.after(() => instance.remote.close());
+  await instance.remote.resume();
+  assert.equal(
+    (await instance.handlers.get('computer-remote-policy-get')()).sessions.session,
+    true,
+  );
+  assert.deepEqual(await instance.handlers.get('computer-remote-decision-access-list')(), []);
+});
+
+test('workspace authorization rejects a paired remote sender', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-decision-local-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const remote = createComputerRemote({
+    app: { getPath: () => dir },
+    safeStorage: makeSafeStorage(),
+    hostModule: await writeStubHostModule(dir),
+  });
+  t.after(() => remote.close());
+  const handlers = new Map();
+  remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
+  const sender = { id: 'remote:synthetic-peer' };
+  for (const channel of [
+    'computer-remote-decision-access-list',
+    'computer-remote-decision-access-set',
+  ]) {
+    await assert.rejects(handlers.get(channel)({}, sender), /locally on the host/i, channel);
+  }
 });

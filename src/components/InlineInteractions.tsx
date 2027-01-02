@@ -7,14 +7,15 @@ const PlanApprovalInline = lazy(() => import('./PlanApprovalInline'));
 const PermissionInline = lazy(() => import('./PermissionInline'));
 const AskUserInline = lazy(() => import('./AskUserInline'));
 const SecretInline = lazy(() => import('./secrets/SecretInline'));
-const RemoteConnectionBand = lazy(() => import('../features/remote/RemoteConnectionBand'));
+const RemoteInteractionCards = lazy(() => import('../features/remote/RemoteInteractionCards'));
 
 /**
  * The cards a chat shows while it is blocked on the user: a plan to approve, an
  * approval to answer, a question to answer, a secret to paste or a command
  * to run with one. They load on the chat's first
  * pending request rather than with the composer, and stay mounted afterwards so
- * a card that settles still plays its way out.
+ * a card that settles still plays its way out. A chat on another computer loads
+ * its own cards at once, which decide for themselves what to show.
  *
  * The flags say which cards this place owns: the composer keeps the plan bar and
  * shows a question in its own field, or docked above it when the agent asked
@@ -38,12 +39,7 @@ export default function InlineInteractions({
 }) {
   const remoteSession = isRemoteSessionId(appSessionId);
   const pending = useStoreSelector((current) => {
-    if (!appSessionId) return false;
-    if (remoteSession) {
-      const remote = current.remoteSessions[appSessionId];
-      const hostLink = remote ? current.remoteHosts[remote.hostPin] : undefined;
-      return Boolean(hostLink && hostLink.status !== 'connected');
-    }
+    if (!appSessionId || remoteSession) return false;
     return (
       Boolean(current.pendingPermissions[appSessionId]?.length) ||
       Boolean(current.pendingQuestions[appSessionId]?.length) ||
@@ -56,15 +52,16 @@ export default function InlineInteractions({
     if (pending) setAskedSessionId(appSessionId);
   }, [pending, appSessionId]);
 
-  if (!appSessionId || (!pending && askedSessionId !== appSessionId)) return null;
+  if (!appSessionId) return null;
   if (remoteSession) {
     if (!permissions) return null;
     return (
       <Suspense fallback={null}>
-        <RemoteConnectionBand appSessionId={appSessionId} />
+        <RemoteInteractionCards appSessionId={appSessionId} />
       </Suspense>
     );
   }
+  if (!pending && askedSessionId !== appSessionId) return null;
   return (
     <Suspense fallback={null}>
       {plans && <PlanApprovalInline appSessionId={appSessionId} />}

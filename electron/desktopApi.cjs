@@ -151,6 +151,27 @@ function createDesktopApi({ invoke, on }) {
       invoke('computer-remote-host-send', { appSessionId, text }),
     setComputerRemoteComposerQueues: (appSessionIds) =>
       invoke('computer-remote-composer-queues', { appSessionIds }),
+    listComputerRemoteDecisionAccess: () => invoke('computer-remote-decision-access-list'),
+    setComputerRemoteDecisionAccess: (deviceId, workspace, enabled) =>
+      invoke('computer-remote-decision-access-set', { deviceId, workspace, enabled }),
+    respondComputerRemoteApproval: (hostPin, input) =>
+      invoke('computer-remote-approval-respond', {
+        hostPin,
+        appSessionId: input?.appSessionId,
+        interactionRequestId: input?.interactionRequestId,
+        hostGeneration: input?.hostGeneration,
+        decision: input?.decision,
+        ...(input?.persistRule !== undefined ? { persistRule: input.persistRule } : {}),
+      }),
+    respondComputerRemoteQuestion: (hostPin, input) =>
+      invoke('computer-remote-question-respond', {
+        hostPin,
+        appSessionId: input?.appSessionId,
+        interactionRequestId: input?.interactionRequestId,
+        hostGeneration: input?.hostGeneration,
+        cancelled: Boolean(input?.cancelled),
+        answers: Array.isArray(input?.answers) ? input.answers : [],
+      }),
     onComputerRemoteSessions: (handler) => on('computer-remote-sessions-changed', handler),
     onComputerRemoteSessionEvent: (handler) => on('computer-remote-session-event', handler),
     onComputerRemoteSessionResync: (handler) => on('computer-remote-session-resync', handler),

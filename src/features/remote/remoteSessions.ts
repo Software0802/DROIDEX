@@ -20,6 +20,9 @@ export interface RemoteSessionMeta {
   hostName: string;
   remoteAppSessionId: string;
   awaitingHostApproval: boolean;
+  awaitingSignIn: boolean;
+  canDecide: boolean;
+  hostGeneration?: string;
 }
 
 // Automatic retries go on after these; the computer then counts as offline.
@@ -272,6 +275,9 @@ export function reduceRemoteSessions(state: AppState, action: RemoteSessionsActi
             hostName: host.hostName,
             remoteAppSessionId: summary.appSessionId,
             awaitingHostApproval: summary.awaitingHostApproval === true,
+            awaitingSignIn: summary.awaitingSignIn === true,
+            canDecide: summary.canDecide === true,
+            hostGeneration: summary.hostGeneration,
           };
         }
       }

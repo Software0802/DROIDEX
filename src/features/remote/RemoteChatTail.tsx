@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock, ShieldAlert, X } from '@droidex/icons';
+import { Clock, X } from '@droidex/icons';
 import type { TranscriptEvent } from '@droidex/protocol';
 import { CopyButton } from '../../components/transcript/ResponseActions';
 import { UserBubble } from '../../components/transcript/UserBubble';
@@ -25,21 +25,6 @@ export default function RemoteChatTail({ appSessionId }: { appSessionId: string 
   if (!remote) return null;
   return (
     <>
-      {remote.awaitingHostApproval && (
-        <div
-          role="status"
-          data-testid="remote-host-approval-notice"
-          className="mx-auto my-2 flex min-w-0 max-w-transcript gap-3 rounded-lg bg-surface p-3"
-        >
-          <ShieldAlert className="mt-0.5 size-icon-md shrink-0 text-warning" aria-hidden="true" />
-          <div className="min-w-0">
-            <p className="text-body-strong text-warning">Waiting for approval on Windows</p>
-            <p className="mt-1 text-body text-secondary">
-              Open this chat in DROIDEX on {remote.hostName} to continue.
-            </p>
-          </div>
-        </div>
-      )}
       {sends?.map((send) => (
         <Delivery
           key={send.clientMessageId}

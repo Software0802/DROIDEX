@@ -154,6 +154,7 @@ async function work(thread, text) {
     if (allowance) return exhaustAllowance(thread);
     await worker(thread);
   }
+  else if (text.startsWith('Remote walkthrough: ')) await askRemotely(thread, text.slice(20));
   else if (text === 'Request the Windows walkthrough approval.') {
     await ask('item/commandExecution/requestApproval', {
       threadId: thread.id,
@@ -163,6 +164,32 @@ async function work(thread, text) {
       reason: 'Windows walkthrough approval',
     }, 'windows-approval');
   }
+}
+
+// What a paired computer may be asked: a plain command, a high-impact one, or a question.
+async function askRemotely(thread, what) {
+  const ids = { threadId: thread.id, turnId: thread.turnId, itemId: `remote-${thread.turnId}` };
+  if (what.startsWith('ask a question'))
+    await ask('item/tool/requestUserInput', {
+      ...ids,
+      questions: [
+        {
+          id: 'output',
+          header: 'Output',
+          question: 'Which output should the walkthrough keep?',
+          options: [
+            { label: 'Summary', description: 'A short note' },
+            { label: 'Full log', description: 'Every line' },
+          ],
+        },
+      ],
+    }, what);
+  else
+    await ask('item/commandExecution/requestApproval', {
+      ...ids,
+      command: what.startsWith('push') ? 'git push origin main' : 'echo remote-approval',
+      reason: what,
+    }, what);
 }
 
 async function compileCanvas(thread) {

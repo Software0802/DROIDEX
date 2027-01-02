@@ -7,6 +7,16 @@ import {
   type ComputerTerminalPreviewErrorCode,
   type ComputerTerminalPreviewHostMessage,
 } from './computerTerminalPreview';
+import {
+  isComputerA4ErrorCode,
+  parseComputerA4ClientMessage,
+  parseComputerA4HostMessage,
+  type ComputerA4ClientMessage,
+  type ComputerA4ErrorCode,
+  type ComputerA4HostMessage,
+  type RemoteApprovalEvent,
+  type RemoteQuestionEvent,
+} from './computerA4';
 
 export const COMPUTER_REMOTE_HANDLE = 'computer-remote';
 export const COMPUTER_REMOTE_PATH = '/droidex-computer-remote/v1';
@@ -149,6 +159,12 @@ export interface SharedSessionSummary {
   phase: string;
   streaming?: boolean;
   awaitingHostApproval?: boolean;
+  /** The pending request on the host is a sign-in, which only the host can finish. */
+  awaitingSignIn?: boolean;
+  /** Whether the host currently lets this computer approve and answer in this chat. */
+  canDecide?: boolean;
+  /** The host's run, which ends every grant; sent with `canDecide`. */
+  hostGeneration?: string;
   updatedAt: number;
   createdAt: number;
 }
@@ -197,7 +213,8 @@ export type ComputerRemoteErrorCode =
   | 'message_id_conflict'
   | 'invalid_request'
   | 'failed'
-  | ComputerTerminalPreviewErrorCode;
+  | ComputerTerminalPreviewErrorCode
+  | ComputerA4ErrorCode;
 
 export type ComputerPairErrorCode =
   | 'invite_invalid'
@@ -254,7 +271,8 @@ export type ComputerClientMessage =
       clientMessageId: string;
       contentHash?: string;
     }
-  | ComputerTerminalPreviewClientMessage;
+  | ComputerTerminalPreviewClientMessage
+  | ComputerA4ClientMessage;
 
 export type ComputerHostMessage =
   | { type: 'pair.pending'; pendingId: string; expiresAt: number }
@@ -289,6 +307,9 @@ export type ComputerHostMessage =
       needsSnapshot?: boolean;
       gapReason?: ComputerReplayGapReason;
       awaitingHostApproval?: boolean;
+      hostGeneration?: string;
+      pendingApprovals?: RemoteApprovalEvent[];
+      pendingQuestions?: RemoteQuestionEvent[];
     }
   | {
       type: 'session.resync';
@@ -346,7 +367,8 @@ export type ComputerHostMessage =
       code: ComputerRemoteErrorCode;
       message: string;
     }
-  | ComputerTerminalPreviewHostMessage;
+  | ComputerTerminalPreviewHostMessage
+  | ComputerA4HostMessage;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -740,8 +762,11 @@ export function parseComputerClientMessage(value: unknown): ComputerClientMessag
         clientMessageId: value.clientMessageId,
         ...(value.contentHash !== undefined ? { contentHash: value.contentHash } : {}),
       };
-    default:
+    default: {
+      const a4 = parseComputerA4ClientMessage(value);
+      if (a4) return a4;
       return parseComputerTerminalPreviewClientMessage(value);
+    }
   }
 }
 
@@ -849,6 +874,15 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           ...(isReplayGapReason(value.gapReason) ? { gapReason: value.gapReason } : {}),
           ...(typeof value.awaitingHostApproval === 'boolean'
             ? { awaitingHostApproval: value.awaitingHostApproval }
+            : {}),
+          ...(typeof value.hostGeneration === 'string'
+            ? { hostGeneration: value.hostGeneration }
+            : {}),
+          ...(Array.isArray(value.pendingApprovals)
+            ? { pendingApprovals: value.pendingApprovals as RemoteApprovalEvent[] }
+            : {}),
+          ...(Array.isArray(value.pendingQuestions)
+            ? { pendingQuestions: value.pendingQuestions as RemoteQuestionEvent[] }
             : {}),
         };
       }
@@ -965,6 +999,7 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           value.code === 'message_id_conflict' ||
           value.code === 'invalid_request' ||
           value.code === 'failed' ||
+          isComputerA4ErrorCode(value.code) ||
           isComputerTerminalPreviewErrorCode(value.code)) &&
         typeof value.message === 'string'
       ) {
@@ -976,8 +1011,11 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
         };
       }
       break;
-    default:
+    default: {
+      const a4 = parseComputerA4HostMessage(value);
+      if (a4) return a4;
       return parseComputerTerminalPreviewHostMessage(value);
+    }
   }
   throw new Error('Unsupported host message.');
 }

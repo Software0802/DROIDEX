@@ -13,6 +13,7 @@ import {
   type RemoteSend,
 } from '../composer-drafts/composerDrafts';
 import { flushComposerDrafts } from '../composer-drafts/composerDraftWriter';
+import { clearRemoteReceipts } from './remoteInteractions';
 import type { RemoteSessionMeta } from './remoteSessions';
 
 function composeRemoteText(input: string, pastedTexts: readonly PastedText[]): string {
@@ -79,6 +80,8 @@ export async function submitRemoteSessionPrompt(params: {
   const text = composeRemoteText(params.input, params.pastedTexts);
   if (!text) return;
   const clientMessageId = crypto.randomUUID();
+  // The chat moves on, so what became of an earlier request no longer needs saying.
+  clearRemoteReceipts(appSessionId);
   dispatch({
     type: 'COMPOSER_EDIT',
     key: `chat:${appSessionId}`,

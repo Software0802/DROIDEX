@@ -35,6 +35,10 @@ import {
   type ComputerReplayGapReason,
   type ComputerSessionEvent,
   type Identity,
+  type RemoteApprovalEvent,
+  type RemoteInteractionRespondResult,
+  type RemoteQuestionAnswer,
+  type RemoteQuestionEvent,
   type SecureChannel,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/index.js';
@@ -691,7 +695,9 @@ export async function createComputerRemoteClient(options: {
           case 'terminal.input.result':
           case 'terminal.resize.result':
           case 'terminal.close.result':
-          case 'preview.ports.list.result': {
+          case 'preview.ports.list.result':
+          case 'approval.respond.result':
+          case 'question.respond.result': {
             const pending = conn.pendingRequests.get(message.requestId);
             if (pending) {
               conn.pendingRequests.delete(message.requestId);
@@ -1145,6 +1151,9 @@ export async function createComputerRemoteClient(options: {
       needsSnapshot?: boolean;
       gapReason?: ComputerReplayGapReason;
       awaitingHostApproval?: boolean;
+      hostGeneration?: string;
+      pendingApprovals?: RemoteApprovalEvent[];
+      pendingQuestions?: RemoteQuestionEvent[];
     }> {
       const afterSeq = typeof cursor === 'number' ? cursor : cursor?.afterSeq;
       const generation = typeof cursor === 'object' ? cursor.generation : undefined;
@@ -1167,6 +1176,13 @@ export async function createComputerRemoteClient(options: {
         ...(reply.gapReason !== undefined ? { gapReason: reply.gapReason } : {}),
         ...(reply.awaitingHostApproval !== undefined
           ? { awaitingHostApproval: reply.awaitingHostApproval }
+          : {}),
+        ...(reply.hostGeneration !== undefined ? { hostGeneration: reply.hostGeneration } : {}),
+        ...(reply.pendingApprovals !== undefined
+          ? { pendingApprovals: reply.pendingApprovals }
+          : {}),
+        ...(reply.pendingQuestions !== undefined
+          ? { pendingQuestions: reply.pendingQuestions }
           : {}),
       };
     },
@@ -1560,6 +1576,70 @@ export async function createComputerRemoteClient(options: {
           ...(payload.reason !== undefined ? { reason: payload.reason } : {}),
         });
       }
+    },
+
+    async respondApproval(
+      hostPin: string,
+      input: {
+        appSessionId: string;
+        interactionRequestId: string;
+        hostGeneration: string;
+        decision: string;
+        persistRule?: boolean;
+      },
+    ): Promise<RemoteInteractionRespondResult> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'approval.respond',
+          requestId: crypto.randomUUID(),
+          appSessionId: input.appSessionId,
+          interactionRequestId: input.interactionRequestId,
+          hostGeneration: input.hostGeneration,
+          decision: input.decision,
+          ...(input.persistRule !== undefined ? { persistRule: input.persistRule } : {}),
+        },
+        'approval.respond.result',
+      );
+      return {
+        appSessionId: reply.appSessionId,
+        interactionRequestId: reply.interactionRequestId,
+        applied: reply.applied,
+        alreadySettled: reply.alreadySettled,
+        settlement: reply.settlement,
+      };
+    },
+
+    async respondQuestion(
+      hostPin: string,
+      input: {
+        appSessionId: string;
+        interactionRequestId: string;
+        hostGeneration: string;
+        cancelled: boolean;
+        answers: RemoteQuestionAnswer[];
+      },
+    ): Promise<RemoteInteractionRespondResult> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'question.respond',
+          requestId: crypto.randomUUID(),
+          appSessionId: input.appSessionId,
+          interactionRequestId: input.interactionRequestId,
+          hostGeneration: input.hostGeneration,
+          cancelled: input.cancelled,
+          answers: input.answers,
+        },
+        'question.respond.result',
+      );
+      return {
+        appSessionId: reply.appSessionId,
+        interactionRequestId: reply.interactionRequestId,
+        applied: reply.applied,
+        alreadySettled: reply.alreadySettled,
+        settlement: reply.settlement,
+      };
     },
 
     async close(): Promise<void> {

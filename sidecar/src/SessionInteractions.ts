@@ -211,7 +211,7 @@ export class SessionInteractions {
 
   constructor(private readonly dependencies: SessionInteractionsDependencies) {}
 
-  async handle(cmd: InteractionCommand): Promise<void> {
+  async handle(cmd: InteractionCommand): Promise<'applied' | 'unavailable' | 'rejected'> {
     switch (cmd.type) {
       case 'approval.respond': {
         const pending = this.pendingPermission(cmd.appSessionId, cmd.requestId);
@@ -222,26 +222,34 @@ export class SessionInteractions {
             appSessionId: cmd.appSessionId,
             requestId: cmd.requestId,
           });
-          return;
+          return 'unavailable';
         }
+        if (pending.responding) return 'unavailable';
         const { request } = pending.approval;
-        if (!this.recordAnswer(cmd, { type: 'approval.requested', request })) return;
-        await this.respondToApproval(
+        if (!this.recordAnswer(cmd, { type: 'approval.requested', request })) return 'rejected';
+        const applied = await this.respondToApproval(
           cmd.appSessionId,
           cmd.requestId,
           cmd.outcome,
           true,
           (outcome) => this.onPermissionAnswered?.(request, outcome),
         );
-        return;
+        return applied ? 'applied' : 'rejected';
       }
       case 'question.respond': {
         const pending = this.pendingQuestionFor(cmd.appSessionId, cmd.requestId);
-        if (!pending) return;
+        if (!pending) return 'unavailable';
         const question = sessionQuestion(cmd.appSessionId, cmd.requestId, pending);
-        if (!this.recordAnswer(cmd, { type: 'question.requested', question })) return;
-        this.respondToQuestion(cmd.appSessionId, cmd.requestId, cmd.cancelled, cmd.answers, true);
-        return;
+        if (!this.recordAnswer(cmd, { type: 'question.requested', question })) return 'rejected';
+        return this.respondToQuestion(
+          cmd.appSessionId,
+          cmd.requestId,
+          cmd.cancelled,
+          cmd.answers,
+          true,
+        )
+          ? 'applied'
+          : 'unavailable';
       }
     }
     cmd satisfies never;

@@ -451,6 +451,8 @@ const computerRemote = createComputerRemote({
     'sidecar/dist/remoteHost.mjs',
   ),
   bridgeInfo: () => sidecarSupervisor.getBridgeInfo(),
+  computerAuthority: (action, ...args) => sidecarSupervisor.computerAuthority(action, ...args),
+  computerAuthorityRun: () => sidecarSupervisor.computerAuthorityRun(),
   acquireTerminalAdmission: (cwd) => sidecarSupervisor.acquireTerminalAdmission(cwd),
   defaultTerminalCwd: async () => {
     const chatCwd = path.join(app.getPath('userData'), 'chats');

@@ -397,3 +397,68 @@ test('the recorded allowance snapshot routes each level as planned', () => {
   assert.equal(picked(review), 'antigravity/claude-opus-5-5');
   assert.equal(review.chosen && levelEffort(review.level, review.chosen.model), 'high');
 });
+
+test('performance changes routing only with enough comparable records and room', () => {
+  const options = [offering('claude/a', { priority: 10 }), offering('codex/b')];
+  const own = {
+    own: true,
+    levels: { premium: [], high: [], medium: ['claude/a', 'codex/b'], low: [] },
+  };
+  const run = (
+    a: { total: number; success: number },
+    b: { total: number; success: number },
+    entries = options,
+  ) =>
+    routeWork({
+      shape: { kind: 'implement', basis: 'T1' },
+      settings: own,
+      offerings: entries,
+      performance: (item) => (item.harness === 'claude' ? a : b),
+    });
+  assert.equal(picked(run({ total: 9, success: 0 }, { total: 10, success: 10 })), 'claude/a');
+  assert.equal(picked(run({ total: 10, success: 0 }, { total: 9, success: 9 })), 'claude/a');
+  assert.equal(picked(run({ total: 100, success: 50 }, { total: 100, success: 69 })), 'claude/a');
+  const qualified = run({ total: 10, success: 5 }, { total: 10, success: 7 });
+  assert.equal(picked(qualified), 'codex/b');
+  assert.ok(
+    qualified.chosen &&
+      qualified.route.modelWhy.includes('7/10') &&
+      qualified.route.modelWhy.includes('5/10'),
+  );
+  assert.equal(
+    picked(
+      run({ total: 10, success: 5 }, { total: 10, success: 7 }, [
+        options[0],
+        offering('codex/b', { band: 'conserve' }),
+      ]),
+    ),
+    'claude/a',
+  );
+});
+
+test('performance never overrides a named model or ranks reviews', () => {
+  const offers = [offering('claude/a'), offering('codex/b')];
+  const own = {
+    own: true,
+    levels: {
+      premium: [],
+      high: ['claude/a', 'codex/b'],
+      medium: ['claude/a', 'codex/b'],
+      low: [],
+    },
+  };
+  let calls = 0;
+  const performance = () => {
+    calls += 1;
+    return { total: 10, success: 10 };
+  };
+  routeWork({
+    shape: { kind: 'implement', basis: 'T1' },
+    settings: own,
+    offerings: offers,
+    named: { model: 'a' },
+    performance,
+  });
+  routeWork({ shape: { kind: 'review' }, settings: own, offerings: offers, performance });
+  assert.equal(calls, 0);
+});

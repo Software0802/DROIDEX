@@ -4,6 +4,8 @@ import {
   type ProviderKind,
   type ReasoningEffort,
   type WorkKind,
+  type WorkLevel,
+  type WorkerRoute,
 } from '@droidex/protocol';
 import { reasoningEffortSchema } from '@droidex/protocol/wire';
 import { z } from 'zod';
@@ -84,7 +86,32 @@ export interface ModelBenchmarkEntry {
   activeMs: number | null;
   outcome: ModelBenchmarkOutcome;
   reworkCount: number;
+  qualityReworkCount?: number;
   mistakes: string[];
+}
+
+/** Only a route still describing this run can establish the level it served. */
+export function comparableBenchmark(
+  entry: ModelBenchmarkEntry,
+  route: WorkerRoute | undefined,
+  kind: WorkKind,
+  level: WorkLevel,
+  agent: ProviderKind,
+  model: string,
+): boolean {
+  return (
+    entry.role === 'worker' &&
+    entry.workKind === kind &&
+    entry.agent === agent &&
+    entry.model === model &&
+    route !== undefined &&
+    route.modelBy !== 'moved' &&
+    route.kind === kind &&
+    entry.startedAt !== null &&
+    entry.startedAt > route.at &&
+    (route.servedLevel ?? route.level) === level &&
+    (entry.qualityReworkCount !== undefined || entry.reworkCount === 0)
+  );
 }
 
 export interface ModelBenchmarkLedger {
@@ -603,6 +630,7 @@ const benchmarkEntrySchema = z.object({
   activeMs: nullableNonNegIntSchema,
   outcome: z.enum(['success', 'failed', 'interrupted']),
   reworkCount: z.number().int().nonnegative(),
+  qualityReworkCount: z.number().int().nonnegative().optional(),
   mistakes: z.array(z.string()),
 });
 

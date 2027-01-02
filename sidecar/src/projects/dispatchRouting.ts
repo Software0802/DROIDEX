@@ -64,6 +64,10 @@ interface RouteInput {
   refuse?: (offering: Offering) => string | undefined;
   /** When each model last took work, by its key. */
   lastUsed?: ReadonlyMap<string, number>;
+  performance?: (
+    offering: Offering,
+    level: WorkLevel,
+  ) => { total: number; success: number } | undefined;
 }
 
 export type RouteResult =
@@ -308,6 +312,7 @@ function pick(
   offerings: readonly Offering[],
   lastUsed: ReadonlyMap<string, number> | undefined,
   level?: WorkLevel,
+  performance?: (offering: Offering) => { total: number; success: number } | undefined,
 ): { chosen: Offering; why: string } | undefined {
   const used = (offering: Offering) => lastUsed?.get(offeringKey(offering)) ?? 0;
   const ranked = [...offerings].sort(
@@ -321,12 +326,41 @@ function pick(
   if (!leader) return undefined;
   const second = ranked.at(1);
   const sameBand = ranked.filter((offering) => spendOrder(offering, leader, level) === 0);
-  const chosen = sameBand.reduce(
+  let chosen = sameBand.reduce(
     (best, next) => (newer(offeringKey(next), offeringKey(best)) > 0 ? next : best),
     leader,
   );
+  const baseline = chosen;
+  const baselineStats = performance?.(baseline);
+  let evidence: string | undefined;
+  if (
+    baselineStats &&
+    baselineStats.total >= 10 &&
+    offerings.every((o) => o.allowance.band === 'room')
+  ) {
+    for (const candidate of ranked) {
+      if (level === 'low' && candidate.allowance.expiresAt !== baseline.allowance.expiresAt)
+        continue;
+      const stats = performance?.(candidate);
+      if (!stats || stats.total < 10) continue;
+      if (
+        5 * (stats.success * baselineStats.total - baselineStats.success * stats.total) <
+        stats.total * baselineStats.total
+      )
+        continue;
+      const best = performance?.(chosen);
+      if (
+        chosen === baseline ||
+        (best && stats.success * best.total > best.success * stats.total)
+      ) {
+        chosen = candidate;
+        evidence = `Its completion without rework was higher (${String(stats.success)}/${String(stats.total)} records versus ${String(baselineStats.success)}/${String(baselineStats.total)}).`;
+      }
+    }
+  }
   let why = 'It comes first in the list among equals.';
-  if (level === 'low' && chosen.allowance.expiresAt !== undefined)
+  if (evidence) why = evidence;
+  else if (level === 'low' && chosen.allowance.expiresAt !== undefined)
     why = 'Its allowance resets soon and would go unused.';
   else if (!second) why = 'It was the only model available there.';
   else if (chosen !== leader) why = `It is the newer version of ${leader.model.displayName}.`;
@@ -392,6 +426,7 @@ export function routeWork(input: RouteInput): RouteResult {
   ];
   for (const { rung, last } of tries) {
     if (!last) weighed.push(...rung.offerings);
+    const rungLevel = rung.level;
     const picked = pick(
       rung.offerings.filter(
         ({ allowance }) =>
@@ -403,6 +438,12 @@ export function routeWork(input: RouteInput): RouteResult {
       ),
       settings.own ? lastUsed : undefined,
       level,
+      !named &&
+        (shape.kind === 'implement' || shape.kind === 'fix') &&
+        rungLevel &&
+        input.performance
+        ? (offering) => input.performance?.(offering, rungLevel)
+        : undefined,
     );
     if (!picked) continue;
     const { chosen } = picked;

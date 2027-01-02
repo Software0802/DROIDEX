@@ -142,6 +142,7 @@ export interface LeadToolPort {
   > & {
     memory: Pick<LibraryService['memory'], 'search' | 'sharesGlobal'>;
   };
+  benchmarkEntries?(): readonly import('./modelBenchmark.js').ModelBenchmarkEntry[];
   /** What a Project's lead last told the user. */
   leadSaid(appSessionId: string): Promise<string>;
   isCurrent(): boolean;
@@ -928,6 +929,27 @@ export function leadTools(
           : offering,
       ),
       lastUsed: projects.modelsLastUsed(),
+      performance: (offering, level) => {
+        const entries = (port.benchmarkEntries?.() ?? []).filter((entry) => {
+          const route = entry.workerId && record.dispatch?.routes[entry.workerId];
+          return (
+            entry.role === 'worker' &&
+            entry.workKind === shape.kind &&
+            entry.agent === offering.harness &&
+            entry.model === offering.model.id &&
+            route &&
+            (route.servedLevel ?? route.level) === level &&
+            (entry.qualityReworkCount !== undefined || entry.reworkCount === 0)
+          );
+        });
+        return {
+          total: entries.length,
+          success: entries.filter(
+            (entry) =>
+              entry.outcome === 'success' && (entry.qualityReworkCount ?? entry.reworkCount) === 0,
+          ).length,
+        };
+      },
       refuse: ({ harness, model }) =>
         reviewConflict(record.tasks, plan, spec, { label, harness, modelId: model.id }),
     });

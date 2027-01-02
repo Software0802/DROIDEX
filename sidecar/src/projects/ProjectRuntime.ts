@@ -2290,6 +2290,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       userMessages: () => this.wakes.get(projectId)?.messages ?? [],
       limits: (provider) => this.manager.harnessLimits.read(provider),
       offerings: () => this.desk.offerings(),
+      benchmarkEntries: () => this.benchmarks.entries(projectId),
       userTurn: () => this.wakes.get(projectId)?.fromUser ?? false,
       harness: (provider, profile) => this.harness(provider, profile),
       limit: (provider, profile) => this.limit(provider, profile),

@@ -84,6 +84,7 @@ export interface ModelBenchmarkEntry {
   activeMs: number | null;
   outcome: ModelBenchmarkOutcome;
   reworkCount: number;
+  qualityReworkCount?: number;
   mistakes: string[];
 }
 
@@ -601,6 +602,7 @@ const benchmarkEntrySchema = z.object({
   activeMs: nullableNonNegIntSchema,
   outcome: z.enum(['success', 'failed', 'interrupted']),
   reworkCount: z.number().int().nonnegative(),
+  qualityReworkCount: z.number().int().nonnegative().optional(),
   mistakes: z.array(z.string()),
 });
 

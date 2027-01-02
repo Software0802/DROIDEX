@@ -125,7 +125,7 @@ async function work(thread, text) {
   const names = thread.given.flatMap((entry) => entry.tools.map((tool) => tool.name));
   if (text.includes('Windows Canvas compile check') && names.includes('canvas_create'))
     await compileCanvas(thread);
-  else if (names.includes('canvas_create') && names.includes('report')) {
+  else if (text.includes('Draw the synthetic basis design.') && names.includes('canvas_create') && names.includes('report')) {
     await compileCanvas(thread);
     await call(thread, 'report', {
       status: 'needs input',

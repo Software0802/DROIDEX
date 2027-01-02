@@ -31,6 +31,28 @@ the agents read and write:
 
 Any other path is refused, which also keeps a request from leaving the folder.
 
+## Lead private memory
+
+The lead's long-term memory is not in that folder. Each Project has
+`~/.droidex/project/<name>/FirstMateMemory.md`, or
+`~/.droidex/profiles/dev/project/<name>/FirstMateMemory.md` in DROIDEX Dev, and
+only its current lead session receives it, when the session opens. Members, Bots
+and other chats never do, and `firstMateGuard.ts` refuses a tool call that
+reaches the folder. The folder follows the Project's name and goes with the
+Project when the user deletes it.
+
+The file holds at most 2,000 Unicode characters. A longer save is refused whole.
+A file edited by hand past the limit is not sent: the lead keeps the last valid
+version and the Memory page shows the problem. When a lead segment reaches three
+days or 15 compactions, DROIDEX saves a private handoff, opens a fresh session and
+asks the lead to review this memory.
+
+Lead instructions written before this stay in `TEAM.md` until the user migrates
+the Project on its Memory page. The migration runs one Project at a time, resumes
+after an interruption, and keeps a backup. Undo puts the old instructions back and
+keeps shared edits made since. It stops if the private memory itself was edited;
+Export private backup saves a copy instead.
+
 ## Editing a file
 
 A file is read with its version, a short hash of its content. An edit names
@@ -503,27 +525,24 @@ Context tab.
 
 | Layer                       | Holds                                                         | Who reads it                                       |
 | --------------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| Every task starts with      | Instructions, memory, pinned notes and the list of the rest   | Every worker, in its first message after its brief |
+| Every task starts with      | How to look up the Project's rules, memory, plan and notes    | Every worker, in its first message after its brief |
 | Opened when a task needs it | `PLAN.md` and the other notes                                 | A worker that opens one with `read_team`           |
 | Kept inside one task        | Each task's briefs and handoffs                               | That task's workers and the lead                   |
 
-Instructions are `TEAM.md`'s Rules and memory is its Decisions; the goal is
+Instructions are `TEAM.md`'s Rules and memory is its Decisions, which a worker
+looks up with `read_team`; the goal is
 already a field of every brief. The user changes the goal on the Memory page of
 the Project's settings, which tells the lead and records any restriction the new
 words carry. The user edits instructions, adds and forgets
-memory, adds notes, edits their own, and pins a note to move it into the first
-layer or unpins it to move it back. `pinnedNotes` in the record names the pinned
-ones. A change reaches the workers that start or restart after it, never a
-running one.
+memory, adds notes, edits their own, and pins a note to keep it at the top of the list.
+`pinnedNotes` in the record names the pinned ones.
 
 `sidecar/src/projects/projectStartPack.ts` builds the first layer once, for both
 the worker's message and the Context tab, so the page shows the text that is
 sent. Its size is an estimate: a Chinese, Japanese or Korean character counts
 as one token and every four other characters as one. It covers what the Project
 adds, not the agent's own system prompt or the repository's `AGENTS.md`. Past
-20k the page warns; nothing is cut. A `TEAM.md` edited by hand into a shape
-DROIDEX cannot parse is sent whole. One that cannot be read refuses the start,
-and the page shows no number.
+20k the page warns; nothing is cut.
 
 `read_team` opens `plan`, `team`, `brief`, `handoff` or one `note` by name;
 `notes` lists them by title, author and size; `all` returns the brief first, so
@@ -537,7 +556,7 @@ Project starts weekly. One from before this never tidies by itself.
 
 When one is due DROIDEX wakes the lead, which answers with one `tidy_memory`
 call: merge lines, shorten one, drop one, or move it to
-`notes/from-memory.md`, which a task opens when it needs it. The call applies
+`notes/from-memory.md`, which only the lead and the user can read. The call applies
 whole or not at all, so a lead that fails, stops or never answers leaves memory
 as it was. `projectTidy.ts` refuses it unless DROIDEX asked within the last day
 and the user has not changed memory since, when it names a line the team did not

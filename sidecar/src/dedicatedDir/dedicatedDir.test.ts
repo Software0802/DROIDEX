@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { droidexUserDataDir } from '../droidexPaths.js';
 import {
   acquireDedicatedRootLock,
   allocateDedicatedDirectory,
@@ -54,6 +55,13 @@ test('resolveDedicatedRoot isolates prod, dev, custom, Windows, and explicit ove
   assert.equal(
     dedicatedProjectsRoot({ home, platform: 'darwin', env: {}, profileDir: prod.profileDir }),
     join(home, '.droidex', 'project'),
+  );
+
+  // A sidecar started without a profile must agree with the guards, which pass
+  // none. Its default folder is not the platform's own one outside macOS.
+  assert.equal(
+    resolveDedicatedRoot({ profileDir: droidexUserDataDir() }).root,
+    resolveDedicatedRoot().root,
   );
 
   const dev = resolveDedicatedRoot({

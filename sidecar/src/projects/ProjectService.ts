@@ -2,7 +2,13 @@ import { ProjectLeadStore } from './ProjectLeadStore.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import type { DedicatedRootLease, DedicatedRootOptions } from '../dedicatedDir/index.js';
+import {
+  ProjectFirstMateDirectory,
+  type ProjectFirstMateDirectoryOptions,
+} from './firstMateDirectory.js';
+import { FirstMateMemoryStore } from './firstMateMemory.js';
 import {
   SEALED_PROJECT_ACCESS,
   type ProjectAccessChange,
@@ -66,6 +72,7 @@ import {
   type MergeProofInput,
 } from './projectProofs.js';
 import {
+  anchorEvidence,
   observedMergeInput,
   refreshAcceptance,
   type ArtifactSource,
@@ -317,6 +324,7 @@ export class ProjectService {
 
   private library?: ArtifactSource & ProjectMemoryLibrary;
   readonly memory: ProjectMemoryStore;
+  readonly firstMate: FirstMateMemoryStore;
   readonly leadSessions: ProjectLeadStore;
   /** The work levels every Project shares. */
   readonly dispatch: DispatchSettingsFile;
@@ -330,6 +338,7 @@ export class ProjectService {
     private readonly quarantined: readonly QuarantinedProject[],
     private readonly diagnostics: ProjectStorageDiagnostics,
     private readonly accessFile: ProjectAccessFile,
+    firstMateDirectory: ProjectFirstMateDirectory,
   ) {
     this.dispatch = new DispatchSettingsFile(join(folder.rootDir(), 'dispatch.json'));
     this.leadSessions = new ProjectLeadStore(folder, {
@@ -338,6 +347,13 @@ export class ProjectService {
       find: (id) => this.find(id),
       replace: (record, check) => this.replace(record, check),
       now,
+    });
+    this.firstMate = new FirstMateMemoryStore(firstMateDirectory, {
+      change: (edit) => this.change(edit),
+      record: (id) => this.record(id),
+      leadRecord: (id) => this.leadRecord(id),
+      find: (id) => this.find(id),
+      folder,
     });
     this.memory = new ProjectMemoryStore(folder, {
       change: (edit) => this.change(edit),
@@ -368,6 +384,7 @@ export class ProjectService {
     root: string,
     published: ProjectsPublished,
     now: () => number = () => Date.now(),
+    options?: { dedicatedRoot?: DedicatedRootOptions; lease?: DedicatedRootLease },
   ): Promise<ProjectService> {
     const store = new ProjectStore(join(root, 'records.json'), { now });
     let inspection = await store.loadWithReport();
@@ -382,6 +399,15 @@ export class ProjectService {
       inspection = await store.loadWithReport();
     }
     const folder = new ProjectFolder(root);
+    const firstMateOpts: ProjectFirstMateDirectoryOptions = {
+      profileDir: dirname(root),
+      ...options?.dedicatedRoot,
+      ...(options?.lease ? { lease: options.lease } : {}),
+    };
+    const [accessFile, firstMateDirectory] = await Promise.all([
+      ProjectAccessFile.open(root),
+      ProjectFirstMateDirectory.open(firstMateOpts),
+    ]);
     const service = new ProjectService(
       store,
       folder,
@@ -390,7 +416,8 @@ export class ProjectService {
       now,
       inspection.quarantinedProjects,
       buildStorageDiagnostics(inspection),
-      await ProjectAccessFile.open(root),
+      accessFile,
+      firstMateDirectory,
     );
     await service.recoverHandoff();
     // Never silently overwrite a truncated/corrupt records.json during snapshot-recovered open.
@@ -1264,9 +1291,11 @@ export class ProjectService {
           renderTeam({ rules: [], decisions: [], routing: [] }),
         );
         await this.folder.put(record.id, 'LEAD.md', renderLead(record, undefined));
+        await this.firstMate.onProjectCreated(record.id, record.name);
         await this.save([record, ...this.records], record.id, requireCurrent);
       } catch (error) {
         if (integration) await removeThreadWorkspace(input.cwd, integration).catch(() => undefined);
+        await this.firstMate.onProjectDeleted(record.id).catch(() => undefined);
         await this.folder.remove(record.id);
         throw error;
       }
@@ -1279,6 +1308,7 @@ export class ProjectService {
       const trimmed = name.trim();
       if (!trimmed) throw new Error('A Project needs a name.');
       const record = await this.replace({ ...this.record(projectId), name: trimmed });
+      await this.firstMate.onProjectRenamed(projectId, trimmed);
       await this.writeLead(record);
       return this.view(record);
     });
@@ -1454,6 +1484,7 @@ export class ProjectService {
         projectId,
       );
       this.claimedWakeIds.delete(projectId);
+      await this.firstMate.onProjectDeleted(projectId);
       await this.folder.remove(projectId);
     });
   }
@@ -3453,30 +3484,4 @@ async function isDirectory(path: string): Promise<boolean> {
     (info) => info.isDirectory(),
     () => false,
   );
-}
-
-/** Keeps what a verified merge was checked against on the evidence just recorded. */
-function anchorEvidence(
-  record: ProjectRecord,
-  conditionId: string,
-  heads: string[],
-  merge: MergeProofInput,
-): ProjectRecord {
-  const { mergeCommit, expectedTargetParent: parent, expectedTargetRef: targetRef } = merge;
-  if (!mergeCommit) return record;
-  return {
-    ...record,
-    conditions: record.conditions?.map((condition) =>
-      condition.id === conditionId
-        ? {
-            ...condition,
-            evidence: condition.evidence.map((entry, index) =>
-              index === condition.evidence.length - 1
-                ? { ...entry, heads, merge: { commit: mergeCommit, parent, targetRef } }
-                : entry,
-            ),
-          }
-        : condition,
-    ),
-  };
 }

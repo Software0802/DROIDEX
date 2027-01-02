@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { errMsg } from '../errors.js';
 import { writeFileAtomically } from '../projects/atomicWrite.js';
 import type { DedicatedNamespace } from './roots.js';
@@ -108,8 +108,34 @@ function migrationDir(dedicatedRoot: string): string {
   return join(dedicatedRoot, MIGRATION_DIR);
 }
 
-export function migrationStatePath(dedicatedRoot: string, namespace: DedicatedNamespace): string {
-  return join(migrationDir(dedicatedRoot), `${namespace}-state.json`);
+export function migrationStatePath(
+  dedicatedRoot: string,
+  namespace: DedicatedNamespace,
+  scope?: string,
+): string {
+  return join(migrationDir(dedicatedRoot), `${namespace}${scope ? `-${scope}` : ''}-state.json`);
+}
+
+/** Deletes a finished or interrupted migration with its backup and staging copies. */
+export async function removeMigration(
+  dedicatedRoot: string,
+  namespace: DedicatedNamespace,
+  scope?: string,
+): Promise<void> {
+  const stateFile = migrationStatePath(dedicatedRoot, namespace, scope);
+  let checkpoint: MigrationCheckpoint<unknown>;
+  try {
+    checkpoint = JSON.parse(await readFile(stateFile, 'utf8')) as MigrationCheckpoint<unknown>;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+    throw error;
+  }
+  for (const kind of ['backup', 'staging'])
+    await rm(
+      join(migrationDir(dedicatedRoot), `${namespace}-${kind}-${basename(checkpoint.runId)}`),
+      { recursive: true, force: true },
+    );
+  await rm(stateFile, { force: true });
 }
 
 /**
@@ -124,9 +150,10 @@ export class StagedMigrator<TPlan> {
   constructor(
     private readonly dedicatedRoot: string,
     private readonly driver: StagedMigrationDriver<TPlan>,
+    scope?: string,
   ) {
     this.workRoot = migrationDir(dedicatedRoot);
-    this.stateFile = migrationStatePath(dedicatedRoot, driver.namespace);
+    this.stateFile = migrationStatePath(dedicatedRoot, driver.namespace, scope);
   }
 
   async readCheckpoint(): Promise<MigrationCheckpoint<TPlan> | undefined> {

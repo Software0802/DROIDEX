@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
-import type { ProjectEvent } from '@droidex/protocol';
+import type { FirstMateMigrationOutcome, ProjectEvent } from '@droidex/protocol';
+import { firstMateMigrationOutcomeSchema } from '@droidex/protocol/wire';
 
 import { writeFileAtomically } from './atomicWrite.js';
 
@@ -15,6 +16,7 @@ export interface PersistedLedgerReceipt {
   projectId?: string;
   path?: string;
   version?: string;
+  migration?: FirstMateMigrationOutcome;
 }
 
 interface LedgerRecord {
@@ -65,6 +67,13 @@ function extractMinimalReceipt(
         path: reply.path,
         version: reply.version,
       };
+    case 'project.memory_migration.result':
+      return {
+        type: reply.type,
+        ok: true,
+        migration: reply.outcome,
+        ...(projectId ? { projectId } : {}),
+      };
     default:
       return {
         type: reply.type,
@@ -72,6 +81,22 @@ function extractMinimalReceipt(
         ...(projectId ? { projectId } : {}),
       };
   }
+}
+
+export function hydrateMigrationReceipt(
+  receipt: PersistedLedgerReceipt,
+  requestId: string,
+): ProjectBridgeReply | undefined {
+  const type = 'project.memory_migration.result';
+  if (receipt.type !== type || !receipt.ok) return undefined;
+  return receipt.migration
+    ? { type, requestId, ok: true, outcome: receipt.migration }
+    : {
+        type,
+        requestId,
+        ok: false,
+        error: 'The migration receipt is unavailable. Refresh Project Memory.',
+      };
 }
 
 function defaultHydrateReceipt(
@@ -86,6 +111,8 @@ function defaultHydrateReceipt(
       error: receipt.error ?? 'Projects command failed.',
     };
   }
+  const migration = hydrateMigrationReceipt(receipt, requestId);
+  if (migration) return migration;
   if (receipt.type === 'project.file.result') {
     return {
       type: 'project.file.result',
@@ -107,6 +134,7 @@ function parseReceipt(value: unknown): PersistedLedgerReceipt | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const candidate = value as Record<string, unknown>;
   if (typeof candidate.type !== 'string' || typeof candidate.ok !== 'boolean') return undefined;
+  const migration = firstMateMigrationOutcomeSchema.safeParse(candidate.migration);
   return {
     type: candidate.type as ProjectBridgeReply['type'],
     ok: candidate.ok,
@@ -114,6 +142,7 @@ function parseReceipt(value: unknown): PersistedLedgerReceipt | undefined {
     ...(typeof candidate.projectId === 'string' ? { projectId: candidate.projectId } : {}),
     ...(typeof candidate.path === 'string' ? { path: candidate.path } : {}),
     ...(typeof candidate.version === 'string' ? { version: candidate.version } : {}),
+    ...(migration.success ? { migration: migration.data } : {}),
   };
 }
 

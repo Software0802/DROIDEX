@@ -1,6 +1,14 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion, type DragControls } from 'framer-motion';
-import { Folder, FolderOpen, GripVertical, Minus, SquarePen, WifiOff } from '@droidex/icons';
+import {
+  Ellipsis,
+  Folder,
+  FolderOpen,
+  GripVertical,
+  Minus,
+  SquarePen,
+  WifiOff,
+} from '@droidex/icons';
 import { Spinner } from './ui/Spinner';
 import { Tooltip } from './ui/Tooltip';
 import { Menu } from './ui/Menu';
@@ -53,6 +61,8 @@ export function SidebarWorkspaceRow({
   rowTestId,
   onToggle,
   onNewChat,
+  onRemoteOpenProject,
+  onRemoteNewChat,
   onRemove,
   dragControls,
   onMove,
@@ -73,6 +83,8 @@ export function SidebarWorkspaceRow({
   rowTestId?: string;
   onToggle: () => void;
   onNewChat?: () => void;
+  onRemoteOpenProject?: () => void;
+  onRemoteNewChat?: () => void;
   onRemove?: () => void;
   dragControls?: DragControls;
   onMove?: (step: -1 | 1) => void;
@@ -80,6 +92,8 @@ export function SidebarWorkspaceRow({
   children: ReactNode;
 }) {
   const rowButtonRef = useRef<HTMLButtonElement>(null);
+  const remoteMenuRef = useRef<HTMLButtonElement>(null);
+  const [remoteMenuOpen, setRemoteMenuOpen] = useState(false);
   const [menuPoint, setMenuPoint] = useState<AnchorPoint | null>(null);
   const closeMenu = useCallback(() => {
     setMenuPoint(null);
@@ -175,8 +189,39 @@ export function SidebarWorkspaceRow({
             </button>
           </Tooltip>
         )}
+        {readOnly && onRemoteOpenProject && onRemoteNewChat && (
+          <Tooltip label={`${name} workspace actions`}>
+            <button
+              ref={remoteMenuRef}
+              type="button"
+              aria-label={`${name} workspace actions`}
+              aria-haspopup="menu"
+              aria-expanded={remoteMenuOpen}
+              onClick={() => setRemoteMenuOpen(true)}
+              className="flex size-control-sm shrink-0 items-center justify-center rounded-md text-muted hover:text-primary"
+            >
+              <Ellipsis className="size-icon-md" />
+            </button>
+          </Tooltip>
+        )}
       </div>
       {children}
+      {readOnly && onRemoteOpenProject && onRemoteNewChat && (
+        <Menu
+          open={remoteMenuOpen}
+          onClose={() => setRemoteMenuOpen(false)}
+          anchorRef={remoteMenuRef}
+          label={`${name} workspace actions`}
+          width={MENU_WIDTH}
+        >
+          <Menu.Item icon={FolderOpen} onSelect={onRemoteOpenProject}>
+            Open project
+          </Menu.Item>
+          <Menu.Item icon={SquarePen} onSelect={onRemoteNewChat}>
+            New chat here
+          </Menu.Item>
+        </Menu>
+      )}
       {!readOnly && onRemove && (
         <Menu
           open={menuPoint !== null}

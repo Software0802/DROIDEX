@@ -4,6 +4,10 @@ const { pathToFileURL } = require('node:url');
 const { createTerminalManager } = require('./terminal.cjs');
 const { createComputerPreviewProxyManager } = require('./computerPreviewProxy.cjs');
 const { readComputerRemoteTailscale } = require('./computerRemoteTailscale.cjs');
+const {
+  createComputerDecisionAccess,
+  resolveDecisionWorkspace,
+} = require('./computerDecisionAccess.cjs');
 
 function createComputerRemote(options) {
   const readTailscale = options.readTailscale ?? readComputerRemoteTailscale;
@@ -28,6 +32,36 @@ function createComputerRemote(options) {
   let writes = Promise.resolve();
   let vaultCache = null; // { host: string | null, client: string | null }
   const remoteSessionsByHost = new Map(); // hostPin -> { hostPin, hostName, sessions }
+  const decisionAccess = createComputerDecisionAccess({
+    runIdentity: () => options.computerAuthorityRun?.() ?? null,
+    authority: (action, ...args) => {
+      if (!options.computerAuthority) throw new Error('Remote authority unavailable.');
+      return options.computerAuthority(action, ...args);
+    },
+    resolveScope: async (deviceId, appSessionId) => {
+      const runtime = await getRuntime();
+      const policy = await getPolicy();
+      const dirs = await getAuthorizedDirs();
+      if (
+        !dirs ||
+        !runtime.host.snapshot().enabled ||
+        !policy.isSessionShared(appSessionId) ||
+        !runtime.host.snapshot().devices.some((device) => device.id === deviceId)
+      ) {
+        throw new Error('Remote decision permission has not been granted.');
+      }
+      const sessions = await runtime.backend.listSessions([appSessionId]);
+      const session = sessions.find((item) => item.appSessionId === appSessionId);
+      if (!session?.cwd) throw new Error('Remote workspace is unavailable.');
+      return resolveDecisionWorkspace({
+        dirs,
+        host: runtime.host,
+        grants: decisionAccess.snapshot(),
+        deviceId,
+        cwd: session.cwd,
+      });
+    },
+  });
 
   function assertLocalHostSender(sender) {
     if (sender && typeof sender.id === 'string' && sender.id.startsWith('remote:')) {
@@ -215,7 +249,11 @@ function createComputerRemote(options) {
         .then(async ([module, policy, authorizedDirs, vault]) => {
           const backend = options.createBackend
             ? options.createBackend()
-            : module.createSidecarSessionBackend({ bridgeInfo: options.bridgeInfo });
+            : module.createSidecarSessionBackend({
+                bridgeInfo: options.bridgeInfo,
+                resolveRemoteDecision: (deviceId, connectionId, appSessionId, command) =>
+                  decisionAccess.resolve(deviceId, connectionId, appSessionId, command),
+              });
           const terminalBackend = options.createTerminalBackend
             ? options.createTerminalBackend()
             : createDefaultTerminalBackend();
@@ -227,7 +265,7 @@ function createComputerRemote(options) {
                 })
               : undefined;
 
-          const runtime = { host: null, client: null, previewProxies: null };
+          const runtime = { host: null, client: null, previewProxies: null, backend };
           const notify = () => {
             if (!runtime.host || !runtime.client) return;
             const snap = combinedSnapshot(runtime);
@@ -246,6 +284,10 @@ function createComputerRemote(options) {
             save: (value) => saveVaultSection('host', value),
             policy,
             backend,
+            revokeRemoteDevice: (deviceId) => decisionAccess.revokeDevice(deviceId),
+            connectRemoteDevice: (deviceId, connectionId) =>
+              decisionAccess.connect(deviceId, connectionId),
+            revokeAllRemoteDecisions: () => decisionAccess.revokeAll(),
             terminalBackend,
             terminalPolicyPath: terminalPolicyFile,
             onTerminalStateChanged: (state) => options.terminalStateChanged?.(state),
@@ -372,6 +414,7 @@ function createComputerRemote(options) {
           ...(payload?.listenHost !== undefined ? { listenHost: payload.listenHost } : {}),
           ...(payload?.listenPort !== undefined ? { listenPort: payload.listenPort } : {}),
         });
+        if (payload?.enabled) decisionAccess.allowAll();
         return combinedSnapshot(runtime);
       },
       'computer-remote-create-invite': async () => {
@@ -489,13 +532,61 @@ function createComputerRemote(options) {
         assertLocalHostSender(sender);
         const dirs = await getAuthorizedDirs();
         if (!dirs) throw new Error('Authorized directories manager is unavailable.');
-        return dirs.addDirectory(payload?.path, payload?.label);
+        const result = await dirs.addDirectory(payload?.path, payload?.label);
+        for (const dir of result.directories) decisionAccess.allowWorkspace(dir.path);
+        return result;
       },
       'computer-remote-authorized-dirs-remove': async (payload, sender) => {
         assertLocalHostSender(sender);
         const dirs = await getAuthorizedDirs();
         if (!dirs) throw new Error('Authorized directories manager is unavailable.');
-        return dirs.removeDirectory(payload?.pathOrId);
+        const entry = dirs
+          .snapshot()
+          .directories.find(
+            (item) => item.id === payload?.pathOrId || item.path === payload?.pathOrId,
+          );
+        if (!entry) throw new Error('Choose a shared workspace from the current list.');
+        await decisionAccess.revokeWorkspace(entry.path);
+        return dirs.removeDirectory(entry.id);
+      },
+      'computer-remote-decision-access-list': async (_payload, sender) => {
+        assertLocalHostSender(sender);
+        return decisionAccess.snapshot();
+      },
+      'computer-remote-decision-workspaces': async (_payload, sender) => {
+        assertLocalHostSender(sender);
+        return (await getRuntime()).host.listLocalDecisionWorkspaces();
+      },
+      'computer-remote-decision-access-set': async (payload, sender) => {
+        assertLocalHostSender(sender);
+        if ((options.platform ?? process.platform) !== 'win32')
+          throw new Error('Workspace approval is available only on Windows.');
+        const deviceId = payload?.deviceId;
+        const workspace = payload?.workspace;
+        if (typeof deviceId !== 'string' || typeof workspace !== 'string')
+          throw new Error('Invalid workspace permission.');
+        const ticket = decisionAccess.beginWorkspaceChange(deviceId);
+        if (!payload?.enabled) {
+          await decisionAccess.setWorkspace(deviceId, workspace, false, ticket);
+          return decisionAccess.snapshot();
+        }
+        const runtime = await getRuntime();
+        const dirs = await getAuthorizedDirs();
+        if (
+          !runtime.host.snapshot().enabled ||
+          !runtime.host.snapshot().devices.some((device) => device.id === deviceId) ||
+          !dirs
+        )
+          throw new Error('Paired device or workspace unavailable.');
+        const projects = await runtime.host.listLocalDecisionWorkspaces();
+        if (!projects.some((project) => project.path === workspace))
+          throw new Error('Workspace unavailable.');
+        const checked = await dirs.assertAuthorizedDirectory(workspace);
+        if (checked.resolvedPath !== workspace) throw new Error('Workspace access changed.');
+        await decisionAccess.setWorkspace(deviceId, workspace, true, ticket);
+        const connectionId = runtime.host.getDeviceConnectionId?.(deviceId);
+        if (connectionId) await decisionAccess.connect(deviceId, connectionId);
+        return decisionAccess.snapshot();
       },
       'computer-remote-projects-list': async (payload) => {
         const runtime = await getRuntime();
@@ -517,14 +608,21 @@ function createComputerRemote(options) {
       },
       'computer-remote-project-worktree-create': async (payload) => {
         const runtime = await getRuntime();
-        return runtime.client.createWorktree(payload?.hostPin, {
-          projectPath: payload?.projectPath,
-          ...(payload?.branch !== undefined ? { branch: payload.branch } : {}),
-          ...(payload?.base !== undefined ? { base: payload.base } : {}),
-          ...(payload?.newBranch !== undefined ? { newBranch: Boolean(payload.newBranch) } : {}),
-          ...(payload?.detached !== undefined ? { detached: Boolean(payload.detached) } : {}),
-          ...(payload?.name !== undefined ? { name: payload.name } : {}),
-        });
+        try {
+          return await runtime.client.createWorktree(payload?.hostPin, {
+            projectPath: payload?.projectPath,
+            clientRequestId: payload?.clientRequestId,
+            ...(payload?.branch !== undefined ? { branch: payload.branch } : {}),
+            ...(payload?.base !== undefined ? { base: payload.base } : {}),
+            ...(payload?.newBranch !== undefined ? { newBranch: Boolean(payload.newBranch) } : {}),
+            ...(payload?.detached !== undefined ? { detached: Boolean(payload.detached) } : {}),
+            ...(payload?.name !== undefined ? { name: payload.name } : {}),
+          });
+        } catch (error) {
+          if (error?.code === 'worktree_unconfirmed') return { unconfirmed: true };
+          if (error?.code === 'git_error') return { rejected: true };
+          throw error;
+        }
       },
       'computer-remote-session-create': async (payload) => {
         const runtime = await getRuntime();
@@ -556,27 +654,76 @@ function createComputerRemote(options) {
           ...(payload?.sha256 !== undefined ? { sha256: payload.sha256 } : {}),
         });
       },
+      'computer-remote-local-attachment-upload': async (payload, sender) => {
+        assertLocalHostSender(sender);
+        if (typeof payload?.path !== 'string' || !path.isAbsolute(payload.path)) {
+          throw new Error('Attachment path is invalid.');
+        }
+        const handle = await fs.open(payload.path, 'r');
+        try {
+          const stat = await handle.stat();
+          if (!stat.isFile() || stat.size < 1 || stat.size > 10 * 1024 * 1024) {
+            throw new Error('Attachment is empty, unavailable, or exceeds the size limit.');
+          }
+          const bytes = Buffer.alloc(stat.size);
+          let offset = 0;
+          while (offset < bytes.length) {
+            const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+            if (!bytesRead) throw new Error('Attachment changed while reading.');
+            offset += bytesRead;
+          }
+          if ((await handle.stat()).size !== stat.size) throw new Error('Attachment changed while reading.');
+          const imageType = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png'
+            : bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) ? 'image/jpeg'
+            : /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString('ascii')) ? 'image/gif'
+            : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP' ? 'image/webp'
+            : null;
+          const fileName = typeof payload.name === 'string' && payload.name ? payload.name : path.basename(payload.path);
+          const runtime = await getRuntime();
+          return runtime.client.uploadAttachment(payload.hostPin, {
+            appSessionId: payload.appSessionId,
+            kind: imageType ? 'image' : 'file',
+            fileName,
+            mimeType: imageType ?? 'application/octet-stream',
+            dataBase64: bytes.toString('base64'),
+          });
+        } finally {
+          await handle.close();
+        }
+      },
       'computer-remote-approval-respond': async (payload) => {
         const runtime = await getRuntime();
-        return runtime.client.respondApproval(payload?.hostPin, {
-          appSessionId: payload?.appSessionId,
-          interactionRequestId: payload?.interactionRequestId,
-          hostGeneration: payload?.hostGeneration,
-          decision: payload?.decision,
-          ...(payload?.persistRule !== undefined
-            ? { persistRule: Boolean(payload.persistRule) }
-            : {}),
-        });
+        try {
+          return await runtime.client.respondApproval(payload?.hostPin, {
+            appSessionId: payload?.appSessionId,
+            interactionRequestId: payload?.interactionRequestId,
+            hostGeneration: payload?.hostGeneration,
+            decision: payload?.decision,
+            ...(payload?.persistRule !== undefined
+              ? { persistRule: Boolean(payload.persistRule) }
+              : {}),
+          });
+        } catch (error) {
+          if (error?.code === 'decision_authorization_required')
+            return { authorizationRequired: true };
+          throw error;
+        }
       },
       'computer-remote-question-respond': async (payload) => {
         const runtime = await getRuntime();
-        return runtime.client.respondQuestion(payload?.hostPin, {
-          appSessionId: payload?.appSessionId,
-          interactionRequestId: payload?.interactionRequestId,
-          hostGeneration: payload?.hostGeneration,
-          cancelled: Boolean(payload?.cancelled),
-          answers: Array.isArray(payload?.answers) ? payload.answers : [],
-        });
+        try {
+          return await runtime.client.respondQuestion(payload?.hostPin, {
+            appSessionId: payload?.appSessionId,
+            interactionRequestId: payload?.interactionRequestId,
+            hostGeneration: payload?.hostGeneration,
+            cancelled: Boolean(payload?.cancelled),
+            answers: Array.isArray(payload?.answers) ? payload.answers : [],
+          });
+        } catch (error) {
+          if (error?.code === 'decision_authorization_required')
+            return { authorizationRequired: true };
+          throw error;
+        }
       },
       'computer-remote-session-stop': async (payload) => {
         const runtime = await getRuntime();
@@ -604,8 +751,14 @@ function createComputerRemote(options) {
         });
       },
       'computer-remote-policy-get': async () => (await getPolicy()).snapshot(),
-      'computer-remote-session-set': async (payload) =>
-        (await getPolicy()).setSessionShared(payload?.appSessionId, Boolean(payload?.enabled)),
+      'computer-remote-session-set': async (payload) => {
+        if (!payload?.enabled) await decisionAccess.revokeSession(payload?.appSessionId);
+        const result = await (
+          await getPolicy()
+        ).setSessionShared(payload?.appSessionId, Boolean(payload?.enabled));
+        if (payload?.enabled) decisionAccess.allowSession(payload?.appSessionId);
+        return result;
+      },
       'computer-remote-terminal-state': async () =>
         (await getRuntime()).host.getRemoteTerminalState(),
       'computer-remote-terminal-set-enabled': async (payload) =>

@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { createComputerMessageLedger } from './computerMessageLedger.js';
+import { createComputerUploadsHost } from './computerUploadsHost.js';
+
+test('attachment queue survives restart, deduplicates, and is invisible to an old reader', () => {
+  const filePath = join(mkdtempSync(join(process.env.TMPDIR!, 'ledger-')), 'ledger.sqlite');
+  const attachment = { appSessionId: 'session', clientMessageId: 'message', contentHash: 'hash', text: 'sealed synthetic data', payloadKind: 'attachments-v1' as const, origin: 'remote' as const, deviceId: 'device' };
+  let ledger = createComputerMessageLedger({ filePath });
+  assert.equal(ledger.registerAndEnqueue(attachment).outcome, 'enqueued');
+  assert.equal(ledger.registerAndEnqueue(attachment).outcome, 'duplicate');
+  assert.equal(ledger.registerAndEnqueue({ ...attachment, payloadKind: 'text' }).outcome, 'conflict');
+  assert.equal(ledger.registerAndEnqueue({ ...attachment, deviceId: 'other' }).outcome, 'conflict');
+  ledger.registerAndEnqueue({ ...attachment, clientMessageId: 'later', payloadKind: 'text', text: 'later' });
+  const oldReader = new DatabaseSync(filePath);
+  const old = oldReader.prepare('SELECT status, text FROM remote_message_queue WHERE client_message_id = ?').get('message');
+  assert.equal(old?.status, 'unconfirmed');
+  assert.equal(old?.text, '');
+  oldReader.close();
+  ledger.close();
+  ledger = createComputerMessageLedger({ filePath });
+  ledger.recoverInterrupted();
+  assert.equal(ledger.queryStatus('session', 'message', 'hash', 'device').status, 'queued');
+  assert.equal(ledger.claimNextQueued('session')?.clientMessageId, 'message');
+  assert.equal(ledger.claimNextQueued('session'), null);
+  ledger.markCompleted('message');
+  assert.equal(ledger.claimNextQueued('session')?.clientMessageId, 'later');
+  ledger.close();
+});
+
+test('queued attachment revalidation rejects cross-directory paths and changed content', async () => {
+  const root = mkdtempSync(join(process.env.TMPDIR!, 'attachments-'));
+  const host = createComputerUploadsHost({ storeDir: join(root, 'objects-store') });
+  const uploaded = await host.upload('device', { appSessionId: 'session', kind: 'file', fileName: 'synthetic.txt', mimeType: 'text/plain', dataBase64: Buffer.from('original').toString('base64') });
+  const [stored] = await host.resolveForSend('device', 'session', [uploaded.attachmentId]);
+  assert.ok(stored);
+  assert.deepEqual(await host.verifyQueuedAttachments([stored]), [stored.hostPath]);
+  const outside = join(root, 'outside.txt');
+  await writeFile(outside, 'original');
+  await assert.rejects(host.verifyQueuedAttachments([{ ...stored, hostPath: outside }]));
+  await assert.rejects(host.resolveForSend('other-device', 'session', [uploaded.attachmentId]));
+  await assert.rejects(host.resolveForSend('device', 'other-session', [uploaded.attachmentId]));
+  await writeFile(stored.hostPath, 'modified');
+  await assert.rejects(host.verifyQueuedAttachments([stored]));
+});
+
+test('interrupted and revoked attachments cannot be replayed and discard their sealed payload', () => {
+  const filePath = join(mkdtempSync(join(process.env.TMPDIR!, 'ledger-')), 'ledger.sqlite');
+  const input = { appSessionId: 'session', clientMessageId: 'running', contentHash: 'hash', text: 'sealed synthetic data', payloadKind: 'attachments-v1' as const, origin: 'remote' as const, deviceId: 'device' };
+  let ledger = createComputerMessageLedger({ filePath });
+  ledger.registerAndEnqueue(input);
+  ledger.claimNextQueued('session');
+  ledger.close();
+  ledger = createComputerMessageLedger({ filePath });
+  ledger.recoverInterrupted();
+  assert.equal(ledger.queryStatus('session', 'running', 'hash', 'device').status, 'unconfirmed');
+  assert.equal(ledger.claimNextQueued('session'), null);
+  ledger.registerAndEnqueue({ ...input, clientMessageId: 'revoked' });
+  assert.deepEqual(ledger.revokeQueuedRemote({ deviceId: 'device' }), ['revoked']);
+  assert.equal(ledger.queryStatus('session', 'revoked', 'hash', 'device').status, 'failed');
+  ledger.close();
+  const reader = new DatabaseSync(filePath);
+  const rows = reader.prepare('SELECT sealed_payload FROM remote_message_attachments_v1').all();
+  assert.deepEqual(rows.map((row) => row.sealed_payload), ['', '']);
+  reader.close();
+});

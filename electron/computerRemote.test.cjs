@@ -95,6 +95,7 @@ export function createComputerAuthorizedDirs({ filePath, onChanged }) {
       return snap();
     },
     snapshot: snap,
+    async assertAuthorizedDirectory(dirPath) { const entry = directories.find((dir) => dir.path === dirPath); if (!entry) throw new Error('not authorized'); return { root: entry, resolvedPath: entry.path }; },
     async addDirectory(dirPath, label) {
       await this.load();
       directories = [...directories, { id: 'dir-' + String(directories.length + 1), path: dirPath, label: label || dirPath, addedAt: 1 }];
@@ -136,6 +137,8 @@ export async function createComputerRemoteHost({ load, save, policy, changed }) 
   });
   return {
     snapshot: snap,
+    async listLocalDecisionWorkspaces() { return [{ rootId: 'dir-1', rootPath: '/dev/projects', path: '/dev/projects', name: 'Projects', isGitRepo: true }]; },
+    getDeviceConnectionId() { return undefined; },
     revokeSessionImmediately() {},
     async resume() {
       await policy.setMasterEnabled(state.enabled);
@@ -216,7 +219,7 @@ export async function createComputerRemoteClient({ load, save, changed, onSessio
     async listProjects() { return { authorizedDirs: [], projects: [{ rootId: 'r1', rootPath: '/dev', path: '/dev/app', name: 'app', isGitRepo: true }] }; },
     async getProjectBranches(_hostPin, projectPath) { return { projectPath, isGitRepo: true, currentBranch: 'main', detached: false, localBranches: [], remoteBranches: [], worktrees: [] }; },
     async checkoutBranch(_hostPin, input) { return { projectPath: input.projectPath, currentBranch: input.branch, detached: false, ok: true }; },
-    async createWorktree(_hostPin, input) { return { projectPath: input.projectPath, worktreePath: input.projectPath + '/.worktrees/wt', branch: input.branch }; },
+    async createWorktree(_hostPin, input) { if (input.clientRequestId === 'uncertain') { const error = new Error('uncertain'); error.code = 'worktree_unconfirmed'; throw error; } return { projectPath: input.projectPath, worktreePath: input.projectPath + '/.worktrees/wt', branch: input.clientRequestId }; },
     async createSession(_hostPin, input) { return { clientRequestId: input.clientRequestId, session: { appSessionId: 'win-new', title: input.title || 'New', cwd: input.cwd, provider: 'codex', phase: 'intake', createdAt: 1, updatedAt: 1 }, deduplicated: false }; },
     async uploadAttachment(_hostPin, input) { return { attachmentId: 'att-1', fileName: input.fileName, mimeType: input.mimeType, kind: input.kind, sizeBytes: 4, sha256: 'a'.repeat(64) }; },
     async respondApproval(_hostPin, input) { return { appSessionId: input.appSessionId, interactionRequestId: input.interactionRequestId, applied: true, alreadySettled: false, settlement: { requestId: input.interactionRequestId, appSessionId: input.appSessionId, hostGeneration: input.hostGeneration, status: 'settled', settledBy: 'remote', decision: input.decision, settledAt: 1 } }; },
@@ -465,6 +468,14 @@ test('computerRemote A4 IPC guards local-only authorized dirs against remote sen
   // Remote sender MUST be rejected from adding/removing authorized dirs or calling host-local approval resolution.
   const remoteSender = { id: 'remote:peer-1' };
   await assert.rejects(
+    () => handlers.get('computer-remote-local-attachment-upload')({ path: path.join(dir, 'synthetic.txt') }, remoteSender),
+    /locally on the host/i,
+  );
+  const syntheticAttachment = path.join(dir, 'synthetic.txt');
+  await fs.writeFile(syntheticAttachment, 'synthetic');
+  const uploadedLocal = await handlers.get('computer-remote-local-attachment-upload')({ hostPin: 'host-pin', appSessionId: 's1', path: syntheticAttachment });
+  assert.equal(uploadedLocal.fileName, 'synthetic.txt');
+  await assert.rejects(
     () =>
       handlers.get('computer-remote-authorized-dirs-add')(
         { path: '/evil', label: 'Evil' },
@@ -485,6 +496,22 @@ test('computerRemote A4 IPC guards local-only authorized dirs against remote sen
       ),
     /locally on the host/i,
   );
+  await assert.rejects(
+    () => handlers.get('computer-remote-decision-workspaces')({}, remoteSender),
+    /locally on the host/i,
+  );
+  await assert.rejects(
+    () => handlers.get('computer-remote-decision-access-list')({}, remoteSender),
+    /locally on the host/i,
+  );
+  await assert.rejects(
+    () =>
+      handlers.get('computer-remote-decision-access-set')(
+        { deviceId: 'dev-1', workspace: '/dev/projects', enabled: true },
+        remoteSender,
+      ),
+    /locally on the host/i,
+  );
 
   // Local sender succeeds and persists authorized dirs.
   const added = await handlers.get('computer-remote-authorized-dirs-add')({
@@ -501,6 +528,20 @@ test('computerRemote A4 IPC guards local-only authorized dirs against remote sen
   // Client A4 IPC handlers route cleanly.
   const projects = await handlers.get('computer-remote-projects-list')({ hostPin: 'host-pin' });
   assert.equal(projects.projects[0].name, 'app');
+  const worktree = await handlers.get('computer-remote-project-worktree-create')({
+    hostPin: 'host-pin',
+    projectPath: '/dev/app',
+    clientRequestId: 'stable',
+  });
+  assert.equal(worktree.branch, 'stable');
+  assert.deepEqual(
+    await handlers.get('computer-remote-project-worktree-create')({
+      hostPin: 'host-pin',
+      projectPath: '/dev/app',
+      clientRequestId: 'uncertain',
+    }),
+    { unconfirmed: true },
+  );
   const created = await handlers.get('computer-remote-session-create')({
     hostPin: 'host-pin',
     clientRequestId: 'cr-1',
@@ -527,4 +568,37 @@ test('computerRemote A4 IPC guards local-only authorized dirs against remote sen
     hostPin: 'host-pin',
     appSessionId: 'win-new',
   });
+});
+
+test('failed session-sharing save cannot restore remote approval access after restart', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-decision-restart-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const hostModule = await writeStubHostModule(dir);
+  const run = {};
+  function createInstance() {
+    const handlers = new Map();
+    const remote = createComputerRemote({ app: { getPath: () => dir }, safeStorage: makeSafeStorage({ backend: 'dpapi' }), hostModule, platform: 'win32', computerAuthorityRun: () => run, computerAuthority: async () => undefined });
+    remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
+    return { remote, handlers };
+  }
+  let instance = createInstance();
+  await instance.handlers.get('computer-remote-set-enabled')({ enabled: true });
+  await instance.handlers.get('computer-remote-decide')({ pendingId: 'dev-1', approved: true });
+  await instance.handlers.get('computer-remote-authorized-dirs-add')({ path: '/dev/projects', label: 'Projects' });
+  await instance.handlers.get('computer-remote-session-set')({ appSessionId: 'session', enabled: true });
+  const access = await instance.handlers.get('computer-remote-decision-access-set')({ deviceId: 'dev-1', workspace: '/dev/projects', enabled: true });
+  assert.equal(access.length, 1);
+  const policyFile = path.join(dir, 'remote-session-policy.json');
+  const backup = path.join(dir, 'synthetic-policy-before-failure.json');
+  await fs.rename(policyFile, backup);
+  await fs.mkdir(policyFile);
+  await assert.rejects(instance.handlers.get('computer-remote-session-set')({ appSessionId: 'session', enabled: false }));
+  await fs.rmdir(policyFile);
+  await fs.rename(backup, policyFile);
+  await instance.remote.close();
+  instance = createInstance();
+  t.after(() => instance.remote.close());
+  await instance.remote.resume();
+  assert.equal((await instance.handlers.get('computer-remote-policy-get')()).sessions.session, true);
+  assert.deepEqual(await instance.handlers.get('computer-remote-decision-access-list')(), []);
 });

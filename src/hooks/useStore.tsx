@@ -455,6 +455,7 @@ export interface AppState {
     cwd: string;
     executionMode: ChatExecutionMode;
     branch?: string;
+    remote?: { hostPin: string; hostName: string; projectName: string; view?: 'project' | 'new' };
     /**
      * A design draft: its chat attaches to this canvas, or to a new one when
      * `canvasId` is null. It travels with the draft's tab (spec §4).
@@ -735,6 +736,7 @@ export type Action =
       cwd: string;
       executionMode: ChatExecutionMode;
       branch?: string;
+      remote?: { hostPin: string; hostName: string; projectName: string; view?: 'project' | 'new' };
       // Absent for an ordinary New chat, which starts with no canvas at all.
       canvas?: CanvasDraft;
     }

@@ -349,14 +349,18 @@ interface ComputerApprovalBackend {
     requestId: string,
     outcome: string,
     signal?: AbortSignal,
-  ): Promise<void>;
+    deviceId?: string,
+    connectionId?: string,
+  ): Promise<'applied' | 'unavailable' | 'rejected'>;
   respondToQuestion?(
     appSessionId: string,
     requestId: string,
     cancelled: boolean,
     answers: RemoteQuestionAnswer[],
     signal?: AbortSignal,
-  ): Promise<void>;
+    deviceId?: string,
+    connectionId?: string,
+  ): Promise<'applied' | 'unavailable' | 'rejected'>;
 }
 
 interface ComputerApprovalHostOptions {
@@ -388,7 +392,7 @@ interface ComputerApprovalHost {
     handled: boolean;
   };
   respondApprovalRemote(
-    actor: { deviceId: string; deviceName: string },
+    actor: { deviceId: string; deviceName: string; connectionId?: string },
     params: {
       appSessionId: string;
       interactionRequestId: string;
@@ -408,7 +412,7 @@ interface ComputerApprovalHost {
     signal?: AbortSignal,
   ): Promise<RemoteInteractionRespondResult>;
   respondQuestionRemote(
-    actor: { deviceId: string; deviceName: string },
+    actor: { deviceId: string; deviceName: string; connectionId?: string },
     params: {
       appSessionId: string;
       interactionRequestId: string;
@@ -948,6 +952,7 @@ export function createComputerApprovalHost(
           kind: 'remote';
           deviceId: string;
           deviceName: string;
+          connectionId?: string;
           hostGeneration: string;
           persistRule?: boolean;
         }
@@ -1051,13 +1056,18 @@ export function createComputerApprovalHost(
         : mapLocalDecisionToSidecarOutcome(decision);
 
     const settlingPromise = (async (): Promise<RemoteInteractionSettlement> => {
-      if (options.backend.respondToApproval) {
-        await options.backend.respondToApproval(
+      if (!options.backend.respondToApproval) throw new Error('Approval backend unavailable.');
+      {
+        const result = await options.backend.respondToApproval(
           appSessionId,
           interactionRequestId,
           sidecarOutcome,
           signal,
-        );
+          caller.kind === 'remote' ? caller.deviceId : undefined,
+          caller.kind === 'remote' ? caller.connectionId : undefined,
+        ).catch((error: unknown) => { if (error && typeof error === 'object' && 'code' in error && error.code === 'decision_authorization_required') throw new ComputerApprovalError('decision_authorization_required', 'On Windows, open Remote settings and enable Approve requests for this device and workspace.'); throw new ComputerApprovalError('interaction_unconfirmed', 'The host could not confirm the decision.'); });
+        if (result === 'unavailable') throw new ComputerApprovalError('interaction_replaced', 'This request is no longer available.');
+        if (result === 'rejected') throw new ComputerApprovalError('interaction_rejected', 'The host rejected the decision.');
       }
       const settlement: RemoteInteractionSettlement = {
         requestId: interactionRequestId,
@@ -1112,7 +1122,7 @@ export function createComputerApprovalHost(
 
   async function settleQuestion(
     caller:
-      | { kind: 'remote'; deviceId: string; deviceName: string; hostGeneration: string }
+      | { kind: 'remote'; deviceId: string; deviceName: string; hostGeneration: string; connectionId?: string }
       | { kind: 'host'; actorName: string },
     appSessionId: string,
     interactionRequestId: string,
@@ -1195,14 +1205,19 @@ export function createComputerApprovalHost(
 
     record.state = 'settling';
     const settlingPromise = (async (): Promise<RemoteInteractionSettlement> => {
-      if (options.backend.respondToQuestion) {
-        await options.backend.respondToQuestion(
+      if (!options.backend.respondToQuestion) throw new Error('Question backend unavailable.');
+      {
+        const result = await options.backend.respondToQuestion(
           appSessionId,
           interactionRequestId,
           cancelled,
           answers,
           signal,
-        );
+          caller.kind === 'remote' ? caller.deviceId : undefined,
+          caller.kind === 'remote' ? caller.connectionId : undefined,
+        ).catch((error: unknown) => { if (error && typeof error === 'object' && 'code' in error && error.code === 'decision_authorization_required') throw new ComputerApprovalError('decision_authorization_required', 'On Windows, open Remote settings and enable Approve requests for this device and workspace.'); throw new ComputerApprovalError('interaction_unconfirmed', 'The host could not confirm the answer.'); });
+        if (result === 'unavailable') throw new ComputerApprovalError('interaction_replaced', 'This question is no longer available.');
+        if (result === 'rejected') throw new ComputerApprovalError('interaction_rejected', 'The host rejected the answer.');
       }
       const settlement: RemoteInteractionSettlement = {
         requestId: interactionRequestId,
@@ -1356,6 +1371,7 @@ export function createComputerApprovalHost(
           kind: 'remote',
           deviceId: actor.deviceId,
           deviceName: actor.deviceName,
+          connectionId: actor.connectionId,
           hostGeneration: params.hostGeneration,
           persistRule: params.persistRule,
         },
@@ -1383,6 +1399,7 @@ export function createComputerApprovalHost(
           kind: 'remote',
           deviceId: actor.deviceId,
           deviceName: actor.deviceName,
+          connectionId: actor.connectionId,
           hostGeneration: params.hostGeneration,
         },
         params.appSessionId,

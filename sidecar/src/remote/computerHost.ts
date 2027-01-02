@@ -15,6 +15,7 @@ import {
   deriveVerificationCode,
   encodeBase64,
   encodeComputerInvite,
+  encodeComputerMessageContent,
   fingerprint,
   finishHostHello,
   HOST_SEND_LIMITS,
@@ -154,6 +155,8 @@ export interface ComputerSessionBackend {
     requestId: string,
     outcome: string,
     signal?: AbortSignal,
+    deviceId?: string,
+    connectionId?: string,
   ): Promise<'applied' | 'unavailable' | 'rejected'>;
   respondToQuestion?(
     appSessionId: string,
@@ -161,6 +164,8 @@ export interface ComputerSessionBackend {
     cancelled: boolean,
     answers: RemoteQuestionAnswer[],
     signal?: AbortSignal,
+    deviceId?: string,
+    connectionId?: string,
   ): Promise<'applied' | 'unavailable' | 'rejected'>;
   subscribeEvents?(listener: (appSessionId: string, event: unknown) => void): () => void;
   subscribeBackendReset?(listener: (generation: string) => void): () => void;
@@ -258,6 +263,9 @@ export async function createComputerRemoteHost(options: {
   save: (serialized: string) => Promise<void>;
   policy: ComputerSessionPolicy;
   backend: ComputerSessionBackend;
+  revokeRemoteDevice?: (deviceId: string) => Promise<void>;
+  connectRemoteDevice?: (deviceId: string, connectionId: string) => Promise<void>;
+  revokeAllRemoteDecisions?: () => Promise<void>;
   terminalBackend?: ComputerTerminalBackend;
   terminalPolicyPath?: string;
   onTerminalStateChanged?: (state: ComputerRemoteTerminalState) => void;
@@ -387,6 +395,7 @@ export async function createComputerRemoteHost(options: {
           backend: options.backend,
           uploads: options.uploadsHost,
           git: options.git,
+          worktreeRequestFile: options.ledgerPath,
           onSessionsChanged: () => {
             scheduleSessionsBroadcast();
           },
@@ -888,7 +897,7 @@ export async function createComputerRemoteHost(options: {
     }
     device.lastSeenAt = clock();
     device.name = command.deviceName || device.name;
-    authorizePeer(peer, device.id);
+    await authorizePeer(peer, device.id);
     void persist().catch(() => undefined);
     emitChanged();
   }
@@ -1049,10 +1058,16 @@ export async function createComputerRemoteHost(options: {
     sessionsBroadcastTimer.unref();
   }
 
-  function authorizePeer(peer: LivePeer, deviceId: string): void {
-    const authorizedPeers = [...peers.values()].filter(
+  const latestDeviceConnections = new Map<string, string>();
+  async function authorizePeer(peer: LivePeer, deviceId: string): Promise<void> {
+    latestDeviceConnections.set(deviceId, peer.id);
+    const existingPeers = [...peers.values()].filter(
       (item) => item.authorized && !item.dismissed,
     );
+    for (const old of existingPeers) if (old.deviceId === deviceId && old !== peer) dropPeer(old);
+    try { await options.connectRemoteDevice?.(deviceId, peer.id); } catch { /* Viewing and ordinary chat remain available. */ }
+    if (!isPeerAlive(peer) || latestDeviceConnections.get(deviceId) !== peer.id || !state.enabled || !state.devices.some((device) => device.id === deviceId)) { dropPeer(peer); return; }
+    const authorizedPeers = [...peers.values()].filter((item) => item.authorized && !item.dismissed);
     if (authorizedPeers.length >= MAX_AUTHORIZED_PEERS) {
       const oldest =
         authorizedPeers.find((item) => item.deviceId === deviceId) ?? authorizedPeers[0];
@@ -1347,11 +1362,24 @@ export async function createComputerRemoteHost(options: {
     const controller = new AbortController();
     dispatching.set(item.appSessionId, { item, controller });
     try {
-      const text = options.promptStorage ? options.promptStorage.open(item.text) : item.text;
+      const payload = options.promptStorage ? options.promptStorage.open(item.text) : item.text;
+      let text = payload;
+      let fileBlock: { paths: string[]; after: number } | undefined;
+      if (item.payloadKind === 'attachments-v1') {
+        if (!options.promptStorage || !options.uploadsHost) throw new Error('Attachment delivery is unavailable.');
+        const parsed: unknown = JSON.parse(payload);
+        if (!parsed || typeof parsed !== 'object' || !('version' in parsed) || parsed.version !== 1 || !('text' in parsed) || typeof parsed.text !== 'string' || !('attachments' in parsed)) throw new Error('Stored attachment payload is invalid.');
+        const paths = await options.uploadsHost.verifyQueuedAttachments(parsed.attachments);
+        if (!stillAuthorized(item) || controller.signal.aborted || isClosed()) throw new Error('Remote access was revoked before sending.');
+        const formatted = formatPromptWithAttachments(parsed.text, paths);
+        text = formatted.text;
+        fileBlock = formatted.fileBlock;
+      }
       await options.backend.sendMessage(
         item.appSessionId,
         text,
         AbortSignal.any([controller.signal, shutdownController.signal]),
+        ...(fileBlock ? [{ fileBlock }] : []),
       );
       if (!isClosed() && !controller.signal.aborted) ledger.markCompleted(item.clientMessageId);
     } catch (error) {
@@ -1518,10 +1546,6 @@ export async function createComputerRemoteHost(options: {
     command: Extract<ComputerClientMessage, { type: 'session.send' }>,
   ): Promise<void> {
     const { requestId, appSessionId, text, attachmentIds } = command;
-    if (attachmentIds?.length) {
-      sendRequestError(peer, requestId, 'upload_rejected', 'Attachments cannot be queued yet.');
-      return;
-    }
     const controller = new AbortController();
     peer.inFlightReads.set(requestId, { appSessionId, controller });
     try {
@@ -1535,7 +1559,7 @@ export async function createComputerRemoteHost(options: {
           }
           return;
         }
-        const actualHash = sha256Hex(text);
+        const actualHash = sha256Hex(encodeComputerMessageContent(text, attachmentIds));
         if (!command.contentHash || !command.clientMessageId) {
           sendRequestError(
             peer,
@@ -1554,11 +1578,24 @@ export async function createComputerRemoteHost(options: {
           );
           return;
         }
+        const payloadKind = attachmentIds?.length ? 'attachments-v1' : 'text';
+        const prior = ledger.queryStatus(appSessionId, command.clientMessageId, actualHash, peer.deviceId);
+        let payload = '';
+        if (prior.status === 'unknown') {
+          if (payloadKind === 'attachments-v1') {
+            if (!options.uploadsHost || !options.promptStorage || !attachmentIds) throw new Error('Attachment delivery is unavailable.');
+            const resolved = await options.uploadsHost.resolveForSend(peer.deviceId, appSessionId, attachmentIds);
+            if (controller.signal.aborted || !canAccessSession(peer, appSessionId)) throw new Error('Remote access was revoked.');
+            payload = JSON.stringify({ version: 1, text, attachments: resolved.map(({ hostPath, sha256, sizeBytes }) => ({ hostPath, sha256, sizeBytes })) });
+          } else payload = text;
+          payload = options.promptStorage ? options.promptStorage.seal(payload) : payload;
+        }
         return ledger.registerAndEnqueue({
           appSessionId,
           clientMessageId: command.clientMessageId,
           contentHash: actualHash,
-          text: options.promptStorage ? options.promptStorage.seal(text) : text,
+          text: payload,
+          payloadKind,
           origin: 'remote',
           deviceId: peer.deviceId,
         });
@@ -1610,7 +1647,7 @@ export async function createComputerRemoteHost(options: {
       sendRequestError(
         peer,
         requestId,
-        controller.signal.aborted ? 'session_not_shared' : 'failed',
+        controller.signal.aborted ? 'session_not_shared' : errorCodeFrom(error),
         error instanceof Error ? error.message : 'Could not send message.',
       );
     } finally {
@@ -1766,7 +1803,7 @@ export async function createComputerRemoteHost(options: {
     peer: LivePeer,
     command: Extract<ComputerClientMessage, { type: 'project.worktree.create' }>,
   ): Promise<void> {
-    if (!projectsHost) {
+    if (!projectsHost || !peer.deviceId) {
       sendRequestError(
         peer,
         command.requestId,
@@ -1776,7 +1813,7 @@ export async function createComputerRemoteHost(options: {
       return;
     }
     try {
-      const result = await projectsHost.createWorktree(command);
+      const result = await projectsHost.createWorktree(peer.deviceId, command);
       if (!isPeerAuthorized(peer)) return;
       sendMessage(peer, {
         type: 'project.worktree.create.result',
@@ -1907,11 +1944,11 @@ export async function createComputerRemoteHost(options: {
         return;
       }
       const result = await approvalHost.respondApprovalRemote(
-        { deviceId: peer.deviceId ?? 'remote', deviceName: peerDeviceName(peer) },
+        { deviceId: peer.deviceId ?? 'remote', deviceName: peerDeviceName(peer), connectionId: peer.id },
         command,
         controller.signal,
       );
-      if (!isPeerAuthorized(peer)) return;
+      if (controller.signal.aborted || !canAccessSession(peer, command.appSessionId)) return;
       sendMessage(peer, {
         type: 'approval.respond.result',
         requestId: command.requestId,
@@ -1948,11 +1985,11 @@ export async function createComputerRemoteHost(options: {
         return;
       }
       const result = await approvalHost.respondQuestionRemote(
-        { deviceId: peer.deviceId ?? 'remote', deviceName: peerDeviceName(peer) },
+        { deviceId: peer.deviceId ?? 'remote', deviceName: peerDeviceName(peer), connectionId: peer.id },
         command,
         controller.signal,
       );
-      if (!isPeerAuthorized(peer)) return;
+      if (controller.signal.aborted || !canAccessSession(peer, command.appSessionId)) return;
       sendMessage(peer, {
         type: 'question.respond.result',
         requestId: command.requestId,
@@ -2284,6 +2321,19 @@ export async function createComputerRemoteHost(options: {
   sweep.unref();
 
   return {
+    async listLocalDecisionWorkspaces() {
+      if (!projectsHost) throw new Error('Project browsing is unavailable.');
+      return (await projectsHost.listProjects()).projects;
+    },
+    async inspectLocalDecisionWorkspace(workspace: string) {
+      if (!projectsHost) throw new Error('Project browsing is unavailable.');
+      return projectsHost.getProjectBranches(workspace);
+    },
+    getDeviceConnectionId(deviceId: string): string | undefined {
+      const connectionId = latestDeviceConnections.get(deviceId);
+      const peer = connectionId ? peers.get(connectionId) : undefined;
+      return peer && isPeerAuthorized(peer) ? peer.id : undefined;
+    },
     snapshot,
     getHostGeneration: (): string => approvalHost.hostGeneration,
     resolveApprovalLocal(params: {
@@ -2404,7 +2454,10 @@ export async function createComputerRemoteHost(options: {
         }
 
         state.enabled = enabled;
-        if (!enabled) revokeQueuedRemote();
+        if (!enabled) {
+          revokeQueuedRemote();
+          await options.revokeAllRemoteDecisions?.();
+        }
         await options.policy.setMasterEnabled(enabled);
 
         if (enabled) {
@@ -2540,7 +2593,7 @@ export async function createComputerRemoteHost(options: {
         };
         state.devices = [...others, record];
         await persist();
-        authorizePeer(item.peer, record.id);
+        await authorizePeer(item.peer, record.id);
         emitChanged();
         return snapshot();
       });
@@ -2551,6 +2604,7 @@ export async function createComputerRemoteHost(options: {
         // Cut off in memory immediately before awaiting persistence.
         state.devices = state.devices.filter((device) => device.id !== deviceId);
         revokeQueuedRemote({ deviceId });
+        await options.revokeRemoteDevice?.(deviceId);
         terminalHost.onDeviceRevoked(deviceId);
         previewHost.onDeviceRevoked(deviceId);
         options.uploadsHost?.revokeDevice(deviceId);
@@ -2653,6 +2707,7 @@ export async function createComputerRemoteHost(options: {
         clearTimeout(timer);
       }
       ledger.close();
+      if (!options.projectsHost) await projectsHost?.close();
       await writes;
     },
   };
@@ -2665,6 +2720,12 @@ export async function createComputerRemoteHost(options: {
  */
 export function createSidecarSessionBackend(options: {
   bridgeInfo: () => Promise<{ port: number; token: string }>;
+  resolveRemoteDecision?: (
+    deviceId: string,
+    connectionId: string,
+    appSessionId: string,
+    command: Record<string, unknown>,
+  ) => Promise<'applied' | 'unavailable' | 'rejected'>;
 }): ComputerSessionBackend {
   const knownSessions = new Map<string, SharedSessionSummary>();
   const pendingApprovalsBySession = new Map<string, Set<string>>();
@@ -2692,12 +2753,6 @@ export function createSidecarSessionBackend(options: {
     string,
     { appSessionId: string; resolve: () => void; reject: (error: Error) => void }
   >();
-  const interactionWaiters = new Map<string, {
-    appSessionId: string;
-    requestId: string;
-    resolve: (result: 'applied' | 'unavailable' | 'rejected') => void;
-    reject: (error: Error) => void;
-  }>();
   const idleWaiters = new Map<
     string,
     Set<{ resolve: () => void; reject: (error: Error) => void }>
@@ -2958,14 +3013,6 @@ export function createSidecarSessionBackend(options: {
     }
     if (!parsed || typeof parsed !== 'object') return;
     const message = parsed as Record<string, unknown>;
-    if (message.type === 'interaction.respond.result' && typeof message.responseId === 'string') {
-      const waiter = interactionWaiters.get(message.responseId);
-      if (waiter && message.appSessionId === waiter.appSessionId && message.requestId === waiter.requestId &&
-          (message.result === 'applied' || message.result === 'unavailable' || message.result === 'rejected')) {
-        waiter.resolve(message.result);
-      }
-      return;
-    }
     if (message.type === 'events.batch' && Array.isArray(message.events)) {
       if (typeof message.generation === 'string' && message.generation) {
         sidecarGeneration = message.generation;
@@ -3127,8 +3174,6 @@ export function createSidecarSessionBackend(options: {
     historyWaiters.clear();
     for (const waiter of sendWaiters.values()) waiter.reject(new UnconfirmedMessageError(reason));
     sendWaiters.clear();
-    for (const waiter of interactionWaiters.values()) waiter.reject(new UnconfirmedMessageError(reason));
-    interactionWaiters.clear();
     for (const waiters of idleWaiters.values()) {
       for (const waiter of waiters) waiter.reject(error);
     }
@@ -3211,29 +3256,6 @@ export function createSidecarSessionBackend(options: {
         },
       );
     });
-  }
-
-  async function sendInteraction(
-    command: { type: 'approval.respond' | 'question.respond'; appSessionId: string; requestId: string; [key: string]: unknown },
-    signal?: AbortSignal,
-  ): Promise<'applied' | 'unavailable' | 'rejected'> {
-    const ws = await withAbort(ensureSocket(), signal);
-    signal?.throwIfAborted();
-    const responseId = crypto.randomUUID();
-    const pending = new Promise<'applied' | 'unavailable' | 'rejected'>((resolve, reject) => {
-      interactionWaiters.set(responseId, { appSessionId: command.appSessionId, requestId: command.requestId, resolve, reject });
-    });
-    const timer = setTimeout(() => interactionWaiters.get(responseId)?.reject(
-      new UnconfirmedMessageError('The host could not confirm the decision.'),
-    ), 60_000);
-    timer.unref();
-    try {
-      ws.send(JSON.stringify({ ...command, responseId }));
-      return await withAbort(pending, signal);
-    } finally {
-      clearTimeout(timer);
-      interactionWaiters.delete(responseId);
-    }
   }
 
   return {
@@ -3414,8 +3436,11 @@ export function createSidecarSessionBackend(options: {
       requestId: string,
       outcome: string,
       signal?: AbortSignal,
+      deviceId?: string,
+      connectionId?: string,
     ): Promise<'applied' | 'unavailable' | 'rejected'> {
-      return sendInteraction({ type: 'approval.respond', appSessionId, requestId, outcome }, signal);
+      if (!deviceId || !connectionId || !options.resolveRemoteDecision) throw new Error('Remote authority unavailable.');
+      return withAbort(options.resolveRemoteDecision(deviceId, connectionId, appSessionId, { type: 'approval.respond', appSessionId, requestId, outcome }), signal);
     },
 
     async respondToQuestion(
@@ -3424,8 +3449,11 @@ export function createSidecarSessionBackend(options: {
       cancelled: boolean,
       answers: RemoteQuestionAnswer[],
       signal?: AbortSignal,
+      deviceId?: string,
+      connectionId?: string,
     ): Promise<'applied' | 'unavailable' | 'rejected'> {
-      return sendInteraction({ type: 'question.respond', appSessionId, requestId, cancelled, answers }, signal);
+      if (!deviceId || !connectionId || !options.resolveRemoteDecision) throw new Error('Remote authority unavailable.');
+      return withAbort(options.resolveRemoteDecision(deviceId, connectionId, appSessionId, { type: 'question.respond', appSessionId, requestId, cancelled, answers }), signal);
     },
 
     async ensureConnected(): Promise<void> {

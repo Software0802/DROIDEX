@@ -16,6 +16,7 @@ import { UnreadFilterButton } from './UnreadFilterButton';
 import { buildWorkspaceSections, resolveNewChatCwd, type WorkspaceScope } from '../lib/workspaces';
 import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { buildRemoteWorkspaceSections } from '../features/remote/remoteSessions';
+import { useRemoteProjects } from '../features/remote/useRemoteProjects';
 import { SidebarCustomize } from './SidebarCustomize';
 import { useSidebarActivity } from '../hooks/useSidebarActivity';
 import { compareSidebarSessions } from '../lib/sidebarActivity';
@@ -151,6 +152,7 @@ export default function Sidebar({
 }) {
   const dispatch = useStoreDispatch();
   const state = useStoreSelector(selectSidebarState, equalSidebarState);
+  const discoveredRemoteProjects = useRemoteProjects(state.remoteHosts);
   const activeSession = state.activeAppSessionId ? state.sessions[state.activeAppSessionId] : null;
   const searchShortcut = useStoreSelector((current) => current.shortcutBindings.openSearch);
   // A touch device has no keyboard to press the chord with.
@@ -228,6 +230,16 @@ export default function Sidebar({
   const newChat = () => {
     if (activeSession && isRemoteSessionId(activeSession.appSessionId)) {
       startChat('');
+      return;
+    }
+    if (!activeSession && state.draftChat?.remote) {
+      dispatch({
+        type: 'START_CHAT',
+        cwd: state.draftChat.cwd,
+        executionMode: 'worktree',
+        remote: { ...state.draftChat.remote, view: 'new' },
+      });
+      onNavigate?.();
       return;
     }
     startChat(resolveNewChatCwd(activeSession, state.draftChat));
@@ -339,6 +351,16 @@ export default function Sidebar({
     const listed = new Set(rows);
     const localRows = rows.filter((m) => !isRemoteSessionId(m.appSessionId));
     const remoteRows = rows.filter((m) => isRemoteSessionId(m.appSessionId));
+    const remoteByKey = new Map(
+      buildRemoteWorkspaceSections(remoteRows, state.remoteSessions).map((ws) => [
+        ws.key,
+        { ...ws, sessions: [...ws.sessions].sort(compareGroups) },
+      ]),
+    );
+    if (!unreadOnly && filter === 'all') {
+      for (const project of discoveredRemoteProjects)
+        if (!remoteByKey.has(project.key)) remoteByKey.set(project.key, project);
+    }
     return {
       pinnedSessions: pinnedChats(localRows, chatMetadata),
       chatSessions: localRows.filter((m) => !m.cwd && !isChatPinned(chatMetadata[m.appSessionId])),
@@ -348,14 +370,19 @@ export default function Sidebar({
           sessions: ws.sessions.filter((m) => listed.has(m)).sort(compareGroups),
         }))
         .filter((ws) => (!unreadOnly && filter === 'all') || ws.sessions.length > 0),
-      remoteWorkspaces: buildRemoteWorkspaceSections(remoteRows, state.remoteSessions).map(
-        (ws) => ({
-          ...ws,
-          sessions: [...ws.sessions].sort(compareGroups),
-        }),
-      ),
+      remoteWorkspaces: [...remoteByKey.values()],
     };
-  }, [view, rows, sections, chatMetadata, compareGroups, unreadOnly, filter, state.remoteSessions]);
+  }, [
+    view,
+    rows,
+    sections,
+    chatMetadata,
+    compareGroups,
+    unreadOnly,
+    filter,
+    state.remoteSessions,
+    discoveredRemoteProjects,
+  ]);
 
   const withNested = (row: SessionSummary) => [row, ...(nested.get(row.appSessionId) ?? [])];
   // The row a chat is on: its own, or the one it is nested under.
@@ -705,6 +732,20 @@ export default function Sidebar({
                 optionsSlot={setOptionsSlot}
                 onAddWorkspace={pickAndChat}
                 onNewChat={startChat}
+                onRemoteWorkspace={(workspace, view) => {
+                  dispatch({
+                    type: 'START_CHAT',
+                    cwd: workspace.cwd,
+                    executionMode: 'worktree',
+                    remote: {
+                      hostPin: workspace.hostPin,
+                      hostName: workspace.hostName,
+                      projectName: workspace.name,
+                      view,
+                    },
+                  });
+                  onNavigate?.();
+                }}
                 onRemoveWorkspace={(cwd) => {
                   dispatch({ type: 'REMOVE_WORKSPACE', cwd });
                 }}

@@ -14,7 +14,8 @@ import {
 } from 'react';
 import ChatView from '../../components/ChatView';
 import PromptInput from '../../components/PromptInput';
-import { equalNewChatHome, selectNewChatHome } from '../../components/chatViewState';
+import { equalNewChatHome, selectNewChatHome, shownDraft } from '../../components/chatViewState';
+import { RemoteWorkspacePage } from '../remote/RemoteWorkspacePage';
 import { NewChatStarters } from '../../components/NewChatHome';
 import { ComposerHeight } from '../../components/composer/ComposerHeight';
 import {
@@ -158,6 +159,10 @@ const TilePane = memo(function TilePane({
     equalNewChatHome,
   );
   const settingsOpen = useStoreSelector((current) => current.settingsOpen);
+  const remoteDraft = useStoreSelector((current) => {
+    const draft = appSessionId === null ? shownDraft(current, tileId) : null;
+    return draft?.remote ? draft : null;
+  });
   const [starterPreview, setStarterPreview] = useState<string | null>(null);
   const designHome = home?.kind === 'design';
   const homePlaceholder =
@@ -189,6 +194,13 @@ const TilePane = memo(function TilePane({
       </div>
     );
   }
+  if (remoteDraft)
+    return (
+      <>
+        <div data-electron-drag-region={tile?.atTop ?? true} className="window-strip" />
+        <RemoteWorkspacePage draft={remoteDraft} focused={focused} />
+      </>
+    );
   // Under an expanded browser only the composer shows; the transcript keeps
   // its place, hidden, so the same composer and its draft stay mounted.
   return (

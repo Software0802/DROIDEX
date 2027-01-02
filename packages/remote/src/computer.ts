@@ -375,8 +375,12 @@ const CONTENT_HASH_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_SEND_TEXT_CHARS = 512_000;
 const MAX_HISTORY_LIMIT = 1_600;
 
-export async function hashComputerMessageContent(text: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)));
+export function encodeComputerMessageContent(text: string, attachmentIds?: readonly string[]): string {
+  return attachmentIds?.length ? JSON.stringify(['attachments-v1', text, attachmentIds]) : text;
+}
+
+export async function hashComputerMessageContent(text: string, attachmentIds?: readonly string[]): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(encodeComputerMessageContent(text, attachmentIds))));
   let hex = '';
   for (const byte of digest) {
     hex += byte.toString(16).padStart(2, '0');

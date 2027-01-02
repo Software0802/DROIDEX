@@ -188,6 +188,112 @@ async function pairHostAndClient(
   return { hostPin: pairing.hostPin, deviceId: pendingItem.deviceId };
 }
 
+test('continuing chat sends a synthetic attachment once through the durable ledger', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-attachment-ledger-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const signal = createSignal();
+  const gate = createDeferred();
+  const started = createDeferred();
+  const delivered: string[] = [];
+  const backend: ComputerSessionBackend = {
+    async listSessions() { return [{ appSessionId: 'chat', title: 'Synthetic', cwd: root, provider: 'codex', phase: 'running', createdAt: 1, updatedAt: 1 }]; },
+    async hasKnownSession(id) { return id === 'chat'; },
+    async loadHistory() { return { transcripts: [] }; },
+    async sendMessage(_id, text, _signal, options) {
+      assert.equal(options?.fileBlock?.paths.length, 1);
+      if (text.includes('late rejection')) throw new Error('Synthetic backend refusal');
+      delivered.push(await fs.readFile(options!.fileBlock!.paths[0]!, 'utf8'));
+      started.resolve();
+      await gate.promise;
+    },
+  };
+  const policy = createComputerSessionPolicy({ filePath: path.join(root, 'policy.json') });
+  const vault = createMemoryVault();
+  const host = await createComputerRemoteHost({
+    load: vault.load, save: vault.save, policy, backend,
+    uploadsHost: createComputerUploadsHost({ storeDir: path.join(root, 'uploads') }),
+    ledgerPath: path.join(root, 'ledger.sqlite'), defaultListenPort: 4166,
+    promptStorage: { seal: (text) => Buffer.from(text).toString('base64'), open: (text) => Buffer.from(text, 'base64').toString() },
+    changed: () => signal.notify(),
+  });
+  t.after(() => host.close());
+  await host.setEnabled(true);
+  await policy.setSessionShared('chat', true);
+  const clientVault = createMemoryVault();
+  const client = await createComputerRemoteClient({ load: clientVault.load, save: clientVault.save });
+  t.after(() => client.close());
+  const { hostPin } = await pairHostAndClient(host, client, signal);
+  const upload = await client.uploadAttachment(hostPin, { appSessionId: 'chat', kind: 'file', fileName: 'synthetic.txt', mimeType: 'text/plain', dataBase64: Buffer.from('synthetic content').toString('base64') });
+  const first = client.sendMessage(hostPin, 'chat', 'inspect', 'stable-id', undefined, [upload.attachmentId]);
+  await started.promise;
+  const retry = client.sendMessage(hostPin, 'chat', 'inspect', 'stable-id', undefined, [upload.attachmentId]);
+  const pending = await client.sendMessageSafe(hostPin, 'chat', 'late rejection', 'rejected-id', undefined, [upload.attachmentId]);
+  assert.equal(pending.outcome, 'unconfirmed');
+  gate.resolve();
+  await Promise.all([first, retry]);
+  assert.deepEqual(delivered, ['synthetic content']);
+  let status = await client.queryMessageStatus(hostPin, 'chat', 'rejected-id');
+  for (let attempt = 0; status.status !== 'failed' && attempt < 100; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    status = await client.queryMessageStatus(hostPin, 'chat', 'rejected-id');
+  }
+  assert.equal(status.status, 'failed');
+  const rejectedAgain = await client.sendMessageSafe(hostPin, 'chat', 'late rejection', 'rejected-id', undefined, [upload.attachmentId]);
+  assert.equal(rejectedAgain.outcome, 'rejected');
+  assert.deepEqual(delivered, ['synthetic content']);
+});
+
+test('queued attachment survives host restart without the volatile upload registry', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-attachment-restart-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const signal = createSignal();
+  const waiting = createDeferred();
+  const delivered = createDeferred();
+  const hostVault = createMemoryVault();
+  const clientVault = createMemoryVault();
+  const policy = createComputerSessionPolicy({ filePath: path.join(root, 'policy.json') });
+  let calls = 0;
+  const backend: ComputerSessionBackend = {
+    async listSessions() { return [{ appSessionId: 'chat', title: 'Synthetic', cwd: root, provider: 'codex', phase: 'running', createdAt: 1, updatedAt: 1 }]; },
+    async hasKnownSession(id) { return id === 'chat'; },
+    async loadHistory() { return { transcripts: [] }; },
+    async sendMessage(_id, _text, _signal, options) {
+      calls++;
+      assert.equal(await fs.readFile(options!.fileBlock!.paths[0]!, 'utf8'), 'restart content');
+      delivered.resolve();
+    },
+  };
+  const makeHost = (currentBackend: ComputerSessionBackend) => createComputerRemoteHost({
+    load: hostVault.load, save: hostVault.save, policy, backend: currentBackend,
+    uploadsHost: createComputerUploadsHost({ storeDir: path.join(root, 'uploads') }),
+    ledgerPath: path.join(root, 'ledger.sqlite'), defaultListenPort: 4166,
+    promptStorage: { seal: (text) => Buffer.from(text).toString('base64'), open: (text) => Buffer.from(text, 'base64').toString() },
+    changed: () => signal.notify(),
+  });
+  const firstHost = await makeHost({ ...backend, async waitForIdle(_id, abort) { waiting.resolve(); await new Promise<void>((resolve) => abort.addEventListener('abort', () => resolve(), { once: true })); } });
+  t.after(() => firstHost.close());
+  await firstHost.setEnabled(true);
+  await policy.setSessionShared('chat', true);
+  const client = await createComputerRemoteClient({ load: clientVault.load, save: clientVault.save });
+  t.after(() => client.close());
+  const { hostPin } = await pairHostAndClient(firstHost, client, signal);
+  const upload = await client.uploadAttachment(hostPin, { appSessionId: 'chat', kind: 'file', fileName: 'restart.txt', mimeType: 'text/plain', dataBase64: Buffer.from('restart content').toString('base64') });
+  const pending = client.sendMessageSafe(hostPin, 'chat', 'inspect', 'restart-id', undefined, [upload.attachmentId]);
+  await waiting.promise;
+  assert.equal((await client.sendMessage(hostPin, 'chat', 'inspect', 'restart-id', undefined, [upload.attachmentId])).status, 'queued');
+  await firstHost.close();
+  await pending;
+  const secondHost = await makeHost(backend);
+  t.after(() => secondHost.close());
+  await secondHost.setEnabled(true);
+  await delivered.promise;
+  await client.connectHost(hostPin);
+  const retry = await client.sendMessage(hostPin, 'chat', 'inspect', 'restart-id', undefined, [upload.attachmentId]);
+  assert.equal(retry.status, 'completed');
+  assert.equal(retry.duplicate, true);
+  assert.equal(calls, 1);
+});
+
 test('Windows and POSIX path security rejects unauthorized dirs, cross-drive, drive-relative, UNC, device prefixes, ADS, traversal, and external symlinks', async (t) => {
   const winRoots = ['C:\\dev\\work'];
   assert.equal(
@@ -331,6 +437,7 @@ test('remote open project, branch checkout, worktree creation, idempotent sessio
     backend: fake.backend,
     authorizedDirs,
     uploadsHost,
+    defaultListenPort: 4166,
     changed: () => signal.notify(),
   });
   t.after(() => host.close());
@@ -364,14 +471,32 @@ test('remote open project, branch checkout, worktree creation, idempotent sessio
   });
   assert.equal(switched.currentBranch, 'feature/existing');
 
-  const wt = await client.createWorktree(hostPin, {
+  const worktreeRequest = {
+    clientRequestId: crypto.randomUUID(),
     projectPath: repoRealPath,
     branch: 'feat/remote-wt',
     base: 'main',
     newBranch: true,
-  });
+  };
+  const [wt, concurrentWt] = await Promise.all([
+    client.createWorktree(hostPin, worktreeRequest),
+    client.createWorktree(hostPin, worktreeRequest),
+  ]);
+  assert.deepEqual(concurrentWt, wt);
+  assert.deepEqual(await client.createWorktree(hostPin, worktreeRequest), wt);
+  await assert.rejects(
+    client.createWorktree(hostPin, { ...worktreeRequest, branch: 'feat/different' }),
+    /differs/,
+  );
   assert.equal(wt.branch, 'feat/remote-wt');
   assert.equal(await authorizedDirs.isAuthorizedDirectory(wt.worktreePath), true);
+
+  const upload = await client.uploadAttachment(hostPin, {
+    kind: 'file',
+    fileName: 'sample.txt',
+    mimeType: 'text/plain',
+    dataBase64: Buffer.from('synthetic attachment').toString('base64'),
+  });
 
   // Deterministic concurrent duplicate session creation using controlled gate promise.
   const gate = fake.holdNextCreate();
@@ -383,6 +508,7 @@ test('remote open project, branch checkout, worktree creation, idempotent sessio
         title: 'Worktree Session',
         goal: 'Inspect tests',
         provider: 'codex',
+        attachmentIds: [upload.attachmentId],
       }),
     ),
   );
@@ -391,6 +517,13 @@ test('remote open project, branch checkout, worktree creation, idempotent sessio
   const concurrentResults = await concurrentPending;
 
   assert.equal(fake.createdCalls.length, 1);
+  const created = fake.createdCalls[0] as {
+    goal: string;
+    fileBlock: { paths: string[]; after: number };
+  };
+  assert.equal(created.fileBlock.paths.length, 1);
+  assert.equal(await fs.readFile(created.fileBlock.paths[0]!, 'utf8'), 'synthetic attachment');
+  assert.match(created.goal, /Inspect tests/);
   const firstId = concurrentResults[0]!.session.appSessionId;
   for (const res of concurrentResults) {
     assert.equal(res.session.appSessionId, firstId);
@@ -416,6 +549,16 @@ test('remote open project, branch checkout, worktree creation, idempotent sessio
     title: 'Second Session',
   });
   assert.notEqual(second.session.appSessionId, firstId);
+  assert.equal(fake.createdCalls.length, 2);
+
+  await assert.rejects(() =>
+    client.createSession(hostPin, {
+      clientRequestId: 'req-missing-attachment',
+      cwd: repoRealPath,
+      goal: 'Keep this draft',
+      attachmentIds: ['att-not-uploaded'],
+    }),
+  );
   assert.equal(fake.createdCalls.length, 2);
 
   for (const badPath of [
@@ -514,6 +657,8 @@ test('attachment and image uploads preserve integrity, bind to session.send, and
     backend: fake.backend,
     authorizedDirs,
     uploadsHost,
+    defaultListenPort: 4166,
+    promptStorage: { seal: (text) => Buffer.from(text).toString('base64'), open: (text) => Buffer.from(text, 'base64').toString() },
     changed: () => signal.notify(),
   });
   t.after(() => host.close());
@@ -579,7 +724,7 @@ test('attachment and image uploads preserve integrity, bind to session.send, and
   assert.ok(storedBin);
   assert.deepEqual(await fs.readFile(storedBin.hostPath), binPayload);
 
-  await client.sendMessage(hostPin, 'sess-up-1', '请查看附件', 'msg-att-1', [
+  await client.sendMessage(hostPin, 'sess-up-1', '请查看附件', 'msg-att-1', undefined, [
     uploadedPng.attachmentId,
     uploadedText.attachmentId,
     uploadedBin.attachmentId,
@@ -592,7 +737,7 @@ test('attachment and image uploads preserve integrity, bind to session.send, and
 
   await assert.rejects(
     () =>
-      client.sendMessage(hostPin, 'sess-up-2', 'steal attachment', undefined, [
+      client.sendMessage(hostPin, 'sess-up-2', 'steal attachment', undefined, undefined, [
         uploadedPng.attachmentId,
       ]),
     (err: unknown) => err instanceof Error && (err as { code?: string }).code === 'upload_rejected',

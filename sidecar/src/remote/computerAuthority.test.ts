@@ -73,6 +73,7 @@ test('a revocation before the final authorization check rejects an in-flight dec
     deviceId: 'device',
     appSessionId: 'session',
     generation: grant.generation,
+    cwd: '/synthetic',
     command: {
       type: 'approval.respond',
       appSessionId: 'session',
@@ -143,18 +144,18 @@ test('private parent channel grants and revokes decisions without a bridge crede
     requestId: 'request',
     outcome: 'proceed_once',
   };
-  await assert.rejects(host.resolve('device', 'session', command));
+  await assert.rejects(host.resolve('device', 'session', command, '/synthetic'));
   await host.grant('device', 'session');
-  assert.equal(await host.resolve('device', 'session', command), 'applied');
+  assert.equal(await host.resolve('device', 'session', command, '/synthetic'), 'applied');
   await host.revoke('device', 'session');
-  await assert.rejects(host.resolve('device', 'session', command));
+  await assert.rejects(host.resolve('device', 'session', command, '/synthetic'));
   assert.equal(decisions, 1);
   await host.grant('device', 'session');
   parent.connected = false;
   child.connected = false;
   parent.emit('disconnect');
   child.emit('disconnect');
-  await assert.rejects(host.resolve('device', 'session', command));
+  await assert.rejects(host.resolve('device', 'session', command, '/synthetic'));
 });
 
 test('local and private-channel decisions share the real pending approval', async () => {
@@ -191,12 +192,17 @@ test('local and private-channel decisions share the real pending approval', asyn
   const { createComputerAuthorityChannel } = require('../../../electron/computerAuthority.cjs');
   const host = createComputerAuthorityChannel(parent, () => true);
   await host.grant('device', 'session');
-  const remote = host.resolve('device', 'session', {
-    type: 'approval.respond',
-    appSessionId: 'session',
-    requestId,
-    outcome: 'proceed_once',
-  });
+  const remote = host.resolve(
+    'device',
+    'session',
+    {
+      type: 'approval.respond',
+      appSessionId: 'session',
+      requestId,
+      outcome: 'proceed_once',
+    },
+    '/synthetic',
+  );
   const local = h.interactions.handle({
     type: 'approval.respond',
     appSessionId: 'session',
@@ -305,6 +311,7 @@ test('remote question answers share the local question and cannot run twice', as
     deviceId: 'device',
     appSessionId: 'session',
     generation: grant.generation,
+    cwd: '/synthetic',
     command,
   });
   assert.equal(response.outcome, 'applied');
@@ -314,6 +321,7 @@ test('remote question answers share the local question and cannot run twice', as
     deviceId: 'device',
     appSessionId: 'session',
     generation: grant.generation,
+    cwd: '/synthetic',
     command,
   });
   assert.equal(duplicate.outcome, 'unavailable');
@@ -338,8 +346,57 @@ test('authority replies over the real parent and child IPC channel', async (t) =
     outcome: 'proceed_once',
   };
   await authority.grant('device', 'session');
-  assert.equal(await authority.resolve('device', 'session', command), 'applied');
-  assert.equal(await authority.resolve('device', 'session', command), 'unavailable');
+  assert.equal(await authority.resolve('device', 'session', command, '/synthetic'), 'applied');
+  assert.equal(await authority.resolve('device', 'session', command, '/synthetic'), 'unavailable');
   await authority.revokeDevice('device');
-  await assert.rejects(authority.resolve('device', 'session', command));
+  await assert.rejects(authority.resolve('device', 'session', command, '/synthetic'));
+});
+
+test('workspace access and private IPC share the pending request with local approval', async () => {
+  class End extends EventEmitter {
+    connected = true;
+    peer?: End;
+    send(message: unknown, callback?: (error?: Error) => void) {
+      queueMicrotask(() => {
+        this.peer?.emit('message', message);
+        callback?.();
+      });
+      return true;
+    }
+  }
+  const parent = new End();
+  const child = new End();
+  parent.peer = child;
+  child.peer = parent;
+  const h = createInteractionsHarness();
+  h.addLiveSession('session');
+  const pending = Promise.resolve(h.permissionHandler({ id: 'session' })(permissionInput('tool')));
+  const requestId = latestApprovalRequest(h.emitted).requestId;
+  registerComputerAuthority(async (command, result, authorize) => {
+    authorize();
+    result(await h.interactions.handle(command));
+  }, child);
+  const require = createRequire(import.meta.url);
+  const { createComputerAuthorityChannel } = require('../../../electron/computerAuthority.cjs');
+  const { createComputerDecisionAccess } = require('../../../electron/computerDecisionAccess.cjs');
+  const channel = createComputerAuthorityChannel(parent, () => true);
+  const access = createComputerDecisionAccess({
+    authority: (action: string, ...args: unknown[]) => channel[action](...args),
+    resolveScope: async () => ({ workspace: '/workspace', cwd: '/workspace/project' }),
+  });
+  await access.connect('device', 'connection');
+  await access.setWorkspace('device', '/workspace', true);
+  const command = {
+    type: 'approval.respond',
+    appSessionId: 'session',
+    requestId,
+    outcome: 'proceed_once',
+  } as const;
+  const remote = access.resolve('device', 'connection', 'session', command);
+  const local = h.interactions.handle({ ...command, outcome: 'cancel' });
+  assert.equal(await local, 'applied');
+  assert.equal(await remote, 'unavailable');
+  assert.equal(await pending, 'cancel');
+  await access.connect('device', 'new-connection');
+  await assert.rejects(access.resolve('device', 'connection', 'session', command));
 });

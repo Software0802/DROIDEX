@@ -2,6 +2,12 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { useStoreSelector } from '../hooks/useStore';
 import type { QuestionSurface } from './AskUserInline';
+import { RemoteInteractionCards } from '../features/remote/RemoteInteractionCards';
+import {
+  getRemoteInteractions,
+  subscribeRemoteInteractions,
+} from '../features/remote/remoteInteractions';
+import { useSyncExternalStore } from 'react';
 
 const PlanApprovalInline = lazy(() => import('./PlanApprovalInline'));
 const PermissionInline = lazy(() => import('./PermissionInline'));
@@ -37,6 +43,18 @@ export default function InlineInteractions({
   questionSurface?: QuestionSurface;
 }) {
   const remoteSession = isRemoteSessionId(appSessionId);
+  const remoteItems = useSyncExternalStore(
+    subscribeRemoteInteractions,
+    () => getRemoteInteractions(appSessionId ?? ''),
+    () => getRemoteInteractions(appSessionId ?? ''),
+  );
+  const remoteOnline = useStoreSelector((current) => {
+    const meta = appSessionId ? current.remoteSessions[appSessionId] : undefined;
+    return !!meta && current.remoteHosts[meta.hostPin]?.status === 'connected';
+  });
+  const remoteHostName = useStoreSelector((current) =>
+    appSessionId ? current.remoteSessions[appSessionId]?.hostName : undefined,
+  );
   const pending = useStoreSelector((current) => {
     if (!appSessionId) return false;
     if (remoteSession) {
@@ -56,12 +74,18 @@ export default function InlineInteractions({
     if (pending) setAskedSessionId(appSessionId);
   }, [pending, appSessionId]);
 
-  if (!appSessionId || (!pending && askedSessionId !== appSessionId)) return null;
+  if (!appSessionId || (!pending && askedSessionId !== appSessionId && remoteItems.length === 0))
+    return null;
   if (remoteSession) {
     if (!permissions) return null;
     return (
       <Suspense fallback={null}>
         <RemoteConnectionBand appSessionId={appSessionId} />
+        <RemoteInteractionCards
+          scopedId={appSessionId}
+          online={remoteOnline}
+          hostName={remoteHostName}
+        />
       </Suspense>
     );
   }

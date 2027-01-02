@@ -102,6 +102,7 @@ function createApprovalFakeBackend(initial: SharedSessionSummary[]) {
         await gate.release.promise;
       }
       approvalCalls.push({ appSessionId, requestId, outcome });
+      return 'applied';
     },
     async respondToQuestion(appSessionId, requestId, cancelled, answers) {
       const gate = nextQuestionGate;
@@ -111,6 +112,7 @@ function createApprovalFakeBackend(initial: SharedSessionSummary[]) {
         await gate.release.promise;
       }
       questionCalls.push({ appSessionId, requestId, cancelled, answers });
+      return 'applied';
     },
     subscribeEvents(listener) {
       listeners.add(listener);
@@ -157,6 +159,32 @@ async function pairHostAndClient(
   return { hostPin: pairing.hostPin, deviceId: pendingItem.deviceId };
 }
 
+test('a second authenticated connection replaces the old connection for the same device', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-remote-reconnect-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const signal = createSignal();
+  const fake = createApprovalFakeBackend([]);
+  const policy = createComputerSessionPolicy({ filePath: path.join(root, 'policy.json') });
+  const connections: string[] = [];
+  const vault = createMemoryVault();
+  const hostVault = createMemoryVault();
+  const host = await createComputerRemoteHost({ load: hostVault.load, save: hostVault.save, policy, backend: fake.backend, defaultListenPort: 4167, changed: () => signal.notify(), connectRemoteDevice: async (_device, connection) => { connections.push(connection); } });
+  t.after(() => host.close());
+  await host.setEnabled(true);
+  const first = await createComputerRemoteClient({ load: vault.load, save: vault.save, reconnectBaseDelayMs: 60_000, changed: () => signal.notify() });
+  t.after(() => first.close());
+  const { hostPin, deviceId } = await pairHostAndClient(host, first, signal, 'Synthetic Mac');
+  const oldConnection = host.getDeviceConnectionId(deviceId);
+  assert.ok(oldConnection);
+  const second = await createComputerRemoteClient({ load: vault.load, save: vault.save, reconnectBaseDelayMs: 60_000, changed: () => signal.notify() });
+  t.after(() => second.close());
+  await second.connectHost(hostPin);
+  assert.notEqual(host.getDeviceConnectionId(deviceId), oldConnection);
+  assert.equal(connections.length, 2);
+  await assert.rejects(first.listSessions(hostPin));
+  assert.deepEqual(await second.listSessions(hostPin), []);
+});
+
 test('approval & question concurrency race, expiry/replacement/forgery rejection, host-only hard blocks, high-risk gate preservation, and stop', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-a4-approval-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
@@ -183,6 +211,7 @@ test('approval & question concurrency race, expiry/replacement/forgery rejection
     policy,
     backend: fake.backend,
     interactionTtlMs: 60_000,
+    defaultListenPort: 4165,
     changed: () => signal.notify(),
     now: () => now,
   });

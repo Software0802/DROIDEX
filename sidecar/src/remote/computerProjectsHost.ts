@@ -24,6 +24,7 @@ import type { SharedSessionSummary } from '../../../packages/remote/src/computer
 import type { ComputerAuthorizedDirs } from './computerAuthorizedDirs.js';
 import type { ComputerSessionPolicy } from './computerSessionPolicy.js';
 import type { ComputerUploadsHost } from './computerUploadsHost.js';
+import { createComputerWorktreeRequests } from './computerWorktreeRequests.js';
 
 const MAX_PROJECTS_PER_ROOT = 200;
 const MAX_IDEMPOTENCY_ENTRIES = 500;
@@ -127,6 +128,7 @@ interface ComputerProjectsHostOptions {
   backend: ComputerProjectsBackend;
   uploads?: ComputerUploadsHost;
   git?: RemoteGitOperations;
+  worktreeRequestFile?: string;
   onSessionsChanged?: () => void;
 }
 
@@ -143,14 +145,19 @@ export interface ComputerProjectsHost {
     base?: string;
     allowDirty?: boolean;
   }): Promise<RemoteBranchCheckoutResult>;
-  createWorktree(input: {
-    projectPath: string;
-    branch?: string;
-    base?: string;
-    newBranch?: boolean;
-    detached?: boolean;
-    name?: string;
-  }): Promise<RemoteWorktreeCreateResult>;
+  createWorktree(
+    deviceId: string,
+    input: {
+      clientRequestId: string;
+      projectPath: string;
+      branch?: string;
+      base?: string;
+      newBranch?: boolean;
+      detached?: boolean;
+      name?: string;
+    },
+  ): Promise<RemoteWorktreeCreateResult>;
+  close(): Promise<void>;
   createSessionIdempotent(
     deviceId: string,
     input: RemoteCreateSessionInput,
@@ -211,6 +218,11 @@ export function createComputerProjectsHost(
   const git = options.git ?? defaultGitOperations;
   const inFlightCreates = new Map<string, Promise<SharedSessionSummary>>();
   const completedCreates = new Map<string, SharedSessionSummary>();
+  const worktreeRequests = createComputerWorktreeRequests(options.worktreeRequestFile);
+  const inFlightWorktrees = new Map<
+    string,
+    { content: string; promise: Promise<RemoteWorktreeCreateResult> }
+  >();
 
   function rememberCompletedCreate(key: string, session: SharedSessionSummary): void {
     if (completedCreates.size >= MAX_IDEMPOTENCY_ENTRIES) {
@@ -410,14 +422,18 @@ export function createComputerProjectsHost(
     };
   }
 
-  async function createWorktree(input: {
-    projectPath: string;
-    branch?: string;
-    base?: string;
-    newBranch?: boolean;
-    detached?: boolean;
-    name?: string;
-  }): Promise<RemoteWorktreeCreateResult> {
+  async function createWorktree(
+    deviceId: string,
+    input: {
+      clientRequestId: string;
+      projectPath: string;
+      branch?: string;
+      base?: string;
+      newBranch?: boolean;
+      detached?: boolean;
+      name?: string;
+    },
+  ): Promise<RemoteWorktreeCreateResult> {
     const { resolvedPath } = await options.authorizedDirs.assertAuthorizedDirectory(
       input.projectPath,
     );
@@ -431,28 +447,76 @@ export function createComputerProjectsHost(
       validateRefInput(input.base, 'base ref');
     }
 
-    const created = await git.createWorktree(resolvedPath, {
-      ...(input.branch !== undefined ? { branch: input.branch } : {}),
-      ...(input.base !== undefined ? { base: input.base } : {}),
-      ...(input.newBranch !== undefined ? { newBranch: input.newBranch } : {}),
-      ...(input.detached !== undefined ? { detached: input.detached } : {}),
-      ...(input.name !== undefined ? { name: input.name } : {}),
-    });
-    if (!created.ok || !created.path) {
-      throw new ComputerProjectError(
-        'git_error',
-        (created.message && created.message.length > 0 ? created.message : undefined) ??
-          (created.reason && created.reason.length > 0 ? created.reason : undefined) ??
-          'Could not create worktree.',
-      );
+    const content = JSON.stringify([
+      resolvedPath,
+      input.branch ?? null,
+      input.base ?? null,
+      Boolean(input.newBranch),
+      Boolean(input.detached),
+      input.name ?? null,
+    ]);
+    const key = JSON.stringify([deviceId, input.clientRequestId]);
+    const existing = inFlightWorktrees.get(key);
+    if (existing) {
+      if (existing.content !== content)
+        throw new ComputerProjectError(
+          'invalid_request',
+          'Worktree request differs from the original.',
+        );
+      return existing.promise;
     }
+    const entry = worktreeRequests.begin(deviceId, input.clientRequestId, resolvedPath, content);
+    if (entry.status === 'conflict')
+      throw new ComputerProjectError(
+        'invalid_request',
+        'Worktree request differs from the original.',
+      );
+    if (entry.status === 'pending')
+      throw new ComputerProjectError(
+        'worktree_unconfirmed',
+        'Worktree creation could not be confirmed.',
+      );
+    if (entry.status === 'completed') {
+      await options.authorizedDirs.assertAuthorizedDirectory(entry.result.worktreePath);
+      return entry.result;
+    }
+    const promise = (async () => {
+      const created = await git.createWorktree(resolvedPath, {
+        ...(input.branch !== undefined ? { branch: input.branch } : {}),
+        ...(input.base !== undefined ? { base: input.base } : {}),
+        ...(input.newBranch !== undefined ? { newBranch: input.newBranch } : {}),
+        ...(input.detached !== undefined ? { detached: input.detached } : {}),
+        ...(input.name !== undefined ? { name: input.name } : {}),
+      });
+      if (!created.ok || !created.path) {
+        throw new ComputerProjectError(
+          'git_error',
+          (created.message && created.message.length > 0 ? created.message : undefined) ??
+            (created.reason && created.reason.length > 0 ? created.reason : undefined) ??
+            'Could not create worktree.',
+        );
+      }
 
-    const verified = await options.authorizedDirs.assertAuthorizedDirectory(created.path);
-    return {
-      projectPath: resolvedPath,
-      worktreePath: verified.resolvedPath,
-      ...(created.branch ? { branch: created.branch } : {}),
-    };
+      const verified = await options.authorizedDirs.assertAuthorizedDirectory(created.path);
+      const result: RemoteWorktreeCreateResult = {
+        projectPath: resolvedPath,
+        worktreePath: verified.resolvedPath,
+        ...(created.branch ? { branch: created.branch } : {}),
+      };
+      worktreeRequests.complete(deviceId, input.clientRequestId, result);
+      return result;
+    })().catch(() => {
+      throw new ComputerProjectError(
+        'worktree_unconfirmed',
+        'Worktree creation could not be confirmed.',
+      );
+    });
+    inFlightWorktrees.set(key, { content, promise });
+    try {
+      return await promise;
+    } finally {
+      inFlightWorktrees.delete(key);
+    }
   }
 
   async function createSessionIdempotent(
@@ -569,5 +633,9 @@ export function createComputerProjectsHost(
     checkoutBranch,
     createWorktree,
     createSessionIdempotent,
+    async close() {
+      await Promise.allSettled([...inFlightWorktrees.values()].map((entry) => entry.promise));
+      worktreeRequests.close();
+    },
   };
 }

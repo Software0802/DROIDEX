@@ -12,15 +12,23 @@ export type ComputerA4ErrorCode =
   | 'interaction_not_found'
   | 'interaction_expired'
   | 'interaction_replaced'
+  | 'interaction_rejected'
+  | 'interaction_unconfirmed'
   | 'upload_rejected'
-  | 'git_error';
+  | 'git_error'
+  | 'worktree_unconfirmed'
+  | 'decision_authorization_required';
 
 export const COMPUTER_A4_ERROR_CODES: readonly ComputerA4ErrorCode[] = [
+  'decision_authorization_required',
+  'worktree_unconfirmed',
   'path_not_authorized',
   'host_only_action',
   'interaction_not_found',
   'interaction_expired',
   'interaction_replaced',
+  'interaction_rejected',
+  'interaction_unconfirmed',
   'upload_rejected',
   'git_error',
 ];
@@ -202,6 +210,7 @@ export type ComputerA4ClientMessage =
   | {
       type: 'project.worktree.create';
       requestId: string;
+      clientRequestId: string;
       projectPath: string;
       branch?: string;
       base?: string;
@@ -464,6 +473,7 @@ export function parseComputerA4ClientMessage(
       return {
         type: 'project.worktree.create',
         requestId: validRequestId(value.requestId),
+        clientRequestId: validRequestId(value.clientRequestId),
         projectPath: validPathString(value.projectPath, 'projectPath'),
         ...(value.branch !== undefined ? { branch: value.branch } : {}),
         ...(value.base !== undefined ? { base: value.base } : {}),

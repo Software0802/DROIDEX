@@ -1216,7 +1216,7 @@ export async function createComputerRemoteClient(options: {
     ): Promise<ComputerMessageReceipt> {
       const id =
         clientMessageId && clientMessageId.trim() ? clientMessageId.trim() : crypto.randomUUID();
-      const hash = contentHash ?? (await hashComputerMessageContent(text));
+      const hash = contentHash ?? (await hashComputerMessageContent(text, attachmentIds));
       const reply = await request(
         hostPin,
         {
@@ -1252,7 +1252,7 @@ export async function createComputerRemoteClient(options: {
     ): Promise<ComputerRemoteSendOutcome> {
       const id =
         clientMessageId && clientMessageId.trim() ? clientMessageId.trim() : crypto.randomUUID();
-      const hash = contentHash ?? (await hashComputerMessageContent(text));
+      const hash = contentHash ?? (await hashComputerMessageContent(text, attachmentIds));
       try {
         const receipt = await this.sendMessage(hostPin, appSessionId, text, id, hash, attachmentIds);
         if (receipt.status !== 'completed') {
@@ -1673,6 +1673,7 @@ export async function createComputerRemoteClient(options: {
     async createWorktree(
       hostPin: string,
       input: {
+        clientRequestId: string;
         projectPath: string;
         branch?: string;
         base?: string;
@@ -1686,6 +1687,7 @@ export async function createComputerRemoteClient(options: {
         {
           type: 'project.worktree.create',
           requestId: crypto.randomUUID(),
+          clientRequestId: input.clientRequestId,
           projectPath: input.projectPath,
           ...(input.branch !== undefined ? { branch: input.branch } : {}),
           ...(input.base !== undefined ? { base: input.base } : {}),

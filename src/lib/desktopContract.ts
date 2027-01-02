@@ -664,6 +664,9 @@ export interface DroidexApi {
   onComputerRemoteAuthorizedDirs: (
     handler: (state: ComputerAuthorizedDirsState) => void,
   ) => () => void;
+  listComputerRemoteDecisionAccess: () => Promise<{ deviceId: string; workspace: string }[]>;
+  listComputerRemoteDecisionWorkspaces: () => Promise<RemoteProjectEntry[]>;
+  setComputerRemoteDecisionAccess: (deviceId: string, workspace: string, enabled: boolean) => Promise<{ deviceId: string; workspace: string }[]>;
   listComputerRemoteProjects: (
     hostPin: string,
     rootPath?: string,
@@ -689,13 +692,14 @@ export interface DroidexApi {
     hostPin: string,
     projectPath: string,
     options: {
+      clientRequestId: string;
       branch?: string;
       base?: string;
       newBranch?: boolean;
       detached?: boolean;
       name?: string;
     },
-  ) => Promise<RemoteWorktreeCreateResult>;
+  ) => Promise<RemoteWorktreeCreateResult | { unconfirmed: true } | { rejected: true }>;
   createComputerRemoteSession: (
     hostPin: string,
     input: {
@@ -726,6 +730,9 @@ export interface DroidexApi {
       sha256?: string;
     },
   ) => Promise<RemoteUploadedAttachment>;
+  uploadComputerRemoteLocalAttachment: (
+    hostPin: string, appSessionId: string, path: string, name?: string,
+  ) => Promise<RemoteUploadedAttachment>;
   respondComputerRemoteApproval: (
     hostPin: string,
     input: {
@@ -735,7 +742,7 @@ export interface DroidexApi {
       decision: string;
       persistRule?: boolean;
     },
-  ) => Promise<RemoteInteractionRespondResult>;
+  ) => Promise<RemoteInteractionRespondResult | { authorizationRequired: true }>;
   respondComputerRemoteQuestion: (
     hostPin: string,
     input: {
@@ -745,7 +752,7 @@ export interface DroidexApi {
       cancelled: boolean;
       answers: RemoteQuestionAnswer[];
     },
-  ) => Promise<RemoteInteractionRespondResult>;
+  ) => Promise<RemoteInteractionRespondResult | { authorizationRequired: true }>;
   stopComputerRemoteSession: (hostPin: string, appSessionId: string) => Promise<void>;
   resolveComputerRemoteHostApproval: (
     appSessionId: string,

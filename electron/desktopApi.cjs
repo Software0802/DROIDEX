@@ -157,6 +157,8 @@ function createDesktopApi({ invoke, on }) {
         ...(clientMessageId !== undefined ? { clientMessageId } : {}),
         ...(attachmentIds !== undefined ? { attachmentIds } : {}),
       }),
+    uploadComputerRemoteLocalAttachment: (hostPin, appSessionId, path, name) =>
+      invoke('computer-remote-local-attachment-upload', { hostPin, appSessionId, path, name }),
     listComputerRemoteAuthorizedDirs: () => invoke('computer-remote-authorized-dirs-list'),
     addComputerRemoteAuthorizedDir: (dirPath, label) =>
       invoke('computer-remote-authorized-dirs-add', {
@@ -167,6 +169,10 @@ function createDesktopApi({ invoke, on }) {
       invoke('computer-remote-authorized-dirs-remove', { pathOrId }),
     onComputerRemoteAuthorizedDirs: (handler) =>
       on('computer-remote-authorized-dirs-changed', handler),
+    listComputerRemoteDecisionAccess: () => invoke('computer-remote-decision-access-list'),
+    listComputerRemoteDecisionWorkspaces: () => invoke('computer-remote-decision-workspaces'),
+    setComputerRemoteDecisionAccess: (deviceId, workspace, enabled) =>
+      invoke('computer-remote-decision-access-set', { deviceId, workspace, enabled }),
     listComputerRemoteProjects: (hostPin, rootPath) =>
       invoke('computer-remote-projects-list', {
         hostPin,
@@ -187,6 +193,7 @@ function createDesktopApi({ invoke, on }) {
       invoke('computer-remote-project-worktree-create', {
         hostPin,
         projectPath,
+        clientRequestId: options?.clientRequestId,
         ...(options?.branch !== undefined ? { branch: options.branch } : {}),
         ...(options?.base !== undefined ? { base: options.base } : {}),
         ...(options?.newBranch !== undefined ? { newBranch: options.newBranch } : {}),

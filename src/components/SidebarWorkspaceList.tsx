@@ -96,6 +96,7 @@ interface Props {
   optionsSlot?: Ref<HTMLSpanElement>;
   onAddWorkspace: () => Promise<void>;
   onNewChat: (cwd: string) => void;
+  onRemoteWorkspace: (workspace: RemoteWorkspaceSection, view: 'project' | 'new') => void;
   onRemoveWorkspace: (cwd: string) => void;
   onReorderWorkspaces: (cwds: string[]) => void;
   limit?: number;
@@ -117,6 +118,7 @@ export function SidebarWorkspaceList({
   optionsSlot,
   onAddWorkspace,
   onNewChat,
+  onRemoteWorkspace,
   onRemoveWorkspace,
   onReorderWorkspaces,
   limit = SIDEBAR_VISIBLE_SESSION_LIMIT,
@@ -379,6 +381,12 @@ export function SidebarWorkspaceList({
                         sourceOffline={remoteLinkState(remoteHosts[ws.hostPin]) === 'offline'}
                         sourceTooltip={tooltip}
                         readOnly
+                        {...(ws.cwd && remoteLinkState(remoteHosts[ws.hostPin]) === 'online'
+                          ? {
+                              onRemoteOpenProject: () => onRemoteWorkspace(ws, 'project'),
+                              onRemoteNewChat: () => onRemoteWorkspace(ws, 'new'),
+                            }
+                          : {})}
                         open={wsOpen}
                         {...hiddenActivity(wsOpen, [ws.sessions])}
                         onToggle={() => {

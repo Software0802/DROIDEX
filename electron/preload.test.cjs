@@ -237,9 +237,9 @@ const invokeContract = [
   ],
   [
     'createComputerRemoteWorktree',
-    ['host-pin-1', '/dev/projects/app', { branch: 'wt-a4', newBranch: true }],
+    ['host-pin-1', '/dev/projects/app', { clientRequestId: 'request-1', branch: 'wt-a4', newBranch: true }],
     'computer-remote-project-worktree-create',
-    { hostPin: 'host-pin-1', projectPath: '/dev/projects/app', branch: 'wt-a4', newBranch: true },
+    { hostPin: 'host-pin-1', projectPath: '/dev/projects/app', clientRequestId: 'request-1', branch: 'wt-a4', newBranch: true },
   ],
   [
     'createComputerRemoteSession',
@@ -251,6 +251,12 @@ const invokeContract = [
       cwd: '/dev/projects/app',
       title: 'New Chat',
     },
+  ],
+  [
+    'uploadComputerRemoteLocalAttachment',
+    ['host-pin-1', 'sess-1', '/synthetic/notes.txt', 'notes.txt'],
+    'computer-remote-local-attachment-upload',
+    { hostPin: 'host-pin-1', appSessionId: 'sess-1', path: '/synthetic/notes.txt', name: 'notes.txt' },
   ],
   [
     'uploadComputerRemoteAttachment',

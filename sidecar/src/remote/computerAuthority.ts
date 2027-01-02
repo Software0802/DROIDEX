@@ -63,7 +63,13 @@ const messageSchema = z.discriminatedUnion('type', [
   z.object({ id, type: z.literal('computer.revokeSession'), appSessionId: id }).strict(),
   z.object({ id, type: z.literal('computer.revokeAll') }).strict(),
   z
-    .object({ ...base, type: z.literal('computer.resolve'), generation: id, command: z.unknown() })
+    .object({
+      ...base,
+      type: z.literal('computer.resolve'),
+      generation: id,
+      cwd: z.string().min(1).max(4096),
+      command: z.unknown(),
+    })
     .strict(),
 ]);
 
@@ -73,6 +79,7 @@ export function registerComputerAuthority(
     command: InteractionCommand,
     result: (result: Result) => void,
     authorize: () => void,
+    cwd: string,
   ) => Promise<void>,
   channel: {
     connected?: boolean;
@@ -138,6 +145,7 @@ export function registerComputerAuthority(
           if (!channel.connected) throw new Error('Remote authority disconnected.');
           authority.requireCurrent(message.deviceId, message.appSessionId, message.generation);
         },
+        message.cwd,
       ).then(
         () => reply(message.id, { outcome }),
         () => reply(message.id, { error: 'Decision unavailable.' }),

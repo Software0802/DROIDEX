@@ -65,6 +65,17 @@ test('server errors route to toasts and connection state by code and recoverabil
   const resyncMessage = 'The renderer fell behind. Reopen the active session to refresh it.';
   // [event, toast it shows, reducer action it becomes; 'any' leaves the action unchecked]
   const cases: Array<[ServerEvent, string | undefined, ReturnType<typeof adaptEvent> | 'any']> = [
+    [
+      {
+        type: 'error',
+        code: 'session.close_failed',
+        appSessionId: 'app-1',
+        message: 'Could not close the session. Please retry.',
+        recoverable: true,
+      },
+      'Could not close the session. Please retry.',
+      null,
+    ],
     // A recoverable parent error stays out of reducer state.
     [
       {

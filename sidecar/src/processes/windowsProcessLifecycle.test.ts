@@ -15,19 +15,29 @@ import { defaultCommandRunner } from './processTree.js';
 
 const windowsOnly = { skip: process.platform !== 'win32', timeout: 25_000 };
 
-function runNode(t: TestContext, code: string, cwd?: string, args: string[] = []) {
-  const child = spawn(process.execPath, ['-e', code, ...args], {
+function runNode(
+  t: TestContext,
+  code: string,
+  cwd?: string,
+  graceful = false,
+  registerCleanup = true,
+) {
+  const child = spawn(process.execPath, ['-e', code], {
     cwd,
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['pipe', 'pipe', 'inherit'],
     windowsHide: true,
   });
   const exited = once(child, 'exit');
-  t.after(async () => {
-    if (child.exitCode === null && child.signalCode === null) child.kill();
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      if (graceful) child.stdin.end();
+      else child.kill();
+    }
     await exited;
-  });
+  };
+  if (registerCleanup) t.after(stop);
   assert.ok(child.pid);
-  return { child, exited, output: createInterface({ input: child.stdout }) };
+  return { child, exited, stop, output: createInterface({ input: child.stdout }) };
 }
 
 const listener = `
@@ -42,7 +52,11 @@ test('closing a Windows session leaves unrelated listeners alive', windowsOnly, 
 const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(listener)}], {
   stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
 });
-child.on('error', (error) => { throw error; });`,
+child.on('error', (error) => { throw error; });
+process.stdin.resume();
+process.stdin.on('end', () => { child.kill(); });`,
+    undefined,
+    true,
   );
   const reports = await Promise.all([once(unrelated.output, 'line'), once(session.output, 'line')]);
   const [unrelatedPid, unrelatedPort] = String(reports[0][0]).split(' ').map(Number);
@@ -66,7 +80,11 @@ child.on('error', (error) => { throw error; });`,
 
 test('Windows retains a worktree while a process uses it', windowsOnly, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'DROIDEX 占用-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const holders: ReturnType<typeof runNode>[] = [];
+  t.after(async () => {
+    for (const holder of holders) await holder.stop();
+    await rm(root, { recursive: true, force: true });
+  });
   await git(root, ['init', '-b', 'main']);
   await writeFile(join(root, 'tracked.txt'), 'tracked work');
   await git(root, ['add', '.']);
@@ -80,7 +98,8 @@ test('Windows retains a worktree while a process uses it', windowsOnly, async (t
     'base',
   ]);
   const { cwd } = await createThreadWorkspace({ cwd: root, title: 'occupied' });
-  const holder = runNode(t, 'console.log("ready"); setInterval(() => {}, 1000)', cwd);
+  const holder = runNode(t, 'console.log("ready"); setInterval(() => {}, 1000)', cwd, false, false);
+  holders.push(holder);
   await once(holder.output, 'line');
 
   assert.deepEqual(await removeWorktree(root, { path: cwd }), { ok: false, reason: 'unsafe' });

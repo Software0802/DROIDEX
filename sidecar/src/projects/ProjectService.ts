@@ -178,6 +178,7 @@ export type {
 };
 import { createIntegrationWorkspace, removeThreadWorkspace } from './threadWorkspace.js';
 import { measureWorkerChanges, workerDiff } from './workerDiff.js';
+import { WorkerStart } from './workerStart.js';
 import type {
   AcceptanceCondition,
   ContributorIdentity,
@@ -206,7 +207,6 @@ import type {
   UserDecision,
   WakeRequest,
   WorkerRequest,
-  WorktreeRegistration,
   WorkerReportFollowUp,
   StopsChange,
 } from './types.js';
@@ -300,14 +300,7 @@ export class ProjectService {
   private readonly startingIds = new Map<string, Set<string>>();
   private readonly autoFixSlots = new Map<string, string>();
   /** This process's worker starts by assignment; a pending start missing here was left by an earlier run. */
-  private readonly starting = new Map<
-    string,
-    {
-      status: 'starting' | 'accepted' | 'refused';
-      removeUnstartedWorktree?: () => Promise<void>;
-      worktreeRegistration?: WorktreeRegistration;
-    }
-  >();
+  private readonly starting = new Map<string, WorkerStart>();
   /** Wakes the lead was sent. One whose removal failed to save stays here, so it is never sent again. */
   private readonly sentWakes = new Set<string>();
   private readonly claimedWakeIds = new Map<string, Map<string, 'live' | 'retired'>>();
@@ -2102,11 +2095,8 @@ export class ProjectService {
       ...(nextBasis !== undefined && { previousBasis: currentTask?.basis ?? [] }),
       briefVersion: fileVersion(brief),
     });
-    const cleanup = {
-      removeUnstartedWorktree: launch.removeUnstartedWorktree,
-      ...(launch.worktreeRegistration ? { worktreeRegistration: launch.worktreeRegistration } : {}),
-    };
-    this.starting.set(assignmentId, { ...cleanup, status: 'starting' });
+    const start = new WorkerStart(launch.removeUnstartedWorktree, launch.worktreeRegistration);
+    this.starting.set(assignmentId, start);
     try {
       await this.replace(
         {
@@ -2121,13 +2111,15 @@ export class ProjectService {
       );
     } catch (error) {
       this.starting.delete(assignmentId);
+      start.complete(false);
       throw error;
     }
     try {
       await this.folder.write(projectId, path, brief, launch.baseVersion, launch.checkCurrent);
       await this.folder.write(projectId, canonical, brief, latest?.version, launch.checkCurrent);
     } catch (error) {
-      this.starting.set(assignmentId, { ...cleanup, status: 'refused' });
+      start.status = 'refused';
+      start.complete(false);
       await this.finishWorkerStart(this.record(projectId), taskId, bound, false);
       throw error;
     }
@@ -2138,7 +2130,7 @@ export class ProjectService {
           latest && workersOf(latest.tasks).find((w) => w.assignmentId === assignmentId);
         if (!latest || !worker?.pendingStart) {
           this.starting.delete(assignmentId);
-          return;
+          return false;
         }
         if (outcome === 'unknown') {
           this.starting.delete(assignmentId);
@@ -2148,13 +2140,27 @@ export class ProjectService {
             worker,
             unsettledStartText(taskId, worker.id, worker.title),
           );
-          return;
+          return false;
         }
+        start.status = outcome;
         const accepted = outcome === 'accepted';
-        this.starting.set(assignmentId, { ...cleanup, status: outcome });
         await this.finishWorkerStart(latest, taskId, worker, accepted);
-      });
+        return accepted;
+      }).then(
+        (confirmed) => {
+          start.complete(confirmed);
+        },
+        (error: unknown) => {
+          start.complete(false);
+          throw error;
+        },
+      );
     return { brief: briefForStart(storedBrief, record.tasks), settle };
+  }
+
+  workerStartConfirmation(worker: ProjectWorker, signal?: AbortSignal) {
+    if (worker.pendingStart && worker.assignmentId)
+      return this.starting.get(worker.assignmentId)?.wait(signal);
   }
 
   assertWorkerSettled(worker: ProjectWorker) {

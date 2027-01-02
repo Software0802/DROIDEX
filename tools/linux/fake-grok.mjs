@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 
 const home = homedir();
 const scenarioFile = join(home, 'walk-allowance.json');
-const [command, mode] = process.argv.slice(2);
+const [command, mode, transport] = process.argv.slice(2);
 if (command === '--prepare') {
   writeFileSync(scenarioFile, JSON.stringify({
     task: 'Preserve the allowance draft',
@@ -38,7 +38,10 @@ if (command === 'usage' && mode === '--json') {
   }));
   process.exit(0);
 }
-if (command !== 'agent' || mode !== 'stdio') throw new Error('Expected a synthetic Grok command.');
+const direct = mode === 'stdio';
+const privateWorker = mode === '--no-leader' && transport === 'stdio';
+if (command !== 'agent' || (!direct && !privateWorker))
+  throw new Error('Expected a synthetic Grok stdio command.');
 
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 const sessionId = `walk-grok-${process.pid}`;

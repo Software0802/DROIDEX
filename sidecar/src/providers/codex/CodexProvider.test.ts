@@ -82,16 +82,32 @@ test('a Bot automation uses its isolated Codex home on start and resume', async 
     });
     sessions.push(resumed);
     await resumed.close();
+    const ordinary = await provider.create({ ...input, botAutomation: false });
+    sessions.push(ordinary);
+    await ordinary.close();
     const opened = readFileSync(join(root, 'home-probe.jsonl'), 'utf8')
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line))
       .filter((request) => request.method === 'thread/start' || request.method === 'thread/resume');
-    assert.equal(opened.length, 2);
-    for (const request of opened) {
+    assert.equal(opened.length, 3);
+    for (const request of opened.slice(0, 2)) {
       assert.equal(request.home, join(profile, 'bot', 'codex-home'));
       assert.equal(request.params.developerInstructions, 'SYNTHETIC_BOT_MARKER');
+      assert.equal(request.params.config['features.memories'], false);
     }
+    assert.equal(opened[2].home, userHome);
+    assert.equal(
+      opened[2].params.developerInstructions,
+      'SYNTHETIC_USER_MARKER\n\nSYNTHETIC_BOT_MARKER',
+    );
+
+    const invalidProfile = join(root, 'not-a-directory');
+    writeFileSync(invalidProfile, 'synthetic');
+    process.env.DROIDEX_USER_DATA_DIR = invalidProfile;
+    const before = readFileSync(join(root, 'home-probe.jsonl'), 'utf8');
+    await assert.rejects(provider.create(input));
+    assert.equal(readFileSync(join(root, 'home-probe.jsonl'), 'utf8'), before);
   } finally {
     await Promise.all(sessions.map((session) => session.close()));
     for (const [key, value] of Object.entries(saved)) {

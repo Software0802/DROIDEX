@@ -87,6 +87,8 @@ const usageSessions = new UsageSessionQueue(usage, (error) => {
   console.error('DROIDEX session ledger failed:', error);
 });
 
+let dedicatedRootLeaseReady: Promise<DedicatedRootLease> | null = null;
+
 // Projects open at startup, so due wakes run; a failed open is tried again on the next use.
 let projectRuntime: Promise<{ projects: ProjectService; runtime: ProjectRuntime }> | undefined;
 let openProjects: ProjectService | undefined;
@@ -736,8 +738,6 @@ async function handleCanvasCommand(
   const { bridge } = await loadCanvasSubsystem();
   return bridge.handle(command, pageId, respond);
 }
-
-let dedicatedRootLeaseReady: Promise<DedicatedRootLease> | null = null;
 
 /** Bots and Projects share the same dedicated root lease. */
 function ensureDedicatedRootLease(): Promise<DedicatedRootLease> {

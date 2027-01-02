@@ -29,6 +29,16 @@ function roleScope(provider: ProviderKind, role: BotToolRole): string | undefine
   return role === 'reader' ? bot?.readerScope : bot?.writerScope;
 }
 
+// Agents with a memory or file access of their own that DROIDEX has no proven way to keep apart
+// per Bot. Only Bot sessions are refused: the user's own chats and Projects still run them.
+const NOT_ISOLATED: ReadonlySet<ProviderKind> = new Set(['antigravity', 'copilot', 'devin']);
+
+/** Why no Bot session may open on the agent, or undefined. */
+export function botIsolationRefusal(provider: ProviderKind): string | undefined {
+  if (!NOT_ISOLATED.has(provider)) return undefined;
+  return `Bot can’t use ${harnessDefinition(provider).name} yet: DROIDEX can’t keep its memory apart between Bots. Choose another agent in Customize.`;
+}
+
 export const NO_HOME_HERE = 'Bot itself cannot run on this agent yet. Its children can.';
 
 /** Whether Bot itself, not only its children, may run on the harness. */

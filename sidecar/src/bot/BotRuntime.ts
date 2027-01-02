@@ -70,7 +70,7 @@ import {
   type BotService,
   type NewInboxItem,
 } from './BotService.js';
-import { childRole, HOME_AUTONOMY } from './botRoles.js';
+import { childRole, HOME_AUTONOMY, botIsolationRefusal } from './botRoles.js';
 import {
   COALESCE_MS,
   activeChild,
@@ -312,6 +312,7 @@ export function sessionManagerHomeHost(
     whenSessionsKnown: () => manager.whenSessionsKnown(),
     catalog: () => botCatalog(manager),
     canRunHome: (provider) => {
+      if (botIsolationRefusal(provider)) return Promise.resolve(false);
       if (provider === 'codex') return codexBotSignedIn();
       if (provider === 'droid') return droidRunsBot();
       return Promise.resolve(true);

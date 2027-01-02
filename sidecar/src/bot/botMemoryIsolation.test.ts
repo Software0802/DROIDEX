@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
-import type { Automation } from '@droidex/protocol';
+import { BOT_HARNESSES, type Automation } from '@droidex/protocol';
 import { AutomationManager } from '../automations/AutomationManager.js';
 import { configureAutomationLookup } from '../automations/automationSessionLookup.js';
 import { droidexUserDataDir } from '../droidexPaths.js';
@@ -9,6 +9,7 @@ import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { createLibraryMcpServer } from '../library/libraryMcpServer.js';
 import { BotTasks } from '../suggestions/botTasks/BotTasks.js';
 import { SuggestedTasks } from '../suggestions/tasks/SuggestedTasks.js';
+import { botScopedProviderFlags } from '../liveSession.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { createCommand, createHarness, summary } from '../testing/sessionLifecycleHarness.js';
 import {
@@ -691,4 +692,21 @@ test('Entries 7 & 8 (Memory search, Session search, File/Artifact/Image/Canvas r
       return true;
     },
   );
+});
+
+test('each agent either opens a Bot session with native memory off or is refused for Bots only', () => {
+  const refused = BOT_HARNESSES.filter((provider) =>
+    [{ botTools: botToolSet('home') }, { automationBotId: 'bot-a' }].every((bot) => {
+      try {
+        assert.equal(botScopedProviderFlags(bot, provider).disableNativeMemory, true);
+        return false;
+      } catch (error) {
+        assert.match(String(error), /Bot can’t use .* Choose another agent/);
+        return true;
+      }
+    }),
+  );
+  assert.deepEqual([...refused].sort(), ['antigravity', 'copilot', 'devin']);
+  // The user's own chats and Projects are untouched.
+  for (const provider of refused) assert.deepEqual(botScopedProviderFlags({}, provider), {});
 });

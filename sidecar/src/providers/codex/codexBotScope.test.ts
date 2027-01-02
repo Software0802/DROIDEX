@@ -57,6 +57,7 @@ function botSession(
     servers?: SdkMcpServer[];
     answer?: (params: Record<string, unknown>) => object;
     layers?: object[];
+    memoryOff?: () => Promise<object>;
   } = {},
 ) {
   const sent: { method: string; params: Record<string, unknown> }[] = [];
@@ -67,6 +68,7 @@ function botSession(
         config: { mcp_servers: { mine: { command: 'x' } } },
         layers: params.includeLayers ? (options.layers ?? []) : null,
       };
+    if (method === 'thread/memoryMode/set') return options.memoryOff?.();
     if (method === 'turn/start') {
       sent.push({ method, params });
       return { turn: { id: 'turn-1' } };
@@ -89,6 +91,7 @@ function botSession(
     cwd: '/workspace',
     autonomy,
     botTools: options.botTools ?? botToolSet(role),
+    disableNativeMemory: true,
     inAppMcpServers: options.servers ?? [createBotMcpServer(role), BROWSER, COMPUTER],
     model: {},
     interactions: {
@@ -283,6 +286,15 @@ test('a Bot chat does not open where Codex would load execution rules', async (t
     );
     assert.deepEqual(sent, []);
   }
+});
+
+test('a Bot chat does not open when Codex cannot turn off its memory', async () => {
+  const { session, sent } = botSession('home', 'medium', {
+    memoryOff: () => Promise.reject(new Error('unknown method')),
+  });
+  await assert.rejects(session.open(), /did not turn off its memory/);
+  const config = sent[0]?.params.config as Record<string, unknown>;
+  assert.equal(config['features.memories'], false);
 });
 
 test('a Bot session refuses a permissions grant without asking: Codex would keep it past one action', async () => {

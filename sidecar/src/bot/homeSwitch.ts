@@ -12,7 +12,13 @@ import { errMsg } from '../errors.js';
 import { pathWithin } from '../filesystemPaths.js';
 import type { SessionCreateCommand } from '../SessionLifecycle.js';
 import { botToolSet } from './botMcpServer.js';
-import { HOME_AUTONOMY, NO_HOME_HERE, runsHome, sameLogin } from './botRoles.js';
+import {
+  botIsolationRefusal,
+  HOME_AUTONOMY,
+  NO_HOME_HERE,
+  runsHome,
+  sameLogin,
+} from './botRoles.js';
 import {
   defaultModelOf,
   droidModelPool,
@@ -384,6 +390,8 @@ export class BotHomeSwitch {
     const resolved = resolveTarget(bot.home.settings, login, changes, status);
     if (!this.staysOn(bot, login)) {
       if (!runsHome(login.provider)) throw new Error(NO_HOME_HERE);
+      const refusal = botIsolationRefusal(login.provider);
+      if (refusal) throw new Error(refusal);
       if (!(await this.host.canRunHome(login.provider))) {
         throw new Error(`${label} cannot run Bot yet. Check its sign-in and version.`);
       }

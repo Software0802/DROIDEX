@@ -504,7 +504,7 @@ export class SessionLifecycle {
       sessionPurpose: command.sessionPurpose,
       appDesignSystem: input.appDesignSystem,
       ...subsessionLaunchFields(mcp, startedBy),
-      ...botScopedProviderFlags(mcp, launchContext?.disableNativeMemory),
+      ...botScopedProviderFlags(mcp, kind, launchContext?.disableNativeMemory),
       ...withGuidance(launchContext?.systemPromptAppend, toolGuide(mcp), mcp.guidance),
       memoryHeader: launchContext?.systemPromptAppend,
       extraEnv: input.extraEnv,
@@ -1051,7 +1051,7 @@ export class SessionLifecycle {
       appSessionId,
       // A resumed Bot or subsession keeps its launch role's scope.
       ...subsessionLaunchFields(mcp, historical?.startedBy),
-      ...botScopedProviderFlags(mcp, restoredContext?.disableNativeMemory),
+      ...botScopedProviderFlags(mcp, kind, restoredContext?.disableNativeMemory),
       appDesignSystem: input.appDesignSystem,
       ...withGuidance(restoredContext?.systemPromptAppend, toolGuide(mcp), mcp.guidance),
       memoryHeader: restoredContext?.systemPromptAppend,

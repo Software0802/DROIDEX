@@ -1,0 +1,22 @@
+const fs = require('node:fs');
+const { open } = require('./common.cjs');
+(async () => {
+  const [port, out, label, home] = process.argv.slice(2);
+  const { browser, page } = await open(port);
+  const before = fs.existsSync(`${home}/app.log`) ? fs.readFileSync(`${home}/app.log`, 'utf8').length : 0;
+  const editor = page.locator('[contenteditable=true]').last();
+  await editor.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(` [${label}]`);
+  await page.waitForTimeout(400);
+  const send = page.getByRole('button', { name: 'Send prompt' });
+  console.log('send buttons', await send.count());
+  if (await send.count()) await send.first().click(); else await page.keyboard.press('Enter');
+  await page.waitForTimeout(5000);
+  await page.screenshot({ path: `${out}/${label}-sent.png` });
+  const alerts = await page.$$eval('[role=alert], [role=status], [data-sonner-toast], [class*=toast]', (els) => els.map((e) => e.textContent.trim().slice(0, 200)).filter(Boolean));
+  console.log('alerts', JSON.stringify([...new Set(alerts)].slice(0, 6)));
+  const log = fs.readFileSync(`${home}/app.log`, 'utf8').slice(before);
+  console.log('log:', log.split('\n').filter((l) => /rror|Refus|commit|attach/i.test(l)).map((l) => l.slice(0, 220)).slice(0, 8).join('\n'));
+  await browser.close();
+})().catch((e) => { console.error('ERR', e.message.slice(0, 300)); process.exit(1); });

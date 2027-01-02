@@ -337,8 +337,8 @@ export class SessionForks {
     if (
       this.d.isShutdownStarted() ||
       !current ||
-      current?.providerSessionId !== source.providerSessionId ||
-      current?.updatedAt !== source.updatedAt ||
+      current.providerSessionId !== source.providerSessionId ||
+      current.updatedAt !== source.updatedAt ||
       (!allowSettings && current.interactionMode !== source.interactionMode) ||
       (!allowSettings && current.autonomy !== source.autonomy) ||
       this.d.registry.getLive(source.appSessionId) !== runtime ||

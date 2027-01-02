@@ -421,6 +421,7 @@ test('an interaction-mode change re-arms compaction on the provider and reports 
 });
 
 test('changing chat settings does not move a chat in the activity list', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const h = createSessionManagerTestContext();
   t.after(() => h.dispose());
   await h.create(chatCommand('activity', { goal: 'go' }));
@@ -433,7 +434,7 @@ test('changing chat settings does not move a chat in the activity list', async (
   });
   const before = sessionUpdates(h.events, 'provider-1').at(-1)?.updatedAt;
   assert.ok(before, JSON.stringify(h.events));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  t.mock.timers.tick(20);
   for (const command of [
     { type: 'session.updateSettings', appSessionId: 'provider-1', autonomy: 'high' },
     { type: 'session.updateSettings', appSessionId: 'provider-1', interactionMode: 'spec' },

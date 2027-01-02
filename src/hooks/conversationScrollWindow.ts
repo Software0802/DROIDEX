@@ -7,13 +7,16 @@ import {
   type ViewportAnchor,
 } from './conversationViewportAnchor';
 
+import type { RemoteHistoryAction } from '../features/remote/remoteHistory';
+
 export const TOP_AUTO_LOAD_PX = 480;
 
 export type ScrollDispatch = (
   action:
     | { type: 'TRANSCRIPT_VIEWPORT'; appSessionId: string; pinned: boolean }
     | { type: 'TRANSCRIPT_RELEASE_VIEWPORT'; appSessionId: string }
-    | { type: 'SESSION_HISTORY_LOADING_OLDER'; appSessionId: string },
+    | { type: 'SESSION_HISTORY_LOADING_OLDER'; appSessionId: string }
+    | RemoteHistoryAction,
 ) => void;
 
 export interface PendingHistoryPrepend {

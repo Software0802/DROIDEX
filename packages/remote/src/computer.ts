@@ -6,8 +6,11 @@ export const COMPUTER_REMOTE_PROTOCOL_VERSION = 1 as const;
 export const COMPUTER_INVITE_TTL_MS = 10 * 60_000;
 export const COMPUTER_PAIRING_APPROVAL_TTL_MS = 10 * 60_000;
 export const COMPUTER_INVITE_PREFIX = 'droidex-pair:v1:';
+export const REMOTE_SESSION_ID_PREFIX = 'remote:';
 
 export type LoopbackListenHost = '127.0.0.1' | '::1';
+
+export type ComputerHostOfflineReason = 'sleeping' | 'signed_out' | 'app_exited';
 
 export interface ComputerInvitePayload {
   v: 1;
@@ -50,6 +53,8 @@ export interface ComputerRemoteHostLinkView {
   status: 'disconnected' | 'connecting' | 'pending_approval' | 'connected' | 'revoked' | 'error';
   verificationCode?: string;
   error?: string;
+  offlineReason?: ComputerHostOfflineReason;
+  offlineAt?: number;
 }
 
 export interface ComputerRemoteOutgoingPairingView {
@@ -86,17 +91,42 @@ export interface SharedSessionSummary {
   appSessionId: string;
   title: string;
   cwd: string;
+  workspaceKind?: 'folder' | 'none';
   provider: string;
+  modelId?: string;
   phase: string;
   streaming?: boolean;
+  awaitingHostApproval?: boolean;
   updatedAt: number;
   createdAt: number;
+}
+
+export interface ComputerRemoteHostSessions {
+  hostPin: string;
+  hostName: string;
+  sessions: SharedSessionSummary[];
+}
+
+export interface ComputerHostApprovalEvent {
+  type: 'host.approval';
+  pendingCount: number;
 }
 
 export interface ComputerSessionEvent {
   seq: number;
   generation: string;
   event: unknown;
+}
+
+export interface ComputerRemoteSessionEventEnvelope extends ComputerSessionEvent {
+  hostPin: string;
+  appSessionId: string;
+}
+
+export interface ComputerRemoteSessionRevokedEvent {
+  hostPin: string;
+  appSessionId: string;
+  reason: 'session_unshared' | 'remote_disabled';
 }
 
 export type ComputerRemoteErrorCode =
@@ -168,6 +198,7 @@ export type ComputerHostMessage =
   | { type: 'auth.error'; code: ComputerAuthErrorCode; message: string }
   | { type: 'pong' }
   | { type: 'sessions.list.result'; requestId: string; sessions: SharedSessionSummary[] }
+  | { type: 'sessions.changed'; sessions: SharedSessionSummary[] }
   | {
       type: 'session.history.result';
       requestId: string;
@@ -183,6 +214,7 @@ export type ComputerHostMessage =
       generation: string;
       seq: number;
       replayed: ComputerSessionEvent[];
+      awaitingHostApproval?: boolean;
     }
   | {
       type: 'session.event';
@@ -198,6 +230,16 @@ export type ComputerHostMessage =
     }
   | { type: 'session.send.result'; requestId: string; appSessionId: string; ok: true }
   | {
+      type: 'host.offline';
+      reason: ComputerHostOfflineReason;
+      at: number;
+      message?: string;
+    }
+  | {
+      type: 'host.online';
+      at: number;
+    }
+  | {
       type: 'request.error';
       requestId: string;
       code: ComputerRemoteErrorCode;
@@ -212,12 +254,45 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 const MAX_SEND_TEXT_CHARS = 512_000;
 const MAX_HISTORY_LIMIT = 1_600;
 
-function isValidSessionIdString(value: string): boolean {
+export function isValidSessionIdString(value: string): boolean {
   if (value.length === 0 || value.length > 256) return false;
   for (let i = 0; i < value.length; i++) {
     if (value.charCodeAt(i) < 0x20) return false;
   }
   return true;
+}
+
+/**
+ * Scopes a remote session's renderer identity under its host's fixed identity
+ * pin (`remote:<hostPin>:<appSessionId>`). `hostPin` is a 43-character
+ * base64url SHA-256 fingerprint (never contains `:`), so the encoding is
+ * unambiguous, reversible, and isolated from local sessions and other hosts.
+ */
+export function makeRemoteSessionId(hostPin: string, remoteAppSessionId: string): string {
+  if (!PIN_PATTERN.test(hostPin)) {
+    throw new Error('Invalid remote host pin.');
+  }
+  if (!isValidSessionIdString(remoteAppSessionId)) {
+    throw new Error('Invalid remote session ID.');
+  }
+  return `${REMOTE_SESSION_ID_PREFIX}${hostPin}:${remoteAppSessionId}`;
+}
+
+export function parseRemoteSessionId(
+  value: string | null | undefined,
+): { hostPin: string; appSessionId: string } | null {
+  if (typeof value !== 'string' || !value.startsWith(REMOTE_SESSION_ID_PREFIX)) return null;
+  const rest = value.slice(REMOTE_SESSION_ID_PREFIX.length);
+  const colon = rest.indexOf(':');
+  if (colon <= 0) return null;
+  const hostPin = rest.slice(0, colon);
+  const appSessionId = rest.slice(colon + 1);
+  if (!PIN_PATTERN.test(hostPin) || !isValidSessionIdString(appSessionId)) return null;
+  return { hostPin, appSessionId };
+}
+
+export function isRemoteSessionId(value: string | null | undefined): boolean {
+  return parseRemoteSessionId(value) !== null;
 }
 
 export function validateLoopbackListenHost(value: unknown): LoopbackListenHost {
@@ -566,6 +641,14 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
         };
       }
       break;
+    case 'sessions.changed':
+      if (Array.isArray(value.sessions)) {
+        return {
+          type: 'sessions.changed',
+          sessions: value.sessions as SharedSessionSummary[],
+        };
+      }
+      break;
     case 'session.history.result':
       if (Array.isArray(value.transcripts)) {
         return {
@@ -592,6 +675,9 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           generation: value.generation,
           seq: value.seq,
           replayed: value.replayed as ComputerSessionEvent[],
+          ...(typeof value.awaitingHostApproval === 'boolean'
+            ? { awaitingHostApproval: value.awaitingHostApproval }
+            : {}),
         };
       }
       break;
@@ -627,6 +713,27 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           appSessionId: validSessionId(value.appSessionId),
           ok: true,
         };
+      }
+      break;
+    case 'host.offline':
+      if (
+        (value.reason === 'sleeping' ||
+          value.reason === 'signed_out' ||
+          value.reason === 'app_exited') &&
+        typeof value.at === 'number' &&
+        Number.isSafeInteger(value.at)
+      ) {
+        return {
+          type: 'host.offline',
+          reason: value.reason,
+          at: value.at,
+          ...(typeof value.message === 'string' ? { message: value.message } : {}),
+        };
+      }
+      break;
+    case 'host.online':
+      if (typeof value.at === 'number' && Number.isSafeInteger(value.at)) {
+        return { type: 'host.online', at: value.at };
       }
       break;
     case 'request.error':

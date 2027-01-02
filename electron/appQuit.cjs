@@ -14,6 +14,9 @@ function installAppQuit({
   keepsSidecarWithoutWindows,
   hasTrayIcon = () => false,
   isRestartConfirmed,
+  isForcedQuit = () => false,
+  needsAsyncQuit = () => false,
+  prepareQuit = async () => {},
   hideWindows,
   saveDocuments,
   closeSimulators,
@@ -27,7 +30,7 @@ function installAppQuit({
   app.on('before-quit', (event) => {
     clearTimeout(idleRecheck);
     // The window can hold edits that a sidecar no longer running never saved.
-    if (!isSidecarRunning() && (isReadyToExit || !getMainWindow())) {
+    if (!isSidecarRunning() && (isReadyToExit || (!getMainWindow() && !needsAsyncQuit()))) {
       closeServices();
       void sidecar.stop();
       return;
@@ -58,14 +61,17 @@ function installAppQuit({
   }
 
   async function quitAfterSidecarStops() {
-    // A restart confirmed while this question was open still has to quit.
-    if (!isRestartConfirmed() && !(await confirmQuit()) && !isRestartConfirmed()) {
+    const skipConfirmation = () => isRestartConfirmed() || isForcedQuit();
+    // A restart or OS session-end arriving while this question was open still has to quit.
+    if (!skipConfirmation() && !(await confirmQuit()) && !skipConfirmation()) {
       await openMainWindow();
       return;
     }
     hideWindows();
     // The sidecar keeps the Library, so what was typed since the question goes to it first.
     await saveDocuments();
+    // Broadcast offline reasons and flush async host services before tearing down the sidecar.
+    await prepareQuit();
     // A Dock click in the meantime opens a window that starts a new sidecar.
     do {
       await sidecar.stop();
@@ -181,7 +187,7 @@ function installAppQuit({
   }
 
   // True once only the exit itself is left, which nothing may hold up.
-  const isExiting = () => isReadyToExit || isRestartConfirmed();
+  const isExiting = () => isReadyToExit || isRestartConfirmed() || isForcedQuit();
 
   return { confirmRestart, isExiting };
 }

@@ -41,13 +41,21 @@ function makeFakeBackend() {
     },
   ];
   const sent = [];
+  const listeners = new Set();
   return {
     sent,
+    emit(appSessionId, event) {
+      for (const listener of listeners) listener(appSessionId, event);
+    },
     listSessions: async () => sessions,
     hasKnownSession: async (id) => sessions.some((s) => s.appSessionId === id),
     loadHistory: async (id) => ({ transcripts: [{ id: `row-${id}`, text: `history:${id}` }] }),
     sendMessage: async (appSessionId, text) => {
       sent.push({ appSessionId, text });
+    },
+    subscribeEvents: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
   };
 }
@@ -145,6 +153,28 @@ app.whenReady().then(async () => {
     await assert.rejects(() => client.sendMessage(hostPin, 'forged-id', 'no'), /not found/i);
     await client.sendMessage(hostPin, 'win-shared', 'hello from mac');
     assert.deepEqual(backend.sent, [{ appSessionId: 'win-shared', text: 'hello from mac' }]);
+
+    // Verify host strips raw approval arguments before sending over the encrypted channel.
+    const sub = await client.subscribeSession(hostPin, 'win-shared');
+    assert.equal(sub.awaitingHostApproval, undefined);
+    backend.emit('win-shared', {
+      type: 'approval.requested',
+      request: {
+        appSessionId: 'win-shared',
+        requestId: 'req-dpapi-1',
+        kind: 'exec',
+        title: 'Run command',
+        detail: 'deploy --secret=DPAPI_SECRET_ARG_001',
+        canAlwaysAllow: false,
+        raw: { secret: 'DPAPI_SECRET_ARG_001' },
+      },
+    });
+    const afterApproval = await client.listSessions(hostPin);
+    assert.equal(afterApproval[0].awaitingHostApproval, true);
+    assert.equal(JSON.stringify(afterApproval).includes('DPAPI_SECRET_ARG_001'), false);
+    const subscribedDuringApproval = await client.subscribeSession(hostPin, 'win-shared');
+    assert.equal(subscribedDuringApproval.awaitingHostApproval, true);
+    assert.equal(JSON.stringify(subscribedDuringApproval).includes('DPAPI_SECRET_ARG_001'), false);
 
     // Revoke device -> immediate disconnect.
     const refreshedHost = await hostInst.handlers.get('computer-remote-state')();

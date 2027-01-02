@@ -1,8 +1,16 @@
-import type { DispatchSettings, ProjectPlan, ProviderKind } from '@droidex/protocol';
+import {
+  catalogModel,
+  type DispatchSettings,
+  type ModelInfo,
+  type ProjectPlan,
+  type ProviderKind,
+  type WorkerRoute,
+} from '@droidex/protocol';
 
 import { harnessNames as names } from '../providers/harnessNames.js';
 import { roomFor, type Offering } from './dispatchRouting.js';
-import { moveOffers } from './dispatchStops.js';
+import { addStop, moveOffers } from './dispatchStops.js';
+import { fromProject } from './projectPreferences.js';
 import { MAX_WAKE_MINUTES, reviewConflict } from './ProjectService.js';
 import { localTime } from './localTime.js';
 import type { FailureChoice, ProjectRecord, ProjectWorker } from './types.js';
@@ -79,4 +87,74 @@ export function moveChoices(targets: readonly Offering[]) {
       ...(profile && { profile }),
     },
   }));
+}
+
+export function movedWorkerRoute(
+  record: Readonly<ProjectRecord> | undefined,
+  workerId: string,
+  models: readonly ModelInfo[] | undefined,
+  modelId: string,
+): WorkerRoute | undefined {
+  const before = record?.dispatch?.routes[workerId];
+  if (!before) return undefined;
+  const model = models ? catalogModel(models, modelId)?.displayName : undefined;
+  return {
+    ...before,
+    allowance: undefined,
+    servedLevel: undefined,
+    modelBy: 'moved',
+    model: model ?? modelId,
+    modelWhy: `You moved it here after it stopped on ${before.model}.`,
+    others: [],
+    at: Date.now(),
+  };
+}
+
+export function queuedStopRecord(
+  record: Readonly<ProjectRecord>,
+  {
+    taskId,
+    worker,
+    resetsAt,
+    settings,
+    offerings,
+  }: {
+    taskId: string;
+    worker: ProjectWorker;
+    resetsAt: number | undefined;
+    settings: DispatchSettings;
+    offerings: readonly Offering[];
+  },
+): ProjectRecord {
+  const route = record.dispatch?.routes[worker.id];
+  const { kind = 'implement', level = 'high', levelBy, modelBy, basis, redo } = route ?? {};
+  const { harness, modelId, queuedLaunch } = worker;
+  const design = record.tasks.find((t) => t.id === taskId)?.design && (true as const);
+  return addStop(record, {
+    taskId,
+    shape: {
+      kind,
+      level,
+      ...(basis && { basis }),
+      ...(levelBy === 'strongest-asked' && { asked: true }),
+      ...(redo && { redo: { ...redo, level } }),
+      ...(design && { design }),
+    },
+    // Without a route it was queued by 1.8.4 or earlier, which was told where to run it.
+    ...((!route || modelBy === 'named-model' || modelBy === 'named-harness') && {
+      named: {
+        harness,
+        ...(modelBy !== 'named-harness' && { model: modelId }),
+        profile: queuedLaunch?.profile,
+        ...fromProject(record, { kind, design }, harness, modelId),
+      },
+    }),
+    result: {
+      level,
+      cause: 'spent',
+      spent: { harness, resetsAt },
+      room: roomFor(level, settings.levels, offerings),
+    },
+    now: Date.now(),
+  });
 }

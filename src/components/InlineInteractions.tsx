@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import { useStoreSelector } from '../hooks/useStore';
 import type { QuestionSurface } from './AskUserInline';
 
@@ -6,6 +7,7 @@ const PlanApprovalInline = lazy(() => import('./PlanApprovalInline'));
 const PermissionInline = lazy(() => import('./PermissionInline'));
 const AskUserInline = lazy(() => import('./AskUserInline'));
 const SecretInline = lazy(() => import('./secrets/SecretInline'));
+const RemoteApprovalNotice = lazy(() => import('./RemoteApprovalNotice'));
 
 /**
  * The cards a chat shows while it is blocked on the user: a plan to approve, an
@@ -34,8 +36,12 @@ export default function InlineInteractions({
   questionsWhileWorking?: boolean;
   questionSurface?: QuestionSurface;
 }) {
+  const remoteSession = isRemoteSessionId(appSessionId);
   const pending = useStoreSelector((current) => {
     if (!appSessionId) return false;
+    if (remoteSession) {
+      return current.remoteSessions[appSessionId]?.awaitingHostApproval === true;
+    }
     return (
       Boolean(current.pendingPermissions[appSessionId]?.length) ||
       Boolean(current.pendingQuestions[appSessionId]?.length) ||
@@ -49,6 +55,14 @@ export default function InlineInteractions({
   }, [pending, appSessionId]);
 
   if (!appSessionId || (!pending && askedSessionId !== appSessionId)) return null;
+  if (remoteSession) {
+    if (!permissions) return null;
+    return (
+      <Suspense fallback={null}>
+        <RemoteApprovalNotice appSessionId={appSessionId} />
+      </Suspense>
+    );
+  }
   return (
     <Suspense fallback={null}>
       {plans && <PlanApprovalInline appSessionId={appSessionId} />}

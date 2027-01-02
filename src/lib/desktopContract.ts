@@ -1,6 +1,11 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
 import type {
+  ComputerHostOfflineReason,
+  ComputerRemoteHostSessions,
+  ComputerRemoteSessionEventEnvelope,
+  ComputerRemoteSessionRevokedEvent,
   ComputerRemoteState,
+  ComputerSessionEvent,
   LoopbackListenHost,
   RemoteSessionSharingState,
   RemoteSettings,
@@ -498,6 +503,25 @@ export interface DictationApi {
   cancelTranscription(requestId: string): Promise<void>;
 }
 
+export interface HostBackgroundState {
+  /** Whether DROIDEX starts automatically when the user signs in. Defaults to false. */
+  launchAtLogin: boolean;
+  /** Whether updating OS login items is active (packaged non-isolated builds). */
+  launchAtLoginSupported: boolean;
+  /** Whether closing the main window keeps DROIDEX running in the system tray. Defaults to false. */
+  keepInTrayOnClose: boolean;
+  /** True when closing the main window currently keeps the host running in the tray. */
+  stayInTrayActive: boolean;
+  /** True while the host system tray icon is present. */
+  trayActive: boolean;
+  /** True while the OS screen is locked (remote host and tasks continue running). */
+  screenLocked: boolean;
+  /** True on platforms that host a Windows-style background tray controller. */
+  traySupported: boolean;
+  /** Last structured offline reason broadcast before sleep, sign-out, or exit; null when online. */
+  lastOfflineReason: ComputerHostOfflineReason | null;
+}
+
 export interface DroidexApi {
   /** Set by DROIDEX Remote: this window is a browser driving the laptop over the relay. */
   remoteBrowser?: RemoteBrowserControls;
@@ -540,14 +564,53 @@ export interface DroidexApi {
   pairComputerRemoteInvite: (invite: string, deviceName?: string) => Promise<ComputerRemoteState>;
   cancelComputerRemotePairing: () => Promise<ComputerRemoteState>;
   connectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
+  disconnectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
   removeComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
   onComputerRemoteState: (handler: (state: ComputerRemoteState) => void) => () => void;
+  listComputerRemoteSessions: () => Promise<ComputerRemoteHostSessions[]>;
+  loadComputerRemoteHistory: (
+    hostPin: string,
+    appSessionId: string,
+    options?: { cursor?: string; limit?: number },
+  ) => Promise<{ transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }>;
+  subscribeComputerRemoteSession: (
+    hostPin: string,
+    appSessionId: string,
+    afterSeq?: number,
+  ) => Promise<{
+    generation: string;
+    seq: number;
+    replayed: ComputerSessionEvent[];
+    awaitingHostApproval?: boolean;
+  }>;
+  unsubscribeComputerRemoteSession: (hostPin: string, appSessionId: string) => Promise<void>;
+  sendComputerRemoteMessage: (
+    hostPin: string,
+    appSessionId: string,
+    text: string,
+    clientMessageId?: string,
+  ) => Promise<void>;
+  onComputerRemoteSessions: (
+    handler: (hostSessions: ComputerRemoteHostSessions[]) => void,
+  ) => () => void;
+  onComputerRemoteSessionEvent: (
+    handler: (envelope: ComputerRemoteSessionEventEnvelope) => void,
+  ) => () => void;
+  onComputerRemoteSessionRevoked: (
+    handler: (revoked: ComputerRemoteSessionRevokedEvent) => void,
+  ) => () => void;
   getRemoteSessionPolicy: () => Promise<RemoteSessionSharingState>;
   setRemoteSessionShared: (
     appSessionId: string,
     enabled: boolean,
   ) => Promise<RemoteSessionSharingState>;
   onRemoteSessionPolicy: (handler: (policy: RemoteSessionSharingState) => void) => () => void;
+  getHostBackgroundState: () => Promise<HostBackgroundState>;
+  setHostBackgroundSettings: (patch: {
+    launchAtLogin?: boolean;
+    keepInTrayOnClose?: boolean;
+  }) => Promise<HostBackgroundState>;
+  onHostBackgroundState: (handler: (state: HostBackgroundState) => void) => () => void;
   getProfileUsage: () => Promise<ProfileUsageSnapshot>;
   bridgeInfo: () => Promise<BridgeInfo>;
   sidecarStatus: () => Promise<SidecarSupervisorSnapshot>;

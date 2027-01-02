@@ -10,6 +10,8 @@ import type {
   AutomationInput,
   AutomationSnapshot,
 } from '@droidex/protocol';
+import { allowDroidBot } from '../bot/droidBotTestSupport.js';
+import { KEEPS_MEMORY_APART } from '../bot/botRoles.js';
 import { AutomationManager } from './AutomationManager.js';
 
 type SessionCreate = Extract<ClientCommand, { type: 'session.create' }>;
@@ -549,7 +551,95 @@ test('a chat creates automations directly only at High autonomy, and never from 
   assert.equal((await manager.snapshot()).automations.length, 1);
 });
 
+test('a Bot’s automations stay saved but never run while Bot may not use Droid, and the user’s still run', async (t) => {
+  allowDroidBot(t);
+  const hour = 3_600_000;
+  const noon = Date.UTC(2026, 0, 1, 12);
+  let clock = noon;
+  const options = {
+    now: () => clock,
+    resolveSessionContext: () =>
+      Promise.resolve({ cwd: null, modelId: 'm', reasoningEffort: 'high', autonomy: 'low' }),
+  } satisfies Partial<ManagerOptions>;
+  const { directory, manager } = await open(t, options);
+  const bot = { botId: 'bot-1', isFirst: true };
+  const atOne = { kind: 'daily', time: '13:00' } as const;
+  const daily = await manager.createFromSession(
+    task({ title: 'Bot daily', schedule: atOne }),
+    'home',
+    bot,
+  );
+  const once = await manager.createFromSession(
+    task({ title: 'Bot once', schedule: { kind: 'once', runAt: noon + 2 * hour } }),
+    'home',
+    bot,
+  );
+  await manager.create(task({ title: 'User daily', schedule: atOne }));
+  await manager.shutdown();
+
+  const launches: (string | undefined)[] = [];
+  const reopen = () =>
+    restart(t, directory, {
+      ...options,
+      launchSession: async (command) => {
+        launches.push(command.title);
+      },
+    });
+  const saved = async () =>
+    parseAutomationStore(
+      JSON.parse(await readFile(join(directory, 'automations.json'), 'utf8')),
+      clock,
+    ).automations.filter(({ botId }) => botId);
+
+  // All three are overdue when DROIDEX opens again.
+  KEEPS_MEMORY_APART.delete('droid');
+  clock = noon + 3 * hour;
+  const stopped = reopen();
+  const why = /^Bots can’t run automations yet\./;
+  for (const shown of (await stopped.snapshot()).automations.filter(({ botId }) => botId)) {
+    assert.equal(shown.nextRunAt, null, shown.title);
+    assert.match(shown.lastRunError ?? '', why, shown.title);
+  }
+  const refusal = { name: 'Error', message: why };
+  await assert.rejects(stopped.createFromSession(task(), 'home', bot), refusal);
+  for (const caller of [undefined, bot]) {
+    await assert.rejects(stopped.update(daily.id, { title: 'Renamed' }, caller), refusal);
+    await assert.rejects(stopped.runNow(daily.id, caller), refusal);
+  }
+  await stopped.setEnabled(daily.id, false);
+  await assert.rejects(stopped.setEnabled(daily.id, true), refusal);
+  await stopped.shutdown();
+  assert.deepEqual(launches, ['User daily']);
+  // `once` was not touched above, so its record is exactly as the Bot left it.
+  assert.deepEqual(
+    (await saved()).find(({ id }) => id === once.id),
+    { ...once, nextRunAt: null },
+  );
+
+  // Bot may use Droid again two days later: both come back, without the runs they missed.
+  KEEPS_MEMORY_APART.add('droid');
+  clock = noon + 48 * hour;
+  const back = reopen();
+  await back.setEnabled(daily.id, true);
+  const restored = (await back.snapshot()).automations.filter(({ botId }) => botId);
+  assert.deepEqual(
+    restored.map(({ title, enabled, schedule, nextRunAt }) => [
+      title,
+      enabled,
+      schedule,
+      nextRunAt,
+    ]),
+    [
+      ['Bot once', true, once.schedule, null],
+      ['Bot daily', true, daily.schedule, noon + 49 * hour],
+    ],
+  );
+  await back.shutdown();
+  assert.deepEqual([...new Set(launches)], ['User daily']);
+});
+
 test('Bot runs automations below High in chats of their own, pauses any, and moves them with its folder', async (t) => {
+  allowDroidBot(t);
   const { manager } = await open(t, {
     resolveSessionContext: () =>
       Promise.resolve({

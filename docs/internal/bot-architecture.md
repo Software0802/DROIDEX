@@ -605,9 +605,11 @@ Home also has servers the user's own chats have, for the user's side of DROIDEX
   folder and Project. Bot's own memory stays in 4.13.
 - `droidex-automations`: automations up to `medium` that open new chats. One that runs at
   `high`, or writes into an existing chat, is the user's alone to set, change, resume or run;
-  Bot may only pause it. Each run is a chat of the
-  user's own, in their list and on their default account, so the accounts and folders of 4.3 do
-  not hold it.
+  Bot may only pause it. No Bot's automation is created, changed, resumed or run now
+  (`botAutomationRefusal`): every automation runs on Droid, which has not been seen to keep memory
+  apart between Bots. Saved ones stay as they are, without a next run, and their card says why.
+  Each run is a chat of the user's own, in their list and on their default account, so the accounts
+  and folders of 4.3 do not hold it.
 
 Thirty-one Bot verbs. Children get `report` and `ask`, readers `changes_read`, and writers `pr_reply`
 and the tools for their helpers (`chat_start`, `chat_read`, `chat_message`, `chat_stop`, `route`), plus the

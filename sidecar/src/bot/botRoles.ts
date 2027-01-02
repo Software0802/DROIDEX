@@ -8,6 +8,7 @@ import {
   type BotToolRole,
   type ProviderKind,
 } from '@droidex/protocol';
+import { DEFAULT_PROVIDER } from '../providers/providerKind.js';
 import { DEVIN_SUBSESSION_REFUSAL } from '../subsessionGuard.js';
 
 type ChildRole = Exclude<BotToolRole, 'home'>;
@@ -37,6 +38,13 @@ export const KEEPS_MEMORY_APART = new Set<ProviderKind>(['claude', 'codex']);
 export function botIsolationRefusal(provider: ProviderKind): string | undefined {
   if (KEEPS_MEMORY_APART.has(provider)) return undefined;
   return `Bot can’t use ${harnessDefinition(provider).name} yet: DROIDEX can’t confirm it keeps memory apart between Bots. Choose another agent in Customize.`;
+}
+
+/** Why no automation of a Bot runs, or undefined. Every automation runs on the default agent, whatever its Bot runs on. */
+export function botAutomationRefusal(): string | undefined {
+  if (!botIsolationRefusal(DEFAULT_PROVIDER)) return undefined;
+  const agent = harnessDefinition(DEFAULT_PROVIDER).name;
+  return `Bots can’t run automations yet. Automations use ${agent}, and DROIDEX can’t confirm it keeps memory apart between Bots.`;
 }
 
 export const NO_HOME_HERE = 'Bot itself cannot run on this agent yet. Its children can.';

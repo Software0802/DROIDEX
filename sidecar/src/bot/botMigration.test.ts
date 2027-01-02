@@ -40,6 +40,7 @@ import {
   newBotRecord,
   type BotRecord,
 } from './botStore.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 import { homeCommand } from './homeSwitch.js';
 
 const BOT_A_ID = '11111111-1111-4111-8111-111111111111';
@@ -603,6 +604,7 @@ test('interrupted rollback finishes automatically on next boot', async (t) => {
 });
 
 test('missed reminders and missed Bot automations catch up exactly once across migration and restart', async (t) => {
+  allowDroidBot(t);
   const env = await createTempEnv(t, 'droidex-b3-missed-once-');
   const now = 1_700_000_000_000;
   await seedSyntheticLegacyProfile(env, { now });

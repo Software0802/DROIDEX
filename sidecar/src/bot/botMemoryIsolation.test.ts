@@ -9,7 +9,7 @@ import { canonicalPath, pathWithin } from '../filesystemPaths.js';
 import { createLibraryMcpServer } from '../library/libraryMcpServer.js';
 import { BotTasks } from '../suggestions/botTasks/BotTasks.js';
 import { SuggestedTasks } from '../suggestions/tasks/SuggestedTasks.js';
-import { botScopedProviderFlags } from '../liveSession.js';
+import { botScopedProviderFlags, type SessionCreateCommand } from '../liveSession.js';
 import { FakeFactorySession } from '../testing/fakeFactoryRuntime.js';
 import { createCommand, createHarness, summary } from '../testing/sessionLifecycleHarness.js';
 import {
@@ -20,6 +20,7 @@ import {
 } from './anotherBots.js';
 import { sessionManagerHomeHost } from './BotRuntime.js';
 import { botToolSet } from './botMcpServer.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 import { helpGuidance } from './helpRun.js';
 import { homeToolHandlers } from './botTools.js';
 import { chatNewsHost } from './chatNews.js';
@@ -206,12 +207,17 @@ test('Entry 5 (Delegation / Spawned Child): child gets no Bot private memory and
 
 test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolated from other Bots and closed Projects', async (t) => {
   const w = await buildIsolationWorld(t);
-  const launched: { runBotId: string | undefined; files: string[] }[] = [];
+  const launched: {
+    command: SessionCreateCommand;
+    runBotId: string | undefined;
+    files: string[];
+  }[] = [];
   const automations = new AutomationManager({
     dataDir: w.actualUserData,
     emit: () => undefined,
-    launchSession: (_command, run) => {
-      launched.push({ runBotId: run.automation.botId, files: [...run.automation.files] });
+    launchSession: (command, run) => {
+      const { botId, files } = run.automation;
+      launched.push({ command, runBotId: botId, files: [...files] });
       return Promise.resolve();
     },
     resolveSessionContext: () =>
@@ -252,6 +258,19 @@ test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolate
   const botBCaller = { botId: w.botBId, isFirst: false };
   const schedule = { kind: 'once' as const, runAt: Date.now() + 3_600_000 };
 
+  // As shipped, a Bot is told at once, rather than that a run is scheduled which cannot start.
+  await assert.rejects(
+    automations.createFromSession(
+      { title: 'Bot A Daily', prompt: 'Check Bot A', workspaceCwd: w.folderA, schedule },
+      'home-a',
+      botACaller,
+    ),
+    /^Error: Bots can’t run automations yet\./,
+  );
+  assert.deepEqual((await automations.snapshot()).automations, []);
+
+  // The rest holds for when Bot may use Droid, which every automation runs on.
+  allowDroidBot(t);
   await assert.rejects(
     automations.createFromSession(
       { title: 'B dir', prompt: 'x', workspaceCwd: w.folderB, schedule },
@@ -350,7 +369,7 @@ test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolate
     all: () => Promise.resolve([autoA, autoB]),
   });
   const autoLifecycleH = createHarness(
-    [summary(autoChatId, autoChatId, { provider: 'claude', cwd: w.folderA })],
+    [summary(autoChatId, autoChatId, { cwd: w.folderA })],
     undefined,
     {
       library: w.library,
@@ -366,9 +385,9 @@ test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolate
         }),
     },
   );
-  const autoOpened = captureLifecycleProvider('claude', autoLifecycleH);
+  const autoOpened = captureLifecycleProvider('droid', autoLifecycleH);
   await autoLifecycleH.lifecycle.create(
-    { ...createCommand(), cwd: w.folderA, provider: 'claude', automationBotId: w.botAId },
+    { ...launched[0]!.command, automationBotId: w.botAId },
     undefined,
     autoChatId,
   );
@@ -701,7 +720,12 @@ test('Bot sessions are refused on agents whose memory cannot be kept apart, ordi
         assert.equal(botScopedProviderFlags(bot, provider).disableNativeMemory, true);
         return false;
       } catch (error) {
-        assert.match(String(error), /Bot can’t use .* Choose another agent/);
+        assert.match(
+          String(error),
+          'automationBotId' in bot
+            ? /Bots can’t run automations yet/
+            : /Bot can’t use .* Choose another agent/,
+        );
         return true;
       }
     }),

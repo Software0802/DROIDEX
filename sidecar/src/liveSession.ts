@@ -13,7 +13,7 @@ import type { AutomationDeliveryReceipt } from './automations/types.js';
 import type { CanvasTurnLeases } from './canvas/canvasTurnContext.js';
 import type { ChatConnectors } from './connectors/chatConnectors.js';
 import type { FactorySession } from './DroidRuntime.js';
-import { botIsolationRefusal } from './bot/botRoles.js';
+import { botAutomationRefusal, botIsolationRefusal } from './bot/botRoles.js';
 import { PrimaryTurnState } from './PrimaryTurnState.js';
 import type { ProjectRole } from './projects/projectMcpPolicy.js';
 import type { LeadTurnInput, WorkerPortUse } from './projects/projectSessionTools.js';
@@ -57,7 +57,7 @@ export function botScopedProviderFlags(
 ): { botTools?: BotToolSet; botAutomation?: true; disableNativeMemory?: true } {
   // Every Bot chat, question, child, automation and resume opens through here.
   const refusal = isBotScopedMcp(mcp) ? botIsolationRefusal(provider) : undefined;
-  if (refusal) throw new Error(refusal);
+  if (refusal) throw new Error((mcp.automationBotId && botAutomationRefusal()) ?? refusal);
   return {
     ...(mcp.botTools ? { botTools: mcp.botTools } : {}),
     ...(mcp.automationBotId ? { botAutomation: true as const } : {}),

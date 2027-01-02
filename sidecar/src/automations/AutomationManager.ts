@@ -19,7 +19,7 @@ import {
   isAnotherBots,
   type BotCaller,
 } from './automationCatalog.js';
-import { hasModelSelection } from './automationInput.js';
+import { hasModelSelection, stoppedReason } from './automationInput.js';
 import { AutomationProposals } from './automationProposals.js';
 import { type SessionCreateCommand } from './automationRunRecord.js';
 import { AutomationRuns } from './automationRuns.js';
@@ -502,7 +502,13 @@ export class AutomationManager {
   private async initialize(): Promise<void> {
     this.store = await this.shards.readAll(this.now());
     const now = this.now();
+    // A stopped automation keeps its definition but has no next run, so it starts from its next
+    // occurrence once it may run again and makes up for none it missed.
+    this.store.runs = this.store.runs.filter(
+      (run) => run.status !== 'queued' || !stoppedReason(run.automation),
+    );
     for (const automation of this.store.automations) {
+      if (stoppedReason(automation)) automation.nextRunAt = null;
       if (
         !automation.enabled ||
         automation.target.kind === 'existing-session' ||

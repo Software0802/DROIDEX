@@ -518,6 +518,15 @@ test('Group 6a product entrypoints: bridge commands & Lead MCP tools drive 0/2 -
   await call('start_agent', { ...fixtureStart, task: 'T1', task_text: 'Implement T1 fix' });
   await workerSession.waitForPrompts(1);
   await h.waitForIdle();
+  // The fake worker ends without reporting, which wakes the lead. Let that turn end first.
+  await leadSession.waitForPrompts(2);
+  await t.waitFor(
+    () => {
+      assert.equal(h.manager.sessionSummary(leadId)?.streaming, false);
+      assert.deepEqual(projects.find(projectId)?.inbox, []);
+    },
+    { timeout: 5000 },
+  );
 
   const recordAfterStart = projects.find(projectId)!;
   const worker = recordAfterStart.tasks.find((task) => task.id === 'T1')!.workers[0];
@@ -601,7 +610,10 @@ test('Group 6a product entrypoints: bridge commands & Lead MCP tools drive 0/2 -
   );
 
   // Deliver a fresh state packet to re-confirm lead state.
-  await runtime.deliver(projectId, '继续验证 T1', () => true);
+  const receipt = await runtime.deliver(projectId, '继续验证 T1', () => true);
+  assert.equal(receipt.status, 'accepted');
+  const guard = projects.isLeadStateConfirmed(projectId, leadId);
+  assert.ok(guard.confirmed, guard.reason);
   await h.waitForIdle();
 
   // Record task commit via Lead MCP tool.

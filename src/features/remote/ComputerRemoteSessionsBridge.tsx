@@ -12,6 +12,7 @@ import { useStoreApi, useStoreDispatch, useStoreSelector } from '../../hooks/use
 import type { DroidexApi } from '../../lib/desktopContract';
 import { chatsOnScreen, sameEntries } from '../tabs/tabStrip';
 import { loadRemoteSessionHistoryPage, rewriteRemoteTranscriptEvent } from './remoteHistory';
+import { applyRemoteInteraction, replaceRemoteInteractions } from './remoteInteractions';
 
 const SNAPSHOT_HISTORY_LIMIT = 1_600;
 
@@ -52,6 +53,7 @@ function applyRemoteEventPayload(
     return;
   }
   if (!isRecord(payload)) return;
+  applyRemoteInteraction(scopedId, remoteAppSessionId, payload);
 
   if (payload.type === 'host.approval') {
     const count = typeof payload.pendingCount === 'number' ? payload.pendingCount : 0;
@@ -198,6 +200,7 @@ export default function ComputerRemoteSessionsBridge() {
           }
           const restoreStatus = store.getState().sessionRestore[scopedId]?.status;
           if (!cursorArg || subscribed.needsSnapshot || restoreStatus === 'failed') {
+            replaceRemoteInteractions(scopedId, parsed.appSessionId, subscribed.pendingApprovals ?? [], subscribed.pendingQuestions ?? []);
             performSnapshotResync(scopedId, subscribed.generation, subscribed.seq);
             return;
           }
@@ -217,6 +220,7 @@ export default function ComputerRemoteSessionsBridge() {
               entry.event,
             );
           }
+          replaceRemoteInteractions(scopedId, parsed.appSessionId, subscribed.pendingApprovals ?? [], subscribed.pendingQuestions ?? []);
           const pendingLive = (cursorsRef.current.get(scopedId)?.buffered ?? [])
             .filter((entry) => entry.generation === subscribed.generation && entry.seq > highestSeq)
             .sort((a, b) => a.seq - b.seq);

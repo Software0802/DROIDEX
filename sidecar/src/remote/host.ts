@@ -40,6 +40,8 @@ import { PeerSession, type PeerSessionRequest, type RemoteDesktop } from './peer
 export { createComputerRemoteHost, createSidecarSessionBackend } from './computerHost.js';
 export { createComputerRemoteClient } from './computerClient.js';
 export { createComputerSessionPolicy } from './computerSessionPolicy.js';
+export { createComputerAuthorizedDirs } from './computerAuthorizedDirs.js';
+export { createComputerApprovalHost } from './computerApprovalHost.js';
 export { COMPUTER_REMOTE_TERMINAL_RISK_NOTICE } from '../../../packages/remote/src/index.js';
 
 interface Peer {

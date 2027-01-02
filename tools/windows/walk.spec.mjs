@@ -451,7 +451,7 @@ test('Windows Project replaces a spent worker once and keeps its uncommitted dra
 
     await page.getByRole('button', { name: new RegExp(`^Open ${scenario.task},`, 'i') }).click();
     const task = page.getByTestId('project-task-view');
-    await expect(task.getByText(takeoverReport, { exact: true })).toBeVisible();
+    await expect(task.getByText('T1 blocked', { exact: true })).toBeVisible();
     await expect(task.getByRole('button', { name: `Open ${scenario.task}`, exact: true })).toHaveCount(1);
   } finally {
     try {

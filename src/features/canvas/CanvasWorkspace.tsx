@@ -252,7 +252,7 @@ export function CanvasWorkspace({
         event.key !== 'Escape' ||
         event.isComposing ||
         event.defaultPrevented ||
-        isBoardEditor(event.target as EventTarget) ||
+        (event.target !== null && isBoardEditor(event.target)) ||
         (event.target !== document.body &&
           (!(event.target instanceof Element) ||
             !event.target.closest('[data-testid="canvas-board"]'))) ||
@@ -275,7 +275,9 @@ export function CanvasWorkspace({
       storeDispatch({ type: 'OPEN_PROJECT', projectId: origin.projectId });
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
   }, [appSessionId, watched, shownDocument, state, interaction, storeDispatch]);
 
   /**

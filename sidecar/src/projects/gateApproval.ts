@@ -313,6 +313,10 @@ export function worktreeGateContext(worktree: string): GateContext {
   };
 }
 
+export function subsessionGateContext(worktree: string): GateContext {
+  return { ...worktreeGateContext(worktree), subsession: true };
+}
+
 export function memberGateContext(
   worktree: string,
   currentBranch: string | undefined,

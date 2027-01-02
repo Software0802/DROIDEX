@@ -4,11 +4,20 @@ import { isUnattendedAutomationSession } from './automations/automationSessionLo
 import {
   blockedDuringAutoFix,
   classifyApproval,
+  gatePrompts,
   requestsSandboxAccess,
+  subsessionGateContext,
   worktreeGateContext,
   type MemberGate,
   type GateApproval,
 } from './projects/gateApproval.js';
+import {
+  evaluateSubsessionBlock,
+  isGuardedSession,
+  isSpawnedSubsession,
+  isSubsession,
+  subsessionSandboxPaths,
+} from './subsessionGuard.js';
 import type { PrimaryTurnState } from './PrimaryTurnState.js';
 import { shouldAutoApproveAutomationTool } from './automations/permissionPolicy.js';
 import { shouldAutoApproveBrowserTool } from './browser/browserMcpName.js';
@@ -261,11 +270,30 @@ export class SessionInteractions {
         blockedDuringAutoFix({ request: { kind, raw }, confirmationType: kind }, live.summary.cwd)
       );
     };
+    const subsessionBlockReason = (kind: PermissionKind, raw: unknown): string | undefined => {
+      const live = this.dependencies.getLiveSession(ref.id);
+      if (!live || !isGuardedSession(live.summary)) return undefined;
+      return evaluateSubsessionBlock(
+        { request: { kind, raw }, confirmationType: kind },
+        { cwd: live.summary.cwd, own: this.botData?.(ref.id) },
+      )?.reason;
+    };
     return {
       botSandboxPaths: () => {
         const own = this.botData?.(ref.id);
-        return own && botSandboxPaths(own);
+        if (!own) return undefined;
+        const live = this.dependencies.getLiveSession(ref.id);
+        return live ? subsessionSandboxPaths(live.summary.cwd, own) : botSandboxPaths(own);
       },
+      subsessionSandboxPaths: () => {
+        const live = this.dependencies.getLiveSession(ref.id);
+        const own = this.botData?.(ref.id);
+        if (live && isGuardedSession(live.summary)) {
+          return subsessionSandboxPaths(live.summary.cwd, own);
+        }
+        return own ? botSandboxPaths(own) : undefined;
+      },
+      subsessionBlockReason,
       projectAsksFirst: () =>
         this.projectGate?.unattended(ref.id) === true ||
         this.projectGate?.restricted(ref.id) === true,
@@ -286,6 +314,9 @@ export class SessionInteractions {
         const live = this.dependencies.getLiveSession(ref.id);
         const unattended =
           !!live && this.projectGate?.unattended(live.summary.appSessionId) === true;
+        // Hard-blocked subsession categories (running app, forbidden dir, non-noreply push)
+        // must always be intercepted, even on observations and read-only steps.
+        if (subsessionBlockReason(kind, raw)) return true;
         // An interrupting gated agent must still reach decideApproval's Stop gate.
         if (live && (unattended || isGatedAgent(live.summary)) && live.turn?.interrupting)
           return true;
@@ -304,10 +335,22 @@ export class SessionInteractions {
         if (source !== 'observation' && this.projectGate?.delegates(live.summary.appSessionId))
           return true;
         const step = { request: { kind, raw }, confirmationType: kind };
+        if (isSpawnedSubsession(live.summary)) {
+          return (
+            classifyApproval(step, {
+              ...subsessionGateContext(live.summary.cwd),
+              unattended,
+            }) !== 'none'
+          );
+        }
         return (
           this.projectGate?.holds(live.summary.appSessionId, step) ??
-          classifyApproval(step, { ...worktreeGateContext(live.summary.cwd), unattended }) !==
-            'none'
+          classifyApproval(step, {
+            ...(isSubsession(live.summary)
+              ? subsessionGateContext(live.summary.cwd)
+              : worktreeGateContext(live.summary.cwd)),
+            unattended,
+          }) !== 'none'
         );
       },
       sessionFolder: () => {
@@ -441,6 +484,18 @@ export class SessionInteractions {
     // the provider unwinds is cancelled, not allowed or shown to the user.
     if ((unattended || isGatedAgent(liveSession.summary)) && liveSession.turn?.interrupting)
       return 'cancel';
+    // Hard-blocked subsession rules (running app & live data, held-out dirs, non-noreply pushes)
+    // are refused before any autonomy level, grant, or approval card could let them run.
+    const subsessionBlock = isGuardedSession(liveSession.summary)
+      ? evaluateSubsessionBlock(approval, {
+          cwd: liveSession.summary.cwd,
+          own: this.botData?.(appSessionId),
+        })
+      : undefined;
+    if (subsessionBlock) {
+      this.dependencies.emitError({ appSessionId, message: subsessionBlock.reason });
+      return 'refuse';
+    }
     // Refused before any level, grant or card could let it run.
     if (liveSession.summary.botTools && this.reachesAnotherBots(liveSession.summary, approval))
       return 'refuse';
@@ -484,6 +539,13 @@ export class SessionInteractions {
       this.dependencies.emitError({ appSessionId, message: gate.detail });
       return 'refuse';
     }
+    const spawnedSubsession = isSpawnedSubsession(liveSession.summary);
+    const spawnedGate = spawnedSubsession
+      ? classifyApproval(approval, {
+          ...subsessionGateContext(liveSession.summary.cwd),
+          unattended,
+        })
+      : undefined;
     const held =
       unattended &&
       (projectRole === 'worker'
@@ -492,15 +554,36 @@ export class SessionInteractions {
             ...worktreeGateContext(liveSession.summary.cwd),
             unattended,
           }) !== 'none');
+    const isOrdinarySpawnedStep = () => {
+      if (!spawnedSubsession || spawnedGate !== 'none') return false;
+      if (
+        tools.length > 0 ||
+        approval.confirmationType === COMPUTER_USE_CONFIRMATION ||
+        approval.confirmationType === SIMULATOR_CONFIRMATION ||
+        approval.request.kind === 'spec'
+      )
+        return false;
+      const prompts = gatePrompts(approval);
+      if (prompts.length > 0 && prompts.every((prompt) => prompt.toolKind === 'read')) return true;
+      const level = providerSession.autonomy;
+      if (level === 'high' || level === 'bypass' || level === 'medium') return true;
+      return (
+        level === 'low' &&
+        (approval.request.kind === 'edit' ||
+          approval.request.kind === 'create' ||
+          approval.request.kind === 'apply_patch')
+      );
+    };
     const runs =
       projectRole === 'worker'
         ? gate === 'none'
-        : !botRole &&
-          liveSession.turn?.typedTurn?.autoFix &&
-          (providerSession.autonomy === 'high' || providerSession.autonomy === 'bypass') &&
-          approval.confirmationType !== COMPUTER_USE_CONFIRMATION &&
-          approval.confirmationType !== SIMULATOR_CONFIRMATION &&
-          approval.request.kind !== 'spec';
+        : isOrdinarySpawnedStep() ||
+          (!botRole &&
+            liveSession.turn?.typedTurn?.autoFix &&
+            (providerSession.autonomy === 'high' || providerSession.autonomy === 'bypass') &&
+            approval.confirmationType !== COMPUTER_USE_CONFIRMATION &&
+            approval.confirmationType !== SIMULATOR_CONFIRMATION &&
+            approval.request.kind !== 'spec');
     if (runs && !held)
       return liveSession.closePromise || approval.signal?.aborted ? 'cancel' : 'proceed_once';
     const sameSession = () =>
@@ -1114,10 +1197,12 @@ export type OwnerInteractions = Pick<
 >;
 
 /**
- * A Project worker or a Bot session: an agent that runs for an owner, not the
- * user. Its gated steps are reviewed, a Stop ends its authority, and a grant
- * its owner issued can let one step run.
+ * A Project worker/rescue, Bot session, or spawned subsession: an agent running
+ * under delegated safety rules. Its gated steps are reviewed, a Stop ends its
+ * authority, and dangerous gates cannot earn always-allow grants.
  */
-function isGatedAgent(summary: Pick<SessionSummary, 'projectTools' | 'botTools'>): boolean {
-  return projectToolRole(summary) === 'worker' || summary.botTools !== undefined;
+function isGatedAgent(
+  summary: Pick<SessionSummary, 'projectTools' | 'botTools' | 'startedBy'>,
+): boolean {
+  return isSubsession(summary) || summary.botTools !== undefined;
 }

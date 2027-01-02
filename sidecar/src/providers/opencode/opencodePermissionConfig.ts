@@ -113,7 +113,9 @@ function v1Permissions(rules: Rule[], inherited: unknown) {
         ...(isJsonObject(known) ? known : { '*': known ?? fallback }),
         [resource]: effect,
       };
-    } else permissions[action] = effect;
+    } else if (resource === '*') {
+      permissions[action] = effect;
+    }
   }
   return permissions;
 }
@@ -145,13 +147,55 @@ function serversOff(
   return servers;
 }
 
+export interface OpenCodeSubsessionGuard {
+  readonly deniedPaths: readonly string[];
+  readonly readablePaths?: readonly string[];
+}
+
+function subsessionGuardRules(guard: OpenCodeSubsessionGuard | undefined): Rule[] {
+  if (!guard) return [];
+  const rules: Rule[] = [
+    // Route search/list/external calls through openCodePermission so safe workspace reads
+    // auto-approve silently while protected directories and live app data are blocked.
+    rule('glob', 'ask'),
+    rule('grep', 'ask'),
+    rule('list', 'ask'),
+    rule('external_directory', 'ask'),
+    rule('read', 'deny', '*sidecar/regression*'),
+    rule('edit', 'deny', '*sidecar/regression*'),
+    rule('glob', 'deny', '*sidecar/regression*'),
+    rule('grep', 'deny', '*sidecar/regression*'),
+    rule('list', 'deny', '*sidecar/regression*'),
+    rule('external_directory', 'deny', '*sidecar/regression*'),
+  ];
+  for (const denied of guard.deniedPaths) {
+    const normalized = denied.replaceAll('\\', '/').replace(/\/+$/, '');
+    for (const pattern of [normalized, `${normalized}/*`]) {
+      for (const action of ['read', 'edit', 'glob', 'grep', 'list', 'external_directory']) {
+        rules.push(rule(action, 'deny', pattern));
+      }
+    }
+  }
+  for (const readable of guard.readablePaths ?? []) {
+    const normalized = readable.replaceAll('\\', '/').replace(/\/+$/, '');
+    for (const pattern of [normalized, `${normalized}/*`]) {
+      rules.push(rule('read', 'allow', pattern));
+    }
+  }
+  return rules;
+}
+
 /** The environment to hand an OpenCode ACP process. */
 export function openCodeEnvironment(
   base: NodeJS.ProcessEnv = process.env,
   policy: OpenCodePolicy = 'session',
   extraEnv?: Readonly<Record<string, string>>,
   version?: string,
-  { instructions, cwd }: { instructions?: string; cwd?: string } = {},
+  {
+    instructions,
+    cwd,
+    subsession,
+  }: { instructions?: string; cwd?: string; subsession?: OpenCodeSubsessionGuard } = {},
 ): Record<string, string> {
   const inherited = childEnv(base);
   const existingContent = parseJsonObject(inherited.OPENCODE_CONFIG_CONTENT);
@@ -165,7 +209,7 @@ export function openCodeEnvironment(
   const skillsOff = skillSwitches
     .offFor('opencode', cwd)
     .map((name) => rule('skill', 'deny', name));
-  const rules = [...policies[policy], ...skillsOff];
+  const rules = [...policies[policy], ...subsessionGuardRules(subsession), ...skillsOff];
   const v1 = /^[01]\.\d+\.\d+/.test(version ?? '');
   const mcp = config.mcp;
   config.mcp =

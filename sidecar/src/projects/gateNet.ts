@@ -32,6 +32,8 @@ export interface GateContext {
   worktree: string;
   /** A Project member: sign-ins and scripts named for a release wait for the user as well. */
   member?: boolean;
+  /** Any delegated subsession (Project worker/rescue, Bot child, spawned chat). */
+  subsession?: boolean;
   /** The lead of an unattended Project: every delete and sign-in waits for the user. */
   unattended?: boolean;
   onShellWrite?: (path: string) => void;
@@ -82,10 +84,12 @@ export function classifyGatePrompt(request: GatePrompt, context: GateContext): G
   const deletes =
     request.toolKind === 'delete' &&
     (context.unattended === true || paths.some((path) => losesFiles(path, context)));
+  const strictSubsession =
+    context.member === true || context.unattended === true || context.subsession === true;
   const kind =
-    ((context.member || context.unattended) &&
+    (strictSubsession &&
     request.mcpTool &&
-    /(?:^|[_-])(?:login|sign[_-]?in|oauth|authorize)(?:$|[_-])/i.test(request.mcpTool)
+    /(?:^|[_-])(?:login|sign[_-]?in|oauth|authorize|authenticate)(?:$|[_-])/i.test(request.mcpTool)
       ? 'sign-in'
       : undefined) ??
     held(deletes ? 'delete' : mcpGate(request, name), context) ??
@@ -134,7 +138,17 @@ function mcpGate(request: GatePrompt, name?: string): PromptGate | undefined {
   if (tokens.some((token) => ['delete', 'destroy', 'drop', 'purge'].includes(token)))
     return 'delete';
   if (tokens.includes('deploy') || tokens.includes('release')) return 'deploy';
-  const spend = ['purchase', 'pay', 'payment', 'checkout', 'order', 'subscribe'];
+  const spend = [
+    'purchase',
+    'pay',
+    'payment',
+    'checkout',
+    'order',
+    'subscribe',
+    'charge',
+    'billing',
+    'invoice',
+  ];
   const send = ['send', 'post', 'reply', 'comment', 'publish', 'message', 'email', 'tweet'];
   if (tokens.some((token) => spend.includes(token))) return 'spend';
   if (
@@ -204,7 +218,12 @@ function shellSequenceGate(
     let kind: PromptGate | undefined;
     if (shells.includes(tool)) {
       const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/i.test(arg));
-      if (context.member && !context.hostedMergesOnly && runsRelease(tool, args)) return 'deploy';
+      if (
+        (context.member || context.unattended || context.subsession) &&
+        !context.hostedMergesOnly &&
+        runsRelease(tool, args)
+      )
+        return 'deploy';
       if (index < 0) continue;
       // As written, since the script may set the variables it names.
       const [next, afterNext] = written.slice(written.length - args.length + index + 1);
@@ -819,6 +838,13 @@ function pushGate(args: string[], context: GateContext, cwd: string): PromptGate
   const isOthers = deleted.some((branch) => !branch || branch !== context.ownBranch);
   if (isOthers && held('delete', context)) return 'delete';
   if (remote === 'heroku') return 'deploy';
+  if (
+    (context.member || context.unattended || context.subsession) &&
+    (flags.has('--tags') ||
+      flags.has('--follow-tags') ||
+      refs.some((ref) => /^refs\/tags\/|^tag$|^v\d+\.\d+/.test(ref)))
+  )
+    return 'deploy';
   if (targets.some((branch) => branch && (defaults.includes(branch) || isPattern(branch))))
     return 'merge-to-main';
 }
@@ -833,7 +859,8 @@ function githubGate(args: string[], context: GateContext, cwd: string): PromptGa
   if (context.hostedMergesOnly) return;
   if (context.mergeNotes && (operation === 'pr checkout' || action === 'co'))
     context.mergeNotes.mayHaveSwitched = true;
-  if (['release create', 'release edit', 'workflow run'].includes(operation)) return 'deploy';
+  if (['release create', 'release edit', 'release upload', 'workflow run'].includes(operation))
+    return 'deploy';
   if (['repo delete', 'release delete'].includes(operation)) return 'delete';
   if (['issue create', 'issue comment', 'pr comment', 'pr review'].includes(operation)) {
     return 'send-outside';
@@ -1094,6 +1121,12 @@ const deployments = new Set([
   'yarn npm publish',
   'cargo publish',
   'twine upload',
+  'butler push',
+  'vsce publish',
+  'ovsx publish',
+  'gem push',
+  'pod trunk push',
+  'goreleaser release',
 ]);
 const teardowns = new Set([
   'kubectl delete',
@@ -1138,41 +1171,39 @@ function classifyCommand(
       return 'merge-to-main';
     return;
   }
-  if (context.member || context.unattended) {
-    const [action, option] = operands(args, valueOptions.get(tool));
-    if (
-      [
-        'gh',
-        'aws',
-        'gcloud',
-        'az',
-        'docker',
-        'podman',
-        'npm',
-        'vercel',
-        'stripe',
-        'huggingface-cli',
-        'hf',
-      ].includes(tool) &&
-      (['login', 'adduser', 'authorize'].includes(action) ||
-        (['auth', 'sso'].includes(action) && ['login', 'refresh', 'authorize'].includes(option)))
-    )
-      return 'sign-in';
-  }
+  const strictSubsession =
+    context.member === true || context.unattended === true || context.subsession === true;
+  if (strictSubsession && isSignInCommand(tool, args)) return 'sign-in';
   if (
     context.unattended &&
     (DELETE_TOOLS.has(tool) || (tool === 'find' && args.includes('-delete')))
   )
     return 'delete';
-  if (context.member && runsRelease(tool, args)) return 'deploy';
+  if (strictSubsession && runsRelease(tool, args)) return 'deploy';
   if (tool === 'git') return git(args, context, cwd);
   if (tool === 'gh') return githubGate(args, context, cwd);
+  if (tool === 'electron-builder') {
+    if (
+      args.some(
+        (arg, index) =>
+          (arg === '--publish' || arg === '-p') &&
+          args.at(index + 1) !== 'never' &&
+          args.at(index + 1) !== undefined,
+      ) ||
+      args.some((arg) => /^--publish=(?!never$)/.test(arg))
+    )
+      return 'deploy';
+  }
   if (tool === 'vercel') {
     let action: string | undefined;
+    let subAction: string | undefined;
     for (const arg of cliArguments(args, ['--token', '-t', '--scope', '-S', '--cwd'])) {
-      if ('operand' in arg) action ??= arg.operand;
-      else if (['--version', '-v', '--help', '-h'].includes(arg.flag)) return;
+      if ('operand' in arg) {
+        if (!action) action = arg.operand;
+        else subAction ??= arg.operand;
+      } else if (['--version', '-v', '--help', '-h'].includes(arg.flag)) return;
     }
+    if (action === 'buy' || (action === 'domains' && subAction === 'buy')) return 'spend';
     return action && vercelSubcommands.has(action) ? undefined : 'deploy';
   }
   const [action, sub] = operands(args, valueOptions.get(tool));
@@ -1256,11 +1287,98 @@ function cloudGate(tool: string, args: string[]): PromptGate | undefined {
   }
 }
 
+function isSignInCommand(tool: string, args: string[]): boolean {
+  const [action, option, third] = operands(args, valueOptions.get(tool));
+  if (tool === 'ssh-add') return true;
+  if (tool === 'security') {
+    return [
+      'find-generic-password',
+      'find-internet-password',
+      'add-generic-password',
+      'add-internet-password',
+      'unlock-keychain',
+      'dump-keychain',
+    ].includes(action);
+  }
+  if (tool === 'tailscale') return action === 'login' || action === 'up';
+  if (tool === 'npm' && action === 'token' && option === 'create') return true;
+  if (tool === 'yarn' && action === 'npm' && option === 'login') return true;
+  if (
+    tool === 'gh' &&
+    action === 'auth' &&
+    ['login', 'refresh', 'token', 'setup-git'].includes(option)
+  )
+    return true;
+  if (tool === 'doctl' && action === 'auth' && option === 'init') return true;
+  if (
+    [
+      'gh',
+      'aws',
+      'gcloud',
+      'az',
+      'docker',
+      'podman',
+      'npm',
+      'pnpm',
+      'yarn',
+      'vercel',
+      'stripe',
+      'huggingface-cli',
+      'hf',
+      'droid',
+      'claude',
+      'codex',
+      'devin',
+      'opencode',
+      'copilot',
+      'grok',
+      'agy',
+      'wrangler',
+      'firebase',
+      'fly',
+      'flyctl',
+      'heroku',
+      'netlify',
+      'railway',
+      'cargo',
+      'supabase',
+    ].includes(tool)
+  ) {
+    return (
+      ['login', 'adduser', 'authorize', 'auth:login', 'signin', 'sign-in'].includes(action) ||
+      (['auth', 'sso'].includes(action) &&
+        ['login', 'refresh', 'authorize', 'init'].includes(option)) ||
+      (action === 'auth' && option === 'sso' && third === 'login')
+    );
+  }
+  return false;
+}
+
 function spends(tool: string, args: string[]): boolean {
   if (tool === 'stripe') {
-    const [resource, action] = operands(args, ['--project-name', '--api-key', '--stripe-account']);
-    const resources = ['charges', 'payment_intents', 'payment-intents', 'subscriptions'];
+    const stripeArgs = operands(args, ['--project-name', '--api-key', '--stripe-account']);
+    const [resource, action] = stripeArgs;
+    const sub = stripeArgs.at(2);
+    if (resource === 'checkout' && action === 'sessions' && sub === 'create') return true;
+    if (resource === 'invoices' && ['create', 'pay', 'finalize'].includes(action)) return true;
+    if (resource === 'billing' && ['create', 'update'].includes(sub ?? action)) return true;
+    const resources = [
+      'charges',
+      'payment_intents',
+      'payment-intents',
+      'subscriptions',
+      'prices',
+      'products',
+    ];
     return resources.includes(resource) && action === 'create';
+  }
+  if (tool === 'heroku') {
+    const [action] = operands(args);
+    return action === 'addons:create' || action === 'ps:scale';
+  }
+  if (tool === 'fly' || tool === 'flyctl') {
+    const [action, sub] = operands(args);
+    return action === 'scale' || (['machines', 'volumes'].includes(action) && sub === 'create');
   }
   return false;
 }
@@ -1281,12 +1399,27 @@ function sendsOutside(tool: string, args: string[]): boolean {
     const destination = operands(args, values, true).at(-1);
     return remotePath.test(destination ?? '');
   }
-  return tool === 'mail' || tool === 'sendmail';
+  if (tool === 'osascript') {
+    const joined = args.join(' ');
+    return /\b(?:mail|messages|slack|discord|telegram|wechat|whatsapp)\b/i.test(joined);
+  }
+  return tool === 'mail' || tool === 'mailx' || tool === 'mutt' || tool === 'sendmail';
 }
 
 function deletesData(tool: string, args: string[], context: GateContext, cwd: string): boolean {
   if (['rm', 'rmdir', 'unlink', 'shred', 'trash'].includes(tool)) {
     return operands(args).some((path) => losesFiles(path, context, cwd));
+  }
+  if (['python', 'python3', 'node'].includes(tool)) {
+    const script = args.join(' ');
+    const deleteCall =
+      tool === 'node'
+        ? /(?:rmSync|unlinkSync|rmdirSync|promises\.rm|fs\.rm)\s*\(\s*['"]([^'"]+)['"]/g
+        : /(?:shutil\.rmtree|os\.remove|os\.unlink|os\.rmdir|Path\s*\(\s*['"]([^'"]+)['"]\s*\)\.(?:unlink|rmdir))\s*(?:\(\s*['"]([^'"]+)['"])?/g;
+    for (const match of script.matchAll(deleteCall)) {
+      const target = match.at(1) ?? match.at(2);
+      if (target && losesFiles(target, context, cwd)) return true;
+    }
   }
   if (tool === 'find' && args.includes('-delete'))
     return findRoots(args).some((path) => losesFiles(path, context, cwd));

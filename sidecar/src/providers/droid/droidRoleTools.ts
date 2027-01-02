@@ -19,10 +19,9 @@ export async function limitToRole(
 ): Promise<void> {
   if (!isToolLimited(role)) return;
   const tools = await session.listTools();
+  // Droid's built-in read tools bypass permissionHandler, so rescue keeps only its MCP tools.
   const kept = (tool: (typeof tools)[number]) =>
-    tool.source === 'mcp' ||
-    tool.id.startsWith(`${PROJECT_MCP_SERVER_NAME}__`) ||
-    (role === 'rescue' && tool.category === 'read');
+    tool.source === 'mcp' || tool.id.startsWith(`${PROJECT_MCP_SERVER_NAME}__`);
   await session.updateSettings({
     disabledToolIds: tools.filter((tool) => !kept(tool)).map((tool) => tool.id),
   });

@@ -844,8 +844,9 @@ export class BotDecisions {
       await this.interactions.respondToApproval(chat, requestId, 'refuse');
       return;
     }
-    // What Home may do itself it may also allow. All else is the user's.
-    const merges = botMerges(approval, { ...own, passes: HOME_PASSES });
+    // Home may approve a child's ordinary low-autonomy steps, never its gated safety categories.
+    const isHomes = binding.commitmentId === undefined;
+    const merges = botMerges(approval, { ...own, passes: isHomes ? HOME_PASSES : AGENT_PASSES });
     const folders = this.service.peek(({ delegation }) =>
       delegation.anyFolder ? undefined : delegation.workspaces,
     );
@@ -868,7 +869,6 @@ export class BotDecisions {
       return;
     }
     const command = singleShellCommand(approval, { worktree: own.cwd, provider });
-    const isHomes = binding.commitmentId === undefined;
     const { title, detail } = approval.request;
     const target = command ?? (detail.trim() || title);
     // Some harnesses title a command with its own first words, which say nothing more.
@@ -1206,7 +1206,7 @@ export class BotDecisions {
   }
 
   private ownOf({ workspace }: BotChildLaunch) {
-    return { ...workspace, passes: AGENT_PASSES };
+    return { ...workspace, passes: AGENT_PASSES, subsession: true as const };
   }
 
   /** What is `chat`'s own while it may act, and what its request is bound to: a child's to its commitment, Home's to nothing. */

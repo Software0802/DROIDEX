@@ -182,7 +182,7 @@ export class ComputerUse {
     const open = running.filter((app) => app.isForeground);
     const apps = new Map(
       [...open, ...installed]
-        .filter(({ bundleId }) => !isOffLimits(bundleId, running))
+        .filter(({ bundleId, name }) => !isOffLimits(bundleId, running, name))
         .map(({ name, bundleId }) => [bundleId.toLowerCase(), { name, bundleId }]),
     );
     return {
@@ -279,7 +279,7 @@ export class ComputerUse {
       const apps = await Promise.all(names.map((name) => findApp(name, running)));
       if (!apps.every((app) => app !== undefined)) continue;
       for (const app of apps) {
-        if (isOffLimits(app.bundleId, running)) {
+        if (isOffLimits(app.bundleId, running, app.name)) {
           changes.push(`Agents can never use ${app.name}.`);
         } else if (level === 'full' && isPartOfMacOs(app.bundleId)) {
           changes.push(
@@ -394,7 +394,7 @@ export class ComputerUse {
   private async openApps(): Promise<Target[]> {
     const running = await this.desktop.listApps();
     return running
-      .filter((app) => app.isForeground && !isOffLimits(app.bundleId, running))
+      .filter((app) => app.isForeground && !isOffLimits(app.bundleId, running, app.name))
       .map(({ name, bundleId }) => ({ name, bundleId }));
   }
 
@@ -410,7 +410,7 @@ export class ComputerUse {
           ? `No app named ${asked} is on this Mac. Use its name in Applications, or apps to list open apps, whose names can differ from their bundle IDs.`
           : `${asked} is not open. Use launch with its name to open it, or apps to list open apps.`,
       );
-    if (isOffLimits(app.bundleId, running))
+    if (isOffLimits(app.bundleId, running, app.name))
       throw new Error(`Agents can never use ${app.name}. Ask the user to do this step.`);
     return { name: app.name, bundleId: app.bundleId };
   }
@@ -655,11 +655,15 @@ function isNamed({ name, bundleId }: Target, asked: string): boolean {
   return [name, bundleId].some((known) => known.toLowerCase() === asked.toLowerCase());
 }
 
-/** Apps only the user may use, DROIDEX's own window in a development run included. */
-function isOffLimits(bundleId: string, running: RunningApp[]): boolean {
+/** Apps only the user may use, DROIDEX and DROIDEX Dev windows included. */
+function isOffLimits(bundleId: string, running: RunningApp[], name?: string): boolean {
+  const isDroidexName = (value?: string) => !!value && /^droidex(?:\s+dev)?$/i.test(value.trim());
   return (
     isUserOnlyApp(bundleId) ||
-    running.some((app) => app.bundleId === bundleId && app.pid === process.ppid)
+    isDroidexName(name) ||
+    running.some(
+      (app) => app.bundleId === bundleId && (app.pid === process.ppid || isDroidexName(app.name)),
+    )
   );
 }
 

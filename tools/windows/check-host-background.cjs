@@ -161,14 +161,18 @@ async function checkSignOut() {
     isIsolatedProfile: true,
     isComputerRemoteEnabled: () => true,
     onNotifyOffline: async (reason) => heard.push(reason),
-    onSessionEnd: () => heard.push('quit'),
+    onSessionEnd: () => {
+      heard.push('quit');
+      // Electron ends the process here unless it is already quitting.
+      app.quit();
+    },
   });
+  app.once('will-quit', (event) => event.preventDefault());
   background.attachWindow(window);
   await sendWindowsMessage('askToSignOut', window);
   await sendWindowsMessage('signOut', window);
   await waitFor(() => heard.length === 2, 4_000, 'the end of the Windows session');
   assert.deepEqual(heard, ['signed_out', 'quit']);
-  window.destroy();
   background.dispose();
 }
 

@@ -539,6 +539,7 @@ test('Windows session-end skips interactive quit dialogs and sends signed_out wi
   await bg.initialize();
   const window = new EventEmitter();
   bg.attachWindow(window);
+  window.emit('query-session-end', { reasons: ['shutdown'] });
   window.emit('session-end', { reasons: ['shutdown'] });
   await settle();
   await settle();

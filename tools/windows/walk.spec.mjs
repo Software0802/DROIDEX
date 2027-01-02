@@ -146,7 +146,7 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await expect.poll(() => existsSync(join(tmpdir(), marker)), { timeout: 30_000 }).toBe(true);
       expect(await isVisible()).toEqual([false]);
       // Starting DROIDEX again is how it comes back without the tray.
-      execFileSync(app.process().spawnfile, [resolve('electron/main.cjs')], {
+      execFileSync(await app.evaluate(() => process.execPath), [resolve('electron/main.cjs')], {
         env: { ...process.env, DROIDEX_USER_DATA_DIR: profile },
         timeout: 30_000,
         windowsHide: true,

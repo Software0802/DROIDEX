@@ -84,7 +84,6 @@ function createHostBackground(options) {
   let screenLocked = false;
   let sessionEnding = false;
   let lastOfflineReason = null;
-  let sessionEndAnnounced = false;
   let exitOfflineSent = false;
   let disposed = false;
   let initPromise = null;
@@ -144,7 +143,6 @@ function createHostBackground(options) {
   function syncTray(syncOptions) {
     if (syncOptions?.hasConnectedDevice && !sessionEnding && !exitOfflineSent) {
       lastOfflineReason = null;
-      sessionEndAnnounced = false;
     }
     if (disposed || sessionEnding || isExiting()) {
       tray?.destroy();
@@ -200,7 +198,6 @@ function createHostBackground(options) {
     };
     const handleResume = () => {
       lastOfflineReason = null;
-      sessionEndAnnounced = false;
       emitChanged();
       void Promise.resolve()
         .then(() => onNotifyOnline())
@@ -226,18 +223,16 @@ function createHostBackground(options) {
   }
 
   // Windows announces a sign-out, restart or shutdown to windows, a hidden one
-  // included, and the app gets no `before-quit` for it.
+  // included, and the app gets no `before-quit` for it. It asks first, which is
+  // the time to say why: Electron ends the process once `session-end` returns.
   function attachWindow(window) {
-    const announce = ({ reasons }) => {
-      sessionEndAnnounced = true;
+    window.on('query-session-end', ({ reasons }) => {
       // An installer can ask just this app to close, with the user staying signed in.
-      return broadcastOffline(reasons.includes('close-app') ? 'app_exited' : 'signed_out');
-    };
-    window.on('query-session-end', (event) => void announce(event));
-    window.on('session-end', (event) => {
+      void broadcastOffline(reasons.includes('close-app') ? 'app_exited' : 'signed_out');
+    });
+    window.on('session-end', () => {
       sessionEnding = true;
-      if (sessionEndAnnounced) onSessionEnd();
-      else void announce(event).finally(() => onSessionEnd());
+      onSessionEnd();
     });
   }
 

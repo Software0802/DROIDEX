@@ -271,7 +271,7 @@ export class SessionRegistry<TLive extends RegisteredSession> {
   // is what makes the change outlive the run.
   async updateStoredSummary(
     id: string,
-    patch: SessionSummaryPatch,
+    patch: SessionSummaryPatch | (() => SessionSummaryPatch),
     options: { claimProjectThread?: boolean } = {},
   ): Promise<SessionSummary | undefined> {
     return this.serializeStoredSummaryMutation(async () => {
@@ -279,7 +279,7 @@ export class SessionRegistry<TLive extends RegisteredSession> {
         this.resolveCanonicalSummary(id) ??
         (options.claimProjectThread ? this.unownedProjectThreads.get(id) : undefined);
       if (!current || this.sessions.has(current.appSessionId)) return undefined;
-      const updated = this.withPatch(current, patch, false);
+      const updated = this.withPatch(current, typeof patch === 'function' ? patch() : patch, false);
       // Durable before it is published: a closed chat has no live session to
       // republish it later, so an enqueued-only write must not read as stored.
       await this.persistStrict(updated);

@@ -14,7 +14,7 @@ import {
 } from './providers/ProviderTranscriptFile.js';
 import type { LiveSession, SessionBranch, SessionCreateCommand } from './SessionLifecycle.js';
 import { SessionLineageStore, sessionLineagePath } from './sessionLineage.js';
-import { SessionRegistry, type SessionSummaryPatch } from './SessionRegistry.js';
+import { SessionRegistry } from './SessionRegistry.js';
 import type { SessionForksDependencies } from './SessionForks.js';
 import { formatSideChatPrompt } from './sideChatPrompt.js';
 import { sessionSummary } from './testing/sessionSummaryFixture.js';
@@ -119,10 +119,10 @@ function harness(
         const found = stored.get(id);
         return found ? lineage.project(found) : undefined;
       },
-      updateStoredSummary: (id: string, patch: SessionSummaryPatch) => {
+      updateStoredSummary: (id, patch) => {
         const found = stored.get(id);
         if (!found) return Promise.resolve(undefined);
-        const updated = { ...found, ...patch };
+        const updated = { ...found, ...(typeof patch === 'function' ? patch() : patch) };
         stored.set(id, updated);
         return Promise.resolve(updated);
       },

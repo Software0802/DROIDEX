@@ -1,6 +1,14 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -40,6 +48,27 @@ async function savedTexts(file: ProviderTranscriptFile): Promise<(string | undef
   const events = await readFullTranscript('chat', 'codex', file.path, 'primary');
   return events.map((event) => event.text);
 }
+
+test('a model switch keeps transcript activity time while a message advances it', async (t) => {
+  const { file } = transcriptFile(t);
+  await file.appendPrompt('first');
+  const old = new Date('2020-01-01T00:00:00Z');
+  utimesSync(file.path, old, old);
+  await file.append({
+    id: 'switch',
+    appSessionId: 'chat',
+    sourceSessionId: 'chat',
+    role: 'primary',
+    ts: Date.now(),
+    kind: 'status',
+    text: 'Model switched',
+    modelSwitch: { from: 'one', to: 'two' },
+  });
+  await file.written();
+  assert.equal(statSync(file.path).mtimeMs, old.getTime());
+  await file.appendPrompt('second');
+  assert.ok(statSync(file.path).mtimeMs > old.getTime());
+});
 
 test('a line a crash left half-written does not swallow the replies after it', async (t) => {
   const { file, userData } = transcriptFile(t);

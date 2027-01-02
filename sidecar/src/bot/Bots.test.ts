@@ -134,8 +134,12 @@ test('a Bot reads only its own chat, memory and tasks, also after a pause and a 
   assert.notEqual(chat.type, 'bot.chat.page');
   assert.equal(opened.get(second)?.runtime.owns(WRITER_CHAT), false);
   assert.equal(opened.get(first)?.runtime.owns(WRITER_CHAT), true);
-  // Which save its session may reach, and so which it is kept out of.
-  assert.equal(bots.dataOf(WRITER_CHAT)?.record, file);
+  // Home may read its Bot's own save; a spawned child reads only its own workspace, never its Bot's private record.
+  const firstHome = (await snapshot(first)).home.activeAppSessionId;
+  assert.ok(firstHome);
+  assert.equal(bots.dataOf(firstHome)?.record, file);
+  assert.equal(bots.dataOf(WRITER_CHAT)?.record, undefined);
+  assert.ok(bots.dataOf(WRITER_CHAT)?.folder);
 
   await send({ type: 'bot.pause', botId: second });
   assert.equal((await snapshot(first)).paused, false);

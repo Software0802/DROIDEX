@@ -38,6 +38,7 @@ export function newQueuedRun(
     id: randomUUID(),
     automationId: automation.id,
     automation: {
+      ...(automation.botId ? { botId: automation.botId } : {}),
       target: structuredClone(automation.target),
       files: [...automation.files],
       id: automation.id,

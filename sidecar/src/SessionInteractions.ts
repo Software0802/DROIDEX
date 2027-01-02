@@ -32,6 +32,7 @@ import {
   shouldAutoApproveBotTool,
 } from './bot/botMcpServer.js';
 import { botSandboxPaths, reachesAnotherBot, type BotData } from './bot/anotherBots.js';
+import { allowedMerges } from './bot/childSteps.js';
 import {
   isAlwaysOutcome,
   isApprovalOutcome,
@@ -173,6 +174,8 @@ export class SessionInteractions {
   ) => Promise<boolean> | undefined;
   /** What the Bot a session belongs to saved and works in. */
   botData?: (appSessionId: string) => BotData | undefined;
+  /** True for an automation run session owned by a Bot. */
+  isBotAutomation?: (appSessionId: string) => boolean;
   botAutonomy?: (appSessionId: string) => Autonomy | undefined;
   /** Whether a step of Bot Home, a writer child or a chat the user handed to Bot runs without them. */
   allowBotStep?: (appSessionId: string, approval: ProviderApprovalRequest) => boolean;
@@ -298,6 +301,15 @@ export class SessionInteractions {
               confirmationType: kind,
             })
           );
+        if (live && this.isBotAutomation?.(live.summary.appSessionId)) {
+          if (
+            this.reachesAnotherBots(live.summary, {
+              request: { kind, raw },
+              confirmationType: kind,
+            })
+          )
+            return true;
+        }
         if (requestsSandboxAccess(kind, raw) || isBlockedDuringAutoFix(kind, raw)) return true;
         if (!live || (!unattended && !isGatedAgent(live.summary))) return false;
         // PreToolUse observes every step. Only an actual request needs the lead's decision.
@@ -442,7 +454,11 @@ export class SessionInteractions {
     if ((unattended || isGatedAgent(liveSession.summary)) && liveSession.turn?.interrupting)
       return 'cancel';
     // Refused before any level, grant or card could let it run.
-    if (liveSession.summary.botTools && this.reachesAnotherBots(liveSession.summary, approval))
+    const isBotAutomation = this.isBotAutomation?.(appSessionId) === true;
+    if (
+      (liveSession.summary.botTools || isBotAutomation) &&
+      this.reachesAnotherBots(liveSession.summary, approval)
+    )
       return 'refuse';
     const projectRole = projectToolRole(liveSession.summary);
     const botRole = botToolRole(liveSession.summary.botTools);
@@ -573,6 +589,18 @@ export class SessionInteractions {
         this.allowBotStep?.(appSessionId, approval)
       )
         return 'proceed_once';
+    }
+    if (!botRole && isBotAutomation) {
+      if (liveSession.closePromise || liveSession.turn?.interrupting) return 'cancel';
+      const merges = allowedMerges(
+        approval,
+        {
+          cwd: liveSession.summary.cwd,
+          botHome: this.botData?.(appSessionId)?.folder,
+        },
+        liveSession.session.autonomy,
+      );
+      if (merges && merges.length === 0) return 'proceed_once';
     }
     // A chat of the user's own that they handed to Bot. A Stop holds there too.
     const isOwnChat = !botRole && !projectRole;
@@ -1108,6 +1136,7 @@ export type OwnerInteractions = Pick<
   | 'consumeProjectGrant'
   | 'consumeBotGrant'
   | 'botData'
+  | 'isBotAutomation'
   | 'botAutonomy'
   | 'projectGate'
   | 'onPermissionAnswered'

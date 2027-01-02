@@ -1,4 +1,5 @@
 import type { AutomationDeliveryReceipt } from '../automations/types.js';
+import { pathReachesAnotherBot, type BotData } from '../bot/anotherBots.js';
 import { botMessage, senderLine, type UserWords } from './botMessage.js';
 import { AUTONOMY_ORDER } from './chatSettings.js';
 import { clip } from '../clipText.js';
@@ -39,6 +40,12 @@ export interface SidebarHost extends SidebarRowsHost {
   canOpenInBackground(session: SessionSummary): boolean;
   /** A Project or Bot session, which the sidebar tools neither list nor reach. */
   isOwnedSession(appSessionId: string): boolean;
+  /** Owning Bot of an automation run chat, hidden from other Bots. */
+  automationBotId?: (appSessionId: string) => string | undefined;
+  /** Owning Bot of a Bot caller session. */
+  botIdOfCaller?: (appSessionId: string) => string | undefined;
+  /** Bot sandbox data for a Bot caller, used to guard image paths sent into chats. */
+  botData?: (appSessionId: string) => BotData | undefined;
   /** Settles once every stored chat, and so every owned one, is known. */
   whenChatsKnown(): Promise<void>;
   /** Marks a chat that reports to `starter` as co-piloted by the user. */
@@ -279,7 +286,7 @@ export class SidebarSessions {
     await this.host.whenChatsKnown();
     const { results, indexingIncomplete } = await this.host.searchChats(
       query,
-      new Set(this.rows(undefined, true).map(({ appSessionId }) => appSessionId)),
+      new Set(this.rows(undefined, true, caller).map(({ appSessionId }) => appSessionId)),
     );
     const { chats } = await this.sidebar(
       caller,
@@ -348,6 +355,13 @@ export class SidebarSessions {
     const body = messageBody(text.trim() || (userSaid ? answers.join('\n') : ''), images);
     if (!body && !answers.length) throw new Error('Send text, images or answers.');
     const current = this.capture(caller, target);
+    if (typeof caller === 'string' && this.isBot(caller) && images.length > 0) {
+      const own = this.host.botData?.(caller) ?? {};
+      for (const image of images) {
+        if (pathReachesAnotherBot(image, own))
+          throw new Error(`You cannot send ${image} from another Bot or DROIDEX private storage.`);
+      }
+    }
     await requireSendableImages(caller, images);
     const { chat, callerTitle } = await this.target(caller, target);
     await this.requireManageable(caller, chat);
@@ -421,7 +435,7 @@ export class SidebarSessions {
     // Read again: the lookup can wait, and the chat may have started a turn or changed hands since.
     const row = sidebarRows(this.host, [target]).rows.at(0);
     const mayCall = typeof caller !== 'string' || this.mayCall(caller);
-    if (!row || !mayCall || this.host.isOwnedSession(target)) throw new Error(NOT_IN_SIDEBAR);
+    if (!row || !mayCall || this.isHiddenFrom(caller, target)) throw new Error(NOT_IN_SIDEBAR);
     this.requireWithinAutonomy(caller, target, row.title);
     if (mark === 'renamed') {
       if (!newTitle) throw new Error('Give the chat its new title.');
@@ -476,7 +490,7 @@ export class SidebarSessions {
     return (resume = false) =>
       callerCurrent() &&
       ((resume && !recipient) || recipient === this.host.generation(target)) &&
-      !this.host.isOwnedSession(target);
+      !this.isHiddenFrom(caller, target);
   }
 
   /** An ordinary chat, or Bot itself: it manages the user's chats, while its own stay out of reach. */
@@ -496,10 +510,21 @@ export class SidebarSessions {
     return summary;
   }
 
+  /** Whether `target` is out of reach for `caller`: owned chats, plus another Bot's automation runs. */
+  private isHiddenFrom(caller: SessionCaller | undefined, target: string): boolean {
+    if (this.host.isOwnedSession(target)) return true;
+    if (typeof caller === 'string') {
+      const callerBot = this.host.botIdOfCaller?.(caller);
+      const targetBot = this.host.automationBotId?.(target);
+      if (callerBot && targetBot && targetBot !== callerBot) return true;
+    }
+    return false;
+  }
+
   /** Folders come from these rows too, so a Bot or Project checkout never shows. */
-  private rows(ids?: string[], withArchived = false) {
+  private rows(ids?: string[], withArchived = false, caller?: SessionCaller) {
     return sidebarRows(this.host, ids, withArchived).rows.filter(
-      (row) => !this.host.isOwnedSession(row.appSessionId),
+      (row) => !this.isHiddenFrom(caller, row.appSessionId),
     );
   }
 
@@ -522,7 +547,7 @@ export class SidebarSessions {
   private async sidebar(caller: SessionCaller, ids?: string[], withArchived = false) {
     await this.host.whenChatsKnown();
     const self = typeof caller === 'string' ? this.admit(caller) : undefined;
-    const rows = this.rows(ids, withArchived);
+    const rows = this.rows(ids, withArchived, caller);
     const chats: SidebarChat[] = [];
     let callerTitle = self ? self.title || 'another chat' : '';
     for (const row of rows) {

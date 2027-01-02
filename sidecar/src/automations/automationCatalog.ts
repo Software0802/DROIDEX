@@ -36,6 +36,15 @@ export interface AutomationCatalogOptions {
   commit: <T>(apply: () => T | Promise<T>) => Promise<T>;
   /** Rejects a model and reasoning pair DROIDEX cannot run. */
   validateSelection: (modelId: string, reasoningEffort: AutomationReasoningEffort) => Promise<void>;
+  /** Rejects workspace or attachment paths that reach another Bot, a closed Project or DROIDEX private storage. */
+  validateBotPaths?: (
+    botId: string,
+    input: {
+      workspaceCwd: string | null;
+      files: readonly string[];
+      existingFiles?: readonly string[];
+    },
+  ) => void;
   /** Settings an automation inherits from the chat that asked for it. */
   sessionContext: (appSessionId: string) => Promise<AutomationSessionContext | null>;
   runs: AutomationRunCascade;
@@ -140,6 +149,13 @@ export class AutomationCatalog {
         autonomy: patch.autonomy ?? current.autonomy,
       });
       if (byBot) for (const version of [current, normalized]) assertBotMayRun(version);
+      if (bot) {
+        this.options.validateBotPaths?.(bot.botId, {
+          workspaceCwd: normalized.workspaceCwd,
+          files: normalized.files,
+          existingFiles: current.files,
+        });
+      }
       if (normalized.enabled && normalized.target.kind === 'new-session') {
         assertModelSelection(normalized);
         await this.options.validateSelection(normalized.modelId, normalized.reasoningEffort);
@@ -188,6 +204,12 @@ export class AutomationCatalog {
 
   private async createRecord(input: AutomationInput, botId?: string): Promise<Automation> {
     const normalized = normalizeAutomationInput(input);
+    if (botId) {
+      this.options.validateBotPaths?.(botId, {
+        workspaceCwd: normalized.workspaceCwd,
+        files: normalized.files,
+      });
+    }
     if (normalized.target.kind === 'new-session') {
       assertModelSelection(normalized);
       await this.options.validateSelection(normalized.modelId, normalized.reasoningEffort);

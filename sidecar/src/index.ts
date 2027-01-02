@@ -28,6 +28,8 @@ import { startOutsideEndpoint } from './secrets/outsideEndpoint.js';
 import { createSecretsChannel } from './secrets/secretsChannel.js';
 import { createDesktopImageChannel } from './canvas/desktopImageChannel.js';
 import { canvasDir, droidexHistoryDir, droidexUserDataDir } from './droidexPaths.js';
+import { canonicalPath, pathWithin } from './filesystemPaths.js';
+import { pathReachesAnotherBot } from './bot/anotherBots.js';
 import type { BotCommandHandler } from './bot/bridge.js';
 import type { Bots } from './bot/Bots.js';
 import { readRemovalIntents } from './worktreeRemovalIntents.js';
@@ -554,6 +556,8 @@ function ownerOf(id: string): ArtifactOwner {
   const projectId = openProjects?.projectIdOfChat(id);
   if (projectId !== undefined)
     return { projectId, projectTitle: openProjects?.find(projectId)?.name };
+  const automationBotId = manager.botChats.automationBotIdOf(id);
+  if (automationBotId !== undefined) return { botId: automationBotId };
   if (!manager.isBotSession(id)) return {};
   const startedBy = manager.sessionSummary(id)?.startedBy;
   return {
@@ -566,6 +570,7 @@ async function backfillLibrary() {
   const [projects] = await Promise.all([
     loadProjects(),
     loadBots(),
+    loadedAutomations().catch(() => null),
     manager.whenSessionHistoryReady(),
   ]).catch((error: unknown) => {
     console.warn('Library backfill waits for the next start:', errMsg(error));
@@ -716,7 +721,13 @@ function loadAutomationManager(): Promise<AutomationManager> {
           emit: (event) => {
             server.broadcast(event);
           },
-          launchSession: (command) => manager.startChat(command),
+          launchSession: (command, run) =>
+            manager.startChat(
+              command,
+              run.automation.botId
+                ? { botId: run.automation.botId, files: run.automation.files }
+                : undefined,
+            ),
           deliverMessage: (id, prompt, isCurrent, files) =>
             manager.lifecycle.deliverScheduled(id, prompt, isCurrent, {
               fileBlocks: files.length ? [{ paths: files, after: 0 }] : undefined,
@@ -729,8 +740,36 @@ function loadAutomationManager(): Promise<AutomationManager> {
           validateSelection: async (modelId, reasoningEffort) => {
             assertAutomationSelectionSupported(modelId, reasoningEffort, await manager.getModels());
           },
+          validateBot: async (botId) => {
+            (await loadBots()).automationGuidance(botId);
+          },
+          validateBotPaths: (botId, { workspaceCwd, files, existingFiles }) => {
+            const folder = openBots?.ownFolderOf(botId);
+            const own = folder ? { folder } : {};
+            if (workspaceCwd !== null) {
+              const target = canonicalPath(workspaceCwd);
+              const inOwn = folder !== undefined && pathWithin(canonicalPath(folder), target);
+              const inUserData = pathWithin(canonicalPath(droidexUserDataDir()), target);
+              if (pathReachesAnotherBot(target, own) || (inUserData && !inOwn)) {
+                throw new Error(
+                  `${workspaceCwd} belongs to another Bot or DROIDEX private storage. Choose your own folder or a workspace.`,
+                );
+              }
+            }
+            const allowedExisting = new Set((existingFiles ?? []).map(canonicalPath));
+            for (const file of files) {
+              if (allowedExisting.has(canonicalPath(file))) continue;
+              if (pathReachesAnotherBot(file, own)) {
+                throw new Error(
+                  `${file} belongs to another Bot or DROIDEX private storage and cannot be attached.`,
+                );
+              }
+            }
+          },
         });
         automationManager = automations;
+        manager.botChats.automationOwner = (id) => automations.botIdOfRunSession(id);
+        manager.botChats.automationFiles = (id) => automations.filesOfRunSession(id);
         if (shuttingDown) void automations.shutdown();
         return automations;
       },
@@ -753,6 +792,8 @@ async function loadedAutomations(): Promise<AutomationManager | null> {
 configureAutomationLookup({
   isRunSession: async (appSessionId) =>
     (await loadedAutomations())?.isRunSession(appSessionId) ?? false,
+  botIdOfRunSession: async (appSessionId) =>
+    (await loadedAutomations())?.botIdOfRunSession(appSessionId),
   all: async () => (await (await loadedAutomations())?.snapshot())?.automations ?? [],
 });
 if (existsSync(join(droidexUserDataDir(), 'automations.json'))) {
@@ -868,13 +909,25 @@ async function createBots(): Promise<Bots> {
   // A Bot that could not be read keeps Projects from before grants closed until it can be.
   if (bots.first) await openProjects?.upgradeAccess(bots.first);
   manager.serveBot = (appSessionId, role) => bots.serve(appSessionId, role);
+  manager.botChats.serveAutomation = (botId) => ({ guidance: bots.automationGuidance(botId) });
+  manager.botChats.ownFolder = (botId) => bots.ownFolderOf(botId);
+  manager.botChats.ownerOf = (appSessionId) => bots.ownerOf(appSessionId);
   manager.botTurnEnded = (appSessionId, reply, error) => {
     bots.chatTurnEnded(appSessionId, reply, error);
   };
   manager.chatsSeen = (chats) => {
     bots.chatsSeen(chats);
   };
-  manager.projectInteractions.botData = (chat) => bots.dataOf(chat);
+  manager.projectInteractions.botData = (chat) => {
+    const direct = bots.dataOf(chat);
+    if (direct) return direct;
+    const autoBot = manager.botChats.automationBotIdOf(chat);
+    return autoBot
+      ? bots.automationData(autoBot, manager.botChats.automationFilesOf(chat))
+      : undefined;
+  };
+  manager.projectInteractions.isBotAutomation = (chat) =>
+    manager.botChats.automationBotIdOf(chat) !== undefined;
   manager.projectInteractions.botAutonomy = (chat) => bots.autonomyOf(chat);
   manager.projectInteractions.allowBotStep = (chat, approval) => bots.allowStep(chat, approval);
   manager.projectInteractions.consumeBotGrant = (chat, approval) =>

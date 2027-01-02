@@ -78,6 +78,8 @@ interface SearchMemoriesInput {
   limit?: number;
   /** Those of every workspace, not only the one named here. */
   everywhere?: boolean;
+  /** Excludes workspace memories whose workspace_key belongs to another Bot or closed Project store. */
+  hiddenWorkspace?: (workspaceKey: string) => boolean;
   /** The Projects whose team memory it finds. */
   projectIds?: readonly string[];
   workspaceKey?: string;
@@ -655,6 +657,8 @@ export class LibraryMemory {
     const words = searchWords(input.query ?? '')
       .filter((word) => !QUESTION_WORDS.has(word))
       .slice(0, 8);
+    // When filtering workspace keys in JS, fetch without a tight SQL cap so hidden rows do not crowd out visible matches.
+    const sqlLimit = input.hiddenWorkspace ? 256 : limit;
     let rows: MemoryRow[];
     if (words.length && this.store.hasFts5) {
       rows = this.store.db
@@ -665,7 +669,7 @@ export class LibraryMemory {
            ORDER BY memories_fts.rank, m.updated_at DESC
            LIMIT ?`,
         )
-        .all(words.map(ftsPrefixTerm).join(' OR '), ...params, limit) as unknown as MemoryRow[];
+        .all(words.map(ftsPrefixTerm).join(' OR '), ...params, sqlLimit) as unknown as MemoryRow[];
     } else {
       if (words.length) {
         const wordClause =
@@ -680,7 +684,16 @@ export class LibraryMemory {
            ORDER BY m.read_count DESC, m.updated_at DESC
            LIMIT ?`,
         )
-        .all(...params, limit) as unknown as MemoryRow[];
+        .all(...params, sqlLimit) as unknown as MemoryRow[];
+    }
+
+    if (input.hiddenWorkspace) {
+      const hidden = input.hiddenWorkspace;
+      rows = rows
+        .filter(
+          (row) => !(row.scope === 'workspace' && row.workspace_key && hidden(row.workspace_key)),
+        )
+        .slice(0, limit);
     }
 
     if (rows.length === 0) return [];

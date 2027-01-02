@@ -52,7 +52,7 @@ import {
 interface AutomationManagerOptions {
   dataDir: string;
   emit: (event: AutomationBridgeEvent) => void;
-  launchSession: (command: SessionCreateCommand) => Promise<void>;
+  launchSession: (command: SessionCreateCommand, run: AutomationRun) => Promise<void>;
   deliverMessage?: DeliverAutomationMessage;
   closeSession?: (appSessionId: string) => Promise<void>;
   prepareWorkspace?: AutomationWorkspacePreparer;
@@ -64,6 +64,15 @@ interface AutomationManagerOptions {
     modelId: string,
     reasoningEffort: AutomationReasoningEffort,
   ) => Promise<void>;
+  validateBot?: (botId: string) => void | Promise<void>;
+  validateBotPaths?: (
+    botId: string,
+    input: {
+      workspaceCwd: string | null;
+      files: readonly string[];
+      existingFiles?: readonly string[];
+    },
+  ) => void;
   now?: () => number;
   schedulerRecheckMs?: number;
   launchRetryMs?: number;
@@ -135,6 +144,7 @@ export class AutomationManager {
       rearmScheduler: () => {
         this.scheduler.arm();
       },
+      validateBot: options.validateBot,
       launchRetryMs: options.launchRetryMs,
       turnSettleGraceMs: options.turnSettleGraceMs,
     });
@@ -167,6 +177,7 @@ export class AutomationManager {
     });
     this.catalog = new AutomationCatalog({
       ...shared,
+      validateBotPaths: options.validateBotPaths,
       sessionContext: (appSessionId) => this.resolvedContext(appSessionId),
       runs: this.runs,
     });
@@ -224,6 +235,25 @@ export class AutomationManager {
 
   isRunSession(appSessionId: string): boolean {
     return storeHasRunSession(this.store, appSessionId);
+  }
+
+  /** Owning Bot of an automation run session, when that automation belongs to a Bot. */
+  botIdOfRunSession(appSessionId: string): string | undefined {
+    const origin = this.store.sessionOrigins[appSessionId];
+    if (origin?.botId) return origin.botId;
+    const run = this.store.runs.find((candidate) => candidate.appSessionId === appSessionId);
+    if (run?.automation.botId) return run.automation.botId;
+    const automationId = origin?.automationId ?? run?.automationId;
+    return automationId ? this.catalog.find(automationId)?.botId : undefined;
+  }
+
+  /** Snapshotted attachments of an automation run session, so its sandbox allows reading only its own. */
+  filesOfRunSession(appSessionId: string): readonly string[] {
+    const origin = this.store.sessionOrigins[appSessionId];
+    const run = origin
+      ? this.store.runs.find((candidate) => candidate.id === origin.runId)
+      : this.store.runs.find((candidate) => candidate.appSessionId === appSessionId);
+    return run?.automation.files ?? [];
   }
 
   async publishSnapshot(): Promise<void> {

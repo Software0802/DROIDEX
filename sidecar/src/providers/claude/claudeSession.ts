@@ -69,6 +69,7 @@ export interface ClaudeSessionInput {
   projectRole?: ProjectRole['role'];
   botTools?: BotToolSet;
   systemPromptAppend?: string;
+  disableNativeMemory?: boolean;
   extraEnv?: Readonly<Record<string, string>>;
   modelId?: string;
   reasoningEffort?: ReasoningEffort;

@@ -130,6 +130,7 @@ import {
 import { DesignReferences } from './design/designReferences.js';
 import { BrowserSessionManager } from './browser/BrowserSessionManager.js';
 import {
+  automationBotIdForSession,
   isUnattendedAutomationSession,
   knownAutomations,
 } from './automations/automationSessionLookup.js';
@@ -535,6 +536,9 @@ export class SessionManager {
       canOpenSessionInBackground(summary, this.registry, this.lineage),
     generation: (id) => this.chatGeneration(id),
     isOwnedSession: (id) => this.isOwnedSession(id),
+    automationBotId: (id) => this.botChats.automationBotIdOf(id),
+    botIdOfCaller: (id) => this.botChats.ownerOf?.(id),
+    botData: (id) => this.interactions.botData?.(id),
     whenChatsKnown: () => this.sessionFiles.whenBootReconciled(),
     coPilot: (id, starter) => {
       const binding = this.sessionSummary(id)?.startedBy;
@@ -565,13 +569,8 @@ export class SessionManager {
     isAutomationRun: (appSessionId) => isUnattendedAutomationSession(appSessionId),
     isBlocked: (appSessionId) => this.interactions.hasPending(appSessionId),
     transcriptPage: (appSessionId, options) => this.timeline.page(appSessionId, options),
-    searchChats: (query, shown) =>
-      this.history.searchSessions(query, undefined, undefined, [
-        ...this.botChats.aliases(),
-        ...this.registry
-          .listSummaries()
-          .sessions.flatMap(({ appSessionId }) => (shown.has(appSessionId) ? [] : [appSessionId])),
-      ]),
+    searchChats: (q, shown) =>
+      this.history.searchSessions(q, undefined, undefined, this.botChats.hiddenFromSearch(shown)),
     steerRunningTurn: (appSessionId, prompt, isCurrent, fileBlocks) =>
       this.lifecycle.steerRunningTurn(
         appSessionId,
@@ -1225,6 +1224,7 @@ export class SessionManager {
       getFactoryDefaults,
       maxContextTokensForModel,
       startLocalMcpServers: (ref, kind, cwd) => this.toolServers.start(ref, kind, cwd),
+      automationBotId: (id) => this.botChats.resolveAutomationBotId(id, automationBotIdForSession),
       interactionsFor: (ref) => this.interactions.interactionsFor(ref),
       compaction: this.compaction,
       isShutdownStarted,
@@ -1524,6 +1524,9 @@ export class SessionManager {
       isOwnedSession: (id) => this.isOwnedSession(id),
       isBotSession: (id) => this.isBotSession(id),
       serveBot: () => this.serveBot,
+      serveBotAutomation: () => this.botChats.serveAutomation,
+      botData: (id) => this.interactions.botData?.(id),
+      ownBotFolder: (botId) => this.botChats.ownFolder?.(botId),
       projectFolder: (id) => this.projectFolder(id),
       summary: (id) => this.sessionSummary(id),
     });
@@ -1825,10 +1828,19 @@ export class SessionManager {
   }
 
   /** Starts a chat. DROIDEX's own, such as an automation's, come straight here: nobody typed their prompt. */
-  async startChat(command: SessionCreateCommand): Promise<void> {
+  async startChat(
+    command: SessionCreateCommand,
+    bot?: { botId: string; files?: readonly string[] },
+  ): Promise<void> {
     if (this.shutdownStarted) throw new Error('Session manager is shutting down.');
-    const { text: goal, fileBlock } = sessionPrompt(undefined, command.goal, command);
-    await this.lifecycle.create({ ...command, goal, fileBlock });
+    const prompt = sessionPrompt(undefined, command.goal, command);
+    const next = { ...command, goal: prompt.text, fileBlock: prompt.fileBlock };
+    if (!bot) return this.lifecycle.create(next);
+    const id = randomUUID();
+    const cmd = { ...next, automationBotId: bot.botId };
+    return this.botChats.withTrackedAutomation(id, bot.botId, bot.files, () =>
+      this.lifecycle.create(cmd, undefined, id),
+    );
   }
 
   async handle(cmd: ClientCommand): Promise<void> {

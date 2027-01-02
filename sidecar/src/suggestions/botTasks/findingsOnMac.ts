@@ -15,10 +15,13 @@ const WORTH_CLEARING = 3;
 const COMMITS_READ = 2_000;
 
 /** Automations of a repository whose last run failed. */
-export function failedAutomations(automations: readonly Automation[]): Finding | undefined {
+export function failedAutomations(
+  automations: readonly Automation[],
+  key: string = AUTOMATIONS_KEY,
+): Finding | undefined {
   const on = automations.filter(({ enabled }) => enabled);
   return finding({
-    key: AUTOMATIONS_KEY,
+    key,
     kind: 'automation',
     items: on.filter(({ lastRunStatus }) => lastRunStatus === 'failed'),
     standing: on.filter(({ lastRunStatus }) => lastRunStatus !== 'completed').map(({ id }) => id),

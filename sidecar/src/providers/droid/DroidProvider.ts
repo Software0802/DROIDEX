@@ -33,6 +33,7 @@ import { readFactoryUsage } from './factoryUsage.js';
 import { DroidProviderSession, droidSessionOf } from './DroidProviderSession.js';
 import { requireAltDroidModel } from './droidModels.js';
 import {
+  containDroidBotAutomation,
   containDroidBotSession,
   droidBotAutonomy,
   droidBotEnvironment,
@@ -64,12 +65,13 @@ export class DroidProvider implements Provider {
     droidProfile,
     projectRole,
     botTools,
+    botAutomation,
     extraEnv: launchEnv,
   }: ProviderOpenInput): Promise<ProviderSession> {
-    const botEnv = droidBotEnvironment(botTools, cwd, droidProfile);
+    const botEnv = droidBotEnvironment(botTools, cwd, droidProfile, botAutomation);
     const extraEnv = botEnv ? { ...launchEnv, ...botEnv } : launchEnv;
     const autonomy = droidBotAutonomy(botTools, asked);
-    const gated = asksFirst({ projectRole, botTools });
+    const gated = asksFirst({ projectRole, botTools }) || botAutomation === true;
     const guidance = sessionGuidance(sessionPurpose, appDesignSystem, projectRole, undefined, cwd);
     const append = droidSessionAppend(
       sessionPurpose === 'design' ? guidance : undefined,
@@ -114,7 +116,8 @@ export class DroidProvider implements Provider {
         ])
           if (model) requireAltDroidModel(session, model, droidProfile);
       } else this.onAvailableModels(session.initResult.availableModels ?? []);
-      if (botEnv) await containDroidBotSession(session, botTools);
+      if (botTools) await containDroidBotSession(session, botTools);
+      else if (botAutomation) await containDroidBotAutomation(session, mcpServers);
       else await limitToRole(session, projectRole);
       ref.id = appSessionId ?? session.sessionId;
       if (title?.trim()) {
@@ -148,13 +151,14 @@ export class DroidProvider implements Provider {
       droidProfile,
       projectRole,
       botTools,
+      botAutomation,
       extraEnv: launchEnv,
     }: ProviderResumeInput,
   ): Promise<ProviderSession> {
-    const botEnv = droidBotEnvironment(botTools, cwd, droidProfile);
+    const botEnv = droidBotEnvironment(botTools, cwd, droidProfile, botAutomation);
     const extraEnv = botEnv ? { ...launchEnv, ...botEnv } : launchEnv;
     const autonomy = droidBotAutonomy(botTools, asked);
-    const gated = asksFirst({ projectRole, botTools });
+    const gated = asksFirst({ projectRole, botTools }) || botAutomation === true;
     // A resumed worker can still have the guide saved before local merging was required.
     const mergeUpdate =
       projectRole === 'worker' && memberGitIdentityConfigured(cwd)
@@ -206,7 +210,8 @@ export class DroidProvider implements Provider {
       const mode = session.initResult.settings.interactionMode;
       if (mode && mode !== DroidInteractionMode.Auto && mode !== DroidInteractionMode.Spec)
         await providerSession.setInteractionMode('auto');
-      if (botEnv) await containDroidBotSession(session, botTools);
+      if (botTools) await containDroidBotSession(session, botTools);
+      else if (botAutomation) await containDroidBotAutomation(session, mcpServers);
       else await limitToRole(session, projectRole);
       return providerSession;
     } catch (error) {

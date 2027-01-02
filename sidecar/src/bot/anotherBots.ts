@@ -13,51 +13,54 @@ import { botFolder } from './childFolder.js';
 export interface BotData {
   record?: string;
   folder?: string;
+  /** Exact files this session may read even inside denied roots (such as its own automation attachments). */
+  files?: readonly string[];
 }
 
-/** Every Bot's automations and suggested tasks are in these, so no Bot's steps touch them. */
+/** Shared state files across Bots and chats, so no Bot's steps touch them. */
 const SHARED_FILES = [
   'automations.json',
   'suggested-tasks.sqlite',
   'suggested-tasks.sqlite-wal',
   'suggested-tasks.sqlite-shm',
+  'pr-watches.sqlite',
+  'pr-watches.sqlite-wal',
+  'pr-watches.sqlite-shm',
+  'usage.sqlite',
+  'usage.sqlite-wal',
+  'usage.sqlite-shm',
+  'live-runtime-v2.json',
+  'needs-you.json',
+  'report-back.json',
 ];
 
-/** Paths a Bot's native sandbox must deny, except for its own record and folder. */
-export function botSandboxPaths(own: BotData): { denied: string[]; readable: string[] } {
-  return {
-    denied: [
-      droidexHistoryDir(),
-      botFolder(),
-      join(droidexUserDataDir(), 'bot', 'codex-home'),
-      join(droidexUserDataDir(), 'projects'),
-      join(droidexUserDataDir(), 'library'),
-      ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
-    ].map(canonicalPath),
-    readable: [own.record, own.folder].filter((path): path is string => !!path).map(canonicalPath),
-  };
-}
-
-/**
- * Whether a step names what another Bot saved or its folder, to read, change or
- * delete it. A command is read, never confined: a path it only puts together
- * while it runs goes unseen.
- */
-export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: string): boolean {
-  const roots = [
+function deniedRoots(): string[] {
+  const userData = droidexUserDataDir();
+  return [
     droidexHistoryDir(),
     botFolder(),
-    join(droidexUserDataDir(), 'bot', 'codex-home'),
-    join(droidexUserDataDir(), 'projects'),
-    join(droidexUserDataDir(), 'library'),
-    ...SHARED_FILES.map((file) => join(droidexUserDataDir(), file)),
+    join(userData, 'bot'),
+    join(userData, 'projects'),
+    join(userData, 'library'),
+    join(userData, 'provider-sessions'),
+    join(userData, 'automation-attachments'),
+    join(userData, 'canvases'),
+    ...SHARED_FILES.map((file) => join(userData, file)),
   ].map(canonicalPath);
+}
+
+function ownMatcher(own: BotData): (path: string) => boolean {
   const record = own.record && canonicalPath(own.record);
   const folder = own.folder && canonicalPath(own.folder);
-  const isOwn = (path: string) => path === record || (!!folder && pathWithin(folder, path));
+  const files = new Set((own.files ?? []).map(canonicalPath));
+  return (path: string) =>
+    path === record || files.has(path) || (!!folder && pathWithin(folder, path));
+}
 
-  /** `deep` when the step takes all that is under the path with it. */
-  const reaches = (path: string, from: string, deep: boolean): boolean => {
+function makePathReachCheck(own: BotData): Reaches {
+  const roots = deniedRoots();
+  const isOwn = ownMatcher(own);
+  return (path: string, from: string, deep: boolean): boolean => {
     if (path.length > 4_096) return false;
     const parts = resolve(from, path.replace(/^~(?=\/|$)/, homedir())).split(sep);
     const wild = parts.findIndex((part) => /[*?[{]/.test(part));
@@ -75,6 +78,35 @@ export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: str
       return deep || anyDepth >= 0 || patterns.length >= below.length;
     });
   };
+}
+
+/** Paths a Bot's native sandbox must deny, except for its own record, folder and allowed files. */
+export function botSandboxPaths(own: BotData): { denied: string[]; readable: string[] } {
+  return {
+    denied: deniedRoots(),
+    readable: [own.record, own.folder, ...(own.files ?? [])]
+      .filter((path): path is string => !!path)
+      .map(canonicalPath),
+  };
+}
+
+/** Whether a single path reaches another Bot's data, a closed Project store or DROIDEX private storage. */
+export function pathReachesAnotherBot(
+  path: string,
+  own: BotData,
+  cwd = homedir(),
+  deep = false,
+): boolean {
+  return makePathReachCheck(own)(path, cwd, deep);
+}
+
+/**
+ * Whether a step names what another Bot saved or its folder, to read, change or
+ * delete it. A command is read, never confined: a path it only puts together
+ * while it runs goes unseen.
+ */
+export function reachesAnotherBot(approval: GateApproval, own: BotData, cwd: string): boolean {
+  const reaches = makePathReachCheck(own);
 
   const raw = objectValue(approval.request.raw) ?? {};
   const start = stringValue(raw.cwd) ?? cwd;

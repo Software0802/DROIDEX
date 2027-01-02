@@ -241,23 +241,29 @@ export class ProjectLeadContinuity {
       }).catch(() => undefined);
       if (!current()) return;
       const handoffNote = segment.handoffNote;
-      const legacyHandoff = handoffNote && /^notes\/lead-handoff-([a-f0-9]{16})\.md$/.exec(handoffNote);
-      const hash = handoffNote && /^[a-f0-9]{16}$/.test(handoffNote) ? handoffNote : legacyHandoff?.[1];
+      const legacyHandoff =
+        handoffNote && /^notes\/lead-handoff-([a-f0-9]{16})\.md$/.exec(handoffNote);
+      const hash =
+        handoffNote && /^[a-f0-9]{16}$/.test(handoffNote) ? handoffNote : legacyHandoff?.[1];
       const storedHandoff = hash
         ? await this.projects.firstMate.readPrivateHandoff(projectId, hash).catch(() => undefined)
         : undefined;
       if (!current()) return;
-      const privateHandoff = storedHandoff ?? (legacyHandoff &&
-        (await this.projects.readFileIfPresent(projectId, legacyHandoff[0]))?.content);
+      const privateHandoff =
+        storedHandoff ??
+        (legacyHandoff &&
+          (await this.projects.readFileIfPresent(projectId, legacyHandoff[0]))?.content);
       if (!current()) return;
       const extra = [
         '## Project memory and handoff',
         standing?.text ?? 'Read the standing Project rules in read_team before acting.',
         ...(privateHandoff ? [`Private lead handoff:\n${privateHandoff}`] : []),
-        ...(standing?.firstMateVersion ? [
-          'Review First Mate Memory at this handoff. Keep user-confirmed instructions, unknown-source entries, and lasting decisions. Use the private remember tool to consolidate only when the edit preserves that meaning.',
-          `For a private memory edit, set base_version to ${standing.firstMateVersion}. The full Markdown must fit 2,000 Unicode characters.`,
-        ] : []),
+        ...(standing?.firstMateVersion
+          ? [
+              'Review First Mate Memory at this handoff. Keep user-confirmed instructions, unknown-source entries, and lasting decisions. Use the private remember tool to consolidate only when the edit preserves that meaning.',
+              `For a private memory edit, set base_version to ${standing.firstMateVersion}. The full Markdown must fit 2,000 Unicode characters.`,
+            ]
+          : []),
         'Use read_team and list_agents for current details. Check saved actions and approvals before acting.',
         'Recent messages are historical evidence.',
         recent,

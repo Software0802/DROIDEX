@@ -1248,8 +1248,8 @@ export class SessionLifecycle {
       });
       // A former lead's provider history contains the Project's private context.
       const providerSession = formerLead
-          ? await createFreshProviderSession(d.provider(kind), historical, openInput, mcp.configs)
-          : await d.provider(kind).resume(providerSessionId, openInput);
+        ? await createFreshProviderSession(d.provider(kind), historical, openInput, mcp.configs)
+        : await d.provider(kind).resume(providerSessionId, openInput);
       pendingSession = providerSession;
       requireCurrentResume();
       const session = droidSessionOf(providerSession);

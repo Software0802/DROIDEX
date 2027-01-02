@@ -109,7 +109,9 @@ function migrationDir(dedicatedRoot: string): string {
 }
 
 export function migrationStatePath(
-  dedicatedRoot: string, namespace: DedicatedNamespace, scope?: string,
+  dedicatedRoot: string,
+  namespace: DedicatedNamespace,
+  scope?: string,
 ): string {
   return join(migrationDir(dedicatedRoot), `${namespace}${scope ? `-${scope}` : ''}-state.json`);
 }

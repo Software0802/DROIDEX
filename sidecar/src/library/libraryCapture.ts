@@ -4,7 +4,10 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { z } from 'zod';
 import type { SessionSummary, TranscriptEvent } from '@droidex/protocol';
 import { factoryGeneratedImagesDir } from '../droidexPaths.js';
-import { isPrivateLegacyProjectNote, pathReachesFirstMateMemory } from '../projects/firstMateGuard.js';
+import {
+  isPrivateLegacyProjectNote,
+  pathReachesFirstMateMemory,
+} from '../projects/firstMateGuard.js';
 import { altSessionRoots } from '../droidProfiles.js';
 import { isPathInside } from '../usage/isPathInside.js';
 import type { LibraryService, SaveArtifactInput } from './LibraryService.js';
@@ -109,9 +112,11 @@ export function captureFile(
   if (!isPathInside(root, path) || relative(root, path).split(sep).some(ignored)) return;
   if (from !== 'output' && from !== 'attachment' && !deliverable(path)) return;
   if (pathReachesFirstMateMemory(path)) return;
-  if (from === 'project' && (
-    /^(?:notes|brief)\.md$/i.test(basename(path)) || isPrivateLegacyProjectNote(path)
-  )) return;
+  if (
+    from === 'project' &&
+    (/^(?:notes|brief)\.md$/i.test(basename(path)) || isPrivateLegacyProjectNote(path))
+  )
+    return;
   let stat;
   try {
     stat = lstatSync(path);

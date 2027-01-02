@@ -30,6 +30,7 @@ import type { ProjectService } from './ProjectService.js';
 import { createTeller, type TellRuntime } from './tellWorkers.js';
 import { toProtocolCleanupPreviewEntry } from './projectStateHelpers.js';
 import {
+  hydrateMigrationReceipt,
   type PersistedLedgerReceipt,
   type ProjectBridgeReply,
   ProjectRequestLedger,
@@ -346,7 +347,9 @@ const commandSchema = z.discriminatedUnion('type', [
       projectId: id,
     })
     .strict(),
-  z.object({ type: z.literal('project.memory_migration.undo'), ...requestId, projectId: id }).strict(),
+  z
+    .object({ type: z.literal('project.memory_migration.undo'), ...requestId, projectId: id })
+    .strict(),
   z
     .object({
       type: z.literal('project.memory_migration.downgrade'),
@@ -513,6 +516,8 @@ async function hydrateLedgerReceipt(
   if (!receipt.ok) {
     return failure(receipt.type, requestId, receipt.error ?? 'Projects command failed.');
   }
+  const migration = hydrateMigrationReceipt(receipt, requestId);
+  if (migration) return migration;
   const { projects } = await ready();
   if (receipt.type === 'project.file.result') {
     if (receipt.projectId && receipt.path && projects.find(receipt.projectId)) {

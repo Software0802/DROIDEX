@@ -526,7 +526,9 @@ export async function runProjectMemoryMigration(
   ).outcome;
 }
 
-export async function undoProjectMemoryMigration(projectId: string): Promise<FirstMateMigrationOutcome> {
+export async function undoProjectMemoryMigration(
+  projectId: string,
+): Promise<FirstMateMigrationOutcome> {
   return (
     await requestProject('project.memory_migration.result', (requestId) => ({
       type: 'project.memory_migration.undo',

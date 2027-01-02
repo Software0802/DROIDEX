@@ -97,9 +97,7 @@ export async function readProjectStart(
   options?: { isCurrent?: () => boolean },
 ) {
   const { content, global, overBudget } = await projects.memory.forStart(projectId);
-  const items = role === 'lead'
-    ? projectStartItems(content, global)
-    : workerStartItems;
+  const items = role === 'lead' ? projectStartItems(content, global) : workerStartItems;
   let firstMateVersion: string | undefined;
   if (role === 'lead' && projects.firstMate) {
     const checkCurrent = options?.isCurrent
@@ -107,7 +105,9 @@ export async function readProjectStart(
           if (!options.isCurrent?.()) throw new Error('The Project lead changed.');
         }
       : undefined;
-    const firstMate = await projects.firstMate.readForLead(projectId, checkCurrent).catch(() => undefined);
+    const firstMate = await projects.firstMate
+      .readForLead(projectId, checkCurrent)
+      .catch(() => undefined);
     checkCurrent?.();
     const block = firstMate ? renderFirstMateLeadSection(firstMate.content) : '';
     if (block) {

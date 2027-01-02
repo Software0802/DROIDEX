@@ -280,9 +280,7 @@ async function collectFromMemoryUncertainEntries(
   return entries;
 }
 
-async function inspectLegacyMigrationPlan(
-  options: ProjectMemoryMigrationOptions,
-): Promise<{
+async function inspectLegacyMigrationPlan(options: ProjectMemoryMigrationOptions): Promise<{
   resolution: DedicatedRootResolution;
   plan: ProjectMemoryMigrationPlan;
   needed: boolean;

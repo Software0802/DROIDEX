@@ -424,6 +424,27 @@ test('project bridge exposes preview, run, undo, and downgrade migration command
   assert.equal(runReply.ok, true);
   assert.equal(runReply.outcome?.status, 'completed');
 
+  const restarted = createProjectCommandHandler(
+    async () => ({ projects: service, runtime: {} as never }),
+    (event) => events.push(event),
+  );
+  await restarted({
+    type: 'project.memory_migration.run',
+    requestId: 'req-run',
+    projectId: proj.id,
+  });
+  assert.deepEqual(events.at(-1), runReply);
+  await restarted({
+    type: 'project.memory_migration.downgrade',
+    requestId: 'req-export',
+    projectId: proj.id,
+  });
+  assert.match(JSON.stringify(events.at(-1)), /downgraded/);
+  assert.doesNotMatch(
+    (await service.readFile(proj.id, 'TEAM.md')).content,
+    /Bridge migration rule/,
+  );
+
   await handle({
     type: 'project.memory_migration.undo',
     requestId: 'req-undo',

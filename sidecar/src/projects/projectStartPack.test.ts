@@ -59,7 +59,10 @@ test('worker startup matches Context and keeps shared rules and pinned notes on 
   const before = await context();
   assert.equal(sent.get('T1'), `${await brief('T1')}\n\n${packText(before.every)}`);
   assert.equal(before.tokens, approxTokens(packText(before.every)));
-  assert.match(await worker('T1')('read_team', { file: 'team' }), /升级：保留任何消息。[^]*Database/);
+  assert.match(
+    await worker('T1')('read_team', { file: 'team' }),
+    /升级：保留任何消息。[^]*Database/,
+  );
   assert.doesNotMatch(sent.get('T1') ?? '', /升级：保留任何消息。|Database/);
   assert.doesNotMatch(sent.get('T1') ?? '', /Start the test database|words-we-use|A lead plans/);
   assert.equal(before.notes.find(({ path }) => path === 'notes/words-we-use.md')?.pinned, true);

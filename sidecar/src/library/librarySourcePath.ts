@@ -10,7 +10,10 @@ import {
   statSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { isPrivateLegacyProjectNote, pathReachesFirstMateMemory } from '../projects/firstMateGuard.js';
+import {
+  isPrivateLegacyProjectNote,
+  pathReachesFirstMateMemory,
+} from '../projects/firstMateGuard.js';
 import { MAX_ARTIFACT_FILE_BYTES } from './libraryCapture.js';
 
 type LibraryAuthorizationErrorCode =

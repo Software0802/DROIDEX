@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStoreApi, useStoreDispatch } from '../../hooks/useStore';
-import { bridge } from '../../lib/bridge';
-import { closeSession, organizeChat } from '../../lib/commands';
 import { shownSideChat, sideChatPanel } from '../../lib/sideChats';
 import { toast } from '../../lib/toast';
 import { utilityPanelForSession } from '../../lib/utilityPanel';
 import { isBotChatOpen } from '../bots/botChatOpen';
-import type { SideChatCloseDialog } from './SideChatCloseDialog';
+import type { SideChatCloseDialog, closeSideChatSession } from './SideChatCloseDialog';
 
 /* Closing a side chat, from its own header or from its utility tab. A side
    chat on screen asks first and is hidden once its runtime closes, so a failed
@@ -20,6 +18,7 @@ interface ClosingSideChat {
   sourceAppSessionId: string;
   appSessionId: string;
   Dialog: typeof SideChatCloseDialog;
+  close: typeof closeSideChatSession;
 }
 
 export function useCloseSideChat(onClosed?: () => void): {
@@ -73,7 +72,12 @@ export function useCloseSideChat(onClosed?: () => void): {
           now.activeAppSessionId === sourceAppSessionId &&
           current?.appSessionId === appSessionId
         ) {
-          setConfirming({ sourceAppSessionId, appSessionId, Dialog: module.SideChatCloseDialog });
+          setConfirming({
+            sourceAppSessionId,
+            appSessionId,
+            Dialog: module.SideChatCloseDialog,
+            close: module.closeSideChatSession,
+          });
         }
       },
       () => {
@@ -90,29 +94,13 @@ export function useCloseSideChat(onClosed?: () => void): {
       onConfirm={() => {
         setConfirming(null);
         pendingClose.current?.();
-        pendingClose.current = bridge.subscribe((event) => {
-          if (
-            event.type === 'error' &&
-            event.code === 'session.close_failed' &&
-            event.appSessionId === confirming.appSessionId
-          ) {
-            pendingClose.current?.();
-            pendingClose.current = null;
-          } else if (
-            event.type === 'session.closed' &&
-            event.appSessionId === confirming.appSessionId
-          ) {
-            pendingClose.current?.();
-            pendingClose.current = null;
-            dispatch({
-              type: 'CLOSE_SIDE_CHAT',
-              sourceAppSessionId: confirming.sourceAppSessionId,
-            });
-            organizeChat(confirming.appSessionId, { kind: 'delete' });
-            onClosed?.();
-          }
+        pendingClose.current = confirming.close(confirming.appSessionId, () => {
+          dispatch({
+            type: 'CLOSE_SIDE_CHAT',
+            sourceAppSessionId: confirming.sourceAppSessionId,
+          });
+          onClosed?.();
         });
-        closeSession(confirming.appSessionId);
       }}
     />
   );

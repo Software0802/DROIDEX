@@ -8,6 +8,10 @@ export function asError(error: unknown): Error {
 
 export class SessionCloseError extends Error {}
 
+export function sessionCloseError(error: unknown, recoverable: boolean): unknown {
+  return recoverable ? new SessionCloseError(errMsg(error), { cause: error }) : error;
+}
+
 // A user Stop/interrupt makes the SDK stream throw (a cancellation message or an
 // AbortError). That is a deliberate stop, not a failure, so callers must settle
 // quietly instead of surfacing it as an error.

@@ -52,7 +52,7 @@ import type {
 } from '@droidex/protocol';
 import { isAbsolute, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { errMsg, SessionCloseError } from './errors.js';
+import { errMsg } from './errors.js';
 import { canonicalPath, pathWithin } from './filesystemPaths.js';
 import { reasoningValue } from './modelCatalog.js';
 import { defaultsModeForSummary, modelDefaultForMode } from './modeDefaults.js';
@@ -2028,13 +2028,7 @@ export class SessionManager {
         this.lifecycle.resume(cmd.appSessionId, false, this.stillOrdinary(cmd.appSessionId)),
       'session.close': async (cmd) => {
         this.prWatch?.remove(cmd.appSessionId);
-        const closing = this.registry.getLive(cmd.appSessionId);
-        try {
-          await this.retireSession(cmd.appSessionId);
-        } catch (error) {
-          if (!closing || this.registry.getLive(cmd.appSessionId) !== closing) throw error;
-          throw new SessionCloseError(errMsg(error), { cause: error });
-        }
+        await this.retireSession(cmd.appSessionId);
       },
       'session.processes.stop': async (cmd) => {
         await this.agentProcesses.stop(cmd.appSessionId, cmd.pid, cmd.managedId);

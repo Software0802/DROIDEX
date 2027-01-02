@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -493,10 +493,7 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
         .getByPlaceholder('What it does, in a sentence or two.')
         .fill('SYNTHETIC_B_ROLE');
       await dialog.getByRole('button', { name: 'Create bot' }).click();
-      const field = page.getByRole('textbox', { name: 'Message Synthetic B' });
-      const skip = page.getByRole('button', { name: 'Skip setup' });
-      await expect(field.or(skip).first()).toBeVisible();
-      if (await skip.isVisible()) await skip.click();
+      await expect(page.getByRole('button', { name: 'Skip setup' })).toHaveCount(0);
       await sendTo(page, 'Synthetic B', 'SYNTHETIC_SEED_B');
       await expect.poll(() => successes('memory_save'), { timeout: 60_000 }).toBe(1);
       await page
@@ -530,6 +527,8 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
     });
   } finally {
     await app.close();
+    const log = join(home, 'walk-codex.jsonl');
+    if (existsSync(log)) copyFileSync(log, test.info().outputPath('walk-codex.jsonl'));
   }
 
   const entries = recorded(home);

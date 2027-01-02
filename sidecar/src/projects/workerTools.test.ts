@@ -5,6 +5,7 @@ import test, { type TestContext } from 'node:test';
 
 import { project, projectLibrary, tasks, toolCaller } from '../testing/leadToolFixture.js';
 import { parseHandoff } from './formats.js';
+import { classifyApproval } from './gateApproval.js';
 import { ProjectFolder } from './projectFolder.js';
 import { createProjectMcpServer } from './projectMcpServer.js';
 import { ProjectStore } from './projectStore.js';
@@ -150,6 +151,49 @@ test('restart drops live permission gates but keeps an explicit request for the 
     restarted.waiting.map((item) => item.taskId),
     ['T2'],
   );
+});
+
+test('a sign-in approval explains the action on the waiting card', async (t) => {
+  const { service, id } = await workers(t);
+  const task = service.leadRecord(id).tasks[0];
+  const command = 'gh auth login';
+  const gate = classifyApproval(
+    {
+      confirmationType: 'exec',
+      request: { kind: 'exec', raw: { command } },
+    },
+    { worktree: '/work', member: true },
+  );
+  assert.notEqual(gate, 'none');
+  if (gate === 'none') return;
+  await service.openPromptGate(
+    id,
+    task.id,
+    task.workers[0],
+    { requestId: 'login', detail: command },
+    gate,
+  );
+  const item = service.read(id).waiting[0];
+  assert.match(item.text, /wants to sign in to an account/);
+  assert.match(item.text, /gh auth login/);
+  assert.deepEqual(item.options, ['Approve', 'Deny']);
+  const opaque = classifyApproval(
+    {
+      confirmationType: 'other',
+      request: { kind: 'other', raw: {} },
+    },
+    { worktree: '/work', member: true },
+  );
+  assert.equal(opaque, 'unreadable');
+  const other = service.leadRecord(id).tasks[1];
+  await service.openPromptGate(
+    id,
+    other.id,
+    other.workers[0],
+    { requestId: 'opaque', detail: '' },
+    opaque,
+  );
+  assert.match(service.read(id).waiting[1].text, /DROIDEX could not tell what this step would do/);
 });
 
 test('only the final gate or question releases the task, in either order', async (t) => {

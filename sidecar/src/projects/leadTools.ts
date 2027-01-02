@@ -2342,7 +2342,7 @@ function stripTaskIdPrefix(taskId: string, title: string): string {
  * Resolves explicit spec documents or design canvases from the finished task
  * named as `basis`. Ordinary `dependsOn` ordering links are never consulted.
  */
-export function collectTaskBasis(
+function collectTaskBasis(
   projectId: string,
   record: Pick<ProjectRecord, 'tasks'>,
   basisTaskId: string,

@@ -1738,9 +1738,9 @@ export function buildFinishedWorkerStartRecord(
     : record.worktreeRegistrations;
   let dispatch = record.dispatch;
   if (!admitted && previousRoute !== undefined && dispatch) {
-    const routes = { ...dispatch.routes };
-    if (previousRoute) routes[worker.id] = previousRoute;
-    else delete routes[worker.id];
+    const routes = previousRoute
+      ? { ...dispatch.routes, [worker.id]: previousRoute }
+      : Object.fromEntries(Object.entries(dispatch.routes).filter(([id]) => id !== worker.id));
     dispatch = { ...dispatch, routes };
   }
   return { ...record, dispatch, tasks, ...(worktreeRegistrations && { worktreeRegistrations }) };

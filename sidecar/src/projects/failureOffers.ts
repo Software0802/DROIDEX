@@ -24,13 +24,13 @@ import { MAX_WAKE_MINUTES, reviewConflict } from './ProjectService.js';
 import { localTime } from './localTime.js';
 import type { FailureChoice, ProjectRecord, ProjectWorker } from './types.js';
 
-type WorkerRouting = {
+interface WorkerRouting {
   plan: ProjectPlan;
   spec: ProjectPlan['tasks'][number];
   worker: ProjectWorker;
   settings: DispatchSettings;
   offerings: readonly Offering[];
-};
+}
 
 export function keepsWorkerModel(route: WorkerRoute | undefined) {
   return (

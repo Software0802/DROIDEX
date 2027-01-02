@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,6 +8,99 @@ import type { ProviderSession } from '../session.js';
 import { CodexProvider } from './CodexProvider.js';
 import { DESIGN_SESSION_GUIDANCE } from '../../canvas/designSessionGuidance.js';
 import { PROJECT_WORKER_GUIDE } from '../../sessionGuidance.js';
+
+const HOME_PROBE = String.raw`#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { createInterface } = require('node:readline');
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  appendFileSync('home-probe.jsonl', JSON.stringify({ ...message, home: process.env.CODEX_HOME }) + '\n');
+  let result = {};
+  if (message.method === 'initialize') result = { userAgent: 'codex/0.180.0' };
+  if (message.method === 'config/read') {
+    let config = {};
+    try { config = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'probe.json'), 'utf8')); } catch {}
+    result = { config, layers: message.params?.includeLayers ? [] : null };
+  }
+  if (message.method === 'thread/start' || message.method === 'thread/resume')
+    result = { thread: { id: 'synthetic-thread' }, model: 'test-model',
+      ...(message.params?.permissions ? { activePermissionProfile: { id: message.params.permissions } } : {}) };
+  process.stdout.write(JSON.stringify({ id: message.id, result }) + '\n');
+});
+`;
+
+test('a Bot automation uses its isolated Codex home on start and resume', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-bot-automation-'));
+  const userHome = join(root, 'synthetic-user');
+  const profile = join(root, 'synthetic-profile');
+  const executable = join(root, 'probe.cjs');
+  mkdirSync(userHome);
+  writeFileSync(
+    join(userHome, 'probe.json'),
+    JSON.stringify({ developer_instructions: 'SYNTHETIC_USER_MARKER' }),
+  );
+  writeFileSync(executable, HOME_PROBE);
+  chmodSync(executable, 0o755);
+  const saved = {
+    CODEX_PATH: process.env.CODEX_PATH,
+    CODEX_HOME: process.env.CODEX_HOME,
+    DROIDEX_USER_DATA_DIR: process.env.DROIDEX_USER_DATA_DIR,
+  };
+  process.env.CODEX_PATH = executable;
+  process.env.CODEX_HOME = userHome;
+  process.env.DROIDEX_USER_DATA_DIR = profile;
+  const sessions: ProviderSession[] = [];
+  try {
+    const provider = new CodexProvider();
+    const input = {
+      cwd: root,
+      autonomy: 'low' as const,
+      interactionMode: 'auto' as const,
+      sessionPurpose: 'chat' as const,
+      modelId: 'test-model',
+      mcpServers: [],
+      botAutomation: true,
+      disableNativeMemory: true,
+      systemPromptAppend: 'SYNTHETIC_BOT_MARKER',
+      interactions: {
+        botSandboxPaths: () => ({ denied: [join(root, 'other')], readable: [root] }),
+        requestApproval: () => Promise.reject(new Error('unused')),
+        requestQuestion: async () => ({ cancelled: true, answers: [] }),
+        isActive: () => true,
+        cancelPending: () => undefined,
+      },
+    };
+    const created = await provider.create(input);
+    sessions.push(created);
+    await created.close();
+    const resumed = await provider.resume(created.providerSessionId, {
+      ...input,
+      appSessionId: created.providerSessionId,
+      resumeId: created.resumeId,
+    });
+    sessions.push(resumed);
+    await resumed.close();
+    const opened = readFileSync(join(root, 'home-probe.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((request) => request.method === 'thread/start' || request.method === 'thread/resume');
+    assert.equal(opened.length, 2);
+    for (const request of opened) {
+      assert.equal(request.home, join(profile, 'bot', 'codex-home'));
+      assert.equal(request.params.developerInstructions, 'SYNTHETIC_BOT_MARKER');
+    }
+  } finally {
+    await Promise.all(sessions.map((session) => session.close()));
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 const CONFIGURED_CODEX = String.raw`#!/usr/bin/env node
 const { appendFileSync } = require('node:fs');

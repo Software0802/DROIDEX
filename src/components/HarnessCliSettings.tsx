@@ -3,9 +3,8 @@ import {
   PROVIDER_MARKS,
   readyProviderSignIn,
 } from '../features/providers/providerIdentity';
-import { useHarnessClis } from '../hooks/useHarnessClis';
+import { useHarnessClis, useHarnessCliUpdate } from '../hooks/useHarnessClis';
 import { useStoreSelector } from '../hooks/useStore';
-import { updateHarnessCli } from '../lib/commands';
 import {
   HARNESSES,
   HARNESS_CLI_PROVIDERS,
@@ -85,6 +84,7 @@ function HarnessLabel({ provider }: { provider: HarnessCliProvider }) {
 }
 
 function HarnessCliRow({ cli, status }: { cli: HarnessCliState; status?: ProviderStatus }) {
+  const { upToDate, update } = useHarnessCliUpdate(cli.provider);
   const label = <HarnessLabel provider={cli.provider} />;
   if (!cli.installed) {
     return (
@@ -110,18 +110,15 @@ function HarnessCliRow({ cli, status }: { cli: HarnessCliState; status?: Provide
         </>
       }
     >
-      <div className="flex shrink-0 items-center gap-2">
-        <span className="text-body tabular-nums text-muted">{cli.version ?? 'Installed'}</span>
+      <div className="flex max-w-full flex-wrap items-center justify-end gap-2 phone:justify-start">
+        <span role="status" className="flex items-center gap-2">
+          <span className="text-body tabular-nums text-muted">{cli.version ?? 'Installed'}</span>
+          {upToDate && !cli.updating && !cli.updateError && <StatusText>Up to date</StatusText>}
+        </span>
         {status?.readiness === 'ready' && <SignInStatus status={status} />}
         {cli.source !== 'chatgpt' && (
-          <Button
-            size="sm"
-            onClick={() => {
-              updateHarnessCli(cli.provider);
-            }}
-            disabled={cli.updating}
-          >
-            {cli.updating ? 'Updating…' : 'Update'}
+          <Button size="sm" className="min-w-32" onClick={update} disabled={cli.updating}>
+            {cli.updating ? 'Updating…' : 'Check and update'}
           </Button>
         )}
       </div>

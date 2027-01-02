@@ -5,13 +5,29 @@ import { join, resolve } from 'node:path';
 // continues to run its original fixture, including its approval assertions.
 export function prepareBotAutomationCodex(home) {
   const source = readFileSync(resolve('tools/linux/fake-codex.mjs'), 'utf8');
-  const opening = "  const id = params.threadId ?? `thread-walk-${String(process.pid)}-${String(threads.size + 1)}`;";
+  const opening = '  if (params.dynamicTools) writeFileSync(toolsFile(id)';
   const working = '  if (text.includes(\'Windows Canvas compile check\')';
   if (!source.includes(opening) || !source.includes(working)) {
     throw new Error('The synthetic Codex walkthrough fixture changed.');
   }
   const probe = source
-    .replace(opening, `${opening}\n  log({ botAutomationOpen: params.developerInstructions, threadId: id });`)
+    // Codex reads AGENTS.md from its home on every start and resume, so what it finds there
+    // reaches the model beside the instructions DROIDEX gave.
+    .replace(
+      opening,
+      `  const guidance = join(process.env.CODEX_HOME, 'AGENTS.md');
+  log({
+    opened: id,
+    resumed: params.threadId !== undefined,
+    codexHome: process.env.CODEX_HOME,
+    given: [
+      existsSync(guidance) ? readFileSync(guidance, 'utf8') : '',
+      params.developerInstructions ?? '',
+    ].join('\\n'),
+    nativeMemory: params.config?.['features.memories'] ?? null,
+  });
+${opening}`,
+    )
     .replace(
       working,
       `  if (text.includes('SYNTHETIC_SEED_B')) {
@@ -23,7 +39,7 @@ export function prepareBotAutomationCodex(home) {
     await call(thread, 'automation_create', {
       title: 'Synthetic Bot automation', prompt: 'SYNTHETIC_AUTOMATION_EXECUTE',
       schedule: { kind: 'once', runAt: Date.now() + 60000 }, timezone: 'UTC',
-      workspaceCwd: null, modelId: 'gpt-walk', autonomy: 'low',
+      modelId: 'gpt-walk', autonomy: 'low',
     });
     return;
   }

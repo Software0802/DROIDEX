@@ -410,44 +410,60 @@ for (const sample of performanceCases) {
   });
 }
 
-test('a scheduled Bot automation receives only its own memory', async () => {
+test('a Bot chat, its automation and its resume receive only their own memory', async () => {
   test.setTimeout(300_000);
-  const testInfo = test.info();
   const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX-bot-automation-'));
   const repo = join(scratch, 'repo');
   const home = join(scratch, 'codex');
   const profile = join(scratch, 'profile');
-  const appData = join(scratch, 'appdata');
-  const localAppData = join(scratch, 'local-appdata');
-  mkdirSync(appData);
-  mkdirSync(localAppData);
+  const dedicated = join(scratch, 'dedicated');
+  prepareWalkCodex(home, dedicated);
   const shim = prepareWalkCodex(home, repo);
   prepareBotAutomationCodex(home);
+  // What the user wrote for their own chats, where their Codex keeps it.
+  writeFileSync(join(home, 'AGENTS.md'), 'SYNTHETIC_USER_GUIDANCE\n');
   git(repo, 'init', '-b', 'main');
-  git(repo, 'config', 'user.name', 'Synthetic walkthrough');
+  git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');
   git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
-  git(repo, 'commit', '--allow-empty', '-m', 'Initial synthetic repository');
+  git(repo, 'commit', '--allow-empty', '-m', 'First commit');
 
-  const app = await electron.launch({
-    args: [resolve('electron/main.cjs')],
-    env: {
-      ...process.env,
-      HOME: home,
-      USERPROFILE: home,
-      APPDATA: appData,
-      LOCALAPPDATA: localAppData,
-      CODEX_HOME: join(home, 'synthetic-user'),
-      CODEX_PATH: shim,
-      DROIDEX_USER_DATA_DIR: profile,
-      DROIDEX_WINDOWS_CODEX_HOME: home,
-      DROIDEX_WINDOWS_CODEX_OFFLINE: '1',
-      BRIDGE_PORT: '0',
-    },
-  });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(30_000);
+  const launch = async () => {
+    const app = await electron.launch({
+      args: [resolve('electron/main.cjs')],
+      env: {
+        ...process.env,
+        HOME: scratch,
+        USERPROFILE: scratch,
+        CODEX_PATH: shim,
+        DROIDEX_USER_DATA_DIR: profile,
+        DROIDEX_DATA_ROOT: dedicated,
+        DROIDEX_WINDOWS_CODEX_HOME: home,
+        DROIDEX_WINDOWS_CODEX_OFFLINE: '1',
+        BRIDGE_PORT: '0',
+      },
+    });
+    await app.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBox.bind(dialog);
+      dialog.showMessageBox = (...args) =>
+        args.at(-1)?.buttons?.join('|') === 'Cancel|Quit'
+          ? Promise.resolve({ response: 1, checkboxChecked: false })
+          : show(...args);
+    });
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(30_000);
+    return { app, page };
+  };
+  const successes = (tool) =>
+    recorded(home).filter((entry) => entry.tool === tool && entry.result?.success).length;
+  const turnWith = (text) => recorded(home).find((entry) => entry.turn && entry.text.includes(text));
+  const sendTo = async (page, name, text) => {
+    await page.getByRole('textbox', { name: `Message ${name}` }).fill(text);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+  };
+  const shot = (page, name) => page.screenshot({ path: test.info().outputPath(`${name}.png`) });
+
+  let { app, page } = await launch();
   const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
-  const successful = (tool) => recorded(home).some((entry) => entry.tool === tool && entry.result?.success);
   try {
     await passWelcome(page);
     await page.evaluate(() => {
@@ -456,54 +472,115 @@ test('a scheduled Bot automation receives only its own memory', async () => {
     });
     await page.reload();
 
-    await page.getByRole('button', { name: 'New project', exact: true }).first().click();
-    const projectDialog = page.getByRole('dialog');
-    await projectDialog.getByRole('textbox').first().fill('Synthetic isolation project');
-    await projectDialog.getByPlaceholder('/path/to/repository').fill(repo);
-    await projectDialog.getByLabel('Goal').fill('SYNTHETIC_PROJECT_SEED');
-    await click('button', 'Create project');
-    await expect.poll(() => successful('remember'), { timeout: 60_000 }).toBe(true);
+    await test.step('a Project lead saves its own memory', async () => {
+      await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('textbox').first().fill('Synthetic isolation project');
+      await dialog.getByPlaceholder('/path/to/repository').fill(repo);
+      await dialog.getByLabel('Goal').fill('SYNTHETIC_PROJECT_SEED');
+      await click('button', 'Create project');
+      await expect.poll(() => successes('remember'), { timeout: 60_000 }).toBe(1);
+    });
 
-    await page.getByRole('button', { name: /^Bots(?:,|$)/ }).click();
-    await click('button', 'Skip setup');
-    await click('button', 'New bot');
-    const botDialog = page.getByRole('dialog', { name: 'New bot' });
-    await botDialog.getByPlaceholder('Support Bot').fill('Synthetic B');
-    await botDialog.getByPlaceholder('What it does, in a sentence or two.').fill('Synthetic B role');
-    await botDialog.getByRole('button', { name: 'Create bot' }).click();
-    await click('button', 'Skip setup');
-    const send = async (name, text) => {
-      await page.getByRole('textbox', { name: `Message ${name}` }).fill(text);
-      await click('button', 'Send');
-    };
-    await send('Synthetic B', 'SYNTHETIC_SEED_B');
-    await expect.poll(() => successful('memory_save')).toBe(true);
-    await page.getByRole('region', { name: 'Bots' }).getByRole('button', { name: /^Bot(?:\s|$)/ }).first().click();
-    await send('Bot', 'SYNTHETIC_SEED_A');
-    await expect.poll(() => recorded(home).filter((entry) => entry.tool === 'memory_save' && entry.result?.success).length).toBe(2);
-    await expect.poll(() => successful('automation_create')).toBe(true);
+    await test.step('two Bots each save a memory, and one schedules an automation', async () => {
+      await page.getByRole('button', { name: /^Bots(?:,|$)/ }).first().click();
+      await click('button', 'Skip setup');
+      await expect(page.getByRole('textbox', { name: 'Message Bot' })).toBeVisible();
+      await click('button', 'New bot');
+      const dialog = page.getByRole('dialog');
+      await dialog.getByPlaceholder('Support Bot').fill('Synthetic B');
+      await dialog
+        .getByPlaceholder('What it does, in a sentence or two.')
+        .fill('SYNTHETIC_B_ROLE');
+      await dialog.getByRole('button', { name: 'Create bot' }).click();
+      const field = page.getByRole('textbox', { name: 'Message Synthetic B' });
+      const skip = page.getByRole('button', { name: 'Skip setup' });
+      await expect(field.or(skip).first()).toBeVisible();
+      if (await skip.isVisible()) await skip.click();
+      await sendTo(page, 'Synthetic B', 'SYNTHETIC_SEED_B');
+      await expect.poll(() => successes('memory_save'), { timeout: 60_000 }).toBe(1);
+      await page
+        .getByRole('region', { name: 'Bots' })
+        .getByRole('button', { name: /^Bot(?:\s|$)/ })
+        .first()
+        .click();
+      await sendTo(page, 'Bot', 'SYNTHETIC_SEED_A');
+      await expect.poll(() => successes('memory_save'), { timeout: 60_000 }).toBe(2);
+      await expect.poll(() => successes('automation_create')).toBe(1);
+      await shot(page, '1-bots');
+    });
 
-    await page.getByTestId('automations-nav').click();
-    await expect(page.getByText('Synthetic Bot automation', { exact: true })).toBeVisible();
-    await expect.poll(() => recorded(home).find((entry) => entry.text?.includes('SYNTHETIC_AUTOMATION_EXECUTE')), {
-      timeout: 100_000,
-    }).toBeTruthy();
-    const entries = recorded(home);
-    const turn = entries.find((entry) => entry.text?.includes('SYNTHETIC_AUTOMATION_EXECUTE'));
-    const opened = entries.find((entry) => entry.threadId === turn.turn && entry.botAutomationOpen);
-    expect(opened?.botAutomationOpen).toContain('SYNTHETIC_A_MEMORY');
-    expect(opened?.botAutomationOpen).not.toContain('SYNTHETIC_B_MEMORY');
-    expect(opened?.botAutomationOpen).not.toContain('SYNTHETIC_PROJECT_MEMORY');
-    writeFileSync(testInfo.outputPath('bot-automation-result.json'), JSON.stringify({
-      projectMemorySaved: true,
-      otherBotMemorySaved: true,
-      automationCreated: true,
-      scheduledTurnObserved: true,
-      ownMemoryPresent: true,
-      otherBotMemoryPresent: false,
-      projectMemoryPresent: false,
-    }, null, 2));
+    await test.step('the automation runs when it is due', async () => {
+      await page.getByTestId('automations-nav').click();
+      await expect(page.getByText('Synthetic Bot automation').first()).toBeVisible();
+      await shot(page, '2-automation-scheduled');
+      await expect
+        .poll(() => turnWith('SYNTHETIC_AUTOMATION_EXECUTE'), { timeout: 120_000 })
+        .toBeTruthy();
+      await shot(page, '3-automation-ran');
+    });
+
+    await test.step('the Bot resumes after a restart', async () => {
+      await app.close();
+      ({ app, page } = await launch());
+      await page.getByRole('button', { name: /^Bots(?:,|$)/ }).first().click();
+      await sendTo(page, 'Bot', 'SYNTHETIC_RESUME_A');
+      await expect.poll(() => turnWith('SYNTHETIC_RESUME_A'), { timeout: 60_000 }).toBeTruthy();
+      await shot(page, '4-bot-resumed');
+    });
   } finally {
     await app.close();
   }
+
+  const entries = recorded(home);
+  const received = Object.fromEntries(
+    Object.entries({
+      projectLead: 'SYNTHETIC_PROJECT_SEED',
+      botB: 'SYNTHETIC_SEED_B',
+      botA: 'SYNTHETIC_SEED_A',
+      automationOfA: 'SYNTHETIC_AUTOMATION_EXECUTE',
+      resumedA: 'SYNTHETIC_RESUME_A',
+    }).map(([session, text]) => {
+      const turn = entries.findIndex((entry) => entry.turn && entry.text.includes(text));
+      const open = entries.slice(0, turn).findLast(({ opened }) => opened === entries[turn].turn);
+      return [
+        session,
+        {
+          resumed: open.resumed,
+          sharesUserHome: open.codexHome === home,
+          nativeMemory: open.nativeMemory,
+          markers: [
+            'SYNTHETIC_USER_GUIDANCE',
+            'SYNTHETIC_PROJECT_MEMORY',
+            'SYNTHETIC_A_MEMORY',
+            'SYNTHETIC_B_MEMORY',
+            'SYNTHETIC_B_ROLE',
+          ].filter((marker) => open.given.includes(marker)),
+        },
+      ];
+    }),
+  );
+  writeFileSync(
+    test.info().outputPath('bot-memory-isolation.json'),
+    JSON.stringify(received, null, 2),
+  );
+  console.log(JSON.stringify(received));
+  const own = { sharesUserHome: false, nativeMemory: false };
+  // The control: a chat that is no Bot's does read the user's own guidance.
+  expect(received.projectLead).toMatchObject({
+    sharesUserHome: true,
+    markers: ['SYNTHETIC_USER_GUIDANCE'],
+  });
+  expect(received.botB).toMatchObject({ ...own, resumed: false, markers: ['SYNTHETIC_B_ROLE'] });
+  expect(received.botA).toMatchObject({ ...own, resumed: false, markers: [] });
+  expect(received.automationOfA).toMatchObject({
+    ...own,
+    resumed: false,
+    markers: ['SYNTHETIC_A_MEMORY'],
+  });
+  expect(received.resumedA).toMatchObject({
+    ...own,
+    resumed: true,
+    markers: ['SYNTHETIC_A_MEMORY'],
+  });
 });

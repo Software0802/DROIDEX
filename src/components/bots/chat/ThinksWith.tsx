@@ -67,7 +67,7 @@ export function ThinksWith({ snapshot }: { snapshot: BotSnapshot }) {
     request?.requestId === asked
       ? Object.values(request.fields).find((field) => field.state === 'rejected')
       : undefined;
-  let note = `${name} needs Codex, Claude Code or Droid signed in to think.`;
+  let note = `${name} needs Codex or Claude Code signed in to think.`;
   if (home) note = 'You can move it anytime. Your conversation carries on.';
   if (moving && provider)
     note = `Moving to ${wanted.modelId ? modelName : PROVIDER_LABELS[provider]}. ${name} finishes what it is saying first.`;

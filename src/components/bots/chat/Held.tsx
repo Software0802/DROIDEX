@@ -170,7 +170,7 @@ function NobodyToThinkWith({ name }: { name: string }) {
   return (
     <Notice
       title={`${name} has nothing to think with yet`}
-      detail="Sign in to Codex, Claude Code or Droid, and it answers you."
+      detail="Sign in to Codex or Claude Code, and it answers you."
     >
       <SeeAgents />
     </Notice>

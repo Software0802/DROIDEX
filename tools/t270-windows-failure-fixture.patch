@@ -1,0 +1,66 @@
+diff --git a/sidecar/src/processes/windowsProcessLifecycle.test.ts b/sidecar/src/processes/windowsProcessLifecycle.test.ts
+index 9835e6458..36155832c 100644
+--- a/sidecar/src/processes/windowsProcessLifecycle.test.ts
++++ b/sidecar/src/processes/windowsProcessLifecycle.test.ts
+@@ -15,6 +15,24 @@ import { defaultCommandRunner } from './processTree.js';
+ 
+ const windowsOnly = { skip: process.platform !== 'win32', timeout: 25_000 };
+ 
++function auditInjectedFailure(t: TestContext, started: number, pids: number[]) {
++  t.after(async () => {
++    const deadline = Date.now() + 3_000;
++    const living = () => pids.filter((pid) => {
++      try { process.kill(pid, 0); return true; }
++      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false; throw error; }
++    });
++    let remaining = living();
++    while (remaining.length && Date.now() < deadline) {
++      await new Promise((resolve) => setTimeout(resolve, 50));
++      remaining = living();
++    }
++    console.log(`T270_FAILURE_CLEANUP ${JSON.stringify({ pids, remaining, elapsedMs: Date.now() - started, testPid: process.pid })}`);
++    assert.deepEqual(remaining, []);
++    assert.ok(Date.now() - started < 25_000);
++  });
++}
++
+ function runNode(
+   t: TestContext,
+   code: string,
+@@ -45,6 +63,7 @@ const server = require('node:net').createServer();
+ server.listen(0, '127.0.0.1', () => console.log(process.pid + ' ' + server.address().port));`;
+ 
+ test('closing a Windows session leaves unrelated listeners alive', windowsOnly, async (t) => {
++  const started = Date.now();
+   const unrelated = runNode(t, listener);
+   const session = runNode(
+     t,
+@@ -61,6 +80,9 @@ process.stdin.on('end', () => { child.kill(); });`,
+   const reports = await Promise.all([once(unrelated.output, 'line'), once(session.output, 'line')]);
+   const [unrelatedPid, unrelatedPort] = String(reports[0][0]).split(' ').map(Number);
+   const [descendantPid, descendantPort] = String(reports[1][0]).split(' ').map(Number);
++  assert.ok(unrelated.child.pid && session.child.pid);
++  auditInjectedFailure(t, started, [unrelated.child.pid, session.child.pid, descendantPid]);
++  assert.fail('T270 intentional failure: session child cleanup');
+   const monitor = createAgentProcessMonitor({ emit: () => undefined });
+   t.after(() => monitor.dispose());
+   assert.ok(session.child.pid);
+@@ -79,6 +101,7 @@ process.stdin.on('end', () => { child.kill(); });`,
+ });
+ 
+ test('Windows retains a worktree while a process uses it', windowsOnly, async (t) => {
++  const started = Date.now();
+   const root = await mkdtemp(join(tmpdir(), 'DROIDEX 占用-'));
+   const holders: ReturnType<typeof runNode>[] = [];
+   t.after(async () => {
+@@ -102,6 +125,10 @@ test('Windows retains a worktree while a process uses it', windowsOnly, async (t
+   holders.push(holder);
+   await once(holder.output, 'line');
+ 
++  assert.ok(holder.child.pid);
++  auditInjectedFailure(t, started, [holder.child.pid]);
++  assert.fail('T270 intentional failure: worktree holder cleanup');
++
+   assert.deepEqual(await removeWorktree(root, { path: cwd }), { ok: false, reason: 'unsafe' });
+   assert.equal(await readFile(join(cwd, 'tracked.txt'), 'utf8'), 'tracked work');
+   holder.child.kill();

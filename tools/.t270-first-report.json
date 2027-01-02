@@ -1,0 +1,72 @@
+[
+  {
+    "receivedApprovalPrompt": false,
+    "receivedProjectGoal": false,
+    "receivedLeadWake": false,
+    "turnCompleted": false
+  },
+  {
+    "turnCompleted": true
+  },
+  {
+    "receivedApprovalPrompt": true,
+    "receivedProjectGoal": false,
+    "receivedLeadWake": false,
+    "turnCompleted": false
+  },
+  {
+    "turnCompleted": false,
+    "tool": "windows-approval",
+    "decision": "decline"
+  },
+  {
+    "turnCompleted": true
+  },
+  {
+    "receivedApprovalPrompt": false,
+    "receivedProjectGoal": true,
+    "receivedLeadWake": true,
+    "turnCompleted": false
+  },
+  {
+    "turnCompleted": false,
+    "tool": "update_plan",
+    "projectToolSuccess": true
+  },
+  {
+    "receivedApprovalPrompt": false,
+    "receivedProjectGoal": true,
+    "receivedLeadWake": false,
+    "turnCompleted": false
+  },
+  {
+    "turnCompleted": false,
+    "checked": true
+  },
+  {
+    "turnCompleted": false,
+    "tool": "report",
+    "projectToolSuccess": false,
+    "projectToolError": "W1 is still starting."
+  },
+  {
+    "turnCompleted": true
+  },
+  {
+    "turnCompleted": false,
+    "tool": "start_agent",
+    "projectToolSuccess": true
+  },
+  {
+    "turnCompleted": true
+  },
+  {
+    "receivedApprovalPrompt": false,
+    "receivedProjectGoal": false,
+    "receivedLeadWake": false,
+    "turnCompleted": false
+  },
+  {
+    "turnCompleted": true
+  }
+]

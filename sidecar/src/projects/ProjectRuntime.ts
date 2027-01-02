@@ -265,7 +265,9 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       active: (id) => this.isActive(id),
       ending: (id) => this.endingWorkers.has(id),
       generation: (id) => manager.chatGeneration(id),
-      markInterrupted: (id) => this.markWorkerInterrupted(id),
+      markInterrupted: (id) => {
+        this.markWorkerInterrupted(id);
+      },
       close: (id) => this.closeSession(id),
       relaunch: (...args) => this.relaunchWorker(...args),
       sameLaunch: (...args) => this.sameLaunch(...args),
@@ -1447,15 +1449,37 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
         const reason = errorMessage(error);
         const failReason = `Could not start after waiting in the queue: ${reason}`;
         this.benchmarks.noteWorkerFailure(projectId, id, workerId, assignmentId, failReason);
-        await this.projects.releaseWorker(projectId, workerId, 'paused', task, {
-          pauseReason: failReason,
-        });
-        const paused = this.pausedWorker(projectId, id, workerId);
-        if (!isCurrent() || paused?.assignmentId !== assignmentId) return;
-        await this.projects.queueWake(projectId, {
-          kind: 'report',
-          text: `${id} (${workerId}, ${task.label}, ${names[task.harness]}) waited in the queue and could not start: ${reason}\nIt is paused. Start it again with start_agent once that is settled, or tell the user.`,
-        });
+        let paused: ProjectWorker | undefined;
+        const stillPaused = () =>
+          paused !== undefined &&
+          this.isActive(projectId) &&
+          this.pausedWorker(projectId, id, workerId) === paused;
+        try {
+          await this.projects.releaseWorker(projectId, workerId, 'paused', task, {
+            checkCurrent,
+            pauseReason: failReason,
+          });
+          paused = this.pausedWorker(projectId, id, workerId);
+          if (
+            paused?.assignmentId !== assignmentId ||
+            paused?.appSessionId !== task.appSessionId ||
+            !stillPaused()
+          )
+            return;
+          await this.projects.queueWake(
+            projectId,
+            {
+              kind: 'report',
+              text: `${id} (${workerId}, ${task.label}, ${names[task.harness]}) waited in the queue and could not start: ${reason}\nIt is paused. Start it again with start_agent once that is settled, or tell the user.`,
+            },
+            () => {
+              if (!stillPaused()) throw new Error(`${id}'s failed start was already handled.`);
+            },
+          );
+        } catch (error) {
+          if (isCurrent() || stillPaused())
+            this.failed(projectId, `Could not save ${id}'s failed start: ${errorMessage(error)}`);
+        }
         return;
       }
     }

@@ -163,7 +163,8 @@ export function buildAutomationSnapshot(
     automations: structuredClone(store.automations).map((automation) => ({
       ...automation,
       lastRunError:
-        (automation.completedAt === null && stoppedReason(automation)) || automation.lastRunError,
+        (automation.completedAt === null ? stoppedReason(automation) : undefined) ??
+        automation.lastRunError,
     })),
     runs: structuredClone(runs),
     proposals: structuredClone(proposals),

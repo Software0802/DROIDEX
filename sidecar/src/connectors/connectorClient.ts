@@ -145,10 +145,12 @@ export class ConnectorClient {
     const client = new Client({ name: 'droidex', title: 'DROIDEX', version: '1.0.0' });
     // An SSE connection reports only the text of what its request threw.
     let refusal: SignInNeeded | undefined;
+    let fetchFailure: unknown;
     const options = {
       fetch: (url: string | URL, init?: RequestInit) =>
         this.fetch(url, init).catch((error: unknown) => {
           if (error instanceof SignInNeeded) refusal = error;
+          else if (isUnreachable(error)) fetchFailure = error;
           throw error;
         }),
     };
@@ -165,7 +167,7 @@ export class ConnectorClient {
       await Promise.race([client.connect(transport, { timeout: CONNECT_TIMEOUT_MS }), expired]);
     } catch (error) {
       await client.close().catch(() => undefined);
-      throw refusal ?? error;
+      throw refusal ?? (this.type === 'sse' ? fetchFailure : undefined) ?? error;
     }
     return client;
   }
@@ -231,6 +233,27 @@ const REFUSALS: Partial<Record<number, string>> = {
   [ErrorCode.ConnectionClosed]: 'closed the connection',
 };
 
+const CERTIFICATE_ERRORS = new Set([
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
+function networkCode(error: unknown): string | undefined {
+  const seen = new Set<unknown>();
+  while (error instanceof Error && !seen.has(error)) {
+    seen.add(error);
+    if ('code' in error && typeof error.code === 'string') return error.code;
+    error = error.cause;
+  }
+  return undefined;
+}
+
 /** Why the service could not be used, never in its own words. */
 export function connectorProblem(label: string, error: unknown): string {
   if (error instanceof ConnectorFault)
@@ -244,7 +267,20 @@ export function connectorProblem(label: string, error: unknown): string {
     return `${label} answered with an error${code > 0 ? ` (${String(code)})` : ''}. Try again later.`;
   }
   if (error instanceof McpError)
-    return `${label} ${REFUSALS[error.code] ?? 'turned this request down'}.`;
+    return isTimeout(error)
+      ? `${label} did not answer in time. Check the server and try again.`
+      : `${label} ${REFUSALS[error.code] ?? 'turned this request down'}.`;
+  const code = networkCode(error);
+  if (code && CERTIFICATE_ERRORS.has(code))
+    return `${label}’s certificate could not be verified. Check the server’s certificate.`;
+  if (code === 'ECONNREFUSED')
+    return `${label} could not be reached: the connection was refused. Check that the server is running and its address is correct.`;
+  if (
+    code === 'ETIMEDOUT' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    (error instanceof DOMException && error.name === 'TimeoutError')
+  )
+    return `${label} did not answer in time. Check the server and try again.`;
   if (isUnreachable(error))
     return `${label} could not be reached. Check the connection and try again.`;
   return `${label} gave an answer DROIDEX could not read.`;

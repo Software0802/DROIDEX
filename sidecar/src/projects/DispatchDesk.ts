@@ -160,11 +160,15 @@ export class DispatchDesk {
       const settings = await this.host.projects.dispatch.read(offerings);
       if (this.closed) return;
       const now = Date.now();
-      const isBack = (stop: StoppedStart) =>
-        (stop.resetsAt !== undefined && stop.resetsAt <= now) ||
-        wouldRoute(stop, { settings, offerings });
       for (const projectId of new Set(stops.map((entry) => entry.projectId)))
-        await this.host.projects.changeStops(projectId, (record) => endStops(record, isBack));
+        await this.host.projects.changeStops(projectId, (record) =>
+          endStops(
+            record,
+            (stop) =>
+              (stop.resetsAt !== undefined && stop.resetsAt <= now) ||
+              wouldRoute(stop, record.lead, { settings, offerings }),
+          ),
+        );
     } catch (error) {
       for (const projectId of new Set(stops.map((entry) => entry.projectId)))
         this.host.failed(

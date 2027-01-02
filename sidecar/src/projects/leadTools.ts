@@ -25,7 +25,7 @@ import {
 import { z } from 'zod';
 
 import { droidProfileLabel, enabledDroidProfiles } from '../droidProfiles.js';
-import { droidModelPool } from '../bot/botRouter.js';
+import { reserveLeadAllowance } from './dispatchQuota.js';
 import { WORKER_REPORT_GUIDE } from '../sessionGuidance.js';
 import type { HarnessLimits } from '../providers/harnessLimits.js';
 import type { LibraryService } from '../library/LibraryService.js';
@@ -246,8 +246,14 @@ const startInput = z.object({
       'Only when this work is clearly harder or simpler than its kind. premium counts only in a turn where the user asked for the strongest model for it.',
     ),
   escalate_from: worker.describe(
-    'Redo this task one level up, after the user asked for a stronger model. Name the worker whose attempt it replaces.',
+    'Replace an unsatisfactory attempt one level above the model it used. First ask the same worker to redo the work, or use this when the user asks for a stronger model.',
   ),
+  rework: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Set on a restart with worker when the earlier work was unsatisfactory and this worker should redo it.',
+    ),
   harness: harness
     .optional()
     .describe(
@@ -550,12 +556,17 @@ export function leadTools(
     if (task.pendingQuestion)
       throw new Error(`${id} is waiting on your question to the user. Start it after the answer.`);
     const previous = input.worker ? select(task, input.worker)?.worker : undefined;
+    if (input.rework && !previous) throw new Error('Name the worker to ask for a redo.');
     const profile = previous && launchProfile(input.harness ?? previous.harness, input.profile);
     const label =
       input.role?.trim() ??
       previous?.label ??
       (input.review_of ? 'reviewer' : defaultWorkerLabel(spec.owner));
     if (previous) {
+      if (previous.failure)
+        throw new Error(
+          `${previous.id} is recovering. Wait for it or end it with interrupt_agent.`,
+        );
       if (previous.state !== 'paused' && previous.state !== 'done')
         throw new Error(
           `${previous.id} is ${previous.state}. Only a paused or done worker can restart.`,
@@ -700,6 +711,7 @@ export function leadTools(
       const basisEntries = placed?.shape.basis
         ? collectTaskBasis(projectId, latestForQueue, placed.shape.basis, port.library)
         : undefined;
+      if (input.escalate_from) await closeAttempt(task, input.escalate_from);
       const started = await launchWorker(projects, projectId, port.startWorker, {
         settings: {
           taskId: id,
@@ -712,6 +724,7 @@ export function leadTools(
           restart: !!previous,
           effort,
           ultracode,
+          rework: input.rework,
           actionText,
           benchmark: {
             taskTitle: spec.title,
@@ -776,7 +789,6 @@ export function leadTools(
         throw new Error(`${id} was not admitted. Try starting it again.`);
       }
       const { result, queuePosition, overBudget } = started;
-      if (input.escalate_from) await closeAttempt(task, input.escalate_from);
       return {
         task: id,
         worker: workerId,
@@ -827,18 +839,20 @@ export function leadTools(
     };
     if (!input.escalate_from) return shape;
     if (waiting?.redo?.of === input.escalate_from) return waiting;
-    if (!port.userTurn())
-      throw new Error('Only the user asks for a stronger model. Suggest it to them first.');
     if (!attempt?.started)
       throw new Error(
         `${input.escalate_from} never ran on ${task.id}, so there is nothing to redo.`,
+      );
+    if (!port.userTurn() && !attempt.reworks)
+      throw new Error(
+        'Ask the same worker to redo the work once before requesting a stronger model.',
       );
     const count = (route?.redo?.count ?? 0) + 1;
     if (count > 2)
       throw new Error(
         `${task.id} was already redone twice with stronger models. Try another approach.`,
       );
-    const level = nextLevelUp(route?.level ?? 'high');
+    const level = nextLevelUp(route?.servedLevel ?? route?.level ?? 'high');
     if (!level) throw new Error(`${attempt.id} already ran at the strongest level.`);
     return {
       kind: route?.kind ?? kind,
@@ -892,50 +906,27 @@ export function leadTools(
         `No signed-in harness offers ${model}. check_limits lists each one’s models.`,
       );
     const record = current();
-    const leadOffering = offerings.find(
-      (offering) =>
-        offering.harness === record.lead.provider &&
-        offering.model.id === record.lead.modelId &&
-        !offering.profile,
+    const workers = new Map(
+      record.tasks.flatMap(({ workers }) => workers.map((worker) => [worker.id, worker] as const)),
     );
-    const leadFamily = record.lead.modelId?.match(/^(gemini|claude|gpt)/i)?.[1]?.toLowerCase();
-    const reserved = (offering: Offering) => {
-      if (
-        named ||
-        offering.harness !== record.lead.provider ||
-        offering.allowance.band !== 'near-floor'
-      )
-        return false;
-      if (offering.profile) return false;
-      if (
-        offering.harness === 'droid' &&
-        leadOffering &&
-        droidModelPool(offering.model) !== droidModelPool(leadOffering.model)
-      )
-        return false;
-      if (offering.harness === 'antigravity' && leadFamily) {
-        const family = /^(gemini|claude|gpt)/i.exec(offering.model.id)?.[1]?.toLowerCase();
-        if ((leadFamily === 'gemini') !== (family === 'gemini')) return false;
-      }
-      return !(levelFor(shape).level === 'low' && offering.allowance.expiresAt !== undefined);
-    };
     const placed = placeWork(record, {
       taskId: task.id,
       shape,
       named,
       settings,
-      offerings: offerings.map((offering) =>
-        reserved(offering)
-          ? { ...offering, allowance: { ...offering.allowance, spent: true } }
-          : offering,
-      ),
+      offerings: named
+        ? offerings
+        : reserveLeadAllowance(record.lead, levelFor(shape).level, offerings),
       lastUsed: projects.modelsLastUsed(),
       performance: (offering, level) => {
         const entries = (port.benchmarkEntries?.() ?? []).filter((entry) => {
           const route = entry.workerId ? record.dispatch?.routes[entry.workerId] : undefined;
+          const worker = entry.workerId ? workers.get(entry.workerId) : undefined;
+          if (worker && (worker.harness !== entry.agent || worker.modelId !== entry.model))
+            return false;
           return comparableBenchmark(
             entry,
-            route,
+            route && { ...route, assignmentId: worker?.assignmentId },
             shape.kind,
             level,
             offering.harness,
@@ -1029,6 +1020,8 @@ export function leadTools(
       .tasks.find((entry) => entry.id === task.id)
       ?.workers.find((w) => w.id === id);
     if (!attempt || attempt.state === 'stopped') return;
+    if (attempt.failure || attempt.pendingStart)
+      throw new Error(`${attempt.id} is still changing. Wait for its current start or recovery.`);
     if (canMessage(attempt) && attempt.appSessionId)
       await port.interruptWorker(attempt.appSessionId, 'end', 'Replaced by a stronger model.');
     else port.onWorkerCancelled?.(task.id, attempt);
@@ -1557,7 +1550,9 @@ export function leadTools(
         const { task } = await taskFor(record, id);
         current(record);
         const target = select(task, workerId, (w, live) =>
-          mode === 'end' ? w.state === 'queued' || canMessage(w) : isRunning(w, live),
+          mode === 'end'
+            ? w.state === 'queued' || Boolean(w.failure) || canMessage(w)
+            : isRunning(w, live),
         );
         if (mode === 'end' && target?.worker.state === 'queued') {
           if (target.worker.appSessionId) {
@@ -1572,6 +1567,15 @@ export function leadTools(
           return { task: id, worker: target.worker.id, mode, state: 'stopped' };
         }
         if (!target?.worker.appSessionId) throw new Error(`${id} has no running worker.`);
+        if (mode === 'end' && target.worker.state === 'paused' && target.worker.failure) {
+          await projects.releaseWorker(projectId, target.worker.id, 'paused', target.worker, {
+            checkCurrent: () => {
+              current();
+            },
+            pauseReason: reason,
+          });
+          return { task: id, worker: target.worker.id, mode, state: 'paused' };
+        }
         const worker = target.live;
         const stopped = !worker || worker.activity === 'stopped';
         if (mode === 'end') projects.assertWorkerMayEnd(target.worker);
@@ -2180,6 +2184,7 @@ export async function launchWorker(
     ...(settings.ultracode !== undefined ? { ultracode: settings.ultracode } : {}),
     restart: settings.restart,
     ...(settings.moved !== undefined ? { moved: settings.moved } : {}),
+    ...(settings.rework && { rework: true as const }),
   };
   const handoff = settings.moved && (await projects.readHandoff(projectId, taskId, workerId));
   let queuePosition: number | undefined;
@@ -2201,6 +2206,7 @@ export async function launchWorker(
         baseVersion,
         planVersion,
         expectedWorker: previous,
+        rework: queue ? undefined : settings.rework,
         workerId,
         title,
         label,

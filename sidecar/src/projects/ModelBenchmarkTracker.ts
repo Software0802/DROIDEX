@@ -305,7 +305,7 @@ export class ModelBenchmarkTracker {
       model: string;
       effort?: ReasoningEffort;
       restart: boolean;
-      moved?: true;
+      moved?: true | 'automatic';
       benchmark?: WorkerLaunchBenchmarkMeta;
     },
   ): void {

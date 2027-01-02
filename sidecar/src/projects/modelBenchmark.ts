@@ -90,10 +90,10 @@ export interface ModelBenchmarkEntry {
   mistakes: string[];
 }
 
-/** Only a route still describing this run can establish the level it served. */
+/** A matching assignment knows the served level even if this run queued before it was rerouted. */
 export function comparableBenchmark(
   entry: ModelBenchmarkEntry,
-  route: WorkerRoute | undefined,
+  route: (WorkerRoute & { assignmentId?: string }) | undefined,
   kind: WorkKind,
   level: WorkLevel,
   agent: ProviderKind,
@@ -106,9 +106,11 @@ export function comparableBenchmark(
     entry.model === model &&
     route !== undefined &&
     route.modelBy !== 'moved' &&
+    route.modelBy !== 'unplaced' &&
     route.kind === kind &&
-    entry.startedAt !== null &&
-    entry.startedAt > route.at &&
+    (route.assignmentId
+      ? entry.lastSettlementKey === `${route.assignmentId}:${entry.outcome}`
+      : entry.startedAt !== null && entry.startedAt > route.at) &&
     (route.servedLevel ?? route.level) === level &&
     (entry.qualityReworkCount !== undefined || entry.reworkCount === 0)
   );

@@ -64,6 +64,8 @@ interface RouteInput {
   refuse?: (offering: Offering) => string | undefined;
   /** When each model last took work, by its key. */
   lastUsed?: ReadonlyMap<string, number>;
+  /** A worker continuing after an allowance runs out can use other configured levels. */
+  otherLevels?: true;
   performance?: (
     offering: Offering,
     level: WorkLevel,
@@ -412,9 +414,13 @@ export function routeWork(input: RouteInput): RouteResult {
   const { at, fallback } = placements({ settings, offerings: inScope });
   // Asking for the strongest models, or for a redo, is never met with less.
   const holdsLevel = shape.asked === true || shape.redo !== undefined;
+  const ladder = LADDERS[level];
+  const levels = input.otherLevels
+    ? [...ladder, ...WORK_LEVELS.filter((rung) => !ladder.includes(rung))]
+    : ladder;
   const rungs: { level?: WorkLevel; offerings: Offering[] }[] = named?.model
     ? [{ offerings: inScope }]
-    : (holdsLevel && !fallback ? [level] : LADDERS[level]).map((rung) => ({
+    : (holdsLevel && !fallback ? [level] : levels).map((rung) => ({
         level: rung,
         offerings: at(rung),
       }));

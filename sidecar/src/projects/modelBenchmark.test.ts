@@ -271,6 +271,30 @@ test('only records tied to the current route can establish a comparable level', 
   assert.equal(comparable(sampleEntry({ reworkCount: 1, qualityReworkCount: 1 })), true);
   assert.equal(comparable(sampleEntry({ startedAt: null })), false);
   assert.equal(comparable(entry, { ...route, at: 1_700_000_000_001 }), false);
+  const reassigned = { ...route, assignmentId: 'current' };
+  assert.equal(comparable(entry, reassigned), false);
+  assert.equal(
+    comparable(sampleEntry({ lastSettlementKey: 'current:success', startedAt: null }), reassigned),
+    true,
+  );
+  assert.equal(
+    comparable(
+      sampleEntry({ lastSettlementKey: 'previous:success', startedAt: route.at + 1 }),
+      reassigned,
+    ),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(
+      entry,
+      { ...route, modelBy: 'unplaced' },
+      'implement',
+      'medium',
+      'codex',
+      'gpt-6.2-sol',
+    ),
+    false,
+  );
   const legacyLedger = parseModelBenchmarkLedger(
     JSON.stringify({
       version: 1,

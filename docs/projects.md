@@ -195,9 +195,20 @@ user gets one card per level with up to two models that have room, and the
 choice to wait. The answer covers later starts at that level until the
 allowance resets, when the lead is told which work can start.
 
-A redo with a stronger model happens only when the user asks. `escalate_from`
-starts a new worker one level up, at most twice for a task, and the earlier
-attempt keeps its branch.
+When a worker runs out of allowance, DROIDEX checks other harnesses with a
+known allowance. A running worker stops before its replacement starts in the
+same checkout and branch, with its uncommitted files. A queued worker is
+checked when its turn comes. DROIDEX refreshes a stale handoff before a
+running worker moves. Work assigned to a named model or harness asks before
+changing, and work waits if no eligible harness has allowance.
+
+After a crash, DROIDEX retries the worker once on the same model. A second
+crash tries one level above the model that actually ran, in the same checkout.
+The lead decides how to continue if there is no stronger eligible model.
+For unsatisfactory work, the lead can redo it on the same worker with
+`start_agent`, `worker` and `rework`, then use `escalate_from` if that redo
+still falls short. The user can request a stronger model immediately.
+Escalation is limited to two steps, and separate attempts keep their branches.
 
 ### A Project's own models and notifications
 

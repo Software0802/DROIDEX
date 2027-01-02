@@ -270,7 +270,12 @@ test('the recorded allowance snapshot routes each level as planned', () => {
     return Object.entries(STARTING_SETTINGS.levels)
       .flatMap(([, keys]) =>
         keys.map((key) => {
-          const entry = offering(key);
+          const original = offering(key);
+          const supportedReasoningEfforts: NonNullable<ModelInfo['supportedReasoningEfforts']> =
+            original.harness === 'antigravity' && original.model.id.startsWith('claude')
+              ? ['low', 'medium', 'high']
+              : ['low', 'medium', 'high', 'xhigh'];
+          const entry = { ...original, model: { ...original.model, supportedReasoningEfforts } };
           const windows = rows[entry.harness as keyof typeof rows];
           return windows
             ? {
@@ -333,13 +338,39 @@ test('the recorded allowance snapshot routes each level as planned', () => {
       [route(all, 'chore'), route(reserved, 'operation'), route(reserved, 'plan')],
       [simple, normal, hard],
     );
+    for (const [offers, kind, expected] of [
+      [all, 'chore', 'low'],
+      [reserved, 'operation', 'medium'],
+      [reserved, 'plan', hard.startsWith('antigravity/') ? 'high' : 'xhigh'],
+    ] as const) {
+      const result = routeWork({ shape: { kind }, settings: STARTING_SETTINGS, offerings: offers });
+      assert.equal(result.chosen && levelEffort(result.level, result.chosen.model), expected);
+    }
   }
   const recovered = make(93, 68, 0, Date.parse('2027-01-02T15:39:00+09:00'));
-  assert.equal(
-    route(
-      recovered.filter((entry) => entry.harness !== 'claude'),
-      'operation',
-    ),
-    'antigravity/gemini-4-neon',
+  const recoveredReserved = recovered.filter((entry) => entry.harness !== 'claude');
+  assert.deepEqual(
+    [
+      route(recovered, 'chore'),
+      route(recoveredReserved, 'operation'),
+      route(recoveredReserved, 'plan'),
+    ],
+    ['claude/claude-sonnet-5-6', 'antigravity/gemini-4-neon', 'codex/gpt-6.3-astra'],
   );
+  for (const [offers, kind, expected] of [
+    [recovered, 'chore', 'low'],
+    [recoveredReserved, 'operation', 'medium'],
+    [recoveredReserved, 'plan', 'xhigh'],
+  ] as const) {
+    const result = routeWork({ shape: { kind }, settings: STARTING_SETTINGS, offerings: offers });
+    assert.equal(result.chosen && levelEffort(result.level, result.chosen.model), expected);
+  }
+  const review = routeWork({
+    shape: { kind: 'review' },
+    settings: STARTING_SETTINGS,
+    offerings: make(93, 68, 100).filter((entry) => entry.harness !== 'claude'),
+    refuse: (entry) => (entry.harness === 'codex' ? 'builder' : undefined),
+  });
+  assert.equal(picked(review), 'antigravity/claude-opus-5-5');
+  assert.equal(review.chosen && levelEffort(review.level, review.chosen.model), 'high');
 });

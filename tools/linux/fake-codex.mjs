@@ -27,6 +27,8 @@ const log = (entry) =>
     `${JSON.stringify({ time: Date.now(), pid: process.pid, ...entry })}\n`,
   );
 const hold = join(homedir(), 'walk-hold');
+const performanceCase = join(homedir(), 'walk-performance.json');
+const performance = () => existsSync(performanceCase) ? JSON.parse(readFileSync(performanceCase, 'utf8')) : undefined;
 const model = {
   id: 'gpt-walk',
   model: 'gpt-walk',
@@ -66,7 +68,7 @@ function openThread(params) {
   threads.set(id, { given, cwd: params.cwd });
   return {
     thread: { id },
-    model: model.id,
+    model: performance() ? (params.model ?? model.id) : model.id,
     cwd: params.cwd,
     approvalPolicy: params.approvalPolicy,
     approvalsReviewer: 'user',
@@ -84,10 +86,11 @@ function answer(method, params) {
     };
   // Bot waits for a usage reading before it does scheduled work.
   if (method === 'account/rateLimits/read') {
-    const window = { usedPercent: 1, windowDurationMins: 300, resetsAt: Date.now() / 1000 + 3600 };
+    const limited = performance()?.limited === true;
+    const window = { usedPercent: limited ? 70 : 1, windowDurationMins: 300, resetsAt: Date.now() / 1000 + (limited ? 14400 : 3600) };
     return { rateLimitsByLimitId: { codex: { limitId: 'codex', primary: window } } };
   }
-  if (method === 'model/list') return { data: [model], nextCursor: null };
+  if (method === 'model/list') return { data: performance() ? [model, { ...model, id: 'gpt-walk-b', model: 'gpt-walk-b', displayName: 'Walk B', isDefault: false }] : [model], nextCursor: null };
   if (method === 'thread/start' || method === 'thread/resume') return openThread(params);
   if (method === 'plugin/installed') return { marketplaces: [] };
   if (method === 'config/read') return { config: {}, layers: [] };
@@ -167,6 +170,7 @@ async function lead(thread, text) {
   // also explains that heading, in quotes, so only the heading itself counts.
   if (/^The user sent a message \(wake /m.test(text)) {
     const windows = text.includes('Windows Project walkthrough');
+    const performanceWalk = text.includes('Windows performance dispatch');
     await call(thread, 'update_plan', {
       reason: 'walkthrough',
       tasks: [
@@ -187,6 +191,7 @@ async function lead(thread, text) {
       may_touch: windows ? ['walkthrough.mjs'] : [],
       kind: windows ? 'implement' : 'research',
       ...(windows ? { harness: 'codex', model: model.id } : {}),
+      ...(performanceWalk ? { kind: 'implement', level: 'medium', title: 'Performance worker' } : {}),
     });
   } else if (/^T1 \(W\d+,[^\n]*reported done/m.test(text)) {
     await call(thread, 'resolve_task', { task: 'T1', summary: 'The worker reported done.' });
@@ -195,7 +200,7 @@ async function lead(thread, text) {
 
 async function worker(thread) {
   while (existsSync(hold)) await sleep(500);
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && !performance()) {
     const file = join(thread.cwd, 'walkthrough.mjs');
     writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');
     const source = openSync(file, 'r');

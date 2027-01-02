@@ -8,7 +8,11 @@ import {
   type ComputerRemoteSendOutcome,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/computer';
-import { composerDraftKey, remoteSendPending } from '../composer-drafts/composerDrafts';
+import {
+  composerDraftKey,
+  EMPTY_COMPOSER_DRAFT,
+  remoteSendPending,
+} from '../composer-drafts/composerDrafts';
 import { loadComposerDrafts } from '../composer-drafts/composerDraftStorage';
 import { serializeComposerDrafts } from '../composer-drafts/composerDraftWriter';
 import { initialState, reducer } from '../../hooks/useStore';
@@ -16,7 +20,11 @@ import { sessionSummary } from '../../test/sessionSummary';
 import { dismissToast, subscribeToasts } from '../../lib/toast';
 import { rewriteRemoteTranscriptEvent } from './remoteHistory';
 import { buildRemoteWorkspaceSections } from './remoteSessions';
-import { checkRemoteDelivery, submitRemoteSessionPrompt } from './submitRemotePrompt';
+import {
+  checkRemoteDelivery,
+  dismissRemoteSend,
+  submitRemoteSessionPrompt,
+} from './submitRemotePrompt';
 
 const HOST_PIN_A = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const HOST_PIN_B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
@@ -38,6 +46,7 @@ test('a message to another computer is never lost and never sent twice by itself
     dispatch({ type: 'COMPOSER_EDIT', key, update: () => ({ text }) });
   };
   const draft = () => state.composerDrafts[key];
+  const sends = () => (draft()?.remoteSends ?? []).map((send) => `${send.text} ${send.state}`);
   const sendIds: string[] = [];
   let answer: (clientMessageId: string) => ComputerRemoteSendOutcome | Promise<never>;
   let status: ComputerMessageReceipt['status'] | undefined = 'unknown';
@@ -110,7 +119,7 @@ test('a message to another computer is never lost and never sent twice by itself
   };
   await submit();
   assert.equal(draft()?.text, 'first\n\nsecond');
-  assert.equal(draft()?.remoteSend, undefined);
+  assert.deepEqual(sends(), []);
   assert.equal(shown[0]?.message, 'Rejected by Windows');
 
   // A lost answer holds the message apart, through a restart, until Windows says it has it.
@@ -118,33 +127,71 @@ test('a message to another computer is never lost and never sent twice by itself
   answer = unconfirmed('disconnected');
   await submit();
   assert.equal(draft()?.text, '');
-  assert.equal(draft()?.remoteSend?.state, 'dropped');
-  assert.equal(remoteSendPending(draft()?.remoteSend), true);
-  const values = new Map([
-    ['droid-composer-drafts', serializeComposerDrafts(state.composerDrafts)],
-  ]);
+  assert.deepEqual(sends(), ['third dropped']);
+  assert.equal(remoteSendPending(state.composerDrafts[key] ?? EMPTY_COMPOSER_DRAFT), true);
+  const values = new Map<string, string>();
   Object.assign(window, { localStorage: { getItem: (name: string) => values.get(name) ?? null } });
-  assert.deepEqual(loadComposerDrafts()[key]?.remoteSend, draft()?.remoteSend);
+  const restart = () => {
+    values.set('droid-composer-drafts', serializeComposerDrafts(state.composerDrafts));
+    state = { ...state, composerDrafts: loadComposerDrafts() };
+  };
+  restart();
+  assert.deepEqual(sends(), ['third dropped']);
   status = 'completed';
   await check();
-  assert.equal(draft()?.remoteSend, undefined);
+  assert.deepEqual(sends(), []);
   assert.equal(draft()?.text, '');
 
-  // One Windows cannot vouch for comes back to the composer, and only the user sends it again.
+  // One Windows cannot vouch for stays out of the composer, where Enter would send it again,
+  // and the next one joins it. Neither holds the chat or touches what was typed meanwhile.
   type('fourth');
   answer = unconfirmed('host_unconfirmed');
   await submit();
-  assert.equal(draft()?.text, 'fourth');
-  assert.equal(draft()?.remoteSend?.state, 'unconfirmed');
-  assert.equal(sendIds.length, 3);
-
-  // Nor does a check that fails keep the chat from being written to.
-  answer = unconfirmed('disconnected');
+  assert.equal(draft()?.text, '');
+  type('fifth');
+  answer = (clientMessageId) => {
+    type('sixth');
+    return unconfirmed('disconnected')(clientMessageId);
+  };
   await submit();
   status = undefined;
   await check();
-  assert.equal(remoteSendPending(draft()?.remoteSend), false);
-  assert.equal(draft()?.text, 'fourth');
+  assert.equal(draft()?.text, 'sixth');
+  assert.equal(remoteSendPending(state.composerDrafts[key] ?? EMPTY_COMPOSER_DRAFT), false);
+  assert.deepEqual(sends(), ['fourth unconfirmed', 'fifth unconfirmed']);
+
+  // Both outlive a restart and a chat that is shared again, and neither is sent again.
+  const sessionsSync = () => {
+    dispatch({
+      type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+      hostSessions: [
+        {
+          hostPin: HOST_PIN_A,
+          hostName: 'Windows',
+          sessions: [sharedSummary('shared')],
+        },
+      ],
+    });
+  };
+  sessionsSync();
+  dispatch({
+    type: 'REMOTE_SESSION_REVOKED',
+    hostPin: HOST_PIN_A,
+    appSessionId: 'shared',
+    reason: 'session_unshared',
+  });
+  restart();
+  sessionsSync();
+  assert.deepEqual(sends(), ['fourth unconfirmed', 'fifth unconfirmed']);
+  assert.equal(sendIds.length, 4);
+
+  // Only the user deletes one, and a late answer still settles the other.
+  dismissRemoteSend(dispatch, appSessionId, sendIds[2]);
+  assert.deepEqual(sends(), ['fifth unconfirmed']);
+  status = 'completed';
+  await check();
+  assert.deepEqual(sends(), []);
+  assert.equal(draft()?.text, 'sixth');
 });
 
 function sharedSummary(

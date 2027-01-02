@@ -36,23 +36,28 @@ function settleRemoteSend(
   dispatch: (action: Action) => void,
   appSessionId: string,
   clientMessageId: string,
-  result: 'received' | 'rejected' | RemoteSend['state'],
+  result: 'received' | 'rejected' | 'dismissed' | RemoteSend['state'],
 ): void {
   dispatch({
     type: 'COMPOSER_EDIT',
     key: `chat:${appSessionId}`,
     update(draft) {
-      const send = draft.remoteSend;
-      if (send?.clientMessageId !== clientMessageId || send.state === result) return {};
-      if (result === 'received') return { remoteSend: undefined };
-      if (result === 'rejected')
-        return { remoteSend: undefined, ...withTextBack(draft, send.text) };
-      const remoteSend = { ...send, state: result };
-      // It may have arrived, so it never joins a message already being written.
-      const empty = !draft.text && draft.pastedTexts.length === 0;
-      return result === 'unconfirmed' && empty
-        ? { remoteSend, ...withTextBack(draft, send.text) }
-        : { remoteSend };
+      const sends = draft.remoteSends ?? [];
+      const send = sends.find((item) => item.clientMessageId === clientMessageId);
+      if (!send || send.state === result) return {};
+      const others = sends.filter((item) => item !== send);
+      switch (result) {
+        case 'received':
+        case 'dismissed':
+          return { remoteSends: others };
+        case 'rejected':
+          return { remoteSends: others, ...withTextBack(draft, send.text) };
+        default:
+          // An unconfirmed one may have arrived, so Enter must not be able to send it again.
+          return {
+            remoteSends: sends.map((item) => (item === send ? { ...send, state: result } : item)),
+          };
+      }
     },
   });
 }
@@ -77,10 +82,10 @@ export async function submitRemoteSessionPrompt(params: {
   dispatch({
     type: 'COMPOSER_EDIT',
     key: `chat:${appSessionId}`,
-    update: () => ({
+    update: ({ remoteSends = [] }) => ({
       text: '',
       pastedTexts: [],
-      remoteSend: { clientMessageId, text, state: 'sending' },
+      remoteSends: [...remoteSends, { clientMessageId, text, state: 'sending' }],
     }),
   });
   // On disk before it leaves, so a restart can ask what became of it.
@@ -106,6 +111,15 @@ export async function submitRemoteSessionPrompt(params: {
   } catch {
     settleRemoteSend(dispatch, appSessionId, clientMessageId, 'dropped');
   }
+}
+
+/** Deletes a message nobody can vouch for, and with it the only copy of its text. */
+export function dismissRemoteSend(
+  dispatch: (action: Action) => void,
+  appSessionId: string,
+  clientMessageId: string,
+): void {
+  settleRemoteSend(dispatch, appSessionId, clientMessageId, 'dismissed');
 }
 
 /** Asks the other computer what became of a message. Safe to repeat. */

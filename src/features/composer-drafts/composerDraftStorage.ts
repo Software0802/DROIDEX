@@ -187,8 +187,9 @@ function cleanDraft(value: unknown): ComposerDraft | null {
     visualizeSelected: value.visualizeSelected === true,
     nextSequence,
   };
-  const remoteSend = cleanRemoteSend(value.remoteSend);
-  if (remoteSend) draft.remoteSend = remoteSend;
+  if (Array.isArray(value.remoteSends)) {
+    draft.remoteSends = value.remoteSends.map(cleanRemoteSend).filter((send) => send !== null);
+  }
   if (composerDraftTextChars(draft) > MAX_PERSISTED_DRAFT_TEXT_CHARS) return null;
   return composerDraftIsEmpty(draft) ? null : draft;
 }

@@ -691,7 +691,7 @@ export default function PromptInput({
   const isRemoteSession = isRemoteSessionId(appSessionId);
   const remoteHostOffline =
     isRemoteSession && Boolean(remoteHostLink && remoteHostLink.status !== 'connected');
-  const remoteSendWaiting = isRemoteSession && remoteSendPending(composerDraft.draft.remoteSend);
+  const remoteSendWaiting = isRemoteSession && remoteSendPending(composerDraft.draft);
   const effectiveSendDisabled = isRemoteSession
     ? appUpdateInstalling || !remoteSession || remoteHostOffline || remoteSendWaiting
     : runtimeActionsBlocked;

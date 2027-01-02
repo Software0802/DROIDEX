@@ -1966,6 +1966,7 @@ export class SessionManager {
             },
             isCurrent: this.stillOrdinary(cmd.appSessionId),
             leadInput,
+            ...(cmd.announce ? { announce: true as const } : {}),
             ...unsentPromptReporter(cmd, this.emit),
           },
           resolved.attachments,

@@ -56,6 +56,15 @@ export async function assertValidBridgeCommand(command: unknown): Promise<void> 
   assertValidSteerId(command);
   if ('type' in command && command.type === 'session.send' && 'requestId' in command)
     assertValidRequestId(command.requestId, 'Send');
+  if (
+    'type' in command &&
+    command.type === 'session.send' &&
+    'announce' in command &&
+    command.announce !== undefined &&
+    command.announce !== true
+  ) {
+    throw new Error('session.send announce flag must be true when set.');
+  }
   assertValidInteractionResponse(command);
   assertValidChatPreferences(command);
   if ('canvas' in command || 'canvasContext' in command) {

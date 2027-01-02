@@ -108,6 +108,7 @@ export interface ComputerSessionBackend {
   ): Promise<{ transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }>;
   sendMessage(appSessionId: string, text: string, signal?: AbortSignal): Promise<void>;
   subscribeEvents?(listener: (appSessionId: string, event: unknown) => void): () => void;
+  ensureConnected?(): Promise<void>;
   close?(): void;
 }
 
@@ -244,6 +245,11 @@ export async function createComputerRemoteHost(options: {
   const peers = new Map<string, LivePeer>();
   const pending = new Map<string, PendingPairing>();
   const replayBuffers = new Map<string, SessionReplayBuffer>();
+  const pendingApprovalIds = new Map<string, Set<string>>();
+  const pendingApprovalCounts = new Map<string, number>();
+  let sessionsBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+  let sessionsBroadcastInFlight = false;
+  let sessionsBroadcastQueued = false;
   const budget = new SendBudget(HOST_SEND_LIMITS, clock);
   let mutations: Promise<void> = Promise.resolve();
   let writes: Promise<void> = Promise.resolve();
@@ -695,6 +701,234 @@ export async function createComputerRemoteHost(options: {
     emitChanged();
   }
 
+  function isAwaitingHostApproval(appSessionId: string): boolean {
+    const idCount = pendingApprovalIds.get(appSessionId)?.size ?? 0;
+    const reportedCount = pendingApprovalCounts.get(appSessionId) ?? 0;
+    return idCount > 0 || reportedCount > 0;
+  }
+
+  function sanitizeSharedSummary(raw: Record<string, unknown>): SharedSessionSummary | null {
+    if (typeof raw.appSessionId !== 'string' || !raw.appSessionId) return null;
+    if (raw.sessionPurpose === 'bot') return null;
+    const awaiting = raw.awaitingHostApproval === true || isAwaitingHostApproval(raw.appSessionId);
+    return {
+      appSessionId: raw.appSessionId,
+      title: typeof raw.title === 'string' ? raw.title : '',
+      cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
+      ...(raw.workspaceKind === 'folder' || raw.workspaceKind === 'none'
+        ? { workspaceKind: raw.workspaceKind }
+        : {}),
+      provider: typeof raw.provider === 'string' ? raw.provider : 'droid',
+      ...(typeof raw.modelId === 'string' && raw.modelId ? { modelId: raw.modelId } : {}),
+      phase: typeof raw.phase === 'string' ? raw.phase : 'intake',
+      ...(raw.streaming === true ? { streaming: true } : {}),
+      ...(awaiting ? { awaitingHostApproval: true } : {}),
+      updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : clock(),
+      createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : clock(),
+    };
+  }
+
+  function sanitizeTranscriptForRemote(
+    appSessionId: string,
+    raw: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const copy: Record<string, unknown> = { ...raw };
+    // Never forward provider raw objects over Computer Remote.
+    delete copy.raw;
+    // While host approval is pending, strip unapproved transient tool_call
+    // arguments so sensitive command args cannot leak ahead of host approval.
+    if (
+      copy.kind === 'tool_call' &&
+      copy.transient === true &&
+      isAwaitingHostApproval(appSessionId)
+    ) {
+      delete copy.toolArgs;
+    }
+    return copy;
+  }
+
+  function extractInteractionRequestId(
+    raw: Record<string, unknown>,
+    nestedKey: 'request' | 'run' | 'connection' | 'signIn' | 'question',
+  ): string {
+    const nested = raw[nestedKey];
+    if (nested && typeof nested === 'object') {
+      const id = (nested as Record<string, unknown>).requestId;
+      if (typeof id === 'string' && id) return id;
+    }
+    if (typeof raw.requestId === 'string' && raw.requestId) return raw.requestId;
+    return crypto.randomUUID();
+  }
+
+  function sanitizeRemoteEvent(
+    appSessionId: string,
+    rawEvent: unknown,
+  ): {
+    forwarded: unknown;
+    drop?: boolean;
+    notifySessions?: boolean;
+  } {
+    if (!rawEvent || typeof rawEvent !== 'object') return { forwarded: rawEvent };
+    const record = rawEvent as Record<string, unknown>;
+    const type = record.type;
+
+    if (
+      type === 'approval.requested' ||
+      type === 'secret.requested' ||
+      type === 'secret.run_requested' ||
+      type === 'secret.connection_requested' ||
+      type === 'secret.sign_in_requested'
+    ) {
+      const nestedKey =
+        type === 'secret.run_requested'
+          ? 'run'
+          : type === 'secret.connection_requested'
+            ? 'connection'
+            : type === 'secret.sign_in_requested'
+              ? 'signIn'
+              : 'request';
+      const requestId = extractInteractionRequestId(record, nestedKey);
+      let ids = pendingApprovalIds.get(appSessionId);
+      if (!ids) {
+        ids = new Set<string>();
+        pendingApprovalIds.set(appSessionId, ids);
+      }
+      ids.add(requestId);
+      const pendingCount = Math.max(ids.size, pendingApprovalCounts.get(appSessionId) ?? 0);
+      return {
+        forwarded: { type: 'host.approval', pendingCount },
+        notifySessions: true,
+      };
+    }
+
+    if (type === 'question.requested') {
+      // Never leak raw question details to a remote peer that cannot answer them.
+      return { forwarded: null, drop: true };
+    }
+
+    if (type === 'interaction.cancelled' || type === 'question.answered') {
+      const requestId = typeof record.requestId === 'string' ? record.requestId : null;
+      const ids = pendingApprovalIds.get(appSessionId);
+      if (requestId && ids?.delete(requestId)) {
+        if (ids.size === 0) pendingApprovalIds.delete(appSessionId);
+        const pendingCount = Math.max(ids.size, pendingApprovalCounts.get(appSessionId) ?? 0);
+        return {
+          forwarded: { type: 'host.approval', pendingCount },
+          notifySessions: true,
+        };
+      }
+      return { forwarded: null, drop: true };
+    }
+
+    if (type === 'host.approval') {
+      const rawCount = typeof record.pendingCount === 'number' ? record.pendingCount : 0;
+      const pendingCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
+      if (pendingCount === 0) {
+        pendingApprovalIds.delete(appSessionId);
+        pendingApprovalCounts.delete(appSessionId);
+      } else {
+        pendingApprovalCounts.set(appSessionId, pendingCount);
+      }
+      return {
+        forwarded: { type: 'host.approval', pendingCount },
+        notifySessions: true,
+      };
+    }
+
+    if (type === 'session.closed') {
+      const hadApproval = isAwaitingHostApproval(appSessionId);
+      pendingApprovalIds.delete(appSessionId);
+      pendingApprovalCounts.delete(appSessionId);
+      if (hadApproval) {
+        return {
+          forwarded: { type: 'host.approval', pendingCount: 0 },
+          notifySessions: true,
+        };
+      }
+      return { forwarded: null, drop: true };
+    }
+
+    if (type === 'event.appended' && record.event && typeof record.event === 'object') {
+      return {
+        forwarded: {
+          type: 'event.appended',
+          event: sanitizeTranscriptForRemote(appSessionId, record.event as Record<string, unknown>),
+        },
+      };
+    }
+
+    if (
+      (type === 'session.updated' || type === 'session.created' || type === 'session.forked') &&
+      record.session &&
+      typeof record.session === 'object'
+    ) {
+      const summary = sanitizeSharedSummary(record.session as Record<string, unknown>);
+      if (!summary) return { forwarded: null, drop: true };
+      return {
+        forwarded: { type: 'session.updated', session: summary },
+        notifySessions: true,
+      };
+    }
+
+    return { forwarded: rawEvent };
+  }
+
+  function hasAuthorizedPeers(): boolean {
+    for (const peer of peers.values()) {
+      if (isPeerAuthorized(peer)) return true;
+    }
+    return false;
+  }
+
+  function isHostActive(): boolean {
+    return !closed && state.enabled && options.policy.isMasterEnabled();
+  }
+
+  async function broadcastSharedSessionsNow(): Promise<void> {
+    if (!isHostActive() || !hasAuthorizedPeers()) {
+      return;
+    }
+    if (sessionsBroadcastInFlight) {
+      sessionsBroadcastQueued = true;
+      return;
+    }
+    sessionsBroadcastInFlight = true;
+    try {
+      const allSessions = await options.backend.listSessions();
+      if (!isHostActive()) return;
+      for (const peer of peers.values()) {
+        if (!isPeerAuthorized(peer)) continue;
+        const allowed = allSessions
+          .filter((session) => canAccessSession(peer, session.appSessionId))
+          .map((session) => ({
+            ...session,
+            ...(isAwaitingHostApproval(session.appSessionId) ? { awaitingHostApproval: true } : {}),
+          }));
+        sendMessage(peer, { type: 'sessions.changed', sessions: allowed });
+      }
+    } catch {
+      // Best-effort push; clients can still fetch via sessions.list.
+    } finally {
+      sessionsBroadcastInFlight = false;
+      if (sessionsBroadcastQueued) {
+        sessionsBroadcastQueued = false;
+        scheduleSessionsBroadcast();
+      }
+    }
+  }
+
+  function scheduleSessionsBroadcast(): void {
+    if (closed || !state.enabled || !options.policy.isMasterEnabled() || !hasAuthorizedPeers()) {
+      return;
+    }
+    if (sessionsBroadcastTimer !== null) return;
+    sessionsBroadcastTimer = setTimeout(() => {
+      sessionsBroadcastTimer = null;
+      void broadcastSharedSessionsNow();
+    }, 30);
+    sessionsBroadcastTimer.unref();
+  }
+
   function authorizePeer(peer: LivePeer, deviceId: string): void {
     const authorizedPeers = [...peers.values()].filter(
       (item) => item.authorized && !item.dismissed,
@@ -707,6 +941,7 @@ export async function createComputerRemoteHost(options: {
     peer.deviceId = deviceId;
     peer.authorized = true;
     peer.revoked = false;
+    void options.backend.ensureConnected?.().catch(() => undefined);
     sendMessage(peer, {
       type: 'auth.ok',
       protocol: COMPUTER_REMOTE_PROTOCOL_VERSION,
@@ -744,7 +979,12 @@ export async function createComputerRemoteHost(options: {
         }
         return;
       }
-      const allowed = allSessions.filter((session) => canAccessSession(peer, session.appSessionId));
+      const allowed = allSessions
+        .filter((session) => canAccessSession(peer, session.appSessionId))
+        .map((session) => ({
+          ...session,
+          ...(isAwaitingHostApproval(session.appSessionId) ? { awaitingHostApproval: true } : {}),
+        }));
       sendMessage(peer, { type: 'sessions.list.result', requestId, sessions: allowed });
     } catch (error) {
       if (peer.dismissed) return;
@@ -891,6 +1131,7 @@ export async function createComputerRemoteHost(options: {
         generation: buffer.generation,
         seq: buffer.seq,
         replayed,
+        ...(isAwaitingHostApproval(appSessionId) ? { awaitingHostApproval: true } : {}),
       });
     } catch (error) {
       if (peer.dismissed) return;
@@ -955,9 +1196,15 @@ export async function createComputerRemoteHost(options: {
 
   function publishSessionEvent(appSessionId: string, event: unknown): void {
     if (!state.enabled || !options.policy.isSessionShared(appSessionId)) return;
+    const projected = sanitizeRemoteEvent(appSessionId, event);
+    if (projected.drop) return;
     const buffer = bufferFor(appSessionId);
     const seq = ++buffer.seq;
-    const entry: ComputerSessionEvent = { seq, generation: buffer.generation, event };
+    const entry: ComputerSessionEvent = {
+      seq,
+      generation: buffer.generation,
+      event: projected.forwarded,
+    };
     buffer.events.push(entry);
     if (buffer.events.length > MAX_SESSION_REPLAY_EVENTS) {
       buffer.events.splice(0, buffer.events.length - MAX_SESSION_REPLAY_EVENTS);
@@ -969,9 +1216,12 @@ export async function createComputerRemoteHost(options: {
           appSessionId,
           seq,
           generation: buffer.generation,
-          event,
+          event: projected.forwarded,
         });
       }
+    }
+    if (projected.notifySessions) {
+      scheduleSessionsBroadcast();
     }
   }
 
@@ -982,14 +1232,14 @@ export async function createComputerRemoteHost(options: {
   function revokeSessionImmediately(appSessionId: string): void {
     // Clear and rotate replay generation so stale cursors cannot pull old data.
     replayBuffers.delete(appSessionId);
+    pendingApprovalIds.delete(appSessionId);
+    pendingApprovalCounts.delete(appSessionId);
     for (const peer of peers.values()) {
-      const wasSubscribed = peer.subscriptions.delete(appSessionId);
-      let hadInFlight = false;
-      for (const read of peer.inFlightReads.values()) {
-        if (read.appSessionId === appSessionId) hadInFlight = true;
-      }
+      peer.subscriptions.delete(appSessionId);
       abortReads(peer, appSessionId);
-      if ((wasSubscribed || hadInFlight) && isPeerAuthorized(peer)) {
+      // Notify every authorized peer (not just active subscribers) so the
+      // unshared session disappears immediately from Mac Workspaces as well.
+      if (isPeerAuthorized(peer)) {
         sendMessage(peer, {
           type: 'session.revoked',
           appSessionId,
@@ -1078,18 +1328,42 @@ export async function createComputerRemoteHost(options: {
     }
   }
 
-  async function stopListener(): Promise<void> {
-    const activePeers = [...peers.values()];
-    for (const peer of activePeers) {
-      peer.authorized = false;
-      peer.revoked = true;
-      abortReads(peer);
-      peer.subscriptions.clear();
+  async function stopListener(notifyDisabled = false): Promise<void> {
+    if (sessionsBroadcastTimer !== null) {
+      clearTimeout(sessionsBroadcastTimer);
+      sessionsBroadcastTimer = null;
     }
+    const activePeers = [...peers.values()];
     pending.clear();
     replayBuffers.clear();
-    for (const peer of activePeers) {
-      dropPeer(peer);
+    pendingApprovalIds.clear();
+    pendingApprovalCounts.clear();
+    if (notifyDisabled) {
+      const authorizedActive = activePeers.filter((peer) => peer.authorized && !peer.dismissed);
+      for (const peer of activePeers) {
+        if (!authorizedActive.includes(peer)) dropPeer(peer);
+      }
+      if (authorizedActive.length > 0) {
+        await Promise.allSettled(
+          authorizedActive.map((peer) => {
+            peer.revoked = true;
+            return dismissPeer(peer, {
+              type: 'auth.revoked',
+              message: 'Computer Remote was turned off on the host computer.',
+            });
+          }),
+        );
+      }
+    } else {
+      for (const peer of activePeers) {
+        peer.authorized = false;
+        peer.revoked = true;
+        abortReads(peer);
+        peer.subscriptions.clear();
+      }
+      for (const peer of activePeers) {
+        dropPeer(peer);
+      }
     }
     const currentWss = wss;
     const currentServer = httpServer;
@@ -1140,6 +1414,9 @@ export async function createComputerRemoteHost(options: {
       boundPort !== null ? loopbackUrl(state.listenHost, boundPort) : null,
     publishSessionEvent,
     revokeSessionImmediately,
+    notifySessionsChanged(): void {
+      scheduleSessionsBroadcast();
+    },
 
     async resume(): Promise<ComputerHostSnapshot> {
       return mutate(async () => {
@@ -1189,7 +1466,7 @@ export async function createComputerRemoteHost(options: {
           await ensureIdentity();
           await startListener();
         } else {
-          await stopListener();
+          await stopListener(true);
         }
         await persist();
         emitChanged();
@@ -1418,6 +1695,7 @@ export function createSidecarSessionBackend(options: {
   bridgeInfo: () => Promise<{ port: number; token: string }>;
 }): ComputerSessionBackend {
   const knownSessions = new Map<string, SharedSessionSummary>();
+  const pendingApprovalsBySession = new Map<string, Set<string>>();
   const eventListeners = new Set<(appSessionId: string, event: unknown) => void>();
   const listWaiters: {
     resolve: (sessions: SharedSessionSummary[]) => void;
@@ -1436,19 +1714,67 @@ export function createSidecarSessionBackend(options: {
   let connecting: Promise<WebSocket> | null = null;
   let closed = false;
 
+  function emitApprovalState(appSessionId: string): void {
+    const pendingCount = pendingApprovalsBySession.get(appSessionId)?.size ?? 0;
+    const summary = knownSessions.get(appSessionId);
+    if (summary) {
+      if (pendingCount > 0) summary.awaitingHostApproval = true;
+      else delete summary.awaitingHostApproval;
+    }
+    for (const listener of eventListeners) {
+      listener(appSessionId, { type: 'host.approval', pendingCount });
+    }
+  }
+
+  function addPendingApproval(appSessionId: string, requestId: string): void {
+    let set = pendingApprovalsBySession.get(appSessionId);
+    if (!set) {
+      set = new Set<string>();
+      pendingApprovalsBySession.set(appSessionId, set);
+    }
+    const before = set.size;
+    set.add(requestId);
+    if (set.size !== before) emitApprovalState(appSessionId);
+  }
+
+  function removePendingApproval(appSessionId: string, requestId: string): void {
+    const set = pendingApprovalsBySession.get(appSessionId);
+    if (!set?.delete(requestId)) return;
+    if (set.size === 0) pendingApprovalsBySession.delete(appSessionId);
+    emitApprovalState(appSessionId);
+  }
+
   function toSharedSummary(raw: Record<string, unknown>): SharedSessionSummary | null {
     if (typeof raw.appSessionId !== 'string' || !raw.appSessionId) return null;
     if (raw.sessionPurpose === 'bot') return null;
+    const awaiting = (pendingApprovalsBySession.get(raw.appSessionId)?.size ?? 0) > 0;
     return {
       appSessionId: raw.appSessionId,
       title: typeof raw.title === 'string' ? raw.title : '',
       cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
+      ...(raw.workspaceKind === 'folder' || raw.workspaceKind === 'none'
+        ? { workspaceKind: raw.workspaceKind }
+        : {}),
       provider: typeof raw.provider === 'string' ? raw.provider : 'droid',
+      ...(typeof raw.modelId === 'string' && raw.modelId ? { modelId: raw.modelId } : {}),
       phase: typeof raw.phase === 'string' ? raw.phase : 'intake',
       ...(raw.streaming === true ? { streaming: true } : {}),
+      ...(awaiting ? { awaitingHostApproval: true } : {}),
       updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
       createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
     };
+  }
+
+  function extractNestedInteraction(
+    event: Record<string, unknown>,
+    key: 'request' | 'run' | 'connection' | 'signIn',
+  ): { appSessionId: string; requestId: string } | null {
+    const item = event[key];
+    if (!item || typeof item !== 'object') return null;
+    const record = item as Record<string, unknown>;
+    if (typeof record.appSessionId !== 'string' || !record.appSessionId) return null;
+    if (typeof record.requestId !== 'string' || !record.requestId) return null;
+    return { appSessionId: record.appSessionId, requestId: record.requestId };
   }
 
   function handleServerEvent(event: Record<string, unknown>): void {
@@ -1474,8 +1800,49 @@ export function createSidecarSessionBackend(options: {
         const summary = toSharedSummary(session as Record<string, unknown>);
         if (summary) {
           knownSessions.set(summary.appSessionId, summary);
-          for (const listener of eventListeners) listener(summary.appSessionId, event);
+          for (const listener of eventListeners) {
+            listener(summary.appSessionId, { type: 'session.updated', session: summary });
+          }
         }
+      }
+      return;
+    }
+    if (
+      type === 'approval.requested' ||
+      type === 'secret.requested' ||
+      type === 'secret.run_requested' ||
+      type === 'secret.connection_requested' ||
+      type === 'secret.sign_in_requested'
+    ) {
+      const key =
+        type === 'secret.run_requested'
+          ? 'run'
+          : type === 'secret.connection_requested'
+            ? 'connection'
+            : type === 'secret.sign_in_requested'
+              ? 'signIn'
+              : 'request';
+      const extracted = extractNestedInteraction(event, key);
+      if (extracted) {
+        addPendingApproval(extracted.appSessionId, extracted.requestId);
+      }
+      return;
+    }
+    if (type === 'question.requested') {
+      // Do not forward raw question payloads to remote computers.
+      return;
+    }
+    if (
+      type === 'interaction.cancelled' &&
+      typeof event.appSessionId === 'string' &&
+      typeof event.requestId === 'string'
+    ) {
+      removePendingApproval(event.appSessionId, event.requestId);
+      return;
+    }
+    if (type === 'session.closed' && typeof event.appSessionId === 'string') {
+      if (pendingApprovalsBySession.delete(event.appSessionId)) {
+        emitApprovalState(event.appSessionId);
       }
       return;
     }
@@ -1488,8 +1855,17 @@ export function createSidecarSessionBackend(options: {
       if (waiters && waiters.length > 0) {
         const next = waiters.shift();
         if (waiters.length === 0) historyWaiters.delete(event.appSessionId);
+        const rawTranscripts: unknown[] = Array.isArray(event.transcripts)
+          ? (event.transcripts as unknown[])
+          : [];
+        const transcripts: unknown[] = rawTranscripts.map((item: unknown): unknown => {
+          if (!item || typeof item !== 'object') return item;
+          const copy = { ...(item as Record<string, unknown>) };
+          delete copy.raw;
+          return copy;
+        });
         next?.resolve({
-          transcripts: Array.isArray(event.transcripts) ? event.transcripts : [],
+          transcripts,
           ...(typeof event.hasMore === 'boolean' ? { hasMore: event.hasMore } : {}),
           ...(typeof event.olderCursor === 'string' ? { olderCursor: event.olderCursor } : {}),
         });
@@ -1524,15 +1900,13 @@ export function createSidecarSessionBackend(options: {
       return;
     }
 
-    const sessionId =
-      typeof event.appSessionId === 'string'
-        ? event.appSessionId
-        : event.event &&
-            typeof event.event === 'object' &&
-            typeof (event.event as Record<string, unknown>).appSessionId === 'string'
-          ? ((event.event as Record<string, unknown>).appSessionId as string)
-          : null;
-    if (sessionId) {
+    if (
+      type === 'event.appended' &&
+      event.event &&
+      typeof event.event === 'object' &&
+      typeof (event.event as Record<string, unknown>).appSessionId === 'string'
+    ) {
+      const sessionId = (event.event as Record<string, unknown>).appSessionId as string;
       for (const listener of eventListeners) listener(sessionId, event);
     }
   }
@@ -1565,6 +1939,47 @@ export function createSidecarSessionBackend(options: {
       typeof message.snapshot === 'object'
     ) {
       const snap = message.snapshot as Record<string, unknown>;
+      const previousApprovalSessions = new Set(pendingApprovalsBySession.keys());
+      pendingApprovalsBySession.clear();
+      if (Array.isArray(snap.approvals)) {
+        for (const item of snap.approvals) {
+          if (item && typeof item === 'object') {
+            const record = item as Record<string, unknown>;
+            if (typeof record.appSessionId === 'string' && typeof record.requestId === 'string') {
+              let set = pendingApprovalsBySession.get(record.appSessionId);
+              if (!set) {
+                set = new Set<string>();
+                pendingApprovalsBySession.set(record.appSessionId, set);
+              }
+              set.add(record.requestId);
+            }
+          }
+        }
+      }
+      if (Array.isArray(snap.secrets)) {
+        for (const item of snap.secrets) {
+          if (item && typeof item === 'object') {
+            const record = item as Record<string, unknown>;
+            const key =
+              record.type === 'secret.run_requested'
+                ? 'run'
+                : record.type === 'secret.connection_requested'
+                  ? 'connection'
+                  : record.type === 'secret.sign_in_requested'
+                    ? 'signIn'
+                    : 'request';
+            const extracted = extractNestedInteraction(record, key);
+            if (extracted) {
+              let set = pendingApprovalsBySession.get(extracted.appSessionId);
+              if (!set) {
+                set = new Set<string>();
+                pendingApprovalsBySession.set(extracted.appSessionId, set);
+              }
+              set.add(extracted.requestId);
+            }
+          }
+        }
+      }
       if (Array.isArray(snap.sessions)) {
         for (const item of snap.sessions) {
           if (item && typeof item === 'object') {
@@ -1573,6 +1988,8 @@ export function createSidecarSessionBackend(options: {
           }
         }
       }
+      const affected = new Set([...previousApprovalSessions, ...pendingApprovalsBySession.keys()]);
+      for (const appSessionId of affected) emitApprovalState(appSessionId);
       return;
     }
     handleServerEvent(message);
@@ -1734,8 +2151,20 @@ export function createSidecarSessionBackend(options: {
           reject(error);
         });
       });
-      ws.send(JSON.stringify({ type: 'session.send', appSessionId, text, requestId }));
+      ws.send(
+        JSON.stringify({
+          type: 'session.send',
+          appSessionId,
+          text,
+          requestId,
+          announce: true,
+        }),
+      );
       await withAbort(errorCheck, signal);
+    },
+
+    async ensureConnected(): Promise<void> {
+      await ensureSocket();
     },
 
     subscribeEvents(listener: (appSessionId: string, event: unknown) => void): () => void {

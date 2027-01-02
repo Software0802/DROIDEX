@@ -29,6 +29,10 @@ import {
 import { isEmbedded } from './lib/embed';
 import { archiveLegacyProjectThreads } from './lib/legacyProjectThreads';
 import { isRemoteClient, terminalHasChildren } from './lib/desktop';
+import { isRemoteSessionId } from '../packages/remote/src/computer';
+const ComputerRemoteSessionsBridge = lazy(
+  () => import('./features/remote/ComputerRemoteSessionsBridge'),
+);
 import { useHostPlatform } from './lib/hostComputer';
 import { hasNativeBrowser } from './lib/nativeBrowser';
 import { chatOrganization } from './lib/chatMetadata';
@@ -385,6 +389,7 @@ function AppShell() {
   useAutomaticWorktreeCleanup(!embedded && !isRemoteClient() && !showWizard);
   useFirstArtifactPane(!embedded);
   const activeSession = state.activeSession;
+  const activeIsRemoteSession = isRemoteSessionId(activeSession?.appSessionId);
   const canvasAttachment = useStoreSelector((current) =>
     activeSession ? (current.canvasAttachments[activeSession.appSessionId] ?? null) : null,
   );
@@ -432,7 +437,12 @@ function AppShell() {
       state.mainView === 'library' ||
       state.mainView === 'profile');
   const showUtilityPane =
-    !embedded && !!activeSession && utilityPanel.open && !showWizard && !fullContentRoute;
+    !embedded &&
+    !!activeSession &&
+    !activeIsRemoteSession &&
+    utilityPanel.open &&
+    !showWizard &&
+    !fullContentRoute;
   // An expanded browser or agent covers the full content row; the utility pane
   // already stays out of the full-content routes, so the expansion follows it.
   const paneExpanded =
@@ -1072,7 +1082,7 @@ function AppShell() {
               />
             </Tooltip>
           )}
-          {!!activeSession && (
+          {!!activeSession && !activeIsRemoteSession && (
             <Tooltip
               label={`Toggle utility pane (${formatChord(state.shortcutBindings.toggleUtilityPane)})`}
               placement="bottom"
@@ -1175,7 +1185,7 @@ function AppShell() {
                         },
                       }
                     : {})}
-                  {...(activeSession && !fullContentRoute && !showWizard
+                  {...(activeSession && !activeIsRemoteSession && !fullContentRoute && !showWizard
                     ? {
                         onOpenUtility: () => {
                           dispatch({ type: 'SET_UTILITY_PANEL_OPEN', open: true });
@@ -1347,6 +1357,12 @@ function AppShell() {
               {state.productMode === 'design' && !embedded && !phone && <DesignDropTarget />}
             </div>
           </MainPanel>
+
+          {!embedded && !isRemoteClient() && (
+            <Suspense fallback={null}>
+              <ComputerRemoteSessionsBridge />
+            </Suspense>
+          )}
 
           {/* Floating overlay — does not take flex space, so `main` keeps full
             width and its scrollbar stays at the window's right edge. */}

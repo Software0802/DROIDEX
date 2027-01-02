@@ -1,7 +1,11 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
 import type {
   ComputerHostOfflineReason,
+  ComputerRemoteHostSessions,
+  ComputerRemoteSessionEventEnvelope,
+  ComputerRemoteSessionRevokedEvent,
   ComputerRemoteState,
+  ComputerSessionEvent,
   LoopbackListenHost,
   RemoteSessionSharingState,
   RemoteSettings,
@@ -560,8 +564,41 @@ export interface DroidexApi {
   pairComputerRemoteInvite: (invite: string, deviceName?: string) => Promise<ComputerRemoteState>;
   cancelComputerRemotePairing: () => Promise<ComputerRemoteState>;
   connectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
+  disconnectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
   removeComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
   onComputerRemoteState: (handler: (state: ComputerRemoteState) => void) => () => void;
+  listComputerRemoteSessions: () => Promise<ComputerRemoteHostSessions[]>;
+  loadComputerRemoteHistory: (
+    hostPin: string,
+    appSessionId: string,
+    options?: { cursor?: string; limit?: number },
+  ) => Promise<{ transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }>;
+  subscribeComputerRemoteSession: (
+    hostPin: string,
+    appSessionId: string,
+    afterSeq?: number,
+  ) => Promise<{
+    generation: string;
+    seq: number;
+    replayed: ComputerSessionEvent[];
+    awaitingHostApproval?: boolean;
+  }>;
+  unsubscribeComputerRemoteSession: (hostPin: string, appSessionId: string) => Promise<void>;
+  sendComputerRemoteMessage: (
+    hostPin: string,
+    appSessionId: string,
+    text: string,
+    clientMessageId?: string,
+  ) => Promise<void>;
+  onComputerRemoteSessions: (
+    handler: (hostSessions: ComputerRemoteHostSessions[]) => void,
+  ) => () => void;
+  onComputerRemoteSessionEvent: (
+    handler: (envelope: ComputerRemoteSessionEventEnvelope) => void,
+  ) => () => void;
+  onComputerRemoteSessionRevoked: (
+    handler: (revoked: ComputerRemoteSessionRevokedEvent) => void,
+  ) => () => void;
   getRemoteSessionPolicy: () => Promise<RemoteSessionSharingState>;
   setRemoteSessionShared: (
     appSessionId: string,

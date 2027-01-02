@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SessionSummary, TranscriptEvent } from '@droidex/protocol';
+import { isRemoteSessionId } from '../../packages/remote/src/computer';
 import {
   sessionWorkingDirectory,
   worktreeDiscoveryRevision,
@@ -96,8 +97,9 @@ function isWorktreeDiscoveryStable(
 }
 
 export function useSessionWorkingDirectory(session: SessionSummary | null): string {
-  const sessionKey = session?.appSessionId ?? '';
-  const sessionCwd = session?.cwd ?? '';
+  const isRemote = isRemoteSessionId(session?.appSessionId);
+  const sessionKey = isRemote ? '' : (session?.appSessionId ?? '');
+  const sessionCwd = isRemote ? '' : (session?.cwd ?? '');
   const [discoveryTarget, setDiscoveryTarget] = useState({ sessionKey, cwd: sessionCwd });
   const discoveryCwd = discoveryTarget.sessionKey === sessionKey ? discoveryTarget.cwd : sessionCwd;
   const selectTranscript = useMemo(

@@ -449,6 +449,18 @@ const computerRemote = createComputerRemote({
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-policy-changed', policy);
   },
+  sessionsChanged: (hostSessions) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-sessions-changed', hostSessions);
+  },
+  sessionEvent: (envelope) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-session-event', envelope);
+  },
+  sessionRevoked: (revoked) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-session-revoked', revoked);
+  },
 });
 const windowsTray =
   process.platform === 'win32'

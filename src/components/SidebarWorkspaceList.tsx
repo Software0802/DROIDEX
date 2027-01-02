@@ -12,6 +12,7 @@ import { FolderOpen, FolderPlus } from '@droidex/icons';
 import { Row } from './ui/Row';
 import { Tooltip } from './ui/Tooltip';
 import { SIDEBAR_VISIBLE_SESSION_LIMIT, type WorkspaceSection } from '../lib/workspaces';
+import type { RemoteWorkspaceSection } from '../features/remote/remoteSessions';
 import type { SessionSummary } from '@droidex/protocol';
 import { SidebarSectionHeading } from './SidebarSectionHeading';
 import { SidebarWorkspaceRow } from './SidebarWorkspaceRow';
@@ -79,6 +80,7 @@ function WorkspaceReorderItem({
 
 interface Props {
   workspaces: WorkspaceSection[];
+  remoteWorkspaces?: RemoteWorkspaceSection[];
   chatSessions: SessionSummary[];
   pinnedSessions: SessionSummary[];
   isFiltered: boolean;
@@ -100,6 +102,7 @@ interface Props {
 // Owns expansion and pagination for the familiar workspace / pinned / chat lists.
 export function SidebarWorkspaceList({
   workspaces,
+  remoteWorkspaces = [],
   chatSessions,
   pinnedSessions,
   isFiltered,
@@ -173,6 +176,7 @@ export function SidebarWorkspaceList({
   const order = sidebarOrder([
     pinnedSessions,
     ...workspaces.map((ws) => ws.sessions),
+    ...remoteWorkspaces.map((ws) => ws.sessions),
     chatSessions,
   ]);
   // A chat sent a prompt rises to the top of its section, and a pinned one
@@ -207,6 +211,7 @@ export function SidebarWorkspaceList({
   if (
     isFiltered &&
     workspaces.length === 0 &&
+    remoteWorkspaces.length === 0 &&
     chatSessions.length === 0 &&
     pinnedSessions.length === 0
   ) {
@@ -237,19 +242,21 @@ export function SidebarWorkspaceList({
 
       {/* Workspaces — folder-scoped, where sessions run (main area) */}
       {(() => {
+        const totalWorkspaces = workspaces.length + remoteWorkspaces.length;
         // Filtered views hide sections with no matching rows.
-        if (isFiltered && workspaces.length === 0) return null;
+        if (isFiltered && totalWorkspaces === 0) return null;
         const open = !collapsed.has('__workspaces__');
+        const lastRemoteKey = remoteWorkspaces.at(-1)?.key;
         return (
           <div>
             <SidebarSectionHeading
               label="Workspaces"
               open={open}
-              count={workspaces.length}
-              {...hiddenActivity(
-                open,
-                workspaces.map((workspace) => workspace.sessions),
-              )}
+              count={totalWorkspaces}
+              {...hiddenActivity(open, [
+                ...workspaces.map((workspace) => workspace.sessions),
+                ...remoteWorkspaces.map((workspace) => workspace.sessions),
+              ])}
               onToggle={() => {
                 toggleCollapse('__workspaces__');
               }}
@@ -273,7 +280,7 @@ export function SidebarWorkspaceList({
             />
 
             <Expand open={open}>
-              {workspaces.length === 0 ? (
+              {totalWorkspaces === 0 ? (
                 <Row
                   icon={<FolderOpen className="size-icon-md" />}
                   label="Open workspace"
@@ -283,68 +290,103 @@ export function SidebarWorkspaceList({
                 />
               ) : (
                 <>
-                  {canReorder && (
-                    <span id={reorderHelpId} className="sr-only">
-                      Drag the grip to reorder this workspace. Alt with Up or Down moves it.
-                    </span>
-                  )}
-                  <Reorder.Group
-                    as="div"
-                    axis="y"
-                    layoutScroll
-                    values={orderedWorkspaces.map((workspace) => workspace.cwd)}
-                    onReorder={previewReorder}
-                  >
-                    {orderedWorkspaces.map((ws) => {
-                      const wsOpen = !collapsed.has(ws.cwd);
-                      // Room under an open folder's chats, so they read as its
-                      // own. It lies inside the fold, so it opens and closes with
-                      // it, and a drag settles it on drop.
-                      const spaced = ws.sessions.length > 0 && ws.cwd !== lastFolder;
-                      return (
-                        <WorkspaceReorderItem
-                          key={ws.cwd}
-                          cwd={ws.cwd}
-                          enabled={canReorder}
-                          order={workspaceOrder}
-                          onDragEnd={endReorder}
-                        >
-                          {(dragControls) => (
-                            <SidebarWorkspaceRow
-                              name={ws.name}
-                              open={wsOpen}
-                              {...hiddenActivity(wsOpen, [ws.sessions])}
-                              dragControls={dragControls}
-                              onMove={
-                                dragControls
-                                  ? (step) => {
-                                      moveWorkspace(ws.cwd, step);
-                                    }
-                                  : undefined
-                              }
-                              reorderHelpId={dragControls ? reorderHelpId : undefined}
-                              onToggle={() => {
-                                toggleCollapse(ws.cwd);
-                              }}
-                              onNewChat={() => {
-                                onNewChat(ws.cwd);
-                              }}
-                              onRemove={() => {
-                                onRemoveWorkspace(ws.cwd);
-                              }}
+                  {workspaces.length > 0 && (
+                    <>
+                      {canReorder && (
+                        <span id={reorderHelpId} className="sr-only">
+                          Drag the grip to reorder this workspace. Alt with Up or Down moves it.
+                        </span>
+                      )}
+                      <Reorder.Group
+                        as="div"
+                        axis="y"
+                        layoutScroll
+                        values={orderedWorkspaces.map((workspace) => workspace.cwd)}
+                        onReorder={previewReorder}
+                      >
+                        {orderedWorkspaces.map((ws) => {
+                          const wsOpen = !collapsed.has(ws.cwd);
+                          // Room under an open folder's chats, so they read as its
+                          // own. It lies inside the fold, so it opens and closes with
+                          // it, and a drag settles it on drop.
+                          const spaced =
+                            ws.sessions.length > 0 &&
+                            (ws.cwd !== lastFolder || remoteWorkspaces.length > 0);
+                          return (
+                            <WorkspaceReorderItem
+                              key={ws.cwd}
+                              cwd={ws.cwd}
+                              enabled={canReorder}
+                              order={workspaceOrder}
+                              onDragEnd={endReorder}
                             >
-                              <Expand open={wsOpen}>
-                                {renderSessionList(ws.cwd, ws.sessions)}
-                                <Expand open={spaced}>
-                                  <div className="h-2" />
-                                </Expand>
-                              </Expand>
-                            </SidebarWorkspaceRow>
-                          )}
-                        </WorkspaceReorderItem>
-                      );
-                    })}
-                  </Reorder.Group>
+                              {(dragControls) => (
+                                <SidebarWorkspaceRow
+                                  name={ws.name}
+                                  open={wsOpen}
+                                  {...hiddenActivity(wsOpen, [ws.sessions])}
+                                  dragControls={dragControls}
+                                  onMove={
+                                    dragControls
+                                      ? (step) => {
+                                          moveWorkspace(ws.cwd, step);
+                                        }
+                                      : undefined
+                                  }
+                                  reorderHelpId={dragControls ? reorderHelpId : undefined}
+                                  onToggle={() => {
+                                    toggleCollapse(ws.cwd);
+                                  }}
+                                  onNewChat={() => {
+                                    onNewChat(ws.cwd);
+                                  }}
+                                  onRemove={() => {
+                                    onRemoveWorkspace(ws.cwd);
+                                  }}
+                                >
+                                  <Expand open={wsOpen}>
+                                    {renderSessionList(ws.cwd, ws.sessions)}
+                                    <Expand open={spaced}>
+                                      <div className="h-2" />
+                                    </Expand>
+                                  </Expand>
+                                </SidebarWorkspaceRow>
+                              )}
+                            </WorkspaceReorderItem>
+                          );
+                        })}
+                      </Reorder.Group>
+                    </>
+                  )}
+                  {remoteWorkspaces.map((ws) => {
+                    const wsOpen = !collapsed.has(ws.key);
+                    const spaced = ws.sessions.length > 0 && ws.key !== lastRemoteKey;
+                    const tooltip = ws.cwd
+                      ? `${ws.hostName} · ${ws.cwd}`
+                      : `${ws.hostName} · ${ws.name}`;
+                    return (
+                      <SidebarWorkspaceRow
+                        key={ws.key}
+                        rowTestId="remote-workspace-row"
+                        name={ws.name}
+                        sourceLabel={ws.hostName}
+                        sourceTooltip={tooltip}
+                        readOnly
+                        open={wsOpen}
+                        {...hiddenActivity(wsOpen, [ws.sessions])}
+                        onToggle={() => {
+                          toggleCollapse(ws.key);
+                        }}
+                      >
+                        <Expand open={wsOpen}>
+                          {renderSessionList(ws.key, ws.sessions)}
+                          <Expand open={spaced}>
+                            <div className="h-2" />
+                          </Expand>
+                        </Expand>
+                      </SidebarWorkspaceRow>
+                    );
+                  })}
                 </>
               )}
             </Expand>

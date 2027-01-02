@@ -150,6 +150,9 @@ export type ClientCommand =
       // The user took the simulator's picture out of this prompt. Otherwise one
       // goes along while the chat's simulator is showing.
       withoutSimulator?: true;
+      // Set for relayed prompts (e.g. from another paired computer) so the host
+      // sidecar broadcasts the recorded user row to all viewing clients.
+      announce?: true;
     }
   // Stops the running turn so a steer the model has not taken in yet goes first.
   | { type: 'session.sendNow'; appSessionId: string; steerId: string }

@@ -10,6 +10,7 @@ import { BotService, DROID_CORE_POOL, loginKey } from './BotService.js';
 import { BotChildLauncher, type ChildStartInput } from './childLaunch.js';
 import { noPrs } from './childLaunchTestSupport.js';
 import { fakeHost } from './watchesTestSupport.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 
 async function fixture(t: TestContext) {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'droidex-child-routing-')));
@@ -135,6 +136,7 @@ test('chat_start refuses an explicit model that conflicts with Customize for tha
 });
 
 test('a Droid Alt login runs every kind of child on its own models and quota', async (t) => {
+  allowDroidBot(t);
   const f = await fixture(t);
   const login = { provider: 'droid', droidProfile: 'alt' } as const;
   f.host.readAltLogin = () =>
@@ -191,6 +193,7 @@ test('a Droid Alt login runs every kind of child on its own models and quota', a
 });
 
 test('an Alt login Droid cannot open is skipped with its reason and leaves the others routable', async (t) => {
+  allowDroidBot(t);
   const f = await fixture(t);
   const message = 'Its login could not be read.';
   f.host.readAltLogin = () => Promise.resolve({ readiness: 'error', models: [], message });

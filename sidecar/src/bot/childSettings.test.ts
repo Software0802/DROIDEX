@@ -9,6 +9,7 @@ import type { ChildStartInput } from './childLaunch.js';
 import { fixture } from './childLaunchTestSupport.js';
 import { messageChild } from './childMessages.js';
 import { followChildSettings, updateChildSettings } from './childSettings.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 
 type Change = Omit<Parameters<typeof updateChildSettings>[1], 'chat' | 'expectedRevision'>;
 
@@ -204,6 +205,7 @@ for (const reached of [true, false]) {
 }
 
 test('a model its login does not offer, a pool over the quota line, or one the harness refuses is rejected', async (t) => {
+  allowDroidBot(t);
   const f = await runningChild(t, {
     route: { login: { provider: 'droid' }, modelId: 'glm' },
   });

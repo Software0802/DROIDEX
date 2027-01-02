@@ -350,7 +350,7 @@ test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolate
     all: () => Promise.resolve([autoA, autoB]),
   });
   const autoLifecycleH = createHarness(
-    [summary(autoChatId, autoChatId, { provider: 'droid', cwd: w.folderA })],
+    [summary(autoChatId, autoChatId, { provider: 'claude', cwd: w.folderA })],
     undefined,
     {
       library: w.library,
@@ -366,9 +366,9 @@ test('Entry 6 (Automations): Bot automation runs strictly as owning Bot, isolate
         }),
     },
   );
-  const autoOpened = captureLifecycleProvider('droid', autoLifecycleH);
+  const autoOpened = captureLifecycleProvider('claude', autoLifecycleH);
   await autoLifecycleH.lifecycle.create(
-    { ...createCommand(), cwd: w.folderA, provider: 'droid', automationBotId: w.botAId },
+    { ...createCommand(), cwd: w.folderA, provider: 'claude', automationBotId: w.botAId },
     undefined,
     autoChatId,
   );
@@ -706,7 +706,14 @@ test('Bot sessions are refused on agents whose memory cannot be kept apart, ordi
       }
     }),
   );
-  assert.deepEqual([...refused].sort(), ['antigravity', 'copilot', 'devin', 'grok', 'opencode']);
+  assert.deepEqual([...refused].sort(), [
+    'antigravity',
+    'copilot',
+    'devin',
+    'droid',
+    'grok',
+    'opencode',
+  ]);
   // The user's own chats and Projects are untouched.
   for (const provider of refused) assert.deepEqual(botScopedProviderFlags({}, provider), {});
 });

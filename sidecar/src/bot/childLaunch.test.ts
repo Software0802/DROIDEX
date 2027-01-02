@@ -16,6 +16,7 @@ import { BotRuntime } from './BotRuntime.js';
 import { DROID_CORE_POOL } from './BotService.js';
 import { BotChildLauncher, type ChildStartInput } from './childLaunch.js';
 import { fixture, noPrs } from './childLaunchTestSupport.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 
 async function routingFixture(t: TestContext) {
   const f = await fixture(t);
@@ -104,6 +105,7 @@ async function droidRoutingFixture(t: TestContext) {
 }
 
 test('a queued Droid Core launch recovers on its saved pool when catalog metadata changes', async (t) => {
+  allowDroidBot(t);
   const f = await droidRoutingFixture(t);
   const resume = f.holdBeforeWorktree();
   await assert.rejects(

@@ -10,6 +10,7 @@ import type { ProviderOpenInput, ProviderResumeInput } from '../providers/sessio
 import { enableAlt } from '../testing/leadToolFixture.js';
 import { createCommand, createHarness, summary } from '../testing/sessionLifecycleHarness.js';
 import { botToolSet } from './botMcpServer.js';
+import { allowDroidBot } from './droidBotTestSupport.js';
 
 const starter: BotStarter = { by: 'bot', botId: 'bot-1', commitmentId: 'c_1' };
 const homeTurn = {
@@ -46,11 +47,17 @@ function launchHarness(summaries: SessionSummary[] = []) {
 test('a Bot session opens its servers and harness with its role on create and on resume', async () => {
   const launches: [ReturnType<typeof createCommand>, AutomaticSessionLaunch][] = [
     [
-      { ...createCommand(), sessionPurpose: 'bot' },
+      { ...createCommand(), provider: 'codex', sessionPurpose: 'bot' },
       { firstTurn: homeTurn, botTools: botToolSet('home') },
     ],
-    [createCommand(), { startedBy: starter, firstTurn: homeTurn, botTools: botToolSet('reader') }],
-    [createCommand(), { startedBy: starter, firstTurn: homeTurn, botTools: botToolSet('writer') }],
+    [
+      { ...createCommand(), provider: 'codex' },
+      { startedBy: starter, firstTurn: homeTurn, botTools: botToolSet('reader') },
+    ],
+    [
+      { ...createCommand(), provider: 'codex' },
+      { startedBy: starter, firstTurn: homeTurn, botTools: botToolSet('writer') },
+    ],
   ];
   for (const [command, launch] of launches) {
     const { h, served, opened } = launchHarness();
@@ -71,6 +78,7 @@ test('a Bot session opens its servers and harness with its role on create and on
 });
 
 test("a Bot reader on Droid Alt compacts on its own model, not on the login's saved one", async (t) => {
+  allowDroidBot(t);
   const root = await mkdtemp(join(tmpdir(), 'droidex-bot-compaction-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await enableAlt(t, root);

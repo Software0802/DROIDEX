@@ -31,7 +31,8 @@ function roleScope(provider: ProviderKind, role: BotToolRole): string | undefine
 }
 
 // The agents whose real CLI was seen to leave the user's native memory and instruction files out
-// of a Bot session. Tests of Droid's Bot mechanics add it back. Only Bot sessions are refused others: the user's own chats and Projects run them.
+// of a Bot session. The user's own chats and Projects run the others too. Tests of Droid's Bot
+// mechanics add it back.
 export const KEEPS_MEMORY_APART = new Set<ProviderKind>(['claude', 'codex']);
 
 /** Why no Bot session may open on the agent, or undefined. */

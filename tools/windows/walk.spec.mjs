@@ -536,8 +536,8 @@ test('a Bot chat and its resume receive only their own memory, and a Bot’s aut
     await test.step('the Bot resumes after a restart', async () => {
       await app.close();
       // As an earlier version left them: a Bot's automation, due meanwhile, and one of the user's.
-      const bot = JSON.parse(readFileSync(join(botState, 'bot.json'), 'utf8'));
-      const saved = { ...daily, botId: bot.botId, title: 'Synthetic Bot automation' };
+      const owner = JSON.parse(readFileSync(join(botState, 'owner.json'), 'utf8'));
+      const saved = { ...daily, botId: owner.id, title: 'Synthetic Bot automation' };
       const users = { ...daily, title: 'Synthetic user automation' };
       saveAutomation(botState, { ...saved, nextRunAt: Date.now() - 60_000 });
       saveAutomation(profile, { ...users, id: 'user-daily', nextRunAt: Date.now() + 3_600_000 });

@@ -205,7 +205,7 @@ test('a Project member sign-in request explains the step and stops on denial', a
     'exit /b 91',
     '',
   ].join('\r\n'));
-  execFileSync('cmd.exe', ['/d', '/c', 'gh probe'], { cwd: repo, env, windowsHide: true });
+  execFileSync(process.env.ComSpec, ['/d', '/c', 'gh probe'], { cwd: repo, env, windowsHide: true });
   expect(existsSync(join(home, 'gh-probe'))).toBe(true);
   git(repo, 'init', '-b', 'main');
   git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');

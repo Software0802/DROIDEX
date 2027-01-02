@@ -42,7 +42,7 @@ export type PanelView =
   | { kind: 'outputs' }
   | { kind: 'doc'; id: string }
   | { kind: 'file'; path: string; title: string }
-  | { kind: 'artifact'; artifactId: string; version?: number }
+  | { kind: 'artifact'; artifactId: string; version?: number; artifact?: ArtifactRecord }
   | { kind: 'detail'; section: ProjectDetailSection };
 
 export interface PanelReturnFocus {
@@ -67,6 +67,7 @@ export function ProjectPanel({
   project,
   plan,
   artifacts,
+  outputsLoading = false,
   outputsError,
   tab,
   onTab,
@@ -86,6 +87,7 @@ export function ProjectPanel({
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
   artifacts: readonly ArtifactRecord[];
+  outputsLoading?: boolean;
   outputsError?: string | null;
   /** Which of the two homes the panel is on. */
   tab: PanelTab;
@@ -148,6 +150,9 @@ export function ProjectPanel({
   };
   const previewArtifact = ({ id }: ArtifactRecord) => {
     openWithReturnFocus({ kind: 'artifact', artifactId: id }, `artifact:${id}`);
+  };
+  const previewBasisArtifact = (artifact: ArtifactRecord, triggerId: string) => {
+    openWithReturnFocus({ kind: 'artifact', artifactId: artifact.id, artifact }, triggerId);
   };
   // Pull requests are on their tasks. A change a worker saved itself is an output.
   const outputs = withTaskOutputTitles(
@@ -319,6 +324,10 @@ export function ProjectPanel({
         artifacts={
           outputsBySource(project, outputs).find(({ key }) => key === task.id)?.artifacts ?? []
         }
+        projectArtifacts={outputs}
+        outputsLoading={outputsLoading}
+        outputsError={outputsError}
+        onRetryOutputs={onRetryOutputs}
         screensOpen={openScreens[task.id] ?? false}
         onToggleScreens={() => {
           setOpenScreens((open) => ({ ...open, [task.id]: !open[task.id] }));
@@ -332,6 +341,7 @@ export function ProjectPanel({
           openWithReturnFocus({ kind: 'handoff', taskId: task.id, path });
         }}
         onOpenArtifact={previewArtifact}
+        onOpenBasisArtifact={previewBasisArtifact}
         onOpenDoc={(id) => {
           openWithReturnFocus({ kind: 'doc', id }, `doc:${id}`);
         }}
@@ -419,7 +429,7 @@ export function ProjectPanel({
       />
     );
   } else {
-    const artifact = artifacts.find(({ id }) => id === view.artifactId);
+    const artifact = artifacts.find(({ id }) => id === view.artifactId) ?? view.artifact;
     const output = outputs.find(({ id }) => id === view.artifactId) ?? artifact;
     title =
       output?.title ??

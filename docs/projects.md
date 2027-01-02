@@ -214,6 +214,7 @@ them. The current screens read only `waiting`.
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tasks[].dependsOn`                | Ids of the tasks this one builds on.                                                                                                                              |
 | `tasks[].waitsFor`                 | Those of them that are not finished. Absent when nothing holds the task.                                                                                          |
+| `tasks[].basis`                    | Explicit spec documents (`artifact`) or design canvases (`canvas`) the task was started from. Absent when no basis was recorded.                                  |
 | `tasks[].design`                   | A design task: `workerId` draws it, `canvasId` once it has a canvas, `approvedAt` while the user's approval holds.                                                |
 | `workers[].harness`, `.modelId`    | Who does the work.                                                                                                                                                |
 | `workers[].route`                  | Why, saved when the worker was placed. Absent on workers from an earlier version.                                                                                 |

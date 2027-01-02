@@ -296,6 +296,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       project={project}
       plan={plan}
       artifacts={artifacts}
+      outputsLoading={outputs.loading}
       outputsError={outputs.error}
       tab={panelTab}
       onTab={setPanelTab}

@@ -10,6 +10,7 @@ import {
   type DroidProfile,
   type ModelInfo,
   type ProjectPlan,
+  type ProjectTaskBasis,
   type ProviderKind,
   type ReasoningEffort,
   type WorkerRoute,
@@ -677,6 +678,9 @@ export function leadTools(
       const latestForQueue = current();
       const queue = isBlocked(latestForQueue.tasks, spec, latestForQueue.conditions);
       const unmark = drawing ? await port.designs?.mark(projectId, id, workerId) : undefined;
+      const basisEntries = placed?.shape.basis
+        ? collectTaskBasis(projectId, latestForQueue, placed.shape.basis, port.library)
+        : undefined;
       const started = await launchWorker(projects, projectId, port.startWorker, {
         settings: {
           taskId: id,
@@ -699,6 +703,7 @@ export function leadTools(
           ...(input.skipped_plan_because && { skippedPlan: input.skipped_plan_because.trim() }),
           at: Date.now(),
         },
+        basis: basisEntries?.length ? basisEntries : undefined,
         planVersion: plan.version,
         baseVersion,
         checkCurrent: checkStart,
@@ -774,7 +779,10 @@ export function leadTools(
     const record = current();
     const waiting = stopFor(record, task.id)?.shape;
     const basis = record.tasks.find((entry) => entry.id === input.basis);
-    const rests = basis?.state === 'done' || basis?.workers.some((w) => w.state === 'done');
+    const rests =
+      basis?.state === 'done' ||
+      basis?.workers.some((w) => w.state === 'done') === true ||
+      basis?.design?.approval !== undefined;
     const attempt = task.workers.find((w) => w.id === input.escalate_from);
     const route = attempt && record.dispatch?.routes[attempt.id];
     const kind = input.review_of ? 'review' : (input.kind ?? route?.kind);
@@ -2029,6 +2037,7 @@ export async function launchWorker(
     title,
     previous,
     route,
+    basis,
     planVersion,
     baseVersion,
     checkCurrent,
@@ -2041,6 +2050,8 @@ export async function launchWorker(
     previous?: ProjectWorker;
     /** Why this model; a worker that restarts on its own keeps the one it has. */
     route?: WorkerRoute;
+    /** Explicit spec documents or design canvases recorded from the task's basis. */
+    basis?: readonly ProjectTaskBasis[];
     planVersion: string;
     baseVersion?: string;
     checkCurrent: () => void;
@@ -2089,6 +2100,7 @@ export async function launchWorker(
         model: settings.model,
         moved: settings.moved,
         route,
+        basis,
         checkCurrent,
       });
       settle = admission.settle;
@@ -2317,4 +2329,97 @@ function wakeTime(value: string) {
   )
     throw new Error('at: use ISO 8601 or local YYYY-MM-DD HH:MM.');
   return time;
+}
+
+function stripTaskIdPrefix(taskId: string, title: string): string {
+  const prefix = `${taskId} `;
+  if (!title.startsWith(prefix)) return title;
+  const stripped = title.slice(prefix.length).trim();
+  return stripped || title;
+}
+
+/**
+ * Resolves explicit spec documents or design canvases from the finished task
+ * named as `basis`. Ordinary `dependsOn` ordering links are never consulted.
+ */
+export function collectTaskBasis(
+  projectId: string,
+  record: Pick<ProjectRecord, 'tasks'>,
+  basisTaskId: string,
+  library: Pick<LibraryService, 'searchArtifacts'> | undefined,
+): ProjectTaskBasis[] {
+  const basisTask = record.tasks.find((entry) => entry.id === basisTaskId);
+  if (!basisTask) return [];
+
+  if (basisTask.design) {
+    if (!basisTask.design.canvasId) return [];
+    const drawer = basisTask.workers.find((w) => w.id === basisTask.design?.workerId);
+    return [
+      {
+        kind: 'canvas',
+        canvasId: basisTask.design.canvasId,
+        title: basisTask.title ?? basisTask.id,
+        taskId: basisTask.id,
+        ...(drawer?.appSessionId ? { appSessionId: drawer.appSessionId } : {}),
+      },
+    ];
+  }
+
+  if (!library) return [];
+  const primaryWorker = basisTask.workers.findLast((w) => w.state === 'done' || w.lastReport);
+  const taskSessions = new Set(
+    basisTask.workers.flatMap((w) => (w.appSessionId ? [w.appSessionId] : [])),
+  );
+  if (taskSessions.size === 0) return [];
+
+  const all = library
+    .searchArtifacts({ projectId, includeArchived: false })
+    .filter(
+      (artifact) =>
+        !artifact.changeLink &&
+        !(artifact.tags.length === 1 && artifact.tags[0] === 'workspace') &&
+        artifact.appSessionId !== undefined &&
+        taskSessions.has(artifact.appSessionId),
+    );
+  const fromPrimary = primaryWorker?.appSessionId
+    ? all.filter((artifact) => artifact.appSessionId === primaryWorker.appSessionId)
+    : [];
+  const candidates = fromPrimary.length > 0 ? fromPrimary : all;
+
+  const docsAndDesigns = candidates.filter(
+    (artifact) =>
+      artifact.kind === 'doc' || (artifact.kind === 'design' && artifact.designLink?.canvasId),
+  );
+  const selected =
+    docsAndDesigns.length > 0
+      ? docsAndDesigns
+      : candidates.filter((artifact) => artifact.kind === 'file' || artifact.kind === 'table');
+
+  const entries: ProjectTaskBasis[] = [];
+  const seen = new Set<string>();
+  for (const artifact of selected) {
+    if (artifact.kind === 'design' && artifact.designLink?.canvasId) {
+      const key = `canvas:${artifact.designLink.canvasId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({
+        kind: 'canvas',
+        canvasId: artifact.designLink.canvasId,
+        title: artifact.designLink.frameName || artifact.title,
+        taskId: basisTask.id,
+        ...(artifact.appSessionId ? { appSessionId: artifact.appSessionId } : {}),
+      });
+      continue;
+    }
+    const key = `artifact:${artifact.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({
+      kind: 'artifact',
+      artifactId: artifact.id,
+      title: stripTaskIdPrefix(basisTask.id, artifact.title),
+      taskId: basisTask.id,
+    });
+  }
+  return entries;
 }

@@ -58,7 +58,7 @@ import type { ConversationListHandle } from './ConversationList';
 import { TranscriptReachHost } from '../features/transcript-reach/TranscriptReachHost';
 import { activeProduct, showsTabStrip, viewRowLeadPx } from '../features/tabs/tabStrip';
 import type { TileChrome } from '../features/tabs/TileChrome';
-import { SESSION_CONTROLS_TRAIL_PX } from '../lib/windowChrome';
+import { REMOTE_CONTROLS_TRAIL_PX, SESSION_CONTROLS_TRAIL_PX } from '../lib/windowChrome';
 import { isTextEntry } from './ui/openingFocus';
 import { LazyBoundary } from './ui/LazyBoundary';
 import { toast } from '../lib/toast';
@@ -648,8 +648,8 @@ export default function ChatView({
   const leadPx = rowLeadPx !== null && (!tile || (tile.atTop && tile.atLeft)) ? rowLeadPx : 16;
   // Without a tab strip or a utility pane to hold them, the session controls
   // float at the window's top-right corner, over the header of the view there.
-  const trailPx =
-    !tabStripShown && !besidePane && (!tile || tile.atTop) ? SESSION_CONTROLS_TRAIL_PX : 16;
+  const controlsTrailPx = isRemoteSession ? REMOTE_CONTROLS_TRAIL_PX : SESSION_CONTROLS_TRAIL_PX;
+  const trailPx = !tabStripShown && !besidePane && (!tile || tile.atTop) ? controlsTrailPx : 16;
   // A lone chat in a tab is named by its tab, so it needs a header only for the
   // canvas on its board, whose chats this column's header owns (spec §4).
   const namedByTab = tabStripShown && !tile;

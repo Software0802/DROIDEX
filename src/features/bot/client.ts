@@ -248,6 +248,7 @@ function upsertActivityRow(rows: readonly BotActivityRow[], row: BotActivityRow)
 function applyChangedFields(snapshot: BotSnapshot, changes: BotChangedFields): BotSnapshot {
   const next: BotSnapshot = { ...snapshot };
   if (changes.paused !== undefined) next.paused = changes.paused;
+  if (changes.folder !== undefined) next.folder = changes.folder;
   if (changes.profile !== undefined) next.profile = changes.profile;
   if (changes.instructions !== undefined) next.instructions = changes.instructions;
   if (changes.memory !== undefined) next.memory = changes.memory;

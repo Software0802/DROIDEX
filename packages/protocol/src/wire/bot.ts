@@ -612,6 +612,8 @@ export const botSnapshotSchema = z.object({
   botId: botIdSchema,
   seq: nonNegInt,
   paused: z.boolean(),
+  /** Home-relative path of this Bot's dedicated folder (e.g. `~/.droidex/bot/Scout`). */
+  folder: z.string().optional(),
   profile: botProfileSchema,
   instructions: botInstructionsSchema,
   memory: botMemorySchema,
@@ -639,6 +641,7 @@ export const botEventSchema = z.discriminatedUnion('kind', [
     changes: botSnapshotSchema
       .pick({
         paused: true,
+        folder: true,
         profile: true,
         instructions: true,
         memory: true,

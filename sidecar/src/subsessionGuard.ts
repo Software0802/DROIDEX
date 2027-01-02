@@ -186,12 +186,16 @@ function liveAppDataRoots(cwd: string, own?: BotData, home = homedir()): string[
     ...standardLiveAppDataDirs(home),
     ...(own ? botSandboxPaths(own).denied : []),
   ].map(canonicalPath);
+  const canonicalOwnFolder = own?.folder ? canonicalPath(own.folder) : undefined;
   const roots: string[] = [];
   const seen = new Set<string>();
   for (const root of candidates) {
     if (seen.has(root)) continue;
     // Never deny the subsession's own worktree when a test runs without Bot data inside a temp dir.
     if (!own && pathWithin(root, canonicalCwd)) continue;
+    // `.state/` inside a Bot's own folder is guarded by `anotherBots.ts` & `subsessionSandboxPaths`
+    // without blocking recursive searches like `Grep` over the Bot's own working folder.
+    if (canonicalOwnFolder && isPathInside(canonicalOwnFolder, root)) continue;
     seen.add(root);
     roots.push(root);
   }

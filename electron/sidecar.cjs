@@ -214,6 +214,12 @@ function createSidecarSupervisor(options) {
     const historyDir = options.historyDir?.();
     if (historyDir) env.DROIDEX_HISTORY_DIR = historyDir;
     else delete env.DROIDEX_HISTORY_DIR;
+    const profileChannel = options.profileChannel?.();
+    if (profileChannel) env.DROIDEX_PROFILE_CHANNEL = profileChannel;
+    else delete env.DROIDEX_PROFILE_CHANNEL;
+    const dataRoot = options.dataRoot?.();
+    if (dataRoot) env.DROIDEX_DATA_ROOT = dataRoot;
+    else delete env.DROIDEX_DATA_ROOT;
     // The design compiler resolves esbuild, Tailwind, PostCSS and React from
     // the runtime a packaged app owns. An unpackaged run has none, and an
     // ambient value must not point a checkout at someone else's tree.

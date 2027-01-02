@@ -30,7 +30,14 @@ export class AutomationAttachments {
   private storedBytes = 0;
   private readonly retained = new Set<readonly string[]>();
 
-  constructor(private readonly dataDir: string) {}
+  private readonly attachmentsRoot: string;
+
+  constructor(
+    private readonly dataDir: string,
+    attachmentsDir?: string,
+  ) {
+    this.attachmentsRoot = attachmentsDir ?? join(dataDir, 'automation-attachments');
+  }
 
   retain(files: readonly string[]): () => void {
     const reference = [...files];
@@ -144,7 +151,7 @@ export class AutomationAttachments {
       }
       return this.directory;
     }
-    const path = join(this.dataDir, 'automation-attachments');
+    const path = this.attachmentsRoot;
     await mkdir(path, { recursive: true, mode: 0o700 });
     if (!(await lstat(path)).isDirectory()) {
       throw new Error('Automation attachment storage must be a directory, not a symlink.');

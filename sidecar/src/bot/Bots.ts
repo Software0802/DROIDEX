@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
 import type {
   Autonomy,
   BotDecisionChoice,
@@ -8,10 +7,18 @@ import type {
   BotToolRole,
   ServerEvent,
 } from '@droidex/protocol';
+import {
+  acquireDedicatedRootLock,
+  resolveDedicatedRoot,
+  type DedicatedRootOptions,
+} from '../dedicatedDir/index.js';
+import { droidexUserDataDir } from '../droidexPaths.js';
 import { errMsg } from '../errors.js';
 import type { ProviderApprovalRequest } from '../providers/interactions.js';
 import type { BotData } from './anotherBots.js';
+import { BotDirectoryManager, botRecordPath } from './botDirectory.js';
 import { automationGuidance } from './botGuidance.js';
+import { migrateBotsToDedicatedRoot } from './botMigration.js';
 import type { BotPlace, BotRuntime } from './BotRuntime.js';
 import { skillsGuidance } from './botSkills.js';
 import { BotMutationError, BotService, queueBotChange, type BotPeers } from './BotService.js';
@@ -33,27 +40,30 @@ import {
   type HelpOutcome,
 } from './botHelp.js';
 import { setTidySchedule } from './botTidy.js';
-import {
-  botName,
-  botStoreDirectory,
-  FIRST_BOT_FILE,
-  newBotRecord,
-  type BotDecision,
-  type BotRecord,
-} from './botStore.js';
+import { botName, newBotRecord, type BotDecision, type BotRecord } from './botStore.js';
 import type { RemindersAhead } from './reminders.js';
 
-/** A later Bot's file is named after it. */
-const BOT_FILE = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.json$/;
 const GONE = 'That Bot was removed.';
 
 export interface BotsDependencies {
   historyDirectory: string;
+  /** Profile directory for migrating legacy automations and homes. Defaults to `droidexUserDataDir()`. */
+  userDataDirectory?: string;
+  /** Optional dedicated root resolution overrides (used by tests and isolated launchers). */
+  dedicatedRoot?: DedicatedRootOptions;
+  /** Optional pre-migrated, pre-opened BotDirectoryManager (shared with startup ordering). */
+  directoryManager?: BotDirectoryManager;
   publish: (event: BotServerEvent) => void;
   limits?: Parameters<typeof BotService.open>[2];
   createRuntime: (service: BotService, place: BotPlace) => BotRuntime;
   /** Turns off what a removed Bot scheduled, for the user to decide about. */
   disableAutomations: (botId: string) => Promise<void>;
+  /** Called when a new Bot's dedicated directory is allocated so its automation shard registers. */
+  onBotCreated?: (botId: string, dir: string) => Promise<void>;
+  /** Called when a Bot's dedicated directory is renamed so its automation shard moves. */
+  onBotMoved?: (botId: string, fromDir: string, toDir: string) => Promise<void>;
+  /** Deletes a removed Bot's automations (preferred over `disableAutomations` when wired). */
+  onBotRemoved?: (botId: string) => Promise<void>;
   keepAwake: (isOn: boolean) => void;
 }
 
@@ -86,7 +96,10 @@ export class Bots {
   private readonly peers: BotPeers;
   private readonly awake = new Set<string>();
 
-  private constructor(private readonly d: BotsDependencies) {
+  private constructor(
+    private readonly d: BotsDependencies,
+    readonly directoryManager: BotDirectoryManager,
+  ) {
     this.peers = {
       queue: { tail: Promise.resolve() },
       others: (service) =>
@@ -98,10 +111,68 @@ export class Bots {
 
   /** One saved file that cannot be read leaves only its own Bot out. */
   static async load(dependencies: BotsDependencies): Promise<Bots> {
-    const bots = new Bots(dependencies);
-    await bots.add(FIRST_BOT_FILE);
-    const names = await readdir(botStoreDirectory(dependencies.historyDirectory));
-    for (const name of names.filter((name) => BOT_FILE.test(name)).sort()) await bots.add(name);
+    let directoryManager = dependencies.directoryManager;
+    if (!directoryManager) {
+      const userDataDir = dependencies.userDataDirectory ?? droidexUserDataDir();
+      const rootOptions: DedicatedRootOptions = {
+        ...dependencies.dedicatedRoot,
+        profileDir: dependencies.dedicatedRoot?.profileDir ?? userDataDir,
+      };
+      const resolution = resolveDedicatedRoot(rootOptions);
+      const lease = await acquireDedicatedRootLock(resolution);
+      try {
+        const migration = await migrateBotsToDedicatedRoot({
+          ...rootOptions,
+          historyDirectory: dependencies.historyDirectory,
+          userDataDirectory: userDataDir,
+          lease,
+        });
+        if (migration.status === 'rolled-back') {
+          throw new Error(
+            `Bot migration failed and rolled back to legacy storage: ${migration.error}`,
+          );
+        }
+        directoryManager = await BotDirectoryManager.open({ ...rootOptions, lease });
+      } catch (error) {
+        await lease.release();
+        throw error;
+      }
+    }
+
+    const bots = new Bots(dependencies, directoryManager);
+    const registered = directoryManager.entries();
+    if (registered.length === 0) {
+      const record = newBotRecord();
+      const { botDir } = await directoryManager.allocateBotDirectory(
+        record.botId,
+        botName(record),
+        true,
+      );
+      record.homeFolder = botDir;
+      await bots.addAt({
+        botId: record.botId,
+        botDir,
+        isFirst: true,
+        create: () => record,
+      });
+      await dependencies.onBotCreated?.(record.botId, botDir);
+      return bots;
+    }
+
+    const firstId = directoryManager.firstBotId || registered[0].botId;
+    const ordered = [
+      ...registered.filter((entry) => entry.botId === firstId),
+      ...registered.filter((entry) => entry.botId !== firstId),
+    ];
+    for (const entry of ordered) {
+      const botDir = directoryManager.botDirOf(entry.botId);
+      if (!botDir) continue;
+      await bots.addAt({
+        botId: entry.botId,
+        botDir,
+        isFirst: entry.botId === firstId,
+      });
+    }
     return bots;
   }
 
@@ -171,8 +242,23 @@ export class Bots {
 
   async create({ name, role, appearance }: NewBot): Promise<string> {
     const record = this.newRecord(name, role, appearance);
-    const entry = await this.add(`${record.botId}.json`, () => record);
-    if ('error' in entry) throw new BotMutationError('refused', entry.error);
+    const { botDir } = await this.directoryManager.allocateBotDirectory(
+      record.botId,
+      botName(record),
+      false,
+    );
+    record.homeFolder = botDir;
+    const entry = await this.addAt({
+      botId: record.botId,
+      botDir,
+      isFirst: false,
+      create: () => record,
+    });
+    if ('error' in entry) {
+      await this.directoryManager.deleteBotDirectory(record.botId).catch(() => undefined);
+      throw new BotMutationError('refused', entry.error);
+    }
+    await this.d.onBotCreated?.(record.botId, botDir);
     this.publishRoster();
     await entry.runtime.start();
     return record.botId;
@@ -202,10 +288,28 @@ export class Bots {
         record,
         creator.peek((bot) => bot),
       );
-      const added = await this.add(`${botId}.json`, () => record, requireCreation);
-      if ('error' in added) throw new BotMutationError('refused', added.error);
-      this.publishRoster();
-      return added;
+      const { botDir } = await this.directoryManager.allocateBotDirectory(
+        botId,
+        botName(record),
+        false,
+      );
+      record.homeFolder = botDir;
+      try {
+        const added = await this.addAt({
+          botId,
+          botDir,
+          isFirst: false,
+          create: () => record,
+          requireCreation,
+        });
+        if ('error' in added) throw new BotMutationError('refused', added.error);
+        await this.d.onBotCreated?.(botId, botDir);
+        this.publishRoster();
+        return added;
+      } catch (error) {
+        await this.directoryManager.deleteBotDirectory(botId).catch(() => undefined);
+        throw error;
+      }
     });
     await creator.recordEffect(key, 'queued', 'delivered', botId);
     const saved = entry.service.peek(
@@ -613,7 +717,7 @@ export class Bots {
     const owner = this.live().find(({ service }) => service.peek((bot) => bot.botId === botId));
     if (!owner) throw new Error('The Bot that owns this automation is no longer available.');
     const bot = owner.service.readRecord();
-    return automationGuidance(bot, skillsGuidance(bot.skills));
+    return automationGuidance(bot, skillsGuidance(bot.skills, bot.homeFolder));
   }
 
   /** Sandbox data for an automation owned by one Bot: its folder and run attachments, never its record. */
@@ -680,6 +784,20 @@ export class Bots {
 
   async idle(): Promise<void> {
     await Promise.all(this.open().map(({ service }) => service.idle()));
+    if (this.stopped) await this.directoryManager.close();
+  }
+
+  /** Stops all Bots, drains writes, and releases the dedicated root write lock. */
+  async close(): Promise<void> {
+    this.stop();
+    await this.settled();
+    await this.idle();
+    await this.directoryManager.close();
+  }
+
+  /** Registered dedicated directory for `botId`, if any. */
+  botDirOf(botId: string): string | undefined {
+    return this.directoryManager.botDirOf(botId);
   }
 
   private open(): OpenBot[] {
@@ -700,15 +818,24 @@ export class Bots {
     return entry;
   }
 
-  private async add(
-    file: string,
-    create?: () => BotRecord,
-    requireCreation?: () => void,
-  ): Promise<Entry> {
-    const named = BOT_FILE.exec(file)?.[1];
+  private async addAt({
+    botId: expectedId,
+    botDir,
+    isFirst,
+    create,
+    requireCreation,
+  }: {
+    botId: string;
+    botDir: string;
+    isFirst: boolean;
+    create?: () => BotRecord;
+    requireCreation?: () => void;
+  }): Promise<Entry> {
     let entry: Entry;
-    let botId = named ?? 'bot';
+    let botId = expectedId;
     try {
+      await this.directoryManager.verifyBotDirectory(expectedId, botDir);
+      const storePath = botRecordPath(botDir);
       // It exists only once its service does, whose first batches it need not hear.
       let runtime: BotRuntime | undefined = undefined;
       let removalRevision: number | undefined;
@@ -727,32 +854,36 @@ export class Bots {
           this.invalidateRemovalCards(botId);
         },
         this.d.limits,
-        { file, peers: this.peers, create, requireCreation },
+        { storePath, isFirst, peers: this.peers, create, requireCreation },
       );
       botId = service.peek((record) => record.botId);
       ({ removing: wasRemoving, removalRevision } = service.peek((record) => record));
       // A copy of another Bot's file would otherwise answer for it.
-      if (named !== undefined && botId !== named)
-        throw new Error(`${file} holds another Bot than its name says.`);
-      runtime = this.d.createRuntime(service, this.placeOf(botId, file === FIRST_BOT_FILE));
+      if (botId !== expectedId)
+        throw new Error(
+          `${storePath} holds another Bot (${botId}) than its folder owns (${expectedId}).`,
+        );
+      runtime = this.d.createRuntime(service, this.placeOf(botId, isFirst));
       runtime.desk = this.deskOf(botId, service);
       entry = { service, runtime };
     } catch (error) {
       if (requireCreation) throw error;
-      console.error(`Bot could not load ${file}:`, error);
-      if (named !== undefined) botId = named;
+      console.error(`Bot could not load ${botDir}:`, error);
       entry = { error: errMsg(error) };
     }
-    if (file === FIRST_BOT_FILE) this.firstId = botId;
+    if (isFirst) this.firstId = botId;
     this.entries.set(botId, entry);
     return entry;
   }
 
   private placeOf(botId: string, isFirst: boolean): BotPlace {
+    const onBotMoved = this.d.onBotMoved;
     return {
       botId,
       isFirst,
-      folderSuffix: isFirst ? '' : `-${botId.slice(0, 8)}`,
+      folderSuffix: isFirst ? '' : `--${botId.slice(0, 8)}`,
+      directoryManager: this.directoryManager,
+      onFolderMoved: onBotMoved ? (fromDir, toDir) => onBotMoved(botId, fromDir, toDir) : undefined,
       keepAwake: (isOn) => {
         const was = this.awake.size > 0;
         if (isOn) this.awake.add(botId);
@@ -794,8 +925,10 @@ export class Bots {
       received: 'That Bot was removed.',
     });
     await runtime.endAll();
-    await this.d.disableAutomations(botId);
+    if (this.d.onBotRemoved) await this.d.onBotRemoved(botId);
+    else await this.d.disableAutomations(botId);
     await service.remove();
+    await this.directoryManager.deleteBotDirectory(botId);
     this.entries.delete(botId);
   }
 

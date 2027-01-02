@@ -526,3 +526,29 @@ export async function verifiedEvidence(
   }
   return evidence;
 }
+
+/** Keeps what a verified merge was checked against on the evidence just recorded. */
+export function anchorEvidence(
+  record: ProjectRecord,
+  conditionId: string,
+  heads: string[],
+  merge: MergeProofInput,
+): ProjectRecord {
+  const { mergeCommit, expectedTargetParent: parent, expectedTargetRef: targetRef } = merge;
+  if (!mergeCommit) return record;
+  return {
+    ...record,
+    conditions: record.conditions?.map((condition) =>
+      condition.id === conditionId
+        ? {
+            ...condition,
+            evidence: condition.evidence.map((entry, index) =>
+              index === condition.evidence.length - 1
+                ? { ...entry, heads, merge: { commit: mergeCommit, parent, targetRef } }
+                : entry,
+            ),
+          }
+        : condition,
+    ),
+  };
+}

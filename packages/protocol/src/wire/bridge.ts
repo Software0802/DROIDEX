@@ -27,6 +27,8 @@ import {
 import { BOT_TASK_KINDS, GUESS_OUTCOMES, TASK_SEARCHES } from '../suggestions.js';
 import {
   projectCleanupPreviewResultSchema,
+  projectMemoryMigrationPreviewResultSchema,
+  projectMemoryMigrationResultSchema,
   projectDetailResultSchema,
   projectFileResultSchema,
   projectContextResultSchema,
@@ -619,6 +621,8 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
   'project.usage.result': projectUsageResultSchema,
   'project.detail.result': projectDetailResultSchema,
   'project.cleanup.preview.result': projectCleanupPreviewResultSchema,
+  'project.memory_migration.preview.result': projectMemoryMigrationPreviewResultSchema,
+  'project.memory_migration.result': projectMemoryMigrationResultSchema,
   'pr_watch.snapshot': z.object({ prWatches: z.array(prWatchSchema) }),
   'pr_watch.updated': z
     .object({ prUrl: nonEmptyStr, watch: prWatchSchema.nullable() })

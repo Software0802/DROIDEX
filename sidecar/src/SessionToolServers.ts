@@ -17,6 +17,7 @@ import {
 } from './automations/permissionPolicy.js';
 import type { BotChats } from './BotChats.js';
 import { pathReachesAnotherBot, type BotData } from './bot/anotherBots.js';
+import { pathReachesFirstMateMemory } from './projects/firstMateGuard.js';
 import { botOutputDir } from './bot/botDirectory.js';
 import type { BotSessionServe, ServeBotSession } from './bot/botMcpServer.js';
 import { usesAgentTools } from './bot/botRoles.js';
@@ -410,19 +411,14 @@ export class SessionToolServers {
           provider: summary.provider,
           modelId: summary.modelId,
           everywhere: isBot,
-          ...(isBot
-            ? {
-                hiddenWorkspace: (workspaceKey: string) => {
-                  const ownFolder =
-                    (botId ? this.d.botChats?.ownFolder?.(botId) : undefined) ??
-                    this.d.botData?.(sessionId)?.folder;
-                  return pathReachesAnotherBot(
-                    workspaceKey,
-                    ownFolder ? { folder: ownFolder } : {},
-                  );
-                },
-              }
-            : {}),
+          hiddenWorkspace: (workspaceKey: string) => {
+            if (pathReachesFirstMateMemory(workspaceKey)) return true;
+            if (!isBot) return false;
+            const ownFolder =
+              (botId ? this.d.botChats?.ownFolder?.(botId) : undefined) ??
+              this.d.botData?.(sessionId)?.folder;
+            return pathReachesAnotherBot(workspaceKey, ownFolder ? { folder: ownFolder } : {});
+          },
           unknownTarget: !ref.isCurrent(),
         };
       },

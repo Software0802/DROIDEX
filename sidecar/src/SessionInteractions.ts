@@ -41,6 +41,7 @@ import {
   shouldAutoApproveBotTool,
 } from './bot/botMcpServer.js';
 import { botSandboxPaths, reachesAnotherBot, type BotData } from './bot/anotherBots.js';
+import { evaluateFirstMateMemoryBlock } from './projects/firstMateGuard.js';
 import { allowedMerges } from './bot/childSteps.js';
 import {
   isAlwaysOutcome,
@@ -275,10 +276,17 @@ export class SessionInteractions {
     };
     const subsessionBlockReason = (kind: PermissionKind, raw: unknown): string | undefined => {
       const live = this.dependencies.getLiveSession(ref.id);
-      if (!live || !isGuardedSession(live.summary)) return undefined;
-      return evaluateSubsessionBlock(
+      if (!live) return undefined;
+      if (isGuardedSession(live.summary)) {
+        const block = evaluateSubsessionBlock(
+          { request: { kind, raw }, confirmationType: kind },
+          { cwd: live.summary.cwd, own: this.botData?.(ref.id) },
+        );
+        if (block) return block.reason;
+      }
+      return evaluateFirstMateMemoryBlock(
         { request: { kind, raw }, confirmationType: kind },
-        { cwd: live.summary.cwd, own: this.botData?.(ref.id) },
+        { cwd: live.summary.cwd },
       )?.reason;
     };
     return {
@@ -318,7 +326,7 @@ export class SessionInteractions {
         const unattended =
           !!live && this.projectGate?.unattended(live.summary.appSessionId) === true;
         // Hard-blocked subsession categories (running app, forbidden dir, non-noreply push)
-        // must always be intercepted, even on observations and read-only steps.
+        // and Project private FirstMateMemory.md must always be intercepted across all sessions.
         if (subsessionBlockReason(kind, raw)) return true;
         // An interrupting gated agent must still reach decideApproval's Stop gate.
         if (live && (unattended || isGatedAgent(live.summary)) && live.turn?.interrupting)
@@ -506,6 +514,11 @@ export class SessionInteractions {
       : undefined;
     if (subsessionBlock) {
       this.dependencies.emitError({ appSessionId, message: subsessionBlock.reason });
+      return 'refuse';
+    }
+    const firstMateBlock = evaluateFirstMateMemoryBlock(approval, { cwd: liveSession.summary.cwd });
+    if (firstMateBlock) {
+      this.dependencies.emitError({ appSessionId, message: firstMateBlock.reason });
       return 'refuse';
     }
     // Refused before any level, grant or card could let it run.

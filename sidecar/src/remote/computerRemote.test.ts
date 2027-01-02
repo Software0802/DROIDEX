@@ -36,6 +36,29 @@ function createMemoryVault() {
   };
 }
 
+test('a busy saved port stays unchanged and can be retried after release', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-port-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const vault = createMemoryVault();
+  const policy = createComputerSessionPolicy({ filePath: path.join(dir, 'policy.json') });
+  const options = { load: vault.load, save: vault.save, policy, backend: createFakeBackend([]).backend, defaultListenPort: 4160 };
+  const host = await createComputerRemoteHost(options);
+  await host.setEnabled(true);
+  await host.close();
+  const blocker = http.createServer();
+  await new Promise<void>((resolve, reject) => blocker.once('error', reject).listen(4160, '127.0.0.1', resolve));
+  t.after(() => blocker.close());
+  const restarted = await createComputerRemoteHost(options);
+  t.after(() => restarted.close());
+  await assert.rejects(restarted.resume(), /4160/);
+  const stored = vault.raw();
+  assert.ok(stored);
+  assert.equal(JSON.parse(stored).listenPort, 4160);
+  await new Promise<void>((resolve, reject) => blocker.close((error) => error ? reject(error) : resolve()));
+  await restarted.resume();
+  assert.equal(restarted.snapshot().listenPort, 4160);
+});
+
 function createFakeBackend(initial: SharedSessionSummary[]) {
   const sessions = new Map<string, SharedSessionSummary>(
     initial.map((item) => [item.appSessionId, item]),

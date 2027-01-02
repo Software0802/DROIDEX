@@ -182,6 +182,13 @@ export function ComputerRemoteSection() {
                 void run(() => api.setComputerRemoteEnabled({ enabled }));
               }}
             />
+            {state.enabled && state.status === 'error' && (
+              <Button size="sm" disabled={activeBusy} onClick={() => {
+                void run(() => api.setComputerRemoteEnabled({ enabled: true }));
+              }}>
+                Check again
+              </Button>
+            )}
           </SettingRow>
 
           {state.enabled && (

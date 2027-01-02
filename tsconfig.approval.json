@@ -1,0 +1,4 @@
+{
+  "extends": "./sidecar/tsconfig.json",
+  "include": ["sidecar/src/remote/computerHost.ts", "sidecar/src/remote/computerClient.ts", "sidecar/src/remote/computerApprovalHost.ts", "sidecar/src/remote/computerDecisionWorkspaces.ts", "sidecar/src/remote/computerRemoteA4Approvals.test.ts", "sidecar/src/remote/computerDecisionWorkspaces.test.ts", "sidecar/src/canvas/tailwindInternals.d.ts"]
+}

@@ -174,14 +174,22 @@ test('ordinary steps run whatever the lead is set to, and switching off sends th
   assert.deepEqual(record().waiting, []);
   assert.ok(!record().inbox.some((wake) => wake.nativeRequest));
   await projects.setPreferences(id, { kind: 'auto-approve', enabled: false });
-  const next = ask('next', 'npm test');
-  await flush();
-  const asked = ticket();
-  // Switching on leaves the step the lead already has with the lead.
-  await projects.setPreferences(id, { kind: 'auto-approve', enabled: true });
-  assert.equal(await ask('after', 'npm test'), 'proceed_once');
-  await decide(asked, 'deny');
-  assert.equal(await next, 'refuse');
+  await t.waitFor(() => assert.deepEqual(record().inbox, []));
+  const chat = h.provider.session('lead');
+  const reviewTurn = chat.deferNextStream();
+  try {
+    const next = ask('next', 'npm test');
+    await flush();
+    const asked = ticket();
+    await t.waitFor(() => assert.ok(chat.prompts.at(-1)?.includes(asked)));
+    // Switching on leaves the step the lead already has with the lead.
+    await projects.setPreferences(id, { kind: 'auto-approve', enabled: true });
+    assert.equal(await ask('after', 'npm test'), 'proceed_once');
+    await decide(asked, 'deny');
+    assert.equal(await next, 'refuse');
+  } finally {
+    reviewTurn.resolve();
+  }
 });
 
 test('gates wait for the user in every mode, and only an unattended Project refuses what is outside its folders', async (t) => {

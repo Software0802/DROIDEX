@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { app, safeStorage } = require('electron');
 const { createComputerRemote } = require('../../electron/computerRemote.cjs');
+const { readLoopbackTailscale } = require('./computerRemoteTailscaleFixture.cjs');
 
 const hostModule = path.resolve(__dirname, '../../sidecar/dist/remoteHost.mjs');
 
@@ -81,11 +82,7 @@ app.whenReady().then(async () => {
       safeStorage,
       hostModule,
       createBackend: () => backend,
-      readTailscale: async ({ listenHost, listenPort }) => ({
-        status: 'connected',
-        address: listenHost,
-        route: { status: 'ready', address: listenHost, port: listenPort },
-      }),
+      readTailscale: readLoopbackTailscale,
     });
     remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
     return { remote, handlers };

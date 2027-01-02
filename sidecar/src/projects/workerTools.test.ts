@@ -374,6 +374,7 @@ test('a provisional worker cannot use tools before its launch is confirmed', asy
   assert.deepEqual(record.tasks[2], {
     id: 'T3',
     title: 'Build T3',
+    order: 1,
     state: 'planned',
     workers: [],
     // What the task was planned as, so a later edit of its done-when outdates its evidence.

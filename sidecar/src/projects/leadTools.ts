@@ -911,7 +911,7 @@ export function leadTools(
       )
         return false;
       if (offering.harness === 'antigravity' && leadFamily) {
-        const family = offering.model.id.match(/^(gemini|claude|gpt)/i)?.[1]?.toLowerCase();
+        const family = /^(gemini|claude|gpt)/i.exec(offering.model.id)?.[1]?.toLowerCase();
         if ((leadFamily === 'gemini') !== (family === 'gemini')) return false;
       }
       return !(levelFor(shape).level === 'low' && offering.allowance.expiresAt !== undefined);

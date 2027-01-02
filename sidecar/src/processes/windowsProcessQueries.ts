@@ -5,9 +5,10 @@ function runWindowsPowerShell(
   run: CommandRunner,
   script: string,
   signal?: AbortSignal,
+  operation?: string,
 ): Promise<string> {
   const { file, args } = powershellCommand(script);
-  return run(file, args, signal);
+  return run(file, args, signal, operation);
 }
 
 const PROCESS_TABLE = `
@@ -47,7 +48,9 @@ export async function listWindowsProcesses(
   run: CommandRunner,
   signal?: AbortSignal,
 ): Promise<ProcessRecord[]> {
-  const rows: unknown = JSON.parse(await runWindowsPowerShell(run, PROCESS_TABLE, signal));
+  const rows: unknown = JSON.parse(
+    await runWindowsPowerShell(run, PROCESS_TABLE, signal, signal ? 'close-scan' : 'process-table'),
+  );
   if (!Array.isArray(rows)) throw new Error('Windows returned an invalid process table.');
   return rows.filter(isProcessRecord);
 }
@@ -71,5 +74,7 @@ try {
     $child.Kill()
   }
 } finally { $child.Dispose() }`,
+    undefined,
+    'stop-process',
   );
 }

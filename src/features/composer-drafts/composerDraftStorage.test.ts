@@ -171,9 +171,11 @@ test('hydration honors edits and removals made before the reducer applies it', (
     const id = activeDraftTileId(state);
     assert.ok(id);
     const key = `draft:${id}` as const;
+    const unconfirmed = (text: string) =>
+      ({ clientMessageId: text, text, state: 'unconfirmed' }) as const;
     saveComposerDraftsNow({
       [key]: draft('from disk'),
-      'chat:edit': draft('persisted text'),
+      'chat:edit': { ...draft('persisted text'), remoteSends: [unconfirmed('before')] },
       'chat:removed': draft('removed before reduce'),
     });
     bootComposerDrafts(state, (merge) => {
@@ -182,13 +184,20 @@ test('hydration honors edits and removals made before the reducer applies it', (
       state = reducer(state, {
         type: 'COMPOSER_EDIT',
         key: 'chat:edit',
-        update: () => ({ text: 'edited before reduce' }),
+        update: () => ({
+          text: 'edited before reduce',
+          remoteSends: [unconfirmed('after')],
+        }),
       });
       state = reducer(state, organized(state, 'removed', { deletedAt: 1 }));
       state = reducer(state, { type: 'COMPOSER_HYDRATE', merge });
     });
 
     assert.equal(state.composerDrafts['chat:edit']?.text, 'edited before reduce');
+    assert.deepEqual(state.composerDrafts['chat:edit']?.remoteSends, [
+      unconfirmed('before'),
+      unconfirmed('after'),
+    ]);
     assert.deepEqual(state.composerDrafts['chat:edit']?.images, [
       { id: 'image', path: '/objects/image.png', sequence: 1 },
     ]);

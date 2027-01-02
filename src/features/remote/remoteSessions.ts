@@ -3,7 +3,9 @@ import {
   isRemoteSessionId,
   makeRemoteSessionId,
   parseRemoteSessionId,
+  type ComputerRemoteHostLinkView,
   type ComputerRemoteHostSessions,
+  type RemoteSessionSharingState,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/computer';
 import { comparablePath } from '../../lib/pathComparison';
@@ -20,6 +22,20 @@ export interface RemoteSessionMeta {
   awaitingHostApproval: boolean;
 }
 
+// Automatic retries go on after these; the computer then counts as offline.
+const QUICK_RETRIES = 3;
+
+/** A computer whose link has not been reported yet counts as online. */
+export function remoteLinkState(
+  link: ComputerRemoteHostLinkView | undefined,
+): 'online' | 'reconnecting' | 'offline' {
+  if (!link || link.status === 'connected') return 'online';
+  const retrying = link.status === 'connecting' || link.reconnecting === true;
+  return retrying && !link.offlineReason && (link.reconnectAttempt ?? 0) <= QUICK_RETRIES
+    ? 'reconnecting'
+    : 'offline';
+}
+
 export interface RemoteWorkspaceSection {
   /** Stable host-scoped key so same-named folders on two computers never collide. */
   key: string;
@@ -34,6 +50,14 @@ export type RemoteSessionsAction =
   | {
       type: 'REMOTE_HOSTS_SESSIONS_SYNC';
       hostSessions: ComputerRemoteHostSessions[];
+    }
+  | {
+      type: 'REMOTE_HOSTS_STATE_SYNC';
+      hosts: ComputerRemoteHostLinkView[];
+    }
+  | {
+      type: 'REMOTE_POLICY_SYNC';
+      policy: RemoteSessionSharingState;
     }
   | {
       type: 'REMOTE_SESSION_REVOKED';
@@ -278,7 +302,14 @@ export function reduceRemoteSessions(state: AppState, action: RemoteSessionsActi
       } catch {
         return state;
       }
-      return removeRemoteSessions(state, (id) => id === targetId);
+      const meta = state.remoteSessions[targetId];
+      const next = removeRemoteSessions(state, (id) => id === targetId);
+      return meta && state.activeAppSessionId === targetId
+        ? {
+            ...next,
+            unsharedChat: { hostName: meta.hostName, title: state.sessions[targetId].title },
+          }
+        : next;
     }
 
     case 'REMOTE_SESSION_UPDATED': {
@@ -313,6 +344,17 @@ export function reduceRemoteSessions(state: AppState, action: RemoteSessionsActi
         sessionLastSeen,
       };
     }
+
+    case 'REMOTE_HOSTS_STATE_SYNC': {
+      const remoteHosts: Partial<Record<string, ComputerRemoteHostLinkView>> = {};
+      for (const host of action.hosts) {
+        remoteHosts[host.hostPin] = host;
+      }
+      return { ...state, remoteHosts };
+    }
+
+    case 'REMOTE_POLICY_SYNC':
+      return { ...state, remoteSessionPolicy: action.policy };
 
     case 'REMOTE_SESSION_APPROVAL': {
       const existing = state.remoteSessions[action.scopedId];

@@ -1,10 +1,11 @@
-import { Suspense } from 'react';
-import { Badge } from './ui/Badge';
+import { lazy, Suspense } from 'react';
 import { TitleSweep } from './ui/TitleSweep';
 import { ChatTitleMenu, type ChatTitleActions } from './ChatTitleMenu';
 import { LazyAttachedChatsMenu } from '../lib/lazySurfaces';
 import { CloseTileButton, type TileChrome } from '../features/tabs/TileChrome';
 import { tileHandleProps } from '../features/tabs/tileDrag';
+
+const RemoteHostLabel = lazy(() => import('../features/remote/RemoteHostLabel'));
 
 function ChatTitleText({ title, live }: { title: string; live: boolean }) {
   return (
@@ -53,7 +54,7 @@ export function ChatHeader({
   canvas,
   actions,
   tile,
-  remoteHostName,
+  remoteAppSessionId,
 }: {
   title: string;
   live: boolean;
@@ -68,8 +69,8 @@ export function ChatHeader({
   actions?: ChatTitleActions;
   // In a split tab the title is the tile's drag handle and close button.
   tile: TileChrome | undefined;
-  /** Host computer name when viewing a remote session shared from another computer. */
-  remoteHostName?: string;
+  /** Set for a chat that runs on another computer, which the header names. */
+  remoteAppSessionId?: string;
 }) {
   return (
     <div
@@ -90,13 +91,13 @@ export function ChatHeader({
         } ${tile && !tile.focused ? 'opacity-60' : ''}`}
       >
         <HeaderTitle title={title} live={live} canvas={canvas} actions={actions} />
-        {remoteHostName && (
-          <Badge data-testid="remote-session-host-badge" className="shrink-0">
-            {remoteHostName}
-          </Badge>
-        )}
         {tile && <CloseTileButton tileId={tile.id} title={title} />}
       </div>
+      {remoteAppSessionId && (
+        <Suspense fallback={null}>
+          <RemoteHostLabel appSessionId={remoteAppSessionId} />
+        </Suspense>
+      )}
     </div>
   );
 }

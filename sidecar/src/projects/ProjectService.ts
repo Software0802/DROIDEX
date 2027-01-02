@@ -114,14 +114,16 @@ import { ProjectMemoryStore, type ProjectMemoryLibrary } from './ProjectMemorySt
 import {
   applyGateAnswerToRecord,
   areTaskBoundConditionsSatisfied,
-  buildFinishedWorkerStartTasks,
+  buildFinishedWorkerStartRecord,
   buildNextWakesList,
   buildFailureOffer,
   buildPendingWorkerStart,
   buildProjectDetail,
   buildProjectOverview,
   buildStorageDiagnostics,
+  buildUnsettledWorkerStart,
   buildUpdatedConditionsWithRevision,
+  buildWorkerFailure,
   checkPlanEdits,
   checkReview,
   conditionRevisionHighWater,
@@ -136,6 +138,7 @@ import {
   ownsGate,
   projectView,
   queuedWorkers,
+  readyQueuedWorkerIds,
   reconcileRecordsOnOpen,
   reconcileTasks,
   reconcileWaiting,
@@ -157,6 +160,7 @@ import {
   type Gate,
   type ProjectServiceInspection,
   type ProjectStorageDiagnostics,
+  type ReleaseWorkerOptions,
   type WorkerAdmission,
   type WorkerLaunchInput,
 } from './projectStateHelpers.js';
@@ -178,6 +182,7 @@ export type {
 };
 import { createIntegrationWorkspace, removeThreadWorkspace } from './threadWorkspace.js';
 import { measureWorkerChanges, workerDiff } from './workerDiff.js';
+import { WorkerStart } from './workerStart.js';
 import type {
   AcceptanceCondition,
   ContributorIdentity,
@@ -206,7 +211,7 @@ import type {
   UserDecision,
   WakeRequest,
   WorkerRequest,
-  WorktreeRegistration,
+  WorkerFailure,
   WorkerReportFollowUp,
   StopsChange,
 } from './types.js';
@@ -301,14 +306,7 @@ export class ProjectService {
   private readonly startingIds = new Map<string, Set<string>>();
   private readonly autoFixSlots = new Map<string, string>();
   /** This process's worker starts by assignment; a pending start missing here was left by an earlier run. */
-  private readonly starting = new Map<
-    string,
-    {
-      status: 'starting' | 'accepted' | 'refused';
-      removeUnstartedWorktree?: () => Promise<void>;
-      worktreeRegistration?: WorktreeRegistration;
-    }
-  >();
+  private readonly starting = new Map<string, WorkerStart>();
   /** Wakes the lead was sent. One whose removal failed to save stays here, so it is never sent again. */
   private readonly sentWakes = new Set<string>();
   private readonly claimedWakeIds = new Map<string, Map<string, 'live' | 'retired'>>();
@@ -2063,7 +2061,7 @@ export class ProjectService {
       });
       return {
         ...admission,
-        ...(await this.bindWorker(withRoute(next, taskId, bound.id, launch.route), taskId, bound, {
+        ...(await this.bindWorker(next, taskId, bound, {
           ...launch,
           checkCurrent: checkWithRules,
         })),
@@ -2103,11 +2101,11 @@ export class ProjectService {
       ...(nextBasis !== undefined && { previousBasis: currentTask?.basis ?? [] }),
       briefVersion: fileVersion(brief),
     });
-    const cleanup = {
-      removeUnstartedWorktree: launch.removeUnstartedWorktree,
-      ...(launch.worktreeRegistration ? { worktreeRegistration: launch.worktreeRegistration } : {}),
-    };
-    this.starting.set(assignmentId, { ...cleanup, status: 'starting' });
+    if (launch.route) bound.pendingStart.previousRoute = record.dispatch?.routes[workerId] ?? null;
+    if (launch.rework) bound.pendingStart.rework = true;
+    record = withRoute(record, taskId, workerId, launch.route);
+    const start = new WorkerStart(launch.removeUnstartedWorktree, launch.worktreeRegistration);
+    this.starting.set(assignmentId, start);
     try {
       await this.replace(
         {
@@ -2122,13 +2120,15 @@ export class ProjectService {
       );
     } catch (error) {
       this.starting.delete(assignmentId);
+      start.complete(false);
       throw error;
     }
     try {
       await this.folder.write(projectId, path, brief, launch.baseVersion, launch.checkCurrent);
       await this.folder.write(projectId, canonical, brief, latest?.version, launch.checkCurrent);
     } catch (error) {
-      this.starting.set(assignmentId, { ...cleanup, status: 'refused' });
+      start.status = 'refused';
+      start.complete(false);
       await this.finishWorkerStart(this.record(projectId), taskId, bound, false);
       throw error;
     }
@@ -2139,7 +2139,7 @@ export class ProjectService {
           latest && workersOf(latest.tasks).find((w) => w.assignmentId === assignmentId);
         if (!latest || !worker?.pendingStart) {
           this.starting.delete(assignmentId);
-          return;
+          return false;
         }
         if (outcome === 'unknown') {
           this.starting.delete(assignmentId);
@@ -2149,13 +2149,27 @@ export class ProjectService {
             worker,
             unsettledStartText(taskId, worker.id, worker.title),
           );
-          return;
+          return false;
         }
+        start.status = outcome;
         const accepted = outcome === 'accepted';
-        this.starting.set(assignmentId, { ...cleanup, status: outcome });
         await this.finishWorkerStart(latest, taskId, worker, accepted);
-      });
+        return accepted;
+      }).then(
+        (confirmed) => {
+          start.complete(confirmed);
+        },
+        (error: unknown) => {
+          start.complete(false);
+          throw error;
+        },
+      );
     return { brief: briefForStart(storedBrief, record.tasks), settle };
+  }
+
+  workerStartConfirmation(worker: ProjectWorker, signal?: AbortSignal) {
+    if (worker.pendingStart && worker.assignmentId)
+      return this.starting.get(worker.assignmentId)?.wait(signal);
   }
 
   assertWorkerSettled(worker: ProjectWorker) {
@@ -2163,6 +2177,7 @@ export class ProjectService {
   }
 
   assertWorkerMayEnd(worker: ProjectWorker) {
+    if (worker.failure || worker.pendingStart?.previous?.state === 'queued') return;
     if (!this.isInterruptedStart(worker)) this.assertWorkerSettled(worker);
   }
 
@@ -2230,20 +2245,8 @@ export class ProjectService {
     worker: ProjectWorker,
     text: string,
   ) {
-    const id = startItemId(worker);
-    if (record.waiting.some((item) => item.id === id)) return;
-    const item: ProjectWaiting = {
-      id,
-      kind: 'failure',
-      taskId,
-      workerId: worker.id,
-      text,
-      options: [],
-      createdAt: this.now(),
-    };
-    await this.writeLeadAfter(
-      await this.replace({ ...record, waiting: [...record.waiting, item] }),
-    );
+    const next = buildUnsettledWorkerStart(record, taskId, worker, text, this.now());
+    if (next) await this.writeLeadAfter(await this.replace(next));
   }
 
   private async finishWorkerStart(
@@ -2266,32 +2269,19 @@ export class ProjectService {
       await restore(`${workerFolder(taskId, worker.id)}/BRIEF.md`, previousBrief);
       briefFromRestored = await restore(`tasks/${taskId}/BRIEF.md`, previousCanonical);
     }
-    const { tasks } = buildFinishedWorkerStartTasks({
-      tasks: record.tasks,
+    const attempt = worker.assignmentId ? this.starting.get(worker.assignmentId) : undefined;
+    const registration = admitted
+      ? (attempt?.worktreeRegistration ?? precedingRegistration(record, taskId, worker))
+      : undefined;
+    const next = buildFinishedWorkerStartRecord(record, {
       taskId,
       worker,
       admitted,
       briefFromRestored,
       now: this.now(),
+      registration,
     });
-    const attempt = worker.assignmentId ? this.starting.get(worker.assignmentId) : undefined;
-    const reg =
-      admitted && (attempt?.worktreeRegistration ?? precedingRegistration(record, taskId, worker));
-    const worktreeRegistrations = reg
-      ? [
-          ...(record.worktreeRegistrations ?? []).filter(
-            (item) => item.canonicalPath !== reg.canonicalPath,
-          ),
-          { ...reg, assignmentId: worker.assignmentId },
-        ]
-      : record.worktreeRegistrations;
-    await this.writeLeadAfter(
-      await this.replace({
-        ...record,
-        tasks,
-        ...(worktreeRegistrations ? { worktreeRegistrations } : {}),
-      }),
-    );
+    await this.writeLeadAfter(await this.replace(next));
     if (worker.assignmentId) {
       this.starting.delete(worker.assignmentId);
       if (!admitted) await attempt?.removeUnstartedWorktree?.();
@@ -2318,14 +2308,24 @@ export class ProjectService {
   }
 
   readyQueuedWorkers(projectId: string): string[] {
-    const record = this.find(projectId);
-    if (!record || record.archivedAt !== undefined) return [];
-    return queuedWorkers(
-      record.tasks.filter(
-        (task) => !task.pendingQuestion && !isBlocked(record.tasks, task, record.conditions),
-      ),
-      true,
-    );
+    return readyQueuedWorkerIds(this.find(projectId));
+  }
+
+  setWorkerFailure(
+    projectId: string,
+    taskId: string,
+    expected: ProjectWorker,
+    failure: WorkerFailure | undefined,
+    isCurrent: () => boolean,
+  ): Promise<ProjectWorker | undefined> {
+    return this.change(async () => {
+      const next = buildWorkerFailure(this.find(projectId), taskId, expected, failure);
+      if (!next || !isCurrent()) return undefined;
+      await this.replace(next.record, () => {
+        if (!isCurrent()) throw new Error('The worker changed.');
+      });
+      return next.worker;
+    });
   }
 
   releaseWorker(
@@ -2333,7 +2333,7 @@ export class ProjectService {
     workerId: string,
     state: 'paused' | 'done' | 'stopped',
     ended?: ProjectWorker,
-    { checkCurrent, pauseReason }: { checkCurrent?: () => void; pauseReason?: string } = {},
+    { checkCurrent, pauseReason, preserveFailure, onRelease }: ReleaseWorkerOptions = {},
   ): Promise<string[]> {
     return this.change(async () => {
       checkCurrent?.();
@@ -2344,18 +2344,20 @@ export class ProjectService {
         (!worker ||
           worker.assignmentId !== ended.assignmentId ||
           worker.appSessionId !== ended.appSessionId ||
-          (!holdsSlot(worker) && worker.state !== 'queued'))
+          (!holdsSlot(worker) && worker.state !== 'queued' && !worker.failure))
       )
         return [];
       if (!record || !worker) throw new Error(`${workerId} is not in this Project's plan.`);
       this.assertWorkerMayEnd(worker);
       const tasks = mapWorkers(record.tasks, (w) =>
-        w === worker ? releasedWorker(w, state, pauseReason) : w,
+        w === worker ? releasedWorker(w, state, pauseReason, preserveFailure) : w,
       );
       const waiting = record.waiting.filter((item) => item.id !== startItemId(worker));
       const inbox = record.inbox.filter((wake) => wake.id !== worker.pendingQuestion?.requestId);
       const next = { ...record, tasks, waiting, inbox };
-      await this.writeLeadAfter(await this.replace(next, checkCurrent));
+      await this.writeLeadAfter(
+        await this.replace(onRelease ? onRelease(next) : next, checkCurrent),
+      );
       return this.readyQueuedWorkers(projectId);
     });
   }
@@ -2911,6 +2913,8 @@ export class ProjectService {
       if (
         !task ||
         worker?.appSessionId !== rescue.workerAppSessionId ||
+        (rescue.workerAssignmentId !== undefined &&
+          worker.assignmentId !== rescue.workerAssignmentId) ||
         holdsSlot(worker) ||
         worker.state === 'queued'
       )
@@ -2955,6 +2959,8 @@ export class ProjectService {
         !task ||
         rescue?.appSessionId !== rescuer.appSessionId ||
         edit.worker.appSessionId !== rescue.workerAppSessionId ||
+        (rescue.workerAssignmentId !== undefined &&
+          edit.worker.assignmentId !== rescue.workerAssignmentId) ||
         edit.worker.state !== 'paused'
       )
         throw new Error(`You are no longer the rescue agent on ${taskId}. Nothing was changed.`);
@@ -3318,12 +3324,13 @@ export class ProjectService {
     projectId: string,
     offer: Omit<Extract<ProjectWaiting, { kind: 'failure' }>, 'id' | 'kind' | 'createdAt'>,
     checkCurrent?: () => void,
+    clearWorkerRecovery = false,
   ): Promise<string> {
     return this.change(async () => {
       checkCurrent?.();
       const record = this.leadRecord(projectId);
       const id = randomUUID();
-      const next = buildFailureOffer(record, offer, id, this.now());
+      const next = buildFailureOffer(record, offer, id, this.now(), clearWorkerRecovery);
       await this.writeLeadAfter(await this.replace(next, checkCurrent));
       return id;
     });

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { passWelcome, setTheme, settle } from '../linux/app.mjs';
 import { prepareWalkCodex } from './walk-codex.mjs';
@@ -274,3 +275,98 @@ test('a Project member sign-in request explains the step and stops on denial', a
     await app.close();
   }
 });
+
+// Seed only the isolated test profile, before its sidecar starts. The real
+// Project service then reads these records and makes the dispatch itself.
+const performanceCases = [
+  { name: 'nine records', a: [0, 9], b: [7, 10], chosen: 'Walk' },
+  { name: 'ten records and twenty points', a: [5, 10], b: [7, 10], chosen: 'Walk B', evidence: '7/10 records versus 5/10' },
+  { name: 'nineteen points', a: [50, 100], b: [69, 100], chosen: 'Walk' },
+  { name: 'twenty points', a: [50, 100], b: [70, 100], chosen: 'Walk B', evidence: '70/100 records versus 50/100' },
+  { name: 'allowance is not room', a: [5, 10], b: [7, 10], limited: true, chosen: 'Walk' },
+];
+
+function seedPerformance(profile, repo, sample, scratch) {
+  const fixture = join(scratch, 'seed-performance.mjs');
+  const service = new URL('../../sidecar/src/projects/ProjectService.ts', import.meta.url).href;
+  const library = new URL('../../sidecar/src/library/LibraryService.ts', import.meta.url).href;
+  writeFileSync(fixture, `
+import { ProjectService } from ${JSON.stringify(service)};
+import { LibraryService } from ${JSON.stringify(library)};
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const [profile, repo, sampleJson] = process.argv.slice(2);
+const sample = JSON.parse(sampleJson);
+const root = join(profile, 'projects');
+const projects = await ProjectService.open(root, () => {});
+const project = await projects.create({ name: 'Windows performance dispatch', goal: 'Windows performance dispatch', cwd: repo, lead: { provider: 'codex', modelId: 'gpt-walk' } });
+const routes = {};
+const entries = [];
+let next = 100;
+const at = Date.now() - 10000;
+for (const [model, [success, total]] of [['gpt-walk', sample.a], ['gpt-walk-b', sample.b]]) {
+  for (let i = 0; i < total; i += 1) {
+    const workerId = 'W' + String(next++);
+    routes[workerId] = { kind: 'implement', level: 'medium', levelBy: 'lead', levelWhy: 'Synthetic normal work.', model, modelBy: 'level', modelWhy: 'Synthetic route.', others: [], unplaced: 0, at };
+    entries.push({ runKey: 'synthetic:' + workerId, lastSettlementKey: 'done:' + workerId, role: 'worker', taskId: 'T1', workerId, taskTitle: 'Synthetic task', workKind: 'implement', difficulty: { scope: null, crossProcess: null, unknown: null, risk: null }, agent: 'codex', model, effort: 'medium', startedAt: at + 1, endedAt: at + 2, waitMs: 0, activeMs: 1, outcome: i < success ? 'success' : 'failed', reworkCount: 0, mistakes: [] });
+  }
+}
+await projects.replace({ ...projects.leadRecord(project.id), dispatch: { routes, stops: [] } });
+const lib = new LibraryService(profile);
+lib.setMetaKey('model_benchmark:ledger:' + project.id, JSON.stringify({ version: 1, projectId: project.id, projectTitle: 'Windows performance dispatch', updatedAt: at, entries }));
+lib.close();
+mkdirSync(root, { recursive: true });
+writeFileSync(join(root, 'dispatch.json'), JSON.stringify({ own: true, review: false, levels: { premium: [], high: [], medium: ['codex/gpt-walk', 'codex/gpt-walk-b'], low: [] }, seen: ['codex/gpt-walk', 'codex/gpt-walk-b'] }));
+await projects.queueWake(project.id, { kind: 'message', text: 'Windows performance dispatch', messageId: 'synthetic-goal' });
+`);
+  execFileSync(process.execPath, ['--import', pathToFileURL(resolve('node_modules/tsx/dist/loader.mjs')).href, fixture, profile, repo, JSON.stringify(sample)], {
+    cwd: resolve('.'),
+    env: { ...process.env, HOME: scratch, USERPROFILE: scratch, DROIDEX_USER_DATA_DIR: profile, DROIDEX_DATA_ROOT: join(scratch, 'dedicated') },
+    encoding: 'utf8', timeout: 60_000, windowsHide: true,
+  });
+}
+
+for (const sample of performanceCases) {
+  test(`Windows dispatch rationale: ${sample.name}`, async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX performance-'));
+    const repo = join(scratch, 'repo');
+    const home = join(scratch, 'codex');
+    const profile = join(scratch, 'profile');
+    const shim = prepareWalkCodex(home, repo);
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');
+    git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
+    git(repo, 'commit', '--allow-empty', '-m', 'First commit');
+    writeFileSync(join(home, 'walk-performance.json'), JSON.stringify(sample));
+    seedPerformance(profile, repo, sample, scratch);
+    const app = await electron.launch({
+      args: [resolve('electron/main.cjs')],
+      env: { ...process.env, HOME: scratch, USERPROFILE: scratch, CODEX_PATH: shim, DROIDEX_USER_DATA_DIR: profile, DROIDEX_DATA_ROOT: join(scratch, 'dedicated'), DROIDEX_WINDOWS_CODEX_HOME: home, DROIDEX_WINDOWS_CODEX_OFFLINE: '1', BRIDGE_PORT: '0' },
+    });
+    try {
+      await app.evaluate(({ dialog }) => {
+        const show = dialog.showMessageBox.bind(dialog);
+        dialog.showMessageBox = (...args) => args.at(-1)?.buttons?.join('|') === 'Cancel|Quit'
+          ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(...args);
+      });
+      const page = await app.firstWindow();
+      page.setDefaultTimeout(30_000);
+      await passWelcome(page);
+      await expect.poll(() => recorded(home).some(({ tool, result }) => tool === 'start_agent' && result?.success), { timeout: 90_000 }).toBe(true);
+      await page.getByTestId('sidebar-project').filter({ hasText: 'Windows performance dispatch' }).click();
+      await page.getByRole('button', { name: 'Project options', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Settings…', exact: true }).click();
+      const rationale = page.getByTestId('project-routing-rationale');
+      const toggle = rationale.getByText('Routing rationale', { exact: true });
+      await toggle.click();
+      await toggle.click();
+      const dispatch = rationale.locator('li').filter({ hasText: 'Performance worker' }).first();
+      await expect(dispatch.getByText(new RegExp(` · ${sample.chosen}$`))).toBeVisible();
+      if (sample.evidence) await expect(dispatch.getByText(sample.evidence, { exact: false })).toBeVisible();
+      else await expect(dispatch.getByText('completion without rework', { exact: false })).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath('dispatch-rationale.png') });
+    } finally {
+      await app.close();
+    }
+  });
+}

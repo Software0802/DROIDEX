@@ -227,6 +227,7 @@ export interface PrCommit {
 export interface PullRequestDetail extends PullRequest {
   body: string;
   commits: PrCommit[];
+  headRefOid?: string | null;
 }
 
 export type PrMergeMethod = 'merge' | 'squash' | 'rebase';

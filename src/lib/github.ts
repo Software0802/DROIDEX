@@ -202,6 +202,7 @@ export async function mergePullRequest(
   dir: string,
   prNumber: number,
   method: PrMergeMethod,
+  expectedHeadSha?: string,
 ): Promise<PrMergeResult> {
   const api = githubApi();
   // Without a repository directory gh would act on the Electron process's own
@@ -213,8 +214,10 @@ export async function mergePullRequest(
       message: 'Merging a pull request is available in the desktop app.',
     };
   }
+  const options =
+    expectedHeadSha === undefined ? { prNumber, method } : { prNumber, method, expectedHeadSha };
   try {
-    return await api.githubMergePr(dir, { prNumber, method });
+    return await api.githubMergePr(dir, options);
   } catch {
     return { ok: false, reason: 'error', message: 'Could not merge pull request' };
   }

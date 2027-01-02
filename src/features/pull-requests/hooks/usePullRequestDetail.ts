@@ -20,6 +20,7 @@ import type {
 } from '../../../types/vcs';
 import {
   initialPrDetailState,
+  isPrDiffStale,
   reducePrDetail,
   type MetaSuccessFields,
   type PrDetailState,
@@ -64,6 +65,14 @@ export function prevForSettledMeta(
   return live.cwd === cwd && live.number === number ? live : initialPrDetailState;
 }
 
+export function resolveDiffHeadSha(
+  hasViewMetaRequest: boolean,
+  viewMetaHeadSha: string | null,
+  fallbackHeadSha: string | null,
+): string | null {
+  return hasViewMetaRequest ? viewMetaHeadSha : fallbackHeadSha;
+}
+
 function resolveMeta(
   generation: number,
   results: {
@@ -84,6 +93,7 @@ function resolveMeta(
       generation,
       body: viewed ? viewed.body : prev.body,
       commits: viewed ? viewed.commits : prev.commits,
+      headSha: viewed ? (viewed.headRefOid ?? null) : prev.headSha,
       checks: checksRes.ok ? checksRes.checks : prev.checks,
       comments: commentsRes.ok ? commentsRes.comments : prev.comments,
       checksError: sectionError(
@@ -128,20 +138,21 @@ export function usePullRequestDetail(
   const metaBackoffUntilRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const prRef = useRef(pr);
+  prRef.current = pr;
 
   const loadMeta = useCallback(
-    (userInitiated: boolean) => {
-      if (!cwd || number == null || !active) return;
+    (
+      userInitiated: boolean,
+    ): Promise<{ metaRequest: number; headRefOid: string | null } | null> => {
+      if (!cwd || number == null || !active) return Promise.resolve(null);
       const generation = generationRef.current;
       metaRequestRef.current += 1;
       const request = metaRequestRef.current;
       metaInFlightRef.current = true;
       if (userInitiated) dispatch({ type: 'meta-start', generation });
-      void Promise.all([
-        viewPullRequest(cwd, number),
-        getPrChecks(cwd, number),
-        getPrComments(cwd, number),
-      ])
+      const viewPromise = viewPullRequest(cwd, number);
+      void Promise.all([viewPromise, getPrChecks(cwd, number), getPrComments(cwd, number)])
         .then(([viewRes, checksRes, commentsRes]) => {
           if (viewRes.ok) {
             metaFailuresRef.current = 0;
@@ -172,33 +183,54 @@ export function usePullRequestDetail(
         .finally(() => {
           if (request === metaRequestRef.current) metaInFlightRef.current = false;
         });
+      return viewPromise
+        .then((viewRes) =>
+          viewRes.ok && viewRes.pr
+            ? { metaRequest: request, headRefOid: viewRes.pr.headRefOid ?? null }
+            : null,
+        )
+        .catch(() => null);
     },
     [active, cwd, number],
   );
 
-  const loadDiffNow = useCallback(() => {
-    if (!cwd || number == null) return;
-    const generation = generationRef.current;
-    diffRequestRef.current += 1;
-    const request = diffRequestRef.current;
-    dispatch({ type: 'diff-request', generation });
-    void getPullRequestDiff(cwd, number).then((result) => {
-      if (generation !== generationRef.current || request !== diffRequestRef.current) return;
-      if (result.ok) {
-        dispatch({ type: 'diff-success', generation, diff: result.diff });
-        return;
-      }
-      dispatch({
-        type: 'diff-failure',
-        generation,
-        message: prActionError(result.message, 'Could not load pull request diff'),
+  const loadDiffNow = useCallback(
+    (viewMetaPromise?: Promise<{ metaRequest: number; headRefOid: string | null } | null>) => {
+      if (!cwd || number == null) return;
+      const generation = generationRef.current;
+      diffRequestRef.current += 1;
+      const request = diffRequestRef.current;
+      const fallbackHeadSha = stateRef.current.headSha ?? prRef.current?.headRefOid ?? null;
+      dispatch({ type: 'diff-request', generation });
+      void Promise.all([
+        getPullRequestDiff(cwd, number),
+        viewMetaPromise ?? Promise.resolve(null),
+      ]).then(([result, viewMeta]) => {
+        if (generation !== generationRef.current || request !== diffRequestRef.current) return;
+        if (result.ok) {
+          const headSha = resolveDiffHeadSha(
+            Boolean(viewMetaPromise),
+            viewMeta?.headRefOid ?? null,
+            fallbackHeadSha,
+          );
+          const syncHead = viewMeta !== null && viewMeta.metaRequest === metaRequestRef.current;
+          dispatch({ type: 'diff-success', generation, diff: result.diff, headSha, syncHead });
+          return;
+        }
+        dispatch({
+          type: 'diff-failure',
+          generation,
+          message: prActionError(result.message, 'Could not load pull request diff'),
+        });
       });
-    });
-  }, [cwd, number]);
+    },
+    [cwd, number],
+  );
 
   useLayoutEffect(() => {
     dispatch({ type: 'bind', cwd, number });
     generationRef.current += 1;
+    prRef.current = null;
     setPr(null);
     setMerging(false);
   }, [cwd, number]);
@@ -206,7 +238,7 @@ export function usePullRequestDetail(
   useLayoutEffect(() => {
     if (!active || !cwd || number == null) return;
     dispatch({ type: 'meta-start', generation: generationRef.current });
-    loadMeta(false);
+    void loadMeta(false);
   }, [active, cwd, loadMeta, number]);
 
   useEffect(() => {
@@ -214,7 +246,7 @@ export function usePullRequestDetail(
     const tick = () => {
       if (document.hidden || metaInFlightRef.current) return;
       if (Date.now() < metaBackoffUntilRef.current) return;
-      loadMeta(false);
+      void loadMeta(false);
     };
     const interval = window.setInterval(tick, POLL_MS);
     document.addEventListener('visibilitychange', tick);
@@ -230,8 +262,8 @@ export function usePullRequestDetail(
   }, [cwd, loadDiff, loadDiffNow, number, state.diffRequested]);
 
   const refresh = useCallback(() => {
-    loadMeta(true);
-    if (stateRef.current.diffRequested) loadDiffNow();
+    const viewMetaPromise = loadMeta(true);
+    if (stateRef.current.diffRequested) loadDiffNow(viewMetaPromise);
   }, [loadDiffNow, loadMeta]);
 
   const submitComment = useCallback(
@@ -246,7 +278,7 @@ export function usePullRequestDetail(
         return result;
       }
       toast.success(successMessage);
-      if (generation === generationRef.current) loadMeta(false);
+      if (generation === generationRef.current) void loadMeta(false);
       return result;
     },
     [cwd, loadMeta, number],
@@ -261,13 +293,19 @@ export function usePullRequestDetail(
         return { ok: false, reason: 'error', message: 'Could not merge pull request' };
       }
       const generation = generationRef.current;
+      const expectedHeadSha =
+        stateRef.current.diffHeadSha ??
+        stateRef.current.headSha ??
+        prRef.current?.headRefOid ??
+        undefined;
       setMerging(true);
-      const result = await mergePullRequest(cwd, number, method);
+      const result = await mergePullRequest(cwd, number, method, expectedHeadSha);
       if (result.ok) toast.success(`Pull request #${String(number)} merged`);
       else toast.error(prActionError(result.message, 'Could not merge pull request'));
       if (generation === generationRef.current) {
         setMerging(false);
-        if (result.ok) loadMeta(true);
+        if (result.ok) void loadMeta(true);
+        else if (result.reason === 'stale_head') void loadMeta(false);
       }
       return result;
     },
@@ -286,6 +324,7 @@ export function usePullRequestDetail(
     diff: state.diff,
     diffError: state.diffError,
     diffRequested: state.diffRequested,
+    diffStale: isPrDiffStale(state),
     loading: state.loading,
     loaded: state.loaded,
     merging,

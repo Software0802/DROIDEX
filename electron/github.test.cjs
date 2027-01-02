@@ -5,11 +5,13 @@ const { PassThrough } = require('node:stream');
 const {
   authenticate,
   cancelSetup,
+  commitSha,
   install,
   isGithubDeviceUrl,
   mergePr,
   normalizePr,
   prSelector,
+  viewPr,
 } = require('./github.cjs');
 const { runSetupFile } = require('./githubSetup.cjs');
 
@@ -290,6 +292,103 @@ test('mergePr passes the chosen strategy to gh and reports its refusal', async (
     ghResult({ code: 1, spawnFailed: true }),
   );
   assert.deepEqual(missingGh, { ok: false, reason: 'gh_unavailable' });
+});
+
+test('commitSha accepts only full hex SHA-1 or SHA-256 commit OIDs', () => {
+  const sha1 = 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678';
+  const sha256 = '0123456789abcdef'.repeat(4);
+  assert.equal(commitSha(sha1), sha1.toLowerCase());
+  assert.equal(commitSha(sha256), sha256);
+  for (const value of [
+    null,
+    undefined,
+    '',
+    'abc1234',
+    '--repo=evil/repo',
+    '--match-head-commit',
+    `${sha1.slice(0, 39)}g`,
+    `${sha1}0`,
+    ` ${sha1}`,
+    `${sha1} `,
+    123456,
+  ]) {
+    assert.equal(commitSha(value), null, String(value));
+  }
+});
+
+test('mergePr validates expectedHeadSha before spawning gh and passes --match-head-commit', async () => {
+  const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+  let spawned = false;
+  const rejectRunner = async () => {
+    spawned = true;
+    return ghResult();
+  };
+  for (const badSha of ['', '--repo=evil/repo', 'not-a-sha', 'abc1234', `${sha}0`, 42]) {
+    assert.deepEqual(
+      await mergePr(
+        '/repo',
+        { prNumber: 12, method: 'squash', expectedHeadSha: badSha },
+        rejectRunner,
+      ),
+      {
+        ok: false,
+        reason: 'invalid_head_sha',
+        message: 'Could not verify the reviewed commit. Refresh the diff before merging.',
+      },
+      String(badSha),
+    );
+  }
+  assert.equal(spawned, false);
+
+  const calls = [];
+  const ok = await mergePr(
+    '/repo',
+    { prNumber: 12, method: 'squash', expectedHeadSha: sha.toUpperCase() },
+    async (_cwd, args) => {
+      calls.push(args);
+      return ghResult();
+    },
+  );
+  assert.deepEqual(ok, { ok: true });
+  assert.deepEqual(calls[0], ['pr', 'merge', '--squash', '--match-head-commit', sha, '--', '12']);
+
+  const stale = await mergePr(
+    '/repo',
+    { prNumber: 12, method: 'squash', expectedHeadSha: sha },
+    async () =>
+      ghResult({
+        code: 1,
+        stderr: 'GraphQL: Head branch was modified. Review and try the merge again.\n',
+      }),
+  );
+  assert.deepEqual(stale, {
+    ok: false,
+    reason: 'stale_head',
+    message: 'New commits arrived — refresh the diff before merging.',
+  });
+});
+
+test('viewPr requests headRefOid and normalizes it', async () => {
+  const sha = 'F0E1D2C3B4A5968778695A4B3C2D1E0F12345678';
+  const calls = [];
+  const res = await viewPr('/repo', { prNumber: 12 }, async (_cwd, args) => {
+    calls.push(args);
+    return ghResult({
+      stdout: JSON.stringify({
+        number: 12,
+        title: 'Test',
+        state: 'OPEN',
+        url: 'https://github.com/org/repo/pull/12',
+        body: 'hi',
+        commits: [],
+        headRefOid: sha,
+      }),
+    });
+  });
+  assert.equal(calls[0][2], '--json');
+  assert.match(calls[0][3], /(?:^|,)headRefOid(?:,|$)/);
+  assert.equal(res.ok, true);
+  assert.equal(res.pr?.headRefOid, sha.toLowerCase());
 });
 
 test('normalizePr keeps a queued re-run pending and never merges two checks into one key', () => {

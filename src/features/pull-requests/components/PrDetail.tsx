@@ -10,6 +10,7 @@ import { DiffListSkeleton } from '../../../components/environment/DiffFileSectio
 import { ChatGitHubRepoContext } from '../../../components/linkActions';
 import { Button } from '../../../components/ui/Button';
 import { EmptyState } from '../../../components/ui/EmptyState';
+import { Notice } from '../../../components/ui/Notice';
 import { EASE_SMOOTH_OUT } from '../../../lib/motion';
 import { openExternal } from '../../../lib/onboarding';
 import type { PrComment, PullRequest } from '../../../types/vcs';
@@ -39,6 +40,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 function CodePane({
   diff,
   diffError,
+  diffStale,
   url,
   cwd,
   number,
@@ -49,6 +51,7 @@ function CodePane({
 }: {
   diff: string | null;
   diffError: string | null;
+  diffStale: boolean;
   url: string | undefined;
   cwd: string;
   number: number;
@@ -90,17 +93,26 @@ function CodePane({
   }
   if (diff !== null) {
     return (
-      <PrDiff
-        // Notes being edited, folds and the tree filter all belong to one pull
-        // request; a remount drops them in the same commit as the switch.
-        key={`${cwd}#${String(number)}`}
-        diff={diff}
-        cwd={cwd}
-        number={number}
-        comments={comments}
-        compact={compact}
-        onSendReview={onSendReview}
-      />
+      <div className="relative h-full min-h-0">
+        {diffStale ? (
+          <div className="pointer-events-none absolute inset-x-3 top-12 z-20 flex justify-center">
+            <Notice action={{ label: 'Refresh', onClick: onRetry }}>
+              New commits arrived. Refresh the diff to review them.
+            </Notice>
+          </div>
+        ) : null}
+        <PrDiff
+          // Notes being edited, folds and the tree filter all belong to one pull
+          // request; a remount drops them in the same commit as the switch.
+          key={`${cwd}#${String(number)}`}
+          diff={diff}
+          cwd={cwd}
+          number={number}
+          comments={comments}
+          compact={compact}
+          onSendReview={onSendReview}
+        />
+      </div>
     );
   }
   return (
@@ -336,6 +348,7 @@ export function PrDetail({
                 <CodePane
                   diff={detail.diff}
                   diffError={detail.diffError}
+                  diffStale={detail.diffStale}
                   url={headerPr?.url}
                   cwd={cwd}
                   number={number}

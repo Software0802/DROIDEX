@@ -180,3 +180,22 @@ test('writes refuse an empty directory instead of acting on the host process cwd
   assert.equal(commented, false);
   assert.equal(created, false);
 });
+
+test('mergePullRequest forwards expectedHeadSha when provided and omits it otherwise', async () => {
+  const calls: unknown[][] = [];
+  withBridge({
+    githubMergePr: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ ok: true });
+    },
+  });
+  const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+
+  assert.equal((await mergePullRequest('/repo', 12, 'squash', sha)).ok, true);
+  assert.equal((await mergePullRequest('/repo', 12, 'rebase')).ok, true);
+
+  assert.deepEqual(calls, [
+    ['/repo', { prNumber: 12, method: 'squash', expectedHeadSha: sha }],
+    ['/repo', { prNumber: 12, method: 'rebase' }],
+  ]);
+});

@@ -69,6 +69,19 @@ function prSelector(value) {
   return /^[0-9]+$/.test(s) ? s : null;
 }
 
+// Strict full Git commit OID (SHA-1 or SHA-256). Anything else (including
+// values starting with `-` or truncated strings) is rejected before spawning gh.
+function commitSha(value) {
+  if (typeof value !== 'string') return null;
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(value) ? value.toLowerCase() : null;
+}
+
+function isStaleHeadMergeError(stderr) {
+  return /head branch was modified|expected head|head commit.*(?:does not match|mismatch|changed)/i.test(
+    String(stderr || ''),
+  );
+}
+
 async function available(options = {}) {
   const runGh = options.runGh || gh;
   const resolveBrew = options.resolveBrew || githubSetup.resolveBrewExecutable;
@@ -355,7 +368,7 @@ async function viewPr(dir, { prNumber } = {}, runGh = gh) {
     'pr',
     'view',
     '--json',
-    `${PR_FIELDS},body,commits`,
+    `${PR_FIELDS},body,commits,headRefOid`,
     '--',
     selector,
   ]);
@@ -371,6 +384,7 @@ async function viewPr(dir, { prNumber } = {}, runGh = gh) {
       ...normalizePr(raw),
       body: typeof raw.body === 'string' ? raw.body : '',
       commits: normalizePrCommits(raw.commits),
+      headRefOid: commitSha(raw.headRefOid),
     },
   };
 }
@@ -437,17 +451,41 @@ const MERGE_FLAGS = { merge: '--merge', squash: '--squash', rebase: '--rebase' }
 // Merging is irreversible from the app's side, so the strategy must be one gh
 // understands; passing an unknown method through would let gh fall back to its
 // interactive prompt and hang the invisible child process.
-async function mergePr(dir, { prNumber, method } = {}, runGh = gh) {
+async function mergePr(dir, { prNumber, method, expectedHeadSha } = {}, runGh = gh) {
   const selector = prSelector(prNumber);
   if (selector == null) return { ok: false, reason: 'missing_pr' };
   // Own-key only: an inherited name such as `toString` would otherwise resolve
   // to a truthy function and reach execFile in place of a flag string.
   const requested = String(method);
   if (!Object.hasOwn(MERGE_FLAGS, requested)) return { ok: false, reason: 'invalid_method' };
+  let headSha = null;
+  if (expectedHeadSha !== undefined && expectedHeadSha !== null) {
+    headSha = commitSha(expectedHeadSha);
+    if (headSha == null) {
+      return {
+        ok: false,
+        reason: 'invalid_head_sha',
+        message: 'Could not verify the reviewed commit. Refresh the diff before merging.',
+      };
+    }
+  }
   const flag = MERGE_FLAGS[requested];
-  const res = await runGh(dir, ['pr', 'merge', flag, '--', selector], { timeout: 60000 });
+  const args = ['pr', 'merge', flag];
+  if (headSha) args.push('--match-head-commit', headSha);
+  args.push('--', selector);
+  const res = await runGh(dir, args, { timeout: 60000 });
   if (res.spawnFailed) return { ok: false, reason: 'gh_unavailable' };
-  if (res.code !== 0) return { ok: false, reason: 'gh_error', message: res.stderr.trim() };
+  if (res.code !== 0) {
+    const stderr = String(res.stderr || '').trim();
+    if (isStaleHeadMergeError(stderr)) {
+      return {
+        ok: false,
+        reason: 'stale_head',
+        message: 'New commits arrived — refresh the diff before merging.',
+      };
+    }
+    return { ok: false, reason: 'gh_error', message: stderr };
+  }
   return { ok: true };
 }
 
@@ -473,8 +511,9 @@ module.exports = {
   // Shared with the conversation module, which runs its own gh queries.
   gh,
   parseJson,
-  // Exported for unit tests: the validation boundary for PR selectors.
+  // Exported for unit tests: validation boundaries for PR selectors and commit SHAs.
   prSelector,
+  commitSha,
   normalizePr,
   detectPr,
   listPrs,

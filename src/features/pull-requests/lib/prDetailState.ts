@@ -14,6 +14,8 @@ export interface PrDetailState {
   diff: string | null;
   diffError: string | null;
   diffRequested: boolean;
+  headSha: string | null;
+  diffHeadSha: string | null;
   loading: boolean;
   loaded: boolean;
 }
@@ -32,6 +34,8 @@ export const initialPrDetailState: PrDetailState = {
   diff: null,
   diffError: null,
   diffRequested: false,
+  headSha: null,
+  diffHeadSha: null,
   loading: false,
   loaded: false,
 };
@@ -40,6 +44,7 @@ export interface MetaSuccessFields {
   generation: number;
   body: string;
   commits: PrCommit[];
+  headSha?: string | null;
   checks: PrCheck[];
   comments: PrComment[];
   checksError: string | null;
@@ -52,8 +57,25 @@ export type PrDetailEvent =
   | { type: 'meta-start'; generation: number }
   | ({ type: 'meta-success' } & MetaSuccessFields)
   | { type: 'diff-request'; generation: number }
-  | { type: 'diff-success'; generation: number; diff: string }
+  | {
+      type: 'diff-success';
+      generation: number;
+      diff: string;
+      headSha?: string | null;
+      syncHead?: boolean;
+    }
   | { type: 'diff-failure'; generation: number; message: string };
+
+export function isPrDiffStale(
+  state: Pick<PrDetailState, 'diff' | 'diffHeadSha' | 'headSha'>,
+): boolean {
+  return (
+    state.diff !== null &&
+    state.diffHeadSha !== null &&
+    state.headSha !== null &&
+    state.diffHeadSha !== state.headSha
+  );
+}
 
 // Poll ticks rebuild every list from scratch even when nothing changed, and
 // downstream memos (diff wiring, the timeline) key on identity. Adopt the
@@ -103,6 +125,11 @@ export function reducePrDetail(state: PrDetailState, event: PrDetailEvent): PrDe
   }
   if (event.generation !== state.generation) return state;
   if (event.type === 'meta-success') {
+    const nextHeadSha = event.headSha === undefined ? state.headSha : event.headSha;
+    const diffHeadSha =
+      state.diff !== null && state.diffHeadSha === null && nextHeadSha !== null
+        ? nextHeadSha
+        : state.diffHeadSha;
     return {
       ...state,
       loading: false,
@@ -110,6 +137,8 @@ export function reducePrDetail(state: PrDetailState, event: PrDetailEvent): PrDe
       metaError: event.metaError ?? null,
       body: event.body,
       commits: sharedIfUnchanged(state.commits, event.commits),
+      headSha: nextHeadSha,
+      diffHeadSha,
       checks: sharedIfUnchanged(state.checks, event.checks),
       comments: sharedIfUnchanged(state.comments, event.comments),
       checksError: event.checksError,
@@ -118,7 +147,16 @@ export function reducePrDetail(state: PrDetailState, event: PrDetailEvent): PrDe
   }
   if (!state.diffRequested) return state;
   if (event.type === 'diff-success') {
-    return { ...state, diff: event.diff, diffError: null };
+    const nextDiffHeadSha =
+      event.headSha === undefined ? state.diffHeadSha : (event.headSha ?? state.diffHeadSha);
+    const nextHeadSha = event.syncHead && event.headSha != null ? event.headSha : state.headSha;
+    return {
+      ...state,
+      diff: event.diff,
+      diffError: null,
+      diffHeadSha: nextDiffHeadSha,
+      headSha: nextHeadSha,
+    };
   }
   return { ...state, diffError: event.message };
 }

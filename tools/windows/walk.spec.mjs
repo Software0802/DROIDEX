@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { passWelcome, settle } from '../linux/app.mjs';
+import { passWelcome, setTheme, settle } from '../linux/app.mjs';
 import { clickOnScreen } from './nativeWindowsEvents.cjs';
 import { prepareWalkCodex } from './walk-codex.mjs';
 import { prepareBotAutomationCodex } from './bot-automation-codex.mjs';
@@ -259,6 +259,91 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
           : undefined,
       })), null, 2,
     ));
+    await app.close();
+  }
+});
+
+test('a Project member sign-in request explains the step and stops on denial', async () => {
+  const testInfo = test.info();
+  const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX 登录走查-'));
+  const repo = join(scratch, '开发仓库');
+  const home = join(scratch, 'Codex 工具');
+  const profile = join(scratch, '桌面资料');
+  const shim = prepareWalkCodex(home, repo);
+  const env = { ...process.env, USERPROFILE: home, PATH: `${repo};${process.env.PATH}` };
+  writeFileSync(join(repo, 'gh.cmd'), [
+    '@echo off',
+    'if "%1"=="probe" (echo probe>"%USERPROFILE%\\gh-probe" & exit /b 0)',
+    'echo invoked>"%USERPROFILE%\\gh-sign-in-invoked"',
+    'exit /b 91',
+    '',
+  ].join('\r\n'));
+  execFileSync(process.env.ComSpec, ['/d', '/c', 'gh probe'], { cwd: repo, env, windowsHide: true });
+  expect(existsSync(join(home, 'gh-probe'))).toBe(true);
+  git(repo, 'init', '-b', 'main');
+  git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');
+  git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
+  git(repo, 'add', 'gh.cmd');
+  git(repo, 'commit', '-m', 'Synthetic fixture');
+  const app = await electron.launch({
+    args: [resolve('electron/main.cjs')],
+    env: {
+      ...env,
+      CODEX_PATH: shim,
+      DROIDEX_USER_DATA_DIR: profile,
+      DROIDEX_WINDOWS_CODEX_HOME: home,
+      DROIDEX_WINDOWS_CODEX_OFFLINE: '1',
+      BRIDGE_PORT: '0',
+    },
+  });
+  try {
+    await app.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBox.bind(dialog);
+      dialog.showMessageBox = (...args) =>
+        args.at(-1)?.buttons?.join('|') === 'Cancel|Quit'
+          ? Promise.resolve({ response: 1, checkboxChecked: false })
+          : show(...args);
+    });
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(30000);
+    await passWelcome(page);
+    await page.evaluate(() => {
+      for (const card of ['bot-welcome', 'bot', 'sign-ins', 'suggestions', 'remote-launch'])
+        localStorage.setItem(`droid-sidebar-card-seen:${card}`, '1');
+    });
+    await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox').first().fill('Windows sign-in approval walkthrough');
+    await dialog.getByPlaceholder('/path/to/repository').fill(repo);
+    await dialog.getByLabel('Goal').fill('Windows sign-in approval walkthrough. Check the synthetic approval.');
+    await page.getByRole('button', { name: 'Create project', exact: true }).click();
+    await page.getByRole('button', { name: 'Project options', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings…', exact: true }).click();
+    await page.getByRole('switch', { name: 'Unattended mode' }).click();
+    await page.keyboard.press('Escape');
+    const card = page.getByTestId('project-prompt');
+    await expect(card).toContainText('Wants to sign in to an account, which only you can allow.', { timeout: 60000 });
+    await expect(card).toContainText('gh auth login');
+    await expect.poll(() => recorded(home).some(({ signInRequest }) => signInRequest === 'gh auth login')).toBe(true);
+    for (const theme of ['Light', 'Dark']) {
+      await setTheme(page, theme);
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('Wants to sign in to an account, which only you can allow.');
+      await expect(card).toContainText('gh auth login');
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`sign-in-${theme.toLowerCase()}.png`) });
+    }
+    expect(existsSync(join(home, 'gh-sign-in-invoked'))).toBe(false);
+    await card.getByRole('button', { name: 'Deny', exact: true }).click();
+    await expect.poll(() => recorded(home).find(({ tool }) => tool === 'windows-sign-in')?.result?.decision).toBe('decline');
+    expect(existsSync(join(home, 'gh-sign-in-invoked'))).toBe(false);
+    writeFileSync(testInfo.outputPath('sign-in-result.json'), JSON.stringify({
+      requested: recorded(home).some(({ signInRequest }) => signInRequest === 'gh auth login'),
+      decision: recorded(home).find(({ tool }) => tool === 'windows-sign-in')?.result?.decision,
+      sentinelProbe: existsSync(join(home, 'gh-probe')),
+      sentinelInvoked: existsSync(join(home, 'gh-sign-in-invoked')),
+    }, null, 2));
+  } finally {
     await app.close();
   }
 });

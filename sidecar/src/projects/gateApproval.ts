@@ -61,6 +61,7 @@ export type ApprovalGate = 'none' | 'unreadable' | { kind: GateKind; detail: str
 /** A Project member is also held at a change beyond the folders it may change, by a file tool or a command. */
 export type MemberGate =
   | ApprovalGate
+  | { kind: 'sign-in'; detail: string }
   | { kind: 'outside-folders'; detail: string; command?: string | undefined };
 
 const userOnly = new Set([
@@ -321,7 +322,7 @@ export function memberGateContext(
   worktree: string,
   currentBranch: string | undefined,
   defaultBranch: string | undefined,
-): GateContext {
+): GateContext & { member: true } {
   return { worktree, member: true, currentBranch, defaultBranch, branchForDir: checkedOutBranch };
 }
 
@@ -347,16 +348,21 @@ export function blockedDuringAutoFix(approval: GateApproval, worktree: string): 
   });
 }
 
-export function classifyApproval(approval: GateApproval, context: GateContext): ApprovalGate {
+export function classifyApproval(
+  approval: GateApproval,
+  context: GateContext & { member: true },
+): MemberGate;
+export function classifyApproval(approval: GateApproval, context: GateContext): ApprovalGate;
+export function classifyApproval(approval: GateApproval, context: GateContext): MemberGate {
   if (requestsSandboxAccess(approval.request.kind, approval.request.raw)) return 'unreadable';
-  let result: ApprovalGate = 'none';
+  let result: MemberGate = 'none';
   for (const prompt of gatePrompts(approval)) {
     const { kind, reason } = classifyGatePrompt(prompt, {
       ...context,
       cwd: prompt.cwd ?? context.cwd,
     });
     if (kind === 'none') continue;
-    if (kind === 'sign-in') return 'unreadable';
+    if (kind === 'sign-in' && !context.member) return 'unreadable';
     if (kind === 'unreadable') {
       result = 'unreadable';
       continue;

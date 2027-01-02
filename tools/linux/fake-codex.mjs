@@ -194,6 +194,18 @@ async function lead(thread, text) {
   // The goal reaches a new Project's lead as the user's own message. Every wake
   // also explains that heading, in quotes, so only the heading itself counts.
   if (/^The user sent a message \(wake /m.test(text)) {
+    if (text.includes('Windows sign-in approval walkthrough')) {
+      writeFileSync(join(homedir(), 'walk-sign-in'), 'synthetic');
+      await call(thread, 'update_plan', {
+        reason: 'sign-in approval walkthrough',
+        tasks: [{ id: 'T1', title: 'Check sign-in approval', owner: 'Writer', order: 1, assumptions: [], done_when: 'The synthetic request is declined.', depends_on: [] }],
+      });
+      await call(thread, 'start_agent', {
+        task: 'T1', task_text: 'Request the synthetic sign-in approval.', may_touch: [],
+        kind: 'research', harness: 'codex', model: model.id,
+      });
+      return;
+    }
     const windows = text.includes('Windows Project walkthrough');
     const performanceWalk = text.includes('Windows performance dispatch');
     await call(thread, 'update_plan', {
@@ -255,6 +267,18 @@ async function exhaustAllowance(thread) {
 
 async function worker(thread) {
   while (existsSync(hold)) await sleep(500);
+  if (existsSync(join(homedir(), 'walk-sign-in'))) {
+    log({ signInRequest: 'gh auth login' });
+    await ask('item/commandExecution/requestApproval', {
+      threadId: thread.id,
+      turnId: thread.turnId,
+      itemId: 'windows-sign-in',
+      command: 'gh auth login',
+      reason: 'Synthetic sign-in approval',
+    }, 'windows-sign-in');
+    await call(thread, 'report', { status: 'done', message: 'The synthetic request is finished.' });
+    return;
+  }
   if (process.platform === 'win32' && !performance()) {
     const file = join(thread.cwd, 'walkthrough.mjs');
     writeFileSync(file, 'export const windowsWalkthrough = "已验收";\n', 'utf8');

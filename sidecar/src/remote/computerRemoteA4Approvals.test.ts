@@ -653,6 +653,8 @@ test('approval and question concurrency, expiry, forgery and high-risk gate pres
   qGate.release.resolve();
   const [qRemote, qLocal] = await qPromise;
   assert.equal(fake.questionCalls.length, 1);
+  // The host chat refuses an answer that does not name its question.
+  assert.match(JSON.stringify(fake.questionCalls[0]?.answers), /"question":"[^"]+"/);
   assert.equal([qRemote.applied, qLocal.applied].filter(Boolean).length, 1);
   assert.deepEqual(qRemote.settlement, qLocal.settlement);
 

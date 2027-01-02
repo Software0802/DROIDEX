@@ -1080,6 +1080,14 @@ export function createComputerApprovalHost(
       };
     }
 
+    // The host's own chat names each answer by the question it was asked.
+    const named = answers.map((answer) => {
+      const asked = record.questions.find((item) => item.index === answer.index);
+      if (!asked)
+        throw new ComputerApprovalError('interaction_rejected', 'The host rejected the answer.');
+      return { ...answer, question: asked.question };
+    });
+
     record.state = 'settling';
     const settlingPromise = (async (): Promise<RemoteInteractionSettlement> => {
       if (!options.backend.respondToQuestion) throw new Error('Question backend unavailable.');
@@ -1089,7 +1097,7 @@ export function createComputerApprovalHost(
             appSessionId,
             interactionRequestId,
             cancelled,
-            answers,
+            named,
             signal,
             caller.deviceId,
             caller.connectionId,

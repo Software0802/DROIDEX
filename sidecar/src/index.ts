@@ -112,6 +112,27 @@ function updateProjectKeepAwake(): void {
   projectKeepAwake = active;
   process.send?.({ type: 'project.keepAwake', isOn: active });
 }
+// Above the startup open below: bundled, a later `let` would reset the lease it took.
+let dedicatedRootLeaseReady: Promise<DedicatedRootLease> | null = null;
+
+/** Bots and Projects share the same dedicated root lease. */
+function ensureDedicatedRootLease(): Promise<DedicatedRootLease> {
+  if (!dedicatedRootLeaseReady) {
+    const opening = (async () => {
+      const { acquireDedicatedRootLock, resolveDedicatedRoot } =
+        await import('./dedicatedDir/index.js');
+      const userDataDir = droidexUserDataDir();
+      const resolution = resolveDedicatedRoot({ profileDir: userDataDir });
+      return acquireDedicatedRootLock(resolution);
+    })();
+    dedicatedRootLeaseReady = opening;
+    void opening.catch(() => {
+      if (dedicatedRootLeaseReady === opening) dedicatedRootLeaseReady = null;
+    });
+  }
+  return dedicatedRootLeaseReady;
+}
+
 function loadProjectRuntime(): Promise<{ projects: ProjectService; runtime: ProjectRuntime }> {
   projectRuntime ??= (async () => {
     const [
@@ -735,26 +756,6 @@ async function handleCanvasCommand(
   }
   const { bridge } = await loadCanvasSubsystem();
   return bridge.handle(command, pageId, respond);
-}
-
-let dedicatedRootLeaseReady: Promise<DedicatedRootLease> | null = null;
-
-/** Bots and Projects share the same dedicated root lease. */
-function ensureDedicatedRootLease(): Promise<DedicatedRootLease> {
-  if (!dedicatedRootLeaseReady) {
-    const opening = (async () => {
-      const { acquireDedicatedRootLock, resolveDedicatedRoot } =
-        await import('./dedicatedDir/index.js');
-      const userDataDir = droidexUserDataDir();
-      const resolution = resolveDedicatedRoot({ profileDir: userDataDir });
-      return acquireDedicatedRootLock(resolution);
-    })();
-    dedicatedRootLeaseReady = opening;
-    void opening.catch(() => {
-      if (dedicatedRootLeaseReady === opening) dedicatedRootLeaseReady = null;
-    });
-  }
-  return dedicatedRootLeaseReady;
 }
 
 let botDirManagerReady: Promise<BotDirectoryManager> | null = null;

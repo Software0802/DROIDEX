@@ -126,6 +126,34 @@ const invokeContract = [
     'window-appearance-set',
     { translucent: true, backgroundColor: '#0a0a0a' },
   ],
+  [
+    'setActiveProject',
+    ['11111111-1111-4111-8111-111111111111'],
+    'local-html-set-active-project',
+    { projectId: '11111111-1111-4111-8111-111111111111' },
+  ],
+  ['setActiveProject', [null], 'local-html-set-active-project', { projectId: null }],
+  [
+    'openLocalHtml',
+    [
+      {
+        url: 'file:///tmp/demo.html?seed=1#boss',
+        projectId: '11111111-1111-4111-8111-111111111111',
+        workspaceRoot: '/should-be-stripped',
+      },
+    ],
+    'open-local-html',
+    {
+      url: 'file:///tmp/demo.html?seed=1#boss',
+      projectId: '11111111-1111-4111-8111-111111111111',
+    },
+  ],
+  [
+    'openLocalHtml',
+    [{ url: 'file:///tmp/demo.html', accessToken: 'tok-123', extra: true }],
+    'open-local-html',
+    { url: 'file:///tmp/demo.html', accessToken: 'tok-123' },
+  ],
   ['getAppUpdate', [], 'app-update-get', undefined],
   ['checkAppUpdate', [true], 'app-update-check', true],
   ['downloadAppUpdate', [], 'app-update-download', undefined],

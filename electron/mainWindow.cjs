@@ -71,6 +71,7 @@ function createMainWindowController({
   closeRendererOwnedTerminals,
   forgetBrowserWatchers,
   forgetShownSimulators,
+  clearLocalHtmlProject = () => {},
   cleanupClosedWindow,
   attachPowerTier,
   getInitialWindowAppearance = defaultWindowAppearance,
@@ -197,6 +198,7 @@ function createMainWindowController({
       closeRendererOwnedTerminals();
       forgetBrowserWatchers();
       forgetShownSimulators();
+      clearLocalHtmlProject();
     };
 
     contents.on('did-finish-load', () => {

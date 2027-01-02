@@ -193,6 +193,20 @@ contextBridge.exposeInMainWorld('droidex', {
       return '';
     }
   },
+  // Keeps main's active-project binding in sync with the top-level App view
+  // so local HTML opening refuses stale or cross-project requests.
+  setActiveProject: (projectId) =>
+    ipcRenderer.invoke('local-html-set-active-project', {
+      projectId: typeof projectId === 'string' ? projectId : null,
+    }),
+  // Local-only main-frame channel for user-triggered local HTML links; absent
+  // in Remote browsers and refused from any subframe or unauthorized root.
+  openLocalHtml: (request) => {
+    const payload = { url: typeof request?.url === 'string' ? request.url : '' };
+    if (typeof request?.projectId === 'string') payload.projectId = request.projectId;
+    if (typeof request?.accessToken === 'string') payload.accessToken = request.accessToken;
+    return ipcRenderer.invoke('open-local-html', payload);
+  },
   canvasPickImage: async (canvasId) => {
     const reply = await ipcRenderer.invoke('canvas-pick-image', { canvasId });
     return reply === null ? null : canvasImageReply(reply);

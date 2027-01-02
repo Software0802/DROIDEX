@@ -14,11 +14,14 @@ import { useGitEnvironment } from '../hooks/useGitEnvironment';
 import { useStoreDispatch, useStoreSelector } from '../hooks/useStore';
 import type { AppLink } from '../lib/appLinks';
 import { openBrowser } from '../lib/commands';
-import { isDesktop } from '../lib/desktop';
+import { authorizeFilesRoot, canonicalPath, isDesktop, isRemoteClient } from '../lib/desktop';
 import { getGitEnvironment } from '../lib/git';
+import { ipcErrorMessage } from '../lib/ipcError';
 import { describeLink } from '../lib/linkPresentation';
+import { resolveLocalHtmlLink } from '../lib/markdownFileLinks';
 import { openExternal } from '../lib/onboarding';
-import { comparablePath } from '../lib/pathComparison';
+import { comparablePath, isPathInside } from '../lib/pathComparison';
+import { toast } from '../lib/toast';
 import { Menu } from './ui/Menu';
 import type { AnchorPoint } from './ui/usePopoverPosition';
 import {
@@ -26,6 +29,11 @@ import {
   parsePullRequestLink,
   resolvePullRequestPaneTarget,
 } from '../features/pull-requests/lib/prLinkTarget';
+
+export interface LocalHtmlLinkContext {
+  projectId?: string;
+  workspaceRoot?: string;
+}
 
 // What a link in a chat transcript can do beyond following itself. GitHub
 // links open in the in-app browser by default — a pull request belongs next
@@ -38,7 +46,12 @@ export interface LinkActions {
   openLink: (url: string) => void;
   openInAppBrowser: (url: string) => void;
   // The link element takes focus back when the menu closes.
-  openMenu: (link: HTMLElement, point: AnchorPoint, url: string) => void;
+  openMenu: (
+    link: HTMLElement,
+    point: AnchorPoint,
+    url: string,
+    localHtml?: LocalHtmlLinkContext,
+  ) => void;
 }
 
 export const LinkActionsContext = createContext<LinkActions | null>(null);
@@ -55,6 +68,68 @@ export const AppLinkContext = createContext<ComponentType<{
   children: ReactNode;
 }> | null>(null);
 
+const UNAUTHORIZED_LOCAL_HTML_MESSAGE =
+  'This local HTML file is outside authorized project folders.';
+
+function canOpenLocalHtml(target: string): boolean {
+  return (
+    isDesktop() &&
+    !isRemoteClient() &&
+    typeof window.droidex?.openLocalHtml === 'function' &&
+    resolveLocalHtmlLink(target, undefined) !== null
+  );
+}
+
+function canOpenExternally(target: string): boolean {
+  return /^https?:\/\//i.test(target) || canOpenLocalHtml(target);
+}
+
+async function isTargetInsideWorkspace(workspaceRoot: string, filePath: string): Promise<boolean> {
+  if (isPathInside(workspaceRoot, filePath)) return true;
+  const canonicalRoot = await canonicalPath(workspaceRoot);
+  if (canonicalRoot !== workspaceRoot && isPathInside(canonicalRoot, filePath)) return true;
+  if (filePath.startsWith('~/') || filePath.startsWith('~\\')) {
+    const canonicalTarget = await canonicalPath(filePath);
+    return (
+      isPathInside(workspaceRoot, canonicalTarget) || isPathInside(canonicalRoot, canonicalTarget)
+    );
+  }
+  return false;
+}
+
+async function openLocalHtmlInBrowser(
+  target: string,
+  localHtml?: LocalHtmlLinkContext,
+): Promise<void> {
+  const opener = window.droidex?.openLocalHtml;
+  if (!opener) throw new Error('Local HTML opening is only available in the desktop app.');
+  if (localHtml?.projectId !== undefined) {
+    await opener({ url: target, projectId: localHtml.projectId });
+    return;
+  }
+  const workspaceRoot = localHtml?.workspaceRoot;
+  const resolved =
+    workspaceRoot !== undefined ? resolveLocalHtmlLink(target, workspaceRoot) : null;
+  if (
+    workspaceRoot === undefined ||
+    resolved === null ||
+    !(await isTargetInsideWorkspace(workspaceRoot, resolved.filePath))
+  ) {
+    throw new Error(UNAUTHORIZED_LOCAL_HTML_MESSAGE);
+  }
+  const accessToken = await authorizeFilesRoot(workspaceRoot);
+  await opener({ url: target, accessToken });
+}
+
+function openExternalTarget(target: string, localHtml?: LocalHtmlLinkContext): void {
+  const opening = canOpenLocalHtml(target)
+    ? openLocalHtmlInBrowser(target, localHtml)
+    : openExternal(target);
+  void opening.catch((error: unknown) => {
+    toast.error(ipcErrorMessage(error));
+  });
+}
+
 // A link opens in the side-panel browser when it names something the app has
 // a real view of: GitHub pull requests, issues, and commits. Everything else
 // keeps the system browser.
@@ -67,6 +142,7 @@ function linkOpensInApp(href: string): boolean {
 export interface LinkMenuState {
   point: AnchorPoint;
   url: string;
+  localHtml?: LocalHtmlLinkContext;
 }
 
 // The right-click menu for a link, opened at the pointer. It is the shared
@@ -90,6 +166,7 @@ export function LinkMenu({
   onClose: () => void;
 }) {
   const url = menu?.url ?? '';
+  const opensExternally = canOpenExternally(url);
   return (
     <Menu
       open={menu !== null}
@@ -119,14 +196,16 @@ export function LinkMenu({
           {parsePullRequestLink(url) ? 'Open in browser' : 'Open in app browser'}
         </Menu.Item>
       ) : null}
-      <Menu.Item
-        onSelect={() => {
-          void openExternal(url);
-        }}
-      >
-        Open in default browser
-      </Menu.Item>
-      <Menu.Divider />
+      {opensExternally ? (
+        <Menu.Item
+          onSelect={() => {
+            openExternalTarget(url, menu?.localHtml);
+          }}
+        >
+          Open in default browser
+        </Menu.Item>
+      ) : null}
+      {onOpenInPullRequestPane !== undefined || inApp || opensExternally ? <Menu.Divider /> : null}
       <Menu.Item
         onSelect={() => {
           void navigator.clipboard.writeText(url);
@@ -226,9 +305,9 @@ export function LinkActionsProvider({ children }: { children: ReactNode }) {
       opensInApp: linkOpensInApp,
       openLink,
       openInAppBrowser,
-      openMenu: (link, point, url) => {
+      openMenu: (link, point, url, localHtml) => {
         menuAnchorRef.current = link;
-        setMenu({ point, url });
+        setMenu(localHtml === undefined ? { point, url } : { point, url, localHtml });
       },
     }),
     [openLink, openInAppBrowser],
@@ -256,12 +335,18 @@ export function LinkActionsProvider({ children }: { children: ReactNode }) {
 }
 
 // Called from the markdown anchor renderer; returns whether the click was
-// taken over, so plain links keep their native behavior untouched.
+// taken over, so plain web links keep their native behavior untouched.
 export function interceptLinkClick(
   event: ReactMouseEvent<HTMLAnchorElement>,
   href: string,
   actions: LinkActions | null,
+  localHtml?: LocalHtmlLinkContext,
 ): boolean {
+  if (canOpenLocalHtml(href)) {
+    event.preventDefault();
+    openExternalTarget(href, localHtml);
+    return true;
+  }
   if (!actions?.opensInApp(href)) return false;
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
   event.preventDefault();

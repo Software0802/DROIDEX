@@ -114,6 +114,7 @@ const { registerRendererStorageIpc } = require('./rendererStorageIpc.cjs');
 const { registerDiagnosticsIpc } = require('./diagnosticsIpc.cjs');
 const { registerAppPreferencesIpc } = require('./appPreferencesIpc.cjs');
 const { registerFilesIpc } = require('./filesIpc.cjs');
+const { createLocalHtmlAccess, registerLocalHtmlIpc } = require('./localHtml.cjs');
 const { registerCanvasIpc } = require('./canvasIpc.cjs');
 const { registerSourceControlIpc } = require('./sourceControlIpc.cjs');
 const { registerTerminalIpc } = require('./terminalIpc.cjs');
@@ -158,6 +159,7 @@ const performanceMetrics = createPerformanceMetricsCollector({
   onSample: (metrics) => powerTier.noteRss(metrics.memory.rssBytes),
 });
 const filesRootAccess = createRootAccessRegistry();
+const localHtmlAccess = createLocalHtmlAccess();
 const diagnostics = createDiagnostics({
   app,
   loadSentry: () => require('@sentry/electron/main'),
@@ -416,11 +418,13 @@ const { createMainWindow, reloadFromMenu } = createMainWindowController({
   },
   forgetBrowserWatchers: nativeBrowserManager.forgetWatchers,
   forgetShownSimulators,
+  clearLocalHtmlProject: () => localHtmlAccess.clearActiveProject(),
   cleanupClosedWindow: () => {
     nativeBrowserManager.closeAll();
     terminalManager.closeAll();
     terminalSubscriptions.clear();
     filesRootAccess.clear();
+    localHtmlAccess.clearActiveProject();
     canvasPreviewHosts.clear();
     forgetShownSimulators();
   },
@@ -504,6 +508,13 @@ app.whenReady().then(async () => {
     relaunchApp,
   });
   registerFilesIpc({ desktopIpc, filesRootAccess });
+  registerLocalHtmlIpc({
+    ipcMain,
+    assertRenderer: assertMainRenderer,
+    app,
+    filesRootAccess,
+    localHtmlAccess,
+  });
   registerCanvasIpc({
     sidecarSupervisor,
     importCanvasImage,
@@ -590,6 +601,7 @@ const appQuit = installAppQuit({
     terminalManager.closeAll();
     terminalSubscriptions.clear();
     filesRootAccess.clear();
+    localHtmlAccess.clearActiveProject();
     void closeSimulators();
   },
   logError: (message, error) => console.error('[quit] %s:', message, error),

@@ -31,7 +31,9 @@ import {
   ChatGitHubRepoContext,
   interceptLinkClick,
   LinkActionsContext,
+  type LocalHtmlLinkContext,
 } from './linkActions';
+import { CurrentProject } from '../features/projects/currentProject';
 import { useLongPress } from '../hooks/useLongPress';
 import { parseAppLink } from '../lib/appLinks';
 import { describeLink, linkTextIsUrl } from '../lib/linkPresentation';
@@ -48,6 +50,7 @@ import { headingSlug } from '../lib/markdownHeadings';
 import {
   markdownFileLinkPath,
   markdownImageReference,
+  resolveLocalHtmlLink,
   schemelessSiteUrl,
 } from '../lib/markdownFileLinks';
 import {
@@ -247,6 +250,37 @@ function MarkdownFence({
    images refetch, and anything the reader is interacting with is thrown away on
    every streamed token. Both maps are built once, at module load. */
 
+function buildLocalHtmlContext(
+  projectId: string | undefined,
+  workspaceRoot: string | undefined,
+): LocalHtmlLinkContext | undefined {
+  if (projectId !== undefined) return { projectId };
+  if (workspaceRoot !== undefined) return { workspaceRoot };
+  return undefined;
+}
+
+interface ResolvedAnchorTarget {
+  externalTarget: string | undefined;
+  displayTarget: string | undefined;
+  localHtmlContext: LocalHtmlLinkContext | undefined;
+}
+
+function resolveAnchorTarget(
+  href: string | undefined,
+  workspaceRoot: string | undefined,
+  projectId: string | undefined,
+): ResolvedAnchorTarget {
+  const localHtmlLink = href === undefined ? null : resolveLocalHtmlLink(href, workspaceRoot);
+  if (localHtmlLink === null) {
+    return { externalTarget: href, displayTarget: href, localHtmlContext: undefined };
+  }
+  return {
+    externalTarget: localHtmlLink.target,
+    displayTarget: localHtmlLink.displayTarget,
+    localHtmlContext: buildLocalHtmlContext(projectId, workspaceRoot),
+  };
+}
+
 // The prose anchor is a real component rather than an inline arrow so its
 // hook use (the link actions) is what the linter can see: a component.
 function MarkdownAnchor({
@@ -258,18 +292,29 @@ function MarkdownAnchor({
     destination === undefined ? undefined : (schemelessSiteUrl(destination) ?? destination);
   const linkActions = useContext(LinkActionsContext);
   const AppLinkTag = useContext(AppLinkContext);
+  const currentProject = useContext(CurrentProject);
   const onOpenReviewFile = useProseFileOpen();
   const workspaceRoot = useProseWorkspaceRoot();
   const anchorRef = useRef<HTMLAnchorElement>(null);
-  // The link menu opens from a right-click and, on touch, from a long press.
-  const linkMenuPress = useLongPress((point) => {
-    if (href === undefined || !linkActions || !anchorRef.current) return;
-    linkActions.openMenu(anchorRef.current, { x: point.clientX, y: point.clientY }, href);
-  });
   // Agent file citations are links whose target is a local path or file URL.
   // They are workspace files, not browser pages, so the click uses the same
   // Review opening path as an inline file mention.
   const localFilePath = href === undefined ? null : markdownFileLinkPath(href, workspaceRoot);
+  const { externalTarget, displayTarget, localHtmlContext } = resolveAnchorTarget(
+    href,
+    workspaceRoot,
+    currentProject?.id,
+  );
+  // The link menu opens from a right-click and, on touch, from a long press.
+  const linkMenuPress = useLongPress((point) => {
+    if (externalTarget === undefined || !linkActions || !anchorRef.current) return;
+    linkActions.openMenu(
+      anchorRef.current,
+      { x: point.clientX, y: point.clientY },
+      externalTarget,
+      localHtmlContext,
+    );
+  });
   // A linked markdown image would otherwise produce invalid nested
   // interactive HTML (<a><button>), so the image viewer wins and the
   // redundant outer link is omitted. Inspect the parsed markdown node
@@ -310,16 +355,18 @@ function MarkdownAnchor({
   const anchor = (
     <a
       ref={anchorRef}
-      href={href}
+      href={externalTarget}
       target="_blank"
       rel="noreferrer"
       // A web link's hover card names its page; a native title would cover it.
-      title={link ? undefined : href}
+      title={link ? undefined : displayTarget}
       className="group/link text-link"
       onClick={(event) => {
-        if (href !== undefined) interceptLinkClick(event, href, linkActions);
+        if (externalTarget !== undefined) {
+          interceptLinkClick(event, externalTarget, linkActions, localHtmlContext);
+        }
       }}
-      {...(href !== undefined && linkActions ? linkMenuPress : {})}
+      {...(externalTarget !== undefined && linkActions ? linkMenuPress : {})}
     >
       {link ? <LinkBadge key={link.host} link={link} /> : null}
       <span
@@ -517,7 +564,12 @@ function createMarkdownComponents(specMode: boolean): Components {
 // default safe-scheme filtering.
 const urlTransform: UrlTransform = (url, key) => {
   if (key === 'src') return markdownImageReference(url) ?? defaultUrlTransform(url);
-  if (key === 'href' && (localImageFilePath(url) || parseAppLink(url))) return url;
+  if (
+    key === 'href' &&
+    (localImageFilePath(url) || resolveLocalHtmlLink(url, undefined) || parseAppLink(url))
+  ) {
+    return url;
+  }
   return defaultUrlTransform(url);
 };
 

@@ -4,6 +4,7 @@ import {
   useMemo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -28,7 +29,7 @@ import {
 } from './lib/commands';
 import { isEmbedded } from './lib/embed';
 import { archiveLegacyProjectThreads } from './lib/legacyProjectThreads';
-import { isRemoteClient, terminalHasChildren } from './lib/desktop';
+import { isRemoteClient, setActiveProject, terminalHasChildren } from './lib/desktop';
 import { hasNativeBrowser } from './lib/nativeBrowser';
 import { chatOrganization } from './lib/chatMetadata';
 import Sidebar from './components/Sidebar';
@@ -319,6 +320,18 @@ function AppShell() {
   }, [dispatch, phone]);
 
   const embedded = isEmbedded();
+  const shownProjectId =
+    !embedded && !botChatOpen && state.mainView === 'project' && state.activeProjectId
+      ? state.activeProjectId
+      : null;
+  useLayoutEffect(() => {
+    void setActiveProject(shownProjectId).catch(() => undefined);
+  }, [shownProjectId]);
+  useEffect(() => {
+    return () => {
+      void setActiveProject(null).catch(() => undefined);
+    };
+  }, []);
   // The drawer (PhoneNavigation) and the Context sheet belong to one phone
   // session: neither reads or writes the desktop's saved sidebar and context
   // panel state, and leaving the phone layout closes both, so coming back never

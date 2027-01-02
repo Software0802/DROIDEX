@@ -617,6 +617,19 @@ export interface DroidexApi {
     backgroundColor: string;
   }) => Promise<{ translucent: boolean; backgroundColor: string }>;
   openExternal: (url: string) => Promise<void>;
+  /**
+   * Binds the top-level App's active project view in the main process for
+   * local HTML authorization. Absent in a paired browser.
+   */
+  setActiveProject?: (projectId: string | null) => Promise<void>;
+  /**
+   * Opens a user-triggered local HTML file under the verified active project
+   * or a single authorized workspace in the system default web browser.
+   * Absent in a paired browser.
+   */
+  openLocalHtml?: (
+    request: { url: string; projectId: string } | { url: string; accessToken: string },
+  ) => Promise<void>;
   /** What a public HTTPS page says about itself, or null; never rejects. */
   linkPreview: (url: string) => Promise<LinkPreview | null>;
   terminalCreate: (options: {

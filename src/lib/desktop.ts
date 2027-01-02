@@ -123,6 +123,12 @@ export function onSharedStorage(handler: (change: SharedStorageChange) => void):
   return api.onSharedStorage(handler);
 }
 
+export async function setActiveProject(projectId: string | null): Promise<void> {
+  const api = desktopApi();
+  if (!api?.setActiveProject || isRemoteClient()) return;
+  await api.setActiveProject(projectId);
+}
+
 export async function pickDirectory(): Promise<string | null> {
   const api = desktopApi();
   if (!api) return null;

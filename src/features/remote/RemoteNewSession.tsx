@@ -62,6 +62,7 @@ export function RemoteNewSession({
   projectName,
   draft,
   onDraftChange,
+  persistDraft,
   onChangeFolder,
   onCreated,
   showUnconfirmedPreview = false,
@@ -73,6 +74,7 @@ export function RemoteNewSession({
   projectName: string;
   draft: RemoteNewDraft;
   onDraftChange: (draft: RemoteNewDraft) => void;
+  persistDraft?: (draft: RemoteNewDraft) => Promise<void>;
   onChangeFolder: () => void;
   onCreated: (session: SharedSessionSummary) => void;
   showUnconfirmedPreview?: boolean;
@@ -134,6 +136,7 @@ export function RemoteNewSession({
     setError(null);
     let current = draft;
     try {
+      await persistDraft?.(current);
       const attachmentIds: string[] = [];
       try {
         for (const file of current.files) {
@@ -154,6 +157,7 @@ export function RemoteNewSession({
         if (current.worktree === 'new') {
           current = { ...current, worktreeAttempted: true };
           onDraftChange(current);
+          await persistDraft?.(current);
           const result = await api.createComputerRemoteWorktree(hostPin, cwd, {
             clientRequestId: current.requestId,
             branch: current.branch.trim(),
@@ -183,6 +187,7 @@ export function RemoteNewSession({
       if (!preparedPath) throw new Error('The folder is unavailable.');
       current = { ...current, submitted: true };
       onDraftChange(current);
+      await persistDraft?.(current);
       const created = await api.createComputerRemoteSession(hostPin, {
         clientRequestId: current.requestId,
         cwd: preparedPath,

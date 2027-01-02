@@ -22,6 +22,7 @@ import { Row } from '../../components/ui/Row';
 import { useStoreDispatch, useStoreSelector, type AppState } from '../../hooks/useStore';
 import { desktopApi } from '../../lib/desktop';
 import { RemoteNewSession, newRemoteDraft, type RemoteNewDraft } from './RemoteNewSession';
+import { deleteRemoteNewDraft, loadRemoteNewDraft, saveRemoteNewDraft } from './remoteNewDraftStorage';
 
 const drafts = new Map<string, RemoteNewDraft>();
 
@@ -60,6 +61,9 @@ function RemoteWorkspaceContent({
   const dispatch = useStoreDispatch();
   const api = desktopApi();
   const [form, setForm] = useState(() => drafts.get(draftKey) ?? newRemoteDraft());
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftFailure, setDraftFailure] = useState(false);
+  const [draftSaveFailure, setDraftSaveFailure] = useState(false);
   const [picker, setPicker] = useState(false);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(draft.cwd);
@@ -76,6 +80,20 @@ function RemoteWorkspaceContent({
     const session = allSessions[id];
     return meta?.hostPin === remote.hostPin && session?.cwd === draft.cwd ? [session] : [];
   });
+
+  useEffect(() => {
+    let live = true;
+    void loadRemoteNewDraft(draftKey).then((stored) => {
+      if (!live) return;
+      const restored = drafts.get(draftKey) ?? stored;
+      if (restored) {
+        drafts.set(draftKey, restored);
+        setForm(restored);
+      }
+      setDraftReady(true);
+    }, () => { if (live) setDraftFailure(true); });
+    return () => { live = false; };
+  }, [draftKey]);
 
   useEffect(() => {
     if (!api || (!picker && remote.view !== 'project')) return;
@@ -118,6 +136,7 @@ function RemoteWorkspaceContent({
   function update(next: RemoteNewDraft) {
     drafts.set(draftKey, next);
     setForm(next);
+    void saveRemoteNewDraft(draftKey, next).then(() => setDraftSaveFailure(false), () => setDraftSaveFailure(true));
   }
   function created(summary: SharedSessionSummary) {
     dispatch({
@@ -127,6 +146,7 @@ function RemoteWorkspaceContent({
       summary,
     });
     drafts.delete(draftKey);
+    void deleteRemoteNewDraft(draftKey).catch(() => setDraftSaveFailure(true));
     if (focusedRef.current)
       dispatch({
         type: 'SET_ACTIVE_SESSION',
@@ -139,6 +159,8 @@ function RemoteWorkspaceContent({
         Remote computer is unavailable.
       </p>
     );
+  if (remote.view === 'new' && (!draftReady || draftFailure))
+    return <p role="alert" className="p-4 text-body text-muted">{draftFailure ? 'The draft could not be saved on this Mac.' : 'Loading draft…'}</p>;
   if (picker) {
     const matches =
       projects?.filter((project) => project.name.toLowerCase().includes(query.toLowerCase())) ?? [];
@@ -258,7 +280,8 @@ function RemoteWorkspaceContent({
         </div>
       </div>
     );
-  return (
+  return (<>
+    {draftSaveFailure && <p role="alert" className="p-4 text-body text-muted">The draft could not be saved on this Mac. Keep this window open and try again.</p>}
     <RemoteNewSession
       api={api}
       hostPin={remote.hostPin}
@@ -267,8 +290,9 @@ function RemoteWorkspaceContent({
       projectName={remote.projectName}
       draft={form}
       onDraftChange={update}
+      persistDraft={(next) => saveRemoteNewDraft(draftKey, next)}
       onChangeFolder={() => setPicker(true)}
       onCreated={created}
     />
-  );
+  </>);
 }

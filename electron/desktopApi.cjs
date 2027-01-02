@@ -112,6 +112,23 @@ function createDesktopApi({ invoke, on }) {
     revokePublicProfile: (payload) => invoke('profile-public-revoke', payload),
     remoteQr: (text) => invoke('remote-qr', text),
     onRemoteState: (handler) => on('remote-state-changed', handler),
+    getComputerRemoteState: () => invoke('computer-remote-state'),
+    setComputerRemoteEnabled: (options) => invoke('computer-remote-set-enabled', options),
+    configureComputerRemote: (patch) => invoke('computer-remote-configure', patch),
+    createComputerRemoteInvite: (options) => invoke('computer-remote-create-invite', options),
+    decideComputerRemotePairing: (pendingId, approved) =>
+      invoke('computer-remote-decide', { pendingId, approved }),
+    revokeComputerRemoteDevice: (deviceId) => invoke('computer-remote-revoke-device', { deviceId }),
+    pairComputerRemoteInvite: (invite, deviceName) =>
+      invoke('computer-remote-pair-invite', { invite, deviceName }),
+    cancelComputerRemotePairing: () => invoke('computer-remote-cancel-pairing'),
+    connectComputerRemoteHost: (hostPin) => invoke('computer-remote-connect-host', { hostPin }),
+    removeComputerRemoteHost: (hostPin) => invoke('computer-remote-remove-host', { hostPin }),
+    onComputerRemoteState: (handler) => on('computer-remote-state-changed', handler),
+    getRemoteSessionPolicy: () => invoke('computer-remote-policy-get'),
+    setRemoteSessionShared: (appSessionId, enabled) =>
+      invoke('computer-remote-session-set', { appSessionId, enabled }),
+    onRemoteSessionPolicy: (handler) => on('computer-remote-policy-changed', handler),
     getProfileUsage: () => invoke('profile-usage-get'),
     getPrivacyMode: () => invoke('privacy-mode-get'),
     setPrivacyMode: (enabled) => invoke('privacy-mode-set', { enabled }),

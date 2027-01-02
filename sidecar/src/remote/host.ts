@@ -37,6 +37,9 @@ import type {
 import { createPushNotifications, validatePushSubscription } from './push.js';
 import { publishProfile, readPublishedProfile, revokeProfile } from './profilePublication.js';
 import { PeerSession, type PeerSessionRequest, type RemoteDesktop } from './peerSession.js';
+export { createComputerRemoteHost, createSidecarSessionBackend } from './computerHost.js';
+export { createComputerRemoteClient } from './computerClient.js';
+export { createComputerSessionPolicy } from './computerSessionPolicy.js';
 
 interface Peer {
   id: string;

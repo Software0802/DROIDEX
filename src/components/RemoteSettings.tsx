@@ -5,10 +5,12 @@ import { RemoteIntro } from '../features/remote/RemoteIntro';
 import { useRemoteAccess } from '../features/remote/useRemoteAccess';
 import { useStoreSelector } from '../hooks/useStore';
 import { EASE_SMOOTH_OUT, TRANSITION } from '../lib/motion';
+import { ComputerRemoteSection } from './ComputerRemoteSection';
 import { RemoteManagement } from './RemoteManagement';
 import { RemoteOnboarding } from './RemoteOnboarding';
 import { RelaySection } from './RemoteRelay';
 import { PageHeader } from './ui/Page';
+import { SectionHeader } from './ui/SectionHeader';
 
 type RemoteView = 'intro' | 'setup' | 'management';
 
@@ -39,14 +41,15 @@ export function RemoteSettings() {
   );
   if (!state)
     return (
-      <>
+      <div className="relative flex flex-col gap-6">
         {header}
+        <ComputerRemoteSection />
         {error && (
-          <p className="mt-6 text-body text-danger" role="alert">
+          <p className="text-body text-danger" role="alert">
             {error}
           </p>
         )}
-      </>
+      </div>
     );
   const ready = isSetUp(state);
   // The introduction is for someone who has never been here; a half-finished
@@ -58,6 +61,10 @@ export function RemoteSettings() {
   return (
     <div className="relative flex flex-col gap-6">
       {header}
+      <ComputerRemoteSection />
+      <div className="flex flex-col gap-3">
+        <SectionHeader title="Phone & browser" />
+      </div>
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.div
           key={view}

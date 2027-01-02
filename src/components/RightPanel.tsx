@@ -13,7 +13,7 @@ import { usePullRequest } from '../hooks/usePullRequest';
 import { useGithubSetup } from '../hooks/useGithubSetup';
 import { sessionModelDisplay } from '../features/providers/sessionModelDisplay';
 import { PROVIDER_MARKS } from '../features/providers/providerIdentity';
-import { ChevronRight, FileText } from '@droidex/icons';
+import { ChevronRight, FileText, Remote } from '@droidex/icons';
 import {
   ModelIcon,
   DroidProxyMark,
@@ -33,6 +33,9 @@ import { uiSizePx } from '../lib/theme';
 import { Card } from './ui/Card';
 import { PanelHeader } from './ui/PanelHeader';
 import { useViewportLayout } from '../hooks/useViewportLayout';
+import { Switch } from './Switch';
+import { isRemoteClient } from '../lib/desktop';
+import { useRemoteSessionPolicy } from '../features/remote/useComputerRemote';
 
 function selectRightPanelState(current: AppState) {
   const activeSession = current.activeAppSessionId
@@ -52,6 +55,45 @@ const equalRightPanelState = shallowEqualExcept<RightPanelState, 'activeSession'
   'activeSession',
   sameSessionExceptTelemetry,
 );
+
+function SessionRemoteSection({ appSessionId }: { appSessionId: string }) {
+  const { policy, busy, error, setSessionShared } = useRemoteSessionPolicy();
+  const masterEnabled = policy.masterEnabled;
+  const effectiveEnabled = masterEnabled && policy.sessions[appSessionId] === true;
+  const disabledReason = 'Turn on Computer Remote in Settings to share sessions.';
+
+  return (
+    <div data-testid="context-remote-section">
+      <SectionHeader inset title="Remote" />
+      <Row
+        icon={<Remote className="size-icon-md" />}
+        label="Share session"
+        title={masterEnabled ? 'Share this session with paired computers' : disabledReason}
+        trailing={
+          <Switch
+            label="Share session over Remote"
+            description={masterEnabled ? undefined : disabledReason}
+            checked={effectiveEnabled}
+            disabled={!masterEnabled || busy}
+            onChange={(enabled) => {
+              void setSessionShared(appSessionId, enabled);
+            }}
+          />
+        }
+      />
+      {!masterEnabled && (
+        <p className="px-3 pt-1 text-caption text-muted">
+          Turn on Computer Remote in Settings to enable.
+        </p>
+      )}
+      {error !== '' && (
+        <p role="alert" className="px-3 pt-1 text-caption text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export default function RightPanel() {
   const dispatch = useStoreDispatch();
@@ -211,6 +253,11 @@ export default function RightPanel() {
             }
           />
         </div>
+      )}
+
+      {/* Remote — per-session sharing switch, disabled when Settings master switch is off */}
+      {activeSession && !isRemoteClient() && (
+        <SessionRemoteSection appSessionId={activeSession.appSessionId} />
       )}
     </>
   );

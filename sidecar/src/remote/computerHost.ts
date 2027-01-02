@@ -1,0 +1,1695 @@
+import crypto from 'node:crypto';
+import http from 'node:http';
+import os from 'node:os';
+import WebSocket, { WebSocketServer, type RawData } from 'ws';
+import { z } from 'zod';
+import { BRIDGE_PROTOCOL_VERSION } from '@droidex/protocol';
+import {
+  COMPUTER_INVITE_TTL_MS,
+  COMPUTER_PAIRING_APPROVAL_TTL_MS,
+  COMPUTER_REMOTE_HANDLE,
+  COMPUTER_REMOTE_PATH,
+  COMPUTER_REMOTE_PROTOCOL_VERSION,
+  createHostHello,
+  deriveVerificationCode,
+  encodeBase64,
+  encodeComputerInvite,
+  fingerprint,
+  finishHostHello,
+  HOST_SEND_LIMITS,
+  MAX_WAITING_FRAMES,
+  parseComputerClientMessage,
+  publicKey,
+  SendBudget,
+  Tunnel,
+  validateComputerRemoteEndpoint,
+  validateLoopbackListenHost,
+  verifyIdentity,
+  type ComputerClientMessage,
+  type ComputerHostMessage,
+  type ComputerRemoteDeviceView,
+  type ComputerRemoteErrorCode,
+  type ComputerRemoteInviteView,
+  type ComputerRemotePendingView,
+  type ComputerSessionEvent,
+  type HostHandshake,
+  type Identity,
+  type LoopbackListenHost,
+  type SecureChannel,
+  type SharedSessionSummary,
+} from '../../../packages/remote/src/index.js';
+import { importIdentity, privateKeySchema } from './hostState.js';
+import { rawText } from './relayConnection.js';
+import type { ComputerSessionPolicy } from './computerSessionPolicy.js';
+
+const MAX_CLIENT_PACKET_CHARS = 8 * 1024 * 1024;
+const MAX_PAIRED_DEVICES = 20;
+const MAX_CONSUMED_INVITES = 200;
+const MAX_WAITING_PEERS = 16;
+const MAX_AUTHORIZED_PEERS = 8;
+const MAX_SESSION_REPLAY_EVENTS = 500;
+const DISMISS_FLUSH_MS = 1_500;
+const HANDSHAKE_TIMEOUT_MS = 30_000;
+
+const pairedDeviceSchema = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().min(1).max(80),
+  publicKey: z.record(z.unknown()),
+  pairedAt: z.number().finite(),
+  lastSeenAt: z.number().finite(),
+});
+
+const activeInviteRecordSchema = z
+  .object({
+    id: z.string().min(1).max(128),
+    tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
+    endpoint: z.string().min(1).max(500),
+    expiresAt: z.number().finite(),
+    consumed: z.boolean(),
+  })
+  .strict();
+
+const hostStorageSchema = z
+  .object({
+    version: z.literal(1),
+    enabled: z.boolean(),
+    listenHost: z.union([z.literal('127.0.0.1'), z.literal('::1')]).default('127.0.0.1'),
+    listenPort: z.number().int().min(1).max(65535).nullable().default(null),
+    endpointUrl: z.string().max(500).default(''),
+    hostName: z.string().max(80).default(''),
+    privateKey: privateKeySchema.optional(),
+    devices: z.array(pairedDeviceSchema).max(MAX_PAIRED_DEVICES).default([]),
+    consumedInviteIds: z.array(z.string().min(1).max(128)).max(MAX_CONSUMED_INVITES).default([]),
+    activeInvite: activeInviteRecordSchema.nullable().default(null),
+  })
+  .strict();
+
+type PersistedComputerHostState = Omit<
+  z.infer<typeof hostStorageSchema>,
+  'devices' | 'privateKey'
+> & {
+  devices: {
+    id: string;
+    name: string;
+    publicKey: JsonWebKey;
+    pairedAt: number;
+    lastSeenAt: number;
+  }[];
+  privateKey?: JsonWebKey;
+};
+
+export interface ComputerSessionBackend {
+  listSessions(signal?: AbortSignal): Promise<SharedSessionSummary[]>;
+  hasKnownSession(appSessionId: string, signal?: AbortSignal): Promise<boolean>;
+  loadHistory(
+    appSessionId: string,
+    options: { cursor?: string; limit?: number; signal?: AbortSignal },
+  ): Promise<{ transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }>;
+  sendMessage(appSessionId: string, text: string, signal?: AbortSignal): Promise<void>;
+  subscribeEvents?(listener: (appSessionId: string, event: unknown) => void): () => void;
+  close?(): void;
+}
+
+export interface ComputerHostSnapshot {
+  enabled: boolean;
+  listenHost: LoopbackListenHost;
+  listenPort: number | null;
+  endpointUrl: string;
+  status: 'off' | 'listening' | 'error';
+  error?: string;
+  hostPin: string;
+  hostName: string;
+  activeInvite: ComputerRemoteInviteView | null;
+  pending: ComputerRemotePendingView[];
+  devices: ComputerRemoteDeviceView[];
+}
+
+interface LivePeer {
+  id: string;
+  ws: WebSocket;
+  handshake: HostHandshake;
+  channel?: SecureChannel;
+  tunnel?: Tunnel;
+  deviceId?: string;
+  authorized: boolean;
+  revoked: boolean;
+  dismissed: boolean;
+  queued: number;
+  queue: Promise<void>;
+  deadline: number;
+  subscriptions: Set<string>;
+  inFlightReads: Map<string, { appSessionId: string | null; controller: AbortController }>;
+}
+
+interface PendingPairing {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  publicKey: JsonWebKey;
+  verificationCode: string;
+  expiresAt: number;
+  peer: LivePeer;
+}
+
+interface SessionReplayBuffer {
+  generation: string;
+  seq: number;
+  events: ComputerSessionEvent[];
+}
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function timingSafeHexEqual(leftHex: string, rightHex: string): boolean {
+  const left = Buffer.from(leftHex, 'hex');
+  const right = Buffer.from(rightHex, 'hex');
+  if (left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
+
+function defaultHostName(): string {
+  const raw = os
+    .hostname()
+    .replace(/\.local$/i, '')
+    .trim();
+  return (raw || 'Windows host').slice(0, 80);
+}
+
+async function generateExportableIdentity(): Promise<{
+  privateKey: JsonWebKey;
+  identity: Identity;
+}> {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
+    'sign',
+    'verify',
+  ]);
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const parsed = privateKeySchema.parse(jwk);
+  return { privateKey: parsed, identity: await importIdentity(parsed) };
+}
+
+function loopbackUrl(host: LoopbackListenHost, port: number): string {
+  return host === '::1' ? `http://[::1]:${String(port)}` : `http://127.0.0.1:${String(port)}`;
+}
+
+export async function createComputerRemoteHost(options: {
+  load: () => Promise<string | null>;
+  save: (serialized: string) => Promise<void>;
+  policy: ComputerSessionPolicy;
+  backend: ComputerSessionBackend;
+  changed?: (snapshot: ComputerHostSnapshot) => void;
+  now?: () => number;
+  defaultListenHost?: LoopbackListenHost;
+  defaultListenPort?: number | null;
+}) {
+  const clock = options.now ?? Date.now;
+  await options.policy.load();
+
+  let state: PersistedComputerHostState;
+  const loadedRaw = await options.load();
+  if (loadedRaw) {
+    const parsed = hostStorageSchema.parse(JSON.parse(loadedRaw));
+    state = {
+      ...parsed,
+      devices: parsed.devices.map((device) => ({
+        ...device,
+        publicKey: publicKey(device.publicKey),
+      })),
+    };
+  } else {
+    state = {
+      version: 1,
+      enabled: options.policy.isMasterEnabled(),
+      listenHost: validateLoopbackListenHost(options.defaultListenHost ?? '127.0.0.1'),
+      listenPort: options.defaultListenPort ?? null,
+      endpointUrl: '',
+      hostName: defaultHostName(),
+      devices: [],
+      consumedInviteIds: [],
+      activeInvite: null,
+    };
+  }
+
+  let identity: Identity | null = state.privateKey ? await importIdentity(state.privateKey) : null;
+  let hostPin = identity ? await fingerprint(identity.publicKey) : '';
+  let status: ComputerHostSnapshot['status'] = 'off';
+  let errorMessage: string | undefined;
+  let httpServer: http.Server | null = null;
+  let wss: WebSocketServer | null = null;
+  let boundPort: number | null = null;
+  let closed = false;
+
+  const peers = new Map<string, LivePeer>();
+  const pending = new Map<string, PendingPairing>();
+  const replayBuffers = new Map<string, SessionReplayBuffer>();
+  const budget = new SendBudget(HOST_SEND_LIMITS, clock);
+  let mutations: Promise<void> = Promise.resolve();
+  let writes: Promise<void> = Promise.resolve();
+
+  function mutate<T>(action: () => Promise<T>): Promise<T> {
+    const run = mutations.then(action);
+    mutations = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  function persist(): Promise<void> {
+    const run = writes.then(() => options.save(JSON.stringify(state)));
+    writes = run.catch(() => undefined);
+    return run;
+  }
+
+  async function ensureIdentity(): Promise<Identity> {
+    if (identity) return identity;
+    const generated = await generateExportableIdentity();
+    state.privateKey = generated.privateKey;
+    identity = generated.identity;
+    hostPin = await fingerprint(identity.publicKey);
+    await persist();
+    return identity;
+  }
+
+  function connectedDeviceIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const peer of peers.values()) {
+      if (peer.authorized && !peer.revoked && !peer.dismissed && peer.deviceId) {
+        ids.add(peer.deviceId);
+      }
+    }
+    return ids;
+  }
+
+  function currentActiveInvite(): ComputerRemoteInviteView | null {
+    const invite = state.activeInvite;
+    if (!invite || invite.consumed || invite.expiresAt <= clock()) return null;
+    return { id: invite.id, endpoint: invite.endpoint, expiresAt: invite.expiresAt };
+  }
+
+  function snapshot(): ComputerHostSnapshot {
+    const connected = connectedDeviceIds();
+    const now = clock();
+    return {
+      enabled: state.enabled,
+      listenHost: state.listenHost,
+      listenPort: boundPort ?? state.listenPort,
+      endpointUrl: state.endpointUrl,
+      status,
+      ...(errorMessage ? { error: errorMessage } : {}),
+      hostPin,
+      hostName: state.hostName || defaultHostName(),
+      activeInvite: currentActiveInvite(),
+      pending: [...pending.values()]
+        .filter((item) => item.expiresAt > now && !item.peer.dismissed)
+        .map((item) => ({
+          id: item.id,
+          deviceId: item.deviceId,
+          deviceName: item.deviceName,
+          verificationCode: item.verificationCode,
+          expiresAt: item.expiresAt,
+        })),
+      devices: state.devices.map((device) => ({
+        id: device.id,
+        name: device.name,
+        pairedAt: device.pairedAt,
+        lastSeenAt: device.lastSeenAt,
+        connected: connected.has(device.id),
+      })),
+    };
+  }
+
+  function emitChanged(): void {
+    options.changed?.(snapshot());
+  }
+
+  function isPeerAlive(peer: LivePeer): boolean {
+    return peers.get(peer.id) === peer && !peer.dismissed;
+  }
+
+  function isPeerSocketOpen(peer: LivePeer): boolean {
+    return peers.get(peer.id) === peer && peer.ws.readyState === WebSocket.OPEN;
+  }
+
+  function isHostEnabled(): boolean {
+    return state.enabled;
+  }
+
+  function isAborted(controller: AbortController): boolean {
+    return controller.signal.aborted;
+  }
+
+  function isPeerAuthorized(peer: LivePeer): boolean {
+    if (!state.enabled || !options.policy.isMasterEnabled()) return false;
+    if (!peer.authorized || peer.revoked || peer.dismissed || !peer.deviceId) return false;
+    return state.devices.some((device) => device.id === peer.deviceId);
+  }
+
+  function canAccessSession(peer: LivePeer, appSessionId: string): boolean {
+    if (!isPeerAuthorized(peer)) return false;
+    return options.policy.isSessionShared(appSessionId);
+  }
+
+  function sendMessage(peer: LivePeer, message: ComputerHostMessage): void {
+    if (peers.get(peer.id) !== peer) return;
+    if (peer.ws.readyState !== WebSocket.OPEN) return;
+    peer.tunnel?.send(message);
+  }
+
+  function abortReads(peer: LivePeer, appSessionId?: string): void {
+    for (const [requestId, read] of peer.inFlightReads) {
+      if (appSessionId === undefined || read.appSessionId === appSessionId) {
+        read.controller.abort();
+        peer.inFlightReads.delete(requestId);
+      }
+    }
+  }
+
+  function dropPeer(peer: LivePeer, graceful = false): void {
+    peer.authorized = false;
+    peer.dismissed = true;
+    abortReads(peer);
+    peer.subscriptions.clear();
+    for (const [id, item] of pending) {
+      if (item.peer === peer) pending.delete(id);
+    }
+    peer.tunnel?.close();
+    peers.delete(peer.id);
+    if (peer.ws.readyState === WebSocket.OPEN || peer.ws.readyState === WebSocket.CONNECTING) {
+      if (graceful && peer.ws.readyState === WebSocket.OPEN) {
+        peer.ws.close(1000, 'closed');
+        const force = setTimeout(() => {
+          if (peer.ws.readyState !== WebSocket.CLOSED) peer.ws.terminate();
+        }, 500);
+        force.unref();
+      } else {
+        peer.ws.terminate();
+      }
+    }
+    emitChanged();
+  }
+
+  async function dismissPeer(peer: LivePeer, message: ComputerHostMessage): Promise<void> {
+    if (peer.dismissed) return;
+    peer.authorized = false;
+    peer.dismissed = true;
+    abortReads(peer);
+    peer.subscriptions.clear();
+    for (const [id, item] of pending) {
+      if (item.peer === peer) pending.delete(id);
+    }
+    sendMessage(peer, message);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      peer.tunnel?.flush(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, DISMISS_FLUSH_MS);
+        timer.unref();
+      }),
+    ]);
+    clearTimeout(timer);
+    dropPeer(peer, true);
+  }
+
+  function recordConsumedInvite(inviteId: string): void {
+    if (!state.consumedInviteIds.includes(inviteId)) {
+      state.consumedInviteIds = [...state.consumedInviteIds, inviteId].slice(-MAX_CONSUMED_INVITES);
+    }
+  }
+
+  function isPendingPeer(peer: LivePeer): boolean {
+    return [...pending.values()].some((item) => item.peer === peer);
+  }
+
+  async function handleSocket(ws: WebSocket): Promise<void> {
+    if (!state.enabled || !identity) {
+      ws.close(1008, 'Computer Remote is off');
+      return;
+    }
+    const waiting = [...peers.values()].filter((item) => !item.authorized && !isPendingPeer(item));
+    if (waiting[0] && waiting.length >= MAX_WAITING_PEERS) {
+      dropPeer(waiting[0]);
+    }
+    const handshake = await createHostHello(COMPUTER_REMOTE_HANDLE, identity);
+    if (!isHostEnabled() || ws.readyState !== WebSocket.OPEN) {
+      ws.close(1008, 'Computer Remote is off');
+      return;
+    }
+    const peer: LivePeer = {
+      id: crypto.randomUUID(),
+      ws,
+      handshake,
+      authorized: false,
+      revoked: false,
+      dismissed: false,
+      queued: 0,
+      queue: Promise.resolve(),
+      deadline: clock() + HANDSHAKE_TIMEOUT_MS,
+      subscriptions: new Set(),
+      inFlightReads: new Map(),
+    };
+    peers.set(peer.id, peer);
+    ws.send(JSON.stringify(handshake.hello));
+
+    ws.on('message', (raw: RawData) => {
+      if (peers.get(peer.id) !== peer) return;
+      if (++peer.queued > MAX_WAITING_FRAMES) {
+        dropPeer(peer);
+        return;
+      }
+      peer.queue = peer.queue
+        .then(() => receiveRaw(peer, raw))
+        .catch(() => {
+          dropPeer(peer);
+        })
+        .finally(() => {
+          peer.queued--;
+        });
+    });
+    ws.on('close', () => {
+      if (peers.get(peer.id) === peer) dropPeer(peer);
+    });
+    ws.on('error', () => {
+      if (peers.get(peer.id) === peer) dropPeer(peer);
+    });
+  }
+
+  async function receiveRaw(peer: LivePeer, raw: RawData): Promise<void> {
+    if (!isPeerAlive(peer)) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText(raw));
+    } catch {
+      dropPeer(peer);
+      return;
+    }
+    if (!peer.channel) {
+      const channel = await finishHostHello(COMPUTER_REMOTE_HANDLE, peer.handshake, parsed);
+      if (!isPeerAlive(peer)) return;
+      peer.channel = channel;
+      peer.tunnel = new Tunnel({
+        write: async (frame) => {
+          if (!isPeerSocketOpen(peer)) return;
+          const encrypted = await channel.encrypt(frame);
+          if (!isPeerSocketOpen(peer)) return;
+          peer.ws.send(JSON.stringify(encrypted));
+        },
+        deliver: (message) => {
+          const command = parseComputerClientMessage(message);
+          void dispatchCommand(peer, command);
+        },
+        fail: () => {
+          dropPeer(peer);
+        },
+        budget,
+        maxReceiveChars: MAX_CLIENT_PACKET_CHARS,
+      });
+      return;
+    }
+    const decrypted = await peer.channel.decrypt(parsed);
+    if (!isPeerAlive(peer)) return;
+    await peer.tunnel?.receive(decrypted);
+  }
+
+  async function dispatchCommand(peer: LivePeer, command: ComputerClientMessage): Promise<void> {
+    if (peers.get(peer.id) !== peer || peer.dismissed) return;
+    if (!peer.authorized) {
+      if (command.type === 'pair.request') {
+        await handlePairRequest(peer, command);
+        return;
+      }
+      if (command.type === 'auth.connect') {
+        await handleAuthConnect(peer, command);
+        return;
+      }
+      dropPeer(peer);
+      return;
+    }
+    if (!isPeerAuthorized(peer)) {
+      void dismissPeer(peer, {
+        type: 'auth.revoked',
+        message: state.enabled ? 'This device was revoked.' : 'Computer Remote was turned off.',
+      });
+      return;
+    }
+    switch (command.type) {
+      case 'ping':
+        sendMessage(peer, { type: 'pong' });
+        return;
+      case 'sessions.list':
+        await handleSessionsList(peer, command.requestId);
+        return;
+      case 'session.history':
+        await handleSessionHistory(peer, command);
+        return;
+      case 'session.subscribe':
+        await handleSessionSubscribe(peer, command);
+        return;
+      case 'session.unsubscribe':
+        peer.subscriptions.delete(command.appSessionId);
+        return;
+      case 'session.send':
+        await handleSessionSend(peer, command);
+        return;
+      case 'pair.request':
+      case 'auth.connect':
+        return;
+    }
+  }
+
+  async function handlePairRequest(
+    peer: LivePeer,
+    command: Extract<ComputerClientMessage, { type: 'pair.request' }>,
+  ): Promise<void> {
+    await mutate(async () => {
+      if (peers.get(peer.id) !== peer || peer.dismissed || !peer.channel) return;
+      if (!state.enabled) {
+        void dismissPeer(peer, {
+          type: 'pair.error',
+          code: 'disabled',
+          message: 'Computer Remote is turned off on the host.',
+        });
+        return;
+      }
+      if (isPendingPeer(peer)) return;
+      const validSignature = await verifyIdentity(
+        command.publicKey,
+        peer.channel.challenge,
+        command.signature,
+      );
+      if (!validSignature) {
+        void dismissPeer(peer, {
+          type: 'pair.error',
+          code: 'invite_invalid',
+          message: 'Device signature verification failed.',
+        });
+        return;
+      }
+      const invite = state.activeInvite;
+      if (
+        state.consumedInviteIds.includes(command.inviteId) ||
+        (invite?.id === command.inviteId && invite.consumed)
+      ) {
+        void dismissPeer(peer, {
+          type: 'pair.error',
+          code: 'invite_used',
+          message: 'This invite has already been used.',
+        });
+        return;
+      }
+      if (!invite || invite.id !== command.inviteId) {
+        void dismissPeer(peer, {
+          type: 'pair.error',
+          code: 'invite_invalid',
+          message: 'This invite is not valid on this host.',
+        });
+        return;
+      }
+      if (invite.expiresAt <= clock()) {
+        void dismissPeer(peer, {
+          type: 'pair.error',
+          code: 'invite_expired',
+          message: 'This invite has expired. Create a new invite on the host computer.',
+        });
+        return;
+      }
+      const presentedHash = sha256Hex(command.inviteToken);
+      if (!timingSafeHexEqual(presentedHash, invite.tokenHash)) {
+        void dismissPeer(peer, {
+          type: 'pair.error',
+          code: 'invite_invalid',
+          message: 'This invite is not valid on this host.',
+        });
+        return;
+      }
+
+      // Single-use: consume and persist immediately before emitting pair.pending.
+      invite.consumed = true;
+      recordConsumedInvite(invite.id);
+      const challenge = peer.channel.challenge;
+      await persist();
+      if (!isPeerAlive(peer)) return;
+
+      const deviceId = await fingerprint(command.publicKey);
+      const verificationCode = await deriveVerificationCode(challenge, hostPin, deviceId);
+      if (!isPeerAlive(peer)) return;
+      const pendingId = crypto.randomUUID();
+      const expiresAt = clock() + COMPUTER_PAIRING_APPROVAL_TTL_MS;
+      pending.set(pendingId, {
+        id: pendingId,
+        deviceId,
+        deviceName: command.deviceName,
+        publicKey: command.publicKey,
+        verificationCode,
+        expiresAt,
+        peer,
+      });
+      peer.deadline = expiresAt;
+      sendMessage(peer, { type: 'pair.pending', pendingId, expiresAt });
+      emitChanged();
+    });
+  }
+
+  async function handleAuthConnect(
+    peer: LivePeer,
+    command: Extract<ComputerClientMessage, { type: 'auth.connect' }>,
+  ): Promise<void> {
+    if (peers.get(peer.id) !== peer || peer.dismissed || !peer.channel) return;
+    if (!state.enabled) {
+      void dismissPeer(peer, {
+        type: 'auth.error',
+        code: 'disabled',
+        message: 'Computer Remote is turned off on the host.',
+      });
+      return;
+    }
+    const validSignature = await verifyIdentity(
+      command.publicKey,
+      peer.channel.challenge,
+      command.signature,
+    );
+    if (!validSignature) {
+      void dismissPeer(peer, {
+        type: 'auth.error',
+        code: 'invalid',
+        message: 'Device authentication failed.',
+      });
+      return;
+    }
+    const deviceId = await fingerprint(command.publicKey);
+    if (!isPeerAlive(peer)) return;
+    const device = state.devices.find((item) => item.id === deviceId);
+    if (!device) {
+      void dismissPeer(peer, {
+        type: 'auth.revoked',
+        message: 'This device is not paired or was revoked.',
+      });
+      return;
+    }
+    device.lastSeenAt = clock();
+    device.name = command.deviceName || device.name;
+    authorizePeer(peer, device.id);
+    void persist().catch(() => undefined);
+    emitChanged();
+  }
+
+  function authorizePeer(peer: LivePeer, deviceId: string): void {
+    const authorizedPeers = [...peers.values()].filter(
+      (item) => item.authorized && !item.dismissed,
+    );
+    if (authorizedPeers.length >= MAX_AUTHORIZED_PEERS) {
+      const oldest =
+        authorizedPeers.find((item) => item.deviceId === deviceId) ?? authorizedPeers[0];
+      dropPeer(oldest);
+    }
+    peer.deviceId = deviceId;
+    peer.authorized = true;
+    peer.revoked = false;
+    sendMessage(peer, {
+      type: 'auth.ok',
+      protocol: COMPUTER_REMOTE_PROTOCOL_VERSION,
+      hostPin,
+      hostName: state.hostName || defaultHostName(),
+    });
+  }
+
+  function sendRequestError(
+    peer: LivePeer,
+    requestId: string,
+    code: ComputerRemoteErrorCode,
+    message: string,
+  ): void {
+    sendMessage(peer, { type: 'request.error', requestId, code, message });
+  }
+
+  async function handleSessionsList(peer: LivePeer, requestId: string): Promise<void> {
+    if (!isPeerAuthorized(peer)) {
+      sendRequestError(peer, requestId, 'unauthorized', 'This device is not authorized.');
+      return;
+    }
+    const controller = new AbortController();
+    peer.inFlightReads.set(requestId, { appSessionId: null, controller });
+    try {
+      const allSessions = await options.backend.listSessions(controller.signal);
+      if (controller.signal.aborted || !isPeerAuthorized(peer)) {
+        if (!peer.dismissed) {
+          sendRequestError(
+            peer,
+            requestId,
+            state.enabled ? 'unauthorized' : 'remote_disabled',
+            'Remote access was revoked.',
+          );
+        }
+        return;
+      }
+      const allowed = allSessions.filter((session) => canAccessSession(peer, session.appSessionId));
+      sendMessage(peer, { type: 'sessions.list.result', requestId, sessions: allowed });
+    } catch (error) {
+      if (peer.dismissed) return;
+      const aborted = controller.signal.aborted;
+      sendRequestError(
+        peer,
+        requestId,
+        aborted ? (state.enabled ? 'unauthorized' : 'remote_disabled') : 'failed',
+        aborted
+          ? 'Remote access was revoked while reading.'
+          : error instanceof Error
+            ? error.message
+            : 'Could not list sessions.',
+      );
+    } finally {
+      peer.inFlightReads.delete(requestId);
+    }
+  }
+
+  async function verifySessionAuthorized(
+    peer: LivePeer,
+    requestId: string,
+    appSessionId: string,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (!state.enabled || !options.policy.isMasterEnabled()) {
+      sendRequestError(peer, requestId, 'remote_disabled', 'Computer Remote is turned off.');
+      return false;
+    }
+    if (!isPeerAuthorized(peer)) {
+      sendRequestError(peer, requestId, 'unauthorized', 'This device is not authorized.');
+      return false;
+    }
+    const known = await options.backend.hasKnownSession(appSessionId, signal);
+    if (signal.aborted || peer.dismissed) return false;
+    if (!known) {
+      sendRequestError(peer, requestId, 'session_not_found', 'Session not found.');
+      return false;
+    }
+    if (!canAccessSession(peer, appSessionId)) {
+      sendRequestError(
+        peer,
+        requestId,
+        'session_not_shared',
+        'This session is not shared over Remote.',
+      );
+      return false;
+    }
+    return true;
+  }
+
+  async function handleSessionHistory(
+    peer: LivePeer,
+    command: Extract<ComputerClientMessage, { type: 'session.history' }>,
+  ): Promise<void> {
+    const { requestId, appSessionId, cursor, limit } = command;
+    const controller = new AbortController();
+    peer.inFlightReads.set(requestId, { appSessionId, controller });
+    try {
+      if (!(await verifySessionAuthorized(peer, requestId, appSessionId, controller.signal))) {
+        return;
+      }
+      const page = await options.backend.loadHistory(appSessionId, {
+        cursor,
+        limit,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || !canAccessSession(peer, appSessionId)) {
+        if (!peer.dismissed) {
+          sendRequestError(
+            peer,
+            requestId,
+            state.enabled ? 'session_not_shared' : 'remote_disabled',
+            'Remote access to this session was revoked.',
+          );
+        }
+        return;
+      }
+      sendMessage(peer, {
+        type: 'session.history.result',
+        requestId,
+        appSessionId,
+        transcripts: page.transcripts,
+        ...(page.hasMore !== undefined ? { hasMore: page.hasMore } : {}),
+        ...(page.olderCursor !== undefined ? { olderCursor: page.olderCursor } : {}),
+      });
+    } catch (error) {
+      if (peer.dismissed) return;
+      const aborted = controller.signal.aborted;
+      sendRequestError(
+        peer,
+        requestId,
+        aborted ? (state.enabled ? 'session_not_shared' : 'remote_disabled') : 'failed',
+        aborted
+          ? 'Remote access to this session was revoked while reading.'
+          : error instanceof Error
+            ? error.message
+            : 'Could not load session history.',
+      );
+    } finally {
+      peer.inFlightReads.delete(requestId);
+    }
+  }
+
+  function bufferFor(appSessionId: string): SessionReplayBuffer {
+    let buffer = replayBuffers.get(appSessionId);
+    if (!buffer) {
+      buffer = { generation: crypto.randomUUID(), seq: 0, events: [] };
+      replayBuffers.set(appSessionId, buffer);
+    }
+    return buffer;
+  }
+
+  async function handleSessionSubscribe(
+    peer: LivePeer,
+    command: Extract<ComputerClientMessage, { type: 'session.subscribe' }>,
+  ): Promise<void> {
+    const { requestId, appSessionId, afterSeq } = command;
+    const controller = new AbortController();
+    peer.inFlightReads.set(requestId, { appSessionId, controller });
+    try {
+      if (!(await verifySessionAuthorized(peer, requestId, appSessionId, controller.signal))) {
+        return;
+      }
+      if (controller.signal.aborted || !canAccessSession(peer, appSessionId)) {
+        if (!peer.dismissed) {
+          sendRequestError(
+            peer,
+            requestId,
+            state.enabled ? 'session_not_shared' : 'remote_disabled',
+            'Remote access to this session was revoked.',
+          );
+        }
+        return;
+      }
+      const buffer = bufferFor(appSessionId);
+      const replayed =
+        afterSeq !== undefined ? buffer.events.filter((entry) => entry.seq > afterSeq) : [];
+      peer.subscriptions.add(appSessionId);
+      sendMessage(peer, {
+        type: 'session.subscribed',
+        requestId,
+        appSessionId,
+        generation: buffer.generation,
+        seq: buffer.seq,
+        replayed,
+      });
+    } catch (error) {
+      if (peer.dismissed) return;
+      sendRequestError(
+        peer,
+        requestId,
+        controller.signal.aborted ? 'session_not_shared' : 'failed',
+        error instanceof Error ? error.message : 'Could not subscribe to session.',
+      );
+    } finally {
+      peer.inFlightReads.delete(requestId);
+    }
+  }
+
+  async function handleSessionSend(
+    peer: LivePeer,
+    command: Extract<ComputerClientMessage, { type: 'session.send' }>,
+  ): Promise<void> {
+    const { requestId, appSessionId, text } = command;
+    const controller = new AbortController();
+    peer.inFlightReads.set(requestId, { appSessionId, controller });
+    try {
+      if (!(await verifySessionAuthorized(peer, requestId, appSessionId, controller.signal))) {
+        return;
+      }
+      if (controller.signal.aborted || !canAccessSession(peer, appSessionId)) {
+        if (!peer.dismissed) {
+          sendRequestError(
+            peer,
+            requestId,
+            state.enabled ? 'session_not_shared' : 'remote_disabled',
+            'Remote access to this session was revoked.',
+          );
+        }
+        return;
+      }
+      await options.backend.sendMessage(appSessionId, text, controller.signal);
+      if (isAborted(controller) || !canAccessSession(peer, appSessionId)) {
+        if (!peer.dismissed) {
+          sendRequestError(
+            peer,
+            requestId,
+            state.enabled ? 'session_not_shared' : 'remote_disabled',
+            'Remote access to this session was revoked.',
+          );
+        }
+        return;
+      }
+      sendMessage(peer, { type: 'session.send.result', requestId, appSessionId, ok: true });
+    } catch (error) {
+      if (peer.dismissed) return;
+      sendRequestError(
+        peer,
+        requestId,
+        controller.signal.aborted ? 'session_not_shared' : 'failed',
+        error instanceof Error ? error.message : 'Could not send message.',
+      );
+    } finally {
+      peer.inFlightReads.delete(requestId);
+    }
+  }
+
+  function publishSessionEvent(appSessionId: string, event: unknown): void {
+    if (!state.enabled || !options.policy.isSessionShared(appSessionId)) return;
+    const buffer = bufferFor(appSessionId);
+    const seq = ++buffer.seq;
+    const entry: ComputerSessionEvent = { seq, generation: buffer.generation, event };
+    buffer.events.push(entry);
+    if (buffer.events.length > MAX_SESSION_REPLAY_EVENTS) {
+      buffer.events.splice(0, buffer.events.length - MAX_SESSION_REPLAY_EVENTS);
+    }
+    for (const peer of peers.values()) {
+      if (peer.subscriptions.has(appSessionId) && canAccessSession(peer, appSessionId)) {
+        sendMessage(peer, {
+          type: 'session.event',
+          appSessionId,
+          seq,
+          generation: buffer.generation,
+          event,
+        });
+      }
+    }
+  }
+
+  const unsubscribeBackendEvents = options.backend.subscribeEvents?.((appSessionId, event) => {
+    publishSessionEvent(appSessionId, event);
+  });
+
+  function revokeSessionImmediately(appSessionId: string): void {
+    // Clear and rotate replay generation so stale cursors cannot pull old data.
+    replayBuffers.delete(appSessionId);
+    for (const peer of peers.values()) {
+      const wasSubscribed = peer.subscriptions.delete(appSessionId);
+      let hadInFlight = false;
+      for (const read of peer.inFlightReads.values()) {
+        if (read.appSessionId === appSessionId) hadInFlight = true;
+      }
+      abortReads(peer, appSessionId);
+      if ((wasSubscribed || hadInFlight) && isPeerAuthorized(peer)) {
+        sendMessage(peer, {
+          type: 'session.revoked',
+          appSessionId,
+          reason: 'session_unshared',
+        });
+      }
+    }
+  }
+
+  async function startListener(): Promise<void> {
+    if (httpServer || closed) return;
+    await ensureIdentity();
+    const host = validateLoopbackListenHost(state.listenHost);
+    const preferredPort = state.listenPort ?? 0;
+
+    const createAndListen = (port: number) =>
+      new Promise<{ server: http.Server; wsServer: WebSocketServer; actualPort: number }>(
+        (resolve, reject) => {
+          const server = http.createServer((_req, res) => {
+            res.writeHead(404).end('not found');
+          });
+          const wsServer = new WebSocketServer({
+            noServer: true,
+            maxPayload: MAX_CLIENT_PACKET_CHARS,
+          });
+          server.on('upgrade', (req, socket, head) => {
+            // Reject Tailscale Funnel (public internet) traffic at the host boundary.
+            if (req.headers['tailscale-funnel-request'] !== undefined) {
+              socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+            const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+            if (parsedUrl.pathname !== COMPUTER_REMOTE_PATH) {
+              socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+            wsServer.handleUpgrade(req, socket, head, (ws) => {
+              void handleSocket(ws);
+            });
+          });
+          server.once('error', (error) => {
+            wsServer.close();
+            reject(error);
+          });
+          server.listen(port, host, () => {
+            const addr = server.address();
+            if (!addr || typeof addr === 'string') {
+              server.close();
+              wsServer.close();
+              reject(new Error('Computer Remote listener did not bind a TCP port.'));
+              return;
+            }
+            resolve({ server, wsServer, actualPort: addr.port });
+          });
+        },
+      );
+
+    try {
+      const bound = await createAndListen(preferredPort).catch(async (error: unknown) => {
+        if (
+          preferredPort !== 0 &&
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
+        ) {
+          return createAndListen(0);
+        }
+        throw error;
+      });
+      httpServer = bound.server;
+      wss = bound.wsServer;
+      boundPort = bound.actualPort;
+      if (state.listenPort !== bound.actualPort) {
+        state.listenPort = bound.actualPort;
+        await persist();
+      }
+      status = 'listening';
+      errorMessage = undefined;
+    } catch (error) {
+      status = 'error';
+      errorMessage = error instanceof Error ? error.message : 'Could not start loopback listener.';
+      throw error;
+    }
+  }
+
+  async function stopListener(): Promise<void> {
+    const activePeers = [...peers.values()];
+    for (const peer of activePeers) {
+      peer.authorized = false;
+      peer.revoked = true;
+      abortReads(peer);
+      peer.subscriptions.clear();
+    }
+    pending.clear();
+    replayBuffers.clear();
+    for (const peer of activePeers) {
+      dropPeer(peer);
+    }
+    const currentWss = wss;
+    const currentServer = httpServer;
+    wss = null;
+    httpServer = null;
+    boundPort = null;
+    status = 'off';
+    errorMessage = undefined;
+    if (currentWss) {
+      await new Promise<void>((resolve) => {
+        currentWss.close(() => {
+          resolve();
+        });
+      });
+    }
+    if (currentServer) {
+      await new Promise<void>((resolve) => {
+        currentServer.close(() => {
+          resolve();
+        });
+      });
+    }
+  }
+
+  const sweep = setInterval(() => {
+    const now = clock();
+    let dirty = false;
+    for (const [id, item] of pending) {
+      if (item.expiresAt <= now) {
+        pending.delete(id);
+        dropPeer(item.peer);
+        dirty = true;
+      }
+    }
+    for (const peer of [...peers.values()]) {
+      if (!peer.authorized && !isPendingPeer(peer) && peer.deadline <= now) {
+        dropPeer(peer);
+        dirty = true;
+      }
+    }
+    if (dirty) emitChanged();
+  }, 10_000);
+  sweep.unref();
+
+  return {
+    snapshot,
+    getListenUrl: (): string | null =>
+      boundPort !== null ? loopbackUrl(state.listenHost, boundPort) : null,
+    publishSessionEvent,
+    revokeSessionImmediately,
+
+    async resume(): Promise<ComputerHostSnapshot> {
+      return mutate(async () => {
+        if (state.enabled !== options.policy.isMasterEnabled()) {
+          await options.policy.setMasterEnabled(state.enabled);
+        }
+        if (state.enabled) {
+          await startListener();
+        }
+        emitChanged();
+        return snapshot();
+      });
+    },
+
+    async setEnabled(
+      enabled: boolean,
+      config?: {
+        endpointUrl?: string;
+        listenHost?: LoopbackListenHost;
+        listenPort?: number | null;
+      },
+    ): Promise<ComputerHostSnapshot> {
+      return mutate(async () => {
+        if (config?.listenHost !== undefined) {
+          state.listenHost = validateLoopbackListenHost(config.listenHost);
+        }
+        if (config?.listenPort !== undefined) {
+          if (
+            config.listenPort !== null &&
+            (!Number.isSafeInteger(config.listenPort) ||
+              config.listenPort < 1 ||
+              config.listenPort > 65535)
+          ) {
+            throw new Error('Listen port must be between 1 and 65535.');
+          }
+          state.listenPort = config.listenPort;
+        }
+        if (config?.endpointUrl !== undefined) {
+          const trimmed = config.endpointUrl.trim();
+          state.endpointUrl = trimmed ? validateComputerRemoteEndpoint(trimmed) : '';
+        }
+
+        state.enabled = enabled;
+        await options.policy.setMasterEnabled(enabled);
+
+        if (enabled) {
+          await ensureIdentity();
+          await startListener();
+        } else {
+          await stopListener();
+        }
+        await persist();
+        emitChanged();
+        return snapshot();
+      });
+    },
+
+    async configure(patch: {
+      endpointUrl?: string;
+      hostName?: string;
+    }): Promise<ComputerHostSnapshot> {
+      return mutate(async () => {
+        if (patch.endpointUrl !== undefined) {
+          const trimmed = patch.endpointUrl.trim();
+          state.endpointUrl = trimmed ? validateComputerRemoteEndpoint(trimmed) : '';
+        }
+        if (patch.hostName !== undefined) {
+          const trimmed = patch.hostName.trim();
+          if (trimmed.length > 80) throw new Error('Host name must be 80 characters or fewer.');
+          state.hostName = trimmed || defaultHostName();
+        }
+        await persist();
+        emitChanged();
+        return snapshot();
+      });
+    },
+
+    async createInvite(input?: {
+      endpointUrl?: string;
+    }): Promise<{ invite: string; view: ComputerRemoteInviteView; state: ComputerHostSnapshot }> {
+      return mutate(async () => {
+        if (!state.enabled) {
+          throw new Error('Turn on Computer Remote before creating an invite.');
+        }
+        if (!httpServer || boundPort === null) {
+          await startListener();
+        }
+        if (boundPort === null) {
+          throw new Error('Computer Remote listener is not ready.');
+        }
+        await ensureIdentity();
+
+        const requestedEndpoint = input?.endpointUrl?.trim();
+        const rawEndpoint =
+          (requestedEndpoint && requestedEndpoint.length > 0 ? requestedEndpoint : undefined) ??
+          state.endpointUrl.trim();
+        const endpoint = rawEndpoint
+          ? validateComputerRemoteEndpoint(rawEndpoint)
+          : loopbackUrl(state.listenHost, boundPort);
+        if (input?.endpointUrl !== undefined) {
+          state.endpointUrl = input.endpointUrl.trim() ? endpoint : '';
+        }
+
+        // Invalidate any previous unused invite.
+        if (state.activeInvite && !state.activeInvite.consumed) {
+          recordConsumedInvite(state.activeInvite.id);
+        }
+
+        const inviteId = encodeBase64(crypto.randomBytes(16));
+        const token = encodeBase64(crypto.randomBytes(32));
+        const expiresAt = clock() + COMPUTER_INVITE_TTL_MS;
+        state.activeInvite = {
+          id: inviteId,
+          tokenHash: sha256Hex(token),
+          endpoint,
+          expiresAt,
+          consumed: false,
+        };
+        await persist();
+        const invite = encodeComputerInvite({
+          v: 1,
+          endpoint,
+          hostPin,
+          hostName: state.hostName || defaultHostName(),
+          inviteId,
+          token,
+          expiresAt,
+        });
+        emitChanged();
+        return {
+          invite,
+          view: { id: inviteId, endpoint, expiresAt },
+          state: snapshot(),
+        };
+      });
+    },
+
+    async decidePairing(pendingId: string, approved: boolean): Promise<ComputerHostSnapshot> {
+      return mutate(async () => {
+        const item = pending.get(pendingId);
+        if (!item) throw new Error('This pairing request is no longer waiting.');
+        const expired = item.expiresAt <= clock() || item.peer.dismissed;
+        pending.delete(pendingId);
+        if (expired) {
+          dropPeer(item.peer);
+          emitChanged();
+          throw new Error('This pairing request expired.');
+        }
+        if (!approved) {
+          void dismissPeer(item.peer, {
+            type: 'pair.denied',
+            reason: 'The host computer declined the pairing request.',
+          });
+          emitChanged();
+          return snapshot();
+        }
+        const others = state.devices.filter((device) => device.id !== item.deviceId);
+        if (others.length >= MAX_PAIRED_DEVICES) {
+          pending.set(pendingId, item);
+          throw new Error('Revoke a paired device before pairing another.');
+        }
+        const now = clock();
+        const record = {
+          id: item.deviceId,
+          name: item.deviceName,
+          publicKey: item.publicKey,
+          pairedAt: now,
+          lastSeenAt: now,
+        };
+        state.devices = [...others, record];
+        await persist();
+        authorizePeer(item.peer, record.id);
+        emitChanged();
+        return snapshot();
+      });
+    },
+
+    async revokeDevice(deviceId: string): Promise<ComputerHostSnapshot> {
+      return mutate(async () => {
+        // Cut off in memory immediately before awaiting persistence.
+        state.devices = state.devices.filter((device) => device.id !== deviceId);
+        for (const peer of [...peers.values()]) {
+          if (peer.deviceId === deviceId) {
+            peer.revoked = true;
+            peer.authorized = false;
+            abortReads(peer);
+            peer.subscriptions.clear();
+            void dismissPeer(peer, {
+              type: 'auth.revoked',
+              message: 'This device was revoked on the host computer.',
+            });
+          }
+        }
+        await persist();
+        emitChanged();
+        return snapshot();
+      });
+    },
+
+    async close(): Promise<void> {
+      closed = true;
+      clearInterval(sweep);
+      unsubscribeBackendEvents?.();
+      await stopListener();
+      options.backend.close?.();
+      await writes;
+    },
+  };
+}
+
+/**
+ * Connects Computer Remote Host to the local Windows sidecar bridge over its
+ * authenticated loopback WebSocket. All authorization is enforced by
+ * `createComputerRemoteHost` before any method on this backend is invoked.
+ */
+export function createSidecarSessionBackend(options: {
+  bridgeInfo: () => Promise<{ port: number; token: string }>;
+}): ComputerSessionBackend {
+  const knownSessions = new Map<string, SharedSessionSummary>();
+  const eventListeners = new Set<(appSessionId: string, event: unknown) => void>();
+  const listWaiters: {
+    resolve: (sessions: SharedSessionSummary[]) => void;
+    reject: (error: Error) => void;
+  }[] = [];
+  const historyWaiters = new Map<
+    string,
+    {
+      resolve: (page: { transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }) => void;
+      reject: (error: Error) => void;
+    }[]
+  >();
+  const sendErrorWaiters = new Map<string, (error: Error) => void>();
+
+  let socket: WebSocket | null = null;
+  let connecting: Promise<WebSocket> | null = null;
+  let closed = false;
+
+  function toSharedSummary(raw: Record<string, unknown>): SharedSessionSummary | null {
+    if (typeof raw.appSessionId !== 'string' || !raw.appSessionId) return null;
+    if (raw.sessionPurpose === 'bot') return null;
+    return {
+      appSessionId: raw.appSessionId,
+      title: typeof raw.title === 'string' ? raw.title : '',
+      cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
+      provider: typeof raw.provider === 'string' ? raw.provider : 'droid',
+      phase: typeof raw.phase === 'string' ? raw.phase : 'intake',
+      ...(raw.streaming === true ? { streaming: true } : {}),
+      updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+      createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+    };
+  }
+
+  function handleServerEvent(event: Record<string, unknown>): void {
+    const type = event.type;
+    if (type === 'sessions.list' && Array.isArray(event.sessions)) {
+      const summaries: SharedSessionSummary[] = [];
+      for (const item of event.sessions) {
+        if (item && typeof item === 'object') {
+          const summary = toSharedSummary(item as Record<string, unknown>);
+          if (summary) {
+            knownSessions.set(summary.appSessionId, summary);
+            summaries.push(summary);
+          }
+        }
+      }
+      const waiters = listWaiters.splice(0);
+      for (const waiter of waiters) waiter.resolve(summaries);
+      return;
+    }
+    if (type === 'session.created' || type === 'session.forked' || type === 'session.updated') {
+      const session = event.session;
+      if (session && typeof session === 'object') {
+        const summary = toSharedSummary(session as Record<string, unknown>);
+        if (summary) {
+          knownSessions.set(summary.appSessionId, summary);
+          for (const listener of eventListeners) listener(summary.appSessionId, event);
+        }
+      }
+      return;
+    }
+    if (
+      type === 'session.history' &&
+      typeof event.appSessionId === 'string' &&
+      !event.childSessionId
+    ) {
+      const waiters = historyWaiters.get(event.appSessionId);
+      if (waiters && waiters.length > 0) {
+        const next = waiters.shift();
+        if (waiters.length === 0) historyWaiters.delete(event.appSessionId);
+        next?.resolve({
+          transcripts: Array.isArray(event.transcripts) ? event.transcripts : [],
+          ...(typeof event.hasMore === 'boolean' ? { hasMore: event.hasMore } : {}),
+          ...(typeof event.olderCursor === 'string' ? { olderCursor: event.olderCursor } : {}),
+        });
+      }
+      return;
+    }
+    if (
+      type === 'session.history.error' &&
+      typeof event.appSessionId === 'string' &&
+      !event.childSessionId
+    ) {
+      const waiters = historyWaiters.get(event.appSessionId);
+      if (waiters && waiters.length > 0) {
+        const next = waiters.shift();
+        if (waiters.length === 0) historyWaiters.delete(event.appSessionId);
+        next?.reject(
+          new Error(
+            typeof event.message === 'string' ? event.message : 'Failed to load session history.',
+          ),
+        );
+      }
+      return;
+    }
+    if (type === 'error' && typeof event.requestId === 'string') {
+      const reject = sendErrorWaiters.get(event.requestId);
+      if (reject) {
+        sendErrorWaiters.delete(event.requestId);
+        reject(
+          new Error(typeof event.message === 'string' ? event.message : 'Sidecar command failed.'),
+        );
+      }
+      return;
+    }
+
+    const sessionId =
+      typeof event.appSessionId === 'string'
+        ? event.appSessionId
+        : event.event &&
+            typeof event.event === 'object' &&
+            typeof (event.event as Record<string, unknown>).appSessionId === 'string'
+          ? ((event.event as Record<string, unknown>).appSessionId as string)
+          : null;
+    if (sessionId) {
+      for (const listener of eventListeners) listener(sessionId, event);
+    }
+  }
+
+  function handleWireMessage(raw: RawData): void {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText(raw));
+    } catch {
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object') return;
+    const message = parsed as Record<string, unknown>;
+    if (message.type === 'events.batch' && Array.isArray(message.events)) {
+      for (const item of message.events) {
+        if (
+          item &&
+          typeof item === 'object' &&
+          (item as Record<string, unknown>).event &&
+          typeof (item as Record<string, unknown>).event === 'object'
+        ) {
+          handleServerEvent((item as Record<string, unknown>).event as Record<string, unknown>);
+        }
+      }
+      return;
+    }
+    if (
+      message.type === 'bridge.snapshot' &&
+      message.snapshot &&
+      typeof message.snapshot === 'object'
+    ) {
+      const snap = message.snapshot as Record<string, unknown>;
+      if (Array.isArray(snap.sessions)) {
+        for (const item of snap.sessions) {
+          if (item && typeof item === 'object') {
+            const summary = toSharedSummary(item as Record<string, unknown>);
+            if (summary) knownSessions.set(summary.appSessionId, summary);
+          }
+        }
+      }
+      return;
+    }
+    handleServerEvent(message);
+  }
+
+  function failAllWaiters(reason: string): void {
+    const error = new Error(reason);
+    for (const waiter of listWaiters.splice(0)) waiter.reject(error);
+    for (const waiters of historyWaiters.values()) {
+      for (const waiter of waiters) waiter.reject(error);
+    }
+    historyWaiters.clear();
+    for (const reject of sendErrorWaiters.values()) reject(error);
+    sendErrorWaiters.clear();
+  }
+
+  async function ensureSocket(): Promise<WebSocket> {
+    if (closed) throw new Error('Sidecar backend closed.');
+    if (socket && socket.readyState === WebSocket.OPEN) return socket;
+    if (connecting) return connecting;
+    connecting = (async () => {
+      const info = await options.bridgeInfo();
+      const url = new URL(`ws://127.0.0.1:${String(info.port)}`);
+      if (info.token) url.searchParams.set('token', info.token);
+      url.searchParams.set('bridgeProtocol', String(BRIDGE_PROTOCOL_VERSION));
+      const ws = new WebSocket(url, { handshakeTimeout: 8_000 });
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => {
+          resolve();
+        });
+        ws.once('error', (error) => {
+          reject(error);
+        });
+      });
+      socket = ws;
+      ws.on('message', handleWireMessage);
+      ws.on('close', () => {
+        if (socket === ws) socket = null;
+        failAllWaiters('Local sidecar bridge disconnected.');
+      });
+      ws.on('error', () => {
+        ws.terminate();
+      });
+      return ws;
+    })().finally(() => {
+      connecting = null;
+    });
+    return connecting;
+  }
+
+  function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(new Error('Aborted'));
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        reject(new Error('Aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
+  }
+
+  return {
+    async listSessions(signal?: AbortSignal): Promise<SharedSessionSummary[]> {
+      const ws = await withAbort(ensureSocket(), signal);
+      const pendingList = new Promise<SharedSessionSummary[]>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const idx = listWaiters.findIndex((item) => item.resolve === resolve);
+          if (idx >= 0) listWaiters.splice(idx, 1);
+          reject(new Error('Timed out listing sessions.'));
+        }, 10_000);
+        timer.unref();
+        listWaiters.push({
+          resolve: (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          reject: (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        });
+      });
+      ws.send(JSON.stringify({ type: 'sessions.list', includePlainChats: true }));
+      return withAbort(pendingList, signal);
+    },
+
+    async hasKnownSession(appSessionId: string, signal?: AbortSignal): Promise<boolean> {
+      if (knownSessions.has(appSessionId)) return true;
+      const sessions = await this.listSessions(signal);
+      return sessions.some((session) => session.appSessionId === appSessionId);
+    },
+
+    async loadHistory(
+      appSessionId: string,
+      loadOptions: { cursor?: string; limit?: number; signal?: AbortSignal },
+    ): Promise<{ transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }> {
+      const ws = await withAbort(ensureSocket(), loadOptions.signal);
+      const pendingHistory = new Promise<{
+        transcripts: unknown[];
+        hasMore?: boolean;
+        olderCursor?: string;
+      }>((resolve, reject) => {
+        const queue = historyWaiters.get(appSessionId) ?? [];
+        const entry = {
+          resolve: (page: { transcripts: unknown[]; hasMore?: boolean; olderCursor?: string }) => {
+            clearTimeout(timer);
+            resolve(page);
+          },
+          reject: (error: Error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        };
+        const timer = setTimeout(() => {
+          const current = historyWaiters.get(appSessionId);
+          if (current) {
+            const idx = current.indexOf(entry);
+            if (idx >= 0) current.splice(idx, 1);
+            if (current.length === 0) historyWaiters.delete(appSessionId);
+          }
+          reject(new Error('Timed out loading session history.'));
+        }, 15_000);
+        timer.unref();
+        queue.push(entry);
+        historyWaiters.set(appSessionId, queue);
+      });
+      ws.send(
+        JSON.stringify({
+          type: 'session.loadHistory',
+          appSessionId,
+          ...(loadOptions.cursor !== undefined ? { cursor: loadOptions.cursor } : {}),
+          ...(loadOptions.limit !== undefined ? { limit: loadOptions.limit } : {}),
+        }),
+      );
+      return withAbort(pendingHistory, loadOptions.signal);
+    },
+
+    async sendMessage(appSessionId: string, text: string, signal?: AbortSignal): Promise<void> {
+      const ws = await withAbort(ensureSocket(), signal);
+      const requestId = `remote-send-${crypto.randomUUID()}`;
+      const errorCheck = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          sendErrorWaiters.delete(requestId);
+          resolve();
+        }, 150);
+        timer.unref();
+        sendErrorWaiters.set(requestId, (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+      });
+      ws.send(JSON.stringify({ type: 'session.send', appSessionId, text, requestId }));
+      await withAbort(errorCheck, signal);
+    },
+
+    subscribeEvents(listener: (appSessionId: string, event: unknown) => void): () => void {
+      eventListeners.add(listener);
+      return () => {
+        eventListeners.delete(listener);
+      };
+    },
+
+    close(): void {
+      closed = true;
+      failAllWaiters('Sidecar backend closed.');
+      socket?.terminate();
+      socket = null;
+    },
+  };
+}

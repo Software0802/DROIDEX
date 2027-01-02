@@ -1,3 +1,15 @@
+export type {
+  ComputerRemoteDeviceView,
+  ComputerRemoteHostLinkView,
+  ComputerRemoteInviteView,
+  ComputerRemoteOutgoingPairingView,
+  ComputerRemotePendingView,
+  ComputerRemoteState,
+  LoopbackListenHost,
+  RemoteSessionSharingState,
+  SharedSessionSummary,
+} from './computer';
+
 export interface RemoteProfile {
   displayName: string;
   username: string;

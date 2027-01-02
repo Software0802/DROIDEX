@@ -74,6 +74,7 @@ const { createDiagnostics } = require('./diagnostics.cjs');
 const { createPrivacyMode } = require('./privacyMode.cjs');
 const { createUsageAnalytics } = require('./usageAnalytics.cjs');
 const { createRemoteAccess } = require('./remoteAccess.cjs');
+const { createComputerRemote } = require('./computerRemote.cjs');
 const { createAgentSecrets } = require('./agentSecrets.cjs');
 const { registerAgentSecretsIpc } = require('./agentSecretsIpc.cjs');
 const { createBrowserSignInImport } = require('./browserSignInImport.cjs');
@@ -244,6 +245,7 @@ const sidecarSupervisor = createSidecarSupervisor({
       return;
     }
     if (agentSecrets.handleSidecarMessage(message, reply, runEnded)) return;
+    if (computerRemote.handleSidecarMessage(message)) return;
     if (simulatorRequests.handle(message, reply, runEnded)) return;
     if (!projectImageRequests(message, reply, runEnded))
       void nativeBrowserRequests.handle(message, reply, runEnded);
@@ -421,6 +423,24 @@ const remoteAccess = createRemoteAccess({
       getMainWindow().webContents.send('remote-state-changed', state);
   },
 });
+const computerRemote = createComputerRemote({
+  app,
+  safeStorage,
+  hostModule: path.join(
+    app.isPackaged ? process.resourcesPath : appRoot(),
+    'sidecar/dist/remoteHost.mjs',
+  ),
+  bridgeInfo: () => sidecarSupervisor.getBridgeInfo(),
+  changed: (state) => {
+    if (state.pending.length && !isWindowUsable(getMainWindow())) void openMainWindow();
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-state-changed', state);
+  },
+  policyChanged: (policy) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-policy-changed', policy);
+  },
+});
 const profileUsage = createProfileUsage({ bridgeInfo: () => sidecarSupervisor.getBridgeInfo() });
 
 const usageAnalytics = createUsageAnalytics({
@@ -507,6 +527,7 @@ app.whenReady().then(async () => {
     logError: (message) => console.error('[menu] %s', message),
   });
   remoteAccess.registerIpc(desktopIpc);
+  computerRemote.registerIpc(desktopIpc);
   registerAgentSecretsIpc({ ipcMain, assertRenderer: assertMainRenderer, agentSecrets });
   void agentSecrets.startConnections();
   registerBrowserSignInsIpc({
@@ -632,6 +653,13 @@ app.whenReady().then(async () => {
     .catch(() =>
       console.error('[remote] Could not resume. Open Remote settings to review configuration.'),
     );
+  void computerRemote
+    .resume()
+    .catch(() =>
+      console.error(
+        '[computer-remote] Could not resume. Open Remote settings to review configuration.',
+      ),
+    );
   // The relay socket rarely survives sleep, and it can look open long after.
   powerMonitor.on('resume', () => remoteAccess.reconnect());
 });
@@ -651,7 +679,7 @@ const appQuit = installAppQuit({
   sidecar: sidecarSupervisor,
   getMainWindow: () => (isWindowUsable(getMainWindow()) ? getMainWindow() : null),
   openMainWindow,
-  keepsSidecarWithoutWindows: () => remoteAccess.isEnabled(),
+  keepsSidecarWithoutWindows: () => remoteAccess.isEnabled() || computerRemote.isEnabled(),
   hasTrayIcon: () => Boolean(tray?.hasIcon()),
   hideWindows: () => {
     cancelMainWindowReveal();
@@ -666,6 +694,9 @@ const appQuit = installAppQuit({
     if (isRestartingToUpdate()) quitReason = 'restarting into an update';
     logExit(quitReason ?? 'Quit from the app menu, the Dock, or a signal logged above');
     void remoteAccess.close().catch(() => console.error('[remote] Could not flush local state'));
+    void computerRemote
+      .close()
+      .catch(() => console.error('[computer-remote] Could not flush local state'));
     githubVcs.cancelSetup();
     closeAllDesktopNotifications();
     terminalManager.closeAll();
@@ -688,6 +719,13 @@ function reopenMainWindow() {
     .resume()
     .catch(() =>
       console.error('[remote] Could not resume. Open Remote settings to review configuration.'),
+    );
+  void computerRemote
+    .resume()
+    .catch(() =>
+      console.error(
+        '[computer-remote] Could not resume. Open Remote settings to review configuration.',
+      ),
     );
 }
 

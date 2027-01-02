@@ -318,6 +318,15 @@ const cursors = import.meta.url.endsWith('.ts')
 manager = new SessionManager(
   (event) => {
     if (event.type === 'session.created') void usageSessions.queue([event.session.appSessionId]);
+    if (
+      (event.type === 'session.created' || event.type === 'session.forked') &&
+      !manager.isBotSession(event.session.appSessionId)
+    ) {
+      process.send?.({
+        type: 'remote.sessionCreated',
+        appSessionId: event.session.appSessionId,
+      });
+    }
     manager.chatLaunches.observe(event);
     openBots?.observe(event);
     if (

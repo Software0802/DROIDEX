@@ -21,6 +21,7 @@ import {
 } from '../features/tabs/tabNavigation';
 import { useEffect } from 'react';
 import { desktopApi } from '../lib/desktop';
+import { persistTabsWithoutDrafts } from './storePersistence';
 import {
   stageLibraryArtifacts,
   type StagedLibraryArtifact,
@@ -175,9 +176,16 @@ export function useComposerDraftStoreEffects(store: StoreContextValue): void {
   useEffect(() => {
     let cancelled = false;
     let stop: (() => void) | undefined;
-    void import('../features/composer-drafts/composerDraftBoot').then(({ startComposerDrafts }) => {
-      if (!cancelled) stop = startComposerDrafts(store);
-    }, console.warn);
+    void import('../features/composer-drafts/composerDraftBoot').then(
+      ({ startComposerDrafts }) => {
+        if (!cancelled) stop = startComposerDrafts(store);
+      },
+      (error: unknown) => {
+        if (cancelled) return;
+        console.warn(error);
+        stop = persistTabsWithoutDrafts(store);
+      },
+    );
     return () => {
       cancelled = true;
       stop?.();

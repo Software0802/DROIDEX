@@ -156,14 +156,13 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       expect(await page.evaluate(() => window.droidex.bridgeInfo())).toEqual(bridge);
       await shot('3-back-from-the-tray');
 
-      const trayMenu = await app.evaluate(async ({ desktopCapturer, Menu, nativeImage, screen, Tray }) => {
-        const main = process.mainModule;
-        const { createWindowsTray, remoteTrayStatus } = main.require('./windowsTray.cjs');
+      const trayMenu = await app.evaluate(async ({ desktopCapturer, Menu, nativeImage, screen, Tray }, electronDir) => {
+        const { createWindowsTray, remoteTrayStatus } = process.mainModule.require(`${electronDir}/windowsTray.cjs`);
         let icon;
         const shown = Promise.withResolvers();
         const tray = createWindowsTray({
           appName: 'DROIDEX',
-          iconPath: `${main.path}/assets/icon.png`,
+          iconPath: `${electronDir}/assets/icon.png`,
           Tray: function ShownTray(image) {
             icon = new Tray(image);
             return icon;
@@ -184,7 +183,7 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
         });
         tray.destroy();
         return source.thumbnail.toPNG().toString('base64');
-      });
+      }, resolve('electron'));
       writeFileSync(testInfo.outputPath('3-tray-menu.png'), Buffer.from(trayMenu, 'base64'));
     });
 

@@ -1,0 +1,48 @@
+
+## after start / end / report
+needsYou   T4 开工后成员被结束 | state=paused | words="Paused" glyph=interrupted | workers=[paused] started=true
+needsYou   T8 成员报 stopped | state=paused | words="Paused" glyph=interrupted | workers=[stopped] started=true
+inProgress T2 前置任务（在跑） | state=working | words="Idle on Codex" glyph=interrupted | workers=[working] started=true
+inProgress T5 成员已交卷，未验收 | state=working | words="Waiting for the lead" glyph=interrupted | workers=[done] started=true
+upNext     T1 没开工就取消 · 已取消 | state=planned | words="Not started yet" glyph=ready | workers=[] started=false
+upNext     T3 排队时被取消 · 已取消 | state=planned | words="Not started yet" glyph=ready | workers=[stopped,no-chat] started=false
+upNext     T6 依赖一个已取消的任务 | state=queued | words="Queued" glyph=queued | workers=[queued,no-chat] started=false
+upNext     T7 移出计划 | state=planned | words="Not started yet" glyph=ready | workers=[] started=false
+
+## Can the lead take a cancelled task off the list?
+update_plan remove T3 -> REFUSED: T3 has a worker or is done, so it stays in the plan.
+resolve_task T3 -> REFUSED: T3 still has unresolved dependencies.
+update_plan remove T4 -> REFUSED: T4 has a worker or is done, so it stays in the plan.
+resolve_task T4 -> ok: {"task":"T4","state":"done","summary":"Cancelled."}
+update_plan remove T8 -> REFUSED: T8 has a worker or is done, so it stays in the plan.
+resolve_task T8 -> ok: {"task":"T8","state":"done","summary":"Cancelled."}
+resolve_task T2 -> ok: {"task":"T2","state":"done","summary":"Verified."}
+resolve_task T3 (T2 done) -> REFUSED: No worker has worked on T3 yet. Delegate it with start_agent first.
+update_plan remove T3 (T2 done) -> REFUSED: T3 has a worker or is done, so it stays in the plan.
+resolve_task T1 (never started) -> REFUSED: No worker has worked on T1 yet. Delegate it with start_agent first.
+update_plan remove T1 while T6 depends on it -> REFUSED: T6 depends on "T1", which is not in the plan.
+update_plan remove T7 (no worker) -> ok: {"version":"82ef7e247365071e","tasks":[{"id":"T1","state":"planned"},{"id":"T2","state":"done"},{"id":"T3","state":"planned"},{"id":"T4","state":"done"},{"id":"T5","state":"working"},{"id":"T6","state":"queued"},{"id":"T
+
+## after trying to close them (T2 resolved, T7 removed)
+inProgress T5 成员已交卷，未验收 | state=working | words="Waiting for the lead" glyph=interrupted | workers=[done] started=true
+upNext     T1 没开工就取消 · 已取消 | state=planned | words="Not started yet" glyph=ready | workers=[] started=false
+upNext     T3 排队时被取消 · 已取消 | state=planned | words="Not started yet" glyph=ready | workers=[stopped,no-chat] started=false
+upNext     T6 依赖一个已取消的任务 | state=queued | words="Queued" glyph=queued | workers=[queued,no-chat] started=false
+done       T2 前置任务（在跑） | state=done | words="Verified." glyph=settled | workers=[done] started=true
+done       T4 开工后成员被结束 | state=done | words="Cancelled." glyph=settled | workers=[paused] started=true
+done       T8 成员报 stopped | state=done | words="Cancelled." glyph=settled | workers=[stopped] started=true
+start_agent T3 again -> ok: {"task":"T3","worker":"W7","state":"working","harness":"codex","model":"test","why":"Building something new without a finished result to rest on is hard work. No model you are signed in to is in a level yet. It comes fir
+interrupt_agent end -> ok: {"task":"T3","mode":"end","state":"paused"}
+resolve_task T3 after a real start -> ok: {"task":"T3","state":"done","summary":"Cancelled."}
+
+## after starting the cancelled task again just to close it
+inProgress T5 成员已交卷，未验收 | state=working | words="Waiting for the lead" glyph=interrupted | workers=[done] started=true
+upNext     T1 没开工就取消 · 已取消 | state=planned | words="Not started yet" glyph=ready | workers=[] started=false
+upNext     T6 依赖一个已取消的任务 | state=queued | words="Queued" glyph=queued | workers=[queued,no-chat] started=false
+done       T2 前置任务（在跑） | state=done | words="Verified." glyph=settled | workers=[done] started=true
+done       T3 排队时被取消 · 已取消 | state=done | words="Cancelled." glyph=settled | workers=[stopped,no-chat; paused] started=true
+done       T4 开工后成员被结束 | state=done | words="Cancelled." glyph=settled | workers=[paused] started=true
+done       T8 成员报 stopped | state=done | words="Cancelled." glyph=settled | workers=[stopped] started=true
+
+ready queued workers: []; T6 worker=W5 queued
+cancelled still under Up next at the end: 没开工就取消 · 已取消

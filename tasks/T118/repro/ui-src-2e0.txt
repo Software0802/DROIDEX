@@ -1,0 +1,34 @@
+Ship the release notes
+
+Verified 0 / 0
+Details
+Latest proof
+None
+Next
+Waiting on worker: 依赖一个已取消的任务 · Unknown time
+Needs you
+None
+In progress
+1
+成员已交卷，未验收
+2m
+Waiting for the lead
+Up next
+3
+没开工就取消 · 已取消
+Not started yet
+排队时被取消 · 已取消
+Not started yet
+依赖一个已取消的任务
+After 没开工就取消 · 已取消
+Done
+3
+前置任务（在跑）
+2m
+Verified.
+成员报 stopped
+2m
+Cancelled.
+开工后成员被结束
+2m
+Cancelled.

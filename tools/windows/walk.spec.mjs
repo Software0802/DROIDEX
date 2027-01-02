@@ -202,11 +202,13 @@ async function fakeGrok({ logPath, scenario, clientUrl, transportUrl, report }) 
   const { appendFileSync } = await import('node:fs');
   const { createInterface } = await import('node:readline');
   const log = (entry) => appendFileSync(logPath, `${JSON.stringify(entry)}\n`);
-  if (process.argv.includes('--version')) {
+  const [command, mode] = process.argv.slice(2);
+  log({ command, mode });
+  if (command === '--version') {
     console.log('grok 1.0.45');
     return;
   }
-  if (process.argv[2] === 'usage') {
+  if (command === 'usage' && mode === '--json') {
     const usedPercent = 70;
     log({ allowance: usedPercent });
     console.log(JSON.stringify({
@@ -217,7 +219,7 @@ async function fakeGrok({ logPath, scenario, clientUrl, transportUrl, report }) 
     }));
     return;
   }
-  if (!process.argv.includes('stdio')) throw new Error('Expected a synthetic Grok command.');
+  if (command !== 'agent' || mode !== 'stdio') throw new Error('Expected a synthetic Grok command.');
 
   const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   const idForSession = `walk-grok-${process.pid}`;
@@ -357,13 +359,13 @@ function prepareWalkGrok(home, scenario) {
   };
   writeFileSync(join(home, 'grok.mjs'), `await (${fakeGrok.toString()})(${JSON.stringify(config)});\n`);
   const shim = join(home, 'Grok.CMD');
-  writeFileSync(shim, `@echo off\r\n"${process.execPath}" "%~dp0grok.mjs" %*\r\n`);
+  writeFileSync(shim, `@echo off\r\n"${process.execPath}" "%~dp0grok.mjs" "%~1" "%~2"\r\n`);
   return shim;
 }
 
 test('Windows Project replaces a spent worker once and keeps its uncommitted draft', async () => {
   const testInfo = test.info();
-  const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX allowance walk-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'droidex-allowance-walk-'));
   const repo = join(scratch, 'workspace');
   const home = join(scratch, 'home');
   const codexHome = join(scratch, 'codex');
@@ -423,6 +425,7 @@ test('Windows Project replaces a spent worker once and keeps its uncommitted dra
     await dialog.getByLabel('Goal').fill('Keep the draft if a worker runs out of allowance.');
     await dialog.getByText('Lead', { exact: true }).locator('..').getByRole('button').click();
     const picker = page.getByRole('dialog', { name: 'Lead model' });
+    await expect(picker.getByRole('radio', { name: /^Grok\b/ })).toBeEnabled();
     await picker.getByRole('radio', { name: /^Codex\b/ }).click();
     await page.keyboard.press('Escape');
     await dialog.getByRole('button', { name: 'Create project', exact: true }).click();
@@ -433,7 +436,7 @@ test('Windows Project replaces a spent worker once and keeps its uncommitted dra
     expect(branch).toBeTruthy();
     expect(git(checkout, 'status', '--porcelain').trim()).toBe(`?? ${scenario.file}`);
     expect(oldLog().some(({ allowance }) => allowance === 1)).toBe(true);
-    expect(nextLog().some(({ allowance }) => allowance === 70)).toBe(true);
+    await expect.poll(() => nextLog().some(({ allowance }) => allowance === 70)).toBe(true);
     expect(nextLog().filter(({ takeoverOpened }) => takeoverOpened)).toHaveLength(0);
     writeFileSync(join(codexHome, 'walk-allowance-spent'), '');
 

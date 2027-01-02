@@ -11,6 +11,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, safeStorage } = require('electron');
 const { createComputerRemote } = require('../../electron/computerRemote.cjs');
+const { readLoopbackTailscale } = require('./computerRemoteTailscaleFixture.cjs');
 
 const hostModule = path.resolve(__dirname, '../../sidecar/dist/remoteHost.mjs');
 
@@ -119,7 +120,7 @@ const timer = setInterval(() => {
   );
 
   // Real HTTP + WebSocket HMR dev server on 127.0.0.1:4268.
-  const devPort = 4268;
+  const devPort = 4163;
   const hmrSockets = new Set();
   const devServer = http.createServer((req, res) => {
     if (req.url === '/') {
@@ -175,7 +176,7 @@ const timer = setInterval(() => {
     return { remote, handlers };
   };
 
-  const hostInst = buildInstance(winDir);
+  const hostInst = buildInstance(winDir, { readTailscale: readLoopbackTailscale });
   const clientInst = buildInstance(macDir, {
     terminalOutput: (env) => outputs.push(env),
     terminalRevoked: (env) => revocations.push(env),

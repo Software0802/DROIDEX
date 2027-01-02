@@ -37,6 +37,7 @@ import { useLayoutWrites } from './useLayoutWrites';
 const DRAG_THRESHOLD_PX = 4;
 
 interface GestureInputs {
+  returnToTask?: boolean;
   board: RefObject<HTMLDivElement | null>;
   frames: CanvasFrame[];
   /** The live view, whose scale turns the hand's screen pixels into the board's. */
@@ -58,6 +59,7 @@ interface GestureInputs {
 
 /** Owns pointer capture and coalesced movement, and draws held frames where the hand has them. */
 export function useBoardGestures({
+  returnToTask,
   board,
   frames,
   stage,
@@ -125,7 +127,7 @@ export function useBoardGestures({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') cancelGesture();
+      if (event.key === 'Escape' && cancelGesture() && returnToTask) event.preventDefault();
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('blur', loseFocus);
@@ -134,7 +136,7 @@ export function useBoardGestures({
       window.removeEventListener('blur', loseFocus);
       cancelGesture();
     };
-  }, [cancelGesture, loseFocus]);
+  }, [cancelGesture, loseFocus, returnToTask]);
 
   // A held frame is drawn where the hand has it outside React, so React keeps
   // the rect its hold began at.

@@ -18,6 +18,7 @@ import { readLibraryArtifact } from '../library/libraryClient';
 import { ARTIFACT_KIND_META } from '../library/libraryFormat';
 import { PanelSection } from './PanelSection';
 import { resolveTaskBasis, type ResolvedTaskBasis } from './taskBasis';
+import { taskCanvasReturn } from './taskCanvasReturn';
 
 type ArtifactLookup =
   | { status: 'checking' }
@@ -153,7 +154,16 @@ export function TaskBasisSection({
     capturedTaskId: string,
   ) => {
     const sessions = store.getState().sessions;
+    const remember = (sessionId: string) => {
+      taskCanvasReturn.open({
+        projectId: project.id,
+        taskId: capturedTaskId,
+        canvasId: summary.canvasId,
+        sessionId,
+      });
+    };
     if (preferredSessionId && preferredSessionId in sessions) {
+      remember(preferredSessionId);
       showCanvasInChat(preferredSessionId, summary.canvasId);
       return;
     }
@@ -167,6 +177,7 @@ export function TaskBasisSection({
     void openCanvas(
       targetSummary,
       () => mountedRef.current && taskIdRef.current === capturedTaskId,
+      remember,
     );
   };
 

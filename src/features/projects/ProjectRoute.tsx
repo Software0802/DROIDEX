@@ -36,6 +36,7 @@ import { projectTranscriptFor, projectTranscriptKey } from './projectTranscript'
 import { useProjectRead } from './useProjectRead';
 import { useWaitingAnswers, WaitingAnswersContext } from './waitingAnswers';
 import { useWaitingEntries } from './waitingEntries';
+import { taskCanvasReturn } from './taskCanvasReturn';
 
 const CONTENT_EDGE_PX = 16;
 const PANEL_WIDTH_KEY = 'droid-project-panel-width';
@@ -147,12 +148,18 @@ const PROJECT_PHONE_PANEL_ID = 'project-phone-pane';
 const projectPhoneTabId = (pane: ProjectPhonePane) => `project-phone-tab-${pane}`;
 
 function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: number }) {
+  const [returned] = useState(() => taskCanvasReturn.pending(project.id));
+  useEffect(() => {
+    if (returned) taskCanvasReturn.arrive(project.id);
+  }, [project.id, returned]);
   const viewRef = useRef<HTMLDivElement>(null);
   const { phone } = useViewportLayout();
   // One pane at a time on a phone; keyed on the project, a switch starts at the lead.
   const [phonePane, setPhonePane] = useState<ProjectPhonePane>('lead');
   const [panelOpen, setPanelOpen] = useState(true);
-  const [views, setViews] = useState<PanelView[]>([]);
+  const [views, setViews] = useState<PanelView[]>(() =>
+    returned?.taskId ? [{ kind: 'task', taskId: returned.taskId }] : [],
+  );
   const [panelTab, setPanelTab] = useState<PanelTab>('tasks');
   const [panelWidth, setPanelWidth] = useState(storedPanelWidth);
   const room = useWidth(viewRef);
@@ -306,6 +313,7 @@ function ProjectWorkspace({ project, leadPx }: { project: ProjectView; leadPx: n
       maxWidth={maxWidth}
       headingRef={headingRef}
       needsYouRef={needsYouRef}
+      returnTriggerId={returned?.triggerId}
       onOpen={open}
       onBack={() => {
         setViews((stack) => stack.slice(0, -1));

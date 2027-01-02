@@ -83,6 +83,7 @@ export function ProjectPanel({
   onResize,
   onResizeEnd,
   onRetryOutputs,
+  returnTriggerId,
 }: {
   project: ProjectView;
   plan: ProjectRead<ProjectPlan | null>;
@@ -105,6 +106,7 @@ export function ProjectPanel({
   onResize: (width: number) => void;
   onResizeEnd: (width: number) => void;
   onRetryOutputs?: () => void;
+  returnTriggerId?: string;
 }) {
   const { phone } = useViewportLayout();
   const panelRef = useRef<HTMLElement>(null);
@@ -173,6 +175,14 @@ export function ProjectPanel({
   // Opening a view puts focus on the way back; coming back restores the trigger
   // that opened it, falling back to the panel heading.
   const shownDepth = useRef(depth);
+  useEffect(() => {
+    if (!returnTriggerId) return;
+    restorePanelFocus([{ element: null, triggerId: returnTriggerId }], 0, {
+      container: panelRef.current,
+      back: backRef.current,
+      heading: headingRef.current,
+    });
+  }, [headingRef, returnTriggerId]);
   useEffect(() => {
     if (depth > shownDepth.current) {
       // A task that waits on the user opens beside its card, which keeps the focus.

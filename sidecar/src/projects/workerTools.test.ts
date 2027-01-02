@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { rename, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { setImmediate } from 'node:timers/promises';
 
 import { project, projectLibrary, tasks, toolCaller } from '../testing/leadToolFixture.js';
 import { parseHandoff } from './formats.js';
@@ -374,11 +373,10 @@ test('the first worker tools wait for confirmation and save their original input
       replied = true;
       return results;
     });
-    await setImmediate();
+    assert.equal(await service.readHandoff(id, 'T3', 'W3'), undefined);
     assert.equal(replied, false);
     assert.deepEqual(service.leadRecord(id).inbox, []);
     assert.deepEqual(service.leadRecord(id).waiting, []);
-    assert.equal(await service.readHandoff(id, 'T3', 'W3'), undefined);
     return assignment;
   };
   await call('start_agent', { ...start, task: 'T3' });
@@ -421,7 +419,6 @@ test('a refused launch releases its waiting tools without saving any of their ed
       worker('request_gate', step, refusal),
       worker('report', { status: 'done', message: 'T3 done' }, refusal),
     ]);
-    await setImmediate();
     throw new Error('Launch cancelled');
   };
   await call('start_agent', { ...start, task: 'T3' }, /Launch cancelled/);

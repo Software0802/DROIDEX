@@ -173,6 +173,7 @@ import { openChats } from './chatMcpServers.js';
 import { McpSettings } from './McpSettings.js';
 import { loadFactoryMcpServers } from './FactoryMcpConfig.js';
 import { formatAppRepairPrompt } from './appPrompt.js';
+import type { RemoteInteraction } from './remote/computerAuthority.js';
 import { sendFromUser, sessionPrompt, unsentPromptReporter } from './sessionPrompt.js';
 import { AccountUsage } from './providers/accountUsage.js';
 import { HarnessLimits } from './providers/harnessLimits.js';
@@ -1822,7 +1823,7 @@ export class SessionManager {
     );
   }
 
-  async handle(cmd: ClientCommand): Promise<void> {
+  async handle(cmd: ClientCommand, remote?: RemoteInteraction): Promise<void> {
     if (this.shutdownStarted) throw new Error('Session manager is shutting down.');
     if (!Object.hasOwn(this.commandHandlers, cmd.type)) {
       this.handleUnknownCommand(cmd);
@@ -1833,7 +1834,7 @@ export class SessionManager {
     const fn = this.commandHandlers[cmd.type as HandledCommand['type']] as (
       command: ClientCommand,
     ) => unknown;
-    await fn(cmd);
+    await (remote ? remote.decide(this.registry, () => fn(cmd)) : fn(cmd));
   }
 
   private buildCommandHandlers(): CommandHandlers {

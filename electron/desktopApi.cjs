@@ -151,6 +151,51 @@ function createDesktopApi({ invoke, on }) {
       invoke('computer-remote-host-send', { appSessionId, text }),
     setComputerRemoteComposerQueues: (appSessionIds) =>
       invoke('computer-remote-composer-queues', { appSessionIds }),
+    listComputerRemoteAuthorizedDirs: () => invoke('computer-remote-authorized-dirs-list'),
+    addComputerRemoteAuthorizedDir: (dirPath, label) =>
+      invoke('computer-remote-authorized-dirs-add', {
+        path: dirPath,
+        ...(label !== undefined ? { label } : {}),
+      }),
+    removeComputerRemoteAuthorizedDir: (pathOrId) =>
+      invoke('computer-remote-authorized-dirs-remove', { pathOrId }),
+    onComputerRemoteAuthorizedDirs: (handler) =>
+      on('computer-remote-authorized-dirs-changed', handler),
+    listComputerRemoteDecisionAccess: () => invoke('computer-remote-decision-access-list'),
+    listComputerRemoteDecisionWorkspaces: () => invoke('computer-remote-decision-workspaces'),
+    setComputerRemoteDecisionAccess: (deviceId, workspace, enabled) =>
+      invoke('computer-remote-decision-access-set', { deviceId, workspace, enabled }),
+    respondComputerRemoteApproval: (hostPin, input) =>
+      invoke('computer-remote-approval-respond', {
+        hostPin,
+        appSessionId: input?.appSessionId,
+        interactionRequestId: input?.interactionRequestId,
+        hostGeneration: input?.hostGeneration,
+        decision: input?.decision,
+        ...(input?.persistRule !== undefined ? { persistRule: input.persistRule } : {}),
+      }),
+    respondComputerRemoteQuestion: (hostPin, input) =>
+      invoke('computer-remote-question-respond', {
+        hostPin,
+        appSessionId: input?.appSessionId,
+        interactionRequestId: input?.interactionRequestId,
+        hostGeneration: input?.hostGeneration,
+        cancelled: Boolean(input?.cancelled),
+        answers: Array.isArray(input?.answers) ? input.answers : [],
+      }),
+    resolveComputerRemoteHostApproval: (appSessionId, interactionRequestId, decision) =>
+      invoke('computer-remote-host-approval-resolve', {
+        appSessionId,
+        interactionRequestId,
+        decision,
+      }),
+    resolveComputerRemoteHostQuestion: (appSessionId, interactionRequestId, cancelled, answers) =>
+      invoke('computer-remote-host-question-resolve', {
+        appSessionId,
+        interactionRequestId,
+        cancelled: Boolean(cancelled),
+        answers: Array.isArray(answers) ? answers : [],
+      }),
     onComputerRemoteSessions: (handler) => on('computer-remote-sessions-changed', handler),
     onComputerRemoteSessionEvent: (handler) => on('computer-remote-session-event', handler),
     onComputerRemoteSessionResync: (handler) => on('computer-remote-session-resync', handler),

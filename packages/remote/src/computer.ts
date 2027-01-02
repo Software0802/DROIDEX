@@ -1,0 +1,652 @@
+import { decodeBase64, encodeBase64, isRecord, publicKey } from './crypto';
+
+export const COMPUTER_REMOTE_HANDLE = 'computer-remote';
+export const COMPUTER_REMOTE_PATH = '/droidex-computer-remote/v1';
+export const COMPUTER_REMOTE_PROTOCOL_VERSION = 1 as const;
+export const COMPUTER_INVITE_TTL_MS = 10 * 60_000;
+export const COMPUTER_PAIRING_APPROVAL_TTL_MS = 10 * 60_000;
+export const COMPUTER_INVITE_PREFIX = 'droidex-pair:v1:';
+
+export type LoopbackListenHost = '127.0.0.1' | '::1';
+
+export interface ComputerInvitePayload {
+  v: 1;
+  endpoint: string;
+  hostPin: string;
+  hostName: string;
+  inviteId: string;
+  token: string;
+  expiresAt: number;
+}
+
+export interface ComputerRemoteDeviceView {
+  id: string;
+  name: string;
+  pairedAt: number;
+  lastSeenAt: number;
+  connected: boolean;
+}
+
+export interface ComputerRemotePendingView {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  verificationCode: string;
+  expiresAt: number;
+}
+
+export interface ComputerRemoteInviteView {
+  id: string;
+  endpoint: string;
+  expiresAt: number;
+}
+
+export interface ComputerRemoteHostLinkView {
+  hostPin: string;
+  hostName: string;
+  endpoint: string;
+  pairedAt: number;
+  lastConnectedAt: number;
+  status: 'disconnected' | 'connecting' | 'pending_approval' | 'connected' | 'revoked' | 'error';
+  verificationCode?: string;
+  error?: string;
+}
+
+export interface ComputerRemoteOutgoingPairingView {
+  hostPin: string;
+  hostName: string;
+  endpoint: string;
+  verificationCode: string;
+  status: 'connecting' | 'pending_approval' | 'denied' | 'error';
+  error?: string;
+}
+
+export interface ComputerRemoteState {
+  enabled: boolean;
+  listenHost: LoopbackListenHost;
+  listenPort: number | null;
+  endpointUrl: string;
+  status: 'off' | 'listening' | 'error';
+  error?: string;
+  hostPin: string;
+  hostName: string;
+  activeInvite: ComputerRemoteInviteView | null;
+  pending: ComputerRemotePendingView[];
+  devices: ComputerRemoteDeviceView[];
+  pairedHosts: ComputerRemoteHostLinkView[];
+  outgoingPairing: ComputerRemoteOutgoingPairingView | null;
+}
+
+export interface RemoteSessionSharingState {
+  masterEnabled: boolean;
+  sessions: Partial<Record<string, boolean>>;
+}
+
+export interface SharedSessionSummary {
+  appSessionId: string;
+  title: string;
+  cwd: string;
+  provider: string;
+  phase: string;
+  streaming?: boolean;
+  updatedAt: number;
+  createdAt: number;
+}
+
+export interface ComputerSessionEvent {
+  seq: number;
+  generation: string;
+  event: unknown;
+}
+
+export type ComputerRemoteErrorCode =
+  | 'unauthorized'
+  | 'session_not_shared'
+  | 'session_not_found'
+  | 'remote_disabled'
+  | 'invalid_request'
+  | 'failed';
+
+export type ComputerPairErrorCode =
+  | 'invite_invalid'
+  | 'invite_expired'
+  | 'invite_used'
+  | 'disabled';
+
+export type ComputerAuthErrorCode = 'untrusted' | 'disabled' | 'invalid';
+
+export type ComputerClientMessage =
+  | {
+      type: 'pair.request';
+      publicKey: JsonWebKey;
+      signature: string;
+      deviceName: string;
+      inviteId: string;
+      inviteToken: string;
+    }
+  | {
+      type: 'auth.connect';
+      publicKey: JsonWebKey;
+      signature: string;
+      deviceName: string;
+    }
+  | { type: 'ping' }
+  | { type: 'sessions.list'; requestId: string }
+  | {
+      type: 'session.history';
+      requestId: string;
+      appSessionId: string;
+      cursor?: string;
+      limit?: number;
+    }
+  | {
+      type: 'session.subscribe';
+      requestId: string;
+      appSessionId: string;
+      afterSeq?: number;
+    }
+  | { type: 'session.unsubscribe'; appSessionId: string }
+  | {
+      type: 'session.send';
+      requestId: string;
+      appSessionId: string;
+      text: string;
+      clientMessageId?: string;
+    };
+
+export type ComputerHostMessage =
+  | { type: 'pair.pending'; pendingId: string; expiresAt: number }
+  | { type: 'pair.denied'; reason?: string }
+  | { type: 'pair.error'; code: ComputerPairErrorCode; message: string }
+  | {
+      type: 'auth.ok';
+      protocol: typeof COMPUTER_REMOTE_PROTOCOL_VERSION;
+      hostPin: string;
+      hostName: string;
+    }
+  | { type: 'auth.revoked'; message: string }
+  | { type: 'auth.error'; code: ComputerAuthErrorCode; message: string }
+  | { type: 'pong' }
+  | { type: 'sessions.list.result'; requestId: string; sessions: SharedSessionSummary[] }
+  | {
+      type: 'session.history.result';
+      requestId: string;
+      appSessionId: string;
+      transcripts: unknown[];
+      hasMore?: boolean;
+      olderCursor?: string;
+    }
+  | {
+      type: 'session.subscribed';
+      requestId: string;
+      appSessionId: string;
+      generation: string;
+      seq: number;
+      replayed: ComputerSessionEvent[];
+    }
+  | {
+      type: 'session.event';
+      appSessionId: string;
+      seq: number;
+      generation: string;
+      event: unknown;
+    }
+  | {
+      type: 'session.revoked';
+      appSessionId: string;
+      reason: 'session_unshared' | 'remote_disabled';
+    }
+  | { type: 'session.send.result'; requestId: string; appSessionId: string; ok: true }
+  | {
+      type: 'request.error';
+      requestId: string;
+      code: ComputerRemoteErrorCode;
+      message: string;
+    };
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
+const PIN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const MAX_SEND_TEXT_CHARS = 512_000;
+const MAX_HISTORY_LIMIT = 1_600;
+
+function isValidSessionIdString(value: string): boolean {
+  if (value.length === 0 || value.length > 256) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) < 0x20) return false;
+  }
+  return true;
+}
+
+export function validateLoopbackListenHost(value: unknown): LoopbackListenHost {
+  if (value === '127.0.0.1' || value === '::1') return value;
+  throw new Error('Computer Remote only listens on loopback addresses (127.0.0.1 or ::1).');
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === '127.0.0.1' || lower === 'localhost' || lower === '::1' || lower === '[::1]';
+}
+
+function isTailscaleCgnatIpv4(hostname: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+  if (!match) return false;
+  const octets = match.slice(1).map(Number);
+  if (octets.some((n) => n < 0 || n > 255)) return false;
+  return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+}
+
+function isTailscaleIpv6(hostname: string): boolean {
+  const bare =
+    hostname.startsWith('[') && hostname.endsWith(']')
+      ? hostname.slice(1, -1).toLowerCase()
+      : hostname.toLowerCase();
+  return bare.startsWith('fd7a:115c:a1e0:');
+}
+
+function isTailscaleServeHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower.endsWith('.ts.net') && lower.length > '.ts.net'.length) {
+    // Reject trailing dots or empty labels.
+    const labels = lower.split('.');
+    return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  }
+  return isTailscaleCgnatIpv4(lower) || isTailscaleIpv6(lower);
+}
+
+/**
+ * Accepts only Tailscale Serve endpoints (*.ts.net, Tailscale CGNAT/IPv6) or
+ * loopback addresses (127.0.0.1 / [::1] / localhost). Never allows LAN IPs,
+ * arbitrary public hosts, or Cloudflare relays.
+ */
+export function validateComputerRemoteEndpoint(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) {
+    throw new Error('Enter a valid Tailscale Serve or loopback address.');
+  }
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Error('Enter a valid Tailscale Serve or loopback address.');
+  }
+  const protocol = url.protocol.toLowerCase();
+  if (protocol !== 'http:' && protocol !== 'https:' && protocol !== 'ws:' && protocol !== 'wss:') {
+    throw new Error('Use http, https, ws, or wss for Tailscale Serve or loopback.');
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error('Endpoint URL cannot contain credentials, query parameters, or fragments.');
+  }
+  if (!isTailscaleServeHostname(url.hostname) && !isLoopbackHostname(url.hostname)) {
+    throw new Error(
+      'Only Tailscale Serve (*.ts.net) or loopback addresses are allowed. LAN, public, Funnel, and Cloudflare relays are not allowed.',
+    );
+  }
+  const normalizedProtocol =
+    protocol === 'wss:' ? 'https:' : protocol === 'ws:' ? 'http:' : protocol;
+  const pathname = url.pathname.replace(/\/+$/, '');
+  return `${normalizedProtocol}//${url.host}${pathname}`;
+}
+
+export function endpointToWebSocketUrl(endpoint: string): string {
+  const normalized = validateComputerRemoteEndpoint(endpoint);
+  const url = new URL(normalized);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  const basePath = url.pathname.replace(/\/+$/, '');
+  url.pathname = basePath.endsWith(COMPUTER_REMOTE_PATH)
+    ? basePath
+    : `${basePath}${COMPUTER_REMOTE_PATH}`;
+  return url.toString();
+}
+
+export function encodeComputerInvite(payload: ComputerInvitePayload): string {
+  const validated = validateInvitePayload(payload);
+  const json = JSON.stringify(validated);
+  return `${COMPUTER_INVITE_PREFIX}${encodeBase64(encoder.encode(json))}`;
+}
+
+export function decodeComputerInvite(raw: string): ComputerInvitePayload {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith(COMPUTER_INVITE_PREFIX) || trimmed.length > 2_048) {
+    throw new Error('Paste a valid one-time invite from the host computer.');
+  }
+  const encoded = trimmed.slice(COMPUTER_INVITE_PREFIX.length);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoder.decode(decodeBase64(encoded)));
+  } catch {
+    throw new Error('Invite code is invalid or corrupted.');
+  }
+  return validateInvitePayload(parsed);
+}
+
+function validateInvitePayload(value: unknown): ComputerInvitePayload {
+  if (!isRecord(value) || value.v !== 1) {
+    throw new Error('Unsupported invite version.');
+  }
+  if (typeof value.endpoint !== 'string') throw new Error('Invite is missing endpoint.');
+  const endpoint = validateComputerRemoteEndpoint(value.endpoint);
+  if (typeof value.hostPin !== 'string' || !PIN_PATTERN.test(value.hostPin)) {
+    throw new Error('Invite has an invalid host identity pin.');
+  }
+  if (
+    typeof value.hostName !== 'string' ||
+    !value.hostName.trim() ||
+    value.hostName.trim().length > 80
+  ) {
+    throw new Error('Invite has an invalid host name.');
+  }
+  if (typeof value.inviteId !== 'string' || !TOKEN_PATTERN.test(value.inviteId)) {
+    throw new Error('Invite has an invalid identifier.');
+  }
+  if (typeof value.token !== 'string' || !TOKEN_PATTERN.test(value.token)) {
+    throw new Error('Invite has an invalid token.');
+  }
+  if (typeof value.expiresAt !== 'number' || !Number.isSafeInteger(value.expiresAt)) {
+    throw new Error('Invite has an invalid expiry.');
+  }
+  return {
+    v: 1,
+    endpoint,
+    hostPin: value.hostPin,
+    hostName: value.hostName.trim(),
+    inviteId: value.inviteId,
+    token: value.token,
+    expiresAt: value.expiresAt,
+  };
+}
+
+/**
+ * Derives a short authentication string (6-digit grouped code, e.g. "482 917")
+ * independently on both Windows and Mac from the verified handshake transcript
+ * and both fixed identities.
+ */
+export async function deriveVerificationCode(
+  challenge: string,
+  hostPin: string,
+  clientId: string,
+): Promise<string> {
+  const input = `droidex-computer-pair:sas:1|${challenge}|${hostPin}|${clientId}`;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(input)));
+  const view = new DataView(digest.buffer, digest.byteOffset, digest.byteLength);
+  const digits = String(view.getUint32(0, false) % 1_000_000).padStart(6, '0');
+  return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+}
+
+function validRequestId(value: unknown): string {
+  if (typeof value !== 'string' || !REQUEST_ID_PATTERN.test(value)) {
+    throw new Error('Invalid request ID.');
+  }
+  return value;
+}
+
+function validSessionId(value: unknown): string {
+  if (typeof value !== 'string' || !isValidSessionIdString(value)) {
+    throw new Error('Invalid session ID.');
+  }
+  return value;
+}
+
+function validDeviceName(value: unknown): string {
+  if (typeof value !== 'string') throw new Error('Invalid device name.');
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 80) throw new Error('Invalid device name.');
+  return trimmed;
+}
+
+export function parseComputerClientMessage(value: unknown): ComputerClientMessage {
+  if (!isRecord(value) || typeof value.type !== 'string') {
+    throw new Error('Invalid remote message.');
+  }
+  switch (value.type) {
+    case 'pair.request':
+      if (
+        typeof value.signature !== 'string' ||
+        typeof value.inviteId !== 'string' ||
+        !TOKEN_PATTERN.test(value.inviteId) ||
+        typeof value.inviteToken !== 'string' ||
+        !TOKEN_PATTERN.test(value.inviteToken)
+      ) {
+        throw new Error('Invalid pairing request.');
+      }
+      return {
+        type: 'pair.request',
+        publicKey: publicKey(value.publicKey),
+        signature: value.signature,
+        deviceName: validDeviceName(value.deviceName),
+        inviteId: value.inviteId,
+        inviteToken: value.inviteToken,
+      };
+    case 'auth.connect':
+      if (typeof value.signature !== 'string') throw new Error('Invalid auth request.');
+      return {
+        type: 'auth.connect',
+        publicKey: publicKey(value.publicKey),
+        signature: value.signature,
+        deviceName: validDeviceName(value.deviceName),
+      };
+    case 'ping':
+      return { type: 'ping' };
+    case 'sessions.list':
+      return { type: 'sessions.list', requestId: validRequestId(value.requestId) };
+    case 'session.history': {
+      const limit = value.limit;
+      if (
+        limit !== undefined &&
+        (typeof limit !== 'number' ||
+          !Number.isSafeInteger(limit) ||
+          limit < 1 ||
+          limit > MAX_HISTORY_LIMIT)
+      ) {
+        throw new Error('Invalid history limit.');
+      }
+      if (
+        value.cursor !== undefined &&
+        (typeof value.cursor !== 'string' || value.cursor.length > 128)
+      ) {
+        throw new Error('Invalid history cursor.');
+      }
+      return {
+        type: 'session.history',
+        requestId: validRequestId(value.requestId),
+        appSessionId: validSessionId(value.appSessionId),
+        ...(value.cursor !== undefined ? { cursor: value.cursor } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      };
+    }
+    case 'session.subscribe': {
+      const afterSeq = value.afterSeq;
+      if (
+        afterSeq !== undefined &&
+        (typeof afterSeq !== 'number' || !Number.isSafeInteger(afterSeq) || afterSeq < 0)
+      ) {
+        throw new Error('Invalid replay sequence.');
+      }
+      return {
+        type: 'session.subscribe',
+        requestId: validRequestId(value.requestId),
+        appSessionId: validSessionId(value.appSessionId),
+        ...(afterSeq !== undefined ? { afterSeq } : {}),
+      };
+    }
+    case 'session.unsubscribe':
+      return {
+        type: 'session.unsubscribe',
+        appSessionId: validSessionId(value.appSessionId),
+      };
+    case 'session.send':
+      if (
+        typeof value.text !== 'string' ||
+        value.text.length === 0 ||
+        value.text.length > MAX_SEND_TEXT_CHARS
+      ) {
+        throw new Error('Invalid message text.');
+      }
+      if (
+        value.clientMessageId !== undefined &&
+        (typeof value.clientMessageId !== 'string' || value.clientMessageId.length > 128)
+      ) {
+        throw new Error('Invalid client message ID.');
+      }
+      return {
+        type: 'session.send',
+        requestId: validRequestId(value.requestId),
+        appSessionId: validSessionId(value.appSessionId),
+        text: value.text,
+        ...(value.clientMessageId !== undefined ? { clientMessageId: value.clientMessageId } : {}),
+      };
+    default:
+      throw new Error('Unsupported remote command.');
+  }
+}
+
+export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
+  if (!isRecord(value) || typeof value.type !== 'string') {
+    throw new Error('Invalid host message.');
+  }
+  switch (value.type) {
+    case 'pair.pending':
+      if (typeof value.pendingId !== 'string' || typeof value.expiresAt !== 'number') {
+        throw new Error('Invalid pairing pending message.');
+      }
+      return { type: 'pair.pending', pendingId: value.pendingId, expiresAt: value.expiresAt };
+    case 'pair.denied':
+      return {
+        type: 'pair.denied',
+        ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
+      };
+    case 'pair.error':
+      if (
+        (value.code === 'invite_invalid' ||
+          value.code === 'invite_expired' ||
+          value.code === 'invite_used' ||
+          value.code === 'disabled') &&
+        typeof value.message === 'string'
+      ) {
+        return { type: 'pair.error', code: value.code, message: value.message };
+      }
+      break;
+    case 'auth.ok':
+      if (
+        value.protocol === COMPUTER_REMOTE_PROTOCOL_VERSION &&
+        typeof value.hostPin === 'string' &&
+        typeof value.hostName === 'string'
+      ) {
+        return {
+          type: 'auth.ok',
+          protocol: COMPUTER_REMOTE_PROTOCOL_VERSION,
+          hostPin: value.hostPin,
+          hostName: value.hostName,
+        };
+      }
+      break;
+    case 'auth.revoked':
+      if (typeof value.message === 'string') {
+        return { type: 'auth.revoked', message: value.message };
+      }
+      break;
+    case 'auth.error':
+      if (
+        (value.code === 'untrusted' || value.code === 'disabled' || value.code === 'invalid') &&
+        typeof value.message === 'string'
+      ) {
+        return { type: 'auth.error', code: value.code, message: value.message };
+      }
+      break;
+    case 'pong':
+      return { type: 'pong' };
+    case 'sessions.list.result':
+      if (Array.isArray(value.sessions)) {
+        return {
+          type: 'sessions.list.result',
+          requestId: validRequestId(value.requestId),
+          sessions: value.sessions as SharedSessionSummary[],
+        };
+      }
+      break;
+    case 'session.history.result':
+      if (Array.isArray(value.transcripts)) {
+        return {
+          type: 'session.history.result',
+          requestId: validRequestId(value.requestId),
+          appSessionId: validSessionId(value.appSessionId),
+          transcripts: value.transcripts,
+          ...(typeof value.hasMore === 'boolean' ? { hasMore: value.hasMore } : {}),
+          ...(typeof value.olderCursor === 'string' ? { olderCursor: value.olderCursor } : {}),
+        };
+      }
+      break;
+    case 'session.subscribed':
+      if (
+        typeof value.generation === 'string' &&
+        typeof value.seq === 'number' &&
+        Number.isSafeInteger(value.seq) &&
+        Array.isArray(value.replayed)
+      ) {
+        return {
+          type: 'session.subscribed',
+          requestId: validRequestId(value.requestId),
+          appSessionId: validSessionId(value.appSessionId),
+          generation: value.generation,
+          seq: value.seq,
+          replayed: value.replayed as ComputerSessionEvent[],
+        };
+      }
+      break;
+    case 'session.event':
+      if (
+        typeof value.generation === 'string' &&
+        typeof value.seq === 'number' &&
+        Number.isSafeInteger(value.seq)
+      ) {
+        return {
+          type: 'session.event',
+          appSessionId: validSessionId(value.appSessionId),
+          seq: value.seq,
+          generation: value.generation,
+          event: value.event,
+        };
+      }
+      break;
+    case 'session.revoked':
+      if (value.reason === 'session_unshared' || value.reason === 'remote_disabled') {
+        return {
+          type: 'session.revoked',
+          appSessionId: validSessionId(value.appSessionId),
+          reason: value.reason,
+        };
+      }
+      break;
+    case 'session.send.result':
+      if (value.ok === true) {
+        return {
+          type: 'session.send.result',
+          requestId: validRequestId(value.requestId),
+          appSessionId: validSessionId(value.appSessionId),
+          ok: true,
+        };
+      }
+      break;
+    case 'request.error':
+      if (
+        (value.code === 'unauthorized' ||
+          value.code === 'session_not_shared' ||
+          value.code === 'session_not_found' ||
+          value.code === 'remote_disabled' ||
+          value.code === 'invalid_request' ||
+          value.code === 'failed') &&
+        typeof value.message === 'string'
+      ) {
+        return {
+          type: 'request.error',
+          requestId: validRequestId(value.requestId),
+          code: value.code,
+          message: value.message,
+        };
+      }
+      break;
+  }
+  throw new Error('Unsupported host message.');
+}

@@ -1,5 +1,12 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
-import type { RemoteState, RemoteSettings, RemoteSetup } from '../../packages/remote/src/desktop';
+import type {
+  ComputerRemoteState,
+  LoopbackListenHost,
+  RemoteSessionSharingState,
+  RemoteSettings,
+  RemoteSetup,
+  RemoteState,
+} from '../../packages/remote/src/desktop';
 import type { ProfileUsageSnapshot } from '../features/profile/profileShare';
 import type {
   NativeBrowserDesignEvent,
@@ -511,6 +518,36 @@ export interface DroidexApi {
   revokePublicProfile: (payload: string) => Promise<void>;
   remoteQr: (text: string) => Promise<string>;
   onRemoteState: (handler: (state: RemoteState) => void) => () => void;
+  getComputerRemoteState: () => Promise<ComputerRemoteState>;
+  setComputerRemoteEnabled: (options: {
+    enabled: boolean;
+    endpointUrl?: string;
+    listenHost?: LoopbackListenHost;
+    listenPort?: number | null;
+  }) => Promise<ComputerRemoteState>;
+  configureComputerRemote: (patch: {
+    endpointUrl?: string;
+    hostName?: string;
+  }) => Promise<ComputerRemoteState>;
+  createComputerRemoteInvite: (options?: {
+    endpointUrl?: string;
+  }) => Promise<{ invite: string; state: ComputerRemoteState }>;
+  decideComputerRemotePairing: (
+    pendingId: string,
+    approved: boolean,
+  ) => Promise<ComputerRemoteState>;
+  revokeComputerRemoteDevice: (deviceId: string) => Promise<ComputerRemoteState>;
+  pairComputerRemoteInvite: (invite: string, deviceName?: string) => Promise<ComputerRemoteState>;
+  cancelComputerRemotePairing: () => Promise<ComputerRemoteState>;
+  connectComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
+  removeComputerRemoteHost: (hostPin: string) => Promise<ComputerRemoteState>;
+  onComputerRemoteState: (handler: (state: ComputerRemoteState) => void) => () => void;
+  getRemoteSessionPolicy: () => Promise<RemoteSessionSharingState>;
+  setRemoteSessionShared: (
+    appSessionId: string,
+    enabled: boolean,
+  ) => Promise<RemoteSessionSharingState>;
+  onRemoteSessionPolicy: (handler: (policy: RemoteSessionSharingState) => void) => () => void;
   getProfileUsage: () => Promise<ProfileUsageSnapshot>;
   bridgeInfo: () => Promise<BridgeInfo>;
   sidecarStatus: () => Promise<SidecarSupervisorSnapshot>;

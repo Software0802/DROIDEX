@@ -79,6 +79,10 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   e('Personalisation', 'Memory upkeep', ['learn', 'finished chats', 'tidy', 'small model']),
   e('Remote', 'Remote', [
     'remote access',
+    'computer remote',
+    'tailscale',
+    'invite',
+    'verification code',
     'phone',
     'pair',
     'authenticator',

@@ -111,6 +111,14 @@ jobs:
       - name: Check ConPTY interruption
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
         run: node tools/run-tests.mjs electron/windowsTerminal.test.cjs
+      - name: Check Computer Remote host, authorization, and DPAPI pairing
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
+        run: |
+          npm run sidecar:build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/run-tests.mjs sidecar/src/remote/computerRemote.test.ts electron/computerRemote.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron tools/windows/check-computer-remote.cjs
       - name: Start the Electron development app
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' && steps.sidecar.outcome == 'success' }}
         timeout-minutes: 5

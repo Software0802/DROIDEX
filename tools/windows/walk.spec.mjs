@@ -410,7 +410,7 @@ for (const sample of performanceCases) {
   });
 }
 
-test('a Bot chat, its automation and its resume receive only their own memory', async () => {
+test('a Bot chat and its resume receive only their own memory, and a Bot’s automations say why they do not run', async () => {
   test.setTimeout(300_000);
   const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX-bot-automation-'));
   const repo = join(scratch, 'repo');
@@ -426,6 +426,26 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
   git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');
   git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
   git(repo, 'commit', '--allow-empty', '-m', 'First commit');
+
+  const botState = join(dedicated, 'bot', 'Bot', '.state');
+  const noAutomations =
+    'Bots can’t run automations yet. Automations use Droid, and DROIDEX can’t confirm it keeps memory apart between Bots.';
+  const daily = {
+    id: 'bot-daily',
+    prompt: 'SYNTHETIC_AUTOMATION_EXECUTE',
+    schedule: { kind: 'daily', time: '09:00' },
+    timezone: 'UTC',
+    modelId: 'gpt-walk',
+    reasoningEffort: 'medium',
+    autonomy: 'low',
+  };
+  const saveAutomation = (folder, automation) =>
+    writeFileSync(
+      join(folder, 'automations.json'),
+      JSON.stringify({ version: 1, automations: [automation], runs: [], proposals: [] }),
+    );
+  const savedAutomation = (folder) =>
+    JSON.parse(readFileSync(join(folder, 'automations.json'), 'utf8')).automations[0];
 
   const output = [];
   const launch = async () => {
@@ -485,7 +505,7 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
       await expect.poll(() => successes('remember'), { timeout: 60_000 }).toBe(1);
     });
 
-    await test.step('two Bots each save a memory, and one schedules an automation', async () => {
+    await test.step('two Bots each save a memory, and one is refused an automation', async () => {
       await page.getByRole('button', { name: /^Bots(?:,|$)/ }).first().click();
       await click('button', 'Skip setup');
       await expect(page.getByRole('textbox', { name: 'Message Bot' })).toBeVisible();
@@ -506,12 +526,21 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
         .click();
       await sendTo(page, 'Bot', 'SYNTHETIC_SEED_A');
       await expect.poll(() => successes('memory_save'), { timeout: 60_000 }).toBe(2);
-      await expect.poll(() => successes('automation_create')).toBe(1);
+      const asked = () => recorded(home).find(({ tool }) => tool === 'automation_create');
+      await expect.poll(asked).toBeTruthy();
+      expect(asked().result.success).toBe(false);
+      expect(JSON.stringify(asked().result)).toContain(noAutomations);
       await shot(page, '1-bots');
     });
 
     await test.step('the Bot resumes after a restart', async () => {
       await app.close();
+      // As an earlier version left them: a Bot's automation, due meanwhile, and one of the user's.
+      const bot = JSON.parse(readFileSync(join(botState, 'bot.json'), 'utf8'));
+      const saved = { ...daily, botId: bot.botId, title: 'Synthetic Bot automation' };
+      const users = { ...daily, title: 'Synthetic user automation' };
+      saveAutomation(botState, { ...saved, nextRunAt: Date.now() - 60_000 });
+      saveAutomation(profile, { ...users, id: 'user-daily', nextRunAt: Date.now() + 3_600_000 });
       ({ app, page } = await launch());
       await page.getByRole('button', { name: /^Bots(?:,|$)/ }).first().click();
       await sendTo(page, 'Bot', 'SYNTHETIC_RESUME_A');
@@ -519,21 +548,36 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
       await shot(page, '2-bot-resumed');
     });
 
-    await test.step('the automation runs when it is due', async () => {
-      await page.getByTestId('automations-nav').click();
-      await expect(page.getByText('Synthetic Bot automation').first()).toBeVisible();
-      await shot(page, '3-automation-scheduled');
-      const failed = page.getByText(/^Failed/).first();
-      await expect
-        .poll(async () => !!turnWith('SYNTHETIC_AUTOMATION_EXECUTE') || (await failed.isVisible()), {
-          timeout: 120_000,
-        })
-        .toBe(true);
-      if (await failed.isVisible()) {
-        await failed.hover();
-        throw new Error(`The automation failed: ${await page.getByRole('tooltip').innerText()}`);
+    await test.step('the saved automation of a Bot is kept, and its card says why it does not run', async () => {
+      const row = (title) => page.getByRole('listitem').filter({ hasText: title });
+      const ofBot = row('Synthetic Bot automation');
+      const ofUser = row('Synthetic user automation');
+      for (const theme of ['Light', 'Dark']) {
+        await click('button', 'Settings');
+        await click('button', 'Appearance');
+        await click('button', theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
+        await click('button', 'Back to app');
+        await page.getByTestId('automations-nav').click();
+        await expect(ofBot).toContainText('Not running');
+        await expect(ofBot).toContainText(noAutomations);
+        await expect(ofUser).toContainText('Next');
+        await expect(ofUser).not.toContainText('Not running');
+        await settle(page);
+        await shot(page, `3-automations-${theme.toLowerCase()}`);
       }
-      await shot(page, '4-automation-ran');
+      expect(savedAutomation(botState)).toMatchObject({ ...daily, enabled: true, nextRunAt: null });
+
+      await ofBot.hover();
+      await expect(
+        ofBot.getByRole('button', { name: noAutomations, exact: true }),
+      ).toBeDisabled();
+      await ofBot.getByRole('button', { name: 'Pause schedule' }).click();
+      await ofBot.getByRole('button', { name: 'Resume schedule' }).click();
+      await expect(page.getByRole('alert').filter({ hasText: noAutomations })).toBeVisible();
+      await shot(page, '4-resume-refused');
+      expect(savedAutomation(botState)).toMatchObject({ ...daily, enabled: false });
+      expect(turnWith(daily.prompt)).toBeUndefined();
     });
   } catch (error) {
     await shot(page, 'failed');
@@ -551,7 +595,6 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
       projectLead: 'SYNTHETIC_PROJECT_SEED',
       botB: 'SYNTHETIC_SEED_B',
       botA: 'SYNTHETIC_SEED_A',
-      automationOfA: 'SYNTHETIC_AUTOMATION_EXECUTE',
       resumedA: 'SYNTHETIC_RESUME_A',
     }).map(([session, text]) => {
       const turn = entries.findIndex((entry) => entry.turn && entry.text.includes(text));
@@ -586,11 +629,6 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
   });
   expect(received.botB).toMatchObject({ ...own, resumed: false, markers: ['SYNTHETIC_B_ROLE'] });
   expect(received.botA).toMatchObject({ ...own, resumed: false, markers: [] });
-  expect(received.automationOfA).toMatchObject({
-    ...own,
-    resumed: false,
-    markers: ['SYNTHETIC_A_MEMORY'],
-  });
   expect(received.resumedA).toMatchObject({
     ...own,
     resumed: true,

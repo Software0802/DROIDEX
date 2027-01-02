@@ -46,6 +46,8 @@ jobs:
         run: |
           npm ci
           npm ci --prefix sidecar
+          node node_modules/electron/install.js
+          test -d node_modules/electron/dist/Electron.app || { echo 'Electron 本体缺失' >&2; exit 1; }
           npx playwright install --only-shell chromium
       - name: Build prerequisites
         run: |

@@ -81,6 +81,11 @@ app.whenReady().then(async () => {
       safeStorage,
       hostModule,
       createBackend: () => backend,
+      readTailscale: async ({ listenHost, listenPort }) => ({
+        status: 'connected',
+        address: listenHost,
+        route: { status: 'ready', address: listenHost, port: listenPort },
+      }),
     });
     remote.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
     return { remote, handlers };

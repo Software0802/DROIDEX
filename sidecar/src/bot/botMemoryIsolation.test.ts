@@ -706,7 +706,7 @@ test('Bot sessions are refused on agents whose memory cannot be kept apart, ordi
       }
     }),
   );
-  assert.deepEqual([...refused].sort(), ['antigravity', 'copilot', 'devin']);
+  assert.deepEqual([...refused].sort(), ['antigravity', 'copilot', 'devin', 'grok', 'opencode']);
   // The user's own chats and Projects are untouched.
   for (const provider of refused) assert.deepEqual(botScopedProviderFlags({}, provider), {});
 });

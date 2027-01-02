@@ -1,0 +1,228 @@
+diff --git a/packages/protocol/src/projects.ts b/packages/protocol/src/projects.ts
+index 2186d0c..ed3ba3a 100644
+--- a/packages/protocol/src/projects.ts
++++ b/packages/protocol/src/projects.ts
+@@ -223,6 +223,14 @@ export type ProjectCommand =
+       expectedRevision?: number;
+       clientProtocolVersion?: number;
+     }
++  | {
++      type: 'project.unattended.set';
++      requestId: string;
++      projectId: string;
++      enabled: boolean;
++      expectedRevision?: number;
++      clientProtocolVersion?: number;
++    }
+   | {
+       type: 'project.rename';
+       requestId: string;
+diff --git a/packages/protocol/src/wire/projects.ts b/packages/protocol/src/wire/projects.ts
+index 3f13c86..9963613 100644
+--- a/packages/protocol/src/wire/projects.ts
++++ b/packages/protocol/src/wire/projects.ts
+@@ -234,6 +234,7 @@ export const projectViewSchema = z
+     folder: nonEmptyStr,
+     integrationBranch: nonEmptyStr.optional(),
+     autoCleanup: z.literal(false).optional(),
++    unattended: z.literal(true).optional(),
+     lead: projectLeadSchema,
+     earlierLeads: z.array(startedLeadSchema).optional(),
+     tasks: z.array(projectTaskViewSchema),
+diff --git a/sidecar/src/projects/ProjectRuntime.ts b/sidecar/src/projects/ProjectRuntime.ts
+index a64b8f8..1637fdc 100644
+--- a/sidecar/src/projects/ProjectRuntime.ts
++++ b/sidecar/src/projects/ProjectRuntime.ts
+@@ -3032,7 +3032,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
+             : 'HANDOFF.md may be behind its worktree, and no rescue could rewrite it.'
+         }`
+       : (prior?.text ?? '');
+-    await this.projects.offerFailure(
++    const waitingId = await this.projects.offerFailure(
+       projectId,
+       { taskId, workerId: worker.id, workerAppSessionId: run.appSessionId, text, ...offer },
+       () => {
+@@ -3040,6 +3040,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
+           throw new Error(`${taskId} is no longer paused.`);
+       },
+     );
++    await this.waitWhileAway(projectId, waitingId);
+   }
+ 
+   /**
+@@ -3085,7 +3086,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
+       leads,
+       reset === undefined ? undefined : { harness: failure.harness, at: reset },
+     );
+-    await this.projects.offerFailure(
++    const waitingId = await this.projects.offerFailure(
+       projectId,
+       {
+         text: `The lead stopped on ${names[failure.harness]}: ${failure.summary}. Workers keep running and their reports wait. Pick a harness for a new lead.`,
+@@ -3093,6 +3094,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
+       },
+       checkHeld,
+     );
++    await this.waitWhileAway(projectId, waitingId);
+   }
+ 
+   /**
+@@ -3126,10 +3128,26 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
+     }
+   }
+ 
++  /** While the user is away nobody taps the item, so its wait is taken. One without a wait stays for them. */
++  private async waitWhileAway(projectId: string, waitingId: string): Promise<void> {
++    const record = this.projects.find(projectId);
++    const item = record?.unattended && record.waiting.find(({ id }) => id === waitingId);
++    if (!item || item.kind !== 'failure' || this.tapping.has(waitingId)) return;
++    const wait = item.choices?.find(({ kind }) => kind === 'wait');
++    if (!wait) return;
++    this.tapping.add(waitingId);
++    try {
++      await this.carryOut(projectId, item, wait, 'DROIDEX, with the user away,');
++    } finally {
++      this.tapping.delete(waitingId);
++    }
++  }
++
+   private async carryOut(
+     projectId: string,
+     item: Extract<ProjectWaiting, { kind: 'failure' }>,
+     choice: FailureChoice,
++    chosenBy = 'The user',
+   ): Promise<void> {
+     switch (choice.kind) {
+       case 'keep-paused':
+@@ -3148,7 +3166,7 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
+           {
+             kind: 'time',
+             at: choice.at,
+-            note: `The user chose to wait for the reset. ${item.text}`,
++            note: `${chosenBy} chose to wait for the reset. ${item.text}`,
+             ...(resumes && { resumes }),
+           },
+           () => {
+diff --git a/sidecar/src/projects/ProjectService.ts b/sidecar/src/projects/ProjectService.ts
+index 8ea6191..5fc6d7d 100644
+--- a/sidecar/src/projects/ProjectService.ts
++++ b/sidecar/src/projects/ProjectService.ts
+@@ -186,6 +186,10 @@ import { harnessNames } from '../providers/harnessNames.js';
+ /** How the first wake of a lead chat that takes over starts, which the chat reads as that (projectTranscript.tsx). */
+ export const NEW_LEAD = "You are the Project's lead now";
+ const STORED_WAKE_LIMIT = 5;
++const USER_AWAY =
++  'The user switched Unattended on and is away. Keep every task that can move moving. Make the choices you would have asked about, taking the option that is easiest to undo, and keep a list of them for the user. Gated steps, sign-ins, payments and anything only they can give still wait for them: ask once, then go on with other work.';
++const USER_BACK =
++  'The user switched Unattended off and is back. Tell them in one notify_user summary what finished, each choice you made for them and how to undo it, and what waits for them.';
+ export const MAX_WAKE_MINUTES = 24 * 60;
+ export const WAKE_TOO_LATE =
+   "Wakes can be at most 24 hours ahead. Set a later one when you're next woken.";
+@@ -1190,6 +1194,21 @@ export class ProjectService {
+     });
+   }
+ 
++  setUnattended(projectId: string, enabled: boolean): Promise<ProjectView> {
++    return this.change(async () => {
++      const record = this.leadRecord(projectId);
++      if (enabled === (record.unattended === true)) return this.view(record);
++      const next = await this.replace({
++        ...record,
++        unattended: enabled ? true : undefined,
++        // Kept past the inbox's limit, so a full inbox never stops the user from switching it off.
++        inbox: [...record.inbox, this.leadWake('report', enabled ? USER_AWAY : USER_BACK)],
++      });
++      await this.writeLeadAfter(next);
++      return this.view(next);
++    });
++  }
++
+   /** Records where a checkout's removal stands. False when the worker has moved on. */
+   setWorkerCleanup(
+     projectId: string,
+diff --git a/sidecar/src/projects/bridge.ts b/sidecar/src/projects/bridge.ts
+index 1bc5352..7a1fa40 100644
+--- a/sidecar/src/projects/bridge.ts
++++ b/sidecar/src/projects/bridge.ts
+@@ -93,6 +93,9 @@ const commandSchema = z.discriminatedUnion('type', [
+   z
+     .object({ type: z.literal('project.cleanup.set'), ...projectWrite, enabled: z.boolean() })
+     .strict(),
++  z
++    .object({ type: z.literal('project.unattended.set'), ...projectWrite, enabled: z.boolean() })
++    .strict(),
+   z.object({ type: z.literal('project.lead.set'), ...projectWrite, lead }).strict(),
+   z.object({ type: z.literal('project.archive'), ...projectWrite, archived: z.boolean() }).strict(),
+   z.object({ type: z.literal('project.delete'), ...projectWrite }).strict(),
+@@ -463,6 +466,12 @@ async function runCommand(
+         if (command.enabled) runtime.reclaimWorktrees(command.projectId, true);
+         return { type: 'project.result', requestId, ok: true, project };
+       }
++      case 'project.unattended.set': {
++        assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
++        assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
++        const project = await projects.setUnattended(command.projectId, command.enabled);
++        return { type: 'project.result', requestId, ok: true, project };
++      }
+       case 'project.lead.set': {
+         assertClientCompatibleForWrite(projects, command.projectId, command.clientProtocolVersion);
+         assertRuleRevisionIfProvided(projects, command.projectId, command.expectedRevision);
+diff --git a/sidecar/src/projects/leadTools.ts b/sidecar/src/projects/leadTools.ts
+index 3c24c66..7380d17 100644
+--- a/sidecar/src/projects/leadTools.ts
++++ b/sidecar/src/projects/leadTools.ts
+@@ -1687,9 +1687,16 @@ export function leadTools(
+       z.object({
+         question: text(300),
+         options: z.array(text(60)).min(2).max(4),
++        only_user_for: z
++          .enum(['choice', 'consent', 'sign-in', 'money', 'device'])
++          .describe('What only the user can give here.'),
+         task: task.optional(),
+       }),
+-      async ({ question, options, task: id }, _, turn) => {
++      async ({ question, options, only_user_for: part, task: id }, record, turn) => {
++        if (record.unattended && part === 'choice')
++          throw new Error(
++            'The user is away. Take the option that is easiest to undo, go on, and list it for them.',
++          );
+         const secretReminder =
+           /\b(?:passwords?|passphrases?|secrets?|credentials?|api[ _-]?keys?|private keys?|(?:access |auth |bearer )tokens?|recovery codes?)\b/i;
+         if ([question, ...options].some((line) => secretReminder.test(line)))
+diff --git a/sidecar/src/projects/projectStateHelpers.ts b/sidecar/src/projects/projectStateHelpers.ts
+index 587494a..d523437 100644
+--- a/sidecar/src/projects/projectStateHelpers.ts
++++ b/sidecar/src/projects/projectStateHelpers.ts
+@@ -835,6 +835,7 @@ export function projectView(
+     ...(record.integrationBranch && { integrationBranch: record.integrationBranch }),
+     ...(record.paused && { paused: true }),
+     ...(record.autoCleanup === false && { autoCleanup: false }),
++    ...(record.unattended && { unattended: true }),
+     lead: record.lead,
+     ...(record.earlierLeads && { earlierLeads: record.earlierLeads }),
+     tasks: record.tasks.map(
+diff --git a/sidecar/src/projects/projectStore.ts b/sidecar/src/projects/projectStore.ts
+index b4ff207..dbda2ed 100644
+--- a/sidecar/src/projects/projectStore.ts
++++ b/sidecar/src/projects/projectStore.ts
+@@ -511,6 +511,7 @@ const recordShape = {
+   hasGit: z.boolean().optional(),
+   integrationBranch: text.optional(),
+   autoCleanup: z.literal(false).optional(),
++  unattended: z.literal(true).optional(),
+   lead: z
+     .object({
+       provider: z.enum(PROVIDER_KINDS),
+diff --git a/sidecar/src/projects/types.ts b/sidecar/src/projects/types.ts
+index 991772d..981b706 100644
+--- a/sidecar/src/projects/types.ts
++++ b/sidecar/src/projects/types.ts
+@@ -543,6 +543,8 @@ export interface ProjectRecord {
+   integrationBranch?: string;
+   /** Set only when the user turned off removing merged checkouts. */
+   autoCleanup?: false;
++  /** Set while the user is away: the lead makes the choices it can, and a reset is waited for. */
++  unattended?: true;
+   lead: ProjectLead;
+   /** Replaced leads that had a chat, oldest first. */
+   earlierLeads?: StartedLead[];

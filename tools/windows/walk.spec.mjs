@@ -121,7 +121,7 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
     });
 
     await test.step('keep the terminal running while the window is closed, and come back to it', async () => {
-      await page.keyboard.press('Control+,');
+      await click('button', 'Settings');
       await click('button', 'Remote');
       const keepRunning = page.getByRole('switch', { name: 'Keep running when the window closes' });
       await expect(keepRunning).toHaveAttribute('aria-checked', 'false');
@@ -130,17 +130,21 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await expect(keepRunning).toHaveAttribute('aria-checked', 'true');
       await keepRunning.scrollIntoViewIfNeeded();
       await shot('3-availability');
-      await page.keyboard.press('Escape');
+      await click('button', 'Back to app');
 
       const isVisible = () =>
         app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()));
       const { input, screen } = terminal(page);
-      await input.pressSequentially('node -e "setTimeout(()=>console.log(6*7+\'-while-closed\'),4000)"');
+      const marker = `droidex-while-closed-${process.pid}`;
+      await input.pressSequentially(
+        `node -e "setTimeout(()=>{console.log(6*7+'-while-closed');require('fs').writeFileSync(require('os').tmpdir()+'/${marker}','')},4000)"`,
+      );
       await input.press('Enter');
       const bridge = await page.evaluate(() => window.droidex.bridgeInfo());
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
       await expect.poll(isVisible).toEqual([false]);
-      await new Promise((done) => setTimeout(done, 6_000));
+      await expect.poll(() => existsSync(join(tmpdir(), marker)), { timeout: 30_000 }).toBe(true);
+      expect(await isVisible()).toEqual([false]);
       // Starting DROIDEX again is how it comes back without the tray.
       execFileSync(app.process().spawnfile, [resolve('electron/main.cjs')], {
         env: { ...process.env, DROIDEX_USER_DATA_DIR: profile },
@@ -152,32 +156,36 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       expect(await page.evaluate(() => window.droidex.bridgeInfo())).toEqual(bridge);
       await shot('3-back-from-the-tray');
 
-      const menu = await app.evaluate(async ({ desktopCapturer, Menu, nativeImage, Tray }) => {
-        const { createWindowsTray, remoteTrayStatus } = process.mainModule.require('./windowsTray.cjs');
+      const trayMenu = await app.evaluate(async ({ desktopCapturer, Menu, nativeImage, screen, Tray }) => {
+        const { require } = process.mainModule;
+        const { createWindowsTray, remoteTrayStatus } = require('./windowsTray.cjs');
         let icon;
+        const shown = Promise.withResolvers();
         const tray = createWindowsTray({
           appName: 'DROIDEX',
-          iconPath: process.mainModule.require.resolve('./assets/icon.png'),
-          Tray: function OpenTray(image) {
+          iconPath: require.resolve('./assets/icon.png'),
+          Tray: function ShownTray(image) {
             icon = new Tray(image);
             return icon;
           },
-          Menu,
+          Menu: {
+            buildFromTemplate: (template) =>
+              Menu.buildFromTemplate(template).once('menu-will-show', shown.resolve),
+          },
           nativeImage,
         });
         tray.setStatus(remoteTrayStatus({ enabled: true, status: 'listening', hostName: 'Cedar Studio' }));
         tray.ensureIcon();
         icon.popUpContextMenu();
-        await new Promise((done) => setTimeout(done, 1_500));
+        await shown.promise;
         const [source] = await desktopCapturer.getSources({
           types: ['screen'],
-          thumbnailSize: { width: 1920, height: 1080 },
+          thumbnailSize: screen.getPrimaryDisplay().size,
         });
-        icon.closeContextMenu();
         tray.destroy();
-        return source?.thumbnail.toPNG().toString('base64') ?? '';
+        return source.thumbnail.toPNG().toString('base64');
       });
-      writeFileSync(testInfo.outputPath('3-tray-menu.png'), Buffer.from(menu, 'base64'));
+      writeFileSync(testInfo.outputPath('3-tray-menu.png'), Buffer.from(trayMenu, 'base64'));
     });
 
     await test.step('create a Project and let its worker write in its branch', async () => {

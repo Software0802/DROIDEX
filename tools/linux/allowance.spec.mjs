@@ -21,6 +21,10 @@ test('the installed Project replaces a spent worker once and keeps its draft', a
   const codex = () => recorded('walk-codex.jsonl');
   const grok = () => recorded('walk-grok.jsonl');
   const { page, click, shot } = await openApp();
+  const openSettings = async () => {
+    await click('button', 'Project options');
+    await click('menuitem', 'Settings…');
+  };
   try {
     await passWelcome(page);
     await page.getByRole('button', { name: 'New project', exact: true }).first().click();
@@ -45,6 +49,11 @@ test('the installed Project replaces a spent worker once and keeps its draft', a
     await expect.poll(() => grok().some(({ allowance }) => allowance === 70)).toBe(true);
     expect(grok().filter(({ opened }) => opened)).toHaveLength(0);
 
+    await openSettings();
+    const bypass = page.getByRole('switch', { name: 'Bypass permissions' });
+    if (await bypass.isChecked()) await bypass.click();
+    await expect(bypass).not.toBeChecked();
+    await page.keyboard.press('Escape');
     writeFileSync(join(homedir(), 'walk-allowance-spent'), '');
     await expect.poll(() => grok().filter(({ reported }) => reported), { timeout: 60_000 })
       .toEqual([expect.objectContaining({ success: true })]);
@@ -55,10 +64,11 @@ test('the installed Project replaces a spent worker once and keeps its draft', a
     await expect(task.getByText('T1 blocked', { exact: true })).toBeVisible();
     await expect(task.getByRole('button', { name: openTask })).toHaveCount(1);
 
-    await click('button', 'Project options');
-    await click('menuitem', 'Settings…');
+    await openSettings();
     const routes = page.getByTestId('project-routing-rationale');
-    await expect(routes.getByText(/Codex ran out of allowance, so DROIDEX continued here\./)).toBeVisible();
+    const reason = routes.getByText(/Codex ran out of allowance, so DROIDEX continued here\./);
+    await reason.scrollIntoViewIfNeeded();
+    await expect(reason).toBeInViewport();
     await shot('allowance-routing');
     await page.keyboard.press('Escape');
 

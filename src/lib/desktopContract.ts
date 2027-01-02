@@ -1,5 +1,7 @@
 import type { PublishedProfile } from '../../packages/remote/src/profile';
 import type {
+  AuthorizedDirectoryEntry,
+  ComputerAuthorizedDirsState,
   ComputerHostOfflineReason,
   ComputerMessageReceipt,
   ComputerRemoteHostLinkView,
@@ -23,11 +25,24 @@ import type {
   ComputerReplayGapReason,
   ComputerSessionEvent,
   LoopbackListenHost,
+<<<<<<< ours
   LoopbackPreviewTargetHost,
+=======
+  RemoteApprovalEvent,
+  RemoteBranchCheckoutResult,
+  RemoteInteractionRespondResult,
+  RemoteProjectBranchesResult,
+  RemoteProjectEntry,
+  RemoteQuestionAnswer,
+  RemoteQuestionEvent,
+>>>>>>> theirs
   RemoteSessionSharingState,
   RemoteSettings,
   RemoteSetup,
   RemoteState,
+  RemoteUploadedAttachment,
+  RemoteWorktreeCreateResult,
+  SharedSessionSummary,
 } from '../../packages/remote/src/desktop';
 
 import type { ProfileUsageSnapshot } from '../features/profile/profileShare';
@@ -619,12 +634,16 @@ export interface DroidexApi {
     needsSnapshot?: boolean;
     gapReason?: ComputerReplayGapReason;
     awaitingHostApproval?: boolean;
+    hostGeneration?: string;
+    pendingApprovals?: RemoteApprovalEvent[];
+    pendingQuestions?: RemoteQuestionEvent[];
   }>;
   unsubscribeComputerRemoteSession: (hostPin: string, appSessionId: string) => Promise<void>;
   sendComputerRemoteMessage: (
     hostPin: string,
     appSessionId: string,
     text: string,
+<<<<<<< ours
     clientMessageId: string,
   ) => Promise<ComputerRemoteSendOutcome>;
   queryComputerRemoteMessageStatus: (
@@ -639,6 +658,114 @@ export interface DroidexApi {
   ) => Promise<{ status: 'direct' | 'completed' | 'failed' | 'unconfirmed' }>;
   /** Names the shared chats whose own queued prompts go before a paired computer's message. */
   setComputerRemoteComposerQueues: (appSessionIds: string[]) => Promise<void>;
+=======
+    clientMessageId?: string,
+    attachmentIds?: string[],
+  ) => Promise<void>;
+  listComputerRemoteAuthorizedDirs: () => Promise<ComputerAuthorizedDirsState>;
+  addComputerRemoteAuthorizedDir: (
+    dirPath: string,
+    label?: string,
+  ) => Promise<ComputerAuthorizedDirsState>;
+  removeComputerRemoteAuthorizedDir: (pathOrId: string) => Promise<ComputerAuthorizedDirsState>;
+  onComputerRemoteAuthorizedDirs: (
+    handler: (state: ComputerAuthorizedDirsState) => void,
+  ) => () => void;
+  listComputerRemoteProjects: (
+    hostPin: string,
+    rootPath?: string,
+  ) => Promise<{
+    authorizedDirs: AuthorizedDirectoryEntry[];
+    projects: RemoteProjectEntry[];
+  }>;
+  getComputerRemoteProjectBranches: (
+    hostPin: string,
+    projectPath: string,
+  ) => Promise<RemoteProjectBranchesResult>;
+  checkoutComputerRemoteBranch: (
+    hostPin: string,
+    projectPath: string,
+    options: {
+      branch: string;
+      create?: boolean;
+      base?: string;
+      allowDirty?: boolean;
+    },
+  ) => Promise<RemoteBranchCheckoutResult>;
+  createComputerRemoteWorktree: (
+    hostPin: string,
+    projectPath: string,
+    options: {
+      branch?: string;
+      base?: string;
+      newBranch?: boolean;
+      detached?: boolean;
+      name?: string;
+    },
+  ) => Promise<RemoteWorktreeCreateResult>;
+  createComputerRemoteSession: (
+    hostPin: string,
+    input: {
+      clientRequestId: string;
+      cwd: string;
+      title?: string;
+      goal?: string;
+      provider?: string;
+      modelId?: string;
+      reasoningEffort?: string;
+      interactionMode?: 'auto' | 'spec';
+      autonomy?: string;
+      attachmentIds?: string[];
+    },
+  ) => Promise<{
+    clientRequestId: string;
+    session: SharedSessionSummary;
+    deduplicated: boolean;
+  }>;
+  uploadComputerRemoteAttachment: (
+    hostPin: string,
+    input: {
+      appSessionId?: string;
+      kind: 'image' | 'file';
+      fileName: string;
+      mimeType: string;
+      dataBase64: string;
+      sha256?: string;
+    },
+  ) => Promise<RemoteUploadedAttachment>;
+  respondComputerRemoteApproval: (
+    hostPin: string,
+    input: {
+      appSessionId: string;
+      interactionRequestId: string;
+      hostGeneration: string;
+      decision: string;
+      persistRule?: boolean;
+    },
+  ) => Promise<RemoteInteractionRespondResult>;
+  respondComputerRemoteQuestion: (
+    hostPin: string,
+    input: {
+      appSessionId: string;
+      interactionRequestId: string;
+      hostGeneration: string;
+      cancelled: boolean;
+      answers: RemoteQuestionAnswer[];
+    },
+  ) => Promise<RemoteInteractionRespondResult>;
+  stopComputerRemoteSession: (hostPin: string, appSessionId: string) => Promise<void>;
+  resolveComputerRemoteHostApproval: (
+    appSessionId: string,
+    interactionRequestId: string,
+    decision: string,
+  ) => Promise<RemoteInteractionRespondResult>;
+  resolveComputerRemoteHostQuestion: (
+    appSessionId: string,
+    interactionRequestId: string,
+    cancelled: boolean,
+    answers: RemoteQuestionAnswer[],
+  ) => Promise<RemoteInteractionRespondResult>;
+>>>>>>> theirs
   onComputerRemoteSessions: (
     handler: (hostSessions: ComputerRemoteHostSessions[]) => void,
   ) => () => void;

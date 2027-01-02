@@ -489,6 +489,7 @@ const computerRemote = createComputerRemote({
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-session-revoked', revoked);
   },
+<<<<<<< ours
   terminalStateChanged: (state) => {
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-terminal-state-changed', state);
@@ -520,6 +521,11 @@ const computerRemote = createComputerRemote({
   previewProxyClosed: (envelope) => {
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-preview-proxy-closed', envelope);
+=======
+  authorizedDirsChanged: (dirs) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-authorized-dirs-changed', dirs);
+>>>>>>> theirs
   },
 });
 const windowsTray =

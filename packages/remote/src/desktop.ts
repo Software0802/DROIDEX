@@ -21,6 +21,7 @@ export type {
   RemoteSessionSharingState,
   SharedSessionSummary,
 } from './computer';
+<<<<<<< ours
 export {
   COMPUTER_REMOTE_TERMINAL_RISK_COPY,
   COMPUTER_REMOTE_TERMINAL_RISK_NOTICE,
@@ -38,6 +39,24 @@ export {
   type ComputerRemoteTerminalSummary,
   type LoopbackPreviewTargetHost,
 } from './computerTerminalPreview';
+=======
+export type {
+  AuthorizedDirectoryEntry,
+  ComputerAuthorizedDirsState,
+  RemoteApprovalEvent,
+  RemoteBranchCheckoutResult,
+  RemoteBranchInfo,
+  RemoteInteractionRespondResult,
+  RemoteInteractionSettlement,
+  RemoteProjectBranchesResult,
+  RemoteProjectEntry,
+  RemoteQuestionAnswer,
+  RemoteQuestionEvent,
+  RemoteUploadedAttachment,
+  RemoteWorktreeCreateResult,
+  RemoteWorktreeInfo,
+} from './computerA4';
+>>>>>>> theirs
 
 export interface RemoteProfile {
   displayName: string;

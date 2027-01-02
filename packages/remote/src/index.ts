@@ -1,5 +1,9 @@
 export * from './computer';
+<<<<<<< ours
 export * from './computerTerminalPreview';
+=======
+export * from './computerA4';
+>>>>>>> theirs
 export * from './crypto';
 export * from './profile';
 export * from './totp';

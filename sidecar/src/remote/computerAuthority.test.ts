@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
+import { fork } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createComputerAuthority, registerComputerAuthority } from './computerAuthority.js';
 import {
   createInteractionsHarness,
@@ -316,4 +318,28 @@ test('remote question answers share the local question and cannot run twice', as
   });
   assert.equal(duplicate.outcome, 'unavailable');
   assert.equal((await question).cancelled, false);
+});
+
+test('authority replies over the real parent and child IPC channel', async (t) => {
+  const child = fork(fileURLToPath(new URL('./computerAuthorityFixture.ts', import.meta.url)), [], {
+    execArgv: ['--import', 'tsx'],
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  });
+  t.after(() => {
+    if (child.connected) child.disconnect();
+  });
+  const require = createRequire(import.meta.url);
+  const { createComputerAuthorityChannel } = require('../../../electron/computerAuthority.cjs');
+  const authority = createComputerAuthorityChannel(child, () => child.connected);
+  const command = {
+    type: 'approval.respond',
+    appSessionId: 'session',
+    requestId: 'request',
+    outcome: 'proceed_once',
+  };
+  await authority.grant('device', 'session');
+  assert.equal(await authority.resolve('device', 'session', command), 'applied');
+  assert.equal(await authority.resolve('device', 'session', command), 'unavailable');
+  await authority.revokeDevice('device');
+  await assert.rejects(authority.resolve('device', 'session', command));
 });

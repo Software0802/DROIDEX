@@ -27,6 +27,7 @@ import {
   verifyIdentity,
   type ComputerClientMessage,
   type ComputerHostMessage,
+  type ComputerHostOfflineReason,
   type ComputerRemoteDeviceView,
   type ComputerRemoteErrorCode,
   type ComputerRemoteInviteView,
@@ -1338,7 +1339,66 @@ export async function createComputerRemoteHost(options: {
       });
     },
 
-    async close(): Promise<void> {
+    async notifyOffline(
+      reason: ComputerHostOfflineReason,
+      notifyOptions?: { disconnect?: boolean; message?: string },
+    ): Promise<void> {
+      const disconnect = notifyOptions?.disconnect !== false;
+      const message: ComputerHostMessage = {
+        type: 'host.offline',
+        reason,
+        at: clock(),
+        ...(notifyOptions?.message ? { message: notifyOptions.message } : {}),
+      };
+      const authorizedPeers = [...peers.values()].filter((peer) => isPeerAuthorized(peer));
+      if (authorizedPeers.length === 0) return;
+      if (disconnect) {
+        await Promise.all(authorizedPeers.map((peer) => dismissPeer(peer, message)));
+        return;
+      }
+      for (const peer of authorizedPeers) {
+        sendMessage(peer, message);
+      }
+      await Promise.all(
+        authorizedPeers.map((peer) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          return Promise.race([
+            peer.tunnel?.flush(),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, DISMISS_FLUSH_MS);
+              timer.unref();
+            }),
+          ]).finally(() => {
+            clearTimeout(timer);
+          });
+        }),
+      );
+    },
+
+    async notifyOnline(): Promise<ComputerHostSnapshot> {
+      return mutate(async () => {
+        if (closed) return snapshot();
+        if (state.enabled && (!httpServer || boundPort === null)) {
+          await startListener();
+        }
+        const at = clock();
+        for (const peer of peers.values()) {
+          if (isPeerAuthorized(peer)) {
+            sendMessage(peer, { type: 'host.online', at });
+          }
+        }
+        emitChanged();
+        return snapshot();
+      });
+    },
+
+    async close(closeOptions?: { offlineReason?: ComputerHostOfflineReason }): Promise<void> {
+      if (closed) return;
+      if (closeOptions?.offlineReason) {
+        await this.notifyOffline(closeOptions.offlineReason, { disconnect: true }).catch(
+          () => undefined,
+        );
+      }
       closed = true;
       clearInterval(sweep);
       unsubscribeBackendEvents?.();

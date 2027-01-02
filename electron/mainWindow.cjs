@@ -74,6 +74,7 @@ function createMainWindowController({
   cleanupClosedWindow,
   attachPowerTier,
   onClose,
+  onShow,
   getInitialWindowAppearance = defaultWindowAppearance,
 }) {
   const rendererOomRecovery = createRendererOomRecovery();
@@ -162,6 +163,7 @@ function createMainWindowController({
     });
     mainWindow.on('show', () => {
       deliverPendingNotificationOpen();
+      onShow?.(createdWindow);
     });
     mainWindow.webContents.on('did-finish-load', () => {
       deliverPendingNotificationOpen();

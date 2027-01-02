@@ -618,6 +618,7 @@ const recordShape = {
       .object({
         id: z.string().regex(/^T[1-9]\d*$/),
         title: text.optional(),
+        order: z.number().int().positive().optional(),
         dependsOn: z.array(text).optional(),
         basis: z.array(projectTaskBasisSchema).optional(),
         design: z

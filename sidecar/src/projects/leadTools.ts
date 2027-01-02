@@ -25,6 +25,7 @@ import {
 import { z } from 'zod';
 
 import { droidProfileLabel, enabledDroidProfiles } from '../droidProfiles.js';
+import { droidModelPool } from '../bot/botRouter.js';
 import { WORKER_REPORT_GUIDE } from '../sessionGuidance.js';
 import type { HarnessLimits } from '../providers/harnessLimits.js';
 import type { LibraryService } from '../library/LibraryService.js';
@@ -352,7 +353,9 @@ const planInput = z.object({
             .int()
             .min(1)
             .max(Number.MAX_SAFE_INTEGER)
-            .describe('Display order only.'),
+            .describe(
+              'Queue priority: 1 for work affecting use, 2 for new features; equal numbers start in arrival order.',
+            ),
           depends_on: z
             .array(task)
             .optional()
@@ -886,12 +889,43 @@ export function leadTools(
         `No signed-in harness offers ${model}. check_limits lists each one’s models.`,
       );
     const record = current();
+    const leadOffering = offerings.find(
+      (offering) =>
+        offering.harness === record.lead.provider &&
+        offering.model.id === record.lead.modelId &&
+        !offering.profile,
+    );
+    const leadFamily = record.lead.modelId?.match(/^(gemini|claude|gpt)/i)?.[1]?.toLowerCase();
+    const reserved = (offering: Offering) => {
+      if (
+        named ||
+        offering.harness !== record.lead.provider ||
+        offering.allowance.band !== 'near-floor'
+      )
+        return false;
+      if (offering.profile) return false;
+      if (
+        offering.harness === 'droid' &&
+        leadOffering &&
+        droidModelPool(offering.model) !== droidModelPool(leadOffering.model)
+      )
+        return false;
+      if (offering.harness === 'antigravity' && leadFamily) {
+        const family = offering.model.id.match(/^(gemini|claude|gpt)/i)?.[1]?.toLowerCase();
+        if ((leadFamily === 'gemini') !== (family === 'gemini')) return false;
+      }
+      return !(levelFor(shape).level === 'low' && offering.allowance.expiresAt !== undefined);
+    };
     const placed = placeWork(record, {
       taskId: task.id,
       shape,
       named,
       settings,
-      offerings,
+      offerings: offerings.map((offering) =>
+        reserved(offering)
+          ? { ...offering, allowance: { ...offering.allowance, spent: true } }
+          : offering,
+      ),
       lastUsed: projects.modelsLastUsed(),
       refuse: ({ harness, model }) =>
         reviewConflict(record.tasks, plan, spec, { label, harness, modelId: model.id }),

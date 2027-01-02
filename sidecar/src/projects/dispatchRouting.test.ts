@@ -59,16 +59,18 @@ test('the kind of work sets its level, and a finished basis lowers building and 
   assert.equal(level({ kind: 'chore', asked: true }), 'premium');
 });
 
-test('work falls to the next level, but never into On demand or away from what was asked', () => {
+test('hard work starts on demand, then falls back without changing an explicit request', () => {
   const strongSpent = everyModel.map((entry) =>
     entry.model.id === 'strong' ? { ...entry, allowance: spentUntil(now + HOUR) } : entry,
   );
   const route = (shape: Parameters<typeof levelFor>[0], offerings = strongSpent) =>
     routeWork({ shape, settings, offerings });
-  assert.equal(picked(route({ kind: 'plan' })), 'codex/middle');
+  assert.equal(picked(route({ kind: 'plan' })), 'claude/top');
 
   const alsoMiddle = strongSpent.map((entry) =>
-    entry.model.id === 'middle' ? { ...entry, allowance: spentUntil(now + 2 * HOUR) } : entry,
+    ['middle', 'top'].includes(entry.model.id)
+      ? { ...entry, allowance: spentUntil(now + 2 * HOUR) }
+      : entry,
   );
   const stopped = route({ kind: 'plan' }, alsoMiddle);
   assert.ok(!stopped.chosen);
@@ -76,7 +78,7 @@ test('work falls to the next level, but never into On demand or away from what w
   assert.equal(stopped.spent?.resetsAt, now + HOUR);
   assert.deepEqual(
     stopped.room.map((entry) => entry.model.id),
-    ['top', 'small'],
+    ['small'],
   );
 
   const redo = route({ kind: 'plan', redo: { of: 'W1', count: 1, level: 'high' } });
@@ -184,7 +186,7 @@ test('an effort is capped to what the model offers', () => {
   const offers = (...supportedReasoningEfforts: ModelInfo['supportedReasoningEfforts'] & object) =>
     ({ supportedReasoningEfforts }) as ModelInfo;
   assert.equal(levelEffort('high', offers('low', 'high', 'max')), 'high');
-  assert.equal(levelEffort('low', offers('low', 'medium', 'high')), 'medium');
+  assert.equal(levelEffort('low', offers('low', 'medium', 'high')), 'low');
   assert.equal(levelEffort('high', undefined), undefined);
 });
 
@@ -204,6 +206,11 @@ test('an allowance reads its windows, its pace and its resets', () => {
   assert.equal(read([window(20, 2.5)]).band, 'room');
   assert.equal(read([window(70, 2.5)]).band, 'conserve');
   assert.equal(read([window(92, 0.1)]).band, 'near-floor');
+  assert.equal(read([window(90, 12, { window: 'weekly' })]).band, 'near-floor');
+  assert.equal(read([window(89, 12, { window: 'weekly' })]).band, 'room');
+  assert.equal(read([window(90, 12, { window: 'weekly' })]).expiresAt, now + 12 * HOUR);
+  assert.equal(read([window(90, 12.01, { window: 'weekly' })]).expiresAt, undefined);
+  assert.equal(read([window(90, 1)]).expiresAt, undefined);
   assert.ok(read([window(20, 2.5)]).priority > read([window(40, 2.5)]).priority);
 
   assert.equal(read([window(100, 1)]).spent, true);
@@ -221,4 +228,118 @@ test('an allowance reads its windows, its pace and its resets', () => {
   const opusSpent = [window(20, 2.5), window(100, 50, { pool: 'Opus', window: 'weekly' })];
   assert.equal(read(opusSpent).spent, false);
   assert.equal(read(opusSpent, 'claude-opus-5-5').spent, true);
+
+  const antigravity = [
+    window(100, 1, { pool: 'Gemini Models' }),
+    window(0, null, { pool: 'Claude and GPT models', window: 'weekly' }),
+  ];
+  const readAntigravity = (id: string) =>
+    readAllowance(
+      { harness: 'antigravity', windows: antigravity } as HarnessLimitRow,
+      model(id),
+      now,
+    );
+  assert.equal(readAntigravity('gemini-4-neon').spent, true);
+  assert.equal(readAntigravity('claude-sonnet-5-5').spent, false);
+  assert.equal(readAntigravity('claude-sonnet-5-5').left, 100);
+});
+
+test('the recorded allowance snapshot routes each level as planned', () => {
+  const at = Date.parse('2027-01-02T13:43:00+09:00');
+  const window = (
+    pool: string | null,
+    window: string,
+    used_pct: number,
+    resets_at: string | null,
+  ) => ({ pool, window, used_pct, resets_at });
+  const make = (claude: number, codex: number, gemini: number, when = at) => {
+    const rows = {
+      claude: [window(null, 'weekly', claude, '2027-01-02T20:00:00+09:00')],
+      codex: [window(null, 'weekly', codex, '2027-01-08T12:10:00+09:00')],
+      antigravity: [
+        window('Gemini Models', 'weekly', 26, '2027-01-03T11:59:09+09:00'),
+        window(
+          'Gemini Models',
+          'five_hour',
+          gemini,
+          gemini === 0 ? null : '2027-01-02T15:38:04+09:00',
+        ),
+        window('Claude and GPT models', 'weekly', 0, null),
+      ],
+    };
+    return Object.entries(STARTING_SETTINGS.levels)
+      .flatMap(([, keys]) =>
+        keys.map((key) => {
+          const entry = offering(key);
+          const windows = rows[entry.harness as keyof typeof rows];
+          return windows
+            ? {
+                ...entry,
+                allowance: readAllowance(
+                  { harness: entry.harness, windows } as HarnessLimitRow,
+                  entry.model,
+                  when,
+                ),
+              }
+            : entry;
+        }),
+      )
+      .filter((entry) => entry.harness !== 'grok');
+  };
+  const route = (offerings: Offering[], kind: 'chore' | 'operation' | 'plan') =>
+    picked(routeWork({ shape: { kind }, settings: STARTING_SETTINGS, offerings }));
+  const cases = [
+    [
+      93,
+      68,
+      100,
+      'claude/claude-sonnet-5-6',
+      'antigravity/claude-sonnet-5-5',
+      'codex/gpt-6.3-astra',
+    ],
+    [
+      100,
+      68,
+      100,
+      'antigravity/claude-sonnet-5-5',
+      'antigravity/claude-sonnet-5-5',
+      'codex/gpt-6.3-astra',
+    ],
+    [
+      93,
+      91,
+      100,
+      'claude/claude-sonnet-5-6',
+      'antigravity/claude-sonnet-5-5',
+      'antigravity/claude-opus-5-5',
+    ],
+    [
+      100,
+      100,
+      100,
+      'antigravity/claude-sonnet-5-5',
+      'antigravity/claude-sonnet-5-5',
+      'antigravity/claude-opus-5-5',
+    ],
+  ] as const;
+  for (const [claude, codex, gemini, simple, normal, hard] of cases) {
+    const all = make(claude, codex, gemini);
+    const reserved = all.map((entry) =>
+      entry.harness === 'claude' && entry.allowance.band === 'near-floor'
+        ? { ...entry, allowance: { ...entry.allowance, spent: true } }
+        : entry,
+    );
+    assert.deepEqual(
+      [route(all, 'chore'), route(reserved, 'operation'), route(reserved, 'plan')],
+      [simple, normal, hard],
+    );
+  }
+  const recovered = make(93, 68, 0, Date.parse('2027-01-02T15:39:00+09:00'));
+  assert.equal(
+    route(
+      recovered.filter((entry) => entry.harness !== 'claude'),
+      'operation',
+    ),
+    'antigravity/gemini-4-neon',
+  );
 });

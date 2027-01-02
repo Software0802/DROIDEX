@@ -50,6 +50,7 @@ test('the starting levels run the newest version of each model a harness reports
     'codex/gpt-6.2-sol',
     'claude/claude-opus-5-7',
     'antigravity/gemini-4-carbon',
+    'antigravity/claude-opus-5-5',
   ]);
   // An older CLI still has a model at each level.
   const older = await file.read(offered('claude', 'claude-opus-5-5', 'claude-opus-5'));
@@ -138,5 +139,5 @@ test('a harness that is missing or signed out, or a model it cannot run, takes n
   assert.deepEqual([...new Set(offerings.map(({ harness }) => harness))], ['antigravity']);
   const settings = await file.read();
   const picked = routeWork({ shape: { kind: 'plan' }, settings, offerings });
-  assert.equal(picked.chosen?.model.id, 'gemini-4-neon');
+  assert.equal(picked.chosen?.model.id, 'claude-opus-5-5');
 });

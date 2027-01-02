@@ -65,6 +65,7 @@ export interface ProjectTask {
   dependsOn?: string[];
   basis?: ProjectTaskBasis[];
   title?: string;
+  order?: number;
   state: ProjectTaskState;
   workers: ProjectWorker[];
   /** The workers whose BRIEF.md and HANDOFF.md the task folder's copies mirror. */

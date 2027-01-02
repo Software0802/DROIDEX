@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 
 import { listPullRequests } from '../../../lib/github';
-import { initialPrListState, mergePullRequestLists, reducePrList } from '../lib/prListState';
+import {
+  DEFAULT_PR_LIST_ERROR,
+  initialPrListState,
+  mergePullRequestLists,
+  reducePrList,
+} from '../lib/prListState';
 
 const POLL_MS = 20000;
 
@@ -46,6 +51,7 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
             viewerLogin: merged.viewerLogin,
             repoErrors: merged.repoErrors,
             error: merged.error,
+            cwds: listedCwds,
           });
         })
         .catch(() => {
@@ -56,7 +62,8 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
             prs: [],
             viewerLogin: null,
             repoErrors: [],
-            error: 'Could not load pull requests',
+            error: DEFAULT_PR_LIST_ERROR,
+            cwds: listedCwds,
           });
         })
         .finally(() => {
@@ -73,9 +80,9 @@ export function usePullRequestList(cwds: string[], enabled: boolean) {
   // request too, or re-enabling the same set renders its rows.
   useLayoutEffect(() => {
     bindingRef.current = bindingKey;
-    dispatch({ type: 'bind' });
+    dispatch({ type: 'bind', cwds: enabled ? listedCwds : [] });
     generationRef.current += 1;
-  }, [bindingKey]);
+  }, [bindingKey, enabled, listedCwds]);
 
   useLayoutEffect(() => {
     if (!enabled || listedCwds.length === 0) return;

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { ChevronRight } from '@droidex/icons';
 
 import { CountBadge } from '../../../components/ui/Badge';
+import { Button } from '../../../components/ui/Button';
 import { comparablePath } from '../../../lib/pathComparison';
 import { prBacklogId } from '../lib/prBacklog';
 import { groupByWorkflowStatus, prRowKey, type PrStatusGroup } from '../lib/prBoard';
@@ -178,6 +179,19 @@ function RepoPrList({
   );
 }
 
+function RepoErrorNotice({ error, onRetry }: { error: InboxRepoError; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex items-center gap-2 px-3 pb-2 text-caption text-muted">
+      <span className="min-w-0 flex-1">{error.message}</span>
+      {error.reason !== 'not_repository' ? (
+        <Button variant="ghost" size="sm" onClick={onRetry}>
+          Retry
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 export function PrInboxGroups({
   loading,
   error,
@@ -198,6 +212,7 @@ export function PrInboxGroups({
   backlogIds,
   repoErrors,
   onSelect,
+  onRetry,
   onToggleBacklog,
 }: {
   loading: boolean;
@@ -219,6 +234,7 @@ export function PrInboxGroups({
   backlogIds: ReadonlySet<string>;
   repoErrors: InboxRepoError[];
   onSelect: (pr: InboxPullRequest) => void;
+  onRetry: () => void;
   onToggleBacklog: (pr: InboxPullRequest) => void;
 }) {
   if (loading) return <SkeletonRows />;
@@ -269,9 +285,7 @@ export function PrInboxGroups({
         if (current) {
           return (
             <section key={group.cwd}>
-              {repoError ? (
-                <p className="px-3 pb-2 text-caption text-muted">{repoError.message}</p>
-              ) : null}
+              {repoError ? <RepoErrorNotice error={repoError} onRetry={onRetry} /> : null}
               {group.prs.length === 0 && !repoError ? (
                 <p className="px-3 py-8 text-body text-muted">{currentEmptyCopy}</p>
               ) : (
@@ -296,17 +310,18 @@ export function PrInboxGroups({
                 className={`size-icon-sm shrink-0 transition-transform duration-fast ease-smooth-out ${expanded ? 'rotate-90' : ''}`}
               />
               <span className="min-w-0 truncate text-label text-secondary">{group.repoName}</span>
+              {repoError && !expanded ? (
+                <span className="ml-auto shrink-0 text-caption text-muted">Refresh failed</span>
+              ) : null}
               {group.prs.length > 0 ? (
-                <CountBadge size="sm" className="ml-auto">
+                <CountBadge size="sm" className={repoError && !expanded ? '' : 'ml-auto'}>
                   {group.prs.length}
                 </CountBadge>
               ) : null}
             </button>
             <Collapse open={expanded}>
               <div className="mt-1">
-                {repoError ? (
-                  <p className="px-3 pb-2 text-caption text-muted">{repoError.message}</p>
-                ) : null}
+                {repoError ? <RepoErrorNotice error={repoError} onRetry={onRetry} /> : null}
                 {list}
               </div>
             </Collapse>

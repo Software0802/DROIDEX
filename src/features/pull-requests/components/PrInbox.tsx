@@ -407,7 +407,10 @@ export function PrInbox({
         </div>
 
         {error ? (
-          <div className="flex shrink-0 items-center gap-2 pb-3 text-caption text-muted">
+          <div
+            role="alert"
+            className="flex shrink-0 items-center gap-2 pb-3 text-caption text-muted"
+          >
             <span className="min-w-0 flex-1">{error}</span>
             <Button variant="ghost" size="sm" onClick={onRetry}>
               Retry
@@ -466,6 +469,7 @@ export function PrInbox({
               backlogIds={backlogIds}
               repoErrors={visibleRepoErrors}
               onSelect={onSelect}
+              onRetry={onRetry}
               onToggleBacklog={onToggleBacklog}
             />
           </motion.div>

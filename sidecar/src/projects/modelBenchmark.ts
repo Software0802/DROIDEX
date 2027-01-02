@@ -4,6 +4,8 @@ import {
   type ProviderKind,
   type ReasoningEffort,
   type WorkKind,
+  type WorkLevel,
+  type WorkerRoute,
 } from '@droidex/protocol';
 import { reasoningEffortSchema } from '@droidex/protocol/wire';
 import { z } from 'zod';
@@ -84,7 +86,34 @@ export interface ModelBenchmarkEntry {
   activeMs: number | null;
   outcome: ModelBenchmarkOutcome;
   reworkCount: number;
+  qualityReworkCount?: number;
   mistakes: string[];
+}
+
+/** A matching assignment knows the served level even if this run queued before it was rerouted. */
+export function comparableBenchmark(
+  entry: ModelBenchmarkEntry,
+  route: (WorkerRoute & { assignmentId?: string }) | undefined,
+  kind: WorkKind,
+  level: WorkLevel,
+  agent: ProviderKind,
+  model: string,
+): boolean {
+  return (
+    entry.role === 'worker' &&
+    entry.workKind === kind &&
+    entry.agent === agent &&
+    entry.model === model &&
+    route !== undefined &&
+    route.modelBy !== 'moved' &&
+    route.modelBy !== 'unplaced' &&
+    route.kind === kind &&
+    (route.assignmentId
+      ? entry.lastSettlementKey === `${route.assignmentId}:${entry.outcome}`
+      : entry.startedAt !== null && entry.startedAt > route.at) &&
+    (route.servedLevel ?? route.level) === level &&
+    (entry.qualityReworkCount !== undefined || entry.reworkCount === 0)
+  );
 }
 
 export interface ModelBenchmarkLedger {
@@ -341,7 +370,9 @@ export function deriveWorkerDifficulty(ctx: WorkerDifficultyContext): ModelBench
   if (explicitRisk !== undefined) {
     risk = explicitRisk;
   } else if (
-    ctx.kind === undefined &&
+    ctx.kind !== 'implement' &&
+    ctx.kind !== 'fix' &&
+    ctx.kind !== 'operation' &&
     globs.length === 0 &&
     !ctx.hadGate &&
     !ctx.hasActiveRestrictions &&
@@ -526,8 +557,8 @@ export function renderModelBenchmarkMarkdown(ledger: ModelBenchmarkLedger): stri
     `# ${MODEL_BENCHMARK_DEFAULT_TITLE}`,
     '',
     ...(projectLabel ? [`Project: ${projectLabel}`, ''] : []),
-    'Local-only automatic performance log for this Project (workers and lead). Missing fields are left blank.',
-    'Difficulty rubric (0–3 each, blank when unavailable): Scope, Cross-process, Unknown, Risk.',
+    'Local-only automatic performance log for this Project (workers and lead). Missing fields are shown as —.',
+    'Difficulty rubric (0–3 each, — when unavailable): Scope, Cross-process, Uncertainty, Risk.',
     '',
     '## Summary',
     '',
@@ -537,7 +568,7 @@ export function renderModelBenchmarkMarkdown(ledger: ModelBenchmarkLedger): stri
 
   for (const group of summaryGroups.values()) {
     lines.push(
-      `| ${group.role} | ${escapeCell(group.agent)} | ${escapeCell(group.model)} | ${escapeCell(group.effort)} | ${String(group.runs)} | ${String(group.success)} | ${String(group.failed)} | ${String(group.interrupted)} | ${String(group.reworks)} | ${formatBenchmarkDuration(sumNullable(group.waits))} | ${formatBenchmarkDuration(sumNullable(group.actives))} |`,
+      `| ${group.role} | ${escapeCell(group.agent) || '—'} | ${escapeCell(group.model) || '—'} | ${escapeCell(group.effort) || '—'} | ${String(group.runs)} | ${String(group.success)} | ${String(group.failed)} | ${String(group.interrupted)} | ${String(group.reworks)} | ${formatBenchmarkDuration(sumNullable(group.waits)) || '—'} | ${formatBenchmarkDuration(sumNullable(group.actives)) || '—'} |`,
     );
   }
 
@@ -545,7 +576,7 @@ export function renderModelBenchmarkMarkdown(ledger: ModelBenchmarkLedger): stri
     '',
     '## Runs',
     '',
-    '| Role | Task | Scope | Cross-process | Unknown | Risk | Agent | Model | Effort | Started | Ended | Wait | Active | Outcome | Reworks | Mistakes |',
+    '| Role | Task | Scope | Cross-process | Uncertainty score | Risk | Agent | Model | Effort | Started | Ended | Wait | Active | Outcome | Reworks | Mistakes |',
     '| --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- | --- | ---: | ---: | --- | ---: | --- |',
   );
 
@@ -568,7 +599,7 @@ export function renderModelBenchmarkMarkdown(ledger: ModelBenchmarkLedger): stri
       String(entry.reworkCount),
       escapeCell(entry.mistakes.join('; ')),
     ];
-    lines.push(`| ${cells.join(' | ')} |`);
+    lines.push(`| ${cells.map((cell) => cell || '—').join(' | ')} |`);
   }
 
   lines.push('');
@@ -601,6 +632,7 @@ const benchmarkEntrySchema = z.object({
   activeMs: nullableNonNegIntSchema,
   outcome: z.enum(['success', 'failed', 'interrupted']),
   reworkCount: z.number().int().nonnegative(),
+  qualityReworkCount: z.number().int().nonnegative().optional(),
   mistakes: z.array(z.string()),
 });
 

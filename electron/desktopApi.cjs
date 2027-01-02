@@ -135,23 +135,25 @@ function createDesktopApi({ invoke, on }) {
         ...(options?.cursor !== undefined ? { cursor: options.cursor } : {}),
         ...(options?.limit !== undefined ? { limit: options.limit } : {}),
       }),
-    subscribeComputerRemoteSession: (hostPin, appSessionId, afterSeq) =>
+    subscribeComputerRemoteSession: (hostPin, appSessionId, cursor) =>
       invoke('computer-remote-session-subscribe', {
         hostPin,
         appSessionId,
-        ...(afterSeq !== undefined ? { afterSeq } : {}),
+        ...cursor,
       }),
     unsubscribeComputerRemoteSession: (hostPin, appSessionId) =>
       invoke('computer-remote-session-unsubscribe', { hostPin, appSessionId }),
     sendComputerRemoteMessage: (hostPin, appSessionId, text, clientMessageId) =>
-      invoke('computer-remote-session-send', {
-        hostPin,
-        appSessionId,
-        text,
-        ...(clientMessageId !== undefined ? { clientMessageId } : {}),
-      }),
+      invoke('computer-remote-session-send', { hostPin, appSessionId, text, clientMessageId }),
+    queryComputerRemoteMessageStatus: (hostPin, appSessionId, clientMessageId) =>
+      invoke('computer-remote-session-message-status', { hostPin, appSessionId, clientMessageId }),
+    sendComputerRemoteHostMessage: (appSessionId, text) =>
+      invoke('computer-remote-host-send', { appSessionId, text }),
+    setComputerRemoteComposerQueues: (appSessionIds) =>
+      invoke('computer-remote-composer-queues', { appSessionIds }),
     onComputerRemoteSessions: (handler) => on('computer-remote-sessions-changed', handler),
     onComputerRemoteSessionEvent: (handler) => on('computer-remote-session-event', handler),
+    onComputerRemoteSessionResync: (handler) => on('computer-remote-session-resync', handler),
     onComputerRemoteSessionRevoked: (handler) => on('computer-remote-session-revoked', handler),
     getRemoteSessionPolicy: () => invoke('computer-remote-policy-get'),
     setRemoteSessionShared: (appSessionId, enabled) =>
@@ -208,6 +210,7 @@ function createDesktopApi({ invoke, on }) {
     getHostBackgroundState: () => invoke('host-background-state'),
     setHostBackgroundSettings: (patch) => invoke('host-background-set', patch),
     onHostBackgroundState: (handler) => on('host-background-state-changed', handler),
+    onOpenRemoteSettings: (handler) => on('open-remote-settings', handler),
     getProfileUsage: () => invoke('profile-usage-get'),
     getPrivacyMode: () => invoke('privacy-mode-get'),
     setPrivacyMode: (enabled) => invoke('privacy-mode-set', { enabled }),

@@ -391,7 +391,11 @@ export function RoutingRationaleSection({
         onClick={onToggle}
       />
       <p className="px-3 pb-1 text-caption text-muted">
-        Read-only. Models do not switch automatically.
+        Read-only. For Project worker assignments, if the assigned model runs out of allowance,
+        DROIDEX automatically hands the assignment to an eligible candidate when one is available.
+        If you name a model, DROIDEX asks before switching. After two consecutive crashes, DROIDEX
+        can retry at a higher tier if an eligible candidate is available. If no eligible candidate
+        is available, the assignment waits.
       </p>
       <Collapse open={open}>
         <div className="flex min-w-0 flex-col gap-3 px-3 pb-2 pt-1">

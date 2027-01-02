@@ -42,7 +42,11 @@ async function reviewingLead(t: test.TestContext) {
   assert.ok(lead);
   assert.equal(h.manager.sessionSummary(lead)?.autonomy, 'high');
   // The lead has read that the worker went quiet, so every later wake is a test's own.
-  await h.provider.session('lead').waitForPrompts(2);
+  const chat = h.provider.session('lead');
+  await t.waitFor(
+    () => assert.ok(chat.prompts.some((prompt) => prompt.includes('Report still needed.'))),
+    { timeout: 6000 },
+  );
   await h.waitForIdle();
   await t.waitFor(() => assert.deepEqual(record().inbox, []));
   await projects.setPreferences(id, { kind: 'auto-approve', enabled: false });

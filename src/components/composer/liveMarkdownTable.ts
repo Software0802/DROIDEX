@@ -244,6 +244,14 @@ export class TableWidget extends WidgetType {
   toDOM(view: EditorView) {
     const frame = document.createElement('div');
     frame.className = 'cm-md-tableframe';
+    const header = this.rows.header.join(' | ');
+    if (
+      header ===
+        'Role | Task | Scope | Cross-process | Unknown | Risk | Agent | Model | Effort | Started | Ended | Wait | Active | Outcome | Reworks | Mistakes' ||
+      header ===
+        'Role | Task | Scope | Cross-process | Uncertainty score | Risk | Agent | Model | Effort | Started | Ended | Wait | Active | Outcome | Reworks | Mistakes'
+    )
+      frame.classList.add('cm-md-benchmark-runs');
     frame.contentEditable = 'false';
     widgetSpans.set(frame, { from: this.from, to: this.to });
 

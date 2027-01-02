@@ -522,9 +522,17 @@ test('ProjectDetailView renders loading, error retry, four-stage delivery, activ
   );
 });
 
-test('RoutingRationaleSection shows read-only English notice, cleanup preview summary, unknown limit time, and no action buttons', () => {
+test('RoutingRationaleSection explains read-only worker handover, cleanup preview summary, unknown limit time, and no action buttons', () => {
   const project = sampleProject();
   const detail = sampleDetail();
+  const notice = [
+    'Read-only. For Project worker assignments, if the assigned model runs out of allowance,',
+    'DROIDEX automatically hands the assignment to an eligible candidate when one is available.',
+    'If you name a model, DROIDEX asks before switching. After two consecutive crashes, DROIDEX',
+    'can retry at a higher tier if an eligible candidate is available. If no eligible candidate',
+    'is available, the assignment waits.',
+  ].join(' ');
+  const noticePattern = new RegExp(notice.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   assertMatchesAll(
     renderToStaticMarkup(
       createElement(RoutingRationaleSection, {
@@ -535,7 +543,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
         onToggle: NOOP,
       }),
     ),
-    [/Read-only\. Models do not switch automatically\./, /Loading routing rationale/],
+    [noticePattern, /Loading routing rationale/],
   );
   assertMatchesAll(
     renderToStaticMarkup(
@@ -559,7 +567,7 @@ test('RoutingRationaleSection shows read-only English notice, cleanup preview su
     }),
   );
   assertMatchesAll(loadedHtml, [
-    /Read-only\. Models do not switch automatically\./,
+    noticePattern,
     /Limit reading: Unknown time/,
     /Run locally only and do not push remote branches/,
     /Pending confirmation \(1\)/,

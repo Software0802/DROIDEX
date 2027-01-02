@@ -90,7 +90,7 @@ function createFakeBackend(initial: SharedSessionSummary[]) {
   } | null = null;
 
   const backend: ComputerSessionBackend = {
-    async listSessions(signal?: AbortSignal) {
+    async listSessions(_appSessionIds: string[], signal?: AbortSignal) {
       if (signal?.aborted) throw new Error('Aborted');
       return [...sessions.values()];
     },
@@ -853,13 +853,14 @@ test('host broadcasts structured offline reasons (sleeping, signed_out, app_exit
   assert.equal(client.snapshot().pairedHosts[0]?.offlineAt, undefined);
 
   // 2. Sleep with disconnect -> preserved across socket close, cleared upon reconnect (auth.ok).
-  now += 1_000;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   await host.notifyOffline('sleeping', { disconnect: true });
-  await signal.wait(
-    () =>
-      client.snapshot().pairedHosts[0]?.offlineReason === 'sleeping' &&
-      client.snapshot().pairedHosts[0]?.status === 'disconnected',
-  );
+  await signal.wait(() => client.snapshot().pairedHosts[0]?.reconnecting === true);
+  // The host still answers until it is asleep; reconnecting to it would lose the reason.
+  t.mock.timers.tick(5_000);
+  assert.equal(client.snapshot().pairedHosts[0]?.status, 'disconnected');
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineReason, 'sleeping');
+  t.mock.timers.reset();
   // Listener stayed up for wake-up reconnect.
   await host.notifyOnline();
   await client.connectHost(pair.hostPin);

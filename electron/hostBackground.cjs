@@ -1,5 +1,5 @@
-// Host background residency, launch-at-login preference, and power/session
-// lifecycle coordination for keeping DROIDEX alive while signed in (locked
+// Host background residency, launch at login, and power/session lifecycle
+// coordination for keeping DROIDEX alive while signed in (locked
 // screen or closed window in tray) and broadcasting structured offline reasons
 // on sleep, sign-out, or explicit exit.
 const fsp = require('node:fs/promises');
@@ -26,16 +26,10 @@ function parseHostBackgroundPreferences(raw) {
     ) {
       return null;
     }
-    if (parsed.launchAtLogin !== undefined && typeof parsed.launchAtLogin !== 'boolean') {
-      return null;
-    }
     if (parsed.keepInTrayOnClose !== undefined && typeof parsed.keepInTrayOnClose !== 'boolean') {
       return null;
     }
-    return {
-      launchAtLogin: parsed.launchAtLogin === true,
-      keepInTrayOnClose: parsed.keepInTrayOnClose === true,
-    };
+    return { keepInTrayOnClose: parsed.keepInTrayOnClose ?? null };
   } catch {
     return null;
   }
@@ -47,33 +41,19 @@ async function loadHostBackgroundPreferences(options) {
     const parsed = parseHostBackgroundPreferences(
       await fileSystem.readFile(options.filePath, 'utf8'),
     );
-    if (parsed) return { ...parsed, persisted: true };
+    if (parsed) return parsed;
     throw new Error('Host background preference file is invalid.');
   } catch (error) {
-    if (error?.code === 'ENOENT') {
-      return { launchAtLogin: false, keepInTrayOnClose: false, persisted: false };
-    }
+    if (error?.code === 'ENOENT') return { keepInTrayOnClose: null };
     throw error;
   }
 }
 
 async function saveHostBackgroundPreferences(options) {
-  if (typeof options.launchAtLogin !== 'boolean') {
-    throw new Error('launchAtLogin must be boolean.');
-  }
-  if (typeof options.keepInTrayOnClose !== 'boolean') {
-    throw new Error('keepInTrayOnClose must be boolean.');
-  }
-  const fileSystem = options.fs ?? fsp;
-  await writeJsonFile(fileSystem, options.filePath, {
+  await writeJsonFile(options.fs ?? fsp, options.filePath, {
     version: PREFERENCE_VERSION,
-    launchAtLogin: options.launchAtLogin,
     keepInTrayOnClose: options.keepInTrayOnClose,
   });
-  return {
-    launchAtLogin: options.launchAtLogin,
-    keepInTrayOnClose: options.keepInTrayOnClose,
-  };
 }
 
 function createHostBackground(options) {
@@ -93,20 +73,17 @@ function createHostBackground(options) {
   const onChanged = options.onChanged ?? (() => {});
   const logError = options.logError ?? (() => {});
 
+  // Only an installed app on the user's own profile may change what Windows starts.
   const canApplyLoginItem =
     options.canApplyLoginItem ??
-    (() =>
-      (platform === 'win32' || platform === 'darwin') &&
-      Boolean(app?.isPackaged) &&
-      !isIsolatedProfile &&
-      typeof app?.setLoginItemSettings === 'function');
+    (() => platform === 'win32' && Boolean(app?.isPackaged) && !isIsolatedProfile);
 
-  let launchAtLogin = false;
-  let keepInTrayOnClose = false;
+  let launchAtLoginBlocked = false;
+  // null until the user picks: closing the window then follows Remote access.
+  let keepInTrayOnClose = null;
   let screenLocked = false;
   let sessionEnding = false;
   let lastOfflineReason = null;
-  let signedOutNotified = false;
   let exitOfflineSent = false;
   let disposed = false;
   let initPromise = null;
@@ -115,13 +92,12 @@ function createHostBackground(options) {
   let detachPowerMonitor = null;
   let lastEmittedKey = '';
 
+  function keepsInTray() {
+    return keepInTrayOnClose ?? Boolean(isComputerRemoteEnabled());
+  }
+
   function shouldStayInTray() {
-    return (
-      Boolean(tray) &&
-      !disposed &&
-      !sessionEnding &&
-      (keepInTrayOnClose || Boolean(isComputerRemoteEnabled()))
-    );
+    return Boolean(tray) && !disposed && !sessionEnding && keepsInTray();
   }
 
   function hasTrayIcon() {
@@ -130,9 +106,10 @@ function createHostBackground(options) {
 
   function snapshot() {
     return {
-      launchAtLogin,
-      launchAtLoginSupported: Boolean(canApplyLoginItem()),
-      keepInTrayOnClose,
+      launchAtLogin: launchesAtLogin(),
+      launchAtLoginSupported: canApplyLoginItem(),
+      launchAtLoginBlocked,
+      keepInTrayOnClose: keepsInTray(),
       stayInTrayActive: shouldStayInTray(),
       trayActive: hasTrayIcon(),
       screenLocked,
@@ -149,28 +126,23 @@ function createHostBackground(options) {
     onChanged(current);
   }
 
-  // Only modifies the signed-in user's OS login items (never a Windows Service
-  // or scheduled task), and only when running a packaged non-isolated build.
-  function applyLoginItem(enabled) {
-    if (!canApplyLoginItem()) return false;
-    try {
-      const settings = { openAtLogin: enabled };
-      if (platform === 'win32' && typeof app.getPath === 'function') {
-        const exePath = app.getPath('exe');
-        if (exePath) settings.path = exePath;
-      }
-      app.setLoginItemSettings(settings);
-      return true;
-    } catch (error) {
-      logError('Could not update launch-at-login setting', error);
-      return false;
+  // Windows owns this setting: it can also be changed in Task Manager or blocked by a policy.
+  function launchesAtLogin() {
+    return canApplyLoginItem() && app.getLoginItemSettings().executableWillLaunchAtLogin;
+  }
+
+  function setLaunchAtLogin(enabled) {
+    if (!canApplyLoginItem()) {
+      throw new Error('Only the installed app can start at login.');
     }
+    app.setLoginItemSettings({ openAtLogin: enabled });
+    // Electron reports nothing when Windows refuses the change, so read it back.
+    launchAtLoginBlocked = enabled && !launchesAtLogin();
   }
 
   function syncTray(syncOptions) {
     if (syncOptions?.hasConnectedDevice && !sessionEnding && !exitOfflineSent) {
       lastOfflineReason = null;
-      signedOutNotified = false;
     }
     if (disposed || sessionEnding || isExiting()) {
       tray?.destroy();
@@ -226,32 +198,16 @@ function createHostBackground(options) {
     };
     const handleResume = () => {
       lastOfflineReason = null;
-      signedOutNotified = false;
       emitChanged();
       void Promise.resolve()
         .then(() => onNotifyOnline())
         .catch((error) => logError('Could not notify peers after resume', error));
-    };
-    const handleQuerySessionEnd = () => {
-      signedOutNotified = true;
-      void broadcastOffline('signed_out');
-    };
-    const handleSessionEnd = () => {
-      sessionEnding = true;
-      if (!signedOutNotified || lastOfflineReason !== 'signed_out') {
-        signedOutNotified = true;
-        void broadcastOffline('signed_out').finally(() => onSessionEnd());
-      } else {
-        onSessionEnd();
-      }
     };
 
     powerMonitor.on('lock-screen', handleLockScreen);
     powerMonitor.on('unlock-screen', handleUnlockScreen);
     powerMonitor.on('suspend', handleSuspend);
     powerMonitor.on('resume', handleResume);
-    powerMonitor.on('query-session-end', handleQuerySessionEnd);
-    powerMonitor.on('session-end', handleSessionEnd);
 
     detachPowerMonitor = () => {
       const off =
@@ -262,28 +218,34 @@ function createHostBackground(options) {
       off('unlock-screen', handleUnlockScreen);
       off('suspend', handleSuspend);
       off('resume', handleResume);
-      off('query-session-end', handleQuerySessionEnd);
-      off('session-end', handleSessionEnd);
       detachPowerMonitor = null;
     };
+  }
+
+  // Windows announces a sign-out, restart or shutdown to windows, a hidden one
+  // included, and the app gets no `before-quit` for it. It asks first, which is
+  // the time to say why: Electron ends the process once `session-end` returns.
+  function attachWindow(window) {
+    window.on('query-session-end', ({ reasons }) => {
+      // An installer can ask just this app to close, with the user staying signed in.
+      void broadcastOffline(reasons.includes('close-app') ? 'app_exited' : 'signed_out');
+    });
+    window.on('session-end', () => {
+      sessionEnding = true;
+      onSessionEnd();
+    });
   }
 
   function initialize() {
     if (initPromise) return initPromise;
     initPromise = (async () => {
       try {
-        const loaded = await loadHostBackgroundPreferences({ filePath, fs: fileSystem });
-        launchAtLogin = loaded.launchAtLogin;
-        keepInTrayOnClose = loaded.keepInTrayOnClose;
-        // Re-assert an enabled login item on startup so app upgrades that move
-        // the executable preserve the user's opt-in without touching fresh installs.
-        if (loaded.persisted && launchAtLogin) {
-          applyLoginItem(true);
-        }
+        ({ keepInTrayOnClose } = await loadHostBackgroundPreferences({
+          filePath,
+          fs: fileSystem,
+        }));
       } catch (error) {
         logError('Could not load host background preferences; using defaults', error);
-        launchAtLogin = false;
-        keepInTrayOnClose = false;
       }
       attachPowerMonitor();
       syncTray();
@@ -306,21 +268,15 @@ function createHostBackground(options) {
 
     const run = writes.then(async () => {
       await initialize();
-      const nextLaunchAtLogin =
-        patch.launchAtLogin !== undefined ? patch.launchAtLogin : launchAtLogin;
-      const nextKeepInTrayOnClose =
-        patch.keepInTrayOnClose !== undefined ? patch.keepInTrayOnClose : keepInTrayOnClose;
-      await saveHostBackgroundPreferences({
-        filePath,
-        fs: fileSystem,
-        launchAtLogin: nextLaunchAtLogin,
-        keepInTrayOnClose: nextKeepInTrayOnClose,
-      });
-      const launchChanged =
-        patch.launchAtLogin !== undefined || nextLaunchAtLogin !== launchAtLogin;
-      launchAtLogin = nextLaunchAtLogin;
-      keepInTrayOnClose = nextKeepInTrayOnClose;
-      if (launchChanged) applyLoginItem(launchAtLogin);
+      if (patch.keepInTrayOnClose !== undefined) {
+        await saveHostBackgroundPreferences({
+          filePath,
+          fs: fileSystem,
+          keepInTrayOnClose: patch.keepInTrayOnClose,
+        });
+        keepInTrayOnClose = patch.keepInTrayOnClose;
+      }
+      if (patch.launchAtLogin !== undefined) setLaunchAtLogin(patch.launchAtLogin);
       syncTray();
       emitChanged();
       return snapshot();
@@ -344,18 +300,10 @@ function createHostBackground(options) {
 
   async function prepareForQuit() {
     if (inFlightOffline) await inFlightOffline;
-    if (sessionEnding) {
-      if (!signedOutNotified) {
-        signedOutNotified = true;
-        await broadcastOffline('signed_out');
-      }
-      return 'signed_out';
-    }
-    if (!exitOfflineSent) {
-      exitOfflineSent = true;
-      await broadcastOffline('app_exited');
-    }
-    return 'app_exited';
+    // The end of a Windows session has already said why.
+    if (sessionEnding || exitOfflineSent) return;
+    exitOfflineSent = true;
+    await broadcastOffline('app_exited');
   }
 
   function dispose() {
@@ -374,6 +322,7 @@ function createHostBackground(options) {
 
   return {
     initialize,
+    attachWindow,
     registerIpc,
     snapshot,
     updateSettings,

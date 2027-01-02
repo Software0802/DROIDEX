@@ -15,6 +15,7 @@ function installAppQuit({
   hasTrayIcon = () => false,
   isRestartConfirmed,
   isForcedQuit = () => false,
+  stopsRemoteAccess = () => false,
   needsAsyncQuit = () => false,
   prepareQuit = async () => {},
   hideWindows,
@@ -129,7 +130,13 @@ function installAppQuit({
   async function confirmQuit() {
     const left = isSidecarRunning() ? await workLeft() : { working: 0 };
     const isIdle = left.working === 0 && !left.reminders;
-    return (isIdle || (await confirmClosing(left, 'Quit'))) && confirmUnsaved('Quit');
+    const isConfirmed = await (isIdle ? confirmRemoteStop() : confirmClosing(left, 'Quit'));
+    return isConfirmed && confirmUnsaved('Quit');
+  }
+
+  async function confirmRemoteStop() {
+    if (!stopsRemoteAccess()) return true;
+    return ask({ message: 'Quit and stop remote access?', detail: [], button: 'Quit' });
   }
 
   // Reminders need no question here: the app is back before they could be missed.
@@ -180,7 +187,8 @@ function installAppQuit({
       cancelId: 0,
     };
     const window = getMainWindow();
-    const { response } = window
+    // Asked from the tray, the window this would belong to is hidden.
+    const { response } = window?.isVisible()
       ? await dialog.showMessageBox(window, options)
       : await dialog.showMessageBox(options);
     return response === 1;

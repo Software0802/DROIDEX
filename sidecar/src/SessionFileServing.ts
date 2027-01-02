@@ -56,6 +56,15 @@ export class SessionFileServing {
     }
   }
 
+  /** These chats, wherever their folders are, without changing what `list` keeps sending. */
+  async summariesOf(appSessionIds: readonly string[]): Promise<SessionListPage['sessions']> {
+    await this.whenBootReconciled();
+    const wanted = new Set(appSessionIds);
+    return this.dependencies
+      .listSummaries()
+      .sessions.filter((summary) => wanted.has(summary.appSessionId));
+  }
+
   // History restore uses the worker-published path mirror. Loading before the
   // first boot reconcile finishes reports "not found" for sessions that are
   // already on disk, including every origin/main upgrade whose derived cache

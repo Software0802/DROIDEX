@@ -7,7 +7,7 @@ const PlanApprovalInline = lazy(() => import('./PlanApprovalInline'));
 const PermissionInline = lazy(() => import('./PermissionInline'));
 const AskUserInline = lazy(() => import('./AskUserInline'));
 const SecretInline = lazy(() => import('./secrets/SecretInline'));
-const RemoteApprovalNotice = lazy(() => import('./RemoteApprovalNotice'));
+const RemoteConnectionBand = lazy(() => import('../features/remote/RemoteConnectionBand'));
 
 /**
  * The cards a chat shows while it is blocked on the user: a plan to approve, an
@@ -40,7 +40,9 @@ export default function InlineInteractions({
   const pending = useStoreSelector((current) => {
     if (!appSessionId) return false;
     if (remoteSession) {
-      return current.remoteSessions[appSessionId]?.awaitingHostApproval === true;
+      const remote = current.remoteSessions[appSessionId];
+      const hostLink = remote ? current.remoteHosts[remote.hostPin] : undefined;
+      return Boolean(hostLink && hostLink.status !== 'connected');
     }
     return (
       Boolean(current.pendingPermissions[appSessionId]?.length) ||
@@ -59,7 +61,7 @@ export default function InlineInteractions({
     if (!permissions) return null;
     return (
       <Suspense fallback={null}>
-        <RemoteApprovalNotice appSessionId={appSessionId} />
+        <RemoteConnectionBand appSessionId={appSessionId} />
       </Suspense>
     );
   }

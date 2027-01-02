@@ -70,7 +70,7 @@ test('a spent allowance asks once, the answer covers later starts, and its reset
   assert.deepEqual(record().dispatch?.stops, []);
 });
 
-test('only the user moves work to a stronger model, and the earlier attempt keeps its branch', async (t) => {
+test('a user can request a stronger model immediately and keeps the earlier branch', async (t) => {
   const { service, id, call, port } = await project(t);
   await service.dispatch.save({
     review: false,
@@ -82,7 +82,7 @@ test('only the user moves work to a stronger model, and the earlier attempt keep
   assert.match(await call('start_agent', { ...start, kind: 'operation' }), /"model":"middle"/);
   const redo = { ...start, escalate_from: 'W1' };
   port.userTurn = () => false;
-  await call('start_agent', redo, /Only the user asks for a stronger model/);
+  await call('start_agent', redo, /same worker to redo the work once/);
   assert.equal(service.leadRecord(id).tasks[0].workers.length, 1);
   port.userTurn = () => true;
   const room = port.offerings;
@@ -102,6 +102,25 @@ test('only the user moves work to a stronger model, and the earlier attempt keep
   assert.ok(first.branch && first.worktree);
   const brief = await service.readBrief(id, 'T1', 'W2');
   assert.match(brief?.content ?? '', new RegExp(`redoes W1's attempt.*${first.branch}`, 's'));
+});
+
+test('after a redo by the same worker, the lead can move up from the level actually used', async (t) => {
+  const { service, id, call, port } = await project(t);
+  await service.dispatch.save({
+    review: false,
+    levels: { premium: [], high: ['codex/strong'], medium: ['claude/test'], low: [] },
+  });
+  port.offerings = async () => [offering('codex', 'strong'), offering('claude', 'test')];
+  await call('update_plan', plan);
+  await call('start_agent', { ...start, kind: 'chore' });
+  const prior = () => service.leadRecord(id).tasks[0].workers[0];
+  assert.equal(service.leadRecord(id).dispatch?.routes.W1?.servedLevel, 'medium');
+  await call('interrupt_agent', end);
+  port.userTurn = () => false;
+  await call('start_agent', { ...start, worker: 'W1', rework: true });
+  assert.equal(prior().reworks, 1);
+  assert.match(await call('start_agent', { ...start, escalate_from: 'W1' }), /"model":"strong"/);
+  assert.equal(service.leadRecord(id).dispatch?.routes.W2?.redo?.count, 1);
 });
 
 test('a step that builds on another gets its report, and lands on the lower level', async (t) => {

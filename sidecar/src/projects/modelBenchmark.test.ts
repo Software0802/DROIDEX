@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import test from 'node:test';
 
 import {
+  comparableBenchmark,
   deriveWorkerDifficulty,
   EMPTY_DIFFICULTY,
   formatBenchmarkDuration,
@@ -58,6 +59,8 @@ test('deriveWorkerDifficulty scores all 4 axes accurately and leaves unavailable
     }),
     { scope: 1, crossProcess: null, unknown: null, risk: null },
   );
+
+  assert.equal(deriveWorkerDifficulty({ kind: 'chore' }).risk, null);
 
   // Single exact file chore without wildcards or risk modifiers -> all 0.
   assert.deepEqual(
@@ -187,7 +190,7 @@ test('upsertBenchmarkEntry deduplicates replays and updates reworked runs in pla
   );
 });
 
-test('renderModelBenchmarkMarkdown renders summary and runs with blank cells for missing fields', () => {
+test('renderModelBenchmarkMarkdown renders missing fields distinctly from zero', () => {
   const ledger: ModelBenchmarkLedger = {
     version: 1,
     projectId: 'proj-1',
@@ -224,13 +227,13 @@ test('renderModelBenchmarkMarkdown renders summary and runs with blank cells for
   assert.match(markdown, /## Runs/);
   assert.ok(
     markdown.includes(
-      '| worker | T1 · Add auth tests (W1) | 1 | 0 | 2 | 1 | codex | gpt-6.2-sol | xhigh | 2023-11-14T22:13:20.000Z | 2023-11-14T22:13:35.000Z | 2.5s | 12.5s | success | 0 |  |',
+      '| worker | T1 · Add auth tests (W1) | 1 | 0 | 2 | 1 | codex | gpt-6.2-sol | xhigh | 2023-11-14T22:13:20.000Z | 2023-11-14T22:13:35.000Z | 2.5s | 12.5s | success | 0 | — |',
     ),
   );
-  // Lead row keeps missing difficulty, model, effort, startedAt, wait, active strictly blank.
+  // Missing values are distinct from genuine zero scores and counts.
   assert.ok(
     markdown.includes(
-      '| lead | Lead · wake (report) |  |  |  |  | claude |  |  |  | 2023-11-14T22:13:40.000Z |  |  | success | 0 |  |',
+      '| lead | Lead · wake (report) | — | — | — | — | claude | — | — | — | 2023-11-14T22:13:40.000Z | — | — | success | 0 | — |',
     ),
   );
   assert.doesNotMatch(markdown, /\bnull\b|\bundefined\b/);
@@ -244,4 +247,98 @@ test('renderModelBenchmarkMarkdown renders summary and runs with blank cells for
   assert.equal(formatBenchmarkDuration(12_500), '12.5s');
   assert.equal(formatBenchmarkDuration(125_000), '2m 5s');
   assert.equal(formatBenchmarkDuration(null), '');
+});
+
+test('only records tied to the current route can establish a comparable level', () => {
+  const entry = sampleEntry();
+  const route = {
+    kind: 'implement' as const,
+    level: 'medium' as const,
+    levelBy: 'kind' as const,
+    levelWhy: 'Normal',
+    model: 'Sol',
+    modelBy: 'level' as const,
+    modelWhy: 'Room',
+    others: [],
+    unplaced: 0,
+    at: 1_699_999_999_999,
+  };
+  const comparable = (run: ModelBenchmarkEntry, current = route) =>
+    comparableBenchmark(run, current, 'implement', 'medium', 'codex', 'gpt-6.2-sol');
+  assert.equal(comparable(entry), true);
+  assert.equal(comparable(sampleEntry({ workKind: 'fix' })), false);
+  assert.equal(comparable(sampleEntry({ reworkCount: 1 })), false);
+  assert.equal(comparable(sampleEntry({ reworkCount: 1, qualityReworkCount: 1 })), true);
+  assert.equal(comparable(sampleEntry({ startedAt: null })), false);
+  assert.equal(comparable(entry, { ...route, at: 1_700_000_000_001 }), false);
+  const reassigned = { ...route, assignmentId: 'current' };
+  assert.equal(comparable(entry, reassigned), false);
+  assert.equal(
+    comparable(sampleEntry({ lastSettlementKey: 'current:success', startedAt: null }), reassigned),
+    true,
+  );
+  assert.equal(
+    comparable(
+      sampleEntry({ lastSettlementKey: 'previous:success', startedAt: route.at + 1 }),
+      reassigned,
+    ),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(
+      entry,
+      { ...route, modelBy: 'unplaced' },
+      'implement',
+      'medium',
+      'codex',
+      'gpt-6.2-sol',
+    ),
+    false,
+  );
+  const legacyLedger = parseModelBenchmarkLedger(
+    JSON.stringify({
+      version: 1,
+      projectId: 'p',
+      projectTitle: 'Synthetic',
+      updatedAt: 1,
+      entries: [entry, sampleEntry({ runKey: 'old-rework', reworkCount: 1 })],
+    }),
+  );
+  assert.ok(legacyLedger);
+  assert.equal(comparable(legacyLedger.entries[0]), true);
+  assert.equal(comparable(legacyLedger.entries[1]), false);
+  // An automatic handover replaces the route: only a new run can use its level.
+  const handoverRoute = { ...route, at: 1_700_000_000_001, level: 'high' as const };
+  const handedOver = sampleEntry({ model: 'other', startedAt: 1_700_000_000_002 });
+  assert.equal(
+    comparableBenchmark(entry, handoverRoute, 'implement', 'high', 'codex', 'gpt-6.2-sol'),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(handedOver, handoverRoute, 'implement', 'high', 'codex', 'other'),
+    true,
+  );
+
+  assert.equal(
+    comparableBenchmark(
+      entry,
+      { ...route, level: 'high' },
+      'implement',
+      'medium',
+      'codex',
+      'gpt-6.2-sol',
+    ),
+    false,
+  );
+  assert.equal(
+    comparableBenchmark(
+      entry,
+      { ...route, modelBy: 'moved' },
+      'implement',
+      'medium',
+      'codex',
+      'gpt-6.2-sol',
+    ),
+    false,
+  );
 });

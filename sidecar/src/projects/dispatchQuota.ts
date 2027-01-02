@@ -1,7 +1,9 @@
-import type { ModelInfo, ProviderKind } from '@droidex/protocol';
+import type { ModelInfo, ProjectLead, ProviderKind, WorkLevel } from '@droidex/protocol';
 import { droidModelPool } from '../bot/botRouter.js';
 import { STANDARD_POOL } from '../providers/droid/factoryUsage.js';
 import type { HarnessLimitRow } from '../providers/harnessLimits.js';
+
+import type { Offering } from './dispatchRouting.js';
 
 const HOUR = 60 * 60_000;
 const WINDOW_LENGTH: Partial<Record<string, number>> = {
@@ -123,4 +125,38 @@ export function limitReset(row: HarnessLimitRow): number | undefined {
     .filter(Number.isFinite);
   if (exhausted.length) return resets.length === exhausted.length ? Math.max(...resets) : undefined;
   return resets.length ? Math.min(...resets) : undefined;
+}
+
+/** Keeps the lead's last allowance in its own login and model pool. */
+export function reserveLeadAllowance(
+  lead: ProjectLead,
+  level: WorkLevel,
+  offerings: readonly Offering[],
+): Offering[] {
+  const leadOffering = offerings.find(
+    (offering) =>
+      offering.harness === lead.provider && offering.model.id === lead.modelId && !offering.profile,
+  );
+  const leadFamily = lead.modelId?.match(/^(gemini|claude|gpt)/i)?.[1]?.toLowerCase();
+  const reserved = (offering: Offering) => {
+    if (offering.harness !== lead.provider || offering.allowance.band !== 'near-floor')
+      return false;
+    if (offering.profile) return false;
+    if (
+      offering.harness === 'droid' &&
+      leadOffering &&
+      droidModelPool(offering.model) !== droidModelPool(leadOffering.model)
+    )
+      return false;
+    if (offering.harness === 'antigravity' && leadFamily) {
+      const family = /^(gemini|claude|gpt)/i.exec(offering.model.id)?.[1]?.toLowerCase();
+      if ((leadFamily === 'gemini') !== (family === 'gemini')) return false;
+    }
+    return !(level === 'low' && offering.allowance.expiresAt !== undefined);
+  };
+  return offerings.map((offering) =>
+    reserved(offering)
+      ? { ...offering, allowance: { ...offering.allowance, spent: true } }
+      : offering,
+  );
 }

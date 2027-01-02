@@ -1,15 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStoreApi, useStoreDispatch } from '../../hooks/useStore';
-import { closeSession, organizeChat } from '../../lib/commands';
 import { shownSideChat, sideChatPanel } from '../../lib/sideChats';
 import { toast } from '../../lib/toast';
 import { utilityPanelForSession } from '../../lib/utilityPanel';
 import { isBotChatOpen } from '../bots/botChatOpen';
-import type { SideChatCloseDialog } from './SideChatCloseDialog';
+import type { SideChatCloseDialog, closeSideChatSession } from './SideChatCloseDialog';
 
 /* Closing a side chat, from its own header or from its utility tab. A side
-   chat on screen asks first, then is hidden at once and its runtime is closed,
-   so the next question starts a fresh one. A chat still starting arrives after
+   chat on screen asks first and is hidden once its runtime closes, so a failed
+   close stays available to retry. A chat still starting arrives after
    a close anyway, so its tab's Close only minimizes it to the composer pill;
    with nothing to lose, Close only takes the pane off screen. `onClosed` runs
    whenever the side chat leaves the pane. Render `dialog` anywhere: it portals
@@ -19,6 +18,7 @@ interface ClosingSideChat {
   sourceAppSessionId: string;
   appSessionId: string;
   Dialog: typeof SideChatCloseDialog;
+  close: typeof closeSideChatSession;
 }
 
 export function useCloseSideChat(onClosed?: () => void): {
@@ -28,6 +28,8 @@ export function useCloseSideChat(onClosed?: () => void): {
   const dispatch = useStoreDispatch();
   const store = useStoreApi();
   const [confirming, setConfirming] = useState<ClosingSideChat | null>(null);
+  const pendingClose = useRef<(() => void) | null>(null);
+  useEffect(() => () => pendingClose.current?.(), []);
 
   const requestClose = (sourceAppSessionId: string) => {
     const state = store.getState();
@@ -70,7 +72,12 @@ export function useCloseSideChat(onClosed?: () => void): {
           now.activeAppSessionId === sourceAppSessionId &&
           current?.appSessionId === appSessionId
         ) {
-          setConfirming({ sourceAppSessionId, appSessionId, Dialog: module.SideChatCloseDialog });
+          setConfirming({
+            sourceAppSessionId,
+            appSessionId,
+            Dialog: module.SideChatCloseDialog,
+            close: module.closeSideChatSession,
+          });
         }
       },
       () => {
@@ -86,10 +93,14 @@ export function useCloseSideChat(onClosed?: () => void): {
       }}
       onConfirm={() => {
         setConfirming(null);
-        dispatch({ type: 'CLOSE_SIDE_CHAT', sourceAppSessionId: confirming.sourceAppSessionId });
-        organizeChat(confirming.appSessionId, { kind: 'delete' });
-        closeSession(confirming.appSessionId);
-        onClosed?.();
+        pendingClose.current?.();
+        pendingClose.current = confirming.close(confirming.appSessionId, () => {
+          dispatch({
+            type: 'CLOSE_SIDE_CHAT',
+            sourceAppSessionId: confirming.sourceAppSessionId,
+          });
+          onClosed?.();
+        });
       }}
     />
   );

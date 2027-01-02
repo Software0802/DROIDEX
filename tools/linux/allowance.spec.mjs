@@ -49,15 +49,15 @@ test('the installed Project replaces a spent worker once and keeps its draft', a
     await expect.poll(() => grok().filter(({ reported }) => reported), { timeout: 60_000 })
       .toEqual([expect.objectContaining({ success: true })]);
 
-    await page.getByRole('button', { name: new RegExp(`^Open ${scenario.task},`, 'i') }).click();
+    const openTask = new RegExp(`^Open ${scenario.task},`, 'i');
+    await page.getByRole('button', { name: openTask }).click();
     const task = page.getByTestId('project-task-view');
     await expect(task.getByText('T1 blocked', { exact: true })).toBeVisible();
-    await expect(task.getByRole('button', { name: `Open ${scenario.task}`, exact: true })).toHaveCount(1);
+    await expect(task.getByRole('button', { name: openTask })).toHaveCount(1);
 
     await click('button', 'Project options');
     await click('menuitem', 'Settings…');
     const routes = page.getByTestId('project-routing-rationale');
-    await routes.getByRole('button', { name: /^Routing rationale/ }).click();
     await expect(routes.getByText(/Codex ran out of allowance, so DROIDEX continued here\./)).toBeVisible();
     await shot('allowance-routing');
     await page.keyboard.press('Escape');

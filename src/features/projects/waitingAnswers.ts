@@ -34,7 +34,7 @@ export interface WaitingAnswers {
   answering: (key: string) => Answering;
   /** Sends the answer; false when it was not sent, such as while one is in flight. */
   answer: (entry: WaitingEntry, text: string) => Promise<boolean>;
-  /** Scrolls the lead's chat to the entry's card and puts focus on it. */
+  /** Scrolls the lead's chat to the entry's card and puts focus on its reply, else on it. */
   reveal: (key: string) => void;
 }
 
@@ -116,7 +116,8 @@ export function useWaitingAnswers(project: ProjectView, reduceMotion: boolean): 
   const reveal = useCallback(
     (key: string) => {
       const card = document.getElementById(waitingCardId(key));
-      card?.focus({ preventScroll: true });
+      // A click shows no ring on the card, but the reply's caret always shows.
+      (card?.querySelector<HTMLElement>('input:enabled') ?? card)?.focus({ preventScroll: true });
       card?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'center' });
     },
     [reduceMotion],

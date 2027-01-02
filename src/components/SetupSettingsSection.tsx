@@ -30,7 +30,7 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
   }, []);
 
   const cliAuto = onboarding?.cliAutoUpdate ?? true;
-  const appAuto = onboarding?.appAutoUpdate ?? true;
+  const appAuto = onboarding?.localAppAutoUpdate ?? false;
   const signedIn = Boolean(env?.auth.loginPresent) || Boolean(env?.auth.apiKeyConfigured);
 
   const runCheck = async () => {
@@ -140,12 +140,12 @@ export function SetupSettingsSection({ onClose }: { onClose: () => void }) {
         <SettingRow
           switchControl
           label="Keep DROIDEX up to date"
-          description="Downloads new versions in the background. They install when you restart or quit."
+          description="Off by default in this local version. An official release replaces it when you restart or quit."
         >
           <Switch
             label="Keep DROIDEX up to date"
             checked={appAuto}
-            onChange={(v) => void onboard.patch({ appAutoUpdate: v })}
+            onChange={(v) => void onboard.patch({ localAppAutoUpdate: v })}
           />
         </SettingRow>
       </Card>

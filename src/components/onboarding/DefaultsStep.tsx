@@ -18,7 +18,7 @@ export interface Defaults {
   draftAgent: ProviderKind;
   cliAutoUpdate: boolean;
   harnessCliAutoUpdate: boolean;
-  appAutoUpdate: boolean;
+  localAppAutoUpdate: boolean;
 }
 
 const OPEN_FILES_IN = 'Open files in';
@@ -204,13 +204,13 @@ export function DefaultsStep({
         <SettingRow
           switchControl
           label="Keep DROIDEX up to date"
-          description="New versions install when you restart or quit."
+          description="Off by default in this local version. An official release replaces it when you restart or quit."
         >
           <Switch
             label="Keep DROIDEX up to date"
-            checked={values.appAutoUpdate}
-            onChange={(appAutoUpdate) => {
-              onChange({ appAutoUpdate });
+            checked={values.localAppAutoUpdate}
+            onChange={(localAppAutoUpdate) => {
+              onChange({ localAppAutoUpdate });
             }}
           />
         </SettingRow>

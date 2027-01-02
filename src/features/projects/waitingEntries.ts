@@ -53,15 +53,17 @@ export function unreadable(request: Pick<PermissionRequest, 'detail' | 'diff'>):
 export interface NeedingYou {
   waited: Waited;
   key: string;
+  /** Who asks, when it is a worker. */
+  workerId: string | undefined;
 }
 
 /** The tasks something waits on the user about, each with its most blocking entry. */
 export function useTasksNeedingYou(project: ProjectView): Map<string, NeedingYou> {
   const needs = new Map<string, NeedingYou>();
   for (const entry of useWaitingEntries(project)) {
-    const taskId = entry.kind === 'permission' ? entry.taskId : entry.item.taskId;
+    const { taskId, workerId } = entry.kind === 'permission' ? entry : entry.item;
     if (taskId && !needs.has(taskId))
-      needs.set(taskId, { waited: waitedFor(entry), key: entry.key });
+      needs.set(taskId, { waited: waitedFor(entry), key: entry.key, workerId });
   }
   return needs;
 }

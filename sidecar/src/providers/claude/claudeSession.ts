@@ -40,6 +40,7 @@ import type {
 import { ClaudeCatalog } from './claudeCatalog.js';
 import { claudeLaunchModel, planningModelNotice, type ClaudeDefaultModel } from './claudeModels.js';
 import { ClaudeEventMapper } from './claudeEvents.js';
+import { claudeUserContent } from './claudeFileMentions.js';
 import { isSlashCommand } from '../catalog.js';
 import { MessageQueue } from '../messageQueue.js';
 import {
@@ -49,7 +50,7 @@ import {
   type SteeringQuery,
 } from './claudeMessages.js';
 import { sessionOptions, claudeEffort } from './claudeOptions.js';
-import { buildClaudeUserMessageContent, type TurnAttachment } from '../turnAttachments.js';
+import type { TurnAttachment } from '../turnAttachments.js';
 import { ClaudePermissionModes } from './claudePermissionModes.js';
 import { ClaudeUsage } from './claudeRateLimits.js';
 
@@ -294,7 +295,7 @@ export class ClaudeSession implements ProviderSession {
     let attachmentNotices: string[] = [];
     try {
       await this.waitUntilInitialized();
-      const built = buildClaudeUserMessageContent(prompt, attachments);
+      const built = claudeUserContent(prompt, this.input.cwd, attachments);
       attachmentNotices = built.notices;
       const sent = await this.permissions.startTurn(() => {
         if (canSend && !canSend()) return false;
@@ -454,6 +455,7 @@ export class ClaudeSession implements ProviderSession {
     attachments?: readonly TurnAttachment[],
   ): Promise<SteerOutcome> {
     if (!this.steerable || this.isClosed || isSlashCommand(text)) return Promise.resolve(false);
+    const { content, notices } = claudeUserContent(text, this.input.cwd, attachments);
     const delivery = new Promise<SteerOutcome>((resolve) => {
       this.steerDeliveries.set(uuid, { resolve });
     });
@@ -462,12 +464,11 @@ export class ClaudeSession implements ProviderSession {
       uuid: uuid as SDKUserMessage['uuid'],
       session_id: this.providerSessionId,
       parent_tool_use_id: null,
-      message: {
-        role: 'user',
-        content: buildClaudeUserMessageContent(text, attachments).content,
-      },
+      message: { role: 'user', content },
       priority: 'next',
     });
+    if (notices.length > 0)
+      this.turnQueue?.push({ events: notices.map((notice) => this.mapper.statusEvent(notice)) });
     return delivery;
   }
 

@@ -3,7 +3,11 @@ import { PROVIDER_LABELS } from '../features/providers/providerIdentity';
 import { bridge } from '../lib/bridge';
 import { checkHarnessClis, updateHarnessCli } from '../lib/commands';
 import { toast } from '../lib/toast';
-import { HARNESS_CLI_PROVIDERS, type HarnessCliState } from '@droidex/protocol';
+import {
+  HARNESS_CLI_PROVIDERS,
+  type HarnessCliProvider,
+  type HarnessCliState,
+} from '@droidex/protocol';
 
 // The detected harness binaries, re-checked on mount.
 export function useHarnessClis(): HarnessCliState[] | null {
@@ -18,6 +22,28 @@ export function useHarnessClis(): HarnessCliState[] | null {
   }, []);
 
   return clis;
+}
+
+// An update the user starts from a CLI's own row, and whether it found nothing
+// newer. Updates started elsewhere, such as at launch, leave the row as it is.
+export function useHarnessCliUpdate(provider: HarnessCliProvider) {
+  const [phase, setPhase] = useState<'idle' | 'running' | 'current'>('idle');
+
+  useEffect(() => {
+    if (phase !== 'running') return;
+    return bridge.subscribe((event) => {
+      if (event.type !== 'harness.cli.update.done' || event.provider !== provider) return;
+      const unchanged =
+        event.ok && event.version !== undefined && event.version === event.previousVersion;
+      setPhase(unchanged ? 'current' : 'idle');
+    });
+  }, [phase, provider]);
+
+  const update = () => {
+    setPhase('running');
+    updateHarnessCli(provider);
+  };
+  return { upToDate: phase === 'current', update };
 }
 
 // Updates harness CLIs once per launch when enabled, and announces

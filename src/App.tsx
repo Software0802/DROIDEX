@@ -721,9 +721,14 @@ function AppShell() {
   useEffect(() => {
     if (embedded) return;
     if (!onboard.ready || !onboard.onboarding?.completed) return;
-    if (onboard.onboarding.appAutoUpdate === false) return;
+    if (!onboard.onboarding.localAppAutoUpdate) return;
     return startAutomaticAppUpdates();
-  }, [embedded, onboard.ready, onboard.onboarding?.completed, onboard.onboarding?.appAutoUpdate]);
+  }, [
+    embedded,
+    onboard.ready,
+    onboard.onboarding?.completed,
+    onboard.onboarding?.localAppAutoUpdate,
+  ]);
 
   // Optional CLI maintenance still waits for environment detection, but it no
   // longer gates app update discovery or the sidebar update button.

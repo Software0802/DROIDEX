@@ -95,6 +95,8 @@ async function boot(profile, env, protocol) {
       clearTimeout(stopTimer);
     }
   }
+  assert.doesNotMatch(stderr, /already has an active writer/);
+  assert.equal(fs.existsSync(path.join(profile, 'dedicated', '.writer.lock')), false);
   assert.equal(events.some((event) => event.type === 'session.created' ||
     (event.type === 'session.updated' && event.session.streaming)), false);
   const invocations = fs.existsSync(env.MIGRATION_INVOCATIONS)
@@ -103,7 +105,7 @@ async function boot(profile, env, protocol) {
   assert.equal(invocations, '', 'Unexpected startup CLI calls');
 }
 
-test('first open and restart of the real sidecar keep the migrated Project idle',
+test('the built sidecar loads Bots and keeps the migrated Project idle across restarts',
   { skip: !process.env.CI_MIGRATION_BOOT, timeout: 75_000 }, async (t) => {
     const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'project-migration-boot-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -133,5 +135,5 @@ test('first open and restart of the real sidecar keep the migrated Project idle'
     const { readBridgeProtocolVersion } = await import('../readBridgeProtocolVersion.mjs');
     const protocol = readBridgeProtocolVersion();
     await boot(data.targetProfile, env, protocol);
-    await boot(data.targetProfile, env, protocol);
+    for (let restart = 0; restart < 3; restart++) await boot(data.targetProfile, env, protocol);
   });

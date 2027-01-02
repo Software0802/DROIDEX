@@ -20,6 +20,48 @@ export type LoopbackListenHost = '127.0.0.1' | '::1';
 
 export type ComputerHostOfflineReason = 'sleeping' | 'signed_out' | 'app_exited';
 
+export type ComputerReplayGapReason = 'generation_changed' | 'buffer_overflow' | 'seq_out_of_range';
+
+export type ComputerMessageDeliveryStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'unconfirmed'
+  | 'unknown';
+
+export interface ComputerMessageReceipt {
+  clientMessageId: string;
+  status: ComputerMessageDeliveryStatus;
+  queueSeq?: number;
+  contentHash?: string;
+  duplicate?: boolean;
+  conflict?: boolean;
+  error?: string;
+}
+
+export type ComputerRemoteSendOutcome =
+  | {
+      outcome: 'confirmed';
+      clientMessageId: string;
+      status: 'completed';
+      queueSeq?: number;
+      duplicate?: boolean;
+    }
+  | {
+      outcome: 'unconfirmed';
+      clientMessageId: string;
+      contentHash: string;
+      reason: 'disconnected' | 'timeout' | 'host_unconfirmed' | 'queued';
+      message: string;
+    }
+  | {
+      outcome: 'rejected';
+      clientMessageId: string;
+      code: ComputerRemoteErrorCode;
+      message: string;
+    };
+
 export interface ComputerInvitePayload {
   v: 1;
   endpoint: string;
@@ -59,6 +101,8 @@ export interface ComputerRemoteHostLinkView {
   pairedAt: number;
   lastConnectedAt: number;
   status: 'disconnected' | 'connecting' | 'pending_approval' | 'connected' | 'revoked' | 'error';
+  reconnecting?: boolean;
+  reconnectAttempt?: number;
   verificationCode?: string;
   error?: string;
   offlineReason?: ComputerHostOfflineReason;
@@ -137,11 +181,20 @@ export interface ComputerRemoteSessionRevokedEvent {
   reason: 'session_unshared' | 'remote_disabled';
 }
 
+export interface ComputerRemoteSessionResyncEvent {
+  hostPin: string;
+  appSessionId: string;
+  generation: string;
+  seq: number;
+  reason: ComputerReplayGapReason;
+}
+
 export type ComputerRemoteErrorCode =
   | 'unauthorized'
   | 'session_not_shared'
   | 'session_not_found'
   | 'remote_disabled'
+  | 'message_id_conflict'
   | 'invalid_request'
   | 'failed'
   | ComputerTerminalPreviewErrorCode;
@@ -183,6 +236,7 @@ export type ComputerClientMessage =
       requestId: string;
       appSessionId: string;
       afterSeq?: number;
+      generation?: string;
     }
   | { type: 'session.unsubscribe'; appSessionId: string }
   | {
@@ -191,6 +245,14 @@ export type ComputerClientMessage =
       appSessionId: string;
       text: string;
       clientMessageId?: string;
+      contentHash?: string;
+    }
+  | {
+      type: 'session.messageStatus';
+      requestId: string;
+      appSessionId: string;
+      clientMessageId: string;
+      contentHash?: string;
     }
   | ComputerTerminalPreviewClientMessage;
 
@@ -224,7 +286,16 @@ export type ComputerHostMessage =
       generation: string;
       seq: number;
       replayed: ComputerSessionEvent[];
+      needsSnapshot?: boolean;
+      gapReason?: ComputerReplayGapReason;
       awaitingHostApproval?: boolean;
+    }
+  | {
+      type: 'session.resync';
+      appSessionId: string;
+      generation: string;
+      seq: number;
+      reason: ComputerReplayGapReason;
     }
   | {
       type: 'session.event';
@@ -238,7 +309,27 @@ export type ComputerHostMessage =
       appSessionId: string;
       reason: 'session_unshared' | 'remote_disabled';
     }
-  | { type: 'session.send.result'; requestId: string; appSessionId: string; ok: true }
+  | {
+      type: 'session.send.result';
+      requestId: string;
+      appSessionId: string;
+      ok: true;
+      clientMessageId?: string;
+      status?: ComputerMessageDeliveryStatus;
+      queueSeq?: number;
+      duplicate?: boolean;
+    }
+  | {
+      type: 'session.messageStatus.result';
+      requestId: string;
+      appSessionId: string;
+      clientMessageId: string;
+      status: ComputerMessageDeliveryStatus;
+      queueSeq?: number;
+      contentHash?: string;
+      conflict?: boolean;
+      error?: string;
+    }
   | {
       type: 'host.offline';
       reason: ComputerHostOfflineReason;
@@ -262,8 +353,35 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 const PIN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const CONTENT_HASH_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_SEND_TEXT_CHARS = 512_000;
 const MAX_HISTORY_LIMIT = 1_600;
+
+export async function hashComputerMessageContent(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)));
+  let hex = '';
+  for (const byte of digest) {
+    hex += byte.toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function isReplayGapReason(value: unknown): value is ComputerReplayGapReason {
+  return (
+    value === 'generation_changed' || value === 'buffer_overflow' || value === 'seq_out_of_range'
+  );
+}
+
+function isDeliveryStatus(value: unknown): value is ComputerMessageDeliveryStatus {
+  return (
+    value === 'queued' ||
+    value === 'running' ||
+    value === 'completed' ||
+    value === 'failed' ||
+    value === 'unconfirmed' ||
+    value === 'unknown'
+  );
+}
 
 export function isValidSessionIdString(value: string): boolean {
   if (value.length === 0 || value.length > 256) return false;
@@ -550,11 +668,20 @@ export function parseComputerClientMessage(value: unknown): ComputerClientMessag
       ) {
         throw new Error('Invalid replay sequence.');
       }
+      if (
+        value.generation !== undefined &&
+        (typeof value.generation !== 'string' ||
+          value.generation.length === 0 ||
+          value.generation.length > 128)
+      ) {
+        throw new Error('Invalid replay generation.');
+      }
       return {
         type: 'session.subscribe',
         requestId: validRequestId(value.requestId),
         appSessionId: validSessionId(value.appSessionId),
         ...(afterSeq !== undefined ? { afterSeq } : {}),
+        ...(value.generation !== undefined ? { generation: value.generation } : {}),
       };
     }
     case 'session.unsubscribe':
@@ -572,9 +699,17 @@ export function parseComputerClientMessage(value: unknown): ComputerClientMessag
       }
       if (
         value.clientMessageId !== undefined &&
-        (typeof value.clientMessageId !== 'string' || value.clientMessageId.length > 128)
+        (typeof value.clientMessageId !== 'string' ||
+          value.clientMessageId.length === 0 ||
+          value.clientMessageId.length > 128)
       ) {
         throw new Error('Invalid client message ID.');
+      }
+      if (
+        value.contentHash !== undefined &&
+        (typeof value.contentHash !== 'string' || !CONTENT_HASH_PATTERN.test(value.contentHash))
+      ) {
+        throw new Error('Invalid message content hash.');
       }
       return {
         type: 'session.send',
@@ -582,6 +717,28 @@ export function parseComputerClientMessage(value: unknown): ComputerClientMessag
         appSessionId: validSessionId(value.appSessionId),
         text: value.text,
         ...(value.clientMessageId !== undefined ? { clientMessageId: value.clientMessageId } : {}),
+        ...(value.contentHash !== undefined ? { contentHash: value.contentHash } : {}),
+      };
+    case 'session.messageStatus':
+      if (
+        typeof value.clientMessageId !== 'string' ||
+        value.clientMessageId.length === 0 ||
+        value.clientMessageId.length > 128
+      ) {
+        throw new Error('Invalid client message ID.');
+      }
+      if (
+        value.contentHash !== undefined &&
+        (typeof value.contentHash !== 'string' || !CONTENT_HASH_PATTERN.test(value.contentHash))
+      ) {
+        throw new Error('Invalid message content hash.');
+      }
+      return {
+        type: 'session.messageStatus',
+        requestId: validRequestId(value.requestId),
+        appSessionId: validSessionId(value.appSessionId),
+        clientMessageId: value.clientMessageId,
+        ...(value.contentHash !== undefined ? { contentHash: value.contentHash } : {}),
       };
     default:
       return parseComputerTerminalPreviewClientMessage(value);
@@ -686,9 +843,29 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           generation: value.generation,
           seq: value.seq,
           replayed: value.replayed as ComputerSessionEvent[],
+          ...(typeof value.needsSnapshot === 'boolean'
+            ? { needsSnapshot: value.needsSnapshot }
+            : {}),
+          ...(isReplayGapReason(value.gapReason) ? { gapReason: value.gapReason } : {}),
           ...(typeof value.awaitingHostApproval === 'boolean'
             ? { awaitingHostApproval: value.awaitingHostApproval }
             : {}),
+        };
+      }
+      break;
+    case 'session.resync':
+      if (
+        typeof value.generation === 'string' &&
+        typeof value.seq === 'number' &&
+        Number.isSafeInteger(value.seq) &&
+        isReplayGapReason(value.reason)
+      ) {
+        return {
+          type: 'session.resync',
+          appSessionId: validSessionId(value.appSessionId),
+          generation: value.generation,
+          seq: value.seq,
+          reason: value.reason,
         };
       }
       break;
@@ -723,6 +900,38 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           requestId: validRequestId(value.requestId),
           appSessionId: validSessionId(value.appSessionId),
           ok: true,
+          ...(typeof value.clientMessageId === 'string' && value.clientMessageId
+            ? { clientMessageId: value.clientMessageId }
+            : {}),
+          ...(isDeliveryStatus(value.status) ? { status: value.status } : {}),
+          ...(typeof value.queueSeq === 'number' && Number.isSafeInteger(value.queueSeq)
+            ? { queueSeq: value.queueSeq }
+            : {}),
+          ...(typeof value.duplicate === 'boolean' ? { duplicate: value.duplicate } : {}),
+        };
+      }
+      break;
+    case 'session.messageStatus.result':
+      if (
+        typeof value.clientMessageId === 'string' &&
+        value.clientMessageId.length > 0 &&
+        value.clientMessageId.length <= 128 &&
+        isDeliveryStatus(value.status)
+      ) {
+        return {
+          type: 'session.messageStatus.result',
+          requestId: validRequestId(value.requestId),
+          appSessionId: validSessionId(value.appSessionId),
+          clientMessageId: value.clientMessageId,
+          status: value.status,
+          ...(typeof value.queueSeq === 'number' && Number.isSafeInteger(value.queueSeq)
+            ? { queueSeq: value.queueSeq }
+            : {}),
+          ...(typeof value.contentHash === 'string' && CONTENT_HASH_PATTERN.test(value.contentHash)
+            ? { contentHash: value.contentHash }
+            : {}),
+          ...(typeof value.conflict === 'boolean' ? { conflict: value.conflict } : {}),
+          ...(typeof value.error === 'string' ? { error: value.error } : {}),
         };
       }
       break;
@@ -753,6 +962,7 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           value.code === 'session_not_shared' ||
           value.code === 'session_not_found' ||
           value.code === 'remote_disabled' ||
+          value.code === 'message_id_conflict' ||
           value.code === 'invalid_request' ||
           value.code === 'failed' ||
           isComputerTerminalPreviewErrorCode(value.code)) &&

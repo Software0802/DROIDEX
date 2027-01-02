@@ -1,443 +1,419 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import type {
-  ComputerRemoteHostLinkView,
-  ComputerRemoteState,
-} from '../../packages/remote/src/desktop';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Laptop, Plus, RefreshCw } from '@droidex/icons';
 import { useComputerRemote } from '../features/remote/useComputerRemote';
-import { ipcErrorMessage } from '../lib/ipcError';
-import { CopyButton } from './RemotePairing';
+import type { ComputerRemoteTailscale, DesktopComputerRemoteState } from '../lib/desktopContract';
+import { hostNoun, hostPlatform } from '../lib/hostComputer';
+import type { ComputerRemoteDialogTarget } from './ComputerRemoteDialogs';
 import { SettingRow } from './settingsKit';
 import { Switch } from './Switch';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
-import { Field, Input } from './ui/Field';
+import { PageHeader } from './ui/Page';
 import { SectionHeader } from './ui/SectionHeader';
 import { StatusText } from './ui/StatusText';
 
-const HOST_STATUS: Record<ComputerRemoteState['status'], { tone?: 'danger'; label: string }> = {
-  listening: { label: 'On' },
-  off: { label: 'Off' },
-  error: { tone: 'danger', label: 'Error' },
-};
+const ComputerRemoteDialogs = lazy(() => import('./ComputerRemoteDialogs'));
 
-const LINK_STATUS: Record<
-  ComputerRemoteHostLinkView['status'],
-  { tone?: 'danger' | 'warning'; label: string }
-> = {
-  connected: { label: 'Connected' },
-  connecting: { label: 'Connecting' },
-  pending_approval: { tone: 'warning', label: 'Waiting' },
-  disconnected: { label: 'Disconnected' },
-  revoked: { tone: 'danger', label: 'Revoked' },
-  error: { tone: 'danger', label: 'Error' },
-};
+const TAILSCALE_LABEL = {
+  missing: 'Not installed',
+  signed_out: 'Not signed in',
+  unavailable: 'Disconnected',
+  connected: 'Connected',
+} as const;
 
-function hostDescription(state: ComputerRemoteState): string {
-  if (state.status === 'error' && state.error) return state.error;
-  if (!state.enabled) {
-    return 'Off. Paired computers cannot reach this computer, and session Remote switches stay off.';
-  }
-  const addr =
-    state.listenPort !== null
-      ? `${state.listenHost === '::1' ? '[::1]' : state.listenHost}:${String(state.listenPort)}`
-      : state.listenHost;
-  return `Listening on ${addr} (loopback only). Forward with Tailscale Serve. New sessions default on; earlier sessions stay off.`;
-}
+const ROUTE_LABEL = {
+  off: 'Off',
+  ready: 'Ready',
+  missing: 'Not configured',
+  wrong_target: 'Wrong target',
+  funnel: 'Funnel is on',
+  ambiguous: 'Could not verify',
+} as const;
 
-function deviceSubtitle(pairedAt: number, lastSeenAt: number, connected: boolean): string {
-  const seen = new Date(lastSeenAt || pairedAt);
-  const when = seen.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  return connected ? `Connected · paired ${when}` : `Last seen ${when}`;
-}
+const HOST_STATUS = {
+  connected: 'Paired',
+  connecting: 'Connecting…',
+  pending_approval: 'Waiting for approval',
+  disconnected: 'Disconnected',
+  revoked: 'Access revoked',
+  error: 'Could not connect',
+} as const;
 
-function expiryMinutes(expiresAt: number): string {
-  const minutes = Math.max(1, Math.ceil((expiresAt - Date.now()) / 60_000));
-  return minutes === 1 ? 'Expires in 1 min' : `Expires in ${String(minutes)} min`;
-}
+const HOST_OFFLINE_REASON = {
+  sleeping: 'Host is sleeping',
+  signed_out: 'Host is signed out',
+  app_exited: 'Host closed DROIDEX',
+} as const;
 
-function CompactRow({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description: ReactNode;
-  children: ReactNode;
-}) {
+function TailnetIcon() {
   return (
-    <div className="flex items-center gap-3 px-4 py-3.5">
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-body text-primary">{title}</div>
-        <div className="mt-0.5 truncate text-caption text-muted">{description}</div>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </div>
+    <svg className="size-icon-md shrink-0 text-muted" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M3 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm9 0a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm9 0a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm-9 8a2 2 0 1 0 0 4 2 2 0 1 0 0-4Z"
+      />
+      <path
+        fill="none"
+        stroke="currentColor"
+        d="M3 2a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm9 0a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm9 0a2 2 0 1 0 0 4 2 2 0 1 0 0-4ZM3 18a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm18 0a2 2 0 1 0 0 4 2 2 0 1 0 0-4Z"
+      />
+    </svg>
   );
 }
 
-/**
- * Cross-computer Remote pairing and master switch in Settings → Remote.
- * Holds only the overall switch, one-time invite creation, paired devices,
- * and outbound host pairing; per-session switches live in each session's
- * Context panel.
- */
+function ServeIcon() {
+  return (
+    <svg
+      className="size-icon-md shrink-0 text-muted"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path
+        d="M5 2v3m4-3v3M4 5h6v2a3 3 0 0 1-6 0V5Zm3 5v7a4 4 0 0 0 8 0V6a4 4 0 0 1 8 0v8m-3 8v-3m4 3v-3m-5 0h6v-2a3 3 0 0 0-6 0v2Z"
+        transform="translate(-2 0)"
+      />
+    </svg>
+  );
+}
+
+function lastConnected(lastSeenAt: number, pairedAt: number) {
+  const seen = new Date(lastSeenAt === 0 ? pairedAt : lastSeenAt);
+  const time = seen.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const day =
+    seen.toDateString() === new Date().toDateString()
+      ? 'today'
+      : seen.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `Last connected ${day} at ${time}`;
+}
+
+function privateConnection(
+  state: DesktopComputerRemoteState,
+  tailscale: ComputerRemoteTailscale | null,
+) {
+  if (state.status === 'error') {
+    return {
+      label: state.portInUse ? 'Port in use' : 'Listener unavailable',
+      description: state.error,
+      ready: false,
+    };
+  }
+  if (tailscale?.status !== 'connected') return null;
+  const { route } = tailscale;
+  return {
+    label: ROUTE_LABEL[route.status],
+    description:
+      route.status === 'ready'
+        ? `Tailscale Serve · TCP ${String(route.port)} → ${route.target}`
+        : route.status === 'off'
+          ? 'Turn on Remote access to see which local port to forward.'
+          : route.message,
+    ready: route.status === 'ready',
+  };
+}
+
 export function ComputerRemoteSection() {
-  const { state, error, busy, run, setError, setState } = useComputerRemote();
-  const [endpointDraft, setEndpointDraft] = useState('');
-  const [endpointTouched, setEndpointTouched] = useState(false);
-  const [createdInvite, setCreatedInvite] = useState<{
-    id: string;
-    invite: string;
-    expiresAt: number;
-  } | null>(null);
-  const [inviteBusy, setInviteBusy] = useState(false);
-  const [pasteDraft, setPasteDraft] = useState('');
-
-  useEffect(() => {
-    if (state && !endpointTouched) {
-      setEndpointDraft(state.endpointUrl);
-    }
-  }, [state, endpointTouched]);
-
-  useEffect(() => {
-    if (!state?.enabled || !state.activeInvite) {
-      setCreatedInvite(null);
-      return;
-    }
-    if (createdInvite && createdInvite.id !== state.activeInvite.id) {
-      setCreatedInvite(null);
-    }
-  }, [state?.enabled, state?.activeInvite, createdInvite]);
-
+  const { state, busy, error, run, setError } = useComputerRemote();
+  const [dialog, setDialog] = useState<ComputerRemoteDialogTarget | null>(null);
+  const [tailscale, setTailscale] = useState<ComputerRemoteTailscale | null>(null);
+  const [check, setCheck] = useState(0);
+  const pairedSection = useRef<HTMLElement>(null);
   const api = window.droidex;
-  if (!api) return null;
+  const listenPort = state?.listenPort;
+  const listenHost = state?.listenHost;
+  const windows = hostPlatform() === 'win32';
+  const sharing =
+    state !== null && (state.enabled || state.pending.length > 0 || state.devices.length > 0);
+  const hostView = sharing || (windows && !state?.pairedHosts.length);
+  const checkAgain = useCallback(() => {
+    setCheck((value) => value + 1);
+  }, []);
+  const closeDialog = useCallback(() => {
+    setDialog(null);
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        (
+          pairedSection.current?.querySelector<HTMLButtonElement>('button:enabled') ??
+          pairedSection.current
+        )?.focus();
+      }
+    });
+  }, []);
 
-  if (!state) {
+  useEffect(() => {
+    if (!api || !listenHost) return;
+    let active = true;
+    setTailscale(null);
+    void api.checkComputerRemoteTailscale().then(
+      (result) => {
+        if (active) setTailscale(result);
+      },
+      () => {
+        if (active)
+          setTailscale({
+            status: 'unavailable',
+            message: 'DROIDEX could not check Tailscale. Check that it is running and try again.',
+          });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, check, listenHost, listenPort]);
+
+  function open(next: ComputerRemoteDialogTarget) {
+    setError('');
+    setDialog(next);
+  }
+
+  const header = (
+    <PageHeader
+      title="Remote"
+      description={
+        hostView
+          ? `Share chats from this ${windows ? 'Windows ' : ''}computer over Tailscale.`
+          : 'Connect to your Windows computer over Tailscale.'
+      }
+    />
+  );
+  if (!api || !state) {
     return (
-      <section className="flex flex-col gap-3" aria-label="Computer Remote">
-        <SectionHeader title="Computers" />
-        <Card>
-          <p className="px-4 py-3.5 text-body text-muted">
-            {error || 'Loading Computer Remote settings…'}
-          </p>
-        </Card>
-      </section>
+      <>
+        {header}
+        <p className="text-body text-muted" role={error ? 'alert' : 'status'}>
+          {error || 'Loading Computer Remote settings…'}
+        </p>
+      </>
     );
   }
 
-  const hostStatus = HOST_STATUS[state.status];
-  const pending = state.pending.filter((item) => item.expiresAt > Date.now());
-  const hasPendingApproval = pending.length > 0;
-  const activeBusy = busy || inviteBusy;
-
-  const createInvite = async () => {
-    setInviteBusy(true);
-    setError('');
-    try {
-      const trimmed = endpointDraft.trim();
-      const created = await api.createComputerRemoteInvite(
-        endpointTouched ? { endpointUrl: trimmed } : undefined,
-      );
-      setState(created.state);
-      setEndpointTouched(false);
-      if (created.state.activeInvite) {
-        setCreatedInvite({
-          id: created.state.activeInvite.id,
-          invite: created.invite,
-          expiresAt: created.state.activeInvite.expiresAt,
-        });
-      }
-    } catch (cause) {
-      setError(ipcErrorMessage(cause));
-    } finally {
-      setInviteBusy(false);
+  const connection = privateConnection(state, tailscale);
+  const connected = tailscale?.status === 'connected';
+  const activeBusy = busy || tailscale === null;
+  const refresh = async () => {
+    if (state.status === 'error' && state.enabled) {
+      await run(() => api.setComputerRemoteEnabled({ enabled: true }));
     }
+    checkAgain();
+  };
+  const action = (kind: 'invite' | 'pair', primary = true) => {
+    const unavailable = kind === 'invite' && (!state.enabled || !connection?.ready);
+    const disabled = busy || unavailable;
+    return (
+      <Button
+        variant={primary ? 'primary' : 'ghost'}
+        className={primary ? undefined : 'self-end'}
+        icon={Plus}
+        disabled={disabled}
+        title={
+          unavailable ? 'Turn on Remote access and verify the private connection first' : undefined
+        }
+        onClick={() => {
+          open({ kind });
+        }}
+      >
+        {primary ? 'Add computer' : kind === 'pair' ? 'Paste an invite' : 'Invite another computer'}
+      </Button>
+    );
   };
 
-  const pairWithInvite = async () => {
-    const raw = pasteDraft.trim();
-    if (!raw) return;
-    const ok = await run(() => api.pairComputerRemoteInvite(raw));
-    if (ok) setPasteDraft('');
-  };
+  const pendingIds = new Set(state.pending.map((request) => request.deviceId));
+  const hasComputers = Boolean(
+    state.pending.length || state.devices.length || state.pairedHosts.length,
+  );
+  const clientLinks = state.pairedHosts;
+  const addKind = hostView ? 'invite' : 'pair';
+  const addInHeader =
+    hasComputers &&
+    (hostView ||
+      clientLinks.some(
+        (host) =>
+          host.status !== 'revoked' &&
+          !(host.status === 'error' && host.errorCode === 'version_mismatch'),
+      ));
 
   return (
-    <div className="flex flex-col gap-6" data-testid="computer-remote-section">
-      {error !== '' && (
-        <p role="alert" className="text-caption text-danger">
-          {error}
-        </p>
-      )}
-
-      <section className="flex flex-col gap-3">
+    <>
+      {header}
+      <section className="flex flex-col" aria-label="This computer">
         <SectionHeader title="This computer" />
-        <Card>
-          <SettingRow switchControl label="Computer Remote" description={hostDescription(state)}>
-            <StatusText tone={hostStatus.tone}>{hostStatus.label}</StatusText>
+        <Card elevation="flat">
+          <SettingRow
+            switchControl
+            label="Remote access"
+            description={
+              hostView
+                ? 'Turning this off hides all chats from paired computers.'
+                : 'Share eligible chats from this computer with paired computers.'
+            }
+          >
+            <StatusText>{state.enabled ? 'On' : 'Off'}</StatusText>
             <Switch
-              label="Computer Remote"
+              label="Remote access"
+              description={!state.enabled && !connected ? 'Connect Tailscale first.' : undefined}
               checked={state.enabled}
-              disabled={activeBusy}
+              disabled={busy || (!state.enabled && !connected)}
               onChange={(enabled) => {
                 void run(() => api.setComputerRemoteEnabled({ enabled }));
               }}
             />
           </SettingRow>
-
-          {state.enabled && (
-            <>
-              <div className="px-4 py-3.5">
-                <Field
-                  label="Tailscale Serve address"
-                  hint="Optional https://…ts.net URL from tailscale serve. Leave empty to use the loopback address."
-                >
-                  <Input
-                    value={endpointDraft}
-                    disabled={activeBusy}
-                    placeholder="https://host.tailnet.ts.net"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    onChange={(event) => {
-                      setEndpointDraft(event.target.value);
-                      setEndpointTouched(true);
-                      if (error) setError('');
-                    }}
-                  />
-                </Field>
-              </div>
-
-              <SettingRow
-                label="One-time invite"
-                description="Valid for 10 minutes and single-use. Paste it on the other computer, then confirm the matching code here."
-              >
-                <Button
-                  variant={hasPendingApproval ? 'secondary' : 'primary'}
-                  loading={inviteBusy}
-                  disabled={activeBusy}
-                  onClick={() => {
-                    void createInvite();
-                  }}
-                >
-                  Create invite
-                </Button>
-              </SettingRow>
-
-              {createdInvite && (
-                <div
-                  data-testid="computer-remote-invite-box"
-                  className="mx-4 mb-4 flex flex-col gap-3 rounded-lg bg-elevated p-4"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-body-strong text-primary">One-time invite ready</span>
-                    <span className="text-caption tabular-nums text-muted">
-                      {expiryMinutes(createdInvite.expiresAt)} · single-use
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      aria-label="One-time invite code"
-                      readOnly
-                      value={createdInvite.invite}
-                      spellCheck={false}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      className="min-w-0 flex-1"
-                    />
-                    <CopyButton
-                      value={createdInvite.invite}
-                      label="Copy invite"
-                      showLabel
-                      onError={setError}
-                    />
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </Card>
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <SectionHeader title="Paired computers" />
-        <Card>
-          {pending.map((item) => (
-            <div
-              key={item.id}
-              data-testid="computer-remote-pending-row"
-              className="flex flex-col gap-3 px-4 py-3.5"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-body-strong text-primary">{item.deviceName}</div>
-                  <div className="mt-0.5 text-caption text-warning">
-                    Confirm the verification code matches on the other computer
-                  </div>
-                </div>
-                <span
-                  data-testid="computer-remote-host-code"
-                  className="shrink-0 rounded-md bg-elevated px-3 py-1.5 text-body-strong tabular-nums text-primary"
-                >
-                  {item.verificationCode}
-                </span>
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button
-                  variant="ghost"
-                  disabled={activeBusy}
-                  onClick={() => {
-                    void run(() => api.decideComputerRemotePairing(item.id, false));
-                  }}
-                >
-                  Deny
-                </Button>
-                <Button
-                  variant="primary"
-                  disabled={activeBusy}
-                  onClick={() => {
-                    void run(() => api.decideComputerRemotePairing(item.id, true));
-                  }}
-                >
-                  Approve
-                </Button>
-              </div>
-            </div>
-          ))}
-
-          {state.devices.map((device) => (
-            <CompactRow
-              key={device.id}
-              title={device.name}
-              description={
-                <span className="tabular-nums">
-                  {deviceSubtitle(device.pairedAt, device.lastSeenAt, device.connected)}
-                </span>
-              }
-            >
+          <SettingRow
+            label="Tailscale"
+            icon={<TailnetIcon />}
+            description={tailscale?.status === 'connected' ? tailscale.address : tailscale?.message}
+          >
+            <span role="status">
+              <StatusText tone={tailscale && !connected ? 'warning' : 'neutral'}>
+                {tailscale ? TAILSCALE_LABEL[tailscale.status] : 'Checking…'}
+              </StatusText>
+            </span>
+            {!connected && tailscale && (
               <Button
-                variant="ghost"
+                icon={RefreshCw}
+                size="sm"
                 disabled={activeBusy}
-                aria-label={`Revoke ${device.name}`}
                 onClick={() => {
-                  void run(() => api.revokeComputerRemoteDevice(device.id));
+                  void refresh();
                 }}
               >
-                Revoke
+                Check again
               </Button>
-            </CompactRow>
-          ))}
-
-          {pending.length === 0 && state.devices.length === 0 && (
-            <p className="px-4 py-3.5 text-body text-muted">
-              No paired computers yet. Turn on Computer Remote and create an invite to pair one.
-            </p>
-          )}
-        </Card>
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <SectionHeader title="Connect to a host computer" />
-        <Card>
-          <form
-            className="flex flex-col gap-3 px-4 py-3.5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void pairWithInvite();
-            }}
-          >
-            <Field
-              label="Host invite"
-              hint="Paste the 10-minute invite from the host computer. Connects only over Tailscale Serve or loopback."
+            )}
+          </SettingRow>
+          {connection && (hostView || state.enabled) && (
+            <SettingRow
+              label="Private connection"
+              icon={<ServeIcon />}
+              description={connection.description}
             >
-              <div className="flex items-center gap-2">
-                <Input
-                  value={pasteDraft}
-                  disabled={activeBusy}
-                  placeholder="droidex-pair:v1:…"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  className="min-w-0 flex-1"
-                  onChange={(event) => {
-                    setPasteDraft(event.target.value);
-                    if (error) setError('');
-                  }}
-                />
+              <span role="status">
+                <StatusText tone={connection.ready ? 'neutral' : 'warning'}>
+                  {connection.label}
+                </StatusText>
+              </span>
+              {!connection.ready && state.enabled && (
                 <Button
-                  type="submit"
-                  variant="secondary"
-                  loading={busy && pasteDraft.trim() !== ''}
-                  disabled={activeBusy || pasteDraft.trim() === ''}
-                >
-                  Pair
-                </Button>
-              </div>
-            </Field>
-          </form>
-
-          {state.outgoingPairing && (
-            <div
-              data-testid="computer-remote-outgoing-pairing"
-              className="mx-4 mb-4 flex flex-col gap-2 rounded-lg bg-elevated p-4"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-body-strong text-primary">
-                    {state.outgoingPairing.hostName}
-                  </div>
-                  <div className="truncate text-caption text-muted">
-                    {state.outgoingPairing.endpoint}
-                  </div>
-                </div>
-                {state.outgoingPairing.verificationCode !== '' && (
-                  <span
-                    data-testid="computer-remote-client-code"
-                    className="shrink-0 rounded-md bg-surface px-3 py-1.5 text-body-strong tabular-nums text-primary"
-                  >
-                    {state.outgoingPairing.verificationCode}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={
-                    state.outgoingPairing.status === 'error' ||
-                    state.outgoingPairing.status === 'denied'
-                      ? 'text-caption text-danger'
-                      : 'text-caption text-secondary'
-                  }
-                >
-                  {state.outgoingPairing.error ??
-                    'Confirm this code matches on the host computer and approve it there.'}
-                </span>
-                <Button
-                  variant="ghost"
+                  icon={RefreshCw}
                   size="sm"
                   disabled={activeBusy}
                   onClick={() => {
-                    void run(() => api.cancelComputerRemotePairing());
+                    void refresh();
                   }}
                 >
-                  Cancel
+                  Check again
                 </Button>
-              </div>
-            </div>
+              )}
+            </SettingRow>
           )}
+        </Card>
+        <p className="mt-2 text-caption text-muted">
+          Keep {state.hostName} awake, signed in, and DROIDEX open
+          {hostView ? '.' : ' when sharing chats.'}
+        </p>
+      </section>
 
-          {state.pairedHosts.map((host) => {
-            const link = LINK_STATUS[host.status];
-            return (
-              <CompactRow
-                key={host.hostPin}
-                title={host.hostName}
-                description={host.error ? `${host.endpoint} · ${host.error}` : host.endpoint}
+      <section
+        ref={pairedSection}
+        tabIndex={-1}
+        className="flex flex-col"
+        aria-label="Paired computers"
+      >
+        <SectionHeader
+          title="Paired computers"
+          action={addInHeader ? action(addKind) : undefined}
+        />
+        <Card elevation="flat">
+          {state.pending.map((request) => (
+            <SettingRow
+              key={request.id}
+              icon={<Laptop className="size-icon-md shrink-0 text-muted" aria-hidden="true" />}
+              label={request.deviceName}
+              description={<StatusText tone="warning">Waiting for approval</StatusText>}
+            >
+              <Button
+                size="sm"
+                onClick={() => {
+                  open({ kind: 'approve', id: request.id });
+                }}
               >
-                <StatusText tone={link.tone}>{link.label}</StatusText>
+                Review
+              </Button>
+            </SettingRow>
+          ))}
+          {state.devices
+            .filter((device) => !pendingIds.has(device.id))
+            .map((device) => (
+              <SettingRow
+                key={device.id}
+                icon={<Laptop className="size-icon-md shrink-0 text-muted" aria-hidden="true" />}
+                label={device.name}
+                description={lastConnected(device.lastSeenAt, device.pairedAt)}
+              >
+                <Button
+                  size="sm"
+                  aria-label={`Revoke ${device.name}`}
+                  onClick={() => {
+                    open({ kind: 'revoke', device });
+                  }}
+                >
+                  Revoke
+                </Button>
+              </SettingRow>
+            ))}
+          {clientLinks.map((host) => {
+            const revoked = host.status === 'revoked';
+            const incompatible = host.status === 'error' && host.errorCode === 'version_mismatch';
+            const reconnecting = host.reconnecting && !incompatible;
+            const canReconnect = host.status === 'disconnected' || host.status === 'error';
+            const offline = host.offlineReason
+              ? HOST_OFFLINE_REASON[host.offlineReason]
+              : undefined;
+            const status = incompatible ? 'Incompatible versions' : HOST_STATUS[host.status];
+            const description = revoked
+              ? `Get a new invite from ${host.hostName} to see its shared chats again.`
+              : incompatible
+                ? `Update DROIDEX on ${host.hostName}, then try again from this ${hostNoun()}.`
+                : (offline ?? host.error ?? 'Shared chats appear under Workspaces.');
+            return (
+              <SettingRow
+                key={host.hostPin}
+                icon={<Laptop className="size-icon-md shrink-0 text-muted" aria-hidden="true" />}
+                label={host.hostName}
+                description={description}
+              >
+                <StatusText
+                  tone={
+                    revoked
+                      ? 'danger'
+                      : reconnecting || host.status === 'error'
+                        ? 'warning'
+                        : 'neutral'
+                  }
+                >
+                  {reconnecting ? 'Reconnecting' : status}
+                </StatusText>
+                {canReconnect && (
+                  <Button
+                    icon={RefreshCw}
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      void run(() => api.connectComputerRemoteHost(host.hostPin));
+                    }}
+                  >
+                    {incompatible ? 'Try again' : 'Reconnect'}
+                  </Button>
+                )}
                 {host.status === 'connected' && (
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={activeBusy}
+                    disabled={busy}
                     aria-label={`Disconnect ${host.hostName}`}
                     onClick={() => {
                       void run(() => api.disconnectComputerRemoteHost(host.hostPin));
@@ -446,34 +422,54 @@ export function ComputerRemoteSection() {
                     Disconnect
                   </Button>
                 )}
-                {(host.status === 'disconnected' || host.status === 'error') && (
+                {!incompatible && (
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={activeBusy}
+                    disabled={busy}
+                    aria-label={`Remove ${host.hostName}`}
                     onClick={() => {
-                      void run(() => api.connectComputerRemoteHost(host.hostPin));
+                      void run(() => api.removeComputerRemoteHost(host.hostPin));
                     }}
                   >
-                    Reconnect
+                    Remove
                   </Button>
                 )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={activeBusy}
-                  aria-label={`Remove ${host.hostName}`}
-                  onClick={() => {
-                    void run(() => api.removeComputerRemoteHost(host.hostPin));
-                  }}
-                >
-                  Remove
-                </Button>
-              </CompactRow>
+                {revoked && !addInHeader && action('pair')}
+              </SettingRow>
             );
           })}
+          {!hasComputers && (
+            <SettingRow
+              label="No paired computers"
+              description={
+                hostView
+                  ? 'Create an invite to pair another computer.'
+                  : 'Paste an invite from DROIDEX on your Windows computer.'
+              }
+            >
+              {action(addKind)}
+            </SettingRow>
+          )}
         </Card>
+        {hostView && action('pair', false)}
       </section>
-    </div>
+      {error && (
+        <p className="text-body text-danger" role="alert">
+          {error}
+        </p>
+      )}
+      {dialog && (
+        <Suspense fallback={null}>
+          <ComputerRemoteDialogs
+            target={dialog}
+            api={api}
+            state={state}
+            onClose={closeDialog}
+            onInviteFailed={checkAgain}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }

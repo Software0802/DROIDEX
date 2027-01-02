@@ -12,7 +12,8 @@ import { FolderOpen, FolderPlus } from '@droidex/icons';
 import { Row } from './ui/Row';
 import { Tooltip } from './ui/Tooltip';
 import { SIDEBAR_VISIBLE_SESSION_LIMIT, type WorkspaceSection } from '../lib/workspaces';
-import type { RemoteWorkspaceSection } from '../features/remote/remoteSessions';
+import { remoteLinkState, type RemoteWorkspaceSection } from '../features/remote/remoteSessions';
+import type { AppState } from '../hooks/useStore';
 import type { SessionSummary } from '@droidex/protocol';
 import { SidebarSectionHeading } from './SidebarSectionHeading';
 import { SidebarWorkspaceRow } from './SidebarWorkspaceRow';
@@ -81,6 +82,7 @@ function WorkspaceReorderItem({
 interface Props {
   workspaces: WorkspaceSection[];
   remoteWorkspaces?: RemoteWorkspaceSection[];
+  remoteHosts?: AppState['remoteHosts'];
   chatSessions: SessionSummary[];
   pinnedSessions: SessionSummary[];
   isFiltered: boolean;
@@ -103,6 +105,7 @@ interface Props {
 export function SidebarWorkspaceList({
   workspaces,
   remoteWorkspaces = [],
+  remoteHosts = {},
   chatSessions,
   pinnedSessions,
   isFiltered,
@@ -323,6 +326,9 @@ export function SidebarWorkspaceList({
                               {(dragControls) => (
                                 <SidebarWorkspaceRow
                                   name={ws.name}
+                                  {...(remoteWorkspaces.length > 0
+                                    ? { sourceLabel: 'This computer' }
+                                    : {})}
                                   open={wsOpen}
                                   {...hiddenActivity(wsOpen, [ws.sessions])}
                                   dragControls={dragControls}
@@ -370,6 +376,7 @@ export function SidebarWorkspaceList({
                         rowTestId="remote-workspace-row"
                         name={ws.name}
                         sourceLabel={ws.hostName}
+                        sourceOffline={remoteLinkState(remoteHosts[ws.hostPin]) === 'offline'}
                         sourceTooltip={tooltip}
                         readOnly
                         open={wsOpen}

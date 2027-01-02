@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion, type DragControls } from 'framer-motion';
-import { Folder, FolderOpen, GripVertical, Minus, SquarePen } from '@droidex/icons';
+import { Folder, FolderOpen, GripVertical, Minus, SquarePen, WifiOff } from '@droidex/icons';
 import { Spinner } from './ui/Spinner';
 import { Tooltip } from './ui/Tooltip';
 import { Menu } from './ui/Menu';
@@ -47,6 +47,7 @@ export function SidebarWorkspaceRow({
   working = false,
   unread = false,
   sourceLabel,
+  sourceOffline = false,
   sourceTooltip,
   readOnly = false,
   rowTestId,
@@ -63,8 +64,9 @@ export function SidebarWorkspaceRow({
   // Shown only while folded, for the chats the folder hides.
   working?: boolean;
   unread?: boolean;
-  /** Identifies a remote host computer for a shared workspace group. */
+  /** The computer the folder is on, named once folders from two are listed. */
   sourceLabel?: string;
+  sourceOffline?: boolean;
   sourceTooltip?: string;
   /** Remote workspace rows are read-only on Mac: no local new-chat or remove actions. */
   readOnly?: boolean;
@@ -111,9 +113,13 @@ export function SidebarWorkspaceRow({
           {sourceLabel && (
             <span
               data-testid="remote-workspace-host"
-              className="max-w-28 shrink-0 truncate text-caption text-muted"
+              title={sourceOffline ? `${sourceLabel} · Offline` : sourceLabel}
+              className="flex max-w-32 shrink-0 items-center gap-1 text-caption text-muted"
             >
-              {sourceLabel}
+              {sourceOffline && (
+                <WifiOff className="size-icon-sm shrink-0 text-warning" aria-label="Offline" />
+              )}
+              <span className="truncate">{sourceLabel}</span>
             </span>
           )}
           {!open && working && (

@@ -427,6 +427,7 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
   git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
   git(repo, 'commit', '--allow-empty', '-m', 'First commit');
 
+  const output = [];
   const launch = async () => {
     const app = await electron.launch({
       args: [resolve('electron/main.cjs')],
@@ -442,6 +443,8 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
         BRIDGE_PORT: '0',
       },
     });
+    for (const stream of [app.process().stdout, app.process().stderr])
+      stream.on('data', (chunk) => output.push(chunk));
     await app.evaluate(({ dialog }) => {
       const show = dialog.showMessageBox.bind(dialog);
       dialog.showMessageBox = (...args) =>
@@ -525,8 +528,12 @@ test('a Bot chat, its automation and its resume receive only their own memory', 
       await expect.poll(() => turnWith('SYNTHETIC_RESUME_A'), { timeout: 60_000 }).toBeTruthy();
       await shot(page, '4-bot-resumed');
     });
+  } catch (error) {
+    await shot(page, 'failed');
+    throw error;
   } finally {
     await app.close();
+    writeFileSync(test.info().outputPath('app.log'), Buffer.concat(output));
     const log = join(home, 'walk-codex.jsonl');
     if (existsSync(log)) copyFileSync(log, test.info().outputPath('walk-codex.jsonl'));
   }

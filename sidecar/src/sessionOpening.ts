@@ -13,6 +13,7 @@ import type {
   SessionSummary,
   ProviderKind,
 } from '@droidex/protocol';
+import type { Provider, ProviderResumeInput } from './providers/session.js';
 import { DEFAULT_PROVIDER } from './providers/providerKind.js';
 import { normalizeAutonomy, stringValue } from './values.js';
 
@@ -319,4 +320,22 @@ function exposedCompaction(init: SessionInitResult): CompactionTokenLimitPatch {
 
 function firstNonEmpty(...values: (string | undefined)[]): string {
   return values.find(Boolean) ?? '';
+}
+
+/** Opens a new conversation for the app chat while keeping its selected launch settings. */
+export function createFreshProviderSession(
+  provider: Provider,
+  historical: SessionSummary,
+  settings: ProviderResumeInput,
+  mcpServers: Parameters<Provider['create']>[0]['mcpServers'],
+) {
+  const { resumeId: _resumeId, ...fresh } = settings;
+  return provider.create({
+    ...fresh,
+    freshConversation: true,
+    title: historical.title,
+    autonomy: historical.autonomy,
+    interactionMode: historical.interactionMode,
+    mcpServers,
+  });
 }

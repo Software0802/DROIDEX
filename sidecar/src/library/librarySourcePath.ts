@@ -10,6 +10,7 @@ import {
   statSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isPrivateLegacyProjectNote, pathReachesFirstMateMemory } from '../projects/firstMateGuard.js';
 import { MAX_ARTIFACT_FILE_BYTES } from './libraryCapture.js';
 
 type LibraryAuthorizationErrorCode =
@@ -151,6 +152,12 @@ export function resolveAndReadAllowedArtifactPath(
       'artifact_save path must be a local file path.',
     );
   }
+  if (pathReachesFirstMateMemory(rawPath) || isPrivateLegacyProjectNote(rawPath)) {
+    throw new LibraryAuthorizationError(
+      'outside-root',
+      'Access denied: path is inside protected DROIDEX private storage.',
+    );
+  }
   const normalizedRoots = allowedRoots
     .map((root) => root.trim())
     .filter(Boolean)
@@ -183,6 +190,12 @@ export function resolveAndReadAllowedArtifactPath(
     resolvedTarget = realpathSync.native(absTarget);
   } catch {
     throw new Error('Artifact source path does not exist or cannot be accessed.');
+  }
+  if (pathReachesFirstMateMemory(resolvedTarget) || isPrivateLegacyProjectNote(resolvedTarget)) {
+    throw new LibraryAuthorizationError(
+      'outside-root',
+      'Access denied: path is inside protected DROIDEX private storage.',
+    );
   }
   const matchedRoot = normalizedRoots.find((root) => isWithinRoot(resolvedTarget, root));
   if (!matchedRoot) {

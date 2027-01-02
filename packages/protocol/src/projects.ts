@@ -24,6 +24,10 @@ import type {
   projectEnvironmentSchema,
   projectUsageSchema,
   projectCleanupPreviewEntrySchema,
+  firstMateMemoryViewSchema,
+  firstMateMigrationPreviewSchema,
+  firstMateMigrationOutcomeSchema,
+  firstMateUncertainEntrySchema,
   projectFileEntrySchema,
   unreadableProjectSchema,
   projectEventSchema,
@@ -213,6 +217,10 @@ export type ProjectEnvironmentChange = Extract<
 export type ProjectContextItem = ProjectContext['every'][number];
 export type ProjectContextNote = ProjectContext['notes'][number];
 export type ProjectMemoryProposal = z.infer<typeof projectMemoryProposalSchema>;
+export type FirstMateMemoryView = z.infer<typeof firstMateMemoryViewSchema>;
+export type FirstMateMigrationPreview = z.infer<typeof firstMateMigrationPreviewSchema>;
+export type FirstMateMigrationOutcome = z.infer<typeof firstMateMigrationOutcomeSchema>;
+export type FirstMateUncertainEntry = z.infer<typeof firstMateUncertainEntrySchema>;
 
 export type ProjectContextChange =
   /** What should be true when the Project is done. The lead is told. */
@@ -222,6 +230,8 @@ export type ProjectContextChange =
   | { kind: 'note'; path?: string; title: string; body: string; baseVersion?: string }
   /** One entry a line, replacing TEAM.md's rules. */
   | { kind: 'instructions' | 'lead-instructions'; text: string; baseVersion: string }
+  /** Replaces this Project's private FirstMateMemory.md (strict 2,000 Unicode code-point limit). */
+  | { kind: 'first-mate-memory'; text: string; baseVersion: string }
   | {
       kind: 'remember';
       text: string;
@@ -603,6 +613,30 @@ export type ProjectCommand =
       /** The version the edit started from; a newer file refuses the write. */
       baseVersion?: string;
       expectedRevision?: number;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.memory_migration.preview';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.memory_migration.run';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.memory_migration.undo';
+      requestId: string;
+      projectId: string;
+      clientProtocolVersion?: number;
+    }
+  | {
+      type: 'project.memory_migration.downgrade';
+      requestId: string;
+      projectId: string;
       clientProtocolVersion?: number;
     };
 

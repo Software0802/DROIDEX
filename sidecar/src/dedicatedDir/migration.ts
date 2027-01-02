@@ -108,8 +108,10 @@ function migrationDir(dedicatedRoot: string): string {
   return join(dedicatedRoot, MIGRATION_DIR);
 }
 
-export function migrationStatePath(dedicatedRoot: string, namespace: DedicatedNamespace): string {
-  return join(migrationDir(dedicatedRoot), `${namespace}-state.json`);
+export function migrationStatePath(
+  dedicatedRoot: string, namespace: DedicatedNamespace, scope?: string,
+): string {
+  return join(migrationDir(dedicatedRoot), `${namespace}${scope ? `-${scope}` : ''}-state.json`);
 }
 
 /**
@@ -124,9 +126,10 @@ export class StagedMigrator<TPlan> {
   constructor(
     private readonly dedicatedRoot: string,
     private readonly driver: StagedMigrationDriver<TPlan>,
+    scope?: string,
   ) {
     this.workRoot = migrationDir(dedicatedRoot);
-    this.stateFile = migrationStatePath(dedicatedRoot, driver.namespace);
+    this.stateFile = migrationStatePath(dedicatedRoot, driver.namespace, scope);
   }
 
   async readCheckpoint(): Promise<MigrationCheckpoint<TPlan> | undefined> {

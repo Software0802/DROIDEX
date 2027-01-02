@@ -77,6 +77,7 @@ export interface CanvasBoardHandle {
 
 export interface CanvasBoardProps {
   ref?: Ref<CanvasBoardHandle>;
+  returnToTask?: boolean;
   snapshot: CanvasSnapshot;
   /**
    * The one layout write the board makes, for a released gesture as much as for
@@ -134,6 +135,7 @@ export interface CanvasBoardProps {
 
 export function CanvasBoard({
   ref,
+  returnToTask,
   snapshot,
   onArrangeFrames,
   onAnnotate,
@@ -206,6 +208,7 @@ export function CanvasBoard({
   });
 
   const gestures = useBoardGestures({
+    returnToTask,
     board,
     frames,
     stage,
@@ -408,6 +411,7 @@ export function CanvasBoard({
             focusBoard,
             focusLabel,
             tagFrames: onTagFrames,
+            returnToTask,
           });
         }}
         onKeyUp={(event) => {

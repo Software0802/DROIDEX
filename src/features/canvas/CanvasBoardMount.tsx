@@ -24,6 +24,7 @@ import { columnTabKey, isBoardEditor, toggledColumnTab, type ColumnTab } from '.
 import { showBoard, useColumnSlot } from './boardOnScreen';
 import { CanvasColumnTabs } from './CanvasColumnTabs';
 import { CanvasBoard, type CanvasBoardHandle } from './CanvasBoard';
+import { taskCanvasReturn } from '../projects/taskCanvasReturn';
 import { recordPlacements, revisionEntry, type HistoryStep } from './boardHistory';
 import { boardHistory, canvasClient as canvas, frameRemovals, reportPreview } from './canvasClient';
 import { useCoverCapture } from './canvasCovers';
@@ -423,6 +424,7 @@ export function CanvasBoardMount({
         ) : (
           <CanvasBoard
             ref={boardRef}
+            returnToTask={taskCanvasReturn.has(appSessionId, canvasId)}
             column={column}
             onImportFigma={figma.start}
             snapshot={snapshot}

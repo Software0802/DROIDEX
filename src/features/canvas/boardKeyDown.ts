@@ -49,6 +49,7 @@ export interface BoardKeyActions {
   focusLabel: (designId: string) => void;
   /** Tags these frames in the chat, or untags them; undefined where frames cannot be tagged. */
   tagFrames: ((designIds: readonly string[]) => void) | undefined;
+  returnToTask?: boolean;
 }
 
 export function onBoardKeyDown(event: KeyboardEvent<HTMLDivElement>, actions: BoardKeyActions) {
@@ -67,8 +68,7 @@ export function onBoardKeyDown(event: KeyboardEvent<HTMLDivElement>, actions: Bo
   const onBoard = event.target === event.currentTarget || header !== null;
   let handled = false;
   if (event.key === 'Escape') {
-    escape(header, mark, actions);
-    handled = true;
+    handled = escape(header, mark, actions);
   } else if (onBoard || mark !== null || isBoardControl(event.target)) {
     handled =
       runShortcut(event, actions) ||
@@ -108,15 +108,23 @@ function soleSelection({ selectedFrameIds }: BoardInteraction): string | null {
  * Escape: a gesture first, then a tool, mode or selection; from a frame in
  * Select, back to the board. A mark lets go of its selection and of the keyboard.
  */
-function escape(header: string | null, mark: string | null, actions: BoardKeyActions) {
+function escape(header: string | null, mark: string | null, actions: BoardKeyActions): boolean {
   if (mark !== null) {
     actions.cancel();
     actions.focusBoard();
-    return;
+    return true;
   }
-  if (actions.cancel()) return;
+  if (actions.cancel()) return true;
+  if (
+    actions.returnToTask &&
+    header === null &&
+    actions.interaction.mode === 'select' &&
+    actions.interaction.selectedFrameIds.length === 0
+  )
+    return false;
   actions.dispatch({ type: 'escape' });
   if (header !== null && actions.interaction.mode === 'select') actions.focusBoard();
+  return true;
 }
 
 /** The zoom and mode keys, which the board's own tools take as well. */

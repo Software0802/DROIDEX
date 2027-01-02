@@ -372,6 +372,8 @@ test('Windows asks in its own dialog before the tray ends remote access', async 
   };
   try {
     const page = await app.firstWindow();
+    // The window is there before its page, whose arrival would cut off the question below.
+    await page.waitForURL(/index\.html/);
     await watchTray(app);
     // Quitting asks about agents instead while the sidecar cannot say that none is working.
     await page.evaluate(() => window.droidex.bridgeInfo());
@@ -493,3 +495,127 @@ for (const sample of performanceCases) {
     }
   });
 }
+
+test('Windows returns from a task design by keyboard', async () => {
+  test.setTimeout(300_000);
+  const testInfo = test.info();
+  const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX basis walkthrough-'));
+  const repo = join(scratch, 'repo');
+  const home = join(scratch, 'codex');
+  const profile = join(scratch, 'profile');
+  const shim = prepareWalkCodex(home, repo);
+  git(repo, 'init', '-b', 'main');
+  git(repo, 'config', 'user.name', 'DROIDEX Windows walkthrough');
+  git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
+  git(repo, 'commit', '--allow-empty', '-m', 'First commit');
+  const app = await electron.launch({
+    args: [resolve('electron/main.cjs')],
+    env: {
+      ...process.env, CODEX_PATH: shim, DROIDEX_USER_DATA_DIR: profile,
+      DROIDEX_WINDOWS_CODEX_HOME: home, DROIDEX_WINDOWS_CODEX_OFFLINE: '1', BRIDGE_PORT: '0',
+    },
+  });
+  await app.evaluate(({ dialog }) => {
+    const show = dialog.showMessageBox.bind(dialog);
+    dialog.showMessageBox = (...args) => args.at(-1)?.buttons?.join('|') === 'Cancel|Quit'
+      ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(...args);
+  });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(30_000);
+  const panel = page.getByTestId('project-panel');
+  const row = (id) => panel.locator(`[data-panel-trigger="task:${id}"]`);
+  const openTask = async (id) => {
+    await expect(row(id)).toBeVisible();
+    await row(id).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('project-task-view')).toBeVisible();
+  };
+  try {
+    await expect(page.getByRole('heading', { name: 'Welcome to' })).toBeVisible();
+    await passWelcome(page);
+    await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox').first().fill('Windows basis walkthrough');
+    await dialog.getByPlaceholder('/path/to/repository').fill(repo);
+    await dialog.getByLabel('Goal').fill('Windows basis walkthrough: draw and build a synthetic design.');
+    await page.getByRole('button', { name: 'Create project', exact: true }).click();
+    await page.getByRole('button', { name: 'Project options', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings…', exact: true }).click();
+    await page.getByRole('switch', { name: 'Unattended mode' }).click();
+    await page.keyboard.press('Escape');
+    await expect.poll(() => {
+      const result = recorded(home).find(({ tool }) => tool === 'canvas_write')?.result;
+      if (!result?.success) return null;
+      return JSON.parse(result.contentItems[0].text).build?.status;
+    }, { timeout: 120_000 }).toBe('ready');
+
+    await openTask('T1');
+    await expect(page.getByRole('button', { name: 'Open design', exact: true })).toBeEnabled();
+    await page.getByRole('button', { name: 'Open design', exact: true }).click();
+    await expect(page.locator('.canvas-frame-name').filter({ hasText: 'Windows Canvas check' }).first()).toBeVisible();
+    await page.getByTestId('sidebar-project').filter({ hasText: 'Windows basis walkthrough' }).click();
+    await openTask('T1');
+    const approve = page.getByRole('button', { name: 'Approve design', exact: true });
+    await expect(approve).toBeEnabled();
+    await approve.click();
+    await expect(approve).toHaveCount(0, { timeout: 60_000 });
+    await page.keyboard.press('Escape');
+    await openTask('T3');
+    await expect(page.getByTestId('project-task-basis')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await openTask('T4');
+    await expect(page.getByTestId('project-task-basis')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => recorded(home).some(({ tool, result }) =>
+      tool === 'start_agent' && result?.success && JSON.stringify(result).includes('T2')),
+    { timeout: 90_000 }).toBe(true);
+
+    const failures = [];
+    for (const theme of ['Light', 'Dark']) {
+      await setTheme(page, theme);
+      await openTask('T2');
+      const basis = page.getByRole('button', { name: /^Open design / });
+      await expect(basis).toBeVisible();
+      await basis.focus();
+      await settle(page);
+      await page.screenshot({ path: testInfo.outputPath(`basis-entry-${theme.toLowerCase()}.png`) });
+      await page.keyboard.press('Enter');
+      const board = page.getByTestId('canvas-board');
+      await expect(board).toBeVisible();
+      const prompt = page.getByRole('textbox', { name: 'Prompt' });
+      await prompt.focus();
+      await page.keyboard.press('Escape');
+      await expect(board).toBeVisible();
+      const picker = page.getByRole('button', { name: 'Zoom options' });
+      await picker.click();
+      await expect(page.getByRole('menu', { name: 'Zoom' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu', { name: 'Zoom' })).toHaveCount(0);
+      await expect(board).toBeVisible();
+      const frame = page.locator('[data-frame-header]').first();
+      await frame.focus();
+      await page.keyboard.press('Space');
+      await expect(frame).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Escape');
+      await expect(board).toBeVisible();
+      await expect(frame).toHaveAttribute('aria-pressed', 'false');
+      await page.keyboard.press('Escape');
+      const after = testInfo.outputPath(`basis-return-${theme.toLowerCase()}.png`);
+      try {
+        await expect(page.getByTestId('project-task-view')).toBeVisible({ timeout: 5_000 });
+        await expect(basis).toBeFocused();
+        await settle(page);
+        await page.screenshot({ path: after });
+        await page.keyboard.press('Escape');
+      } catch (error) {
+        await page.screenshot({ path: after });
+        failures.push(`${theme}: ${String(error)}`);
+        await page.getByTestId('sidebar-project').filter({ hasText: 'Windows basis walkthrough' }).click();
+      }
+    }
+    expect(failures).toEqual([]);
+  } finally {
+    await page.screenshot({ path: testInfo.outputPath('basis-last-state.png') }).catch(() => {});
+    await app.close();
+  }
+});

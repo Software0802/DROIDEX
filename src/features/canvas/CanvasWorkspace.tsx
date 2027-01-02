@@ -14,7 +14,10 @@ import './canvasBoardSelection.css';
 import './canvasBoardTools.css';
 import './canvasPresence.css';
 import { AgentPaneExpand } from '../../components/agents/AgentPaneExpand';
-import { useStoreSelector } from '../../hooks/useStore';
+import { useStoreDispatch, useStoreSelector } from '../../hooks/useStore';
+import { readProjects } from '../projects/client';
+import { taskCanvasReturn } from '../projects/taskCanvasReturn';
+import { isBoardEditor } from './boardKeys';
 import { getRuntimeHealth, subscribeRuntimeHealth } from '../../lib/runtimeHealth';
 import { boardHistory, canvasClient as canvas, frameRemovals, variantSets } from './canvasClient';
 import { canvasMessage } from './client';
@@ -78,6 +81,7 @@ export function CanvasWorkspace({
   onToggleExpanded: () => void;
   onAttachmentChange: (appSessionId: string, canvasId: string | null) => void;
 }) {
+  const storeDispatch = useStoreDispatch();
   const [state, dispatch] = useReducer(reduceCanvasPane, namedCanvasId ?? canvasId, (initialId) =>
     initialCanvasPaneState(
       initialId,
@@ -224,6 +228,57 @@ export function CanvasWorkspace({
           },
     [designSystemId, designSystemVersion],
   );
+
+  const returnLifetime = useRef(0);
+  useEffect(() => {
+    taskCanvasReturn.leave(appSessionId, watched);
+    const lifetime = ++returnLifetime.current;
+    return () => {
+      queueMicrotask(() => {
+        if (
+          returnLifetime.current === lifetime &&
+          watched &&
+          taskCanvasReturn.has(appSessionId, watched)
+        )
+          taskCanvasReturn.leave(null, null);
+      });
+    };
+  }, [appSessionId, watched]);
+
+  useEffect(() => {
+    if (watched === null || !taskCanvasReturn.has(appSessionId, watched)) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        (event.target !== null && isBoardEditor(event.target)) ||
+        (event.target !== document.body &&
+          (!(event.target instanceof Element) ||
+            !event.target.closest('[data-testid="canvas-board"]'))) ||
+        shownDocument ||
+        state.status !== 'ready' ||
+        state.sourceDesignId !== null ||
+        interaction.mode !== 'select' ||
+        interaction.selectedFrameIds.length > 0
+      )
+        return;
+      const projectId = taskCanvasReturn.projectId(appSessionId, watched);
+      const project = readProjects().projects.find((entry) => entry.id === projectId);
+      const origin = taskCanvasReturn.take(
+        appSessionId,
+        watched,
+        project?.tasks.map((task) => task.id) ?? [],
+      );
+      if (!origin) return;
+      event.preventDefault();
+      storeDispatch({ type: 'OPEN_PROJECT', projectId: origin.projectId });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [appSessionId, watched, shownDocument, state, interaction, storeDispatch]);
 
   /**
    * Starts the canvas this chat is owed, or replays the one it already owes:

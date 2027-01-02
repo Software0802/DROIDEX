@@ -149,6 +149,14 @@ async function work(thread, text) {
   const names = thread.given.flatMap((entry) => entry.tools.map((tool) => tool.name));
   if (text.includes('Windows Canvas compile check') && names.includes('canvas_create'))
     await compileCanvas(thread);
+  else if (text.includes('Draw the synthetic basis design.') && names.includes('canvas_create') && names.includes('report')) {
+    await compileCanvas(thread);
+    await call(thread, 'report', {
+      status: 'needs input',
+      message: 'The synthetic design is ready for review.',
+      question: 'Please approve the synthetic design.',
+    });
+  }
   else if (names.includes('start_agent')) await lead(thread, text);
   else if (names.includes('report')) {
     if (allowance) return exhaustAllowance(thread);
@@ -190,6 +198,36 @@ async function compileCanvas(thread) {
 }
 
 async function lead(thread, text) {
+  if (/^The user sent a message \(wake /m.test(text) && text.includes('Windows basis walkthrough')) {
+    thread.basisWalk = true;
+    await call(thread, 'update_plan', {
+      reason: 'Synthetic design basis walkthrough',
+      tasks: [
+        { id: 'T1', title: 'Draw basis design', owner: 'Designer', order: 1, assumptions: [], done_when: 'Design approved.', depends_on: [] },
+        { id: 'T2', title: 'Build from basis design', owner: 'Builder', order: 2, assumptions: [], done_when: 'Build checked.', depends_on: ['T1'] },
+        { id: 'T3', title: 'Order only task', owner: 'Builder', order: 3, assumptions: [], done_when: 'Order checked.', depends_on: ['T1'] },
+        { id: 'T4', title: 'Legacy task', owner: 'Builder', order: 4, assumptions: [], done_when: 'Legacy checked.', depends_on: [] },
+      ],
+    });
+    await call(thread, 'start_agent', {
+      task: 'T1', title: 'Draw basis design', kind: 'plan', design: true,
+      task_text: 'Draw the synthetic basis design.', may_touch: [],
+      harness: 'codex', model: model.id,
+    });
+    return;
+  }
+  if (thread.basisWalk) {
+    if (text.includes('The user approved the screens')) {
+      await call(thread, 'interrupt_agent', { task: 'T1', mode: 'end', reason: 'Design approved.' });
+      await call(thread, 'resolve_task', { task: 'T1', summary: 'Synthetic design approved.' });
+      await call(thread, 'start_agent', {
+        task: 'T2', title: 'Build from basis design', kind: 'implement', basis: 'T1',
+        task_text: 'Check the synthetic design.', may_touch: [],
+        harness: 'codex', model: model.id,
+      });
+    }
+    return;
+  }
   // The goal reaches a new Project's lead as the user's own message. Every wake
   // also explains that heading, in quotes, so only the heading itself counts.
   if (/^The user sent a message \(wake /m.test(text)) {

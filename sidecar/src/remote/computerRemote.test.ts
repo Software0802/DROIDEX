@@ -14,9 +14,11 @@ import {
   encodeComputerInvite,
   endpointToWebSocketUrl,
   fingerprint,
+  parseComputerHostMessage,
   signIdentity,
   validateComputerRemoteEndpoint,
   validateLoopbackListenHost,
+  type ComputerHostOfflineReason,
   type SharedSessionSummary,
 } from '../../../packages/remote/src/index.js';
 import { createComputerRemoteClient } from './computerClient.js';
@@ -718,4 +720,148 @@ test('master switch & per-session switch combinations persist across restart and
   assert.equal(reloadedPolicy.isSessionShared('s-before'), false);
   assert.equal(reloadedPolicy.isSessionShared('s-after'), false);
   assert.equal(reloadedPolicy.isSessionShared('s-while-off'), false);
+});
+
+test('host broadcasts structured offline reasons (sleeping, signed_out, app_exited) and client clears them on host.online or reconnect', async (t) => {
+  assert.throws(
+    () => parseComputerHostMessage({ type: 'host.offline', reason: 'unknown', at: 1 }),
+    /Unsupported host message/i,
+  );
+  assert.throws(
+    () => parseComputerHostMessage({ type: 'host.offline', reason: 'sleeping', at: 'now' }),
+    /Unsupported host message/i,
+  );
+  assert.throws(
+    () => parseComputerHostMessage({ type: 'host.online', at: 1.5 }),
+    /Unsupported host message/i,
+  );
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'droidex-comp-offline-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  let now = 1_700_000_000_000;
+  const hostVault = createMemoryVault();
+  const clientVault = createMemoryVault();
+  const policyFile = path.join(dir, 'policy.json');
+  const signal = createSignal();
+  const offlineCallbacks: { hostPin: string; reason: ComputerHostOfflineReason; at: number }[] = [];
+
+  const fake = createFakeBackend([
+    {
+      appSessionId: 'session-live',
+      title: 'Live Task',
+      cwd: '/repo/live',
+      provider: 'codex',
+      phase: 'intake',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ]);
+
+  const policy = createComputerSessionPolicy({ filePath: policyFile });
+  const host = await createComputerRemoteHost({
+    load: hostVault.load,
+    save: hostVault.save,
+    policy,
+    backend: fake.backend,
+    changed: () => signal.notify(),
+    now: () => now,
+  });
+  t.after(() => host.close());
+
+  await host.setEnabled(true);
+  await policy.setSessionShared('session-live', true);
+
+  const client = await createComputerRemoteClient({
+    load: clientVault.load,
+    save: clientVault.save,
+    changed: () => signal.notify(),
+    onHostOffline: (hostPin, reason, at) => {
+      offlineCallbacks.push({ hostPin, reason, at });
+      signal.notify();
+    },
+    now: () => now,
+  });
+  t.after(() => client.close());
+
+  const invite = await host.createInvite();
+  const pair = await client.pairWithInvite(invite.invite, 'MacBook');
+  await signal.wait(() => host.snapshot().pending.length === 1);
+  await host.decidePairing(host.snapshot().pending[0]!.id, true);
+  await pair.approved;
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineReason, undefined);
+
+  // 1. Sleep (disconnect: false) -> host.online clears offlineReason in place.
+  now += 1_000;
+  await host.notifyOffline('sleeping', { disconnect: false });
+  await signal.wait(() => client.snapshot().pairedHosts[0]?.offlineReason === 'sleeping');
+  assert.equal(client.snapshot().pairedHosts[0]?.status, 'disconnected');
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineAt, now);
+
+  now += 1_000;
+  await host.notifyOnline();
+  await signal.wait(() => client.snapshot().pairedHosts[0]?.offlineReason === undefined);
+  assert.equal(client.snapshot().pairedHosts[0]?.status, 'connected');
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineAt, undefined);
+
+  // 2. Sleep with disconnect -> preserved across socket close, cleared upon reconnect (auth.ok).
+  now += 1_000;
+  await host.notifyOffline('sleeping', { disconnect: true });
+  await signal.wait(
+    () =>
+      client.snapshot().pairedHosts[0]?.offlineReason === 'sleeping' &&
+      client.snapshot().pairedHosts[0]?.status === 'disconnected',
+  );
+  // Listener stayed up for wake-up reconnect.
+  await host.notifyOnline();
+  await client.connectHost(pair.hostPin);
+  assert.equal(client.snapshot().pairedHosts[0]?.status, 'connected');
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineReason, undefined);
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineAt, undefined);
+
+  // 3. Signed out -> client receives signed_out and preserves it after disconnect.
+  now += 1_000;
+  await host.notifyOffline('signed_out', { disconnect: true });
+  await signal.wait(
+    () =>
+      client.snapshot().pairedHosts[0]?.offlineReason === 'signed_out' &&
+      client.snapshot().pairedHosts[0]?.status === 'disconnected',
+  );
+  await client.connectHost(pair.hostPin);
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineReason, undefined);
+
+  // 4. Explicit app exit via host.close({ offlineReason: 'app_exited' }) -> client receives app_exited
+  // and keeps it even if a reconnect attempt fails while the host is exited.
+  now += 1_000;
+  await host.close({ offlineReason: 'app_exited' });
+  await signal.wait(
+    () =>
+      client.snapshot().pairedHosts[0]?.offlineReason === 'app_exited' &&
+      client.snapshot().pairedHosts[0]?.status === 'disconnected',
+  );
+  await assert.rejects(() => client.connectHost(pair.hostPin));
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineReason, 'app_exited');
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineAt, now);
+  // Second close is idempotent.
+  await host.close({ offlineReason: 'app_exited' });
+
+  // Restarting host and reconnecting clears app_exited.
+  const restartedHost = await createComputerRemoteHost({
+    load: hostVault.load,
+    save: hostVault.save,
+    policy: createComputerSessionPolicy({ filePath: policyFile }),
+    backend: fake.backend,
+    now: () => now,
+  });
+  t.after(() => restartedHost.close());
+  await restartedHost.resume();
+  await client.connectHost(pair.hostPin);
+  assert.equal(client.snapshot().pairedHosts[0]?.status, 'connected');
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineReason, undefined);
+  assert.equal(client.snapshot().pairedHosts[0]?.offlineAt, undefined);
+
+  assert.deepEqual(
+    offlineCallbacks.map((entry) => entry.reason),
+    ['sleeping', 'sleeping', 'signed_out', 'app_exited'],
+  );
 });

@@ -1,4 +1,5 @@
 export type {
+  ComputerHostOfflineReason,
   ComputerRemoteDeviceView,
   ComputerRemoteHostLinkView,
   ComputerRemoteInviteView,

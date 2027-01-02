@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { createConnectorVault } = require('./connectorVault.cjs');
 const { createTerminalAdmissionChannel } = require('./terminalAdmission.cjs');
+const { createComputerAuthorityChannel } = require('./computerAuthority.cjs');
 const { forkUtilitySidecar } = require('./utilitySidecar.cjs');
 
 const READY_PATTERN = /(?:^|\n)SIDECAR_READY (\d+)(?:\n|$)/;
@@ -247,6 +248,7 @@ function createSidecarSupervisor(options) {
       nextChild,
       () => activeRun === run,
     );
+    run.computerAuthority = createComputerAuthorityChannel(nextChild, () => activeRun === run);
 
     const startPromise = new Promise((resolve, reject) => {
       let stdoutBuffer = '';
@@ -524,6 +526,11 @@ function createSidecarSupervisor(options) {
       await getBridgeInfo();
       if (!activeRun) throw new Error('Terminal admission is unavailable.');
       return activeRun.acquireTerminalAdmission(cwd);
+    },
+    async computerAuthority(action, ...args) {
+      if (!activeRun) await getBridgeInfo();
+      if (!activeRun) throw new Error('Remote authority unavailable.');
+      return activeRun.computerAuthority[action](...args);
     },
   };
 }

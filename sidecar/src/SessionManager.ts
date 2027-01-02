@@ -1822,7 +1822,11 @@ export class SessionManager {
     );
   }
 
-  async handle(cmd: ClientCommand): Promise<void> {
+  async handle(
+    cmd: ClientCommand,
+    onInteractionResult?: (result: 'applied' | 'unavailable' | 'rejected') => void,
+    authorizeInteraction?: () => void,
+  ): Promise<void> {
     if (this.shutdownStarted) throw new Error('Session manager is shutting down.');
     if (!Object.hasOwn(this.commandHandlers, cmd.type)) {
       this.handleUnknownCommand(cmd);
@@ -1830,10 +1834,18 @@ export class SessionManager {
     }
     const refusing = this.refuseBotTarget(cmd);
     if (refusing) await refusing;
+    if (cmd.type === 'approval.respond' || cmd.type === 'question.respond') {
+      authorizeInteraction?.();
+    }
     const fn = this.commandHandlers[cmd.type as HandledCommand['type']] as (
       command: ClientCommand,
     ) => unknown;
-    await fn(cmd);
+    const result = await fn(cmd);
+    if (
+      (cmd.type === 'approval.respond' || cmd.type === 'question.respond') &&
+      (result === 'applied' || result === 'unavailable' || result === 'rejected')
+    )
+      onInteractionResult?.(result);
   }
 
   private buildCommandHandlers(): CommandHandlers {

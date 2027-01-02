@@ -18,6 +18,7 @@ import type { ProjectService } from './projects/ProjectService.js';
 import { configureAutomationLookup } from './automations/automationSessionLookup.js';
 import type { AutomationManager } from './automations/AutomationManager.js';
 import { registerTerminalAdmission } from './terminalAdmission.js';
+import { registerComputerAuthority } from './remote/computerAuthority.js';
 import { sessionFilePath } from './history.js';
 import { SessionManager } from './SessionManager.js';
 import { startBridgeServer } from './bridgeServer.js';
@@ -515,6 +516,10 @@ if (interruptedRemovals.size > 0) {
   void reconcileInterruptedRemovals();
 }
 registerTerminalAdmission((cwd) => manager.lifecycle.acquireTerminalAdmission(cwd), process);
+registerComputerAuthority(
+  (command, result, authorize) => manager.handle(command, result, authorize),
+  process,
+);
 void loadProjectRuntime()
   .then(({ runtime }) => runtime.reportStoppedWorkers())
   .catch((error: unknown) => {

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { organized } from '../test/chatOrganization';
 import type { SkillInfo } from '@droidex/protocol';
 import { activeDraftTileId } from '../features/tabs/tabNavigation';
+import { saveTabStrip } from '../features/tabs/tabStorage';
 import type { ComposerDraft, ComposerDraftPatch } from '../features/composer-drafts/composerDrafts';
 import { settleComposerDraftLifecycle } from '../features/composer-drafts/composerDraftLifecycle';
 import { bootComposerDrafts } from '../features/composer-drafts/composerDraftBoot';
@@ -15,6 +16,7 @@ import {
 import { withLocalStorageMap } from '../test/localStorage';
 import { sessionSummary } from '../test/sessionSummary';
 import { draftScope, type FirstPromptDraft } from './storeComposerDrafts';
+import { persistStoreChanges } from './storePersistence';
 import { initialState, reducer, type Action, type AppState } from './useStore';
 
 const skill: SkillInfo = {
@@ -230,24 +232,35 @@ const start: Action = { type: 'START_CHAT', cwd: '/a', executionMode: 'local' };
 
 test('opening a notification before drafts load leaves the original workspace draft reachable', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  withLocalStorageMap({}, () => {
+  const storage = new Map<string, string>();
+  withLocalStorageMap(storage, () => {
     let state = reducer({ ...initialState, sessions: { b: sessionSummary('b') } }, start);
+    function dispatch(action: Action) {
+      const previous = state;
+      state = reducer(state, action);
+      persistStoreChanges(previous, state);
+    }
     const key = draftKey(state);
+    saveTabStrip(state);
+    const [tabs] = storage;
+    assert.ok(tabs);
+    const [tabKey, owner] = tabs;
     const saved = {
       [key]: draft({ text: 'saved', images: [image('one')] }),
       'chat:b': draft({ text: 'old', images: [image('two')] }),
     };
     saveComposerDraftsNow(saved);
-    state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: 'b' });
+    dispatch({ type: 'SET_ACTIVE_SESSION', id: 'b' });
     saveComposerDrafts(state.composerDrafts);
     t.mock.timers.tick(500);
     flushComposerDrafts(state.composerDrafts);
     assert.deepEqual(loadComposerDrafts(), saved);
+    assert.equal(storage.get(tabKey), owner);
 
-    state = reducer(state, write('chat:b', { text: 'new' }));
-    bootComposerDrafts(state, (merge) => {
-      state = reducer(state, { type: 'COMPOSER_HYDRATE', merge });
-    });
+    dispatch(write('chat:b', { text: 'new' }));
+    bootComposerDrafts(state, (merge) => dispatch({ type: 'COMPOSER_HYDRATE', merge }));
+    assert.ok(storage.get(tabKey));
+    assert.notEqual(storage.get(tabKey), owner);
     saveComposerDrafts(state.composerDrafts);
     t.mock.timers.tick(500);
     assert.deepEqual(loadComposerDrafts()['chat:b'], { ...saved['chat:b'], text: 'new' });

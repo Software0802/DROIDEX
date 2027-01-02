@@ -1,5 +1,7 @@
+import { isComposerDraftHydrationPending } from '../features/composer-drafts/composerDrafts';
 import { saveDraftProvider } from '../features/providers/providerDraft';
 import { saveFoundTasks } from '../features/suggestions/taskStorage';
+import { draftTiles } from '../features/tabs/tabNavigation';
 import { saveTabStrip } from '../features/tabs/tabStorage';
 import { saveDefaultAutonomy } from '../lib/autonomy';
 import { CHAT_METADATA_STORAGE_KEY, saveChatMetadata } from '../lib/chatMetadata';
@@ -95,17 +97,35 @@ function storedValue(key: string): string | null {
   }
 }
 
+// Until hydration gives a departed draft its workspace, the saved tab is its
+// only owner on restart. Commit the latest navigation when hydration finishes.
+const savedPages = new WeakMap<
+  AppState,
+  Pick<AppState, 'mainView' | 'activeProjectId' | 'activeAppSessionId'>
+>();
+
 // The active tab saves the live page, so navigating saves the strip too. An
 // embedded copy of the app shows no tabs and must not overwrite the window's.
 function saveTabsOnChange(previous: AppState, next: AppState) {
   if (isEmbedded()) return;
+  const savedPage = savedPages.get(previous);
   if (
+    savedPage ||
     next.tabStrip !== previous.tabStrip ||
     next.mainView !== previous.mainView ||
     next.activeProjectId !== previous.activeProjectId ||
     next.activeAppSessionId !== previous.activeAppSessionId ||
     next.draftChat !== previous.draftChat
   ) {
+    if (
+      isComposerDraftHydrationPending() &&
+      (savedPage ||
+        draftTiles(previous).some(({ id }) => next.composerDrafts[`draft:${id}`]?.scope))
+    ) {
+      const { mainView, activeProjectId, activeAppSessionId } = previous;
+      savedPages.set(next, savedPage ?? { mainView, activeProjectId, activeAppSessionId });
+      return;
+    }
     saveTabStrip(next);
   }
 }
@@ -117,7 +137,11 @@ function saveTabsOnChange(previous: AppState, next: AppState) {
 // markers (see compactionSettings).
 export function persistStoreChanges(previous: AppState, next: AppState): void {
   for (const save of FIELD_SAVERS) save(previous, next);
-  if (UI_STATE_FIELDS.some((field) => next[field] !== previous[field])) {
-    savePersistedUiState(next);
+  const savedPage = savedPages.get(next);
+  if (
+    (!savedPage && savedPages.has(previous)) ||
+    UI_STATE_FIELDS.some((field) => next[field] !== previous[field])
+  ) {
+    savePersistedUiState(savedPage ? { ...next, ...savedPage } : next);
   }
 }

@@ -6,7 +6,7 @@
 //
 // It writes what it was asked to ~/walk-codex.jsonl. While ~/walk-hold exists, a
 // worker waits before it reports, so a walkthrough can close the window first.
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -225,7 +225,10 @@ async function lead(thread, text) {
 }
 
 async function exhaustAllowance(thread) {
-  writeFileSync(join(thread.cwd, allowance.file), allowance.draft, 'utf8');
+  const draft = join(thread.cwd, allowance.file);
+  writeFileSync(draft, allowance.draft, 'utf8');
+  const beforeHandoff = new Date(Date.now() - 60_000);
+  utimesSync(draft, beforeHandoff, beforeHandoff);
   const reported = await call(thread, 'report', {
     status: 'working',
     summary: allowance.handoff,

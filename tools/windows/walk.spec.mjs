@@ -372,6 +372,8 @@ test('Windows asks in its own dialog before the tray ends remote access', async 
   };
   try {
     const page = await app.firstWindow();
+    // The window is there before its page, whose arrival would cut off the question below.
+    await page.waitForURL(/index\.html/);
     await watchTray(app);
     // Quitting asks about agents instead while the sidecar cannot say that none is working.
     await page.evaluate(() => window.droidex.bridgeInfo());
@@ -512,6 +514,11 @@ test('Windows returns from a task design by keyboard', async () => {
       ...process.env, CODEX_PATH: shim, DROIDEX_USER_DATA_DIR: profile,
       DROIDEX_WINDOWS_CODEX_HOME: home, DROIDEX_WINDOWS_CODEX_OFFLINE: '1', BRIDGE_PORT: '0',
     },
+  });
+  await app.evaluate(({ dialog }) => {
+    const show = dialog.showMessageBox.bind(dialog);
+    dialog.showMessageBox = (...args) => args.at(-1)?.buttons?.join('|') === 'Cancel|Quit'
+      ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(...args);
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(30_000);

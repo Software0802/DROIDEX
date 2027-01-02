@@ -14,9 +14,10 @@ import {
 } from './providers/ProviderTranscriptFile.js';
 import type { LiveSession, SessionBranch, SessionCreateCommand } from './SessionLifecycle.js';
 import { SessionLineageStore, sessionLineagePath } from './sessionLineage.js';
-import { SessionRegistry, type SessionSummaryPatch } from './SessionRegistry.js';
+import { SessionRegistry } from './SessionRegistry.js';
 import type { SessionForksDependencies } from './SessionForks.js';
 import { formatSideChatPrompt } from './sideChatPrompt.js';
+import { deferred } from './testing/deferred.js';
 import { sessionSummary } from './testing/sessionSummaryFixture.js';
 
 // A branch reads the source's stored transcript, so history lives in a
@@ -119,10 +120,10 @@ function harness(
         const found = stored.get(id);
         return found ? lineage.project(found) : undefined;
       },
-      updateStoredSummary: (id: string, patch: SessionSummaryPatch) => {
+      updateStoredSummary: (id, patch) => {
         const found = stored.get(id);
         if (!found) return Promise.resolve(undefined);
-        const updated = { ...found, ...patch };
+        const updated = { ...found, ...(typeof patch === 'function' ? patch() : patch) };
         stored.set(id, updated);
         return Promise.resolve(updated);
       },
@@ -817,6 +818,80 @@ test('a copy takes current permissions after indexing and rejects a replaced sou
     }
   }
 });
+
+for (const replaced of [false, true]) {
+  test(`a queued copy ${replaced ? 'rejects a replaced source' : 'uses the lowered autonomy'}`, async (t) => {
+    const flushStarted = deferred();
+    const finishFlush = deferred();
+    const copyQueued = deferred();
+    const h = harness(t, {
+      registry: (stored, lineage) => {
+        const registry = new SessionRegistry<LiveSession>({
+          history: {
+            syncSummaries: ([session]) => {
+              if (session.appSessionId === 'blocker') {
+                flushStarted.resolve();
+                return false;
+              }
+              stored.set(session.appSessionId, session);
+              return true;
+            },
+            flush: () => finishFlush.promise,
+            summaryPatchesAndHidden: () => ({
+              patches: new Map(),
+              hiddenProviderSessionIds: new Set(),
+            }),
+          },
+          loadOrdinarySessions: () => [...stored.values()].map((session) => ({ summary: session })),
+          projectSummary: (session) => lineage.project(session),
+          onSummaryUpdated: () => undefined,
+          now: () => 100,
+        });
+        stored.set('blocker', summary({ appSessionId: 'blocker' }));
+        void registry.updateStoredSummary('blocker', { title: 'Pending write' });
+        if (!replaced) void registry.updateStoredSummary('source', { autonomy: 'low' });
+        const updateStoredSummary = registry.updateStoredSummary.bind(registry);
+        t.mock.method(
+          registry,
+          'updateStoredSummary',
+          (...args: Parameters<typeof updateStoredSummary>) => {
+            const result = updateStoredSummary(...args);
+            copyQueued.resolve();
+            return result;
+          },
+        );
+        return registry;
+      },
+    });
+    await flushStarted.promise;
+    const copy = h.forks.fork({
+      type: 'session.fork',
+      clientRef: 'queued-copy',
+      appSessionId: 'source',
+      lineage: 'fork',
+      title: 'Copy',
+    });
+    try {
+      await Promise.race([copyQueued.promise, copy]);
+      if (replaced) {
+        const source = h.stored.get('source');
+        assert.ok(source);
+        h.stored.set('source', { ...source, providerSessionId: 'replacement' });
+      }
+    } finally {
+      finishFlush.resolve();
+      await copy;
+    }
+    if (replaced) {
+      assert.equal(h.events.length, 0);
+      assert.match(h.errors[0]?.message ?? '', /changed/);
+    } else {
+      assert.deepEqual(h.errors, []);
+      assert.equal(h.stored.get('source')?.autonomy, 'low');
+      assert.equal(h.stored.get('copy')?.autonomy, 'low');
+    }
+  });
+}
 
 test('an unreadable lineage file is moved aside instead of overwritten', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'session-lineage-'));

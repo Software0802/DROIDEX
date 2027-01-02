@@ -217,12 +217,11 @@ export class SessionForks {
       // already keeps a side chat out of the sidebar.
       this.d.lineage.record(appSessionId, lineage);
       await this.d.indexSessionFiles(change);
-      const current = this.requireUnchanged(source, live, true);
       // The stored row makes the copy a DROIDEX chat and carries the source's
-      // settings, which the provider's file does not always hold.
+      // settings. Read them when the queued write runs.
       const stored = await this.d.registry.updateStoredSummary(
         appSessionId,
-        copiedSettings(command, current),
+        () => copiedSettings(command, this.requireUnchanged(source, live, true)),
         { claimProjectThread: true },
       );
       const session = stored && this.d.registry.resolveSummary(appSessionId);

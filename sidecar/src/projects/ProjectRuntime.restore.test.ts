@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -101,6 +101,8 @@ test('a restart between closing a spent worker and its takeover recovers the sav
   await initWorktreeRepo(before.worktree);
   const draft = join(before.worktree, 'draft.txt');
   await writeFile(draft, 'Uncommitted work.');
+  const draftTime = new Date(Date.now() - 60_000);
+  await utimes(draft, draftTime, draftTime);
   await writeFile(join(root, id, workerFolder('T1', before.id), 'HANDOFF.md'), 'Draft is on disk.');
   await service.setWorkerFailure(
     id,

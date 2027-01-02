@@ -8,6 +8,10 @@ import { botSandboxPaths, type BotData } from './bot/anotherBots.js';
 import { isUserOnlyApp } from './computerUse/appLevels.js';
 import { droidexHistoryDir, droidexUserDataDir } from './droidexPaths.js';
 import { canonicalPath, pathWithin } from './filesystemPaths.js';
+import {
+  evaluateFirstMateMemoryBlock,
+  protectedFirstMateRoots,
+} from './projects/firstMateGuard.js';
 import { gatePrompts, hostedMergeGate, type GateApproval } from './projects/gateApproval.js';
 import { shellCommands, type ShellCommand } from './projects/gateNet.js';
 import { memberGitIdentityConfigured } from './projects/memberGitIdentity.js';
@@ -183,6 +187,7 @@ function liveAppDataRoots(cwd: string, own?: BotData, home = homedir()): string[
   const candidates = [
     droidexUserDataDir(),
     droidexHistoryDir(),
+    ...protectedFirstMateRoots(home),
     ...standardLiveAppDataDirs(home),
     ...(own ? botSandboxPaths(own).denied : []),
   ].map(canonicalPath);
@@ -251,7 +256,16 @@ export function evaluateSubsessionBlock(
     };
   }
 
-  // Category 1b: Controlling/quitting running DROIDEX / DROIDEX Dev or touching its live runtime data.
+  // Category 1b: Project private FirstMateMemory.md is restricted to controlled lead delivery.
+  const firstMateBlock = evaluateFirstMateMemoryBlock(approval, {
+    cwd: context.cwd,
+    homeDir: home,
+  });
+  if (firstMateBlock) {
+    return { category: 'running-app', reason: firstMateBlock.reason };
+  }
+
+  // Category 1c: Controlling/quitting running DROIDEX / DROIDEX Dev or touching its live runtime data.
   const runningApp = checkRunningApp(prompts, raw, context.cwd, start, context.own, home);
   if (runningApp) return runningApp;
 

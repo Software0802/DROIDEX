@@ -267,3 +267,11 @@ export async function sessionRuntimeCwd(appCwd: string): Promise<string> {
 export interface LocalMcpResource {
   close(): Promise<void>;
 }
+
+// The command line `droid` spawns for each stdio MCP server, in the shape a
+// process table prints it.
+export function stdioMcpCommandLines(configs: readonly McpServerConfig[]): string[] {
+  return configs.flatMap((config) =>
+    'command' in config ? [[config.command, ...config.args].join(' ')] : [],
+  );
+}

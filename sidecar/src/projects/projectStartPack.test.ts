@@ -45,8 +45,8 @@ async function launches(t: TestContext) {
   return { ...p, sent, context, change, brief, worker };
 }
 
-test('worker startup matches Context, shares rules, and keeps pinned notes on demand', async (t) => {
-  const { call, change, context, brief, sent } = await launches(t);
+test('worker startup matches Context and keeps shared rules and pinned notes on demand', async (t) => {
+  const { call, change, context, brief, sent, worker } = await launches(t);
   const team = (await context()).teamVersion ?? '';
   await change({ kind: 'instructions', text: '升级：保留任何消息。', baseVersion: team });
   await change({
@@ -59,7 +59,11 @@ test('worker startup matches Context, shares rules, and keeps pinned notes on de
   const before = await context();
   assert.equal(sent.get('T1'), `${await brief('T1')}\n\n${packText(before.every)}`);
   assert.equal(before.tokens, approxTokens(packText(before.every)));
-  assert.match(sent.get('T1') ?? '', /升级：保留任何消息。[^]*## Feature decisions\n\n- Database/);
+  assert.match(
+    await worker('T1')('read_team', { file: 'team' }),
+    /升级：保留任何消息。[^]*Database/,
+  );
+  assert.doesNotMatch(sent.get('T1') ?? '', /升级：保留任何消息。|Database/);
   assert.doesNotMatch(sent.get('T1') ?? '', /Start the test database|words-we-use|A lead plans/);
   assert.equal(before.notes.find(({ path }) => path === 'notes/words-we-use.md')?.pinned, true);
 
@@ -103,8 +107,17 @@ test('the first message includes only the assigned brief and authorized start pr
     'tasks/T2/HANDOFF.md',
     '# T2 handoff\nstatus: done\nupdated: today\nsummary: Only T2 reads this.\n',
   );
+  const privateView = (await context()).firstMateMemory;
+  assert.ok(privateView);
+  await call('remember', {
+    section: 'firstMateMemory',
+    text: 'SYNTHETIC-LEAD-ONLY-42',
+    base_version: privateView.version,
+  });
+  assert.match(await call('read_team', { file: 'first_mate_memory' }), /SYNTHETIC-LEAD-ONLY-42/);
   await call('start_agent', start);
   const sentText = sent.get('T1') ?? '';
+  assert.doesNotMatch(sentText, /Review：Keep it small|SYNTHETIC-LEAD-ONLY-42/);
   assert.equal(sentText, `${await brief('T1')}\n\n${packText((await context()).every)}`);
   assert.doesNotMatch(
     sentText,
@@ -114,6 +127,7 @@ test('the first message includes only the assigned brief and authorized start pr
     (await readProjectStart(service, id, 'lead')).text,
     /Dispatch：Use the private lead roster/,
   );
+  assert.match((await readProjectStart(service, id, 'lead')).text, /SYNTHETIC-LEAD-ONLY-42/);
   const member = worker('T1');
   assert.doesNotMatch(
     await member('read_team', { file: 'all' }),
@@ -218,7 +232,7 @@ test('instructions that cannot be read stop the count instead of reading as none
   // Malformed installed prose stays visible in the cleanup preview.
   await writeFile(join(folder, 'TEAM.md'), '# TEAM\n\nKeep it small, please.\n');
   const raw = await context();
-  assert.equal(packText(raw.every), '');
+  assert.doesNotMatch(packText(raw.every), /Keep it small/);
   assert.match(raw.memoryCleanup?.entries[0].text ?? '', /Keep it small, please\./);
   await call('start_agent', start, /Review TEAM.md/);
   assert.equal(raw.teamVersion, undefined);
@@ -307,7 +321,7 @@ test('an oversized installed Project still starts a worker with a cleanup warnin
   assert.match(started, /"state":"working"/);
   assert.match(started, /Review cleanup/);
   assert.ok(sent.get('T1')?.endsWith(packText(before.every)));
-  assert.match(sent.get('T1') ?? '', /Before working, use read_team/);
+  assert.match(sent.get('T1') ?? '', /Use read_team/);
   assert.doesNotMatch(sent.get('T1') ?? '', /字{50}|歷{50}/);
   await assert.rejects(
     change({ kind: 'remember', text: 'New decision：Use a test workspace.' }),
@@ -337,7 +351,8 @@ test('one-time memory cleanup checks the preview version and keeps only permitte
   await writeFile(file, before);
   const recorded = await context();
   assert.ok(recorded.memoryCleanup);
-  assert.match(packText(recorded.every), /Old rule/);
+  assert.match(recorded.instructions, /Old rule/);
+  assert.doesNotMatch(packText(recorded.every), /Old rule/);
   assert.doesNotMatch(packText(recorded.every), /Lead only|歷/);
   const draft = {
     rules: 'Safety：Always use a demo workspace.',

@@ -549,10 +549,71 @@ export const projectMemoryProposalSchema = z.union([
     .strict(),
 ]);
 
+export const firstMateMemoryViewSchema = z.object({
+  content: z.string(),
+  version: nonEmptyStr,
+  chars: nonNegInt,
+  maxChars: nonNegInt,
+  displayPath: nonEmptyStr,
+  problem: z.string().optional(),
+  privateArchiveCount: nonNegInt.optional(),
+  canUndoMigration: z.boolean().optional(),
+  migrationNeeded: z.boolean().optional(),
+});
+
+export const firstMateUncertainEntrySchema = z.object({
+  id: nonEmptyStr,
+  source: nonEmptyStr,
+  reason: nonEmptyStr,
+  preview: z.string(),
+  text: z.string(),
+});
+
+export const firstMateMigrationProjectPreviewSchema = z.object({
+  projectId: nonEmptyStr,
+  projectName: z.string(),
+  targetSegment: nonEmptyStr,
+  targetDisplayPath: nonEmptyStr,
+  leadRulesCount: nonNegInt,
+  privateHandoffNotes: z.array(nonEmptyStr),
+  uncertainEntries: z.array(firstMateUncertainEntrySchema),
+  candidateMemory: z.string(),
+  charCount: nonNegInt,
+  maxChars: nonNegInt,
+  overLimit: z.boolean(),
+  alreadyMigrated: z.boolean(),
+});
+
+export const firstMateMigrationPreviewSchema = z.object({
+  needed: z.boolean(),
+  projectsRoot: nonEmptyStr,
+  projects: z.array(firstMateMigrationProjectPreviewSchema),
+  unassigned: z.array(firstMateUncertainEntrySchema),
+  canUndo: z.boolean(),
+});
+
+export const firstMateMigrationOutcomeSchema = z.object({
+  status: z.enum([
+    'not-needed',
+    'already-completed',
+    'completed',
+    'rolled-back',
+    'undone',
+    'downgraded',
+  ]),
+  migratedProjects: nonNegInt,
+  skippedOverLimitProjects: nonNegInt,
+  preservedUncertainCount: nonNegInt,
+  restoredProjects: nonNegInt.optional(),
+  backupDisplayPath: nonEmptyStr.optional(),
+  error: z.string().optional(),
+});
+
 export const projectContextSchema = z.object({
   tidy: projectTidySchema,
   memoryBudget: memoryUsage.optional(),
   memoryProblems: z.array(z.string()).optional(),
+  firstMateMemory: firstMateMemoryViewSchema.optional(),
   leadInstructions: z.string().optional(),
   memoryProposal: memoryEntryProposal.omit({ stored: true }).optional(),
   memoryCleanup: z
@@ -1002,6 +1063,22 @@ export const projectTaskCommitContributorSchema = z
   })
   .strict();
 
+export const projectMemoryMigrationPreviewResultSchema = z.discriminatedUnion('ok', [
+  success.extend({
+    type: z.literal('project.memory_migration.preview.result'),
+    preview: firstMateMigrationPreviewSchema,
+  }),
+  failure.extend({ type: z.literal('project.memory_migration.preview.result') }),
+]);
+
+export const projectMemoryMigrationResultSchema = z.discriminatedUnion('ok', [
+  success.extend({
+    type: z.literal('project.memory_migration.result'),
+    outcome: firstMateMigrationOutcomeSchema,
+  }),
+  failure.extend({ type: z.literal('project.memory_migration.result') }),
+]);
+
 export const projectEventSchema = z.union([
   projectsSnapshotSchema,
   projectResultSchema,
@@ -1016,4 +1093,6 @@ export const projectEventSchema = z.union([
   projectUsageResultSchema,
   projectDetailResultSchema,
   projectCleanupPreviewResultSchema,
+  projectMemoryMigrationPreviewResultSchema,
+  projectMemoryMigrationResultSchema,
 ]);

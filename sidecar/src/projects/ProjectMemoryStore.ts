@@ -105,11 +105,11 @@ export class ProjectMemoryStore {
         if (input.strict && usage.total > MEMORY_BUDGET.total)
           throw new Error('Global and Project memory exceed the combined budget.');
       };
-      checkBudget();
       if (input.next === file.content) {
         await this.port.replace({ ...record, tidy: input.tidy }, checkCurrent);
         return;
       }
+      checkBudget();
       const note = input.moved.length
         ? await this.folder.readIfPresent(projectId, TIDY_HISTORY)
         : undefined;
@@ -524,7 +524,7 @@ export class ProjectMemoryStore {
     if (file === 'history') {
       const journal = role === 'visitor' ? undefined : await this.memoryJournal(projectId, content);
       const automatic =
-        role === 'visitor' ? undefined : await this.folder.readIfPresent(projectId, TIDY_HISTORY);
+        role === 'lead' ? await this.folder.readIfPresent(projectId, TIDY_HISTORY) : undefined;
       if (name === 'tidied' && automatic)
         return {
           path: TIDY_HISTORY,

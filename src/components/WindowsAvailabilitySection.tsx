@@ -80,7 +80,11 @@ export function WindowsAvailabilitySection({ remote }: { remote: DesktopComputer
           <SettingRow
             switchControl
             label="Start DROIDEX at login"
-            description="After a restart, sign in to Windows to make this host available again."
+            description={
+              background.launchAtLoginSupported
+                ? 'After a restart, sign in to Windows to make this host available again.'
+                : 'Only the installed app can start at login.'
+            }
           >
             <Switch
               label="Start DROIDEX at login"

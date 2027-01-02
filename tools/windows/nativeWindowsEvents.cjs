@@ -67,4 +67,37 @@ if ([Check.User32]::SendMessageTimeout($window, ${args}, 0, 10000, [ref]$result)
 }`);
 }
 
-module.exports = { powershell, sendWindowsMessage };
+// Takes a picture of the screen once a native menu or dialog of the app shows
+// this text, then clicks it with the mouse as a person would.
+async function clickOnScreen(pid, text, picture) {
+  await powershell(`
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+Add-Type -Namespace Check -Name Mouse -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")]
+public static extern void mouse_event(uint flags, uint x, uint y, uint data, IntPtr extra);
+'@
+$element = [Windows.Automation.AutomationElement]
+$ours = New-Object Windows.Automation.PropertyCondition($element::ProcessIdProperty, ${String(pid)})
+$named = New-Object Windows.Automation.PropertyCondition($element::NameProperty, '${text}')
+$found = $null
+$deadline = (Get-Date).AddSeconds(15)
+while (-not $found -and (Get-Date) -lt $deadline) {
+  Start-Sleep -Milliseconds 300
+  foreach ($window in $element::RootElement.FindAll('Children', $ours)) {
+    if (-not $found) { $found = $window.FindFirst('Subtree', $named) }
+  }
+}
+$bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+$image = New-Object Drawing.Bitmap($bounds.Width, $bounds.Height)
+[Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+$image.Save('${picture}')
+if (-not $found) { throw 'Nothing on the screen says "${text}".' }
+$at = $found.Current.BoundingRectangle
+[void][Check.Mouse]::SetCursorPos($at.X + $at.Width / 2, $at.Y + $at.Height / 2)
+[Check.Mouse]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+[Check.Mouse]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)`);
+}
+
+module.exports = { clickOnScreen, powershell, sendWindowsMessage };

@@ -37,7 +37,7 @@ foreach ($percent in @(125, 150)) {
     $app = Start-Process -FilePath $exe -ArgumentList "--force-device-scale-factor=$scale", '--lang=zh-CN' `
         -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     try {
-        & ./node_modules/.bin/playwright.cmd test --config tools/windows/installed.config.mjs
+        & ./node_modules/.bin/playwright.cmd test --config tools/windows/installed.config.mjs installed.spec.mjs
         if ($LASTEXITCODE -ne 0) { $failed += "$percent% walkthrough" }
     } finally {
         $codexLog = Join-Path $env:DROIDEX_WINDOWS_CODEX_HOME 'walk-codex.jsonl'
@@ -52,5 +52,17 @@ foreach ($percent in @(125, 150)) {
             }
         }
     }
+}
+
+# An isolated profile may not change what Windows starts, so this opens the
+# disposable runner's own.
+Remove-Item Env:DROIDEX_USER_DATA_DIR
+$env:DROIDEX_WALK_EXE = $exe
+Start-Process -FilePath $exe
+try {
+    & ./node_modules/.bin/playwright.cmd test --config tools/windows/installed.config.mjs login.spec.mjs
+    if ($LASTEXITCODE -ne 0) { $failed += 'start at login' }
+} finally {
+    Get-Process 'DROIDEX Dev' -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 if ($failed.Count -ne 0) { throw ($failed -join ', ') }

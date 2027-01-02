@@ -45,7 +45,9 @@ export async function listListeningPorts(
 ): Promise<Map<number, number[]> | null> {
   try {
     if (process.platform === 'win32') {
-      return parseNetstatListeners(await run(windowsSystemFile('netstat.exe'), ['-ano']));
+      return parseNetstatListeners(
+        await run(windowsSystemFile('netstat.exe'), ['-ano'], undefined, 'netstat'),
+      );
     }
     // Exit 1 with output means "warned but listed"; exit 1 with no output
     // means nothing is listening — both are results, not failures.

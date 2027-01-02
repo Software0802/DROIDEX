@@ -157,13 +157,13 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await shot('3-back-from-the-tray');
 
       const trayMenu = await app.evaluate(async ({ desktopCapturer, Menu, nativeImage, screen, Tray }) => {
-        const { require } = process.mainModule;
-        const { createWindowsTray, remoteTrayStatus } = require('./windowsTray.cjs');
+        const main = process.mainModule;
+        const { createWindowsTray, remoteTrayStatus } = main.require('./windowsTray.cjs');
         let icon;
         const shown = Promise.withResolvers();
         const tray = createWindowsTray({
           appName: 'DROIDEX',
-          iconPath: require.resolve('./assets/icon.png'),
+          iconPath: `${main.path}/assets/icon.png`,
           Tray: function ShownTray(image) {
             icon = new Tray(image);
             return icon;

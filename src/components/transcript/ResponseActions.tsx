@@ -79,7 +79,7 @@ function useTouchReveal() {
   };
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+export function CopyButton({ text, label }: { text: string; label: string }) {
   const { copied, copy } = useCopiedFlash();
   return (
     <Tooltip label={copied ? 'Copied' : 'Copy'}>

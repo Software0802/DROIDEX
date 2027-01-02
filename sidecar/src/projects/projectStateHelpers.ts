@@ -367,12 +367,21 @@ export function holdsSlot(task: ProjectWorker): boolean {
 }
 
 export function queuedWorkers(tasks: readonly ProjectTask[], settledOnly = false) {
+  const order = new Map(
+    tasks.flatMap((task) =>
+      task.workers.map((worker) => [worker.id, task.order ?? Infinity] as const),
+    ),
+  );
   return workersOf(tasks)
     .filter(
       (worker) =>
         worker.state === 'queued' && worker.queuedLaunch && (!settledOnly || !worker.pendingStart),
     )
-    .sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0))
+    .sort(
+      (a, b) =>
+        (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) ||
+        (a.queuedAt ?? 0) - (b.queuedAt ?? 0),
+    )
     .map((worker) => worker.id);
 }
 
@@ -420,13 +429,14 @@ export function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): Projec
       throw new Error(`${task.id} has a worker or is done, so it stays in the plan.`);
   }
   return plan.tasks.map((spec) => {
-    const { id, title, dependsOn, doneWhen, assumptions } = spec;
+    const { id, title, order, dependsOn, doneWhen, assumptions } = spec;
     const task = record.tasks.find((entry) => entry.id === id);
     const dependencies = dependsOn?.length ? dependsOn : undefined;
     if (!task)
       return {
         id,
         title,
+        order,
         ...(dependencies && { dependsOn: dependencies }),
         state: 'planned',
         workers: [],
@@ -441,6 +451,7 @@ export function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): Projec
       (task.assumptionsSnapshot?.join('\n') ?? '') === assumptions.join('\n');
     if (
       task.title === title &&
+      task.order === order &&
       task.dependsOn?.join() === dependencies?.join() &&
       !specChanged &&
       sameSnapshots
@@ -449,6 +460,7 @@ export function reconcileTasks(record: ProjectRecord, plan: ProjectPlan): Projec
     return {
       ...task,
       title,
+      order,
       dependsOn: dependencies,
       ...(nextRevision !== undefined ? { taskRevision: nextRevision } : {}),
       doneWhenSnapshot: doneWhen,

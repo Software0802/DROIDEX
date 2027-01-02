@@ -611,8 +611,12 @@ export const SessionRow = memo(function SessionRow({
               <span className="ml-1 flex shrink-0 items-center gap-2">
                 {inbox && prIcon}
                 {!(touch && isNew) && (
-                  <span className={`w-8 text-right text-caption tabular-nums ${timeTone}`}>
-                    {timeLabel}
+                  <span
+                    className={`text-right text-caption tabular-nums ${timeTone} ${
+                      remoteHostName ? 'max-w-28 truncate' : 'w-8'
+                    }`}
+                  >
+                    {remoteHostName ?? timeLabel}
                   </span>
                 )}
                 {trailingMark}

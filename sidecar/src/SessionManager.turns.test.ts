@@ -304,6 +304,39 @@ test('design turns synchronize TodoWrite and unexpected AbortErrors fail the tur
   }
 });
 
+test('a paired computer’s message is answered once: taken by the provider, or not sent', async () => {
+  const h = createSessionManagerTestContext();
+  try {
+    const provider = await createSession(h);
+    const answers = async (requestId: string, outcome: () => void) => {
+      outcome();
+      await h.handle({
+        type: 'session.send',
+        appSessionId: 'provider-1',
+        text: requestId,
+        requestId,
+        announce: true,
+      });
+      await h.waitForIdle();
+      return h.events.flatMap((event) =>
+        'requestId' in event && event.requestId === requestId
+          ? [event.type === 'error' ? event.code : event.type]
+          : [],
+      );
+    };
+    assert.deepEqual(await answers('taken', () => undefined), ['session.sendAccepted']);
+    assert.deepEqual(
+      await answers('failed', () => {
+        provider.queueStreamEvents([]);
+        provider.nextStreamError = new Error('provider refused the prompt');
+      }),
+      ['session.send_failed'],
+    );
+  } finally {
+    await h.dispose();
+  }
+});
+
 test('a buffered streaming tail is emitted before failed turn settlement', async () => {
   const h = createSessionManagerTestContext({ streamingCoalesceMs: 1_000 });
   try {

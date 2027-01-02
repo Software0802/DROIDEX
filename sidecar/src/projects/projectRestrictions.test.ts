@@ -233,7 +233,12 @@ test('5 insertion points block same-turn restricted actions with 0 illegal write
   });
   assert.equal(projects.effectiveRuleRevision(id), 1);
 
-  resumePrep.resolve();
+  try {
+    // Exercise the new rule after the lead has received it, beyond the delivery hold.
+    await t.waitFor(() => assert.equal(projects.isLeadStateConfirmed(id, 'lead').confirmed, true));
+  } finally {
+    resumePrep.resolve();
+  }
   await t2StartPromise;
   await runtime.flushRestrictionSaves();
 

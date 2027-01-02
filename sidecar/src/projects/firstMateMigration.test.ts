@@ -4,7 +4,11 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { MigrationInterruptedError, type MigrationStage } from '../dedicatedDir/index.js';
+import {
+  defaultProdUserDataDir,
+  MigrationInterruptedError,
+  type MigrationStage,
+} from '../dedicatedDir/index.js';
 import { createProjectCommandHandler } from './bridge.js';
 import {
   firstMateMemoryPath,
@@ -25,7 +29,7 @@ async function tempEnv(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'droidex-fm-mig-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, 'home');
-  const profileDir = join(home, 'Library', 'Application Support', 'DROIDEX');
+  const profileDir = defaultProdUserDataDir(home, process.platform, {});
   const projectsDataDir = join(profileDir, 'projects');
   const workspace = join(root, 'repo');
   await mkdir(workspace, { recursive: true });
@@ -35,7 +39,7 @@ async function tempEnv(t: TestContext) {
 
 test('legacy memory migration supports dry-run preview, private uncertain preservation, zero-downtime live work, undo, downgrade, and re-upgrade', async (t) => {
   const { home, profileDir, projectsDataDir, workspace } = await tempEnv(t);
-  const dedicatedOpts = { home, platform: 'darwin' as const, env: {}, profileDir };
+  const dedicatedOpts = { home, env: {}, profileDir };
 
   const service = await ProjectService.open(projectsDataDir, () => undefined, undefined, {
     dedicatedRoot: dedicatedOpts,
@@ -266,7 +270,7 @@ test('legacy memory migration supports dry-run preview, private uncertain preser
 
 test('migration resumes cleanly from a checkpoint before commit', async (t) => {
   const { home, profileDir, projectsDataDir, workspace } = await tempEnv(t);
-  const dedicatedOpts = { home, platform: 'darwin' as const, env: {}, profileDir };
+  const dedicatedOpts = { home, env: {}, profileDir };
 
   const service = await ProjectService.open(projectsDataDir, () => undefined, undefined, {
     dedicatedRoot: dedicatedOpts,
@@ -316,7 +320,7 @@ test('migration resumes cleanly from a checkpoint before commit', async (t) => {
 
 test('an interrupted Project migration and its undo leave another Project intact', async (t) => {
   const { home, profileDir, projectsDataDir, workspace } = await tempEnv(t);
-  const dedicatedOpts = { home, platform: 'darwin' as const, env: {}, profileDir };
+  const dedicatedOpts = { home, env: {}, profileDir };
   const service = await ProjectService.open(projectsDataDir, () => undefined, undefined, {
     dedicatedRoot: dedicatedOpts,
   });
@@ -379,7 +383,7 @@ test('an interrupted Project migration and its undo leave another Project intact
 
 test('project bridge exposes preview, run, undo, and downgrade migration commands end-to-end', async (t) => {
   const { home, profileDir, projectsDataDir, workspace } = await tempEnv(t);
-  const dedicatedOpts = { home, platform: 'darwin' as const, env: {}, profileDir };
+  const dedicatedOpts = { home, env: {}, profileDir };
   const service = await ProjectService.open(projectsDataDir, () => undefined, undefined, {
     dedicatedRoot: dedicatedOpts,
   });
@@ -460,7 +464,7 @@ test('project bridge exposes preview, run, undo, and downgrade migration command
 
 async function migratable(t: TestContext) {
   const { home, profileDir, projectsDataDir, workspace } = await tempEnv(t);
-  const dedicatedOpts = { home, platform: 'darwin' as const, env: {}, profileDir };
+  const dedicatedOpts = { home, env: {}, profileDir };
   const service = await ProjectService.open(projectsDataDir, () => undefined, undefined, {
     dedicatedRoot: dedicatedOpts,
   });

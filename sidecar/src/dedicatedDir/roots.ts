@@ -111,13 +111,15 @@ export function resolveDedicatedRoot(options: DedicatedRootOptions = {}): Dedica
   const configuredUserData = env.DROIDEX_USER_DATA_DIR?.trim()
     ? env.DROIDEX_USER_DATA_DIR
     : undefined;
-  const prodDefault = defaultProdUserDataDir(home, platform, env);
-  const profileDir =
-    options.profileDir ??
-    configuredUserData ??
-    (platform === process.platform && home === homedir() && env === process.env
+  // Without a configured profile the sidecar's own default is the production one.
+  const prodDefault =
+    !configuredUserData &&
+    platform === process.platform &&
+    home === homedir() &&
+    env === process.env
       ? droidexUserDataDir()
-      : prodDefault);
+      : defaultProdUserDataDir(home, platform, env);
+  const profileDir = options.profileDir ?? configuredUserData ?? prodDefault;
 
   const rawChannel = env.DROIDEX_PROFILE_CHANNEL?.trim().toLowerCase();
   const explicitChannel: DedicatedChannel | undefined =

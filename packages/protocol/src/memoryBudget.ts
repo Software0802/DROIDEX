@@ -1,5 +1,17 @@
 export const MEMORY_BUDGET = { global: 1500, project: 4500, total: 6000 } as const;
 
+/** Hard Unicode code-point ceiling for each Project's private `FirstMateMemory.md`. */
+export const FIRST_MATE_MEMORY_MAX_CHARS = 2000;
+
+export function normalizeFirstMateMemoryText(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
+/** Counts Unicode code points (headings, Markdown, spaces, and LF newlines all included). */
+export function countFirstMateMemoryChars(text: string): number {
+  return Array.from(normalizeFirstMateMemoryText(text)).length;
+}
+
 export const PROJECT_MEMORY_LAYERS = {
   rules: { label: 'Instructions', bytes: 2000, entries: 10 },
   leadRules: { label: 'Lead instructions', bytes: 1400, entries: 10 },

@@ -123,7 +123,9 @@ function handleEvent(event: ServerEvent): void {
     case 'project.worker.plan.result':
     case 'project.worker.diff.result':
     case 'project.detail.result':
-    case 'project.cleanup.preview.result': {
+    case 'project.cleanup.preview.result':
+    case 'project.memory_migration.preview.result':
+    case 'project.memory_migration.result': {
       const waiter = pending.get(event.requestId);
       if (!waiter) return;
       window.clearTimeout(waiter.timeout);

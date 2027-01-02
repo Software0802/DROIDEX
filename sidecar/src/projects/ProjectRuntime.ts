@@ -2224,11 +2224,13 @@ export class ProjectRuntime implements LeadPort, ProjectSessionTools {
       });
     }
     if (autoFix) return { status: 'cancelled' };
-    const { text: memory } = await readProjectStart(this.projects, projectId, 'lead');
+    const { text: memory } = await readProjectStart(this.projects, projectId, 'lead', {
+      isCurrent: ownsWake,
+    });
     if (!ownsWake()) return { status: 'cancelled' };
     // A replacement can open the plan and lead state when it needs them.
     const restarting = !owner && this.restartedLeads.has(projectId);
-    text = `${privateState(memory)}\n\n${text}`;
+    text = `${privateState(`[DROIDEX PROJECT STATE (START)]\n${memory}`)}\n\n${text}`;
     const modelId =
       lead.modelId ??
       modelChoice(

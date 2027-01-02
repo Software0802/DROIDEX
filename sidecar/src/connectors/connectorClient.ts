@@ -262,7 +262,8 @@ export function connectorProblem(label: string, error: unknown): string {
     return `${label} sends DROIDEX on to another address, which it does not follow. Connect the address it moved to.`;
   if (error instanceof StreamableHTTPError) {
     const { code = 0 } = error;
-    if (code === 403) return `${label} does not allow this with the access it was given.`;
+    if (code === 403)
+      return `${label} does not allow this with the access it was given. Check its access in settings.`;
     if (code === 404 || code === 405) return `There is no MCP server at ${label}’s address.`;
     return `${label} answered with an error${code > 0 ? ` (${String(code)})` : ''}. Try again later.`;
   }
@@ -275,6 +276,8 @@ export function connectorProblem(label: string, error: unknown): string {
     return `${label}’s certificate could not be verified. Check the server’s certificate.`;
   if (code === 'ECONNREFUSED')
     return `${label} could not be reached: the connection was refused. Check that the server is running and its address is correct.`;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH')
+    return `${label} could not be reached. Check the address and connection, then try again.`;
   if (
     code === 'ETIMEDOUT' ||
     code === 'UND_ERR_CONNECT_TIMEOUT' ||

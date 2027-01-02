@@ -1,0 +1,20 @@
+import { writeFile } from 'node:fs/promises';
+import test from 'node:test';
+
+import { project } from '../testing/leadToolFixture.js';
+import { readProjectContext } from './projectStartPack.js';
+
+test('dump the walkthrough context', async (t) => {
+  const p = await project(t);
+  const note = async (name: string, by: string, body: string) => {
+    await p.service.writeFile(p.id, `notes/${name}.md`, `by ${by}, 5:00 PM\n\n${body}\n`);
+  };
+  await note('dependency', '修复账单导出', '# 检查依赖时漏了类型导入\n\n导出流程改用新的收据类型后，漏了测试文件里的类型导入。增量检查使用了之前的编译缓存，等到干净构建才报告错误。\n\n补齐类型导入后，从干净工作区重跑了类型检查。接手时可以先用同样的方式检查，再验证 A4 和 US Letter 两种导出尺寸。');
+  await note('note-2', '优化收据预览', '在低速网络下重复打开同一份收据时，浏览器应保留当前预览和下载进度。模拟慢速连接，依次打开同一份收据的预览和下载。');
+  await note('note-3', '验证访客链接', 'Use seeded receipts when testing guest links. Check the invoice and receipt from a signed-out browser.');
+  await note('note-4', '记录试用反馈', '');
+  await note('expiry', '验证访客链接', '# 共享链接在 24 小时后过期\n\n访客链接默认在 24 小时后过期。测试时使用带过期时间的虚构账单。');
+  await note('release', '整理发版说明', '# Keep release notes to three bullets\n\nSummarize the change, the verification, and any open follow-up.');
+  await p.service.pinNote(p.id, 'notes/dependency.md', true);
+  await writeFile(process.env.T148_OUT ?? '', JSON.stringify(await readProjectContext(p.service, p.id), null, 2));
+});

@@ -1,0 +1,13 @@
+import test from 'node:test';
+
+import { project } from '../testing/leadToolFixture.js';
+import { readProjectContext } from './zzBase.js';
+
+test('payload size', async (t) => {
+  const p = await project(t);
+  const body = '导出流程改用新的收据类型后，漏了测试文件里的类型导入。增量检查使用了之前的编译缓存。'.repeat(8);
+  for (let i = 0; i < 330; i++)
+    await p.service.writeFile(p.id, `notes/n-${String(i)}.md`, `by T1 (Codex), 5:00 PM\n\n${body}\n`);
+  const json = JSON.stringify(await readProjectContext(p.service, p.id));
+  console.log('PAYLOAD', Buffer.byteLength(json));
+});

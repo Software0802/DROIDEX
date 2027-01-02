@@ -623,7 +623,7 @@ test('a worker that crashes twice retries once, then a stronger model takes over
 
 test('running out of allowance continues once in the same checkout even if the old session reports another failure', async (t) => {
   const p = await twoHarnessProject(t, { named: false });
-  const { h, runtime, call, first, worker, workerTools, record } = p;
+  const { h, runtime, projects, id, call, first, worker, workerTools, record } = p;
   const before = worker('T1');
   const { appSessionId, worktree, branch } = before;
   assert.ok(appSessionId && worktree && branch);
@@ -631,9 +631,22 @@ test('running out of allowance continues once in the same checkout even if the o
   assert.ok(old);
   const path = join(worktree, 'CHANGELOG.md');
   await writeFile(path, 'Uncommitted release notes');
-  await (
-    await workerTools(appSessionId)
-  )('report', { status: 'working', summary: 'Drafted release notes.' });
+  const previousCall = await workerTools(appSessionId);
+  await previousCall('report', { status: 'working', summary: 'Drafted release notes.' });
+  const beforeTakeover = await projects.readHandoff(id, 'T1', before.id);
+  assert.ok(beforeTakeover);
+  const chats = h.manager.chatLaunches;
+  const open = chats.open.bind(chats);
+  let unconfirmed: string | undefined;
+  const confirm = deferred();
+  t.mock.method(chats, 'open', async (...args: Parameters<typeof open>) => {
+    const result = await open(...args);
+    if (args[0].project?.role === 'worker' && result?.receipt.status === 'accepted') {
+      unconfirmed = result.session.appSessionId;
+      await confirm.promise;
+    }
+    return result;
+  });
   const successor = new FakeFactorySession('worker-continued', {}, h.calls);
   const close = first.deferNextClose();
   h.runtime.createQueue.push(successor);
@@ -647,13 +660,41 @@ test('running out of allowance continues once in the same checkout even if the o
   } finally {
     close.resolve();
   }
+  let firstReport: Promise<PromiseSettledResult<string>[]> | undefined;
+  try {
+    await t.waitFor(() => assert.ok(unconfirmed), { timeout: 6000 });
+    assert.ok(worker('T1').pendingStart);
+    const currentCall = await workerTools(unconfirmed);
+    firstReport = Promise.allSettled([
+      currentCall('report', { status: 'working', summary: 'Continued the release notes.' }),
+    ]);
+    await previousCall(
+      'report',
+      { status: 'working', summary: 'Late report from Codex.' },
+      /no longer the worker/,
+    );
+    await previousCall(
+      'ask',
+      { kind: 'blocker', question: 'A late question from Codex?', options: [] },
+      /no longer the worker/,
+    );
+    assert.equal(
+      (await projects.readHandoff(id, 'T1', before.id))?.version,
+      beforeTakeover.version,
+    );
+    runtime.observe({ type: 'error', appSessionId, message: 'Codex exited with code 1' });
+    runtime.observe({
+      type: 'session.updated',
+      session: { ...old, phase: 'failed', streaming: false },
+    });
+  } finally {
+    confirm.resolve();
+  }
+  const [report] = await firstReport;
+  if (report.status === 'rejected') throw report.reason;
+  assert.match(report.value, /"sent":false/);
   await successor.waitForPrompts(1);
   await t.waitFor(() => assert.equal(worker('T1').pendingStart, undefined));
-  runtime.observe({ type: 'error', appSessionId, message: 'Codex exited with code 1' });
-  runtime.observe({
-    type: 'session.updated',
-    session: { ...old, phase: 'failed', streaming: false },
-  });
   await h.waitForIdle();
   const current = worker('T1');
   assert.equal(current.id, before.id);
@@ -662,9 +703,14 @@ test('running out of allowance continues once in the same checkout even if the o
   assert.equal(current.harness, 'droid');
   assert.equal(current.crashRetried, undefined);
   assert.equal(current.reworks, undefined);
+  assert.equal(current.pendingQuestion, undefined);
   assert.equal(h.manager.isSessionLive(appSessionId), false);
   assert.equal(h.runtime.createCalls.length, opened + 1);
   assert.equal(await readFile(path, 'utf8'), 'Uncommitted release notes');
+  assert.match(
+    (await projects.readHandoff(id, 'T1', current.id))?.content ?? '',
+    /Continued the release notes\./,
+  );
   assert.equal(record().tasks[0].workers.length, 1);
   assert.match(record().dispatch?.routes[current.id]?.modelWhy ?? '', /Codex ran out of allowance/);
   assert.deepEqual(record().waiting, []);

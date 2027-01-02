@@ -273,11 +273,11 @@ test('Windows returns from a task design by keyboard', async () => {
       await prompt.focus();
       await page.keyboard.press('Escape');
       await expect(board).toBeVisible();
-      const picker = page.getByRole('button', { name: 'Canvas. Open the canvas picker' });
+      const picker = page.getByRole('button', { name: 'Zoom options' });
       await picker.click();
-      await expect(page.getByRole('menu', { name: 'Canvas' })).toBeVisible();
+      await expect(page.getByRole('menu', { name: 'Zoom' })).toBeVisible();
       await page.keyboard.press('Escape');
-      await expect(page.getByRole('menu', { name: 'Canvas' })).toHaveCount(0);
+      await expect(page.getByRole('menu', { name: 'Zoom' })).toHaveCount(0);
       await expect(board).toBeVisible();
       const frame = page.locator('[data-frame-header]').first();
       await frame.focus();

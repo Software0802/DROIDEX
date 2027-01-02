@@ -295,6 +295,8 @@ function allowanceText({ harness, allowance }: Pick<Offering, 'harness' | 'allow
     allowance.expiresAt !== undefined && allowance.expiresAt !== resetsAt
       ? `, unused allowance resets ${localTime(allowance.expiresAt)}`
       : '';
+  if (allowance.spent && left !== undefined && left > 0)
+    return `${String(Math.round(left))}% of ${names[harness]} left, kept for the lead${reset}`;
   if (allowance.spent) return `${names[harness]} allowance spent${reset}`;
   if (band === 'credits') return `${names[harness]} allowance spent, running on extra usage`;
   if (left === undefined) return `No ${names[harness]} allowance reading`;

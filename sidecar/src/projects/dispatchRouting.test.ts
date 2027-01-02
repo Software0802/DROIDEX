@@ -115,6 +115,29 @@ test('a named model waits for its allowance and is never swapped', () => {
   );
 });
 
+test('a reserved lead allowance and a spent allowance have different reasons', () => {
+  const reset = now + HOUR;
+  const route = (left: number) =>
+    routeWork({
+      shape: { kind: 'operation' },
+      settings: { own: true, levels: { ...levels, medium: ['claude/small', 'codex/middle'] } },
+      offerings: [
+        offering('claude/small', { ...spentUntil(reset), left }),
+        offering('codex/middle'),
+      ],
+    });
+  const reserved = route(7);
+  const spent = route(0);
+  assert.equal(picked(reserved), 'codex/middle');
+  assert.equal(picked(spent), 'codex/middle');
+  assert.ok(reserved.chosen && spent.chosen);
+  assert.match(
+    reserved.route.others[0]?.why ?? '',
+    /7% of Claude Code left, kept for the lead, resets/,
+  );
+  assert.match(spent.route.others[0]?.why ?? '', /Claude Code allowance spent, resets/);
+});
+
 test('within a level the allowance band decides, then what would go unused, then the newer version', () => {
   const place = (...offerings: Offering[]) =>
     picked(

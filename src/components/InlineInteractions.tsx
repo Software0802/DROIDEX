@@ -40,7 +40,13 @@ export default function InlineInteractions({
   const pending = useStoreSelector((current) => {
     if (!appSessionId) return false;
     if (remoteSession) {
-      return current.remoteSessions[appSessionId]?.awaitingHostApproval === true;
+      const remote = current.remoteSessions[appSessionId];
+      const hostLink = remote ? current.remoteHosts[remote.hostPin] : undefined;
+      return (
+        remote?.awaitingHostApproval === true ||
+        Boolean(hostLink && hostLink.status !== 'connected') ||
+        Boolean(current.remoteUnconfirmed[appSessionId]?.length)
+      );
     }
     return (
       Boolean(current.pendingPermissions[appSessionId]?.length) ||

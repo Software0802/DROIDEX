@@ -209,3 +209,80 @@ test('revoking a viewed remote session or switching hosts returns cleanly to New
   assert.ok(state.sessions[remoteIdB]);
   assert.equal(state.remoteSessions[remoteIdB]?.hostName, 'Windows-B');
 });
+
+test('transient host offline preserves remote session and draft while tracking unconfirmed messages without pruning', () => {
+  const remoteId = makeRemoteSessionId(HOST_PIN_A, 'win-chat-offline');
+  const draftKey = composerDraftKey(remoteId, null)!;
+
+  let state = reducer(initialState, {
+    type: 'REMOTE_HOSTS_SESSIONS_SYNC',
+    hostSessions: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        sessions: [sharedSummary('win-chat-offline')],
+      },
+    ],
+  });
+  state = reducer(state, { type: 'SET_ACTIVE_SESSION', id: remoteId });
+  state = reducer(state, {
+    type: 'COMPOSER_EDIT',
+    key: draftKey,
+    update: () => ({ text: '断线期间保留的草稿内容' }),
+  });
+
+  // Host goes offline / sleeping -> session, active selection, and draft all remain intact.
+  state = reducer(state, {
+    type: 'REMOTE_HOSTS_STATE_SYNC',
+    hosts: [
+      {
+        hostPin: HOST_PIN_A,
+        hostName: 'Windows-A',
+        endpoint: 'http://127.0.0.1:4205',
+        pairedAt: 1_000,
+        lastConnectedAt: 2_000,
+        status: 'disconnected',
+        reconnecting: true,
+        reconnectAttempt: 2,
+        offlineReason: 'sleeping',
+        offlineAt: 3_000,
+      },
+    ],
+  });
+
+  assert.equal(state.activeAppSessionId, remoteId);
+  assert.equal(state.composerDrafts[draftKey]?.text, '断线期间保留的草稿内容');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.status, 'disconnected');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.offlineReason, 'sleeping');
+  assert.equal(state.remoteHosts[HOST_PIN_A]?.reconnecting, true);
+
+  // Add unconfirmed message -> update checking/unknown -> remove on claim or dismiss.
+  state = reducer(state, {
+    type: 'REMOTE_UNCONFIRMED_ADD',
+    scopedId: remoteId,
+    item: {
+      clientMessageId: 'msg-unc-1',
+      contentHash: 'a'.repeat(64),
+      text: '需要确认是否执行的消息',
+      sentAt: 3_100,
+      state: 'unconfirmed',
+      reason: 'disconnected',
+    },
+  });
+  assert.equal(state.remoteUnconfirmed[remoteId]?.length, 1);
+
+  state = reducer(state, {
+    type: 'REMOTE_UNCONFIRMED_UPDATE',
+    scopedId: remoteId,
+    clientMessageId: 'msg-unc-1',
+    patch: { state: 'unconfirmed', reason: 'unknown' },
+  });
+  assert.equal(state.remoteUnconfirmed[remoteId]?.[0]?.reason, 'unknown');
+
+  state = reducer(state, {
+    type: 'REMOTE_UNCONFIRMED_REMOVE',
+    scopedId: remoteId,
+    clientMessageId: 'msg-unc-1',
+  });
+  assert.equal(state.remoteUnconfirmed[remoteId], undefined);
+});

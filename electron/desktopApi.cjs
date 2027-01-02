@@ -135,23 +135,45 @@ function createDesktopApi({ invoke, on }) {
         ...(options?.cursor !== undefined ? { cursor: options.cursor } : {}),
         ...(options?.limit !== undefined ? { limit: options.limit } : {}),
       }),
-    subscribeComputerRemoteSession: (hostPin, appSessionId, afterSeq) =>
+    subscribeComputerRemoteSession: (hostPin, appSessionId, cursor) =>
       invoke('computer-remote-session-subscribe', {
         hostPin,
         appSessionId,
-        ...(afterSeq !== undefined ? { afterSeq } : {}),
+        ...(typeof cursor === 'number'
+          ? { afterSeq: cursor }
+          : cursor && typeof cursor === 'object'
+            ? {
+                ...(cursor.afterSeq !== undefined ? { afterSeq: cursor.afterSeq } : {}),
+                ...(cursor.generation !== undefined ? { generation: cursor.generation } : {}),
+              }
+            : {}),
       }),
     unsubscribeComputerRemoteSession: (hostPin, appSessionId) =>
       invoke('computer-remote-session-unsubscribe', { hostPin, appSessionId }),
-    sendComputerRemoteMessage: (hostPin, appSessionId, text, clientMessageId) =>
+    sendComputerRemoteMessage: (hostPin, appSessionId, text, clientMessageId, contentHash) =>
       invoke('computer-remote-session-send', {
         hostPin,
+        appSessionId,
+        text,
+        ...(clientMessageId !== undefined ? { clientMessageId } : {}),
+        ...(contentHash !== undefined ? { contentHash } : {}),
+      }),
+    queryComputerRemoteMessageStatus: (hostPin, appSessionId, clientMessageId, contentHash) =>
+      invoke('computer-remote-session-message-status', {
+        hostPin,
+        appSessionId,
+        clientMessageId,
+        ...(contentHash !== undefined ? { contentHash } : {}),
+      }),
+    sendComputerRemoteHostMessage: (appSessionId, text, clientMessageId) =>
+      invoke('computer-remote-host-send', {
         appSessionId,
         text,
         ...(clientMessageId !== undefined ? { clientMessageId } : {}),
       }),
     onComputerRemoteSessions: (handler) => on('computer-remote-sessions-changed', handler),
     onComputerRemoteSessionEvent: (handler) => on('computer-remote-session-event', handler),
+    onComputerRemoteSessionResync: (handler) => on('computer-remote-session-resync', handler),
     onComputerRemoteSessionRevoked: (handler) => on('computer-remote-session-revoked', handler),
     getRemoteSessionPolicy: () => invoke('computer-remote-policy-get'),
     setRemoteSessionShared: (appSessionId, enabled) =>

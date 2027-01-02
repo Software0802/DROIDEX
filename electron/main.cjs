@@ -457,6 +457,10 @@ const computerRemote = createComputerRemote({
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-session-event', envelope);
   },
+  sessionResync: (resync) => {
+    if (isWindowUsable(getMainWindow()))
+      getMainWindow().webContents.send('computer-remote-session-resync', resync);
+  },
   sessionRevoked: (revoked) => {
     if (isWindowUsable(getMainWindow()))
       getMainWindow().webContents.send('computer-remote-session-revoked', revoked);

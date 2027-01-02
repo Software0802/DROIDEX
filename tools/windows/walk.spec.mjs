@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { passWelcome } from '../linux/app.mjs';
 import { prepareWalkCodex } from './walk-codex.mjs';
+import { prepareBotAutomationCodex } from './bot-automation-codex.mjs';
 
 const project = 'Windows Project walkthrough';
 const task = 'Write the walkthrough note';
@@ -186,6 +187,104 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
           : undefined,
       })), null, 2,
     ));
+    await app.close();
+  }
+});
+
+test('a scheduled Bot automation receives only its own memory', async () => {
+  test.setTimeout(300_000);
+  const testInfo = test.info();
+  const scratch = mkdtempSync(join(tmpdir(), 'DROIDEX-bot-automation-'));
+  const repo = join(scratch, 'repo');
+  const home = join(scratch, 'codex');
+  const profile = join(scratch, 'profile');
+  const appData = join(scratch, 'appdata');
+  const localAppData = join(scratch, 'local-appdata');
+  mkdirSync(appData);
+  mkdirSync(localAppData);
+  const shim = prepareWalkCodex(home, repo);
+  prepareBotAutomationCodex(home);
+  git(repo, 'init', '-b', 'main');
+  git(repo, 'config', 'user.name', 'Synthetic walkthrough');
+  git(repo, 'config', 'user.email', 'walkthrough@example.invalid');
+  git(repo, 'commit', '--allow-empty', '-m', 'Initial synthetic repository');
+
+  const app = await electron.launch({
+    args: [resolve('electron/main.cjs')],
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: appData,
+      LOCALAPPDATA: localAppData,
+      CODEX_HOME: join(home, 'synthetic-user'),
+      CODEX_PATH: shim,
+      DROIDEX_USER_DATA_DIR: profile,
+      DROIDEX_WINDOWS_CODEX_HOME: home,
+      DROIDEX_WINDOWS_CODEX_OFFLINE: '1',
+      BRIDGE_PORT: '0',
+    },
+  });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(30_000);
+  const click = (role, name) => page.getByRole(role, { name, exact: true }).click();
+  const successful = (tool) => recorded(home).some((entry) => entry.tool === tool && entry.result?.success);
+  try {
+    await passWelcome(page);
+    await page.evaluate(() => {
+      for (const card of ['bot-welcome', 'bot', 'sign-ins', 'suggestions', 'remote-launch'])
+        localStorage.setItem(`droid-sidebar-card-seen:${card}`, '1');
+    });
+    await page.reload();
+
+    await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+    const projectDialog = page.getByRole('dialog');
+    await projectDialog.getByRole('textbox').first().fill('Synthetic isolation project');
+    await projectDialog.getByPlaceholder('/path/to/repository').fill(repo);
+    await projectDialog.getByLabel('Goal').fill('SYNTHETIC_PROJECT_SEED');
+    await click('button', 'Create project');
+    await expect.poll(() => successful('remember'), { timeout: 60_000 }).toBe(true);
+
+    await page.getByRole('button', { name: /^Bots(?:,|$)/ }).click();
+    await click('button', 'Skip setup');
+    await click('button', 'New bot');
+    const botDialog = page.getByRole('dialog', { name: 'New bot' });
+    await botDialog.getByPlaceholder('Support Bot').fill('Synthetic B');
+    await botDialog.getByPlaceholder('What it does, in a sentence or two.').fill('Synthetic B role');
+    await botDialog.getByRole('button', { name: 'Create bot' }).click();
+    await click('button', 'Skip setup');
+    const send = async (name, text) => {
+      await page.getByRole('textbox', { name: `Message ${name}` }).fill(text);
+      await click('button', 'Send');
+    };
+    await send('Synthetic B', 'SYNTHETIC_SEED_B');
+    await expect.poll(() => successful('memory_save')).toBe(true);
+    await page.getByRole('region', { name: 'Bots' }).getByRole('button', { name: /^Bot(?:\s|$)/ }).first().click();
+    await send('Bot', 'SYNTHETIC_SEED_A');
+    await expect.poll(() => recorded(home).filter((entry) => entry.tool === 'memory_save' && entry.result?.success).length).toBe(2);
+    await expect.poll(() => successful('automation_create')).toBe(true);
+
+    await page.getByTestId('automations-nav').click();
+    await expect(page.getByText('Synthetic Bot automation', { exact: true })).toBeVisible();
+    await expect.poll(() => recorded(home).find((entry) => entry.text?.includes('SYNTHETIC_AUTOMATION_EXECUTE')), {
+      timeout: 100_000,
+    }).toBeTruthy();
+    const entries = recorded(home);
+    const turn = entries.find((entry) => entry.text?.includes('SYNTHETIC_AUTOMATION_EXECUTE'));
+    const opened = entries.find((entry) => entry.threadId === turn.turn && entry.botAutomationOpen);
+    expect(opened?.botAutomationOpen).toContain('SYNTHETIC_A_MEMORY');
+    expect(opened?.botAutomationOpen).not.toContain('SYNTHETIC_B_MEMORY');
+    expect(opened?.botAutomationOpen).not.toContain('SYNTHETIC_PROJECT_MEMORY');
+    writeFileSync(testInfo.outputPath('bot-automation-result.json'), JSON.stringify({
+      projectMemorySaved: true,
+      otherBotMemorySaved: true,
+      automationCreated: true,
+      scheduledTurnObserved: true,
+      ownMemoryPresent: true,
+      otherBotMemoryPresent: false,
+      projectMemoryPresent: false,
+    }, null, 2));
+  } finally {
     await app.close();
   }
 });

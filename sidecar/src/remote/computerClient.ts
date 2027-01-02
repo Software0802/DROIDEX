@@ -265,11 +265,12 @@ export async function createComputerRemoteClient(options: {
     if (reconnectTimers.has(hostPin)) return;
 
     const attempt = reconnectAttempts.get(hostPin) ?? 0;
-    const delayMs = Math.min(
-      reconnectMaxDelayMs,
-      reconnectBaseDelayMs * 2 ** Math.min(attempt, 10),
-    );
     const prev = hostStatuses.get(hostPin);
+    // A computer that said why it is leaving can still answer for a few seconds.
+    // Reconnecting then would lose the reason just before it goes.
+    const delayMs = prev?.offlineReason
+      ? reconnectMaxDelayMs
+      : Math.min(reconnectMaxDelayMs, reconnectBaseDelayMs * 2 ** Math.min(attempt, 10));
     hostStatuses.set(hostPin, {
       ...prev,
       status: prev?.status ?? 'disconnected',

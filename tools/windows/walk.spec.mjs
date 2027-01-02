@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { passWelcome } from '../linux/app.mjs';
+import { passWelcome, settle } from '../linux/app.mjs';
+import { clickOnScreen } from './nativeWindowsEvents.cjs';
 import { prepareWalkCodex } from './walk-codex.mjs';
 
 const project = 'Windows Project walkthrough';
@@ -28,6 +29,26 @@ function recorded(home) {
 
 function terminal(page) {
   return { input: page.locator('.xterm-helper-textarea'), screen: page.locator('.xterm-rows') };
+}
+
+// Keeps hold of the tray the app makes for itself, and of what its menu says.
+function watchTray(app) {
+  return app.evaluate(({ Tray }) => {
+    const { setContextMenu } = Tray.prototype;
+    Tray.prototype.setContextMenu = function (menu) {
+      globalThis.shownTray = { icon: this, labels: menu.items.map(({ label }) => label) };
+      return setContextMenu.call(this, menu);
+    };
+  });
+}
+
+// Opening the menu stands in for the right click on the icon; the rest is the app's own.
+async function pickFromTray(app, text, picture) {
+  const pid = await app.evaluate(() => process.pid);
+  await Promise.all([
+    app.evaluate(() => globalThis.shownTray.icon.popUpContextMenu()),
+    clickOnScreen(pid, text, picture),
+  ]);
 }
 
 test('Windows opens, edits, commits and reopens a real Project', async () => {
@@ -120,6 +141,56 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       await shot('3-terminal-interrupt');
     });
 
+    await test.step('keep the terminal running while the window is closed, and come back to it', async () => {
+      await click('button', 'Settings');
+      await click('button', 'Remote');
+      const keepRunning = page.getByRole('switch', { name: 'Keep running when the window closes' });
+      await expect(keepRunning).toHaveAttribute('aria-checked', 'false');
+      await expect(page.getByRole('switch', { name: 'Start DROIDEX at login' })).toBeDisabled();
+      const whyNot = page.getByText('Only the installed app can start at login.');
+      await expect(whyNot).toBeVisible();
+      await watchTray(app);
+      await keepRunning.click();
+      await expect(keepRunning).toHaveAttribute('aria-checked', 'true');
+      for (const theme of ['Light', 'Dark']) {
+        await click('button', 'Appearance');
+        await click('button', theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
+        await click('button', 'Remote');
+        await whyNot.scrollIntoViewIfNeeded();
+        await settle(page);
+        await shot(`3-availability-${theme.toLowerCase()}`);
+      }
+      await click('button', 'Back to app');
+
+      const isVisible = () =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()));
+      const { input, screen } = terminal(page);
+      const marker = `droidex-while-closed-${process.pid}`;
+      await input.pressSequentially(
+        `node -e "setTimeout(()=>{console.log(6*7+'-while-closed');require('fs').writeFileSync(require('os').tmpdir()+'/${marker}','')},4000)"`,
+      );
+      await input.press('Enter');
+      const bridge = await page.evaluate(() => window.droidex.bridgeInfo());
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+      await expect.poll(isVisible).toEqual([false]);
+      await expect.poll(() => existsSync(join(tmpdir(), marker)), { timeout: 30_000 }).toBe(true);
+      expect(await isVisible()).toEqual([false]);
+      // Starting DROIDEX again is how it comes back without the tray.
+      execFileSync(await app.evaluate(() => process.execPath), [resolve('electron/main.cjs')], {
+        env: { ...process.env, DROIDEX_USER_DATA_DIR: profile },
+        timeout: 30_000,
+        windowsHide: true,
+      });
+      await expect.poll(isVisible).toEqual([true]);
+      await expect(screen.locator('> div').filter({ hasText: /^42-while-closed\s*$/ })).toHaveCount(1);
+      expect(await page.evaluate(() => window.droidex.bridgeInfo())).toEqual(bridge);
+      await shot('3-back-from-the-tray');
+      await pickFromTray(app, 'Remote settings', testInfo.outputPath('3-tray-menu.png'));
+      await expect(keepRunning).toBeVisible();
+      await click('button', 'Back to app');
+    });
+
     await test.step('create a Project and let its worker write in its branch', async () => {
       await page.getByRole('button', { name: 'New project', exact: true }).first().click();
       const dialog = page.getByRole('dialog');
@@ -188,6 +259,58 @@ test('Windows opens, edits, commits and reopens a real Project', async () => {
       })), null, 2,
     ));
     await app.close();
+  }
+});
+
+test('Windows asks in its own dialog before the tray ends remote access', async () => {
+  const testInfo = test.info();
+  const app = await electron.launch({
+    args: [resolve('electron/main.cjs')],
+    env: {
+      ...process.env,
+      DROIDEX_USER_DATA_DIR: mkdtempSync(join(tmpdir(), 'DROIDEX 托盘走查-')),
+      BRIDGE_PORT: '0',
+    },
+  });
+  let isOpen = true;
+  app.once('close', () => {
+    isOpen = false;
+  });
+  const pid = await app.evaluate(() => process.pid);
+  mkdirSync(testInfo.outputDir, { recursive: true });
+  const isVisible = () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()));
+  const quitFromTray = async (answer) => {
+    const picture = (name) => testInfo.outputPath(`${answer}-${name}.png`);
+    await pickFromTray(app, 'Quit DROIDEX', picture('tray-menu'));
+    await clickOnScreen(pid, answer, picture('question'));
+  };
+  try {
+    const page = await app.firstWindow();
+    await watchTray(app);
+    // Quitting asks about agents instead while the sidecar cannot say that none is working.
+    await page.evaluate(() => window.droidex.bridgeInfo());
+    await page.evaluate(() => window.droidex.setComputerRemoteEnabled({ enabled: true }));
+    await expect.poll(() => app.evaluate(() => globalThis.shownTray?.labels)).toEqual([
+      'DROIDEX',
+      'Remote host running',
+      expect.stringMatching(/ · Signed in to Windows$/),
+      '',
+      'Open DROIDEX',
+      'Remote settings',
+      'Quit DROIDEX',
+    ]);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await expect.poll(isVisible).toEqual([false]);
+
+    await quitFromTray('Cancel');
+    await expect.poll(isVisible).toEqual([true]);
+    expect(await page.evaluate(async () => (await window.droidex.getComputerRemoteState()).status)).toBe('listening');
+
+    await quitFromTray('Quit');
+    await expect.poll(() => isOpen).toBe(false);
+  } finally {
+    if (isOpen) process.kill(pid);
   }
 });
 

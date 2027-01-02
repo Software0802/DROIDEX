@@ -9,15 +9,17 @@ function harness({
   working,
   reminders: left,
   answer = 0,
-  window = {},
+  window = { isVisible: () => true },
   closeSimulators = () => {},
   unsaved = [],
   isRestarting = false,
   platform = 'darwin',
   hasTrayIcon = false,
+  stopsRemoteAccess = false,
 }) {
   const calls = [];
   const dialogs = [];
+  const parents = [];
   const stopped = Promise.withResolvers();
   const app = new EventEmitter();
   app.getName = () => 'DROIDEX';
@@ -57,11 +59,13 @@ function harness({
     dialog: {
       showMessageBox: async (...args) => {
         dialogs.push(args.at(-1).message);
+        parents.push(args.length > 1);
         return { response: answer };
       },
     },
     platform,
     hasTrayIcon: () => hasTrayIcon,
+    stopsRemoteAccess: () => stopsRemoteAccess,
     sidecar,
     getMainWindow: () => window,
     openMainWindow: async () => calls.push('open window'),
@@ -73,7 +77,15 @@ function harness({
     closeServices: () => calls.push('close services'),
     logError: () => {},
   });
-  return { app, sidecar, calls, dialogs, confirmRestart, finishStop: () => stopped.resolve() };
+  return {
+    app,
+    sidecar,
+    calls,
+    dialogs,
+    parents,
+    confirmRestart,
+    finishStop: () => stopped.resolve(),
+  };
 }
 
 test('quitting while agents work asks first, and Cancel leaves the app and its sidecar running', async () => {
@@ -178,6 +190,24 @@ test('closing the last window on Linux quits, unless a top bar icon keeps it run
     // Behind an icon the idle sidecar stays, for Bot, Projects and the phone.
     if (hasTrayIcon) assert.deepEqual(calls, []);
   }
+});
+
+test('quitting a Windows host from its tray asks once, on its own, before remote access stops', async () => {
+  const idle = harness({
+    working: 0,
+    window: { isVisible: () => false },
+    stopsRemoteAccess: true,
+  });
+  idle.app.quit();
+  await settle();
+  assert.deepEqual(idle.dialogs, ['Quit and stop remote access?']);
+  assert.deepEqual(idle.parents, [false], 'a question held by a hidden window could stay unseen');
+  assert.ok(!idle.calls.includes('stop sidecar'));
+
+  const working = harness({ working: 1, answer: 1, stopsRemoteAccess: true });
+  working.app.quit();
+  await settle();
+  assert.deepEqual(working.dialogs, ['An agent is still working']);
 });
 
 test('a reminder still to come asks before DROIDEX closes, by a quit or by its last window', async () => {

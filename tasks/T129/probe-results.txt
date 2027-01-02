@@ -1,0 +1,44 @@
+(node:80047) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:80718) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ records all three wake paths and verifies explicit recovery (6722.298416ms)
+ℹ first attempt: Synthetic one-shot thread/start failure, capacity kicks=1, lead unbound, waiting=0
+ℹ Codex probe after failure: ready, default=probe-model
+ℹ project.message ok: launches=1, turns=0, inbox=message,message, waiting=0
+ℹ worker report: sent=true, HANDOFF.md saved
+ℹ report accepted: launches=1, turns=0, inbox=message,message,report, waiting=0
+ℹ timer fired: launches=1, turns=0, inbox=message,message,report,time, waiting=0
+ℹ project.lead.set ok: launches=2, turns=1, inbox=0; all four texts reached Codex
+ℹ cleanup: 3 local Codex substitute processes exited
+✖ a fresh message starts the recovered provider after one rejected launch (2353.674875ms)
+ℹ first attempt: Synthetic one-shot thread/start failure, capacity kicks=1, lead unbound, waiting=0
+ℹ Codex probe after failure: ready, default=probe-model
+ℹ cleanup: 2 local Codex substitute processes exited
+ℹ tests 2
+ℹ suites 0
+ℹ pass 1
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10142.091791
+
+✖ failing tests:
+
+test at src/projects/ProjectLeadWakeProbe.test.ts:358:1
+✖ a fresh message starts the recovered provider after one rejected launch (2353.674875ms)
+  AssertionError [ERR_ASSERTION]: A fresh message should make a second startup attempt
+
+  1 !== 2
+
+      at TestContext.<anonymous> (sidecar/src/projects/ProjectLeadWakeProbe.test.ts:365:12)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

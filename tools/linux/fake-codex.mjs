@@ -65,11 +65,12 @@ function rateLimits() {
 }
 
 // The sandbox Codex says it opened a thread with, which a Bot chat checks.
-function sandboxOf({ sandbox, permissions }) {
+function sandboxOf({ sandbox, permissions, config }) {
   const mode = sandbox ?? (permissions?.endsWith('-write') ? 'workspace-write' : 'read-only');
   if (mode === 'danger-full-access') return { type: 'dangerFullAccess' };
   if (mode === 'read-only') return { type: 'readOnly', networkAccess: false };
-  const ownFolderOnly = permissions !== undefined;
+  const ownFolderOnly =
+    permissions !== undefined || config?.['sandbox_workspace_write.exclude_slash_tmp'] === true;
   return {
     type: 'workspaceWrite',
     writableRoots: [],

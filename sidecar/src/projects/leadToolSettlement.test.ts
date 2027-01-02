@@ -432,6 +432,7 @@ test('a refused queue admission withdraws its brief', async (t) => {
   assert.deepEqual(service.leadRecord(id).tasks[3], {
     id: 'T4',
     title: 'Build T4',
+    order: 1,
     dependsOn: ['T1'],
     state: 'planned',
     workers: [],

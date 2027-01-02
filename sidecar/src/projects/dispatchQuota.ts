@@ -26,6 +26,7 @@ export interface Allowance {
   priority: number;
   /** When a spent allowance is back, else when the tightest window resets. */
   resetsAt?: number;
+  expiresAt?: number;
 }
 
 type LimitWindow = HarnessLimitRow['windows'][number];
@@ -35,8 +36,13 @@ function bounds(harness: ProviderKind, model: ModelInfo, { pool }: LimitWindow) 
     return (droidModelPool(model) === 'core') === (pool !== null && pool !== STANDARD_POOL);
   if (pool === null) return true;
   const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const name = plain(pool);
-  return name !== '' && (plain(model.id).includes(name) || plain(model.displayName).includes(name));
+  return pool
+    .split(/\band\b|\bmodels\b/i)
+    .map(plain)
+    .some(
+      (name) =>
+        name !== '' && (plain(model.id).includes(name) || plain(model.displayName).includes(name)),
+    );
 }
 
 /** Percent of the cycle still to run, or nothing when the clock cannot be read. */
@@ -72,6 +78,7 @@ export function readAllowance(row: HarnessLimitRow, model: ModelInfo, now: numbe
   let lasts = true;
   let weighted = 0;
   let cycles = 0;
+  let expiresAt: number | undefined;
   for (const window of windows) {
     const remaining = 100 - window.used_pct;
     // A window nothing was spent from has not started, so it holds nothing back.
@@ -86,6 +93,8 @@ export function readAllowance(row: HarnessLimitRow, model: ModelInfo, now: numbe
     const pace = window.used_pct === 0 ? 0 : window.used_pct / Math.max(elapsed, 0.01);
     const unused = remaining - pace * cycle.percent;
     if (unused < -FORECAST_SLACK) lasts = false;
+    if (cycle.length > 24 * HOUR && cycle.reset - now <= 12 * HOUR && unused > 0)
+      expiresAt = Math.min(expiresAt ?? Infinity, cycle.reset);
     weighted += (unused / Math.max(cycle.percent, 0.01)) * cycle.length;
     cycles += cycle.length;
   }
@@ -97,6 +106,7 @@ export function readAllowance(row: HarnessLimitRow, model: ModelInfo, now: numbe
     spent: false,
     left,
     priority,
+    ...(expiresAt !== undefined && { expiresAt }),
     ...(resetsAt !== undefined && { resetsAt }),
   };
 }

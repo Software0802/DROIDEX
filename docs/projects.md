@@ -163,12 +163,11 @@ the lead declared, and otherwise the kind of work.
 | Level     | Shown as  | Work that lands there                                | Then tries        |
 | --------- | --------- | ---------------------------------------------------- | ----------------- |
 | `premium` | On demand | only what the user asks for                          | high, medium, low |
-| `high`    | Hard      | plan, research, reproduce, review, implement and fix | medium            |
+| `high`    | Hard      | plan, research, reproduce, review, implement and fix | on demand, medium |
 | `medium`  | Normal    | operation; implement and fix on a finished basis     | high, low         |
-| `low`     | Simple    | retrieval and chore                                  | medium, high      |
+| `low`     | Simple    | retrieval and chore                                  | normal, simple, hard |
 
-Within a level, the model whose allowance has the most to spend before its reset
-goes first. Only models that a signed-in harness reports now take part. The
+Simple work first uses an allowance that would otherwise expire within 12 hours; Hard work starts with the strongest level and favors more remaining allowance. Other work keeps the existing allowance forecast order. Allowances at or below 10% are used last, and the lead’s allowance is reserved except for Simple work close to a weekly or monthly reset. Simple work uses low effort, Normal uses medium, and Hard uses the highest supported effort up to xhigh. Queued tasks follow the plan order, then arrival time. Only models that a signed-in harness reports now take part. The
 levels and their models are one file for every Project, `projects/dispatch.json`;
 it also holds the switch for the review step, which is off to begin with.
 
@@ -181,8 +180,8 @@ The starting levels follow Infinitary's list as of 31 December 2026: the
 | Level     | Starting models                                                          |
 | --------- | ------------------------------------------------------------------------ |
 | `premium` | GPT-6.3 Astra\*, Claude Fable 5.2                                        |
-| `high`    | GPT-6.2 Sol, Claude Opus 5.6\*, Gemini 4 Carbon                          |
-| `medium`  | GPT-6.1 Terra, Claude Sonnet 5.6\*, Gemini 4 Neon, Grok 4.7              |
+| `high`    | GPT-6.2 Sol, Claude Opus 5.6\*, Gemini 4 Carbon, Antigravity Claude Opus 5.5 |
+| `medium`  | GPT-6.1 Terra, Claude Sonnet 5.6\*, Gemini 4 Neon, Antigravity Claude Sonnet 5.5, Grok 4.7 |
 | `low`     | GPT-6 Luna, Claude Haiku 5.5, Gemini 4 Hydrogen                          |
 
 When a harness reports another version of one of these, its newest one takes the

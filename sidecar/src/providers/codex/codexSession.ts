@@ -58,6 +58,7 @@ import {
   codexSubsessionProfileRefusal,
   isSubsessionLaunch,
   subsessionSandboxPaths,
+  workspaceHasProtectedTree,
 } from '../../subsessionGuard.js';
 import { normalizeMcpServerName } from '../../automations/permissionPolicy.js';
 import { botServers, botToolRole, botToolSetOf } from '../../bot/botMcpServer.js';
@@ -396,7 +397,14 @@ export class CodexSession implements ProviderSession {
   // connecting, so opening needs no extra settings acknowledgement.
   async open(resumeId?: string, supportsBotProfiles = false): Promise<void> {
     const botRole = isBotRole(this.role) ? this.role : undefined;
-    if (this.subsession && !supportsBotProfiles) {
+    const windows = process.platform === 'win32';
+    // On macOS/Linux, every subsession needs Codex 0.180+ filesystem deny profiles.
+    // On Windows, Codex runs in the DROIDEX.Codex AppContainer (isolating live app data),
+    // so refuse only when POSIX deny profiles are still required (Bot child isolation or
+    // a workspace with a `sidecar/` tree that may hold protected directories).
+    const needsFilesystemProfile =
+      this.subsession && (!windows || botRole !== undefined || workspaceHasProtectedTree(this.cwd));
+    if (needsFilesystemProfile && !supportsBotProfiles) {
       throw new Error(codexSubsessionProfileRefusal(this.client.version));
     }
     this.botProfiles = !!botRole && supportsBotProfiles;
@@ -421,7 +429,6 @@ export class CodexSession implements ProviderSession {
     } else if (this.subsession) {
       await this.requireNoExecutionRules();
     }
-    const windows = process.platform === 'win32';
     const contained = windows || this.role === 'rescue' || botRole !== undefined;
     if (windows && !botRole && !this.subsession) await this.requireNoExecutionRules();
     const config = await effectiveConfig(this.client, this.cwd);

@@ -151,6 +151,17 @@ function forbiddenDirPaths(cwd: string): string[] {
   return [...roots];
 }
 
+/**
+ * Whether the workspace or its main checkout has a `sidecar/` tree that may
+ * contain held-out regression directories (never inspects `sidecar/regression`).
+ */
+export function workspaceHasProtectedTree(cwd: string): boolean {
+  const resolvedCwd = canonicalPath(cwd);
+  if (existsSync(join(resolvedCwd, 'sidecar'))) return true;
+  const mainRoot = mainCheckoutRoot(resolvedCwd);
+  return mainRoot !== undefined && existsSync(join(canonicalPath(mainRoot), 'sidecar'));
+}
+
 function standardLiveAppDataDirs(home: string): string[] {
   const dirs = [
     join(home, 'Library', 'Application Support', 'DROIDEX'),

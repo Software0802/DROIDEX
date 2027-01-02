@@ -28,6 +28,7 @@ import {
   DROID_UNMEDIATED_READ_TOOLS,
   evaluateSubsessionBlock,
   subsessionSandboxPaths,
+  workspaceHasProtectedTree,
 } from './subsessionGuard.js';
 import { collect, fakeHarness, harnessInput } from './testing/acpHarnessFixture.js';
 import { FakeFactoryRuntime } from './testing/fakeFactoryRuntime.js';
@@ -206,6 +207,18 @@ test('all 8 harnesses emit verified subsession guards or disable uninterceptable
     assert.equal(fsMap[liveData], 'deny');
     assert.equal(fsMap[':workspace_roots'], 'write');
     await guardedSession.close();
+
+    // Workspace layout detection used on Windows AppContainer without touching protected subdirectories.
+    const plainRepo = await realpath(await mkdtemp(join(tmpdir(), 'droidex-b1-plain-')));
+    const sidecarRepo = await realpath(await mkdtemp(join(tmpdir(), 'droidex-b1-sidecar-')));
+    try {
+      await mkdir(join(sidecarRepo, 'sidecar'), { recursive: true });
+      assert.equal(workspaceHasProtectedTree(plainRepo), false);
+      assert.equal(workspaceHasProtectedTree(sidecarRepo), true);
+    } finally {
+      await rm(plainRepo, { recursive: true, force: true });
+      await rm(sidecarRepo, { recursive: true, force: true });
+    }
   }
 
   // 4. Devin: disables guarded subsessions and explains why (reads/edits without asking DROIDEX).

@@ -75,27 +75,6 @@ test('Codex preserves configured instructions beside Design or worker guidance, 
     });
     sessions.push(resumed);
     await resumed.close();
-    if (process.platform === 'win32') {
-      await assert.rejects(
-        provider.create({
-          ...input,
-          sessionPurpose: 'chat',
-          projectRole: 'worker',
-          extraEnv: { DROIDEX_PORT_RANGE: '4100-4109' },
-        }),
-        /cannot enforce filesystem deny permission profiles/,
-      );
-      await assert.rejects(
-        provider.create({
-          ...input,
-          autonomy: 'high',
-          sessionPurpose: 'chat',
-          projectRole: 'rescue',
-        }),
-        /cannot enforce filesystem deny permission profiles/,
-      );
-      return;
-    }
     const worker = await provider.create({
       ...input,
       sessionPurpose: 'chat',
@@ -134,16 +113,21 @@ test('Codex preserves configured instructions beside Design or worker guidance, 
       assert.deepEqual(request.params.config, { 'mcp_servers.droidex-chats.enabled': false });
     const workerConfig = opened[2].params.config as Record<string, unknown>;
     assert.equal(workerConfig['mcp_servers.droidex-chats.enabled'], false);
-    assert.equal(workerConfig.default_permissions, 'droidex-subsession-read');
-    assert.equal(opened[2].params.permissions, 'droidex-subsession-write');
     assert.equal(opened[2].params.approvalPolicy, 'untrusted');
     assert.equal(opened[2].params.approvalsReviewer, 'user');
     const rescueConfig = opened[3].params.config as Record<string, unknown>;
     assert.equal(rescueConfig['mcp_servers.droidex-chats.enabled'], false);
     assert.equal(rescueConfig['mcp_servers.mine.enabled'], false);
-    assert.equal(opened[3].params.permissions, 'droidex-subsession-read');
     assert.equal(opened[3].params.approvalPolicy, 'never');
     assert.equal(opened[3].params.approvalsReviewer, 'user');
+    if (process.platform !== 'win32') {
+      assert.equal(workerConfig.default_permissions, 'droidex-subsession-read');
+      assert.equal(opened[2].params.permissions, 'droidex-subsession-write');
+      assert.equal(opened[3].params.permissions, 'droidex-subsession-read');
+    } else {
+      assert.equal(opened[2].params.sandbox, 'workspace-write');
+      assert.equal(opened[3].params.sandbox, 'read-only');
+    }
     assert.equal(
       opened[2].params.developerInstructions,
       `PROJECT_NATIVE_GUIDANCE_MARKER\n\n${PROJECT_WORKER_GUIDE}`,

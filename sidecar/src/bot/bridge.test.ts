@@ -138,7 +138,12 @@ async function bridgedBot(t: TestContext) {
 
 /** Answers commands on a stopped runtime, which delivers nothing, so every queued message stays countable. */
 function handlerWithoutDelivery(service: BotService, host: BotHomeHost) {
-  const runtime = new BotRuntime(service, host, undefined, noNativeRequests);
+  const stableHost: BotHomeHost = {
+    ...host,
+    homeFolder: (name, current) =>
+      current !== undefined ? Promise.resolve(current) : host.homeFolder(name, current),
+  };
+  const runtime = new BotRuntime(service, stableHost, undefined, noNativeRequests);
   runtime.stop();
   const bots = { get: () => Promise.resolve({ runtime, service }) } as unknown as Bots;
   const { handle } = createBotCommandHandler(

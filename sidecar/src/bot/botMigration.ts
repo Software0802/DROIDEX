@@ -209,7 +209,9 @@ function rewriteMigratedBotRecord(
   skillRewrites: ReadonlyMap<string, string>,
 ): BotRecord {
   const next = structuredClone(record);
-  const oldHome = item.legacyHomeDir;
+  // Only rewrite paths beneath `legacyHomeDir` when it was a DROIDEX-owned home folder;
+  // never rewrite unrelated workspaces that happen to sit under a non-owned folder like `/tmp`.
+  const oldHome = item.legacyHomeOwned ? item.legacyHomeDir : undefined;
   next.homeFolder = item.targetDir;
 
   const move = (p: string): string => {
@@ -469,7 +471,7 @@ function createBotMigrationDriver(
         const skillRewrites = new Map<string, string>();
         const migratedRelPaths = new Set<string>();
 
-        if (item.legacyHomeDir && existsSync(item.legacyHomeDir)) {
+        if (item.legacyHomeDir && item.legacyHomeOwned && existsSync(item.legacyHomeDir)) {
           const canonicalLegacyHome = canonicalPath(item.legacyHomeDir);
 
           // 1. Migrate private skills residing inside legacy home (`<legacyHome>/skills/` or pinned inside legacyHome)
@@ -529,17 +531,15 @@ function createBotMigrationDriver(
           }
 
           // 3. Migrate remaining loose regular files from owned legacyHome into `work/legacy-home/`
-          if (item.legacyHomeOwned) {
-            const allLegacyFiles = await listRegularFilesRecursive(item.legacyHomeDir);
-            for (const rel of allLegacyFiles) {
-              if (migratedRelPaths.has(rel)) continue;
-              if (rel.startsWith(`${BOT_STATE_DIR}/`) || rel.startsWith(`${BOT_STATE_DIR}\\`))
-                continue;
-              if (rel.startsWith('.git/') || rel.startsWith('.git\\') || rel === '.git') continue;
-              const dest = join(botWorkDir(stagedBotDir), 'legacy-home', rel);
-              await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
-              await copyFile(join(item.legacyHomeDir, rel), dest);
-            }
+          const allLegacyFiles = await listRegularFilesRecursive(item.legacyHomeDir);
+          for (const rel of allLegacyFiles) {
+            if (migratedRelPaths.has(rel)) continue;
+            if (rel.startsWith(`${BOT_STATE_DIR}/`) || rel.startsWith(`${BOT_STATE_DIR}\\`))
+              continue;
+            if (rel.startsWith('.git/') || rel.startsWith('.git\\') || rel === '.git') continue;
+            const dest = join(botWorkDir(stagedBotDir), 'legacy-home', rel);
+            await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
+            await copyFile(join(item.legacyHomeDir, rel), dest);
           }
         }
 
@@ -565,7 +565,9 @@ function createBotMigrationDriver(
           // Rewrite attachment paths & workspaceCwds to their final post-commit locations!
           const rewriteFinal = (p: string) => {
             let next = movedPath(p, stagedAttachDir, finalAttachDir);
-            if (item.legacyHomeDir) next = movedPath(next, item.legacyHomeDir, item.targetDir);
+            if (item.legacyHomeDir && item.legacyHomeOwned) {
+              next = movedPath(next, item.legacyHomeDir, item.targetDir);
+            }
             return next;
           };
           for (const auto of botAutoStore.automations) {

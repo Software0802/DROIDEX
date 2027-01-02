@@ -60,6 +60,8 @@ test('deriveWorkerDifficulty scores all 4 axes accurately and leaves unavailable
     { scope: 1, crossProcess: null, unknown: null, risk: null },
   );
 
+  assert.equal(deriveWorkerDifficulty({ kind: 'chore' }).risk, null);
+
   // Single exact file chore without wildcards or risk modifiers -> all 0.
   assert.deepEqual(
     deriveWorkerDifficulty({
@@ -188,7 +190,7 @@ test('upsertBenchmarkEntry deduplicates replays and updates reworked runs in pla
   );
 });
 
-test('renderModelBenchmarkMarkdown renders summary and runs with blank cells for missing fields', () => {
+test('renderModelBenchmarkMarkdown renders missing fields distinctly from zero', () => {
   const ledger: ModelBenchmarkLedger = {
     version: 1,
     projectId: 'proj-1',
@@ -225,13 +227,13 @@ test('renderModelBenchmarkMarkdown renders summary and runs with blank cells for
   assert.match(markdown, /## Runs/);
   assert.ok(
     markdown.includes(
-      '| worker | T1 · Add auth tests (W1) | 1 | 0 | 2 | 1 | codex | gpt-6.2-sol | xhigh | 2023-11-14T22:13:20.000Z | 2023-11-14T22:13:35.000Z | 2.5s | 12.5s | success | 0 |  |',
+      '| worker | T1 · Add auth tests (W1) | 1 | 0 | 2 | 1 | codex | gpt-6.2-sol | xhigh | 2023-11-14T22:13:20.000Z | 2023-11-14T22:13:35.000Z | 2.5s | 12.5s | success | 0 | — |',
     ),
   );
-  // Lead row keeps missing difficulty, model, effort, startedAt, wait, active strictly blank.
+  // Missing values are distinct from genuine zero scores and counts.
   assert.ok(
     markdown.includes(
-      '| lead | Lead · wake (report) |  |  |  |  | claude |  |  |  | 2023-11-14T22:13:40.000Z |  |  | success | 0 |  |',
+      '| lead | Lead · wake (report) | — | — | — | — | claude | — | — | — | 2023-11-14T22:13:40.000Z | — | — | success | 0 | — |',
     ),
   );
   assert.doesNotMatch(markdown, /\bnull\b|\bundefined\b/);

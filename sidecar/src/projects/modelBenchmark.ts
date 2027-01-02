@@ -368,7 +368,9 @@ export function deriveWorkerDifficulty(ctx: WorkerDifficultyContext): ModelBench
   if (explicitRisk !== undefined) {
     risk = explicitRisk;
   } else if (
-    ctx.kind === undefined &&
+    ctx.kind !== 'implement' &&
+    ctx.kind !== 'fix' &&
+    ctx.kind !== 'operation' &&
     globs.length === 0 &&
     !ctx.hadGate &&
     !ctx.hasActiveRestrictions &&
@@ -553,8 +555,8 @@ export function renderModelBenchmarkMarkdown(ledger: ModelBenchmarkLedger): stri
     `# ${MODEL_BENCHMARK_DEFAULT_TITLE}`,
     '',
     ...(projectLabel ? [`Project: ${projectLabel}`, ''] : []),
-    'Local-only automatic performance log for this Project (workers and lead). Missing fields are left blank.',
-    'Difficulty rubric (0–3 each, blank when unavailable): Scope, Cross-process, Unknown, Risk.',
+    'Local-only automatic performance log for this Project (workers and lead). Missing fields are shown as —.',
+    'Difficulty rubric (0–3 each, — when unavailable): Scope, Cross-process, Uncertainty, Risk.',
     '',
     '## Summary',
     '',
@@ -564,7 +566,7 @@ export function renderModelBenchmarkMarkdown(ledger: ModelBenchmarkLedger): stri
 
   for (const group of summaryGroups.values()) {
     lines.push(
-      `| ${group.role} | ${escapeCell(group.agent)} | ${escapeCell(group.model)} | ${escapeCell(group.effort)} | ${String(group.runs)} | ${String(group.success)} | ${String(group.failed)} | ${String(group.interrupted)} | ${String(group.reworks)} | ${formatBenchmarkDuration(sumNullable(group.waits))} | ${formatBenchmarkDuration(sumNullable(group.actives))} |`,
+      `| ${group.role} | ${escapeCell(group.agent) || '—'} | ${escapeCell(group.model) || '—'} | ${escapeCell(group.effort) || '—'} | ${String(group.runs)} | ${String(group.success)} | ${String(group.failed)} | ${String(group.interrupted)} | ${String(group.reworks)} | ${formatBenchmarkDuration(sumNullable(group.waits)) || '—'} | ${formatBenchmarkDuration(sumNullable(group.actives)) || '—'} |`,
     );
   }
 
@@ -572,7 +574,7 @@ export function renderModelBenchmarkMarkdown(ledger: ModelBenchmarkLedger): stri
     '',
     '## Runs',
     '',
-    '| Role | Task | Scope | Cross-process | Unknown | Risk | Agent | Model | Effort | Started | Ended | Wait | Active | Outcome | Reworks | Mistakes |',
+    '| Role | Task | Scope | Cross-process | Uncertainty score | Risk | Agent | Model | Effort | Started | Ended | Wait | Active | Outcome | Reworks | Mistakes |',
     '| --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- | --- | ---: | ---: | --- | ---: | --- |',
   );
 
@@ -595,7 +597,7 @@ export function renderModelBenchmarkMarkdown(ledger: ModelBenchmarkLedger): stri
       String(entry.reworkCount),
       escapeCell(entry.mistakes.join('; ')),
     ];
-    lines.push(`| ${cells.join(' | ')} |`);
+    lines.push(`| ${cells.map((cell) => cell || '—').join(' | ')} |`);
   }
 
   lines.push('');

@@ -5,13 +5,13 @@ import {
   CircleInfo,
   Clock,
   FileText,
-  Laptop,
   Lock,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   X,
   type IconComponent,
+  Monitor,
 } from '@droidex/icons';
 import { DockedCard } from '../../components/DockedCard';
 import { PickedMark } from '../../components/ui/PickedMark';
@@ -96,10 +96,12 @@ function RemoteRequests({ appSessionId }: { appSessionId: string }) {
   // A receipt holds the place until something newer is asked.
   const shown = open.length
     ? open.slice(0, 1)
-    : items
-        .filter((item) => item.settlement)
-        .sort((a, b) => (b.settlement?.settledAt ?? 0) - (a.settlement?.settledAt ?? 0))
-        .slice(0, 1);
+    : meta.awaitingHostApproval
+      ? []
+      : items
+          .filter((item) => item.settlement)
+          .sort((a, b) => (b.settlement?.settledAt ?? 0) - (a.settlement?.settledAt ?? 0))
+          .slice(0, 1);
   return (
     <AnimatePresence>
       {meta.awaitingHostApproval && (
@@ -123,7 +125,7 @@ function RemoteRequests({ appSessionId }: { appSessionId: string }) {
 function HostLine({ chat }: { chat: Chat }) {
   return (
     <p className="flex items-start gap-2 text-caption text-muted">
-      <Laptop className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
+      <Monitor className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
       <span className="min-w-0 break-words">
         {chat.meta.hostName} · {chat.project} · {chat.provider}
       </span>
@@ -184,11 +186,12 @@ function settledOutcome(chat: Chat, item: RemoteInteraction): Outcome | null {
         }
       : { icon: X, title: 'Denied', detail: `${by} ${chat.provider} skipped the ${what}.` };
   }
-  if (settlement.status !== 'settled')
+  // A question answered on the host reads as closed there: the answer was never this Mac's.
+  if (settlement.status !== 'settled' || (!approval && settlement.settledBy === 'host'))
     return {
       icon: Clock,
       title: approval ? 'Request closed' : 'Question closed on Windows',
-      detail: `This ${approval ? 'request' : 'question'} is no longer open on ${hostName}.`,
+      detail: approval ? `This request is no longer open on ${hostName}.` : '',
       warning: true,
     };
   // The host says only that it was handled, so no decision is guessed.
@@ -211,7 +214,7 @@ function Receipt({ outcome, focus }: { outcome: Outcome; focus: boolean }) {
       <StatusText icon={outcome.icon} tone={outcome.warning ? 'warning' : 'neutral'}>
         {outcome.title}
       </StatusText>
-      <p className="break-words text-body text-secondary">{outcome.detail}</p>
+      {outcome.detail && <p className="break-words text-body text-secondary">{outcome.detail}</p>}
       {outcome.path && <p className="break-words text-caption text-muted">{outcome.path}</p>}
     </div>
   );
@@ -419,6 +422,7 @@ function QuestionCard({
               <CircleInfo className="mt-0.5 size-icon-md shrink-0 text-muted" aria-hidden="true" />
               <span className="min-w-0 break-words">{question.question}</span>
             </legend>
+            {question === item.questions[0] && <HostLine chat={chat} />}
             {!outcome &&
               options.map((option) => {
                 const checked = entry.selected.includes(option.label);
@@ -462,7 +466,6 @@ function QuestionCard({
           </fieldset>
         );
       })}
-      <HostLine chat={chat} />
       {outcome && <Receipt outcome={outcome} focus={submitted} />}
       {outcome && sent === null && !item.sending && unsent && (
         <Field
@@ -498,7 +501,7 @@ function HostOnlyCard({ chat }: { chat: Chat }) {
         <Receipt
           focus={false}
           outcome={{
-            icon: Laptop,
+            icon: Monitor,
             title: 'Confirm on Windows',
             detail: `${awaitingSignIn ? 'This request opens a sign-in dialog. ' : ''}Open this session on ${hostName} and confirm there to continue.`,
             warning: true,

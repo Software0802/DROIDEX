@@ -152,14 +152,17 @@ test('a paired Mac answers a Windows chat only while Windows allows it', async (
         localStorage.setItem(`droid-sidebar-card-seen:${card}`, '1');
     }, workspaces);
     await page.reload();
+    await settings(page, 'Appearance');
+    await page.getByRole('button', { name: 'System', exact: true }).click();
+    await leave(page);
     return page;
   };
 
   const remote = (page, method, ...args) =>
     page.evaluate(([name, values]) => window.droidex[name](...values), [method, args]);
-  const settings = async (page) => {
+  const settings = async (page, section = 'Remote') => {
     await page.keyboard.press(await shortcut(page));
-    await page.getByRole('button', { name: 'Remote', exact: true }).click();
+    await page.getByRole('button', { name: section, exact: true }).click();
   };
   const leave = async (page) => {
     const search = page.getByRole('textbox', { name: 'Search settings' });
@@ -169,19 +172,15 @@ test('a paired Mac answers a Windows chat only while Windows allows it', async (
       await expect(search).toHaveCount(0, { timeout: 2_000 });
     }).toPass();
   };
-  // Each approved screen, in both looks. Setting the look on the page itself keeps
-  // a card in place, where a trip through Settings would not.
+  // Both computers follow the system's look, which each capture then sets, so a
+  // card stays where it is while the look changes around it.
   const picture = async (page, name) => {
-    const before = await page.locator('html').getAttribute('data-theme');
     for (const look of ['light', 'dark']) {
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), look);
+      await page.emulateMedia({ colorScheme: look });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', look);
       await settle(page);
-      await page.screenshot({
-        path: testInfo.outputPath(`${name}-${look}.png`),
-        animations: 'disabled',
-      });
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${look}.png`) });
     }
-    await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), before);
   };
 
   try {
@@ -331,8 +330,6 @@ test('a paired Mac answers a Windows chat only while Windows allows it', async (
       link.hold();
       await request.getByRole('button', { name: 'Approve once' }).click();
       await toggleAccess('Approval access revoked');
-      await leave(host);
-      await accessPage();
       await picture(host, 'w4-revoked');
       await leave(host);
       link.release();

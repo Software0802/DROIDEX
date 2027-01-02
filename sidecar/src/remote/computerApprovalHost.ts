@@ -343,7 +343,11 @@ interface PendingQuestionRecord {
   settlingPromise?: Promise<RemoteInteractionSettlement>;
 }
 
-type RemoteActor = { deviceId: string; deviceName: string; connectionId?: string };
+interface RemoteActor {
+  deviceId: string;
+  deviceName: string;
+  connectionId?: string;
+}
 
 interface ComputerApprovalBackend {
   respondToApproval?(
@@ -578,70 +582,6 @@ export function createComputerApprovalHost(
     }
     if (typeof raw.requestId === 'string' && raw.requestId) return raw.requestId;
     return crypto.randomUUID();
-  }
-
-  function markReplacedInternal(
-    appSessionId: string,
-    requestId: string,
-    status: 'replaced' | 'cancelled' = 'replaced',
-  ): {
-    wasOrdinaryApproval: boolean;
-    wasOrdinaryQuestion: boolean;
-    hostApprovalChanged: boolean;
-    pendingCount: number;
-  } {
-    const key = interactionKey(appSessionId, requestId);
-    const now = clock();
-    let wasOrdinaryApproval = false;
-    let wasOrdinaryQuestion = false;
-
-    const approval = pendingApprovals.get(key);
-    if (approval && approval.state === 'pending') {
-      pendingApprovals.delete(key);
-      wasOrdinaryApproval = approval.classification.tier === 'ordinary';
-      const settlement: RemoteInteractionSettlement = {
-        requestId,
-        appSessionId,
-        hostGeneration: approval.hostGeneration,
-        status,
-        settledBy: 'system',
-        decision: status,
-        settledAt: now,
-      };
-      rememberBounded(settledApprovals, key, {
-        settlement,
-        riskTier: approval.classification.tier,
-        blockReason: approval.classification.blockReason,
-      });
-    }
-
-    const question = pendingQuestions.get(key);
-    if (question && question.state === 'pending') {
-      pendingQuestions.delete(key);
-      wasOrdinaryQuestion = question.classification.tier === 'ordinary';
-      const settlement: RemoteInteractionSettlement = {
-        requestId,
-        appSessionId,
-        hostGeneration: question.hostGeneration,
-        status,
-        settledBy: 'system',
-        decision: status,
-        settledAt: now,
-      };
-      rememberBounded(settledQuestions, key, {
-        settlement,
-        riskTier: question.classification.tier,
-        blockReason: question.classification.blockReason,
-      });
-    }
-
-    const hostRemoval = removeHostOnlyId(appSessionId, requestId);
-    return {
-      wasOrdinaryApproval,
-      wasOrdinaryQuestion,
-      hostApprovalChanged: hostRemoval.removed,
-      pendingCount: hostRemoval.pendingCount,
-    };
   }
 
   function observeBackendEvent(

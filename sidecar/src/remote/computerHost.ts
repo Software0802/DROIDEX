@@ -41,7 +41,6 @@ import {
   type HostHandshake,
   type Identity,
   type LoopbackListenHost,
-  type RemoteInteractionRespondResult,
   type RemoteQuestionAnswer,
   type SecureChannel,
   type SharedSessionSummary,
@@ -305,8 +304,6 @@ export async function createComputerRemoteHost(options: {
   const peers = new Map<string, LivePeer>();
   const pending = new Map<string, PendingPairing>();
   const replayBuffers = new Map<string, SessionReplayBuffer>();
-  const pendingApprovalIds = new Map<string, Set<string>>();
-  const pendingApprovalCounts = new Map<string, number>();
   const sessionRunners = new Map<string, Promise<void>>();
   const admissions = new Map<string, Promise<unknown>>();
   const dispatching = new Map<string, { item: LedgerMessageRecord; controller: AbortController }>();
@@ -2339,7 +2336,8 @@ export function createSidecarSessionBackend(options: {
   ) => Promise<'applied' | 'unavailable' | 'rejected'>;
 }): ComputerSessionBackend {
   const knownSessions = new Map<string, SharedSessionSummary>();
-  const pendingApprovalsBySession = new Map<string, Set<string>>();
+  // What the sidecar is asking now, so a reconnect can withdraw what ended meanwhile.
+  const asked = new Map<string, Set<string>>();
   const eventListeners = new Set<(appSessionId: string, event: unknown) => void>();
   const backendResetListeners = new Set<(generation: string) => void>();
   const listWaiters = new Map<
@@ -2377,36 +2375,6 @@ export function createSidecarSessionBackend(options: {
     for (const waiter of waiters) waiter.resolve();
   }
 
-  function emitApprovalState(appSessionId: string): void {
-    const pendingCount = pendingApprovalsBySession.get(appSessionId)?.size ?? 0;
-    const summary = knownSessions.get(appSessionId);
-    if (summary) {
-      if (pendingCount > 0) summary.awaitingHostApproval = true;
-      else delete summary.awaitingHostApproval;
-    }
-    for (const listener of eventListeners) {
-      listener(appSessionId, { type: 'host.approval', pendingCount });
-    }
-  }
-
-  function addPendingApproval(appSessionId: string, requestId: string): void {
-    let set = pendingApprovalsBySession.get(appSessionId);
-    if (!set) {
-      set = new Set<string>();
-      pendingApprovalsBySession.set(appSessionId, set);
-    }
-    const before = set.size;
-    set.add(requestId);
-    if (set.size !== before) emitApprovalState(appSessionId);
-  }
-
-  function removePendingApproval(appSessionId: string, requestId: string): void {
-    const set = pendingApprovalsBySession.get(appSessionId);
-    if (!set?.delete(requestId)) return;
-    if (set.size === 0) pendingApprovalsBySession.delete(appSessionId);
-    emitApprovalState(appSessionId);
-  }
-
   function toSharedSummary(raw: Record<string, unknown>): SharedSessionSummary | null {
     if (typeof raw.appSessionId !== 'string' || !raw.appSessionId) return null;
     if (raw.sessionPurpose === 'bot') return null;
@@ -2426,28 +2394,29 @@ export function createSidecarSessionBackend(options: {
     };
   }
 
-  function extractNestedSessionId(
-    event: Record<string, unknown>,
-    key: 'request' | 'run' | 'connection' | 'signIn' | 'question',
-  ): string | null {
-    const item = event[key];
-    if (!item || typeof item !== 'object') return null;
-    const record = item as Record<string, unknown>;
-    return typeof record.appSessionId === 'string' && record.appSessionId
-      ? record.appSessionId
-      : null;
+  const REQUEST_FIELDS: Record<string, string> = {
+    'approval.requested': 'request',
+    'secret.requested': 'request',
+    'secret.run_requested': 'run',
+    'secret.connection_requested': 'connection',
+    'secret.sign_in_requested': 'signIn',
+    'question.requested': 'question',
+  };
+
+  function forward(appSessionId: string, event: unknown): void {
+    for (const listener of eventListeners) listener(appSessionId, event);
   }
 
-  function extractNestedInteraction(
-    event: Record<string, unknown>,
-    key: 'request' | 'run' | 'connection' | 'signIn',
-  ): { appSessionId: string; requestId: string } | null {
-    const item = event[key];
-    if (!item || typeof item !== 'object') return null;
-    const record = item as Record<string, unknown>;
-    if (typeof record.appSessionId !== 'string' || !record.appSessionId) return null;
-    if (typeof record.requestId !== 'string' || !record.requestId) return null;
-    return { appSessionId: record.appSessionId, requestId: record.requestId };
+  function forwardRequest(event: Record<string, unknown>, field: string): void {
+    const item = event[field];
+    if (!item || typeof item !== 'object') return;
+    const { appSessionId, requestId } = item as Record<string, unknown>;
+    if (typeof appSessionId !== 'string' || !appSessionId) return;
+    if (typeof requestId === 'string') {
+      const ids = asked.get(appSessionId) ?? new Set<string>();
+      asked.set(appSessionId, ids.add(requestId));
+    }
+    forward(appSessionId, event);
   }
 
   function handleServerEvent(event: Record<string, unknown>): void {
@@ -2480,41 +2449,21 @@ export function createSidecarSessionBackend(options: {
       }
       return;
     }
-    if (
-      type === 'approval.requested' ||
-      type === 'secret.requested' ||
-      type === 'secret.run_requested' ||
-      type === 'secret.connection_requested' ||
-      type === 'secret.sign_in_requested' ||
-      type === 'question.requested'
-    ) {
-      const key =
-        type === 'secret.run_requested'
-          ? 'run'
-          : type === 'secret.connection_requested'
-            ? 'connection'
-            : type === 'secret.sign_in_requested'
-              ? 'signIn'
-              : type === 'question.requested'
-                ? 'question'
-                : 'request';
-      const appSessionId = extractNestedSessionId(event, key);
-      if (appSessionId) {
-        for (const listener of eventListeners) listener(appSessionId, event);
-      }
+    if (typeof type === 'string' && Object.hasOwn(REQUEST_FIELDS, type)) {
+      forwardRequest(event, REQUEST_FIELDS[type]);
       return;
     }
     if (
       (type === 'interaction.cancelled' || type === 'question.answered') &&
       typeof event.appSessionId === 'string'
     ) {
-      for (const listener of eventListeners) listener(event.appSessionId, event);
+      if (typeof event.requestId === 'string')
+        asked.get(event.appSessionId)?.delete(event.requestId);
+      forward(event.appSessionId, event);
       return;
     }
     if (type === 'session.closed' && typeof event.appSessionId === 'string') {
-      if (pendingApprovalsBySession.delete(event.appSessionId)) {
-        emitApprovalState(event.appSessionId);
-      }
+      asked.delete(event.appSessionId);
       knownSessions.delete(event.appSessionId);
       const waiters = idleWaiters.get(event.appSessionId);
       idleWaiters.delete(event.appSessionId);
@@ -2636,99 +2585,6 @@ export function createSidecarSessionBackend(options: {
         sidecarSeq = message.lastSeq;
       }
       const snap = message.snapshot as Record<string, unknown>;
-      const previousApprovalSessions = new Set(pendingApprovalsBySession.keys());
-      pendingApprovalsBySession.clear();
-      if (Array.isArray(snap.approvals)) {
-        for (const item of snap.approvals) {
-          if (item && typeof item === 'object') {
-            const record = item as Record<string, unknown>;
-            if (typeof record.appSessionId === 'string' && typeof record.requestId === 'string') {
-              let set = pendingApprovalsBySession.get(record.appSessionId);
-              if (!set) {
-                set = new Set<string>();
-                pendingApprovalsBySession.set(record.appSessionId, set);
-              }
-              set.add(record.requestId);
-            }
-          }
-        }
-      }
-      if (Array.isArray(snap.secrets)) {
-        for (const item of snap.secrets) {
-          if (item && typeof item === 'object') {
-            const record = item as Record<string, unknown>;
-            const key =
-              record.type === 'secret.run_requested'
-                ? 'run'
-                : record.type === 'secret.connection_requested'
-                  ? 'connection'
-                  : record.type === 'secret.sign_in_requested'
-                    ? 'signIn'
-                    : 'request';
-            const extracted = extractNestedInteraction(record, key);
-            if (extracted) {
-              let set = pendingApprovalsBySession.get(extracted.appSessionId);
-              if (!set) {
-                set = new Set<string>();
-                pendingApprovalsBySession.set(extracted.appSessionId, set);
-              }
-              set.add(extracted.requestId);
-            }
-          }
-        }
-      }
-
-      if (Array.isArray(snap.sessions)) {
-        for (const item of snap.sessions) {
-          if (item && typeof item === 'object') {
-            const summary = toSharedSummary(item as Record<string, unknown>);
-            if (summary) knownSessions.set(summary.appSessionId, summary);
-          }
-        }
-      }
-      if (Array.isArray(snap.approvals)) {
-        for (const item of snap.approvals) {
-          if (item && typeof item === 'object') {
-            const record = item as Record<string, unknown>;
-            if (typeof record.appSessionId === 'string') {
-              for (const listener of eventListeners) {
-                listener(record.appSessionId, { type: 'approval.requested', request: record });
-              }
-            }
-          }
-        }
-      }
-      if (Array.isArray(snap.questions)) {
-        for (const item of snap.questions) {
-          if (item && typeof item === 'object') {
-            const record = item as Record<string, unknown>;
-            if (typeof record.appSessionId === 'string') {
-              for (const listener of eventListeners) {
-                listener(record.appSessionId, { type: 'question.requested', question: record });
-              }
-            }
-          }
-        }
-      }
-      if (Array.isArray(snap.secrets)) {
-        for (const item of snap.secrets) {
-          if (item && typeof item === 'object') {
-            const record = item as Record<string, unknown>;
-            const key =
-              record.type === 'secret.run_requested'
-                ? 'run'
-                : record.type === 'secret.connection_requested'
-                  ? 'connection'
-                  : record.type === 'secret.sign_in_requested'
-                    ? 'signIn'
-                    : 'request';
-            const appSessionId = extractNestedSessionId(record, key);
-            if (appSessionId) {
-              for (const listener of eventListeners) listener(appSessionId, record);
-            }
-          }
-        }
-      }
       if (Array.isArray(snap.sessions)) {
         knownSessions.clear();
         for (const item of snap.sessions) {
@@ -2738,8 +2594,32 @@ export function createSidecarSessionBackend(options: {
           }
         }
       }
-      const affected = new Set([...previousApprovalSessions, ...pendingApprovalsBySession.keys()]);
-      for (const appSessionId of affected) emitApprovalState(appSessionId);
+      const before = new Map(asked);
+      asked.clear();
+      for (const [list, type] of [
+        [snap.approvals, 'approval.requested'],
+        [snap.questions, 'question.requested'],
+        [snap.secrets, null],
+      ] as const) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          // Secret entries are already whole events; the others are bare requests.
+          const event = (type ? { type, [REQUEST_FIELDS[type]]: item } : item) as Record<
+            string,
+            unknown
+          >;
+          const field = REQUEST_FIELDS[String(event.type)];
+          if (field) forwardRequest(event, field);
+        }
+      }
+      // Withdraw what was answered or dropped while the sidecar was unreachable.
+      for (const [appSessionId, ids] of before) {
+        for (const requestId of ids) {
+          if (asked.get(appSessionId)?.has(requestId)) continue;
+          forward(appSessionId, { type: 'interaction.cancelled', appSessionId, requestId });
+        }
+      }
       if (nextGeneration && (generationChanged || message.reason === 'replay_unavailable')) {
         for (const listener of backendResetListeners) listener(nextGeneration);
       }

@@ -1,3 +1,7 @@
+import {
+  makeRemoteSessionId,
+  type ComputerRemoteHostSessions,
+} from '../../../packages/remote/src/computer';
 import type {
   ComputerA4ErrorCode,
   RemoteApprovalEvent,
@@ -26,6 +30,8 @@ export type RemoteInteraction = (RemoteApprovalEvent | RemoteQuestionEvent) & {
 };
 
 const empty: readonly RemoteInteraction[] = [];
+// The host run that last let this computer decide in each chat.
+const grantedUnder = new Map<string, string>();
 const entries = new Map<string, readonly RemoteInteraction[]>();
 const listeners = new Set<() => void>();
 export type AnswerDraft = Record<number, { selected: string[]; custom: string }>;
@@ -52,6 +58,22 @@ export const subscribeRemoteInteractions = (listener: () => void) => {
 };
 export const getRemoteInteractions = (key: string) => entries.get(key) ?? empty;
 
+export function noteRemoteGrants(hostSessions: readonly ComputerRemoteHostSessions[]): void {
+  for (const { hostPin, sessions } of hostSessions) {
+    for (const { appSessionId, canDecide, hostGeneration } of sessions) {
+      if (canDecide && hostGeneration) {
+        grantedUnder.set(makeRemoteSessionId(hostPin, appSessionId), hostGeneration);
+      }
+    }
+  }
+}
+
+/** The host restarted since it last allowed this computer, so it has to be allowed again. */
+export function restartedSinceGrant(key: string, hostGeneration: string | undefined): boolean {
+  const granted = grantedUnder.get(key);
+  return granted !== undefined && granted !== hostGeneration;
+}
+
 function isInteraction(value: unknown, session: string): value is RemoteInteraction {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
@@ -75,11 +97,14 @@ function isInteraction(value: unknown, session: string): value is RemoteInteract
     return (
       Array.isArray(item.questions) &&
       item.questions.every(
-        (question) =>
-          question &&
+        (question: unknown) =>
+          question !== null &&
           typeof question === 'object' &&
+          'index' in question &&
           typeof question.index === 'number' &&
+          'question' in question &&
           typeof question.question === 'string' &&
+          'options' in question &&
           Array.isArray(question.options) &&
           question.options.every(
             (option: unknown) =>
@@ -192,7 +217,9 @@ export function clearRemoteReceipts(key: string): void {
   notify();
 }
 
-type Refusal = { refused: ComputerA4ErrorCode };
+interface Refusal {
+  refused: ComputerA4ErrorCode;
+}
 
 export async function respondToRemoteInteraction(
   key: string,

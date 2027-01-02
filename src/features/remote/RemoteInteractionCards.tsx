@@ -21,10 +21,12 @@ import { StatusText } from '../../components/ui/StatusText';
 import { useStoreSelector } from '../../hooks/useStore';
 import { repositoryRootCwd, workspaceName } from '../../lib/workspaces';
 import { PROVIDER_LABELS } from '../providers/providerIdentity';
+import RemoteConnectionBand from './RemoteConnectionBand';
 import {
   getRemoteAnswerDraft,
   getRemoteInteractions,
   respondToRemoteInteraction,
+  restartedSinceGrant,
   setRemoteAnswerDraft,
   subscribeRemoteInteractions,
   type AnswerDraft,
@@ -62,18 +64,27 @@ function useExpiry(items: readonly RemoteInteraction[]) {
   }, [next]);
 }
 
+export default function RemoteInteractions({ appSessionId }: { appSessionId: string }) {
+  return (
+    <>
+      <RemoteConnectionBand appSessionId={appSessionId} />
+      <RemoteRequests appSessionId={appSessionId} />
+    </>
+  );
+}
+
 /**
  * What a chat on another computer is asking: approvals and questions this Mac may
  * answer, what became of them, and what only that computer can do.
  */
-export default function RemoteInteractionCards({ appSessionId }: { appSessionId: string }) {
+function RemoteRequests({ appSessionId }: { appSessionId: string }) {
   const meta = useStoreSelector((current) => current.remoteSessions[appSessionId]);
   const session = useStoreSelector((current) => current.sessions[appSessionId]);
   const items = useSyncExternalStore(subscribeRemoteInteractions, () =>
     getRemoteInteractions(appSessionId),
   );
   useExpiry(items);
-  if (!meta || !session) return null;
+  if (!meta) return null;
   const chat: Chat = {
     key: appSessionId,
     meta,
@@ -129,9 +140,9 @@ interface Outcome {
 }
 
 function accessOutcome(chat: Chat): Outcome {
-  const { hostName, restartedSinceGrant } = chat.meta;
+  const { hostName, hostGeneration } = chat.meta;
   const path = `Settings → Remote → this Mac → Workspace access → ${chat.project}`;
-  return restartedSinceGrant
+  return restartedSinceGrant(chat.key, hostGeneration)
     ? {
         icon: RotateCcw,
         title: 'Turn on approval access again',
@@ -387,7 +398,11 @@ function QuestionCard({
         if (outcome || !ready) return;
         setSubmitted(true);
         void respondToRemoteInteraction(chat.key, chat.meta.hostPin, item, {
-          answers: answers.map(({ complete: _complete, ...answer }) => answer),
+          answers: answers.map(({ index, selected, custom }) => ({
+            index,
+            selected,
+            ...(custom ? { custom } : {}),
+          })),
           text: unsent,
         });
       }}

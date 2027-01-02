@@ -516,10 +516,7 @@ if (interruptedRemovals.size > 0) {
   void reconcileInterruptedRemovals();
 }
 registerTerminalAdmission((cwd) => manager.lifecycle.acquireTerminalAdmission(cwd), process);
-registerComputerAuthority(
-  (command, remote) => manager.handle(command, remote),
-  process,
-);
+registerComputerAuthority((command, remote) => manager.handle(command, remote), process);
 void loadProjectRuntime()
   .then(({ runtime }) => runtime.reportStoppedWorkers())
   .catch((error: unknown) => {

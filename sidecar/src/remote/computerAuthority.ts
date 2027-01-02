@@ -175,12 +175,18 @@ export function registerComputerAuthority(
         },
       );
       void handle(command, remote).then(
-        () => reply(message.id, { outcome }),
-        () => reply(message.id, { error: 'Decision unavailable.' }),
+        () => {
+          reply(message.id, { outcome });
+        },
+        () => {
+          reply(message.id, { error: 'Decision unavailable.' });
+        },
       );
     } catch {
       reply(message.id, { error: 'Invalid interaction.' });
     }
   });
-  channel.on('disconnect', () => authority.disconnect());
+  channel.on('disconnect', () => {
+    authority.disconnect();
+  });
 }

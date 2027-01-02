@@ -11,7 +11,10 @@ import { Card } from './ui/Card';
 import { PageHeader } from './ui/Page';
 import { Select } from './ui/Select';
 
-type Grant = { deviceId: string; workspace: string };
+interface Grant {
+  deviceId: string;
+  workspace: string;
+}
 
 /** What one paired computer may decide, workspace by workspace, until DROIDEX quits. */
 export default function ComputerRemoteWorkspaceAccess({

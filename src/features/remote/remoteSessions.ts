@@ -22,10 +22,7 @@ export interface RemoteSessionMeta {
   awaitingHostApproval: boolean;
   awaitingSignIn: boolean;
   canDecide: boolean;
-  /** The host run that last let this computer decide here. */
-  decidedUnder?: string;
-  /** The host restarted since then, so Windows has to allow it again. */
-  restartedSinceGrant?: true;
+  hostGeneration?: string;
 }
 
 // Automatic retries go on after these; the computer then counts as offline.
@@ -259,16 +256,6 @@ function removeRemoteSessions(
   return commitRemoteSessionSet(state, sessions, remoteSessions, sessionOrder);
 }
 
-function grantHistory(
-  previous: RemoteSessionMeta | undefined,
-  summary: SharedSessionSummary,
-): Pick<RemoteSessionMeta, 'decidedUnder' | 'restartedSinceGrant'> {
-  const decidedUnder = summary.canDecide ? summary.hostGeneration : previous?.decidedUnder;
-  if (!decidedUnder) return {};
-  const restarted = !summary.canDecide && summary.hostGeneration !== decidedUnder;
-  return { decidedUnder, ...(restarted ? { restartedSinceGrant: true } : {}) };
-}
-
 export function reduceRemoteSessions(state: AppState, action: RemoteSessionsAction): AppState {
   switch (action.type) {
     case 'REMOTE_HOSTS_SESSIONS_SYNC': {
@@ -284,13 +271,13 @@ export function reduceRemoteSessions(state: AppState, action: RemoteSessionsActi
           }
           nextRemoteById[scopedId] = toRemoteSessionSummary(host.hostPin, summary);
           nextRemoteMeta[scopedId] = {
-            ...grantHistory(state.remoteSessions[scopedId], summary),
             hostPin: host.hostPin,
             hostName: host.hostName,
             remoteAppSessionId: summary.appSessionId,
             awaitingHostApproval: summary.awaitingHostApproval === true,
             awaitingSignIn: summary.awaitingSignIn === true,
             canDecide: summary.canDecide === true,
+            hostGeneration: summary.hostGeneration,
           };
         }
       }
@@ -346,8 +333,6 @@ export function reduceRemoteSessions(state: AppState, action: RemoteSessionsActi
         hostName: action.hostName || existingMeta.hostName,
         awaitingHostApproval:
           action.summary.awaitingHostApproval ?? existingMeta.awaitingHostApproval,
-        // A session update is shared by every paired computer, so it says nothing of access.
-        canDecide: action.summary.canDecide ?? existingMeta.canDecide,
       };
       const sessions = { ...state.sessions, [scopedId]: summary };
       const order = [...new Set([scopedId, ...state.sessionOrder])]

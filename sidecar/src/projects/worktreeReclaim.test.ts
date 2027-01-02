@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { git } from '../gitWorktrees.js';
+import { deferred } from '../testing/deferred.js';
 import { captureWorktreeRegistration } from './projectCleanupPreview.js';
 import { createCleanupResourceRoot } from './projectCleanupResources.js';
 import { ProjectService } from './ProjectService.js';
@@ -309,17 +310,71 @@ test('remote cleanup honors a revocation while the final checks are running', as
   const setup = await fixture(t, 'merge');
   const { projects, id, head, remoteTip } = setup;
   await projects.setAutoCleanup(id, true, 'merged-task-resources-v2');
+  const savingRevocation = deferred();
+  const finishSave = deferred();
+  const save = ProjectStore.prototype.save;
+  t.mock.method(
+    ProjectStore.prototype,
+    'save',
+    async function (this: ProjectStore, ...args: Parameters<typeof save>) {
+      if (args[0].some((record) => record.id === id && record.autoCleanup === false)) {
+        savingRevocation.resolve();
+        await finishSave.promise;
+      }
+      return save.apply(this, args);
+    },
+  );
+  const checked = deferred();
+  const setWorkerCleanup = projects.setWorkerCleanup.bind(projects);
+  t.mock.method(projects, 'setWorkerCleanup', (...args: Parameters<typeof setWorkerCleanup>) => {
+    if (args[2].remoteCleanup && args[2].remoteCleanup.state !== 'checking') checked.resolve();
+    return setWorkerCleanup(...args);
+  });
   let revoked: Promise<unknown> | undefined;
   const unsubscribe = projects.onChange(() => {
     if (projects.find(id)?.tasks[0].workers[0].remoteCleanup?.state === 'checking')
       revoked ??= projects.setAutoCleanup(id, false);
   });
   t.after(unsubscribe);
-  await sweeper(setup)();
+  const sweeping = sweeper(setup)();
+  let tipDuringSave: string;
+  try {
+    await Promise.race([savingRevocation.promise, sweeping]);
+    await Promise.race([checked.promise, sweeping]);
+    tipDuringSave = await remoteTip();
+  } finally {
+    finishSave.resolve();
+    await sweeping;
+  }
   assert.ok(revoked);
   await revoked;
   assert.equal(await remoteTip(), head);
   assert.equal(projects.find(id)?.cleanupAuthorization, undefined);
+  assert.equal(tipDuringSave, head);
+});
+
+test('remote cleanup stays blocked after a failed revocation write', async (t) => {
+  const setup = await fixture(t, 'merge');
+  const { projects, id, head, remoteTip } = setup;
+  const sweep = sweeper(setup);
+  await projects.setAutoCleanup(id, true, 'merged-task-resources-v2');
+  const error = new Error('disk full');
+  t.mock.method(
+    ProjectStore.prototype,
+    'save',
+    async () => {
+      throw error;
+    },
+    { times: 1 },
+  );
+
+  await assert.rejects(projects.setAutoCleanup(id, false), error);
+  await sweep();
+  assert.equal(await remoteTip(), head);
+
+  await projects.setAutoCleanup(id, true, 'merged-task-resources-v2');
+  await sweep();
+  assert.equal(await remoteTip(), '');
 });
 
 test('a saved interrupted deletion can restore the original tip after restart and revocation', async (t) => {

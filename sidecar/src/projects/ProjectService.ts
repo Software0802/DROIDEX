@@ -54,7 +54,7 @@ import {
   previewProjectWorktreesReadOnly,
   type WorktreeCleanupPreviewResult,
 } from './projectCleanupPreview.js';
-import { cleanupTarget } from './cleanupLanding.js';
+import { ProjectCleanupConsent, type CleanupScope } from './projectCleanupConsent.js';
 import {
   inspectProjectCleanup,
   precedingRegistration,
@@ -316,6 +316,7 @@ export class ProjectService {
   private readonly deliveredAnswers = new Set<string>();
   private readonly gateStops = new WeakMap<ProjectWorker, symbol>();
   private readonly gateDeliveries = new Map<Gate, AbortController>();
+  private readonly cleanupConsent = new ProjectCleanupConsent();
   private readonly restrictionCoordinator = new ProjectRestrictionCoordinator();
   private readonly recoveryCoordinator = new ProjectRecoveryCoordinator();
   /** The Project of every session in `records`, read once per save since a list asks for each chat. */
@@ -1361,30 +1362,18 @@ export class ProjectService {
     });
   }
 
-  setAutoCleanup(
-    projectId: string,
-    enabled: boolean,
-    scope?: 'merged-task-resources-v1' | 'merged-task-resources-v2',
-  ): Promise<ProjectView> {
-    return this.change(async () => {
-      const record = this.record(projectId);
-      if (enabled && !scope) return this.view(record);
-      const target = enabled ? await cleanupTarget(record) : undefined;
-      if (enabled && !target)
-        throw new Error('Set a GitHub integration repository before authorizing cleanup.');
-      return this.view(
-        await this.replace({
-          ...record,
-          autoCleanup: enabled ? undefined : false,
-          cleanupAuthorization: target && {
-            id: randomUUID(),
-            repository: target.repository,
-            branch: target.branch,
-            ...(scope === 'merged-task-resources-v2' && { remote: true }),
-          },
-        }),
-      );
-    });
+  isCleanupRevoked(projectId: string, authorizationId: string): boolean {
+    return this.cleanupConsent.isRevoked(projectId, authorizationId);
+  }
+
+  setAutoCleanup(projectId: string, enabled: boolean, scope?: CleanupScope): Promise<ProjectView> {
+    return this.cleanupConsent.set(projectId, enabled, scope, (edit) =>
+      this.change(async () => {
+        const record = this.record(projectId);
+        const next = await edit(record);
+        return this.view(next === record ? record : await this.replace(next));
+      }),
+    );
   }
 
   setWorkerCleanup(

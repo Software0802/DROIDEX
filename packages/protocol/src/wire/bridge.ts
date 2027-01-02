@@ -706,6 +706,7 @@ const serverEventTable: Record<ServerEvent['type'], z.ZodTypeAny> = {
       .object({ paths: z.array(z.string()), after: z.number().int().nonnegative() })
       .optional(),
   }),
+  'session.sendAccepted': appAndRequestId,
   'session.model_update_applied': appAndRequestId,
   'session.autonomy_update_applied': appAndRequestId,
   'session.closed': appSessionIdOnly,

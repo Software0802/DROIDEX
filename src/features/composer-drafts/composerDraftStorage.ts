@@ -6,8 +6,10 @@ import {
   composerDraftTextChars,
   MAX_PERSISTED_DRAFT_ITEMS,
   MAX_PERSISTED_DRAFT_TEXT_CHARS,
+  REMOTE_SEND_STATES,
   type ComposerDraft,
   type ComposerDrafts,
+  type RemoteSend,
 } from './composerDrafts';
 
 const STORAGE_KEY = 'droid-composer-drafts';
@@ -138,6 +140,23 @@ function cleanSkill(value: unknown): SkillInfo | null {
   return skill;
 }
 
+function cleanRemoteSend(value: unknown): RemoteSend | null {
+  if (
+    !isRecord(value) ||
+    typeof value.clientMessageId !== 'string' ||
+    typeof value.text !== 'string' ||
+    !oneOf(REMOTE_SEND_STATES, value.state)
+  ) {
+    return null;
+  }
+  return {
+    clientMessageId: value.clientMessageId,
+    text: value.text,
+    // The window that was waiting for this answer is gone.
+    state: value.state === 'sending' ? 'dropped' : value.state,
+  };
+}
+
 function cleanDraft(value: unknown): ComposerDraft | null {
   if (!isRecord(value) || typeof value.text !== 'string') return null;
   // Drafts written before pasted texts were kept apart have no list of them.
@@ -168,6 +187,8 @@ function cleanDraft(value: unknown): ComposerDraft | null {
     visualizeSelected: value.visualizeSelected === true,
     nextSequence,
   };
+  const remoteSend = cleanRemoteSend(value.remoteSend);
+  if (remoteSend) draft.remoteSend = remoteSend;
   if (composerDraftTextChars(draft) > MAX_PERSISTED_DRAFT_TEXT_CHARS) return null;
   return composerDraftIsEmpty(draft) ? null : draft;
 }

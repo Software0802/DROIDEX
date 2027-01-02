@@ -129,6 +129,24 @@ export const ShieldCheck = createIcon(
   </>,
 );
 
+export const ShieldAlert = createIcon(
+  'shield-alert',
+  <>
+    <path d="M10.6 4.1 6.4 5.8c-.85.35-1.2.95-1.2 1.9v3.8c0 3.9 2.4 6.9 5.5 8.4.9.45 1.7.45 2.6 0 3.1-1.5 5.5-4.5 5.5-8.4V7.7c0-.95-.35-1.55-1.2-1.9l-4.2-1.7c-.95-.4-1.85-.4-2.8 0Z" />
+    <path d="M12 8.5v4" />
+    <Dot cx={12} cy={15.75} />
+  </>,
+);
+
+export const WifiOff = createIcon(
+  'wifi-off',
+  <>
+    <path d="m3.5 3.5 17 17" />
+    <path d="M2.5 9.25A14 14 0 0 1 6.75 6.6m4-1.05A14 14 0 0 1 21.5 9.25M6 13a9 9 0 0 1 4-2.25m5 .5A9 9 0 0 1 18 13M9.25 16.5a4 4 0 0 1 4.5-.75" />
+    <Dot cx={12} cy={19.25} />
+  </>,
+);
+
 export const ThumbsUp = createIcon(
   'thumbs-up',
   <path d="M7.5 10.5h-2a2 2 0 0 0-2 2V18a2 2 0 0 0 2 2h11a2.3 2.3 0 0 0 2.3-1.8l1.3-6.5A2.3 2.3 0 0 0 17.8 9h-4.3l.8-4.1a1.9 1.9 0 0 0-3.5-1.1L7.5 10.5V20" />,

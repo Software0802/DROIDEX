@@ -31,6 +31,7 @@ import TurnSteps from './transcript/TurnSteps';
 import { usePullRequestTurns } from './pullRequestTurn';
 import { loadSessionHistory, organizeChat } from '../lib/commands';
 import { isRemoteSessionId } from '../../packages/remote/src/computer';
+import { remoteLinkState } from '../features/remote/remoteSessions';
 import { chatDisplayTitle, linkedPr } from '../lib/chatMetadata';
 import { chatPrUrls } from '../lib/shownPullRequest';
 import { useForkChat, useForkPending, useOpenForkSource } from '../hooks/useForkChat';
@@ -67,6 +68,7 @@ const NO_LIVE_PROCESSES: readonly AgentProcess[] = [];
 
 // Shown only once a chat this one started asks the user something, so the list
 // and the question and approval cards it reuses stay off the entry.
+const RemoteChatTail = lazy(() => import('../features/remote/RemoteChatTail'));
 const NeedsYouList = lazy(() => import('./NeedsYouList'));
 const ConversationTimeline = lazy(() =>
   import('./ConversationTimeline').then((module) => ({ default: module.ConversationTimeline })),
@@ -242,6 +244,11 @@ export default function ChatView({
   const isRemoteSession = isRemoteSessionId(activeAppSessionId);
   const remoteMeta = useStoreSelector((current) =>
     activeAppSessionId ? current.remoteSessions[activeAppSessionId] : undefined,
+  );
+  const remoteOnline = useStoreSelector(
+    (current) =>
+      remoteMeta !== undefined &&
+      remoteLinkState(current.remoteHosts[remoteMeta.hostPin]) === 'online',
   );
   const editDraft = useEditChatDraft(activeAppSessionId ?? null);
   const openAgent = useOpenAgent();
@@ -535,6 +542,12 @@ export default function ChatView({
     useStoreSelector((current) =>
       appSessionId ? current.agentProcesses[appSessionId] : undefined,
     ) ?? NO_LIVE_PROCESSES;
+  const remoteTail =
+    activeSession && isRemoteSession ? (
+      <Suspense fallback={null}>
+        <RemoteChatTail appSessionId={activeSession.appSessionId} />
+      </Suspense>
+    ) : null;
   let conversationContent: ReactNode;
   if (activeSession && (transcript.length > 0 || feedItems.length > 0)) {
     conversationContent = (
@@ -574,7 +587,9 @@ export default function ChatView({
             inlineDiffs={toolActivity.inlineDiffs}
             {...(openSpecWiki !== undefined ? { onOpenSpecWiki: openSpecWiki } : {})}
             {...(createdWorktreePath !== undefined ? { createdWorktreePath } : {})}
-            pendingSteers={<PendingSteers appSessionId={activeSession.appSessionId} />}
+            pendingSteers={
+              remoteTail ?? <PendingSteers appSessionId={activeSession.appSessionId} />
+            }
             needsYou={
               <Suspense fallback={null}>
                 <NeedsYouList parentAppSessionId={activeSession.appSessionId} />
@@ -611,7 +626,7 @@ export default function ChatView({
   } else if (activeSession && restore?.status === 'loading') {
     conversationContent = <RestoringState />;
   } else if (activeSession) {
-    conversationContent = null;
+    conversationContent = remoteTail && <div className={TRANSCRIPT_FRAME}>{remoteTail}</div>;
   } else if (startingCompose) {
     conversationContent = (
       <TranscriptColumn>
@@ -667,7 +682,7 @@ export default function ChatView({
         leadPx={leadPx}
         trailPx={trailPx}
         tile={tile}
-        {...(remoteMeta ? { remoteHostName: remoteMeta.hostName } : {})}
+        {...(remoteMeta ? { remoteHost: { name: remoteMeta.hostName, online: remoteOnline } } : {})}
         {...(titleActions !== undefined ? { actions: titleActions } : {})}
         {...(boardCanvasId !== null
           ? { canvas: { appSessionId: activeSession.appSessionId, canvasId: boardCanvasId } }

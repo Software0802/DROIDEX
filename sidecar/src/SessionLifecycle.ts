@@ -1670,7 +1670,14 @@ export class SessionLifecycle {
     canvasContext?: CanvasTurnContext,
     sender?: Pick<
       SessionPrompt,
-      'onUserDelivery' | 'onUnsent' | 'isCurrent' | 'fileBlocks' | 'leadInput' | 'announce'
+      | 'onUserDelivery'
+      | 'onUnsent'
+      | 'onAccepted'
+      | 'onUnaccepted'
+      | 'isCurrent'
+      | 'fileBlocks'
+      | 'leadInput'
+      | 'announce'
     >,
     attachments?: readonly TurnAttachment[],
   ): Promise<void> {
@@ -1702,6 +1709,7 @@ export class SessionLifecycle {
     // A Stop can land between admission and this line.
     if (this.stopCount(requestedAppSessionId) !== admitted?.stops) {
       prompt.onQuestionRow?.unsent();
+      prompt.onUnaccepted?.();
       return;
     }
     prompt.onUserAdmission?.(admitted.liveSession.summary.appSessionId);
@@ -3005,7 +3013,10 @@ export class SessionLifecycle {
         return this.sendPrompt(appSessionId, prompt);
       return Promise.resolve();
     }
-    if (this.refuseTurn(appSessionId, liveSession, delivery)) return Promise.resolve();
+    if (this.refuseTurn(appSessionId, liveSession, delivery)) {
+      prompt.onUnaccepted?.();
+      return Promise.resolve();
+    }
     return this.startDriveTurn(liveSession, appSessionId, prompt, delivery);
   }
 
@@ -3067,6 +3078,7 @@ export class SessionLifecycle {
       onTurnStart: prompt.onUserDelivery,
       onDispatch: prompt.onDispatch,
       onAccepted: prompt.onAccepted,
+      onUnaccepted: prompt.onUnaccepted,
       onSucceeded: prompt.onSucceeded,
       autoFix: prompt.autoFix,
       ...(prompt.mentions ? { mentions: prompt.mentions } : {}),

@@ -45,6 +45,9 @@ export interface PrimaryTurnRequest {
   onTurnStart?: (id: string) => void;
   onDispatch?: () => Promise<void>;
   onAccepted?: () => Promise<void>;
+  // With this set, only the provider's own answer counts as acceptance; it runs
+  // when the turn is refused or ends without one.
+  onUnaccepted?: () => void;
   onCompaction?: (id: string) => void;
   onSucceeded?: () => Promise<void> | undefined;
   recoverContext?: () => Promise<boolean>;
@@ -174,14 +177,17 @@ export async function runPrimaryTurn(
     ) {
       settleWrittenDelivery(delivery, stopped, Boolean(request.autoFix), Boolean(deliveryId));
       if (ownership) ownership.refused = true;
+      request.onUnaccepted?.();
       return false;
     }
-    return !request.refuseTurn();
+    if (!request.refuseTurn()) return true;
+    request.onUnaccepted?.();
+    return false;
   };
   if (!canDispatch()) return;
   d.context.beginTurn(appSessionId);
   context.startPolling();
-  let deliveryAccepted = false;
+  let deliveryAccepted = false as boolean;
   const acceptDelivery = async () => {
     if (deliveryAccepted) return;
     deliveryAccepted = true;
@@ -272,9 +278,10 @@ export async function runPrimaryTurn(
         // also hand a prompt back with an error and a result, so a receipted
         // one waits for Droid to say it took the prompt.
         const accepted =
-          deliveryId && providerSession.provider === 'droid'
+          (deliveryId || request.onUnaccepted) && providerSession.provider === 'droid'
             ? normalized.promptTaken
-            : isProviderAck(normalized);
+            : isProviderAck(normalized) &&
+              !(request.onUnaccepted && (reportedError || normalized.transcript?.kind === 'error'));
         if (accepted) await acceptDelivery();
         if (!isCurrent()) {
           streamExit.early = true;
@@ -307,7 +314,7 @@ export async function runPrimaryTurn(
     }
     // Receipted deliveries require an explicit provider-backed acknowledgement;
     // non-receipted streams that finish without events still ran to completion.
-    if (!deliveryId) await acceptDelivery();
+    if (!deliveryId && !request.onUnaccepted) await acceptDelivery();
   } catch (err) {
     turnError = err;
   } finally {
@@ -337,6 +344,7 @@ export async function runPrimaryTurn(
     if (await request.recoverContext()) return;
   }
   if (!isCurrent()) return;
+  if (!deliveryAccepted) request.onUnaccepted?.();
   if (turnError) {
     if (!superseded || turnError instanceof UsageLimitError) {
       const error = settleTurnFailure(d, liveSession, turnError, reportedError, reportedUsageLimit);

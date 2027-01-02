@@ -141,6 +141,8 @@ export interface SessionPrompt {
   // Set only on what the user sends from a composer.
   onUserDelivery?: (id: string) => void;
   onUnsent?: () => void;
+  // See PrimaryTurnRequest.onUnaccepted.
+  onUnaccepted?: () => void;
   mentions?: ProviderMention[];
   fileBlocks?: readonly PromptFileBlock[];
   // See PrimaryTurnRequest.appStarted: set for a turn the app owes the chat.

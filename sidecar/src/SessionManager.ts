@@ -1935,6 +1935,19 @@ export class SessionManager {
           return;
         }
         const project = projectUserTurn(this.projectTools, cmd.appSessionId, cmd.text);
+        const { appSessionId, requestId } = cmd;
+        const unsent = unsentPromptReporter(cmd, this.emit);
+        // A paired computer keeps its draft until this answer.
+        const receipt =
+          cmd.announce && requestId
+            ? {
+                onAccepted: () => {
+                  this.emit({ type: 'session.sendAccepted', appSessionId, requestId });
+                  return Promise.resolve();
+                },
+                onUnaccepted: unsent?.onUnsent,
+              }
+            : undefined;
         const summary = this.registry.resolveSummary(cmd.appSessionId);
         const framed = sessionPrompt(summary, cmd.text, cmd);
         const leadInput = projectLeadInput(
@@ -1952,8 +1965,10 @@ export class SessionManager {
             leadInput.text,
             leadInput.chatInput,
           ))
-        )
+        ) {
+          await receipt?.onAccepted();
           return;
+        }
         return sendFromUser(
           this.lifecycle,
           this.simulator,
@@ -1967,7 +1982,8 @@ export class SessionManager {
             isCurrent: this.stillOrdinary(cmd.appSessionId),
             leadInput,
             ...(cmd.announce ? { announce: true as const } : {}),
-            ...unsentPromptReporter(cmd, this.emit),
+            ...receipt,
+            ...unsent,
           },
           resolved.attachments,
           project,

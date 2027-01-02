@@ -232,7 +232,11 @@ import {
   type RemoteSessionMeta,
   type RemoteSessionsAction,
 } from '../features/remote/remoteSessions';
-import { isRemoteSessionId } from '../../packages/remote/src/computer';
+import {
+  isRemoteSessionId,
+  type ComputerRemoteHostLinkView,
+  type RemoteSessionSharingState,
+} from '../../packages/remote/src/computer';
 
 export type { ImagePasteQuality } from '../lib/images';
 export type { StoreContextValue } from './storeContext';
@@ -285,6 +289,10 @@ export interface AppState {
   sessions: Record<string, SessionSummary>;
   /** Metadata for sessions hosted on paired remote computers, keyed by scoped remote session ID. */
   remoteSessions: Partial<Record<string, RemoteSessionMeta>>;
+  /** Live connection state for paired remote hosts, keyed by hostPin. */
+  remoteHosts: Partial<Record<string, ComputerRemoteHostLinkView>>;
+  /** Local Computer Remote sharing policy for this machine's sessions. */
+  remoteSessionPolicy: RemoteSessionSharingState;
   sessionOrder: string[];
   // Ids vouched for by the last authoritative listing: the boot snapshot
   // before the first SESSION_LIST, then the sessions of the most recent
@@ -812,6 +820,8 @@ export const initialState: AppState = {
   connection: 'idle',
   sessions: sessionSnapshot?.sessions ?? {},
   remoteSessions: {},
+  remoteHosts: {},
+  remoteSessionPolicy: { masterEnabled: false, sessions: {} },
   sessionOrder: sessionSnapshot?.sessionOrder ?? [],
   listConfirmedSessionIds: sessionSnapshot?.listConfirmedSessionIds ?? null,
   activeAppSessionId: restoredActiveAppSessionId,
@@ -1949,6 +1959,8 @@ function reduceWorkspaceAndPrefs(state: AppState, action: Action): AppState | un
 
 const REMOTE_SESSION_ACTIONS: readonly RemoteSessionsAction['type'][] = [
   'REMOTE_HOSTS_SESSIONS_SYNC',
+  'REMOTE_HOSTS_STATE_SYNC',
+  'REMOTE_POLICY_SYNC',
   'REMOTE_SESSION_REVOKED',
   'REMOTE_SESSION_UPDATED',
   'REMOTE_SESSION_APPROVAL',

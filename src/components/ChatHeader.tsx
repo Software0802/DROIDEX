@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import { Badge } from './ui/Badge';
+import { Monitor } from '@droidex/icons';
 import { TitleSweep } from './ui/TitleSweep';
 import { ChatTitleMenu, type ChatTitleActions } from './ChatTitleMenu';
 import { LazyAttachedChatsMenu } from '../lib/lazySurfaces';
@@ -53,7 +53,7 @@ export function ChatHeader({
   canvas,
   actions,
   tile,
-  remoteHostName,
+  remoteHost,
 }: {
   title: string;
   live: boolean;
@@ -68,8 +68,8 @@ export function ChatHeader({
   actions?: ChatTitleActions;
   // In a split tab the title is the tile's drag handle and close button.
   tile: TileChrome | undefined;
-  /** Host computer name when viewing a remote session shared from another computer. */
-  remoteHostName?: string;
+  /** The other computer this chat runs on. */
+  remoteHost?: { name: string; online: boolean };
 }) {
   return (
     <div
@@ -90,13 +90,20 @@ export function ChatHeader({
         } ${tile && !tile.focused ? 'opacity-60' : ''}`}
       >
         <HeaderTitle title={title} live={live} canvas={canvas} actions={actions} />
-        {remoteHostName && (
-          <Badge data-testid="remote-session-host-badge" className="shrink-0">
-            {remoteHostName}
-          </Badge>
-        )}
         {tile && <CloseTileButton tileId={tile.id} title={title} />}
       </div>
+      {remoteHost && (
+        <span
+          data-testid="remote-session-host"
+          title="Agent, files and history are on that computer"
+          className="ml-auto flex min-w-0 items-center gap-2 text-label text-secondary"
+        >
+          <Monitor className="size-icon-sm shrink-0 text-muted" aria-hidden="true" />
+          <span className="truncate">
+            {remoteHost.online ? 'Running on' : 'Runs on'} {remoteHost.name}
+          </span>
+        </span>
+      )}
     </div>
   );
 }

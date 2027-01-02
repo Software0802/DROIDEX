@@ -11,6 +11,7 @@ function createComputerRemote(options) {
     options.app.getPath('userData'),
     'remote-terminal-policy.json',
   );
+  const ledgerFile = path.join(options.app.getPath('userData'), 'computer-remote-ledger.sqlite');
 
   let runtimePromise = null;
   let policyPromise = null;
@@ -204,6 +205,17 @@ function createComputerRemote(options) {
             terminalPolicyPath: terminalPolicyFile,
             onTerminalStateChanged: (state) => options.terminalStateChanged?.(state),
             onPreviewPortsChanged: (ports) => options.hostPreviewPortsChanged?.(ports),
+            ledgerPath: ledgerFile,
+            promptStorage: {
+              seal(text) {
+                assertEncryptionAvailable();
+                return options.safeStorage.encryptString(text).toString('base64');
+              },
+              open(text) {
+                assertEncryptionAvailable();
+                return options.safeStorage.decryptString(Buffer.from(text, 'base64'));
+              },
+            },
             changed: notify,
             defaultListenHost: options.defaultListenHost,
             defaultListenPort: options.defaultListenPort ?? defaultListenPort,
@@ -233,6 +245,15 @@ function createComputerRemote(options) {
                 seq: entry.seq,
                 generation: entry.generation,
                 event: entry.event,
+              });
+            },
+            onSessionResync: (hostPin, appSessionId, resync) => {
+              options.sessionResync?.({
+                hostPin,
+                appSessionId,
+                generation: resync.generation,
+                seq: resync.seq,
+                reason: resync.reason,
               });
             },
             onSessionRevoked: (hostPin, appSessionId, reason) => {
@@ -371,11 +392,14 @@ function createComputerRemote(options) {
       },
       'computer-remote-session-subscribe': async (payload) => {
         const runtime = await getRuntime();
-        return runtime.client.subscribeSession(
-          payload?.hostPin,
-          payload?.appSessionId,
-          payload?.afterSeq,
-        );
+        const cursor =
+          payload?.afterSeq !== undefined || payload?.generation !== undefined
+            ? {
+                ...(payload?.afterSeq !== undefined ? { afterSeq: payload.afterSeq } : {}),
+                ...(payload?.generation !== undefined ? { generation: payload.generation } : {}),
+              }
+            : undefined;
+        return runtime.client.subscribeSession(payload?.hostPin, payload?.appSessionId, cursor);
       },
       'computer-remote-session-unsubscribe': async (payload) => {
         if (!runtimePromise) return;
@@ -384,12 +408,24 @@ function createComputerRemote(options) {
       },
       'computer-remote-session-send': async (payload) => {
         const runtime = await getRuntime();
-        await runtime.client.sendMessage(
+        return runtime.client.sendMessageSafe(
           payload?.hostPin,
           payload?.appSessionId,
           payload?.text,
           payload?.clientMessageId,
         );
+      },
+      'computer-remote-session-message-status': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.client.queryMessageStatus(
+          payload?.hostPin,
+          payload?.appSessionId,
+          payload?.clientMessageId,
+        );
+      },
+      'computer-remote-host-send': async (payload) => {
+        const runtime = await getRuntime();
+        return runtime.host.sendHostMessage(payload?.appSessionId, payload?.text);
       },
       'computer-remote-policy-get': async () => (await getPolicy()).snapshot(),
       'computer-remote-session-set': async (payload) =>

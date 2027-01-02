@@ -21,6 +21,12 @@ import {
   type ComputerHostOfflineReason,
   type ComputerRemoteHostLinkView,
   type ComputerRemoteOutgoingPairingView,
+  type ComputerRemotePreviewPortEntry,
+  type ComputerRemoteTerminalChunk,
+  type ComputerRemoteTerminalExitEnvelope,
+  type ComputerRemoteTerminalOutputEnvelope,
+  type ComputerRemoteTerminalRevokedEnvelope,
+  type ComputerRemoteTerminalSummary,
   type ComputerSessionEvent,
   type Identity,
   type RemoteApprovalEvent,
@@ -148,6 +154,38 @@ export async function createComputerRemoteClient(options: {
     reason: 'session_unshared' | 'remote_disabled',
   ) => void;
   onHostOffline?: (hostPin: string, reason: ComputerHostOfflineReason, at: number) => void;
+  onTerminalOutput?: (envelope: ComputerRemoteTerminalOutputEnvelope) => void;
+  onTerminalExit?: (envelope: ComputerRemoteTerminalExitEnvelope) => void;
+  onTerminalRevoked?: (envelope: ComputerRemoteTerminalRevokedEnvelope) => void;
+  onPreviewPortsChanged?: (hostPin: string, ports: ComputerRemotePreviewPortEntry[]) => void;
+  onPreviewHttpHead?: (
+    hostPin: string,
+    message: Extract<ComputerHostMessage, { type: 'preview.http.head' }>,
+  ) => void;
+  onPreviewHttpChunk?: (
+    hostPin: string,
+    message: Extract<ComputerHostMessage, { type: 'preview.http.chunk' }>,
+  ) => void;
+  onPreviewHttpEnd?: (
+    hostPin: string,
+    message: Extract<ComputerHostMessage, { type: 'preview.http.end' }>,
+  ) => void;
+  onPreviewHttpError?: (
+    hostPin: string,
+    message: Extract<ComputerHostMessage, { type: 'preview.http.error' }>,
+  ) => void;
+  onPreviewWsOpened?: (
+    hostPin: string,
+    message: Extract<ComputerHostMessage, { type: 'preview.ws.opened' }>,
+  ) => void;
+  onPreviewWsFrame?: (
+    hostPin: string,
+    message: Extract<ComputerHostMessage, { type: 'preview.ws.frame' }>,
+  ) => void;
+  onPreviewWsClosed?: (
+    hostPin: string,
+    message: Extract<ComputerHostMessage, { type: 'preview.ws.closed' }>,
+  ) => void;
   now?: () => number;
 }) {
   const clock = options.now ?? Date.now;
@@ -259,6 +297,21 @@ export async function createComputerRemoteClient(options: {
 
   function isSocketOpen(conn: HostConnection): boolean {
     return !conn.closed && conn.ws.readyState === WebSocket.OPEN;
+  }
+
+  function getLiveAuthorizedConnection(hostPin: string): HostConnection | null {
+    const conn = connections.get(hostPin);
+    if (
+      !conn ||
+      !conn.authorized ||
+      conn.closed ||
+      conn.status !== 'connected' ||
+      conn.offlineReason !== undefined ||
+      conn.ws.readyState !== WebSocket.OPEN
+    ) {
+      return null;
+    }
+    return conn;
   }
 
   function openEncryptedSocket(params: {
@@ -501,7 +554,14 @@ export async function createComputerRemoteClient(options: {
           case 'attachment.upload.result':
           case 'approval.respond.result':
           case 'question.respond.result':
-          case 'session.stop.result': {
+          case 'session.stop.result':
+          case 'terminal.list.result':
+          case 'terminal.opened':
+          case 'terminal.subscribed':
+          case 'terminal.input.result':
+          case 'terminal.resize.result':
+          case 'terminal.close.result':
+          case 'preview.ports.list.result': {
             const pending = conn.pendingRequests.get(message.requestId);
             if (pending) {
               conn.pendingRequests.delete(message.requestId);
@@ -510,6 +570,57 @@ export async function createComputerRemoteClient(options: {
             }
             return;
           }
+          case 'terminal.output':
+            options.onTerminalOutput?.({
+              hostPin: conn.hostPin,
+              terminalId: message.terminalId,
+              seq: message.seq,
+              generation: message.generation,
+              data: message.data,
+              byteOffset: message.byteOffset,
+            });
+            return;
+          case 'terminal.exit':
+            options.onTerminalExit?.({
+              hostPin: conn.hostPin,
+              terminalId: message.terminalId,
+              seq: message.seq,
+              generation: message.generation,
+              exitCode: message.exitCode,
+              signal: message.signal,
+            });
+            return;
+          case 'terminal.revoked':
+            options.onTerminalRevoked?.({
+              hostPin: conn.hostPin,
+              ...(message.terminalId !== undefined ? { terminalId: message.terminalId } : {}),
+              reason: message.reason,
+            });
+            return;
+          case 'preview.ports.changed':
+            options.onPreviewPortsChanged?.(conn.hostPin, message.ports);
+            return;
+          case 'preview.http.head':
+            options.onPreviewHttpHead?.(conn.hostPin, message);
+            return;
+          case 'preview.http.chunk':
+            options.onPreviewHttpChunk?.(conn.hostPin, message);
+            return;
+          case 'preview.http.end':
+            options.onPreviewHttpEnd?.(conn.hostPin, message);
+            return;
+          case 'preview.http.error':
+            options.onPreviewHttpError?.(conn.hostPin, message);
+            return;
+          case 'preview.ws.opened':
+            options.onPreviewWsOpened?.(conn.hostPin, message);
+            return;
+          case 'preview.ws.frame':
+            options.onPreviewWsFrame?.(conn.hostPin, message);
+            return;
+          case 'preview.ws.closed':
+            options.onPreviewWsClosed?.(conn.hostPin, message);
+            return;
           case 'request.error': {
             const pending = conn.pendingRequests.get(message.requestId);
             if (pending) {
@@ -673,8 +784,8 @@ export async function createComputerRemoteClient(options: {
     payload: Extract<ComputerClientMessage, { requestId: string }>,
     expectedType: T,
   ): Promise<Extract<ComputerHostMessage, { type: T }>> {
-    const conn = connections.get(hostPin);
-    if (!conn || !conn.authorized || conn.closed) {
+    const conn = getLiveAuthorizedConnection(hostPin);
+    if (!conn) {
       return Promise.reject(
         new ComputerRemoteRequestError('unauthorized', 'Not connected to this host computer.'),
       );
@@ -709,6 +820,7 @@ export async function createComputerRemoteClient(options: {
   return {
     snapshot,
     getClientId: async () => (await ensureIdentity()).clientId,
+    isHostConnected: (hostPin: string): boolean => getLiveAuthorizedConnection(hostPin) !== null,
 
     async pairWithInvite(
       inviteCode: string,
@@ -1219,6 +1331,251 @@ export async function createComputerRemoteClient(options: {
       payload: Extract<ComputerClientMessage, { requestId: string }>,
     ): Promise<ComputerHostMessage> {
       return request(hostPin, payload, 'session.stop.result');
+    },
+
+    async listRemoteTerminals(
+      hostPin: string,
+    ): Promise<{ enabled: boolean; terminals: ComputerRemoteTerminalSummary[] }> {
+      const reply = await request(
+        hostPin,
+        { type: 'terminal.list', requestId: crypto.randomUUID() },
+        'terminal.list.result',
+      );
+      return { enabled: reply.enabled, terminals: reply.terminals };
+    },
+
+    async openRemoteTerminal(
+      hostPin: string,
+      openOptions?: { cwd?: string; cols?: number; rows?: number },
+    ): Promise<{
+      terminal: ComputerRemoteTerminalSummary;
+      generation: string;
+      seq: number;
+      replay: ComputerRemoteTerminalChunk[];
+      truncated?: boolean;
+    }> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'terminal.open',
+          requestId: crypto.randomUUID(),
+          ...(openOptions?.cwd !== undefined ? { cwd: openOptions.cwd } : {}),
+          ...(openOptions?.cols !== undefined ? { cols: openOptions.cols } : {}),
+          ...(openOptions?.rows !== undefined ? { rows: openOptions.rows } : {}),
+        },
+        'terminal.opened',
+      );
+      return {
+        terminal: reply.terminal,
+        generation: reply.generation,
+        seq: reply.seq,
+        replay: reply.replay,
+        ...(reply.truncated ? { truncated: true } : {}),
+      };
+    },
+
+    async subscribeRemoteTerminal(
+      hostPin: string,
+      terminalId: string,
+      afterSeq?: number,
+    ): Promise<{
+      terminal: ComputerRemoteTerminalSummary;
+      generation: string;
+      seq: number;
+      replayed: ComputerRemoteTerminalChunk[];
+      truncated?: boolean;
+    }> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'terminal.subscribe',
+          requestId: crypto.randomUUID(),
+          terminalId,
+          ...(afterSeq !== undefined ? { afterSeq } : {}),
+        },
+        'terminal.subscribed',
+      );
+      return {
+        terminal: reply.terminal,
+        generation: reply.generation,
+        seq: reply.seq,
+        replayed: reply.replayed,
+        ...(reply.truncated ? { truncated: true } : {}),
+      };
+    },
+
+    unsubscribeRemoteTerminal(hostPin: string, terminalId: string): void {
+      const conn = getLiveAuthorizedConnection(hostPin);
+      if (conn) {
+        sendOnConnection(conn, { type: 'terminal.unsubscribe', terminalId });
+      }
+    },
+
+    async sendRemoteTerminalInput(
+      hostPin: string,
+      terminalId: string,
+      data: string,
+    ): Promise<void> {
+      // Never queue terminal input while disconnected or offline: fail immediately.
+      if (!getLiveAuthorizedConnection(hostPin)) {
+        throw new ComputerRemoteRequestError(
+          'disconnected',
+          'Remote terminal is disconnected; input was not sent and will not be queued.',
+        );
+      }
+      await request(
+        hostPin,
+        {
+          type: 'terminal.input',
+          requestId: crypto.randomUUID(),
+          terminalId,
+          data,
+        },
+        'terminal.input.result',
+      );
+    },
+
+    async resizeRemoteTerminal(
+      hostPin: string,
+      terminalId: string,
+      cols: number,
+      rows: number,
+    ): Promise<{ cols: number; rows: number }> {
+      const reply = await request(
+        hostPin,
+        {
+          type: 'terminal.resize',
+          requestId: crypto.randomUUID(),
+          terminalId,
+          cols,
+          rows,
+        },
+        'terminal.resize.result',
+      );
+      return { cols: reply.cols, rows: reply.rows };
+    },
+
+    async closeRemoteTerminal(hostPin: string, terminalId: string): Promise<void> {
+      await request(
+        hostPin,
+        {
+          type: 'terminal.close',
+          requestId: crypto.randomUUID(),
+          terminalId,
+        },
+        'terminal.close.result',
+      );
+    },
+
+    async listRemotePreviewPorts(hostPin: string): Promise<ComputerRemotePreviewPortEntry[]> {
+      const reply = await request(
+        hostPin,
+        { type: 'preview.ports.list', requestId: crypto.randomUUID() },
+        'preview.ports.list.result',
+      );
+      return reply.ports;
+    },
+
+    sendPreviewHttpRequest(
+      hostPin: string,
+      payload: {
+        requestId: string;
+        streamId: string;
+        port: number;
+        targetHost?: string;
+        method: string;
+        path: string;
+        headers: [string, string][];
+        hasBody?: boolean;
+      },
+    ): void {
+      const conn = getLiveAuthorizedConnection(hostPin);
+      if (!conn) throw new ComputerRemoteRequestError('disconnected', 'Host is not connected.');
+      sendOnConnection(conn, {
+        type: 'preview.http.request',
+        requestId: payload.requestId,
+        streamId: payload.streamId,
+        port: payload.port,
+        ...(payload.targetHost !== undefined ? { targetHost: payload.targetHost } : {}),
+        method: payload.method,
+        path: payload.path,
+        headers: payload.headers,
+        ...(payload.hasBody !== undefined ? { hasBody: payload.hasBody } : {}),
+      });
+    },
+
+    sendPreviewHttpBody(
+      hostPin: string,
+      payload: { streamId: string; chunkBase64: string; end?: boolean },
+    ): void {
+      const conn = getLiveAuthorizedConnection(hostPin);
+      if (!conn) throw new ComputerRemoteRequestError('disconnected', 'Host is not connected.');
+      sendOnConnection(conn, {
+        type: 'preview.http.body',
+        streamId: payload.streamId,
+        chunkBase64: payload.chunkBase64,
+        ...(payload.end !== undefined ? { end: payload.end } : {}),
+      });
+    },
+
+    abortPreviewHttpRequest(hostPin: string, streamId: string): void {
+      const conn = getLiveAuthorizedConnection(hostPin);
+      if (conn) sendOnConnection(conn, { type: 'preview.http.abort', streamId });
+    },
+
+    openPreviewWebSocket(
+      hostPin: string,
+      payload: {
+        requestId: string;
+        wsId: string;
+        port: number;
+        targetHost?: string;
+        path: string;
+        headers: [string, string][];
+        protocols?: string[];
+      },
+    ): void {
+      const conn = getLiveAuthorizedConnection(hostPin);
+      if (!conn) throw new ComputerRemoteRequestError('disconnected', 'Host is not connected.');
+      sendOnConnection(conn, {
+        type: 'preview.ws.open',
+        requestId: payload.requestId,
+        wsId: payload.wsId,
+        port: payload.port,
+        ...(payload.targetHost !== undefined ? { targetHost: payload.targetHost } : {}),
+        path: payload.path,
+        headers: payload.headers,
+        ...(payload.protocols !== undefined ? { protocols: payload.protocols } : {}),
+      });
+    },
+
+    sendPreviewWebSocketFrame(
+      hostPin: string,
+      payload: { wsId: string; dataBase64: string; isBinary: boolean },
+    ): void {
+      const conn = getLiveAuthorizedConnection(hostPin);
+      if (!conn) throw new ComputerRemoteRequestError('disconnected', 'Host is not connected.');
+      sendOnConnection(conn, {
+        type: 'preview.ws.frame',
+        wsId: payload.wsId,
+        dataBase64: payload.dataBase64,
+        isBinary: payload.isBinary,
+      });
+    },
+
+    closePreviewWebSocket(
+      hostPin: string,
+      payload: { wsId: string; code?: number; reason?: string },
+    ): void {
+      const conn = getLiveAuthorizedConnection(hostPin);
+      if (conn) {
+        sendOnConnection(conn, {
+          type: 'preview.ws.close',
+          wsId: payload.wsId,
+          ...(payload.code !== undefined ? { code: payload.code } : {}),
+          ...(payload.reason !== undefined ? { reason: payload.reason } : {}),
+        });
+      }
     },
 
     async close(): Promise<void> {

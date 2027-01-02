@@ -10,6 +10,14 @@ import {
   type RemoteApprovalEvent,
   type RemoteQuestionEvent,
 } from './computerA4';
+import {
+  isComputerTerminalPreviewErrorCode,
+  parseComputerTerminalPreviewClientMessage,
+  parseComputerTerminalPreviewHostMessage,
+  type ComputerTerminalPreviewClientMessage,
+  type ComputerTerminalPreviewErrorCode,
+  type ComputerTerminalPreviewHostMessage,
+} from './computerTerminalPreview';
 
 export const COMPUTER_REMOTE_HANDLE = 'computer-remote';
 export const COMPUTER_REMOTE_PATH = '/droidex-computer-remote/v1';
@@ -147,7 +155,8 @@ export type ComputerRemoteErrorCode =
   | 'remote_disabled'
   | 'invalid_request'
   | 'failed'
-  | ComputerA4ErrorCode;
+  | ComputerA4ErrorCode
+  | ComputerTerminalPreviewErrorCode;
 
 export type ComputerPairErrorCode =
   | 'invite_invalid'
@@ -196,7 +205,8 @@ export type ComputerClientMessage =
       clientMessageId?: string;
       attachmentIds?: string[];
     }
-  | ComputerA4ClientMessage;
+  | ComputerA4ClientMessage
+  | ComputerTerminalPreviewClientMessage;
 
 export type ComputerHostMessage =
   | { type: 'pair.pending'; pendingId: string; expiresAt: number }
@@ -262,7 +272,8 @@ export type ComputerHostMessage =
       code: ComputerRemoteErrorCode;
       message: string;
     }
-  | ComputerA4HostMessage<SharedSessionSummary>;
+  | ComputerA4HostMessage<SharedSessionSummary>
+  | ComputerTerminalPreviewHostMessage;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -597,7 +608,7 @@ export function parseComputerClientMessage(value: unknown): ComputerClientMessag
     default: {
       const a4 = parseComputerA4ClientMessage(value);
       if (a4) return a4;
-      throw new Error('Unsupported remote command.');
+      return parseComputerTerminalPreviewClientMessage(value);
     }
   }
 }
@@ -778,7 +789,8 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
           value.code === 'remote_disabled' ||
           value.code === 'invalid_request' ||
           value.code === 'failed' ||
-          isComputerA4ErrorCode(value.code)) &&
+          isComputerA4ErrorCode(value.code) ||
+          isComputerTerminalPreviewErrorCode(value.code)) &&
         typeof value.message === 'string'
       ) {
         return {
@@ -792,7 +804,7 @@ export function parseComputerHostMessage(value: unknown): ComputerHostMessage {
     default: {
       const a4 = parseComputerA4HostMessage<SharedSessionSummary>(value);
       if (a4) return a4;
-      break;
+      return parseComputerTerminalPreviewHostMessage(value);
     }
   }
   throw new Error('Unsupported host message.');

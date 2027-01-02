@@ -251,6 +251,54 @@ function createDesktopApi({ invoke, on }) {
     setRemoteSessionShared: (appSessionId, enabled) =>
       invoke('computer-remote-session-set', { appSessionId, enabled }),
     onRemoteSessionPolicy: (handler) => on('computer-remote-policy-changed', handler),
+    getComputerRemoteTerminalState: () => invoke('computer-remote-terminal-state'),
+    setComputerRemoteTerminalEnabled: (options) =>
+      invoke('computer-remote-terminal-set-enabled', options),
+    onComputerRemoteTerminalState: (handler) =>
+      on('computer-remote-terminal-state-changed', handler),
+    listComputerRemoteTerminals: (hostPin) => invoke('computer-remote-terminal-list', { hostPin }),
+    openComputerRemoteTerminal: (hostPin, options) =>
+      invoke('computer-remote-terminal-open', {
+        hostPin,
+        ...(options?.cwd !== undefined ? { cwd: options.cwd } : {}),
+        ...(options?.cols !== undefined ? { cols: options.cols } : {}),
+        ...(options?.rows !== undefined ? { rows: options.rows } : {}),
+      }),
+    subscribeComputerRemoteTerminal: (hostPin, terminalId, afterSeq) =>
+      invoke('computer-remote-terminal-subscribe', {
+        hostPin,
+        terminalId,
+        ...(afterSeq !== undefined ? { afterSeq } : {}),
+      }),
+    unsubscribeComputerRemoteTerminal: (hostPin, terminalId) =>
+      invoke('computer-remote-terminal-unsubscribe', { hostPin, terminalId }),
+    sendComputerRemoteTerminalInput: (hostPin, terminalId, data) =>
+      invoke('computer-remote-terminal-input', { hostPin, terminalId, data }),
+    resizeComputerRemoteTerminal: (hostPin, terminalId, cols, rows) =>
+      invoke('computer-remote-terminal-resize', { hostPin, terminalId, cols, rows }),
+    closeComputerRemoteTerminal: (hostPin, terminalId) =>
+      invoke('computer-remote-terminal-close', { hostPin, terminalId }),
+    onComputerRemoteTerminalOutput: (handler) => on('computer-remote-terminal-output', handler),
+    onComputerRemoteTerminalExit: (handler) => on('computer-remote-terminal-exit', handler),
+    onComputerRemoteTerminalRevoked: (handler) => on('computer-remote-terminal-revoked', handler),
+    listComputerRemotePreviewPorts: () => invoke('computer-remote-preview-ports-list'),
+    registerComputerRemotePreviewPort: (options) =>
+      invoke('computer-remote-preview-register-port', options),
+    unregisterComputerRemotePreviewPort: (port) =>
+      invoke('computer-remote-preview-unregister-port', { port }),
+    onComputerRemotePreviewPorts: (handler) => on('computer-remote-preview-ports-changed', handler),
+    listComputerRemoteHostPreviewPorts: (hostPin) =>
+      invoke('computer-remote-preview-host-ports', { hostPin }),
+    onComputerRemoteHostPreviewPorts: (handler) =>
+      on('computer-remote-preview-host-ports-changed', handler),
+    startComputerRemotePreviewProxy: (options) => invoke('computer-remote-preview-start', options),
+    stopComputerRemotePreviewProxy: (proxyId) =>
+      invoke('computer-remote-preview-stop', { proxyId }),
+    listComputerRemotePreviewProxies: () => invoke('computer-remote-preview-list'),
+    onComputerRemotePreviewProxies: (handler) =>
+      on('computer-remote-preview-proxies-changed', handler),
+    onComputerRemotePreviewProxyClosed: (handler) =>
+      on('computer-remote-preview-proxy-closed', handler),
     getHostBackgroundState: () => invoke('host-background-state'),
     setHostBackgroundSettings: (patch) => invoke('host-background-set', patch),
     onHostBackgroundState: (handler) => on('host-background-state-changed', handler),

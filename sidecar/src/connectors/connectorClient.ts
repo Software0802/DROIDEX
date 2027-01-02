@@ -276,7 +276,12 @@ export function connectorProblem(label: string, error: unknown): string {
     return `${label}’s certificate could not be verified. Check the server’s certificate.`;
   if (code === 'ECONNREFUSED')
     return `${label} could not be reached: the connection was refused. Check that the server is running and its address is correct.`;
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH')
+  if (
+    code === 'ENOTFOUND' ||
+    code === 'EAI_AGAIN' ||
+    code === 'ENETUNREACH' ||
+    code === 'EHOSTUNREACH'
+  )
     return `${label} could not be reached. Check the address and connection, then try again.`;
   if (
     code === 'ETIMEDOUT' ||
